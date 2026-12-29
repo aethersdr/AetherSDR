@@ -47,6 +47,7 @@
 
 #ifdef AETHER_ENABLE_RADE_V2
 
+#include <atomic>
 #include <complex>
 #include <memory>
 #include <vector>
@@ -292,7 +293,7 @@ private:
     bool  m_textStaleAfterTx = false;  // reset text on the first receive after an over
 
     bool  m_synced = false;
-    float m_snrDb  = 0.0f;
+    std::atomic<float> m_snrDb{0.0f};  // written on the codec thread, read from any
 
     // Gain applied to transmitted modem audio (1.0 = what rade_tx produces).
     // See start() — set from AETHER_RADE_V2_TX_PEAK_DBFS.

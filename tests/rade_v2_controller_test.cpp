@@ -20,7 +20,10 @@
 #include <QThread>
 #include <QtTest>
 
+#include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 namespace AetherSDR {
 class TxTimeoutTestAccess {
@@ -87,8 +90,9 @@ public:
     void setSliceFilter(int, int, int) override {}
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
-    void setKeying(bool, const TxCoordinator::Operation&,
-                   const TxCoordinator::Completion&) override {}
+    std::atomic<int> unkeys{0};
+    void setKeying(bool on, const TxCoordinator::Operation&,
+                   const TxCoordinator::Completion&) override { if (!on) { ++unkeys; } }
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
 
     ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
@@ -640,6 +644,25 @@ private slots:
         QCOMPARE(stopped.count(), 1);
         QCOMPARE(b.count(Action::EndTx), 0);
     }
+    // Keyed again during the tail, when the check has already stopped itself. The
+    // radio never left TRANSMITTING, so it does not report it again.
+    void keyingAgainDuringTheTailIsWatchedToo()
+    {
+        Bench b;
+        QSignalSpy stopped(b.controller.get(), &RadeV2Controller::overNotClocked);
+        b.key();
+        b.interlock("TRANSMITTING");
+        StalledCodec stall(*b.controller);  // so the tail is still held at the next check
+        b.unkey();
+        QTest::qWait(400);
+        QVERIFY(b.keyed());
+        QCOMPARE(stopped.count(), 0);
+        b.key();
+        stall.resume();
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.count(), 1, 3000);
+        QVERIFY(!b.keyed());
+    }
+
     void anOverTheRadioClocksIsNotStopped()
     {
         Bench b;
@@ -948,6 +971,35 @@ private slots:
         b.controller->deactivate();
         QVERIFY(!b.keyed());
         QVERIFY(!b.audio.isRadeMode());
+    }
+
+    // The wait for the codec holds the main thread, and every unkey timer with it.
+    void leavingRad2WithAStalledCodecUnkeys()
+    {
+        Bench b;
+        b.key();
+        StalledCodec stall(*b.controller);
+        bool unkeyedWhileStalled = false;
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            unkeyedWhileStalled = b.backend->unkeys > 0;
+            stall.resume();
+        });
+        b.controller->deactivate();
+        later.join();
+        QVERIFY(unkeyedWhileStalled);
+        QVERIFY(!b.keyed());
+    }
+
+    // Changing mode mid-over does not unkey when the codec is healthy, but the host
+    // must stop answering, or it would feed the next over or TUNE.
+    void leavingRad2MidOverKeepsTheTransmitter()
+    {
+        Bench b;
+        b.key();
+        b.controller->deactivate();
+        QVERIFY(b.keyed());
+        QCOMPARE(b.count(Action::CancelTx), 1);
     }
 
     // D-STAR's helper starting first used to leave RAD2 offered by the radio and
