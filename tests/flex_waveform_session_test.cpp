@@ -116,6 +116,16 @@ private slots:
         qRegisterMetaType<WaveformRxBlock>();
     }
 
+    // Over SmartLink the radio takes the registration and then sends no data.
+    void offeredOnlyOnTheLan()
+    {
+        FakeRadio radio;
+        auto backend = makeBackend(radio);
+        QVERIFY(backend->capabilities().waveformHost.has_value());
+        backend->setWanModeForTest(true);
+        QVERIFY(!backend->capabilities().waveformHost.has_value());
+    }
+
     void openSendsTheMeasuredSequence()
     {
         FakeRadio radio;

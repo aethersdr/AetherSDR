@@ -17,6 +17,7 @@
 #include <QWebSocketServer>
 
 #include <cstdio>
+#include <cstdlib>
 
 using namespace AetherSDR;
 
@@ -41,9 +42,14 @@ public:
     FakeReporter()
         : m_server(QStringLiteral("fake-reporter"), QWebSocketServer::NonSecureMode)
     {
-        m_server.listen(QHostAddress::LocalHost);
+        if (!m_server.listen(QHostAddress::LocalHost)) {
+            std::printf("[SKIP] no loopback WebSocket port: %s\n",
+                        qPrintable(m_server.errorString()));
+            std::exit(77);
+        }
         QObject::connect(&m_server, &QWebSocketServer::newConnection, &m_server, [this] {
             m_socket = m_server.nextPendingConnection();
+            m_socket->setParent(&m_server);  // the server does not keep ownership
             QObject::connect(m_socket, &QWebSocket::textMessageReceived, &m_server,
                              [this](const QString& frame) { onFrame(frame); });
             m_socket->sendTextMessage(QStringLiteral(R"(0{"sid":"e","pingInterval":25000})"));

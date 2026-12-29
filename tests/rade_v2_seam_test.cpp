@@ -37,7 +37,6 @@
 
 #include <QSignalSpy>
 #include <QThread>
-#include <QUdpSocket>
 #include <QtEndian>
 #include <QtTest>
 
@@ -114,28 +113,22 @@ private slots:
     void unkeyIsNeverAnnouncedWhileTheTailIsStillQueued();
 
 private:
-    void wireAsMainWindowDoes();
+    void wireAsTheAppDoes();
     void key();
     void unkey();
 
     FlexWaveformTransport* m_transport = nullptr;
     RADEV2Engine*          m_engine    = nullptr;
     QThread*               m_thread    = nullptr;
-    QUdpSocket*            m_radio     = nullptr;
-    QUdpSocket*            m_radioVita = nullptr;   // stands in for the radio's :4991
-    quint16                m_port      = 0;
 };
 
 void RadeV2SeamTest::init() {
     m_transport = new FlexWaveformTransport;
     m_transport->setCommandSink(makeSink());
-    QVERIFY(m_transport->start(RadeV2Controller::waveformSpec(), 0));
-    m_port = m_transport->stream()->boundPort();
-    QVERIFY(m_port != 0);
-
-    // Emitted packets go to radio:4991. Nothing has to be listening — UDP
-    // sends succeed regardless, and the stream's own `emitted` counter is what
-    // proves a packet was built and written.
+    // No socket: the radio's packets are ingested directly, and the stream's own
+    // `emitted` counter is what proves one was built and handed over.
+    m_transport->stream()->setPacketSinkForTest([](const QByteArray&) { return true; });
+    QVERIFY(m_transport->start(RadeV2Controller::waveformSpec(), 50123));
     m_transport->setRadioAddress(QHostAddress::LocalHost);
 
     m_engine = new RADEV2Engine;
@@ -149,29 +142,10 @@ void RadeV2SeamTest::init() {
                               Qt::BlockingQueuedConnection);
     QVERIFY2(ok, "engine failed to start on the worker thread");
 
-    wireAsMainWindowDoes();
-    m_radio = new QUdpSocket;
-
-    // Emitted packets go to radio:4991 (§7.1 E4). Bind a listener for them.
-    //
-    // Not cosmetic: with nothing on 4991 every send draws an ICMP
-    // port-unreachable, which Windows surfaces on the SENDING socket as a
-    // failed read — so the stream counts one bogus inbound datagram per packet
-    // it emits, and `malformed` tracks `emitted` exactly. That is a property of
-    // sending into a void on loopback, not of the code, but it makes any
-    // inbound-traffic assertion meaningless. Best-effort: if the port is taken
-    // the test still works, because what it asserts is the tick's `synthesized`
-    // flag rather than a datagram count.
-    m_radioVita = new QUdpSocket;
-    m_radioVita->bind(FlexWaveformStream::kVitaOutPort,
-                      QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
+    wireAsTheAppDoes();
 }
 
 void RadeV2SeamTest::cleanup() {
-    delete m_radio;
-    m_radio = nullptr;
-    delete m_radioVita;
-    m_radioVita = nullptr;
     if (m_engine) {
         QMetaObject::invokeMethod(m_engine, &RADEV2Engine::stop,
                                   Qt::BlockingQueuedConnection);
@@ -188,9 +162,9 @@ void RadeV2SeamTest::cleanup() {
     m_transport = nullptr;
 }
 
-void RadeV2SeamTest::wireAsMainWindowDoes() {
-    // Kept deliberately identical to MainWindow::activateRADEV2(). If the two
-    // drift, this test stops describing the application.
+void RadeV2SeamTest::wireAsTheAppDoes() {
+    // The connections RadeV2Controller::activate() makes, without the RadioModel and
+    // FlexBackend between the two ends. If they drift, this stops describing the app.
     connect(m_transport, &FlexWaveformTransport::rxPassband,
             m_engine, &RADEV2Engine::onRxPassband, Qt::QueuedConnection);
     connect(m_transport, &FlexWaveformTransport::txClockTick,
@@ -212,7 +186,7 @@ void RadeV2SeamTest::key() {
 }
 
 void RadeV2SeamTest::unkey() {
-    // Exactly what MainWindow's PttOffHook does: tell the CODEC the over is
+    // What RadeV2Controller's PTT-off hook does: tell the CODEC the over is
     // over, and let its txTailQueued() start the transport's drain. The
     // transport is never asked to drain directly — that is the ordering the
     // whole handshake exists to guarantee.
@@ -231,7 +205,7 @@ void RadeV2SeamTest::micAudioCrossesTheThreadBoundaryAndReachesTheWire() {
 
     // The radio asks. §7.1 T1 — this is the only transmit clock there is.
     for (int i = 0; i < 40; ++i)
-        m_radio->writeDatagram(txClockDatagram(i), QHostAddress::LocalHost, m_port);
+        m_transport->stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
 
     QTRY_VERIFY_WITH_TIMEOUT(m_transport->stream()->stats().emitted >= before + 30, 3000);
     QCOMPARE(m_transport->stream()->stats().emitFailed, quint64(0));
@@ -258,7 +232,7 @@ void RadeV2SeamTest::theTailIsEmittedBeforeTheTransmitterIsReleased() {
                               Qt::BlockingQueuedConnection);
 
     for (int i = 0; i < 40; ++i)
-        m_radio->writeDatagram(txClockDatagram(i), QHostAddress::LocalHost, m_port);
+        m_transport->stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
     QTRY_VERIFY_WITH_TIMEOUT(m_engine->stats().txTicks >= 30, 3000);
 
     // From here the radio sends NOTHING, which is what it does at unkey
@@ -302,8 +276,7 @@ void RadeV2SeamTest::theTailIsEmittedBeforeTheTransmitterIsReleased() {
     // radio's own clock would still have been running — that is the trap §7.1
     // T3 warns about, reproduced inside the test meant to catch it.
     //
-    // Asserted on the tick's own `synthesized` flag rather than on an inbound
-    // packet count, which is both more direct and immune to loopback artefacts.
+    // Asserted on the tick's own `synthesized` flag, the most direct evidence.
     QVERIFY2(!tickSpy.isEmpty(), "no ticks at all during the drain");
     for (const auto& args : tickSpy)
         QVERIFY2(args.at(1).toBool(),
@@ -323,7 +296,7 @@ void RadeV2SeamTest::unkeyIsNeverAnnouncedWhileTheTailIsStillQueued() {
     QMetaObject::invokeMethod(m_engine, [this]() { m_engine->feedTxAudio(micAudio(200)); },
                               Qt::BlockingQueuedConnection);
     for (int i = 0; i < 40; ++i)
-        m_radio->writeDatagram(txClockDatagram(i), QHostAddress::LocalHost, m_port);
+        m_transport->stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
     QTRY_VERIFY_WITH_TIMEOUT(m_engine->stats().txTicks >= 30, 3000);
 
     QSignalSpy unkeySpy(m_transport, &FlexWaveformTransport::readyToUnkey);

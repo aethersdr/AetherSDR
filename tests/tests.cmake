@@ -11785,14 +11785,15 @@ if(Qt6WebSockets_FOUND)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # What FreeDvClient publishes for RADE, frame by frame, against a server on
-    # this machine. Never reaches qso.freedv.org.
+    # this machine. Never reaches qso.freedv.org. Socket: a WebSocket server on
+    # 127.0.0.1, on a TCP port the OS picks; exits 77 (skip) if it cannot listen.
     add_executable(freedv_reporter_wire_test tests/freedv_reporter_wire_test.cpp)
     target_include_directories(freedv_reporter_wire_test PRIVATE src)
     target_link_libraries(freedv_reporter_wire_test PRIVATE
         aethercore Qt6::Core Qt6::WebSockets Qt6::Test
     )
     add_test(NAME freedv_reporter_wire_test COMMAND freedv_reporter_wire_test)
-    set_tests_properties(freedv_reporter_wire_test PROPERTIES TIMEOUT 60)
+    set_tests_properties(freedv_reporter_wire_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a
@@ -14227,8 +14228,7 @@ add_executable(CAT_Flex_test EXCLUDE_FROM_ALL
 target_include_directories(CAT_Flex_test PRIVATE src)
 target_link_libraries(CAT_Flex_test PRIVATE Qt6::Core Qt6::Network)
 
-# RADE V2 waveform-create reply parsing (RFC §7.1 R6/R7). Only built with the
-# feature, since the class does not exist without it. Guards a SILENT failure:
+# RADE V2 waveform-create reply parsing (RFC §7.1 R6/R7). Guards a SILENT failure:
 # a partial parse yields zeroed stream ids that read as ordinary defaults.
 # The Flex client-hosted waveform seam (FlexWaveformProvider/Stream/Transport
 # and FlexBackend::requestWaveformSession). Codec-neutral and always compiled,
@@ -14253,7 +14253,7 @@ add_test(NAME flex_waveform_stream_test COMMAND flex_waveform_stream_test)
 # there is no free-running transmit clock, so the ~120 ms EOO tail cannot go
 # out on the normal path — it needs synthesized ticks. A test that keys,
 # waits, and unkeys passes with the whole mechanism deleted, so the guards
-# assert ticks continue with INBOUND STOPPED.
+# assert ticks continue with INBOUND STOPPED. Socket-free: packets are injected.
 add_executable(flex_waveform_transport_test tests/flex_waveform_transport_test.cpp)
 target_include_directories(flex_waveform_transport_test PRIVATE src)
 target_link_libraries(flex_waveform_transport_test PRIVATE
@@ -14265,7 +14265,8 @@ set_tests_properties(flex_waveform_transport_test PROPERTIES
 
 # FlexBackend owns the hosted waveform: the wire sequence through the seam, the
 # refusals that keep a malformed spec off the wire, a reply landing after close,
-# and a backend destroyed with a waveform open.
+# and a backend destroyed with a waveform open. Socket: the backend binds its own
+# UDP port, picked by the OS; no test sends to it.
 add_executable(flex_waveform_session_test tests/flex_waveform_session_test.cpp)
 target_include_directories(flex_waveform_session_test PRIVATE src)
 target_link_libraries(flex_waveform_session_test PRIVATE
@@ -14317,11 +14318,12 @@ if(RADE_V2_FOUND)
     set_target_properties(rade_v2_mode_identity_test PROPERTIES AUTOMOC ON)
     add_test(NAME rade_v2_mode_identity_test COMMAND rade_v2_mode_identity_test)
 
-    # The codec↔transport seam, wired as MainWindow wires it, with the engine
+    # The codec↔transport seam, wired as RadeV2Controller wires it, with the engine
     # on a REAL worker thread. The seam carries std::vector<float> across a
     # queued connection: if the metatype is unresolvable, Qt drops the call at
     # runtime with a warning and the slot is never invoked — no audio, no
     # error. A same-thread test uses direct connections and cannot see that.
+    # Socket-free: packets are injected.
     add_executable(rade_v2_seam_test tests/rade_v2_seam_test.cpp)
     target_include_directories(rade_v2_seam_test PRIVATE src ${RADE_V2_DIR}/src)
     target_link_libraries(rade_v2_seam_test PRIVATE
@@ -14373,8 +14375,7 @@ add_test(NAME resampler_flush_test COMMAND resampler_flush_test)
 # Deliberately OUTSIDE the ENABLE_RADE_V2 gate, like the class itself. It is
 # pure bit manipulation with no codec, no Flex protocol and no platform
 # dependency, so building it unconditionally costs nothing and buys what the
-# rest of RADE V2 does not have: coverage from the existing cross-platform CI
-# jobs, none of which set ENABLE_RADE_V2. Its caller in RADEV2Engine stays
+# rest of RADE V2 does not have: coverage with ENABLE_RADE_V2 OFF too. Its caller in RADEV2Engine stays
 # gated.
 
 # The bench WAV taps' ring buffer (src/core/RadeV2Tap.h).
@@ -14384,8 +14385,8 @@ add_test(NAME resampler_flush_test COMMAND resampler_flush_test)
 # matters: a gated block nothing compiles rots, and the first version of these
 # taps shipped a most-vexing-parse that only appeared once the flag was on.
 #
-# Header-only over Qt, no codec and no aethercore, so like
-# none of which set ENABLE_RADE_V2.
+# Header-only over Qt, no codec and no aethercore, so it also builds with
+# ENABLE_RADE_V2 OFF.
 add_executable(rade_v2_tap_test tests/rade_v2_tap_test.cpp)
 target_include_directories(rade_v2_tap_test PRIVATE src)
 target_compile_definitions(rade_v2_tap_test PRIVATE RADE_V2_WAV_TAP)

@@ -3,6 +3,7 @@
 #include "core/backends/flex/FlexWaveformTransport.h"
 #include "core/backends/flex/RadioConnection.h"
 
+#include <memory>
 #include <utility>
 
 namespace AetherSDR {
@@ -58,8 +59,13 @@ ReceiveDispatch FlexBackend::requestWaveformSession(const WaveformSessionRequest
         transport->setCommandSink(
             [self, this](const QString& command, FlexWaveformProvider::ReplyFn reply) {
                 if (!self) { return; }
-                if (!m_sink || !m_sink(command, reply)) {
-                    if (reply) { reply(-1, QStringLiteral("not dispatched")); }
+                // A sink that fails to write may answer and also report the failure.
+                const auto pending = std::make_shared<FlexWaveformProvider::ReplyFn>(std::move(reply));
+                const auto once = [pending](int code, const QString& body) {
+                    if (const auto answer = std::exchange(*pending, {})) { answer(code, body); }
+                };
+                if (!m_sink || !m_sink(command, *pending ? CommandReply(once) : CommandReply{})) {
+                    once(-1, QStringLiteral("not dispatched"));
                 }
             });
         transport->setRadioAddress(radio);
