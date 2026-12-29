@@ -2405,7 +2405,7 @@ changes, and it is not evidence for or against a build change.
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
    tried on a radio for the radio's own memories (§10.12).
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
-   there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
+   there and nobody has started the app on a Mac; the app has also been built once for Intel, in the DMG workflow at `057f35678`. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
 5. **The transmit changes on a radio.** Still open: an unkey from the radio's side after a long microphone
    stall (§10.27). Keying again while the codec is stalled was
@@ -2449,8 +2449,18 @@ changes, and it is not evidence for or against a build change.
     PRs.
 14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
 15. **Installer, AppImage and DMG sizes** (§17). Done for Windows and Linux, as estimates from the packed
-    program files. The macOS DMG is not measured. We expect about 10 MB more, because nearly all of the
-    growth is the V2 model weights; whether that estimate is enough is asked in the PR body. The RFC
+    program files. **Intel DMG:** the growth is measured, and the DMG size is
+    estimated from it, because the workflow makes a DMG only on `main` and release tags. `AetherSDR.app`,
+    compressed in 256 KiB blocks with zlib, is 138.1 MB at `057f35678` and 128.1 MB on `main` at `ab266b57b`:
+    10.0 MB (7.8%) more, all of it in the main executable. With `main`'s finished DMG at 129.7 MB, that makes
+    about 139.7 MB. That `main` is four commits older than the one merged here, so a little of the difference may
+    not be `RAD2`. **Apple Silicon:** the DMG is not
+    measured, and the PR is not held for it. GitHub's hosted macOS runners have been short since 2026-11-02
+    (`macos-runner-retry.yml`), and jobs often fail several times before they get one. In the CI
+    runs of 28 and 29 December, 93 of 195 `check-macos` attempts never got a runner. The DMG job
+    was tried once and never got one, and another try could not be relied on. We expect about 10 MB more, an
+    estimate, because nearly all of the growth is the V2 model weights. The app itself builds for Apple Silicon
+    in CI. The RFC
     also lists Flatpak, but this repository has no Flatpak build to measure.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
     On a radio, the TCI one was tried in `DIGU` only (§10.31), where there is no end-of-over to wait for.
@@ -2681,7 +2691,7 @@ Opus patch, compiled by each platform's compiler and linker.
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass; with `main` merged in, 39 of 39 selected test runs pass at `94b8c4e8d`, and 71 of 73 at `057f35678` (below) | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
 | Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail; at `057f35678`, 1,276 of 1,290 pass, 11 skipped, 3 fail (below) | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass; at `057f35678`, 33 of 33 |
-| macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
+| macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon, last at `057f35678`; no `RAD2` test run and the app not started. Intel: the app was built once, at the same commit. The Apple Silicon DMG was not built, because no runner was free (§13 item 15) | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
   transmit and Reporter tests, not the full suite. Each of the deletion's commits builds the app and
