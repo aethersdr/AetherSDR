@@ -7980,6 +7980,7 @@ add_executable(passive_amp_gui_test
     src/models/PassiveAmpModel.cpp
     src/gui/AnalogMeterFaceTheme.cpp
     src/models/RadioSwrValidityFilter.cpp
+    src/gui/MultiScaleMeterFace.cpp
     src/gui/SMeterGeometry.cpp
     src/gui/SMeterWidget.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
@@ -8012,6 +8013,9 @@ add_executable(passive_amp_peripherals_test
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
     $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
