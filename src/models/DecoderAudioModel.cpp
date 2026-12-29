@@ -51,6 +51,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Ax25: return "AX.25";
         case Consumer::NativeAsr: return "ASR";
         case Consumer::TuningIndicator: return "Tuning indicator";
+        case Consumer::Ft8: return "FT8";
         }
         return "Decoder";
     }
@@ -88,6 +89,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Rtty: return PanadapterStream::DaxConsumer::RttyDecoder;
         case Consumer::Ax25: return PanadapterStream::DaxConsumer::Ax25Decoder;
         case Consumer::TuningIndicator: return PanadapterStream::DaxConsumer::TuningIndicator;
+        case Consumer::Ft8: return PanadapterStream::DaxConsumer::Ft8Decoder;
         case Consumer::NativeAsr: break; // Native-only consumers never acquire DAX.
         }
         Q_UNREACHABLE();

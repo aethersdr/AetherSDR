@@ -73,6 +73,41 @@ private slots:
         QCOMPARE(list->currentItem(), row);
     }
 
+    void savedSettingsAloneListNoRow()
+    {
+        AppSettings::instance().load();
+        PeripheralSettings::setVisibleDeviceIds({});
+        PassiveAmpConfig saved;
+        saved.name = QStringLiteral("Imported");
+        QVERIFY(PeripheralSettings::setDeviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup),
+                                                    saved.toJson()));
+        RadioModel radio;
+        PassiveAmpModel amp;
+        amp.loadFromSettings();
+        QVERIFY(!amp.present());
+        RadioSetupDialog dialog(&radio, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr, nullptr, nullptr, nullptr, &amp);
+        dialog.show();
+        dialog.selectTab(QStringLiteral("Peripherals"));
+        auto* list = dialog.findChild<QListWidget*>(QStringLiteral("peripheralDeviceList"));
+        QVERIFY(list);
+        // The dialog and the model agree: no row, not present, and Add offers it.
+        QVERIFY(!rowFor(list, QLatin1String(PassiveAmpModel::kPeripheralId)));
+        QAction* add = nullptr;
+        for (QAction* action : dialog.findChildren<QAction*>()) {
+            if (action->data().toString() == QLatin1String(PassiveAmpModel::kPeripheralId)) {
+                add = action;
+            }
+        }
+        QVERIFY(add && add->isEnabled());
+        QVERIFY(!add->text().contains(QStringLiteral("already added")));
+        add->trigger();
+        QVERIFY(amp.present());
+        QCOMPARE(amp.config().name, QStringLiteral("Imported"));
+        PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    }
+
     void pageIsTheFormWithoutConnectionControls()
     {
         AppSettings::instance().load();

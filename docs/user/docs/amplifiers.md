@@ -305,8 +305,6 @@ changes the displayed history; polling chatter does not displace normal events. 
 continues collecting; **Resume** catches up. **Copy** and **Save…** export the
 visible paused log or the current buffer.
 
-
-
 *Settings and Debug. Station identifiers are redacted.*
 
 **NO RESPONSE** means the connection is open without valid amplifier replies.
@@ -362,7 +360,7 @@ backup and is never overwritten by Restore.
 
 > **Not yet validated on real hardware.** The KPA1500 support follows
 > Elecraft's published programming reference but has not been run against a
-> physical amplifier ([#4097](https://github.com/aethersdr/AetherSDR/issues/4097)).
+> physical amplifier.
 > Reports from owners are welcome.
 
 Add it with **Peripherals → Add → Elecraft KPA1500**, enter the amplifier's IP
@@ -619,12 +617,14 @@ radio**.
 
 ### What the meters show
 
-The TX meters show the amplifier's output, labelled **EST** (estimated) in
-the meter's text colour, on a contrasting backing on the physical meter faces:
+The TX meters show the amplifier's output, labeled **EST** (estimated) in
+the meter's text color, on a contrasting backing on the physical meter faces:
 before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
-on the PWR cross-needle meter. Where the S-Meter is too narrow for the label
-beside the S scale's numbers, the readout is drawn smaller so the label
-clears them. It is calculated from the radio's forward power
+on the PWR cross-needle meter. On the multi-scale S-Meter with **All
+needles**, the power needle stays up while the readout shows another scale;
+the readout's left corner then reads **TX EST PO**. Where the S-Meter is too
+narrow for the label beside the S scale's numbers, the readout is drawn
+smaller so the label clears them. It is calculated from the radio's forward power
 and the gain, capped at the maximum output, not measured; near full drive an
 amplifier compresses, so it is least accurate there. The meter's tooltip and
 its spoken description say it is estimated.
@@ -833,12 +833,6 @@ reading in its place.
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
 | Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered |
-
-## Known issues
-
-- The original 1K-FA briefly disconnects the radio's antenna path while it powers up, and AetherSDR does not yet hold off transmitting during that time ([#6231](https://github.com/aethersdr/AetherSDR/issues/6231)).
-
-- An SPE amplifier set to connect at startup shows connected but no data until you disconnect and reconnect it ([#4893](https://github.com/aethersdr/AetherSDR/issues/4893)).
 
 ## Troubleshooting
 

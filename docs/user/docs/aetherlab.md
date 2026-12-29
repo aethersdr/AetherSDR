@@ -115,13 +115,6 @@ commands. Acquisition additionally requires `AETHER_AUTOMATION_ALLOW_LAB_RF=1`
 on the app process and an explicit `isolated` request token; radio TX permission
 alone does not authorize analyzer RF. See [Automation Bridge and MCP](./automation-bridge-and-mcp.md).
 
-## Known issues
-
-- [RFC #6471](https://github.com/aethersdr/AetherSDR/issues/6471): broader frequency/count
-  coverage, timing, cancellation, calibration provenance and measurement accuracy
-  require qualification. Physical RF shutdown is unverified; a station TX
-  interlock is not implemented.
-
 ## Troubleshooting
 
 ### No USB devices are listed

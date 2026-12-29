@@ -296,7 +296,7 @@ void formText()
            && text.contains(QStringLiteral("wrong band filter"))
            && text.contains(QStringLiteral("failed antenna"))
            && text.contains(QStringLiteral("inline meter after the amplifier"))
-           && text.contains(QStringLiteral("TX meters labelled EST")),
+           && text.contains(QStringLiteral("TX meters labeled EST")),
            text.toStdString());
     report("form: the intro no longer says the reading looks like any other",
            !text.contains(QStringLiteral("looks like any other")));
@@ -409,13 +409,40 @@ void applet()
            && gain->accessibleDescription() == gain->toolTip(),
            gain->text().toStdString());
     QLabel* swr = label(&applet, "passiveAmpSwr");
-    report("applet: SWR is labelled as the radio's input SWR",
+    report("applet: SWR is labeled as the radio's input SWR",
            swr->text() == QStringLiteral("Radio input SWR 1.30")
            && swr->toolTip().contains(QStringLiteral("amplifier input"))
            && swr->accessibleDescription() == swr->toolTip(), swr->text().toStdString());
 
+    // A burst of meter samples inside one 100 ms window: the text follows each
+    // one, the accessible name changes at most once per label.
+    QLabel* drive = label(&applet, "passiveAmpDrive");
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
+    g_nameChanged.clear();
+    for (int i = 0; i < 20; ++i) {
+        model.setRadioForward(1.0 + 0.1 * i, 1.2 + 0.01 * i, true);
+    }
+    const bool textLive = output->text() == QStringLiteral("Estimated output %1 W")
+                                               .arg(2.9 * std::pow(10.0, 1.4), 0, 'f', 0)
+        && swr->text() == QStringLiteral("Radio input SWR 1.39");
+    const auto announced = [](QObject* object) {
+        return static_cast<int>(std::count(g_nameChanged.cbegin(), g_nameChanged.cend(), object));
+    };
+    const bool noneYet = announced(output) == 0 && announced(drive) == 0 && announced(swr) == 0;
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
+    report("applet: the text follows every sample in a burst", textLive, output->text().toStdString());
+    report("applet: a burst announces nothing before the interval", noneYet);
+    report("applet: a burst of 20 samples in 100 ms announces each live label once",
+           announced(output) == 1 && announced(drive) == 1 && announced(swr) == 1,
+           std::to_string(announced(output)) + " " + std::to_string(announced(drive)) + " "
+               + std::to_string(announced(swr)));
+    report("applet: the names settle on the last sample",
+           output->accessibleName() == output->text() && drive->accessibleName() == drive->text()
+           && swr->accessibleName() == swr->text());
+
     g_nameChanged.clear();
     model.setRadioForward(6.0, 1.3, true);
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
     QLabel* warning = label(&applet, "passiveAmpWarning");
     report("applet: drive above the maximum input is warned",
            warning->text().contains(QStringLiteral("maximum input")));
@@ -592,6 +619,88 @@ bool labelBeforeText(const QRect& label, const PaintedText& text, qreal scale, c
         && label.height() + slack >= capital.height() && contrast >= kLabelContrast;
 }
 
+// Pixels that differ between `plain` and `marked` in the window a label
+// before `text` (widget coordinates) may take: up to six text heights to its
+// left and half a line above it. Other changes on the face fall outside it.
+QRect markPixels(const QImage& plain, const QImage& marked, const QRect& text)
+{
+    const qreal dpr = plain.devicePixelRatio();
+    const QRect box(qFloor(text.left() * dpr), qFloor(text.top() * dpr),
+                    qCeil(text.width() * dpr), qCeil(text.height() * dpr));
+    const int slack = qCeil(dpr);
+    const QRect window = QRect(QPoint(box.left() - 6 * box.height(), box.top() - box.height() / 2),
+                               QPoint(box.left() + slack, box.bottom() + slack))
+                             .intersected(plain.rect());
+    if (text.isEmpty() || window.isEmpty()) {
+        return QRect();
+    }
+    const QRect found = differingPixels(plain.copy(window), marked.copy(window));
+    return found.isEmpty() ? QRect() : found.translated(window.topLeft());
+}
+
+// The multi-scale face marks an estimate wherever the power needle is up.
+void multiScaleMeters()
+{
+    struct Case {
+        const char* name;
+        bool allNeedles;
+        const char* readout;
+        int width;
+    };
+    for (const Case& c : {Case{"single needle, Power", false, "Power", 252},
+                          Case{"all needles, Power", true, "Power", 252},
+                          Case{"all needles, readout on SWR", true, "SWR", 252},
+                          Case{"all needles, readout on ALC", true, "ALC", 252},
+                          Case{"all needles, readout on Compression", true, "Compression", 252},
+                          Case{"all needles, readout on SWR, wide", true, "SWR", 400}}) {
+        for (const auto& [theme, themeName] :
+             {std::pair{AnalogMeterFaceTheme::AetherDefault, "AetherDefault"},
+              std::pair{AnalogMeterFaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{AnalogMeterFaceTheme::DarkRoomUplight, "DarkRoomUplight"}}) {
+            SMeterWidget meter;
+            meter.setFaceTheme(theme);
+            meter.setMultiScale(true, c.allNeedles);
+            meter.setPowerScale(150, true, 125);
+            meter.setTransmitting(true);
+            meter.setTxMode(QString::fromLatin1(c.readout));
+            meter.setTxMeters(100.0f, 1.3f);
+            meter.setAlc(0.3f, QStringLiteral("30%"));
+            meter.resize(c.width, meter.sizeHint().height());
+            meter.ensurePolished();
+            QTest::qWait(1500);  // the needles settle
+            const QImage plain = meter.grab().toImage();
+            meter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            QTest::qWait(1500);
+            const QImage marked = meter.grab().toImage();
+            const SMeterWidget::PaintedTextForTest text = meter.multiScaleMarkedTextForTest();
+            std::string detail;
+            const bool placed = labelBeforeText(markPixels(plain, marked, text.box), text, text.scale,
+                                                plain, marked, &detail);
+            report((std::string("multi-scale, ") + c.name + ", " + themeName
+                    + ": an EST label reads before the power reading").c_str(),
+                   placed, detail);
+            meter.setTxPowerQualifier(TxPowerQualifier::Measured);
+            QTest::qWait(1500);
+            const QImage measured = meter.grab().toImage();
+            report((std::string("multi-scale, ") + c.name + ", " + themeName
+                    + ": a measured reading is not marked").c_str(),
+                   meter.multiScaleMarkedTextForTest().box.isEmpty() && measured != marked
+                   && (c.allNeedles || std::string(c.readout) != "Power" || measured == plain));
+        }
+    }
+    // Control: with the power needle down (single needle on SWR) nothing is marked.
+    SMeterWidget meter;
+    meter.setMultiScale(true, false);
+    meter.setTransmitting(true);
+    meter.setTxMode(QStringLiteral("SWR"));
+    meter.setTxMeters(100.0f, 1.3f);
+    meter.resize(252, meter.sizeHint().height());
+    meter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    meter.grab();
+    report("multi-scale, single needle on SWR: no power needle, no mark (control)",
+           meter.multiScaleMarkedTextForTest().box.isEmpty());
+}
+
 void meters()
 {
     SMeterWidget sMeter;
@@ -736,10 +845,42 @@ void meters()
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: power marked as measured",
            sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
+    report("S-meter: a measurement's description says measured, from the one builder",
+           sMeter.accessibleDescription().startsWith(QStringLiteral("Transmit power is measured"))
+           && sMeter.toolTip() == sMeter.accessibleDescription(),
+           sMeter.accessibleDescription().toStdString());
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
-           && sMeter.toolTip().isEmpty() && sMeter.accessibleDescription().isEmpty());
+           && sMeter.toolTip().isEmpty()
+           && sMeter.accessibleDescription()
+                  == QStringLiteral("Signal strength meter, shows S-units or TX power"));
+    // On a dBFS radio the relative level arrives every 100 ms; the qualifier's
+    // description must survive it, and clearing the qualifier must give the
+    // relative level's own description, not a stale one.
+    {
+        SMeterWidget relative;
+        relative.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        relative.setRelativeLevel(-60.0f, 1);
+        relative.setRelativeLevel(-58.0f, 1);
+        report("S-meter, dBFS radio: the estimate's description survives the relative level",
+               relative.accessibleDescription().contains(QStringLiteral("not measured"))
+               && relative.toolTip() == relative.accessibleDescription(),
+               relative.accessibleDescription().toStdString());
+        relative.setTxPowerQualifier(TxPowerQualifier::None);
+        report("S-meter, dBFS radio: clearing the qualifier gives the relative description",
+               relative.accessibleDescription().contains(QStringLiteral("dBFS"))
+               && relative.toolTip().isEmpty(), relative.accessibleDescription().toStdString());
+        relative.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        relative.setLevel(-80.0f);
+        report("S-meter: the estimate's description survives a calibrated level too",
+               relative.accessibleDescription().contains(QStringLiteral("not measured")));
+        relative.setTxPowerQualifier(TxPowerQualifier::None);
+        report("S-meter: clearing it then gives the calibrated meter's description",
+               relative.accessibleDescription()
+                   == QStringLiteral("Signal strength meter, shows S-units or TX power"),
+               relative.accessibleDescription().toStdString());
+    }
 
     CrossNeedleMeterWidget cross;
     cross.setTransmitting(true);
@@ -780,9 +921,13 @@ void meters()
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlainHigh = crossFace(3.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    // Measured and estimated both show no reflected power; only the mark differs.
-    const QRect crossMark = differingPixels(crossMeasured, crossEstimated);
+    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
+    const QRect crossMark = markPixels(crossPlain, crossEstimated, crossUnit.box);
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
+    // Measured and estimated both show no reflected power; only the mark differs.
+    report("cross-needle: a measured reading carries no EST mark",
+           !markPixels(crossMeasured, crossEstimated, crossUnit.box).isEmpty()
+           && differingOutside(crossMeasured, crossEstimated, crossMark) == 0);
     report("cross-needle: the estimate differs from a 1:1 plain face outside the mark",
            differingOutside(crossPlain, crossEstimated, crossMark) > 0);
     const QTransform design = cross.designToWidgetForTest();
@@ -806,8 +951,7 @@ void meters()
            !differingPixels(crossPlain.copy(labelPixels), crossEstimated.copy(labelPixels)).isEmpty(),
            rectText(labelPixels));
     std::string crossMarkDetail;
-    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
-    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossMeasured,
+    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossPlain,
                                                  crossEstimated, &crossMarkDetail);
     report("cross-needle: an EST label as tall as the unit, before the forward unit", crossMarkPlaced,
            crossMarkDetail);
@@ -821,14 +965,14 @@ void meters()
               std::pair{CrossNeedleMeterWidget::FaceTheme::DarkRoomUplight, "DarkRoomUplight"},
               std::pair{CrossNeedleMeterWidget::FaceTheme::GraphiteDark, "GraphiteDark"}}) {
             docked.setFaceTheme(theme);
-            docked.setTxPowerQualifier(TxPowerQualifier::Measured);
-            const QImage themeMeasured = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::None);
+            const QImage themePlain = docked.grab().toImage();
             docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
             const QImage themeEstimated = docked.grab().toImage();
             const CrossNeedleMeterWidget::PaintedTextForTest unit = docked.forwardUnitTextForTest();
             std::string detail;
-            const bool placed = labelBeforeText(differingPixels(themeMeasured, themeEstimated), unit,
-                                                unit.scale, themeMeasured, themeEstimated, &detail);
+            const bool placed = labelBeforeText(markPixels(themePlain, themeEstimated, unit.box), unit,
+                                                unit.scale, themePlain, themeEstimated, &detail);
             report((std::string("cross-needle, docked, ") + name + ": the EST label reads").c_str(),
                    placed, detail);
         }
@@ -842,9 +986,16 @@ void meters()
     report("cross-needle: clearing restores the meter's own description",
            cross.accessibleDescription() == crossDescription,
            cross.accessibleDescription().toStdString());
-    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     report("cross-needle: restored again after a second mark",
+           cross.accessibleDescription() == crossDescription);
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("cross-needle: power marked as measured",
+           cross.accessibleValueText().contains(QStringLiteral("measured amplifier output"))
+           && cross.toolTip().contains(QStringLiteral("measured at the amplifier output")));
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    report("cross-needle: restored after a measured mark",
            cross.accessibleDescription() == crossDescription);
 }
 
@@ -917,6 +1068,7 @@ int main(int argc, char** argv)
     applet();
     meters();
     measureForm();
+    multiScaleMeters();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

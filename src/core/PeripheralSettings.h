@@ -152,11 +152,17 @@ public:
         return deviceObj(device);
     }
 
-    static void setDeviceObject(const QString& device, const QJsonObject& value)
+    // False when the store refused the write; the stored settings are then
+    // unchanged, on disk and in the cache.
+    static bool setDeviceObject(const QString& device, const QJsonObject& value)
     {
-        QJsonObject root = readObj();
-        root[device] = value;
-        write(root);
+        migrateLegacy();
+        return AppSettings::instance().updateAppRow(
+            QString::fromLatin1(kRootKey), [&device, &value](const QString& stored) {
+                QJsonObject root = QJsonDocument::fromJson(stored.toUtf8()).object();
+                root[device] = value;
+                return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact));
+            });
     }
 
     static void removeDevice(const QString& device)

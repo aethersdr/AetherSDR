@@ -6,10 +6,13 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QLoggingCategory>
 #include <QSet>
 
 #include <algorithm>
 #include <cmath>
+
+Q_LOGGING_CATEGORY(lcPassiveAmp, "aether.passiveamp")
 
 namespace AetherSDR {
 
@@ -633,7 +636,10 @@ void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
     const bool wasEstimating = estimating();
     const bool inLineChanged = next.inLine != m_config.inLine;
     m_config = next;
-    PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), m_config.toJson());
+    if (!PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), m_config.toJson())) {
+        qCWarning(lcPassiveAmp) << "Passive amplifier settings were not saved: the settings "
+                                   "store refused the write; they apply to this session only";
+    }
     emit configChanged();
     if (inLineChanged) {
         emit stateChanged();
