@@ -295,7 +295,7 @@ void formText()
            && text.contains(QStringLiteral("wrong band filter"))
            && text.contains(QStringLiteral("failed antenna"))
            && text.contains(QStringLiteral("inline meter after the amplifier"))
-           && text.contains(QStringLiteral("TX meters labelled EST")),
+           && text.contains(QStringLiteral("TX meters labeled EST")),
            text.toStdString());
     report("form: the intro no longer says the reading looks like any other",
            !text.contains(QStringLiteral("looks like any other")));
@@ -408,7 +408,7 @@ void applet()
            && gain->accessibleDescription() == gain->toolTip(),
            gain->text().toStdString());
     QLabel* swr = label(&applet, "passiveAmpSwr");
-    report("applet: SWR is labelled as the radio's input SWR",
+    report("applet: SWR is labeled as the radio's input SWR",
            swr->text() == QStringLiteral("Radio input SWR 1.30")
            && swr->toolTip().contains(QStringLiteral("amplifier input"))
            && swr->accessibleDescription() == swr->toolTip(), swr->text().toStdString());

@@ -101,7 +101,7 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
 
     auto* intro = new QLabel(tr(
         "An amplifier with no data link. AetherSDR estimates its output from the radio's "
-        "forward power and the gain below, and shows it on the TX meters labelled EST. "
+        "forward power and the gain below, and shows it on the TX meters labeled EST. "
         "Nothing here changes what the radio transmits.\n\n"
         "The estimate cannot detect a faulty, bypassed, standby or tripped amplifier, a wrong "
         "band filter or a failed antenna: it keeps showing a normal reading. An inline meter "
@@ -165,7 +165,7 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     addRow(tr("Name:"), m_nameEdit);
 
     m_nominalSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpNominal"),
-        tr("Nominal output"), tr("The amplifier's rated output. Sets the TX meter scale."));
+        tr("Nominal output"), tr("The amplifier's rated output. The TX meter scale turns red from here."));
     addRow(tr("Nominal output:"), m_nominalSpin);
     m_maxOutputSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpMaxOutput"),
         tr("Maximum output"), tr("Where the amplifier saturates. The estimate never exceeds it."));

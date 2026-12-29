@@ -619,8 +619,8 @@ radio**.
 
 ### What the meters show
 
-The TX meters show the amplifier's output, labelled **EST** (estimated) in
-the meter's text colour, on a contrasting backing on the physical meter faces:
+The TX meters show the amplifier's output, labeled **EST** (estimated) in
+the meter's text color, on a contrasting backing on the physical meter faces:
 before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
 on the PWR cross-needle meter. On the multi-scale S-Meter with **All
 needles**, the power needle stays up while the readout shows another scale;
