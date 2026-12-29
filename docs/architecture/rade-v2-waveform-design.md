@@ -2402,19 +2402,28 @@ changes, and it is not evidence for or against a build change.
    (§10.23), forced and radio-side unkeys (§10.24), transmitting on another slice while `RAD2` receives
    (T12, §10.31), the 500 ms deadline passing, before and after the fix that ends the over there (§10.27),
    the 750 ms deadline (T11, §10.33), and a receiver staying in step across 40 ms holes (T17, §10.34).
-6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
-   radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
-   same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
-   FreeDV spot, which select `RAD2` where the radio offers it while SpotHub's **Auto** is on; and the
-   `global.rade` MIDI action, which selects `RAD2` on the TX slice, or on the active slice while a
-   SPLIT badge shows, and, turned off, returns the slice to its earlier mode.
-   Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
+6. **The GUI paths, which have no automated test.** Tried on the FLEX-8400 on 2026-12-29, receive only, on
+   the build of `057f35678`, driven through the automation bridge:
+   - **Display for the radio's own FreeDV waveform** (`FDVU`/`FDVL`), alone and with `RAD2` on another slice:
+     each VFO flag shows its own label, and the applet goes back to FreeDV when `RAD2` stops. Seen without
+     sync only, because no signal for that waveform was on the air.
+   - **Double-clicking a station in FreeDV Reporter, and clicking a FreeDV spot** (a test spot): with SpotHub's
+     **Auto** on, each tunes and selects `RAD2`; with it off, each only tunes.
+   - **A VFO quick-mode button** set to `RAD2`: selects it, also after USB, and the right button is lit.
+   - **The P/CW mic slider** with `RAD2` on the TX slice: it moves, and the radio's own mic level stays put.
+
+   Still open:
+   - **The P/CW level gauge in `RAD2`.** It stayed empty, and so did it in USB, because the room was quiet. It
+     needs someone speaking.
+   - **The `global.rade` MIDI action**, which selects `RAD2` on the TX slice, or on the active slice while a
+     SPLIT badge shows, and, turned off, returns the slice to its earlier mode. Not run, for lack of a
+     MIDI input. Turning it on calls `selectRad2()`, as the Reporter and spot clicks do.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station's transmit state shown, and a received
    station reported before its callsign decodes. Reports with a callsign are done, both ways
    (§10.23).
 8. **Done:** the 0.4 s of receive audio dropped on one weak sync is explained (§10.22). The decoder
    made more audio than the time allowed; no code change.
-9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
+9. **Done:** a `RAD2` screenshot in the user guide: the VFO flag in sync with a station on 20 m.
 10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and overs longer
     than two of 3 s, on a radio. The message itself is done, and tried on a radio in receive.
 11. **DAX and TCI on a `RAD2` slice** (§16 Q8): measured (§10.29) and in the user guide. Not covered:

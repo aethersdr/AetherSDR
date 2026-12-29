@@ -65,6 +65,8 @@ While a slice is in RAD2, its VFO flag shows:
 - the **SNR** in dB, or `---` without sync;
 - the **frequency offset** of the received signal in Hz, while there is sync.
 
+<img src="/img/rade/rad2-vfo-synced.png" width="252" alt="VFO flag for a slice in RAD2, tuned to 14.236.000. Below the antennas and the 1.4K filter width, the RAD2 label has a green sync dot. Under it are the SNR, 13 dB, and the frequency offset, 0 Hz." />
+
 The **RADE Status** applet (button **RADE**, in the applet drawer) shows the same readings and the text received from the other station. Without RAD2 it says "RADE inactive".
 
 A sync dot alone doesn't prove that you are decoding the station. RAD2 can hold sync on a signal you are tuned to wrongly. If the dot is green but you hear no clear speech, check the frequency.
