@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "VuMeterSettings.h"
 
 #include <QWidget>
 #include <QMap>
@@ -29,6 +30,7 @@ namespace AetherSDR {
 class SliceModel;
 class RxApplet;
 class BandApplet;
+class SMeterSettingsDialog;
 class SMeterWidget;
 class CrossNeedleMeterApplet;
 class CrossNeedleMeterWidget;
@@ -106,11 +108,12 @@ public:
     BandApplet*   bandApplet()    { return m_bandApplet; }
     SMeterWidget* sMeterWidget()  { return m_sMeter; }
     CrossNeedleMeterWidget* crossNeedleMeterWidget() const;
-    void setMeterTxValues(float forwardWatts, float swr);
-    void setStandardMeterTxValues(float forwardWatts, float swr);
+    // swrMeasured false: swr is a stand-in for one the source did not report.
+    void setMeterTxValues(float forwardWatts, float swr, bool swrMeasured = true);
+    void setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured);
     void setStandardRadioMeterTxValues(float forwardWatts,
                                        float forwardWattsInstant,
-                                       float swr);
+                                       float swr, bool swrMeasured);
     void setCrossNeedleDirectionalValues(float forwardWatts,
                                          float reflectedWatts,
                                          float swr,
@@ -431,7 +434,7 @@ private:
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
     void persistVuMeterSettings() const;
-    void showStandardMeterContextMenu(QWidget* source, const QPoint& position);
+    void openSMeterSettings();
     static const int kFavoriteCount = 5;
 
     ContainerManager* m_containerMgr{nullptr};
@@ -444,11 +447,8 @@ private:
     QPushButton*     m_vuBtn{nullptr};
     SMeterWidget*    m_sMeter{nullptr};
     CrossNeedleMeterApplet* m_crossNeedleApplet{nullptr};
-    int              m_vuTxSelect{0};
-    int              m_vuRxSelect{0};
-    bool             m_vuPeakHoldEnabled{false};
-    QString          m_vuPeakDecayRate{QStringLiteral("Medium")};
-    QString          m_vuFaceTheme{QStringLiteral("aether-default")};
+    VuMeterSettingsCodec::Snapshot m_vuSettings;
+    QPointer<SMeterSettingsDialog> m_sMeterSettings;
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};

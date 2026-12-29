@@ -139,6 +139,28 @@ void ThemeManager::seedGeneratedDefaults()
     }
     m_tokens.insert("color.meter.crst", QString("#ff4d4d"));
     m_tokens.insert("color.meter.gainReduction", QString("#f2c14e"));
+    m_tokens.insert("color.meter.multiscale.caution", QString("#e8d23a"));
+    m_tokens.insert("color.meter.multiscale.good", QString("#35c46a"));
+    m_tokens.insert("color.meter.multiscale.ink", QString("#f2f2ee"));
+    m_tokens.insert("color.meter.multiscale.needle", QString("#ff2a20"));
+    m_tokens.insert("color.meter.multiscale.needleAlc", QString("#ffffff"));
+    m_tokens.insert("color.meter.multiscale.needleCompression", QString("#35c8ff"));
+    m_tokens.insert("color.meter.multiscale.needleCurrent", QString("#ff6ad5"));
+    m_tokens.insert("color.meter.multiscale.needlePower", QString("#ffa62b"));
+    m_tokens.insert("color.meter.multiscale.needleSwr", QString("#3fe07f"));
+    m_tokens.insert("color.meter.multiscale.needleVoltage", QString("#a98bff"));
+    m_tokens.insert("color.meter.multiscale.onLight.caution", QString("#6e4600"));
+    m_tokens.insert("color.meter.multiscale.onLight.good", QString("#0f5226"));
+    m_tokens.insert("color.meter.multiscale.onLight.ink", QString("#1c1a17"));
+    m_tokens.insert("color.meter.multiscale.onLight.needle", QString("#16130f"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleAlc", QString("#16130f"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleCompression", QString("#07426b"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleCurrent", QString("#820c60"));
+    m_tokens.insert("color.meter.multiscale.onLight.needlePower", QString("#7d2e00"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleSwr", QString("#0c4d20"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleVoltage", QString("#46209a"));
+    m_tokens.insert("color.meter.multiscale.onLight.over", QString("#8e1410"));
+    m_tokens.insert("color.meter.multiscale.over", QString("#ff4a3d"));
     m_tokens.insert("color.meter.peak", QString("#e6f0fa"));
     m_tokens.insert("color.meter.pivot.fill", QString("#050509"));
     m_tokens.insert("color.meter.pivot.glow", QString("#ffb060"));

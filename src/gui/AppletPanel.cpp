@@ -6,11 +6,11 @@
 #include "ComboStyle.h"
 #include "RxApplet.h"
 #include "BandApplet.h"
+#include "SMeterSettingsDialog.h"
 #include "SMeterWidget.h"
 #include "CrossNeedleMeterApplet.h"
 #include "CrossNeedleMeterSettings.h"
 #include "CrossNeedleMeterWidget.h"
-#include "VuMeterSettings.h"
 #include "TunerApplet.h"
 #include "AmpApplet.h"
 #include "DemoApplet.h"
@@ -60,13 +60,9 @@
 #include "MqttApplet.h"
 #endif
 #include "models/SliceModel.h"
-#include <QAction>
-#include <QActionGroup>
-#include <QWidgetAction>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QLabel>
-#include <QMenu>
 #include "core/AppSettings.h"
 #include <QPushButton>
 #include <QScrollArea>
@@ -401,34 +397,11 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_sMeter->setAccessibleName("S-Meter");
     m_sMeter->setAccessibleDescription(
         "Signal strength meter, shows S-units or TX power");
-    m_sMeter->setContextMenuPolicy(Qt::CustomContextMenu);
     contentLayout->addWidget(m_sMeter);
 
-    const MeterSettings::Snapshot meterSettings = loadVuMeterSettings();
-    m_vuTxSelect = meterSettings.txSelect;
-    m_vuRxSelect = meterSettings.rxSelect;
-    m_vuPeakHoldEnabled = meterSettings.peakHoldEnabled;
-    m_vuPeakDecayRate = meterSettings.peakDecayRate;
-    m_vuFaceTheme = MeterSettings::normalizeFaceTheme(meterSettings.faceTheme);
-
-    m_sMeter->setFaceTheme(analogMeterFaceThemeFromId(
-        m_vuFaceTheme, AnalogMeterFaceTheme::AetherDefault));
-    m_sMeter->setTxMode(MeterSettings::txMeterItems()[m_vuTxSelect]);
-    m_sMeter->setRxMode(MeterSettings::rxMeterItems()[m_vuRxSelect]);
-    m_sMeter->setPeakHoldEnabled(m_vuPeakHoldEnabled);
-    m_sMeter->setPeakDecayRate(m_vuPeakDecayRate);
-    if (m_vuPeakDecayRate == QStringLiteral("Fast")) {
-        m_sMeter->setPeakHoldTimeMs(200);
-    } else if (m_vuPeakDecayRate == QStringLiteral("Slow")) {
-        m_sMeter->setPeakHoldTimeMs(1000);
-    } else {
-        m_sMeter->setPeakHoldTimeMs(500);
-    }
-
-    connect(m_sMeter, &QWidget::customContextMenuRequested,
-            this, [this](const QPoint& position) {
-                showStandardMeterContextMenu(m_sMeter, position);
-            });
+    m_vuSettings = loadVuMeterSettings();
+    m_vuSettings.faceTheme = MeterSettings::normalizeFaceTheme(m_vuSettings.faceTheme);
+    SMeterSettingsDialog::applyTo(m_sMeter, m_vuSettings);
 
     // One-shot migration: legacy Applet_ANLG visibility key → Applet_VU.
     // Run before reading Applet_VU so the first launch after upgrade
@@ -447,6 +420,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // tray button toggles its visibility.
     m_sMeterContainer = m_containerMgr->createContainer("VU", "S-Meter");
     m_sMeterContainer->setContent(sMeterContent);
+    connect(m_sMeterContainer->titleBar()->addSettingsButton(tr("Open S-Meter settings")),
+            &QPushButton::clicked, this, &AppletPanel::openSMeterSettings);
     connect(m_sMeterContainer, &ContainerWidget::dockModeChanged,
             m_sMeter, [this](ContainerWidget::DockMode mode) {
                 // Canvas takes the floating presentation (8600 field
@@ -1337,21 +1312,21 @@ CrossNeedleMeterWidget* AppletPanel::crossNeedleMeterWidget() const
     return m_crossNeedleApplet ? m_crossNeedleApplet->meterWidget() : nullptr;
 }
 
-void AppletPanel::setMeterTxValues(float forwardWatts, float swr)
+void AppletPanel::setMeterTxValues(float forwardWatts, float swr, bool swrMeasured)
 {
-    setStandardMeterTxValues(forwardWatts, swr);
+    setStandardMeterTxValues(forwardWatts, swr, swrMeasured);
     m_crossNeedleApplet->setTxMeters(forwardWatts, swr);
 }
 
-void AppletPanel::setStandardMeterTxValues(float forwardWatts, float swr)
+void AppletPanel::setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured)
 {
-    m_sMeter->setTxMeters(forwardWatts, swr);
+    m_sMeter->setTxMeters(forwardWatts, swr, swrMeasured);
 }
 
 void AppletPanel::setStandardRadioMeterTxValues(
-    float forwardWatts, float forwardWattsInstant, float swr)
+    float forwardWatts, float forwardWattsInstant, float swr, bool swrMeasured)
 {
-    m_sMeter->setRadioTxMeters(forwardWatts, forwardWattsInstant, swr);
+    m_sMeter->setRadioTxMeters(forwardWatts, forwardWattsInstant, swr, swrMeasured);
 }
 
 void AppletPanel::setCrossNeedleDirectionalValues(
@@ -1386,133 +1361,26 @@ void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
 
 void AppletPanel::persistVuMeterSettings() const
 {
-    MeterSettings::Snapshot settings;
-    settings.txSelect = m_vuTxSelect;
-    settings.rxSelect = m_vuRxSelect;
-    settings.peakHoldEnabled = m_vuPeakHoldEnabled;
-    settings.peakDecayRate = m_vuPeakDecayRate;
-    settings.faceTheme = m_vuFaceTheme;
-
     AppSettings& appSettings = AppSettings::instance();
     appSettings.setValue(MeterSettings::kSettingsKey,
-                         MeterSettings::encode(settings));
+                         MeterSettings::encode(m_vuSettings));
     appSettings.save();
 }
 
-void AppletPanel::showStandardMeterContextMenu(QWidget* source,
-                                               const QPoint& position)
+void AppletPanel::openSMeterSettings()
 {
-    QMenu menu(source);
-
-    bool firstHeader = true;
-    const auto addHeader = [&menu, &firstHeader](const QString& text) {
-        if (!firstHeader) {
-            menu.addSeparator();
-        }
-        firstHeader = false;
-        QLabel* label = new QLabel(text);
-        label->setStyleSheet(
-            "color:#8090a0; font-size:10px; font-weight:bold; "
-            "padding:4px 8px 2px 8px;");
-        QWidgetAction* action = new QWidgetAction(&menu);
-        action->setDefaultWidget(label);
-        action->setEnabled(false);
-        menu.addAction(action);
-    };
-
-    addHeader(QStringLiteral("Face theme"));
-    QActionGroup* faceThemeGroup = new QActionGroup(&menu);
-    struct FaceThemeAction {
-        const char* label;
-        const char* id;
-        const char* objectName;
-    };
-    static constexpr FaceThemeAction faceThemes[] = {
-        {"Aether default", "aether-default", "standardSMeterAetherFaceThemeAction"},
-        {"Classic warm", "classic-warm", "standardSMeterClassicFaceThemeAction"},
-        {"Dark-room uplight", "dark-room-uplight", "standardSMeterUplightFaceThemeAction"},
-        {"Graphite dark", "graphite-dark", "standardSMeterDarkFaceThemeAction"},
-    };
-    for (const FaceThemeAction& faceTheme : faceThemes) {
-        const QString id = QString::fromLatin1(faceTheme.id);
-        QAction* action = menu.addAction(QString::fromLatin1(faceTheme.label));
-        action->setObjectName(QString::fromLatin1(faceTheme.objectName));
-        action->setCheckable(true);
-        action->setChecked(m_vuFaceTheme == id);
-        faceThemeGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, id]() {
-            m_vuFaceTheme = MeterSettings::normalizeFaceTheme(id);
-            m_sMeter->setFaceTheme(analogMeterFaceThemeFromId(
-                m_vuFaceTheme, AnalogMeterFaceTheme::AetherDefault));
-            persistVuMeterSettings();
-        });
+    if (!m_sMeterSettings) {
+        m_sMeterSettings = new SMeterSettingsDialog(m_vuSettings, m_sMeter, window());
+        connect(m_sMeterSettings, &SMeterSettingsDialog::settingsChanged, this,
+                [this](const MeterSettings::Snapshot& settings) {
+                    m_vuSettings = settings;
+                    SMeterSettingsDialog::applyTo(m_sMeter, m_vuSettings);
+                    persistVuMeterSettings();
+                });
+        connect(m_sMeterSettings, &SMeterSettingsDialog::resetPeakRequested,
+                m_sMeter, &SMeterWidget::resetPeak);
     }
-
-    addHeader(QStringLiteral("TX Select"));
-    QActionGroup* txGroup = new QActionGroup(&menu);
-    for (int i = 0; i < MeterSettings::txMeterItems().size(); ++i) {
-        QAction* action = menu.addAction(MeterSettings::txMeterItems()[i]);
-        action->setCheckable(true);
-        action->setChecked(i == m_vuTxSelect);
-        txGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, i]() {
-            m_vuTxSelect = i;
-            m_sMeter->setTxMode(MeterSettings::txMeterItems()[i]);
-            persistVuMeterSettings();
-        });
-    }
-
-    addHeader(QStringLiteral("RX Select"));
-    QActionGroup* rxGroup = new QActionGroup(&menu);
-    for (int i = 0; i < MeterSettings::rxMeterItems().size(); ++i) {
-        QAction* action = menu.addAction(MeterSettings::rxMeterItems()[i]);
-        action->setCheckable(true);
-        action->setChecked(i == m_vuRxSelect);
-        rxGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, i]() {
-            m_vuRxSelect = i;
-            m_sMeter->setRxMode(MeterSettings::rxMeterItems()[i]);
-            persistVuMeterSettings();
-        });
-    }
-
-    addHeader(QStringLiteral("Peak Hold"));
-    QAction* peakAction = menu.addAction(QStringLiteral("Enabled"));
-    peakAction->setCheckable(true);
-    peakAction->setChecked(m_vuPeakHoldEnabled);
-    connect(peakAction, &QAction::toggled, this, [this](bool enabled) {
-        m_vuPeakHoldEnabled = enabled;
-        m_sMeter->setPeakHoldEnabled(enabled);
-        persistVuMeterSettings();
-    });
-
-    addHeader(QStringLiteral("Decay speed"));
-    QActionGroup* decayGroup = new QActionGroup(&menu);
-    for (const QString& decay : MeterSettings::decayItems()) {
-        QAction* action = menu.addAction(decay);
-        action->setCheckable(true);
-        action->setChecked(decay == m_vuPeakDecayRate);
-        decayGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, decay]() {
-            m_vuPeakDecayRate = decay;
-            m_sMeter->setPeakDecayRate(decay);
-            if (decay == QStringLiteral("Fast")) {
-                m_sMeter->setPeakHoldTimeMs(200);
-            } else if (decay == QStringLiteral("Slow")) {
-                m_sMeter->setPeakHoldTimeMs(1000);
-            } else {
-                m_sMeter->setPeakHoldTimeMs(500);
-            }
-            persistVuMeterSettings();
-        });
-    }
-
-    menu.addSeparator();
-    QAction* resetAction = menu.addAction(QStringLiteral("Reset Peak Hold"));
-    connect(resetAction, &QAction::triggered,
-            m_sMeter, &SMeterWidget::resetPeak);
-
-    menu.exec(source->mapToGlobal(position));
+    m_sMeterSettings->showAndActivate();
 }
 
 void AppletPanel::rebuildStackOrder()
