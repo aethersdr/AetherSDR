@@ -6266,9 +6266,11 @@ add_test(NAME biquad_test COMMAND biquad_test)
 # Socket/device-free tests of the real optional wrappers. The local C API
 # substitutes only apply half-gain and expose sample counts; these tests do
 # not load a downloaded model, SDK pack or GPU and do not claim inference.
-add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
-set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-if(ENABLE_DFNR)
+# Needs only the DeepFilterNet header: nr_test_df_api.cpp stands in for the
+# library, so this also runs when ENABLE_DFNR is OFF. Source packages may omit it.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/deepfilter/include/deep_filter.h")
+    add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
+    set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     add_executable(nr_rate_domain_test
         tests/nr_rate_domain_test.cpp
         tests/nr_test_df_api.cpp
