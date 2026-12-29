@@ -252,6 +252,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // Unkey requested but not yet settled: RF can still be up, although
+    // isRadioTransmitting() is already false.
+    bool  isRadioUnkeying() const { return m_interlockState == QLatin1String("UNKEY_REQUESTED"); }
     // Only a fresh radio idle report after this stop leaves the queue confirms it.
     quint64 stopTuneForRestore();
     bool tuneStopConfirmed(quint64 receipt) const;
