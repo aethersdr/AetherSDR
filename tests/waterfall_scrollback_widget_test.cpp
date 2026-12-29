@@ -48,6 +48,17 @@ struct SpectrumOffscreenTestAccess {
         return sum;
     }
     static int waterfallRows(const SpectrumWidget& w) { return w.m_waterfall.height(); }
+    // Rows of the on-screen 16-bit samples holding any captured code.
+    static int valueRows(const SpectrumWidget& w)
+    {
+        const auto& v = w.m_wfVisibleValues;
+        int rows = 0;
+        for (int y = 0; y < v.height; ++y) {
+            const quint16* row = v.primary.constData() + static_cast<qsizetype>(y) * v.width;
+            rows += std::any_of(row, row + v.width, [](quint16 c) { return c != 0; });
+        }
+        return rows;
+    }
     // Rows drawn in the parked Kiwi stream's picture, while Flex is on screen.
     static int parkedKiwiDrawn(SpectrumWidget& w)
     {
@@ -154,8 +165,9 @@ void testToggleRestartsParked()
     check(Access::drawnRows(w) == 0, "Kiwi parked across Off returns empty",
           Access::drawnRows(w), 0);
     inject(w, 5, true);
-    check(Access::drawnRows(w) == 5 && Access::historyIsValues(w),
-          "Kiwi rows after the return are 16-bit", Access::drawnRows(w), 5);
+    check(Access::drawnRows(w) == 5 && Access::historyIsValues(w) && Access::valueRows(w) == 5,
+          "Kiwi rows after the return are 16-bit, on screen and in the samples",
+          Access::valueRows(w), 5);
 }
 
 // With Scrollback off, Black Level redraws the rows already on screen.
@@ -198,6 +210,9 @@ void testLengthTrimAndEnlarge()
     inject(w, 1, false);
     const int kept = Access::historyRows(w);
     check(kept < 1501 && kept >= 301, "1-minute length trims old rows", kept, 768);
+    const int reachable = Access::maxOffset(w) + Access::waterfallRows(w);
+    check(reachable <= 302, "1-minute length: rewind stops at the rows inside the minute",
+          reachable, 301);
     w.setSpectrumFrac(0.1f);
     Access::settleResize(w);
     settle();
@@ -223,6 +238,78 @@ void testOffWidgetShrinkThenGrow()
     settle();
     check(Access::drawnRows(w) == tall, "Off, window shrunk then restored: every row drawn",
           Access::drawnRows(w), tall);
+}
+
+// Scrollback Off saved for a pan is applied when the next widget loads it.
+void testStartupWithOffSaved()
+{
+    {
+        SpectrumWidget w;
+        prepare(w);
+        w.setWfScrollbackEnabled(false);
+    }
+    SpectrumWidget w;
+    w.resize(1000, 720);
+    w.show();
+    settle();
+    inject(w, 5, false);
+    check(!w.wfScrollbackEnabled() && Access::historyIsValues(w) && Access::maxOffset(w) == 0,
+          "Off saved: the next widget starts with 16-bit rows and no rewind",
+          Access::historyIsValues(w), 1);
+}
+
+int snapInt(const SpectrumWidget& w, const char* key)
+{
+    return w.automationDssSnapshot().value(QString::fromLatin1(key)).toInt();
+}
+
+double snapDouble(const SpectrumWidget& w, const char* key)
+{
+    return w.automationDssSnapshot().value(QString::fromLatin1(key)).toDouble();
+}
+
+// While the waterfall is rewound, the 3D surface keeps showing new rows.
+void test3DLiveWhileRewound()
+{
+    SpectrumWidget w;
+    prepare(w);
+    w.setSpectrumRenderMode(static_cast<int>(SpectrumRenderMode::Mode3D));
+    w.automationDssInjectRows(600, 100, 0, false);
+    w.automationDssSetScrollback(false, 50);
+    w.automationDssInjectRows(3, 420, 0, false);
+    const int pausedPeak = snapInt(w, "dssVisiblePeakBin");
+    w.automationDssSetScrollback(true, 0);
+    check(pausedPeak == 420 && snapInt(w, "dssVisiblePeakBin") == 420,
+          "3D while rewound: the surface shows the new rows", pausedPeak, 420);
+}
+
+// Measured, not asserted against main: with no 3D history, a pan away and
+// back cannot refill bins that went off screen.
+void test3DPanRoundTrip()
+{
+    SpectrumWidget w;
+    prepare(w);
+    w.setSpectrumRenderMode(static_cast<int>(SpectrumRenderMode::Mode3D));
+    w.setFrequencyRangeImmediate(14.1000, 0.008);
+    settle();
+    w.automationDssReset(false);
+    w.automationDssInjectRows(650, 300, 0, false);
+    const int rowsBefore = snapInt(w, "dssVisibleNonFlatRows");
+    w.setFrequencyRangeImmediate(14.1084, 0.008);
+    settle();
+    w.setFrequencyRangeImmediate(14.1000, 0.008);
+    settle();
+    std::printf("MEASURE 3D pan round trip: %d of %d traces with the signal, peak %.0f dBm\n",
+                snapInt(w, "dssVisibleNonFlatRows"), rowsBefore,
+                snapDouble(w, "dssVisiblePeakDbm"));
+    w.automationDssReset(false);
+    w.automationDssInjectRows(650, 300, 0, false);
+    w.setFrequencyRangeImmediate(14.1000, 0.032);
+    settle();
+    w.setFrequencyRangeImmediate(14.1000, 0.008);
+    settle();
+    std::printf("MEASURE 3D zoom out x4 and back: %d traces with the signal, peak %.0f dBm\n",
+                snapInt(w, "dssVisibleNonFlatRows"), snapDouble(w, "dssVisiblePeakDbm"));
 }
 
 // 3D keeps no history: rewinding moves only the waterfall.
@@ -264,6 +351,9 @@ int main(int argc, char** argv)
     testLengthTrimAndEnlarge();
     testOffWidgetShrinkThenGrow();
     test3DKeepsNoHistory();
+    test3DLiveWhileRewound();
+    test3DPanRoundTrip();
+    testStartupWithOffSaved();
     std::printf("waterfall_scrollback_widget_test: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

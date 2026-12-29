@@ -5793,7 +5793,14 @@ int SpectrumWidget::maxWaterfallHistoryOffsetRows() const
     if (!m_wfScrollback.enabled) {
         return 0;
     }
-    return std::max(0, m_wfHistoryRowCount - m_waterfall.height());
+    // Rows kept only to redraw a taller widget are not rewindable: rewind
+    // stops at the slider's length, or one screenful at slow rates.
+    const int reachable = WaterfallScrollback::rowsWithinLength(
+        m_wfHistoryRowCount, m_waterfall.height(), m_wfScrollback.minutes,
+        [this](int age) {
+            return m_wfHistoryTimestamps.value(historyRowIndexForAge(age));
+        });
+    return std::max(0, reachable - m_waterfall.height());
 }
 
 int SpectrumWidget::historyRowIndexForAge(int ageRows) const
@@ -6141,7 +6148,9 @@ void SpectrumWidget::appendDssWaterfallRow(const QVector<float>& binsDbm,
         frameCenterMhz, frameBandwidthMhz, m_centerMhz, m_bandwidthMhz);
 
     // Keep live DSS and retained scrollback DSS on the same waterfall-row cadence.
-    if (m_wfLive && updateLiveSurface) {
+    // 3D keeps no history, so its surface stays live while the waterfall is
+    // rewound.
+    if ((m_wfLive || m_dss.historyCapacityRows() <= 0) && updateLiveSurface) {
         const FrequencyFrame previewBase{
             m_frequencyPreviewBaseCenterMhz,
             panDisplayBandwidthMhz(m_frequencyPreviewBaseBandwidthMhz,
