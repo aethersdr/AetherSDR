@@ -49,6 +49,39 @@ struct SpectrumOffscreenTestAccess {
         return rows;
     }
     static int waterfallRows(const SpectrumWidget& w) { return w.m_waterfall.height(); }
+    // A row written to the Flex stream while it is hidden, the way TX and the
+    // stale-tile fallback write it.
+    static void pushHiddenNativeRow(SpectrumWidget& w, int peakBin)
+    {
+        QVector<float> bins(DssRenderer::kCols, -120.0f);
+        bins[peakBin] = -30.0f;
+        const bool visible = w.beginWaterfallStreamWrite(false);
+        if (!w.m_waterfall.isNull()) {
+            w.pushWaterfallRow(bins, w.m_waterfall.width());
+        }
+        w.endWaterfallStreamWrite(false, visible);
+    }
+    // Brightest column of each of the newest rows on screen.
+    static QVector<int> newestPeaks(const SpectrumWidget& w, int rows)
+    {
+        const QImage& image = w.m_waterfall;
+        QVector<int> peaks;
+        for (int k = 0; k < rows && image.height() > 0; ++k) {
+            const int y = (w.m_wfWriteRow + k) % image.height();
+            const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            int best = 0;
+            int bestX = -1;
+            for (int x = 0; x < image.width(); ++x) {
+                const int v = qRed(line[x]) + qGreen(line[x]) + qBlue(line[x]);
+                if (v > best) {
+                    best = v;
+                    bestX = x;
+                }
+            }
+            peaks.append(bestX);
+        }
+        return peaks;
+    }
     // The resize settle timer's work, done now.
     static void settleResize(SpectrumWidget& w) { w.applySettledResizeBuffers(); }
     static int historyRows(const SpectrumWidget& w) { return w.m_wfHistoryRowCount; }
@@ -200,6 +233,32 @@ void testNativeKiwiNativeThenOff()
           "native -> Kiwi -> native, Off keeps the rows on screen", after, before);
 }
 
+// Advisor: TX or fallback rows drawn into the parked Flex picture while Kiwi
+// shows must survive a redraw after the return, not be replaced by older rows.
+void testHiddenRowsSurviveRedraw()
+{
+    SpectrumWidget w;
+    prepare(w);
+    inject(w, 600, false);
+    inject(w, 300, true);
+    for (int i = 0; i < 20; ++i) {
+        Access::pushHiddenNativeRow(w, 100);   // one column, unlike the injected rows
+    }
+    w.setKiwiSdrWaterfallActive(false);
+    const QVector<int> before = Access::newestPeaks(w, 10);
+    w.setWfScrollbackEnabled(false);
+    const QVector<int> after = Access::newestPeaks(w, 10);
+    const bool hiddenNewest = !before.isEmpty() && before.first() > 0
+        && std::all_of(before.cbegin(), before.cend(),
+                       [&before](int x) { return x == before.first(); });
+    check(hiddenNewest, "after the return, the newest rows are the ones drawn while hidden",
+          before.value(9), before.value(0));
+    check(hiddenNewest && after == before,
+          "rows drawn while hidden are still the newest after a redraw",
+          after.value(0), before.value(0));
+    check(Access::maxOffset(w) == 0, "hidden rows are not rewindable", Access::maxOffset(w), 0);
+}
+
 // rfoust 2: a waterfall shorter than the 3D surface keeps a whole surface
 // through On, rewind and Live, and rewind reaches only the new rows.
 void testShortWaterfall3D()
@@ -313,6 +372,7 @@ int main(int argc, char** argv)
     testKiwiReturnThenRecolor();
     testKiwiOffWhileParked();
     testNativeKiwiNativeThenOff();
+    testHiddenRowsSurviveRedraw();
     testShortWaterfall3D();
     testKiwi3DPairedCounts();
     testEnlargeAtShortLength();

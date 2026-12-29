@@ -6468,12 +6468,10 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
                                       const WaterfallValue::RowSamples& values)
 {
     m_wfIncomingTimestampMs = timestampMs;
-    // A hidden Flex/Kiwi source keeps only its small viewport and 96-row live
-    // DSS surface warm. Retained scrollback belongs to the visible source; it
-    // is rebuilt from new rows after a source switch (#4081, #4083).
-    if (!m_waterfallWriteVisible) {
-        return;
-    }
+    // A hidden Flex/Kiwi source keeps its redraw rows in step with the picture
+    // it still draws (TX and fallback rows), but no scrollback: rewind on its
+    // return starts from the rows on screen (#4081, #4083).
+    const bool hidden = !m_waterfallWriteVisible;
 
     QElapsedTimer timer;
     timer.start();
@@ -6543,6 +6541,12 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
     if (m_wfHistoryRowCount < h) {
         ++m_wfHistoryRowCount;
     }
+    if (hidden) {
+        m_wfSeekableRows = std::min(m_wfSeekableRows, m_waterfall.height());
+        keepNewestWaterfallHistoryRows(
+            std::min(m_wfHistoryRowCount, minimumWaterfallHistoryRows()));
+        return;
+    }
     m_wfSeekableRows = std::min(m_wfSeekableRows + 1, m_wfHistoryRowCount);
     if (m_wfRowsSinceRateChange < h) {
         ++m_wfRowsSinceRateChange;
@@ -6555,9 +6559,8 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
     m_panStats.waterfallHistoryRowUs +=
         static_cast<quint64>(timer.nsecsElapsed() / 1000);
     ++m_panStats.waterfallHistoryRows;
-    // No hidden-history counter: appendHistoryRow early-returns for a hidden
-    // source above, so compact intensity history is only written for the
-    // visible one.
+    // No hidden-history counter: a hidden source returns above, so these count
+    // the visible source's rows only.
 }
 
 // Copy one history scanline into the viewport, remapping its columns from the
