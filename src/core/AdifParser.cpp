@@ -158,7 +158,7 @@ QVector<QsoRecord> AdifParser::parse(const QByteArray& data)
         rec.modeGroup = normaliseMode(mode, submode);
         // FT4 is logged as MODE MFSK with SUBMODE FT4.
         const bool fromSubmode = mode.isEmpty() || mode.compare(QLatin1String("MFSK"), Qt::CaseInsensitive) == 0;
-        rec.mode = (fromSubmode ? submode : mode).toUpper();
+        rec.mode = (fromSubmode && !submode.isEmpty() ? submode : mode).toUpper();
         const QString grid = recordFields.value("GRIDSQUARE").trimmed().toUpper();
         if (grid.size() >= 4) { rec.gridsquare = grid.left(4); }
         rec.qsoDate = QDate::fromString(recordFields.value("QSO_DATE").trimmed(), QStringLiteral("yyyyMMdd"));

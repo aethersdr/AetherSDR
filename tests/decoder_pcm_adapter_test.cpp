@@ -428,6 +428,13 @@ void captureTime()
     check(blocks[50].captureMs == kT0 + 500 && blocks[99].captureMs == kT0 + 990,
           "capture: later blocks advance by the sample count");
 
+    // The producers in the app give no time of their own: the steady stamp is then producedNs().
+    PcmProducer live;
+    live.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 18, 21);
+    const auto stamped = live.produce(tenMs);
+    check(stamped && stamped->producedSteadyMs() == stamped->producedNs() / 1'000'000,
+          "capture: without a given time, the steady stamp is producedNs() in ms");
+
     // A burst: 20 frames handed over late and together (a stalled network thread), then on time.
     // Processing is not involved at all; only the stamps are. The least delayed frame wins.
     PcmProducer burst;

@@ -36,7 +36,8 @@ inline QString normalized(const QString& call)
 
 // The call a station is known by, without a prefix or suffix: the longest part of a
 // compound call that has a letter and a digit, the later one of two as long (a prefix comes
-// first, and VP2E is as long as W1AW). "W1/K1ABC/P" -> "K1ABC".
+// first, and VP2E is as long as W1AW). "W1/K1ABC/P" -> "K1ABC". Length can't tell a prefix that
+// is longer than the call, or as long and after it: "W1AW/VP2E" -> "VP2E".
 inline QString baseCall(const QString& call)
 {
     QString best;

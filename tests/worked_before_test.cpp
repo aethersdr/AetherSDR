@@ -49,15 +49,17 @@ void adifFields(const QTemporaryDir& dir)
         + qso("K2ABC", "40m", "SSB", "FN", "2026")
         + "<CALL:5>K5ABC<BAND:3>20m<MODE:4>MFSK<SUBMODE:3>ft4<EOR>\n"
         + "<CALL:5>K6ABC<BAND:3>20m<SUBMODE:3>FT8<EOR>\n"
-        + "<CALL:5>K7ABC<BAND:3>20m<MODE:3>SSB<SUBMODE:3>USB<EOR>\n");
-    check(log.size() == 6, "all records parse");
-    if (log.size() != 6) { return; }
+        + "<CALL:5>K7ABC<BAND:3>20m<MODE:3>SSB<SUBMODE:3>USB<EOR>\n"
+        + "<CALL:5>K8ABC<BAND:3>20m<MODE:4>mfsk<EOR>\n");
+    check(log.size() == 7, "all records parse");
+    if (log.size() != 7) { return; }
     check(log[0].gridsquare == "IO91" && log[0].qsoDate == QDate(2026, 12, 7), "grid (4 characters) and date");
     check(log[1].gridsquare.isEmpty() && !log[1].qsoDate.isValid(), "absent fields stay empty");
     check(log[2].gridsquare.isEmpty() && !log[2].qsoDate.isValid(), "fields too short are ignored");
     check(log[3].mode == "FT4" && log[3].modeGroup == "DATA", "MODE MFSK, SUBMODE FT4 is FT4");
     check(log[4].mode == "FT8", "SUBMODE stands in for an absent MODE");
     check(log[5].mode == "SSB", "another MODE is not replaced by its SUBMODE");
+    check(log[6].mode == "MFSK" && log[6].modeGroup == "DATA", "MODE MFSK without a SUBMODE is MFSK");
 }
 
 void questions(const QTemporaryDir& dir, const CtyDatParser& cty)
