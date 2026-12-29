@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 324 touchpoint headers (255 core, 69 models) — 324/324 tagged, 0/324 converted.
+**Totals:** 325 touchpoint headers (256 core, 69 models) — 325/325 tagged, 0/325 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -110,7 +110,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/MicrohamTrioSettings.h` | 1 | peripheral(microhamtrio) — Where the microHAM TRIO antenna switch's configuration is kept: its address and port under Peripherals.trio in the Peripherals settings blob, beside the row's AutoConnect, and the radio-scoped TrioBinding feature document naming the Trio radio port a radio is cabled to. Peripheral accessory configuration, not radio state. | unconverted |
 | `core/MidiControlManager.h` | 3 | ui-support — RtMidi input-device manager (ports, bindings, MIDI Learn) driving client setters; control-surface plumbing | unconverted |
 | `core/MidiSettings.h` | 3 | ui-support — MIDI controller binding/profile persistence (XML files) — client input-device config, not radio state. | unconverted |
-| `core/MiniPanSettings.h` | 1 | ui-support — Client-side persistence for the mini-pan applet span; UI configuration, not radio-owned state or a daemon protocol resource. | unconverted |
+| `core/MiniPanSettings.h` | 4 | ui-support — Client-side persistence for the mini-pan applet's span and display settings; UI configuration, not radio-owned state or a daemon protocol resource. | unconverted |
 | `core/MqttAntennaAlias.h` | 3 | ui-support — MQTT topic parsing/queue for antenna-alias pushes from a broker; external integration plumbing, not radio state | unconverted |
 | `core/MqttClient.h` | 3 | ui-support — Generic libmosquitto MQTT pub/sub wrapper for external integrations; no radio state, needs a home not a protocol msg | unconverted |
 | `core/MqttRadioState.h` | 1 | ui-support — Pure payload builder for the MQTT aethersdr/radio/state topic; external integration plumbing, not radio state | unconverted |
@@ -186,7 +186,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/TailnetShimTokenStore.h` | 3 | peripheral(tailnet-shim) — OS-keychain storage of the tailnet shim's admin token, keyed by the Flex chassis serial (RFC #6271). Not SmartSDR wire: AetherSDR's own HTTP API to a separate service (the shim) that happens to run in the radio's container runtime, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/PgxlConnection.h). | unconverted |
 | `core/TciServer.h` | 4 | mixed(flex) — TCI WebSocket server for WSJT-X et al: protocol surface is canonical radio state, but audio/IQ rides Flex DAX | unconverted |
 | `core/TgxlConnection.h` | 4 | peripheral(4o3a) — Direct TCP client for the 4O3A Tuner Genius XL (port 9010, relay/autotune), reverse-engineered from the 4O3A management app — a standalone accessory transport, not SmartSDR. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam (reclassified from vendor(flex), #4087 follow-up). | unconverted |
-| `core/ThemeManager.h` | 210 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
+| `core/ThemeManager.h` | 211 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
 | `core/ThreadCpuRing.h` | 2 | ui-support — Short host-thread CPU history used by Runtime Monitor peak and sparkline presentation. Diagnostic UI support, not radio state. | unconverted |
 | `core/TimeFrameVoter.h` | 1 | universal — Shared AetherClock time-frame types plus confidence-weighted cross-frame bit voting over a sliding window. Map-agnostic pure DSP/logic — no Qt, no GUI, no vendor ties. | unconverted |
 | `core/TxKeyingMarker.h` | 19 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
@@ -250,7 +250,8 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/backends/sim/NoiseMixer.h` | 1 | vendor(sim) — Demo-mode synthetic AUDIO engine (RFC #4288 Phase 2b) — additive HF-noise and signal channels feeding SimBackend's audioFrameReady. Backend-internal generator reached from DemoApplet.cpp; family-specific below-seam code, frozen into the EB3 baseline. Demo-mode controls should reach it through an extension namespace, not the concrete type. | unconverted |
 | `core/backends/sim/SimBackend.h` | 3 | vendor(sim) — The synthetic demo backend (#4473) — a concrete IRadioBackend implementor that generates its own audio and spectrum, RX-only by construction (Principle VI). Reached today from ConnectionPanel.cpp, MainWindow.cpp and MainWindow_Session.cpp; pre-existing coupling, frozen into the EB3 baseline. The UI should select it through RadioModel::makeBackend()'s family string, never the concrete type. | unconverted |
 | `core/control/AppControlHost.h` | 1 | universal — The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp. | unconverted |
-| `core/dsp/SpectralEnvelope.h` | 1 | ui-support — Cepstral true envelope of a dB trace for the panadapter's FFT De-comb display option; pure DSP on the drawn trace, no radio state. | unconverted |
+| `core/dsp/SpectralEnvelope.h` | 2 | ui-support — Cepstral true envelope of a dB trace for the panadapter's FFT De-comb display option; pure DSP on the drawn trace, no radio state. | unconverted |
+| `core/dsp/SpectrumTemporalAverage.h` | 1 | ui-support — Temporal averaging of the frames the mini-pan draws, with its own FFT AVG setting; pure DSP on the drawn trace, no radio state. | unconverted |
 | `core/pms/PmsMailbox.h` | 1 | universal — Packet personal-message-system mailbox store/logic; radio-agnostic operating feature. | unconverted |
 | `core/tnc/AgwpeServer.h` | 1 | ui-support — AGWPE-over-TCP server: one client, one AX.25 session on an Ax25Connection. The AetherModem window reads its link only to drop transmit-queue frames the session already has acknowledged; owned by core/tnc/AgwpeService.h. Radio-agnostic (RFC #7715). | unconverted |
 | `core/tnc/AgwpeService.h` | 2 | ui-support — AGWPE-over-TCP host port (loopback) letting Pat/Winlink and other AGWPE clients run connected-mode AX.25 over the TNC; non-GUI owner of the server, its settings, per-client TxController and frame routing. External integration like core/tnc/KissTncServer.h; radio-agnostic (RFC #7715). | unconverted |

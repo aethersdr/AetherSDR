@@ -2,7 +2,7 @@
 
 Design record for the mini-pan as shipped.
 
-A small ±5/±10 kHz view of the spectrum around the active VFO, living in the
+A small ±3/±5/±10 kHz view of the spectrum around the active VFO, living in the
 applet panel and floatable into its own window — usable when the main
 panadapter is hidden (Minimal Mode) or alongside contest-logging software.
 
@@ -11,7 +11,7 @@ panadapter is hidden (Minimal Mode) or alongside contest-logging software.
 ## 1. It is a view, not a radio object
 
 The mini-pan **creates nothing on the radio**. It re-slices the FFT frames the
-active slice's panadapter is already streaming down to a ±5 or ±10 kHz window
+active slice's panadapter is already streaming down to a ±3, ±5 or ±10 kHz window
 around that slice's passband.
 
 No dedicated panadapter, no slice. That is the whole architecture, and it is
@@ -81,37 +81,40 @@ launch, and it had to be specially re-adopted across every reconnect (#4566).
 Every defect found in that PR traced back to owning a radio object. A view that
 owns nothing cannot have any of them.
 
-### Appearance follows the main pan
+### Display settings are its own
 
-The mini-pan is a magnifier on the main trace, so it renders with the main
-pan's Display settings rather than its own:
+The mini-pan has its own copy of the Display panel's trace settings, opened from
+the gear in its title bar (`MiniPanSettingsDialog`) and applied by `MiniPanTrace`.
+Changing a panadapter's FFT Smooth, De-comb, FFT Line, FFT Fill, Heat Map or Grid
+does not change the mini-pan, and the reverse.
 
-| Display control | How it reaches the mini-pan |
+| Setting | How it works |
 |---|---|
-| FFT AVG | radio-side pan property (`display pan set … average=`) — already in the bins |
-| FFT FPS | radio-side (`requestPanDisplayRates`) — frames arrive at that rate |
-| FFT Line (colour, width) | mirrored from the source pan's `SpectrumWidget` |
-| FFT Fill (colour, alpha) | mirrored from the source pan's `SpectrumWidget` |
-| FFT Floor + FFT Scale | mirrored from the widget's `refLevel()` / `dynamicRange()` |
-| Heat Map | mirrored; the ramp itself is shared (`gui/FftHeatMap.h`) |
-| Grid | mirrored — same token, dotted pen and dB ladder (`gui/SpectrumGrid.h`) |
+| FFT AVG, Wt Avg | `SpectrumTemporalAverage` over the received frames, in the client |
+| FFT FPS | a ceiling on drawn frames; every frame still feeds the average |
+| FFT Smooth | sized in mini-pan pixels, over the visible window only |
+| De-comb Hz | the main pan's algorithm (`FftTraceDecomb.h`), over the whole frame |
+| FFT Line, FFT Fill, Heat Map, Grid | `MiniPanScope` setters |
+| Peak Hold + color + decay | per source bin, after De-comb and before FFT Smooth; follows a retuned pan by whole bins, starts afresh on another pan, and counts frames FFT FPS does not draw |
+| Max Scale + Fixed | the dBm level at the top; with FFT Floor on Auto the range stretches between the two, and a top at or below the noise floor wins over FFT Floor |
+| FFT Floor + Auto | places the frame's noise floor, keeping the main pan's dB range |
 
-The first two need no code at all — re-slicing the same pan's frames carries
-them. The rest are pulled per frame in `feedMiniPanFromPanFrame` rather than
-wired signal-by-signal: the reads are plain members, the scope's setters are
-change-gated, and pulling cannot drift out of sync or miss a control nobody
-remembered to connect.
+Two things still come from the main pan, because they are in the frames or the
+scale rather than in a setting:
 
-The vertical window is the **widget's** `refLevel()` / `dynamicRange()`, not
-the pan's `min_dbm`/`max_dbm`. FFT Floor slides `refLevel` client-side
-(`applyNoiseFloorAutoAdjust`) and only pushes a damped, thresholded dBm range
-to the radio afterwards — so mirroring the model tracks a lagging echo rather
-than the scale the main pan is drawing with, and the floor slider appears to do
-nothing in the mini-pan. `PanadapterModel::minDbm()/maxDbm()` is the fallback
-for a pan with no applet in the stack.
+- **The main pan's FFT AVG and FFT FPS.** Where the radio or backend averages
+  (`display pan set … average=`), the frames arrive averaged and that cannot be
+  undone, so it is a minimum. Removing it would need a dedicated pan, which is the
+  architecture rejected above.
+- **The ends of the dBm scale that Max Scale and FFT Floor do not set.** For those it
+  uses the widget's `refLevel()` / `dynamicRange()`. Not the pan's
+  `min_dbm`/`max_dbm`: FFT Floor slides `refLevel` client-side and the radio's range
+  only follows it. `PanadapterModel::minDbm()/maxDbm()` is the fallback for a pan
+  with no applet in the stack.
 
-The scope does **no** local auto-scaling — a second opinion on the noise floor
-would disagree with the main pan about how tall a signal is.
+The first frame ever drawn copies the main pan's colors, line, fill, Heat Map and
+Grid (`MiniPanApplet::adoptAppearance`), so the mini-pan starts out matching.
+Averaging and smoothing are not copied.
 
 The heat-map ramp (`gui/FftHeatMap.h`) and the dB grid ladder
 (`gui/SpectrumGrid.h`) are shared with `SpectrumWidget` rather than copied: two
@@ -126,7 +129,7 @@ Both grids now read `color.spectrum.grid`. The main pan previously drew with
 `color.background.1` while *declaring* `color.spectrum.grid` in its token list,
 so the token named for the job was the one nothing used.
 
-Only the chrome the main pan has no equivalent of — the passband band, the
+Only the chrome with no setting of its own — the passband band, the
 centre hairline, the ±span labels, the grid — stays on theme tokens.
 
 ---
@@ -157,6 +160,8 @@ the standard `ContainerTitleBar`.
 | Scope render | `src/gui/MiniPanScope.{h,cpp}` | Filled trace, centre hairline, passband band, ±span labels. Paints from theme tokens. |
 | Re-slice | `src/gui/MiniPanReslice.h` | Pure function; unit-tested without a radio or a widget. |
 | Settings | `src/core/MiniPanSettings.{h,cpp}` | One nested `MiniPan` object (Principle V). |
+| Trace pipeline | `src/gui/MiniPanTrace.{h,cpp}` | Average, de-comb, smooth, floor, re-slice, with the mini-pan's settings. |
+| Settings window | `src/gui/MiniPanSettingsDialog.{h,cpp}` | Non-modal `CanonWindow`, opened from the title bar gear. |
 | Glue | `MainWindow.cpp`, `MainWindow_Session.cpp` | Feed, and centre/passband from the followed VFO. |
 
 `SpectrumWidget` is deliberately not reused: it exposes no way to strip its
@@ -184,10 +189,10 @@ tuning needs no debounce.
 
 ## 5. Persistence
 
-Only the ±5/±10 kHz span is feature-owned, and it lives as one nested `MiniPan`
-object in `AppSettings` per Constitution Principle V — never flat keys. The
-accessor validates it, so a hand-edited value can only ever be one of the two
-spans the menu offers.
+The ±3/±5/±10 kHz span and the display settings are feature-owned, and live as one
+nested `MiniPan` object in `AppSettings` per Constitution Principle V — never flat
+keys. The accessors validate every field, so a hand-edited value can only ever be
+one the settings window offers.
 
 Geometry, visibility and always-on-top belong to the container framework, which
 already owns them for every applet; keeping copies here would be a second
