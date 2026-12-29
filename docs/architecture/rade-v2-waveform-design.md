@@ -2656,8 +2656,8 @@ Opus patch, compiled by each platform's compiler and linker.
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
-| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass; with `main` merged in, 39 of 39 selected test runs pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass |
+| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass; with `main` merged in, 39 of 39 selected test runs pass at `94b8c4e8d`, and 71 of 73 at `057f35678` (below) | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail; at `057f35678`, 1,276 of 1,290 pass, 11 skipped, 3 fail (below) | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass; at `057f35678`, 33 of 33 |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
@@ -2667,6 +2667,14 @@ Opus patch, compiled by each platform's compiler and linker.
 - **After the V1 deletion, Linux, 2026-12-24** (Debian 13, GCC 16.2, Qt 6.12). The three failures are
   `theme_editor_dialog_test`, `pgxl_panel_test` and `vfo_frequency_size_test`. They fail the same way on
   plain `main` on that machine, and pass on Windows. CI's Linux and Windows jobs also pass.
+- **At `057f35678`, 2026-12-29**, with `main` at `d3dfd75d8` and the late-audio fix (§9) merged in:
+  - Linux's three failures are `theme_editor_dialog_test`, `vfo_frequency_size_test` and
+    `radio_setup_operations_test`. All three also fail on plain `main` at `d3dfd75d8`. The last is new since
+    the run before.
+  - Windows has two failures. `freedv_reporter_message_test` fails as below. It was not run again on this
+    `main`, but the test and the window's code are the same there. `radio_setup_operations_test` fails in the
+    same three cases as on Linux; plain `main` was not run on Windows for it.
+  - `rade_v2_controller_test` passed 20 of 20 times on Linux with every processor core busy.
 - **V2 off again, Windows, at `6833d4b5b`:** of the two failures, `freedv_reporter_message_test` also
   fails on plain `main` (below). `voice_keyer_radio_test` failed on a file another test had left in a
   voice keyer slot, and passes with the file removed.
