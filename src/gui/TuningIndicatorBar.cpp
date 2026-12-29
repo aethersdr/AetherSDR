@@ -41,7 +41,7 @@ public:
     QString text(QAccessible::Text textType) const override
     {
         const auto* bar = qobject_cast<const TuningIndicatorBar*>(widget());
-        if (bar && textType == QAccessible::Value) {
+        if (bar && bar->isShown() && textType == QAccessible::Value) {
             return bar->accessibleValueText();
         }
         return QAccessibleWidget::text(textType);

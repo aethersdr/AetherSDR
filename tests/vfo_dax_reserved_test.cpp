@@ -10,6 +10,7 @@
 #include "gui/VfoWidget.h"
 #include "models/RadioModel.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
 #include <QImage>
@@ -84,6 +85,9 @@ private slots:
         QCOMPARE(bar->sizeHint().width(), 0);
         QCOMPARE(bar->toolTip(), QString());
         QCOMPARE(bar->accessibleDescription(), QString());
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(bar);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->text(QAccessible::Value), QString());
 
         // A reading that arrives while suppressed is kept, not shown.
         reading.state = State::Off;

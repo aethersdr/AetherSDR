@@ -3,6 +3,7 @@
 #include "core/ThemeManager.h"
 #include "core/backends/SliceDelta.h"
 #include "gui/VfoDisplayDefaults.h"
+#include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
 #include "models/SliceModel.h"
 
@@ -10,6 +11,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -174,6 +176,29 @@ private slots:
 
         flag.vfo->setCollapsed(false);
         QVERIFY(flag.label()->sizeHint().width() <= flag.label()->width());
+    }
+
+    void readoutFitsBesideTheTuningBar_data() { everyDigitFits_data(); }
+    void readoutFitsBesideTheTuningBar()
+    {
+        QFETCH(Size, size);
+        QFETCH(double, mhz);
+
+        QWidget pan;
+        pan.resize(kPanWidth, 600);
+        Flag flag(&pan);
+        flag.slice->setFrequency(mhz);
+        pan.show();
+        flag.vfo->setFrequencySize(size);
+        TuningIndicatorModel::Reading reading;
+        reading.state = TuningIndicatorModel::State::Centered;
+        flag.vfo->tuningIndicatorBar()->setReading(reading);
+        flag.vfo->layout()->activate();
+
+        const QRect stackInFlag(flag.stack()->mapTo(flag.vfo, QPoint(0, 0)), flag.stack()->size());
+        QVERIFY2(flag.vfo->rect().contains(stackInFlag),
+                 qPrintable(QStringLiteral("readout ends at %1 in a %2 px flag")
+                                .arg(stackInFlag.right() + 1).arg(flag.vfo->width())));
     }
 
     void liveChangeReachesOpenAndLaterFlags()
