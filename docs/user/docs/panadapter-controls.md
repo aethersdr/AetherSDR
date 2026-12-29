@@ -172,13 +172,36 @@ When a slice is outside the visible span, an indicator at the edge shows its let
 
 ### Mini-Pan
 
-**Mini-Pan** is a narrow, K4-style spectrum of the active slice in an applet (button **MINI**, off by default). It shows a ±5 kHz window by default, or ±10 kHz; right-click it to choose. The window is centered on the slice's passband (on SSB that is offset from the carrier); a hairline and readout mark the carrier.
+**Mini-Pan** is a narrow, K4-style spectrum of the active slice in an applet (button **MINI**, off by default). It shows a ±5 kHz window by default, or ±3 or ±10 kHz; right-click it to choose. The window is centered on the slice's passband (on SSB that is offset from the carrier); a hairline and readout mark the carrier.
 
-It re-uses the main panadapter's data, so it uses no extra radio panadapter or slice, and its detail follows the main pan's zoom. It is an applet rather than a menu item so it is available in Minimal Mode; float it from its title bar to keep it on top of a logging program.
+It re-uses the main panadapter's data, so it uses no extra radio panadapter or slice, and its detail follows the main pan's zoom: zoom the main pan in for a finer mini-pan. It is an applet rather than a menu item so it is available in Minimal Mode; float it from its title bar to keep it on top of a logging program.
 
 <img src="/img/screens/mini-pan-applet.png" width="248" alt="Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom." />
 
 *The Mini-Pan applet: a small spectrum view of the slice's passband.*
+
+#### Mini-Pan settings
+
+Click the gear in the applet's title bar to open **Mini-Pan Settings**. The window can stay open while you operate, and changes apply at once. These settings belong to the mini-pan alone: changing them does not affect a panadapter, and changing a panadapter's smoothing, colors or grid does not affect the mini-pan. The first time you use it, the mini-pan copies the main pan's colors, line, fill, **Heat Map** and **Grid**.
+
+<img src="/img/screens/mini-pan-settings.png" width="300" alt="Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right." />
+
+*Mini-Pan Settings, opened from the gear in the applet's title bar.*
+
+| Control | Range / default | What it does |
+|---------|-----------------|-------------|
+| **±3 kHz / ±5 kHz / ±10 kHz** | ±5 kHz | The span, the same choice as on the right-click menu. |
+| **Heat Map**, **Grid** | On | As on the Display panel. |
+| **FFT AVG** | Off–100, default Off | Averages the mini-pan over time. The main pan's **FFT AVG** is already in the data the mini-pan receives, so the two add up; set the main pan's to 0 for the mini-pan's to have full control. |
+| **Wt Avg** | Off | Averages in dB instead of power, so the trace settles sooner after a signal stops. Needs **FFT AVG** on. |
+| **FFT FPS** | 5–60, default 60 | The most frames per second the mini-pan draws. It never draws faster than the main pan's **FFT FPS**. |
+| **FFT Smooth** | Off–16 px, default Off | Smooths across frequency, in mini-pan pixels, so it does not change with the main pan's zoom. |
+| **De-comb Hz** | Off–600 Hz, default Off | As on the Display panel. |
+| **FFT Line**, **FFT Fill** | 1.0 px, 70 | Trace thickness and fill opacity, each with a color button. |
+| **Peak Hold** + **On** | Hold–60 dB/s, default 10; off | With **On** ticked, draws a line at the highest recent level on each frequency. It is amber unless you pick another color with the color button. The slider sets how fast it falls; at **Hold** it never falls. Turn it off and on again to clear it. |
+| **Max Scale** + **Fixed** | -120 to 20 dBm; Fixed off | The signal level at the top of the mini-pan. Lower it to make weak signals taller. Moving the slider turns on **Fixed**; with it off, the top follows the main pan's dBm scale. If you set it at or below the noise floor, **FFT Floor Auto** can't hold its height. |
+| **FFT Floor** + **Auto** | 1–99, default 75; Auto off | With **Auto** on, keeps the noise floor at this height (% from top). With it off, the bottom of the mini-pan follows the main pan's dBm scale. |
+| **Reset to Defaults** | | Resets every setting in this window. |
 
 ### Band applet
 

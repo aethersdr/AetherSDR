@@ -101,7 +101,7 @@ DeepRTTY ([e04/DeepRTTY](https://github.com/e04/DeepRTTY)) reads whole stretches
 - When a station finishes, wait for its last text before you tune, or change **REV** or **Mark**: text that has not appeared yet is lost. Allow about 3 seconds, or more with a longer [decode interval](#deeprtty-decoder-settings).
 - It takes some processor time, more than the other two decoders. If the stats bar keeps going back to **Listening** when you have not tuned or changed a setting, the computer may not be keeping up, and some text is lost. Choose a longer [decode interval](#deeprtty-decoder-settings).
 
-Its model is not part of the AetherSDR download. The first time you select DeepRTTY, AetherSDR downloads the model (about 14 MB) from its own published source and checks it; the stats bar shows the progress. **Cancel** stops the download, and **Retry** appears if it fails. After that the model is kept and works offline. If the stats bar shows **Model unavailable**, choose another decoder.
+Its model is not part of the AetherSDR download. The first time you select DeepRTTY, AetherSDR downloads the model (about 14 MB) from its own published source and checks it; the stats bar shows the progress. **Cancel** stops the download, and **Retry** appears if it fails or you cancel it. A canceled download does not start again until you click **Retry**, switch to another decoder and back, or restart AetherSDR. After that the model is kept and works offline. If the stats bar shows **Model unavailable**, choose another decoder.
 
 If **Baud** or **Shift** is set to something else, the stats bar says so and no text is printed. Because the model gives no signal-to-noise figure, the bar shows how late the text is in place of the dB figure.
 

@@ -58,6 +58,7 @@ private:
     bool m_started{false};
     bool m_preparing{false};
     bool m_canRetry{false};
+    bool m_canceled{false};   // outlives stop(); only Retry clears it
     bool m_ready{false};   // the worker loaded the model
     bool m_listening{true};   // the first window since the last restart is still filling
     QString m_status;
