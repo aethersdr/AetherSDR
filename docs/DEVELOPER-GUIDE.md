@@ -14,6 +14,74 @@ facing condensation.
 
 ---
 
+## ONNX Runtime setup
+
+The ONNX setup scripts pin the same runtime version as sherpa-onnx. If the
+Windows x64 or Apple Silicon GitHub release asset returns HTTP 404 or 410,
+setup uses Microsoft's official NuGet package for that exact version, with a
+separate pinned SHA-256. This fallback requires Python 3.9 or newer. It stages
+only that platform's native library, the C/C++ headers and license notices;
+it does not install .NET or the managed ONNX runtime. Other download failures
+and checksum mismatches stop setup. Intel macOS retains its existing setup
+and feature support.
+
+---
+
+## Native credential qualification
+
+Normal tests inject the credential backend. To exercise the production token
+store and persistence transaction against the current user's real OS keychain,
+configure with `-DAETHER_NATIVE_CREDENTIAL_QUALIFICATION=ON`, build
+`native_credential_probe`, and run:
+
+```bash
+python3 tools/qualify_native_credentials.py \
+  --binary build/native_credential_probe \
+  --receipt-directory build \
+  --allow-disposable-keychain-writes
+```
+
+On Windows, use `build/native_credential_probe.exe` and put the matching Qt
+and QtKeychain DLL directories on `PATH`. The backend must be available and
+unlocked; backend failure fails qualification. The probe never enables an
+insecure fallback or reads an existing radio's credential. It checks absence
+before writing randomly named fixture entries, exercises separate processes,
+and removes its primary and version entries before confirming their absence.
+Each run writes a new JSON receipt; do not treat compilation as runtime proof.
+On macOS the probe uses the native GUI event loop required by QtKeychain's
+Apple callbacks. A read-only core-event-loop control first reproduces the
+callback timeout; the real transaction cases must then complete normally.
+An externally terminated runner can leave its named fixture entries behind;
+the receipt records their identifiers for bounded cleanup using the same
+probe's `cleanup` mode, never keychain-wide deletion.
+
+The explicit opt-in CTest `native_credential_qualification` runs the same
+script. It is absent from default builds, the frozen per-PR gate and the
+normal full-suite/sanitizer lanes. The existing Windows Installer and macOS
+DMG manual workflows accept `qualify_credentials=true` to run it on their
+native runners and preserve the result. That input defaults to false and does
+not request signing, release publication or a Store flight. These are backend
+transaction checks; native app UI lifetime, installed radio recovery and RF
+qualification remain separate gates.
+
+The same opt-in also builds `native_enrollment_probe`. Run its
+`native_enrollment_qualification` CTest, or use
+`tools/qualify_native_enrollment.py --binary build/native_enrollment_probe
+--credential-binary build/native_credential_probe --receipt-directory build
+--allow-disposable-keychain-writes`. It constructs the production Remote Access
+window and client with injected HTTP, a private settings database, real
+keychain entries and the production process-lock location. Fourteen legacy
+and managed-owner cases check closing/crashing a caller, pending storage,
+competing instances and explicit retry. The storage holder runs in the
+separate core probe so the lock must also span different application names
+and settings profiles. macOS uses Cocoa; other platforms use offscreen Qt.
+Only disposable credential entries are written. This controlled window test
+does not establish ordinary live-radio operation or complete application UI
+qualification. The native manual workflows preserve its receipt separately
+after building the app; default lanes still do not run it.
+
+---
+
 ## Shared workflows
 
 Shared workflows live in `.claude/skills/`, alongside the

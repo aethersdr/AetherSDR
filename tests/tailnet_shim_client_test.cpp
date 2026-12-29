@@ -11,6 +11,7 @@
 #include "core/TailnetShimClient.h"
 #include "core/TailnetShimDownloader.h"
 #include "core/TailnetShimTokenStore.h"
+#include "AetherPDTestTransport.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -35,6 +36,116 @@ bool expect(bool condition, const char* message)
     return condition;
 }
 
+bool ownerKeyTransport()
+{
+    using namespace AetherSDR;
+    bool ok = true;
+    const QString installation(64, u'c');
+    const QString candidate(64, u'b');
+    const QString owner(64, u'a');
+    const QByteArray hash = QCryptographicHash::hash(candidate.toLatin1(), QCryptographicHash::Sha256);
+    const QJsonObject receipt{{"state", "owner_key_current"}, {"installation_id", installation},
+        {"owner_key_sha256", QString::fromLatin1(hash.toHex())}};
+    const QByteArray valid = QJsonDocument(receipt).toJson(QJsonDocument::Compact);
+    for (const QString& scenario : {QStringLiteral("valid"), QStringLiteral("wrong-installation"), QStringLiteral("wrong-hash"),
+            QStringLiteral("duplicate"), QStringLiteral("escaped-duplicate"), QStringLiteral("unknown-field"),
+            QStringLiteral("wrong-state"), QStringLiteral("trailing"), QStringLiteral("unauthorized"),
+            QStringLiteral("redirect"), QStringLiteral("accepted-only"), QStringLiteral("lost-reply"),
+            QStringLiteral("transport-error-with-200"), QStringLiteral("oversized"), QStringLiteral("announced-oversize"),
+            QStringLiteral("retired")}) {
+        AetherPDTest::Network network;
+        TailnetShimClient client(network);
+        client.setRadioAddress(QHostAddress(QStringLiteral("192.168.50.200")));
+        int confirmations = 0, failures = 0;
+        QObject::connect(&client, &TailnetShimClient::ownerKeyConfirmed, &client,
+            [&](const aetherpd::OwnerKeyReceipt& result) {
+                ok &= expect(result.installationId == installation && result.tokenSha256 == hash,
+                             "owner confirmation preserves exact installation and candidate commitment");
+                ++confirmations;
+            });
+        QObject::connect(&client, &TailnetShimClient::requestFailed, &client,
+            [&](const QString& operation, const QString&, bool, const QByteArray& credential) {
+                ok &= expect(operation == QStringLiteral("owner-key") && credential == tailnetshim::credentialFingerprint(owner),
+                             "owner failure identifies its own operation and bearer fingerprint");
+                ++failures;
+            });
+        ok &= expect(client.replaceOwnerKey(installation, candidate, owner), "valid owner replacement is admitted locally");
+        ok &= expect(!client.replaceOwnerKey(installation, QString(64, u'd'), owner) && network.sent.size() == 1,
+                     "a pending owner request cannot stack another mutation");
+        const auto& sent = network.sent.front();
+        const QJsonObject body = QJsonDocument::fromJson(sent.body).object();
+        ok &= expect(sent.method == QNetworkAccessManager::PostOperation
+                     && sent.request.url().path() == QStringLiteral("/v1/owner-key")
+                     && sent.request.url().port() == 48992 && sent.request.url().query().isEmpty()
+                     && sent.request.rawHeader("Authorization") == "Bearer " + owner.toLatin1()
+                     && sent.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy
+                     && body.size() == 2 && body.value("installation_id").toString() == installation
+                     && body.value("new_token").toString() == candidate,
+                     "replacement sends only the fixed body and current owner bearer to the LAN endpoint");
+        QJsonObject changed = receipt;
+        QByteArray raw = valid;
+        int code = 200;
+        QNetworkReply::NetworkError error = QNetworkReply::NoError;
+        if (scenario == u"wrong-installation") { changed["installation_id"] = QString(64, u'd'); }
+        if (scenario == u"wrong-hash") { changed["owner_key_sha256"] = QString(64, u'd'); }
+        if (scenario == u"unknown-field") { changed["extra"] = true; }
+        if (scenario == u"wrong-state") { changed["state"] = QStringLiteral("accepted"); }
+        if (changed != receipt) { raw = QJsonDocument(changed).toJson(QJsonDocument::Compact); }
+        if (scenario == u"duplicate") { raw.insert(1, "\"state\":\"accepted\","); }
+        if (scenario == u"escaped-duplicate") { raw.insert(1, "\"st\\u0061te\":\"accepted\","); }
+        if (scenario == u"trailing") { raw += "{}"; }
+        if (scenario == u"unauthorized") { code = 401; }
+        if (scenario == u"redirect") { code = 302; }
+        if (scenario == u"accepted-only") { code = 202; }
+        if (scenario == u"lost-reply") { code = 0; error = QNetworkReply::RemoteHostClosedError; }
+        if (scenario == u"transport-error-with-200") { error = QNetworkReply::RemoteHostClosedError; }
+        if (scenario == u"oversized") { network.last->feed(QByteArray(513, ' ')); }
+        else if (scenario == u"announced-oversize") { network.last->announceLength(513); }
+        else if (scenario == u"retired") {
+            client.retirePendingReplies();
+            ok &= expect(network.last->aborted, "retiring owner observation abandons its transport");
+            network.last->complete(200, valid);
+        } else { network.last->complete(code, raw, error); }
+        ok &= expect(confirmations == (scenario == u"valid" ? 1 : 0)
+                     && failures == (scenario == u"valid" || scenario == u"retired" ? 0 : 1)
+                     && network.sent.size() == 1,
+                     "only a current exact receipt confirms; refusals and lost replies never retry");
+    }
+    {
+        AetherPDTest::Network network;
+        TailnetShimClient client(network);
+        client.setRadioAddress(QHostAddress(QStringLiteral("192.168.50.200")));
+        ok &= expect(!client.replaceOwnerKey({}, candidate, owner)
+                     && !client.replaceOwnerKey(installation, QString(64, u'0'), owner)
+                     && !client.replaceOwnerKey(installation, candidate.toUpper(), owner)
+                     && !client.replaceOwnerKey(installation, candidate, QStringLiteral("invalid\r\nheader")),
+                     "invalid owner identities and header bytes refuse before transport");
+        client.setRadioAddress(QHostAddress(QStringLiteral("8.8.8.8")));
+        ok &= expect(!client.replaceOwnerKey(installation, candidate, owner) && network.sent.empty(),
+                     "owner replacement is restricted to a literal LAN target");
+    }
+    TailnetShimStatus status;
+    status.provisioned = true; status.installationId = installation;
+    status.managedOwnerVersion = 1; status.ownerKeyVersion = 1;
+    ok &= expect(tailnetshim::supportsOwnerKeyReplacement(status), "managed owner-key version1 is supported");
+    status.ownerKeyVersion = 2;
+    ok &= expect(!tailnetshim::supportsOwnerKeyReplacement(status), "unknown owner-key contract is refused");
+    status.ownerKeyVersion = 1; status.claimable = true;
+    ok &= expect(!tailnetshim::supportsOwnerKeyReplacement(status), "claimable state cannot authorize managed replacement");
+    QJsonObject advertised{{"version", "0.5.0"}, {"state", "local"}, {"provisioned", true}, {"claimable", false},
+        {"installation_id", installation}, {"managed_owner_version", 1}, {"owner_key_version", 1}};
+    const auto parsed = tailnetshim::parseStatus(QJsonDocument(advertised).toJson());
+    ok &= expect(parsed && parsed->ownerKeyVersion == 1 && tailnetshim::supportsOwnerKeyReplacement(*parsed),
+                 "server-advertised owner contract reaches the client capability guard");
+    for (const QJsonValue& version : {QJsonValue(), QJsonValue("1"), QJsonValue(1.5), QJsonValue(2)}) {
+        advertised["owner_key_version"] = version;
+        const auto unsupported = tailnetshim::parseStatus(QJsonDocument(advertised).toJson());
+        ok &= expect(unsupported && !tailnetshim::supportsOwnerKeyReplacement(*unsupported),
+                     "missing, mistyped, fractional or future owner contracts do not enable replacement");
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -42,6 +153,67 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     using namespace AetherSDR;
     bool ok = true;
+    ok &= ownerKeyTransport();
+
+    // A delayed rejection must identify the credential sent, even if another
+    // request has since used its replacement. No peer or sockets are involved.
+    {
+        AetherPDTest::Network network;
+        TailnetShimClient client(network);
+        client.setRadioAddress(QHostAddress(QStringLiteral("192.0.2.1")));
+        QByteArray rejected;
+        int failures = 0;
+        QObject::connect(&client, &TailnetShimClient::requestFailed, &client,
+            [&](const QString& operation, const QString&, bool unauthorized, const QByteArray& credential) {
+                ok &= expect(operation == QStringLiteral("login") && unauthorized,
+                             "login rejection preserves its operation and401");
+                rejected = credential;
+                ++failures;
+            });
+        client.fetchLogin(QStringLiteral("old-test-token"));
+        const QPointer<AetherPDTest::Reply> old = network.last;
+        client.setSharing({}, false, QStringLiteral("new-test-token"));
+        old->complete(401, R"({"error":"rejected"})");
+        ok &= expect(failures == 0 && old->aborted,
+                     "a new control retires the earlier credential's login reply");
+        client.fetchLogin(QStringLiteral("new-test-token"));
+        network.last->complete(401, R"({"error":"rejected"})");
+        ok &= expect(failures == 1
+                     && rejected == tailnetshim::credentialFingerprint(QStringLiteral("new-test-token"))
+                     && rejected != tailnetshim::credentialFingerprint(QStringLiteral("old-test-token"))
+                     && rejected.size() == 32 && !rejected.contains("new-test-token"),
+                     "current failure carries a digest of its own bearer credential");
+        ok &= expect(tailnetshim::credentialFingerprint({}).isEmpty(),
+                     "public requests have no credential fingerprint");
+    }
+    {
+        AetherPDTest::Network network;
+        TailnetShimClient client(network);
+        client.setRadioAddress(QHostAddress(QStringLiteral("192.0.2.1")));
+        int statusReplies = 0;
+        int signOutReplies = 0;
+        int failures = 0;
+        QObject::connect(&client, &TailnetShimClient::statusReceived, &client,
+                         [&](const TailnetShimStatus&) { ++statusReplies; });
+        QObject::connect(&client, &TailnetShimClient::signedOut, &client,
+                         [&](const TailnetShimStatus&) { ++signOutReplies; });
+        QObject::connect(&client, &TailnetShimClient::requestFailed, &client,
+                         [&](const QString&, const QString&, bool, const QByteArray&) { ++failures; });
+        client.setSharing({}, false, QStringLiteral("same-owner-token"));
+        const QPointer<AetherPDTest::Reply> old = network.last;
+        client.signOut(QStringLiteral("same-owner-token"));
+        const QPointer<AetherPDTest::Reply> signOut = network.last;
+        old->complete(200, R"({"version":"0.5.0","provisioned":true,"state":"running"})");
+        ok &= expect(statusReplies == 0 && signOutReplies == 0 && failures == 0,
+                     "late mutating reply cannot publish into a later same-token operation");
+        signOut->complete(200, R"({"version":"0.5.0","provisioned":false,"state":"unprovisioned"})");
+        ok &= expect(signOutReplies == 1 && statusReplies == 0,
+                     "confirmed sign-out has an operation-specific response");
+        client.fetchStatus();
+        network.last->complete(200, R"({"version":"0.5.0","provisioned":false,"state":"unprovisioned"})");
+        ok &= expect(signOutReplies == 1 && statusReplies == 1,
+                     "public status cannot impersonate a sign-out response");
+    }
 
     const QByteArray running = R"({"version":"0.2.0","provisioned":true,"state":"running",
         "hostname":"kk7gwy-flex-8600","tailnet_ip":"100.100.1.2",
@@ -255,6 +427,36 @@ int main(int argc, char** argv)
         joined.state = QStringLiteral("running");
         ok &= expect(!tailnetshim::shouldSignInUnasked(joined, true, false, false, true, false),
                      "never for a radio a tailnet owns");
+        TailnetShimStatus local = joined;
+        local.state = QStringLiteral("local");
+        local.installationId = QString(64, QLatin1Char('a'));
+        ok &= expect(!tailnetshim::supportsManagedEnrollment(local)
+                     && !tailnetshim::shouldSignInUnasked(local, true, true, false, true, false),
+                     "an older managed runtime cannot enroll before preserving local ownership");
+        local.managedOwnerVersion = 1;
+        ok &= expect(tailnetshim::shouldSignInUnasked(local, true, true, false, true, false),
+                     "opening Remote Access starts managed local enrollment for its known owner");
+        ok &= expect(!tailnetshim::shouldSignInUnasked(local, true, false, false, true, false)
+                     && !tailnetshim::shouldSignInUnasked(local, false, true, false, true, false)
+                     && !tailnetshim::shouldSignInUnasked(local, true, true, true, true, false)
+                     && !tailnetshim::shouldSignInUnasked(local, true, true, false, false, false)
+                     && !tailnetshim::shouldSignInUnasked(local, true, true, false, true, true),
+                     "managed enrollment requires loaded owner token, idle LAN window and fresh intent");
+        local.state = QStringLiteral("needs_login");
+        ok &= expect(!tailnetshim::shouldSignInUnasked(local, true, true, false, true, false),
+                     "a pending managed sign-in is resumed by reading its URL, not replaced");
+        const QByteArray managed = R"({"version":"0.5.2","state":"local","provisioned":true,
+            "claimable":false,"managed_owner_version":1,"installation_id":")"
+            + QByteArray(64, 'a') + R"("})";
+        const auto managedStatus = tailnetshim::parseStatus(managed);
+        ok &= expect(managedStatus && managedStatus->installationId == local.installationId
+                     && tailnetshim::supportsManagedEnrollment(*managedStatus),
+                     "managed ownership contract parses");
+        ok &= expect(!tailnetshim::parseStatus(QByteArray(managed).replace(QByteArray(64, 'a'), "bad")),
+                     "malformed managed installation identity is rejected");
+        local.managedOwnerVersion = 2;
+        ok &= expect(!tailnetshim::supportsManagedEnrollment(local),
+                     "unknown managed owner contract does not permit enrollment");
         TailnetShimStatus old = fresh;
         old.version = QStringLiteral("0.4.1");
         ok &= expect(!tailnetshim::shouldSignInUnasked(old, true, false, false, true, false),
@@ -281,7 +483,69 @@ int main(int argc, char** argv)
         QCoreApplication::processEvents();
         QCoreApplication::processEvents();
         ok &= expect(got == QStringLiteral("issued-after"), "a load answers with a token saved after it began");
-        TailnetShimTokenStore::save(QStringLiteral("REVIEW-SERIAL"), QString());
+        bool persisted = true;
+        TailnetShimTokenStore::save(QStringLiteral("REVIEW-SERIAL/attempt-a"), QStringLiteral("new-first-token"), &app,
+            [&persisted](bool value, const QString&) { persisted = value; }, TailnetShimTokenStore::Entry::AetherPDFirst);
+        QString first, active, other;
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL/attempt-a"), &app,
+            [&first](const QString& value) { first = value; }, TailnetShimTokenStore::Entry::AetherPDFirst);
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL/attempt-b"), &app,
+            [&other](const QString& value) { other = value; }, TailnetShimTokenStore::Entry::AetherPDFirst);
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL"), &app,
+            [&active](const QString& value) { active = value; });
+        QCoreApplication::processEvents(); QCoreApplication::processEvents();
+        ok &= expect(!persisted && first == QStringLiteral("new-first-token") && other.isEmpty()
+            && active == QStringLiteral("issued-after"), "first-install attempt is isolated and session-only storage is not durable");
+        using Entry = TailnetShimTokenStore::Entry;
+        QString ownerCandidate, foreignCandidate;
+        TailnetShimTokenStore::save(QStringLiteral("REVIEW-SERIAL/install-a"), QStringLiteral("owner-candidate"), &app,
+            [&persisted](bool value, const QString&) { persisted = value; }, Entry::AetherPDOwnerCandidate);
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL/install-a"), &app,
+            [&ownerCandidate](const QString& value) { ownerCandidate = value; }, Entry::AetherPDOwnerCandidate);
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL/install-b"), &app,
+            [&foreignCandidate](const QString& value) { foreignCandidate = value; }, Entry::AetherPDOwnerCandidate);
+        QCoreApplication::processEvents(); QCoreApplication::processEvents();
+        ok &= expect(!persisted && ownerCandidate == QStringLiteral("owner-candidate") && foreignCandidate.isEmpty(),
+                     "rotation candidates are separate per installation and never pretend session-only storage is durable");
+        const quint64 activeRevision = TailnetShimTokenStore::revision(QStringLiteral("REVIEW-SERIAL"));
+        bool promotionCallback = false;
+        ok &= expect(!TailnetShimTokenStore::replaceIfCurrent(QStringLiteral("REVIEW-SERIAL"), QStringLiteral("issued-after"),
+            activeRevision, QStringLiteral("owner-candidate"), &app,
+            [&promotionCallback](bool, const QString&) { promotionCallback = true; }),
+            "session-only builds cannot conditionally promote an owner credential");
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL"), &app,
+            [&active](const QString& value) { active = value; });
+        QCoreApplication::processEvents();
+        ok &= expect(!promotionCallback && active == QStringLiteral("issued-after"),
+                     "refused conditional promotion leaves the active owner unchanged");
+        const quint64 attemptRevision = TailnetShimTokenStore::revision(QStringLiteral("REVIEW-SERIAL/attempt-a"),
+                                                                       TailnetShimTokenStore::Entry::AetherPDFirst);
+        ok &= expect(!TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL"), QString(), activeRevision)
+                         && !TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL"), QStringLiteral("obsolete"), activeRevision)
+                         && !TailnetShimTokenStore::clearIfCurrent(QString(), QStringLiteral("issued-after"), 0)
+                         && !TailnetShimTokenStore::clearIfCurrent(QStringLiteral("UNKNOWN-SERIAL"), QStringLiteral("issued-after"), 0),
+                     "credential retirement rejects missing identity, empty proof and obsolete or unknown credentials");
+        ok &= expect(!TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL/attempt-a"),
+                            QStringLiteral("issued-after"), attemptRevision, TailnetShimTokenStore::Entry::AetherPDFirst)
+                         && !TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL"),
+                            QStringLiteral("issued-after"), activeRevision, TailnetShimTokenStore::Entry::Wspr),
+                     "credential retirement is scoped to the selected radio and entry");
+        ok &= expect(TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL/attempt-a"),
+                            QStringLiteral("new-first-token"), attemptRevision, TailnetShimTokenStore::Entry::AetherPDFirst),
+                     "the current first-install credential can be retired");
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL/attempt-a"), &app,
+            [&first](const QString& value) { first = value; }, TailnetShimTokenStore::Entry::AetherPDFirst);
+        TailnetShimTokenStore::load(QStringLiteral("REVIEW-SERIAL"), &app,
+            [&active](const QString& value) { active = value; });
+        QCoreApplication::processEvents();
+        ok &= expect(first.isEmpty() && active == QStringLiteral("issued-after"),
+                     "retiring an attempt preserves the active credential");
+        TailnetShimTokenStore::save(QStringLiteral("REVIEW-SERIAL"), QStringLiteral("issued-after"));
+        ok &= expect(!TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL"), QStringLiteral("issued-after"), activeRevision),
+                     "identical token bytes saved again cannot be retired by an earlier revision");
+        ok &= expect(TailnetShimTokenStore::clearIfCurrent(QStringLiteral("REVIEW-SERIAL"), QStringLiteral("issued-after"),
+                            TailnetShimTokenStore::revision(QStringLiteral("REVIEW-SERIAL"))),
+                     "the matching active credential can be retired");
     }
 
     ok &= expect(tailnetshim::suggestedHostname(QStringLiteral("KK7GWY FLEX-8600"))

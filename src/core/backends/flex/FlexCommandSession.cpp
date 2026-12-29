@@ -58,6 +58,10 @@ void FlexCommandSession::bindLan(RadioConnection* connection)
                     || connection->lineEpoch() != write.epoch) {
                     return FlexCommandSession::WriteResult::NotWritten;
                 }
+                if (write.options.tx) {
+                    return connection->writeTxCommand(write.sequence, write.command,
+                        write.options.operation, write.options.keying);
+                }
                 return connection->dispatchCommand(write.sequence, write.command);
             });
             if (commands) {

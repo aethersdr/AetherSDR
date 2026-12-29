@@ -3,6 +3,8 @@
 #include "FlexPttStopTracker.h"
 #include "core/backends/IndependentTxControl.h"
 
+#include <optional>
+
 namespace AetherSDR {
 
 // Lives exclusively on RadioConnection's existing transport thread. The
@@ -21,6 +23,10 @@ public:
     // Reject changed/malformed prologue without losing the original unkey path.
     void rejectProtocol();
     void key(quint32 sequence, const TxCoordinator::Command& command, qint64 now);
+    // Called at the existing desktop terminal writer with its original fence.
+    // Tracking can refuse evidence without suppressing an authorized PTT edge.
+    // nullopt means admission refused; otherwise the value reports a full write.
+    std::optional<bool> desktopPtt(quint32 sequence, const TxCoordinator::Command& command, qint64 now);
     void stop(quint32 sequence, const TxCoordinator::Operation& operation,
               const TxCoordinator::StopRequest& request, qint64 now);
     void observe(QStringView line, qint64 now);

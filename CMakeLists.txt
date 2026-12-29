@@ -1214,8 +1214,44 @@ set(CORE_SOURCES
     src/core/Lp500Connection.cpp
     src/core/FirmwareUploader.cpp
     src/core/WaveformInstaller.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/AetherPDCaptureSource.cpp
+    src/models/AetherPDMeasurementModel.cpp
+    src/core/AetherPDMeasurementSettings.cpp
+    src/models/AetherPDRemovalModel.cpp
+    src/models/AetherPDServiceRestartModel.cpp
+    src/models/AetherPDInstallationModel.cpp
+    src/models/AetherPDRunLease.cpp
+    src/core/txlinearity/AetherPDTestClient.cpp
+    src/core/txlinearity/TxLinearityTelemetry.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/TxLinearityController.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/AetherPDProtocol.cpp
+    src/core/AetherPDClient.cpp
+    src/core/AetherPDInstallationMonitor.cpp
+    src/core/AetherPDInstallationRead.cpp
+    src/core/AetherPDInstallationJournal.cpp
+    src/core/AetherPDPackageDownload.cpp
+    src/core/AetherPDReleaseCatalogue.cpp
+    src/core/AetherPDPackage.cpp
+    src/core/AetherPDInstallationCoordinator.cpp
+    src/core/backends/AetherPDCarrierUpload.h
+    src/core/backends/flex/FlexAetherPDCarrierUpload.cpp
+    src/core/AetherPDInstallRequestClient.cpp
+    src/core/AetherPDInstallUpload.cpp
+    src/core/AetherPDCarrierImage.cpp
+    src/models/AetherPDModel.cpp
+    src/models/AetherPDOwnerKeyModel.cpp
+    src/core/AetherPDServiceClient.cpp
+    src/core/AetherPDTokenStore.cpp
+    src/core/AetherPDCredentialPersistence.cpp
+    src/core/AetherPDOwnerKeyTransaction.cpp
     src/core/TailnetShimClient.cpp    # in-radio tailnet shim provisioning API (prototype)
     src/core/TailnetShimTokenStore.cpp
+    src/core/TailnetShimCredentialPersistence.cpp
+    src/core/TailnetShimOwnerKeyTransaction.cpp
     src/core/TailnetShimDownloader.cpp  # pinned, SHA-256-verified image download (RFC #6271 D2)
     src/core/RadioHealthClient.cpp    # radio health agent readout (tools/radio-health)
     src/core/GpsdSkyClient.cpp        # AetherGPS sky view: gpsd on the radio (tools/aether-gps)
@@ -1388,6 +1424,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_TransmitServices.cpp
     src/models/RadioModel_SetupObservations.cpp
     src/models/RadioModel_SessionControls.cpp
+    src/models/RadioModel_AetherPD.cpp
     src/models/RadioModel_Administration.cpp
     src/models/RadioModel_Utilities.cpp
     src/models/MemoryAutomation.cpp
@@ -1567,6 +1604,10 @@ set(GUI_SOURCES
     src/gui/NrGainStrip.cpp
     src/gui/UpdatesWindow.cpp
     src/gui/WaveformsDialog.cpp
+    src/gui/AetherPDDialog.cpp
+    src/gui/AetherPDMeasurementDialog.cpp
+    src/gui/AetherPDMeasurementSpectrum.cpp
+    src/gui/AetherPDMeasurementExportDialog.cpp
     src/gui/WaveformEnvironmentDialog.cpp
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
@@ -2943,6 +2984,8 @@ endif()
 # PUBLIC: src/ is the project include root for both layers ("core/..." and
 # "gui/..." includes); the vendored include dirs leak into headers used by
 # gui translation units today (e.g. hidapi via MainWindow_Controllers.cpp).
+include(cmake/AetherPDDevelopmentSelection.cmake)
+
 target_include_directories(aethercore PUBLIC
     src/
     ${RNNOISE_DIR}/include

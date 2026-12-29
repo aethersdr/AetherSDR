@@ -5,6 +5,7 @@
 #include "core/backends/flex/CommandParser.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "models/RadioModel.h"
+#include "models/AetherPDModel.h"
 
 #include <QStringList>
 #include <memory>
@@ -13,6 +14,9 @@
 namespace AetherSDR {
 class RadioSetupControlTestAccess {
 public:
+    static void installationModel(RadioModel& radio, std::unique_ptr<AetherPDInstallationModel> model);
+    static void aetherPDTransport(RadioModel& radio, QNetworkAccessManager& network)
+    { radio.m_aetherPDModel = std::make_unique<AetherPDModel>(network); }
     static void observe(RadioModel& radio, const RadioDelta& observation)
     { radio.applyRadioChanges(observation); }
     static void band(RadioModel& radio, int id)
@@ -38,6 +42,8 @@ public:
     static void replaceConnectionGeneration(RadioModel& radio) { ++radio.m_sessionGeneration; }
     static void transmitting(RadioModel& radio, bool active) { radio.m_radioTransmitting = active; }
     static void peer(RadioModel& radio, const QHostAddress& address) { radio.m_lastInfo.address = address; }
+    static void identity(RadioModel& radio, const QString& serial, const QString& version)
+    { radio.m_lastInfo.serial = serial; radio.m_version = version; }
     static void closing(RadioModel& radio, bool value) { radio.m_txSessionClosing = value; }
     static void retireBackend(RadioModel& radio) { radio.teardownBackend(); }
     static PanadapterModel* addPan(RadioModel& radio, const QString& id)

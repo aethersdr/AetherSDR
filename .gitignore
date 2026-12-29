@@ -89,3 +89,11 @@ third_party/macos-deps/
 
 # macOS Finder metadata
 .DS_Store
+
+# Keep raw AetherPD bench runs in the qualification archive.
+/tools/pd-waveform/evidence*/
+/tools/pd-waveform/*-EVIDENCE.json.gz
+/tools/pd-waveform/*-QUALIFICATION.json
+/tools/pd-waveform/PROGRESS.json
+/tools/pd-waveform/RELEASE-CANDIDATE-TESTS.xml
+/tools/pd-waveform/figures/

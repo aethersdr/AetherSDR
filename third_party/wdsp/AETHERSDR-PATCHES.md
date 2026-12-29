@@ -484,6 +484,20 @@ is restored.
 Drop this if upstream narrows the condition itself, or if `WdspChannel` ever
 clocks a stopping channel's ramp out before handing control to WDSP.
 
+## Standalone AetherPD locks and LOWESS regression
+
+The standalone build force-includes `tools/pd-waveform/pd_wdsp_locks.h`
+to request recursive priority-inheritance mutexes for the packet and fit
+workers. The desktop retains the WDSP POSIX defaults. The standalone
+policy stops on failed mutex operations. `pd_pi_lock_policy_test` injects
+failures in all eight pthread operations and checks recursive acquisition.
+
+Both builds use WDSP 2.2.0's sliding LOWESS window. Only the reference
+translation unit of `pd_lowess_window_test` defines
+`AETHER_PD_REFERENCE_LOWESS` in `upstream/extrapolate.c`. It recomputes
+each window independently by expanding the nearest side, preferring the
+left on ties, to check the optimized endpoint and confidence results.
+
 ## Patch 24 — the FM squelch publishes whether its gate is open (#6552)
 
 Files: `upstream/fmsq.c`, `upstream/fmsq.h`, `upstream/wdsp.h`.

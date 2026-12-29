@@ -53,6 +53,15 @@ TESTS_CMAKE = Path("tests/tests.cmake")
 # target -> why it may reach WDSP directly. Each one is a pure WDSP unit test
 # that never links aethercore, so there is exactly one WDSP in the process.
 ALLOWLIST: dict[str, str] = {
+    "aether_pd_test_core":
+        "standalone on-radio AetherPD DSP test core; it owns its WDSP port "
+        "and does not link the desktop engine or aethercore",
+    "pd_lowess_window_test":
+        "differential test of standalone AetherPD's opt-in LOWESS search; "
+        "links only its standalone test core, never aethercore",
+    "pd_pi_lock_policy_test":
+        "standalone WDSP-port priority-inheritance policy and failure tests; "
+        "links pthreads and no aethercore",
     "wdsp_allocation_scope_test":
         "unit test of wdsp_port's allocation counters themselves; links "
         "aether_wdsp and no aethercore, so the WDSP it drives is the only one",

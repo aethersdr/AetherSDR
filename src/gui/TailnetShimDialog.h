@@ -4,6 +4,10 @@
 
 #include <QCoreApplication>
 #include <QHostAddress>
+#include <QPointer>
+#include <QtTypes>
+#include <functional>
+#include <memory>
 #include <QMap>
 #include <QMetaObject>
 #include <QPair>
@@ -34,7 +38,8 @@ class TailnetShimDialog : public CanonWindow {
     Q_OBJECT
 public:
     // `native`: the shim is installed as a legacy waveform, not a container.
-    explicit TailnetShimDialog(RadioModel* model, bool native, QWidget* parent = nullptr);
+    explicit TailnetShimDialog(RadioModel* model, bool native, QWidget* parent = nullptr,
+                              QNetworkAccessManager* network = nullptr);
 
     // For every confirmation that takes the radio off the tailnet: signing it
     // in again takes the radio's local network. Inline, so the environment
@@ -55,6 +60,8 @@ signals:
     void resetRequested(bool update);
 
 private:
+    friend class TailnetShimDialogTestAccess;
+    bool current() const;
     void refresh();
     void showStatus(const TailnetShimStatus& status);
     void showError(const QString& message);
@@ -83,15 +90,20 @@ private:
     void reset();
     void updateRadioShim();   // reinstall at the pinned version, after asking
     void onProvisioned(const TailnetShimProvisionReply& reply);
-    void onRequestFailed(const QString& operation, const QString& message, bool unauthorized);
+    void onRequestFailed(const QString& operation, const QString& message, bool unauthorized,
+                         const QByteArray& credentialFingerprint);
 
-    RadioModel* m_model{nullptr};
+    QPointer<RadioModel> m_model;
+    std::function<bool()> m_originalSessionCurrent;
     TailnetShimClient m_client;
+    QNetworkAccessManager* m_transactionNetwork{nullptr};
+    std::function<std::shared_ptr<void>(const QString&)> m_provisioningAuthority{TailnetShimClient::acquireProvisioningLease};
     QTimer* m_pollTimer{nullptr};
 
     QString m_radioSerial;
     QHostAddress m_apiAddress;   // the radio's LAN address, where the API listens
     QString m_adminToken;
+    quint64 m_credentialRevision{0};
     bool m_native{false};   // the shim is a legacy waveform, not a container
     bool m_tokenLoaded{false};
     bool m_lanReachable{false};

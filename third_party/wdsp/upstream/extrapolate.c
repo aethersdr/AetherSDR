@@ -299,6 +299,21 @@ static void lowess(STLOWESS a, const double *xs, const double *ys, int n,
     if (k > n) k = n;
     if (i_first < 0) i_first = 0;
     if (i_last > n - 1) i_last = n - 1;
+#ifdef AETHER_PD_REFERENCE_LOWESS
+    // Test oracle only. Expand independently from each point, preferring left ties.
+    for (int i = 0; i < n; ++i) {
+        int lo = i, hi = i;
+        while (hi - lo + 1 < k) {
+            if (hi == n - 1 || (lo > 0 && xs[i] - xs[lo - 1] <= xs[hi + 1] - xs[i])) {
+                --lo;
+            } else {
+                ++hi;
+            }
+        }
+        a->wlo[i] = lo;
+        a->whi[i] = hi;
+    }
+#else
     {
         int lo = 0, hi = k - 1;
         for (int i = 0; i < n; i++)
@@ -312,6 +327,7 @@ static void lowess(STLOWESS a, const double *xs, const double *ys, int n,
             a->whi[i] = hi;
         }
     }
+#endif
     for (int i = 0; i < n; i++) a->rw[i] = 1.0;
     for (int iter = 0; iter <= robust_iters; iter++) 
     { 

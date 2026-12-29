@@ -26,7 +26,6 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
-	"tailscale.com/ipn/store"
 	"tailscale.com/tsnet"
 )
 
@@ -35,6 +34,7 @@ const (
 	stateUnprovisioned = "unprovisioned" // no key has ever been accepted
 	stateStarting      = "starting"      // joining the tailnet
 	stateRunning       = "running"       // on the tailnet, relaying
+	stateLocal         = "local"         // first-install local control; no tailnet join requested
 	stateError         = "error"         // last attempt failed; see LastError
 	// stateNeedsLogin and stateNeedsApproval (login.go): waiting on a person.
 )
@@ -43,9 +43,11 @@ const (
 // Tailscale auth key: tsnet spends the key on first login and keeps its own
 // node credentials. Only a hash of the admin token is stored.
 type provisionConfig struct {
-	TokenSHA256 string   `json:"token_sha256"`
-	Hostname    string   `json:"hostname"`
-	Allow       []string `json:"allow"`
+	TokenSHA256    string   `json:"token_sha256"`
+	Hostname       string   `json:"hostname"`
+	LocalOnly      bool     `json:"local_only,omitempty"`
+	InstallationID string   `json:"installation_id,omitempty"`
+	Allow          []string `json:"allow"`
 	// LAN prefixes advertised as Tailscale subnet routes, e.g. the station's
 	// Antenna Genius and Tuner Genius XL. tsnet's netstack forwards routed
 	// flows out through the radio's own network.
@@ -59,9 +61,8 @@ type provisionConfig struct {
 	Announce   string   `json:"announce,omitempty"`
 	AnnounceTo []string `json:"announce_to,omitempty"`
 	// PendingSignIn: provisioned for a sign-in by URL that hasn't completed.
-	// The node belongs to no tailnet yet, so, like first use, a LAN caller
-	// may start it over without the token (whoever began it may have lost
-	// it with their window). Cleared once the node is first on the tailnet.
+	// A legacy container may be claimed again until sign-in completes.
+	// A managed installation keeps its local owner throughout enrollment.
 	PendingSignIn bool `json:"pending_sign_in,omitempty"`
 }
 
@@ -80,6 +81,24 @@ func (c provisionConfig) announceMode() string {
 // swapped in-process: nothing is known to restart a container whose process
 // exits, so the shim never relies on exiting to reconfigure itself.
 type Node struct {
+	pdInstall                 *pdInstallTask
+	pdInstallRun              pdInstallRun
+	pdProcess                 *aetherPDProcess
+	pdSession                 *pdSessionChannel
+	pdStarting                *pdSessionStart
+	pdSessionStopped          bool
+	pdSessionCleanupConfirmed bool
+	pdSessionDial             func(context.Context, pdStartIdentity) (*pdSessionChannel, error)
+	// Held across an owner-key file replacement; installer admission uses mu,
+	// not opMu, and must not race the authority change.
+	ownerKeyChanging bool
+
+	// An unreadable native identity or uncertain directory commit is not first
+	// use. Retain its file and refuse control/enrollment until explicit recovery.
+	nativeStateUnavailable bool
+	// Lock order is opMu, configMu, mu. Configuration file I/O never holds mu.
+	configMu sync.Mutex
+
 	StateDir string
 	// RunDir, when set, holds tsnet's logs and caches on volatile storage,
 	// leaving only the node's identity in StateDir. A legacy waveform on a
@@ -110,6 +129,7 @@ type Node struct {
 	// replaces start; applyRoutes replaces advertising through tsnet.
 	startFn     func(ctx context.Context, authKey string, timeout time.Duration) error
 	applyRoutes func([]netip.Prefix) error
+	configWrite func([]byte) error // nil uses the real configuration file (socket-free persistence tests)
 
 	mu         sync.Mutex
 	cfg        provisionConfig
@@ -131,8 +151,8 @@ type Node struct {
 	// moment a start attempt has a tsnet instance (login.go).
 	loginRead loginReader
 	keyExpiry *time.Time // the node key's expiry; nil when it doesn't expire
-	// joinGen counts stops: a sign-in watcher writes only while the join it
-	// was started for is still the node's (keepSignedIn).
+	// joinGen invalidates callbacks on stop or credential revocation. A
+	// watcher may update only the identity it observed.
 	joinGen uint64
 
 	telemetry linkTelemetry // per-peer path, RTT and throughput (telemetry.go)
@@ -185,7 +205,7 @@ func (n *Node) newTsnetServer(hostname, authKey string) (*tsnet.Server, error) {
 			return nil, err
 		}
 	}
-	st, err := store.New(func(string, ...any) {}, filepath.Join(n.tsnetDir(), "tailscaled.state"))
+	st, err := newNativeStateStore(filepath.Join(n.tsnetDir(), "tailscaled.state"))
 	if err != nil {
 		return nil, err
 	}
@@ -194,11 +214,30 @@ func (n *Node) newTsnetServer(hostname, authKey string) (*tsnet.Server, error) {
 }
 func (n *Node) provisioned() bool { return n.cfg.TokenSHA256 != "" }
 
-func (n *Node) load() error {
+// Caller holds mu. A managed installation's owner predates tailnet sign-in.
+func (n *Node) claimableLocked() bool {
+	return !n.nativeStateUnavailable && n.cfg.InstallationID == "" && (!n.provisioned() || n.cfg.PendingSignIn)
+}
+
+func (n *Node) load() (err error) {
+	defer func() {
+		if n.RunDir != "" {
+			n.nativeStateUnavailable = err != nil
+			if err != nil {
+				n.cfg = provisionConfig{}
+				n.state, n.lastError = stateError, err.Error()
+			}
+		}
+	}()
 	if err := os.MkdirAll(n.StateDir, 0o700); err != nil {
 		return err
 	}
-	b, err := os.ReadFile(n.cfgPath())
+	var b []byte
+	if n.RunDir != "" {
+		b, err = readNativeStateFile(n.cfgPath())
+	} else {
+		b, err = os.ReadFile(n.cfgPath())
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		n.state = stateUnprovisioned
 		return nil
@@ -209,6 +248,22 @@ func (n *Node) load() error {
 	if err := json.Unmarshal(b, &n.cfg); err != nil {
 		return fmt.Errorf("corrupt %s: %w", n.cfgPath(), err)
 	}
+	if n.cfg.LocalOnly || n.cfg.InstallationID != "" {
+		id, idErr := hex.DecodeString(n.cfg.InstallationID)
+		token, tokenErr := hex.DecodeString(n.cfg.TokenSHA256)
+		if idErr != nil || tokenErr != nil || len(id) != 32 || len(token) != 32 ||
+			n.cfg.InstallationID != strings.ToLower(n.cfg.InstallationID) ||
+			n.cfg.TokenSHA256 != strings.ToLower(n.cfg.TokenSHA256) ||
+			(n.cfg.LocalOnly && n.cfg.PendingSignIn) || n.cfg.Hostname == "" ||
+			!slices.ContainsFunc(id, func(b byte) bool { return b != 0 }) ||
+			!slices.ContainsFunc(token, func(b byte) bool { return b != 0 }) {
+			return errors.New("invalid managed installation identity")
+		}
+		if n.cfg.LocalOnly {
+			n.state = stateLocal
+			return nil
+		}
+	}
 	// Access is the tailnet's own rules from 0.5.0: a list an older version
 	// kept is dropped, and said so.
 	if len(n.cfg.Allow) > 0 {
@@ -216,15 +271,21 @@ func (n *Node) load() error {
 		n.cfg.Allow = nil
 		if err := n.save(n.cfg); err != nil {
 			log.Printf("could not save the settings without the access list: %v", err)
+			if errors.Is(err, errNativeCommitUncertain) {
+				return err
+			}
 		}
 	}
 	// A pending sign-in whose completion couldn't be saved: the tailnet
 	// state says it finished, so it isn't claimable.
-	if n.cfg.PendingSignIn && joinedBefore(n.tsnetDir()) {
+	if n.cfg.PendingSignIn && joinedBefore(n.tsnetDir(), n.RunDir != "") {
 		log.Printf("sign-in recorded as pending, but the tailnet state shows it completed")
 		n.cfg.PendingSignIn = false
 		if err := n.save(n.cfg); err != nil {
 			log.Printf("could not record the completed sign-in: %v", err)
+			if errors.Is(err, errNativeCommitUncertain) {
+				return err
+			}
 		}
 	}
 	if n.provisioned() {
@@ -236,12 +297,106 @@ func (n *Node) load() error {
 }
 
 func (n *Node) save(cfg provisionConfig) error {
-	b, _ := json.MarshalIndent(cfg, "", "  ")
+	n.configMu.Lock()
+	defer n.configMu.Unlock()
+	return n.saveConfigLocked(cfg)
+}
+
+// Caller holds configMu through file replacement and live publication.
+func (n *Node) saveConfigLocked(cfg provisionConfig) error {
+	n.mu.Lock()
+	unavailable := n.nativeStateUnavailable
+	n.mu.Unlock()
+	if n.RunDir != "" && unavailable {
+		return errNativeStateUnavailable
+	}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if n.configWrite != nil {
+		err = n.configWrite(b)
+	} else {
+		err = n.writeConfigFile(b)
+	}
+	if n.RunDir != "" && errors.Is(err, errNativeCommitUncertain) {
+		n.mu.Lock()
+		n.nativeStateUnavailable = true
+		n.joinGen++
+		if n.bootCancel != nil {
+			n.bootCancel()
+		}
+		n.retirePDSessionLocked()
+		if n.pdProcess != nil {
+			n.pdProcess.Stop()
+		}
+		n.state, n.lastError = stateError, "native settings replacement could not be confirmed durable; explicit recovery required"
+		n.mu.Unlock()
+	}
+	return err
+}
+
+func (n *Node) writeConfigFile(b []byte) error {
+	if n.RunDir != "" {
+		return writeNativeStateFile(n.cfgPath(), b)
+	}
 	tmp := n.cfgPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, n.cfgPath())
+}
+
+// Mutators assign operator fields only; they run on the saved snapshot and
+// again on publication so a sign-in completed during I/O stays owned.
+func (n *Node) changeConfig(change func(*provisionConfig)) error {
+	n.configMu.Lock()
+	defer n.configMu.Unlock()
+	n.mu.Lock()
+	cfg := n.cfg
+	n.mu.Unlock()
+	change(&cfg)
+	if err := n.saveConfigLocked(cfg); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	// Preserve a completed sign-in observed while the file write was pending.
+	change(&n.cfg)
+	n.mu.Unlock()
+	return nil
+}
+
+func (n *Node) forgetConfig(state string) error {
+	n.configMu.Lock()
+	defer n.configMu.Unlock()
+	n.mu.Lock()
+	cfg := n.cfg
+	n.mu.Unlock()
+	if cfg.InstallationID != "" {
+		// Remote-access disconnect does not surrender the installed local
+		// service. Keep the known owner even when the HTTP reply is lost.
+		cfg = provisionConfig{TokenSHA256: cfg.TokenSHA256, Hostname: cfg.Hostname,
+			InstallationID: cfg.InstallationID, LocalOnly: true}
+		if err := n.saveConfigLocked(cfg); err != nil {
+			return err
+		}
+		state = stateLocal
+	} else {
+		if err := os.Remove(n.cfgPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		cfg = provisionConfig{}
+	}
+	n.mu.Lock()
+	if n.pdProcess != nil {
+		n.pdProcess.Stop()
+	}
+	n.retirePDSessionLocked()
+	n.cfg = cfg
+	n.state, n.lastError = state, ""
+	n.joinGen++
+	n.mu.Unlock()
+	return nil
 }
 
 func (n *Node) setState(state, lastErr string) {
@@ -258,7 +413,16 @@ func (n *Node) setState(state, lastErr string) {
 // interrupt it with interruptBoot instead of waiting their turn.
 func (n *Node) Boot() {
 	n.mu.Lock()
+	if n.nativeStateUnavailable {
+		n.mu.Unlock()
+		return
+	}
 	provisioned := n.provisioned()
+	if n.cfg.LocalOnly {
+		n.state = stateLocal
+		n.mu.Unlock()
+		return
+	}
 	if !provisioned || n.bootCancel != nil {
 		n.mu.Unlock()
 		if !provisioned {
@@ -370,6 +534,7 @@ func (n *Node) interruptBoot() (bool, error) {
 func (n *Node) start(parent context.Context, authKey string, timeout time.Duration) error {
 	n.mu.Lock()
 	cfg := n.cfg
+	gen := n.joinGen
 	n.mu.Unlock()
 	n.setState(stateStarting, "")
 
@@ -394,7 +559,7 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 	ctx, cancel := context.WithCancel(parent)
 	deadline := time.AfterFunc(timeout, cancel)
 	wctx, wcancel := context.WithCancel(ctx)
-	go n.watchJoin(wctx, read, authKey == "", func() { deadline.Stop() })
+	go n.watchJoin(wctx, gen, read, authKey == "", func() { deadline.Stop() })
 	st, err := srv.Up(ctx)
 	wcancel()
 	deadline.Stop()
@@ -559,15 +724,12 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 	n.authorize = admitOnly(n.check)
 	n.advertised = nil
 	n.mu.Unlock()
-	n.markJoined()
+	n.markJoined(gen)
 	n.RefreshRoutes()
 	go reportHealth(lc)
 	kctx, kcancel := context.WithCancel(context.Background())
 	n.mu.Lock()
 	n.closers = append(n.closers, func() error { kcancel(); return nil })
-	n.mu.Unlock()
-	n.mu.Lock()
-	gen := n.joinGen
 	n.mu.Unlock()
 	go n.keepSignedIn(kctx, gen, read, lc.StartLoginInteractive)
 	if a := n.Announcer; a != nil {
@@ -683,20 +845,15 @@ func (n *Node) SetSharing(presented string, routes []string, shareDiscovered *bo
 	if err != nil {
 		return err
 	}
-	n.mu.Lock()
-	cfg := n.cfg
-	n.mu.Unlock()
-	cfg.Routes = routes
-	if shareDiscovered != nil {
-		cfg.ShareDiscovered = shareDiscovered
-	}
-	if err := n.save(cfg); err != nil {
+	if err := n.changeConfig(func(cfg *provisionConfig) {
+		cfg.Routes = routes
+		if shareDiscovered != nil {
+			cfg.ShareDiscovered = shareDiscovered
+		}
+	}); err != nil {
 		end()
 		return err
 	}
-	n.mu.Lock()
-	n.cfg = cfg
-	n.mu.Unlock()
 	end()
 	n.RefreshRoutes()
 	return nil
@@ -742,9 +899,10 @@ func (n *Node) SetAnnounce(presented, mode string, only []string) error {
 func (n *Node) beginOp(presented string, firstUse bool) (end func(), err error) {
 	refused := func() bool {
 		n.mu.Lock()
-		needsToken := !firstUse || (n.provisioned() && !n.cfg.PendingSignIn)
+		failed := n.nativeStateUnavailable
+		needsToken := !firstUse || !n.claimableLocked()
 		n.mu.Unlock()
-		return needsToken && !n.checkToken(presented)
+		return failed || needsToken && !n.checkToken(presented)
 	}
 	if refused() {
 		return nil, errUnauthorized
@@ -857,8 +1015,15 @@ func (n *Node) checker(lc *local.Client) identityCheck {
 // checkToken compares a presented admin token with the stored hash.
 func (n *Node) checkToken(presented string) bool {
 	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.checkTokenLocked(presented)
+}
+
+func (n *Node) checkTokenLocked(presented string) bool {
+	if n.nativeStateUnavailable {
+		return false
+	}
 	want := n.cfg.TokenSHA256
-	n.mu.Unlock()
 	if want == "" || presented == "" {
 		return false
 	}
@@ -882,7 +1047,8 @@ func newToken() (token, hash string) {
 // Provision joins (or re-joins) the tailnet with a fresh auth key. The first
 // call needs no token (trust on first use, matching the radio API's own LAN
 // trust); later calls must present the admin token returned by the first.
-// It returns a new admin token on success. allow is accepted from older
+// Legacy containers return a new admin token; managed installations retain
+// their existing local owner token. allow is accepted from older
 // clients and ignored: the tailnet's access rules decide who may connect.
 //
 // The token is checked here, under opMu, not by the caller: checked before
@@ -896,9 +1062,9 @@ func (n *Node) Provision(presented, authKey, hostname string, allow, routes []st
 	}
 	defer end()
 
-	token, hash := newToken()
+	token, hash, installationID := n.provisionCredentials(presented)
 	cfg := provisionConfig{TokenSHA256: hash, Hostname: hostname, Routes: routes,
-		ShareDiscovered: shareDiscovered}
+		ShareDiscovered: shareDiscovered, InstallationID: installationID}
 	if err := n.replaceNode(cfg); err != nil {
 		return "", err
 	}
@@ -908,20 +1074,30 @@ func (n *Node) Provision(presented, authKey, hostname string, allow, routes []st
 		start = n.start
 	}
 	if err := start(context.Background(), authKey, 90*time.Second); err != nil {
-		// A rejected key leaves the node unprovisioned rather than half-joined.
+		// A rejected key leaves no tailnet membership. Managed local ownership
+		// remains available to recover without the failed provision reply.
 		if serr := n.stop(true); serr != nil {
 			log.Printf("provision: cleaning up after a failed join: %v", serr)
 		}
-		n.mu.Lock()
-		n.cfg = provisionConfig{}
-		n.state = stateError
-		n.mu.Unlock()
-		if rerr := os.Remove(n.cfgPath()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			return "", errors.Join(err, fmt.Errorf("could not delete the saved settings, so they return after a restart: %w", rerr))
+		if rerr := n.forgetConfig(stateError); rerr != nil {
+			return "", errors.Join(err, fmt.Errorf("could not save the disconnected settings: %w", rerr))
 		}
 		return "", err
 	}
 	return token, nil
+}
+
+// Caller holds opMu after beginOp validated the owner. Keeping the managed
+// credential avoids a commit/HTTP-reply gap that could strand local control.
+func (n *Node) provisionCredentials(presented string) (token, hash, installationID string) {
+	n.mu.Lock()
+	installationID, hash = n.cfg.InstallationID, n.cfg.TokenSHA256
+	n.mu.Unlock()
+	if installationID != "" {
+		return presented, hash, installationID
+	}
+	token, hash = newToken()
+	return token, hash, ""
 }
 
 // SetAllow clears an access list (older clients set one; 0.5.0 keeps none and
@@ -936,17 +1112,10 @@ func (n *Node) SetAllow(presented string, allow []string) error {
 		end()
 		return errAccessListRetired
 	}
-	n.mu.Lock()
-	cfg := n.cfg
-	cfg.Allow = allow
-	n.mu.Unlock()
-	if err := n.save(cfg); err != nil {
+	if err := n.changeConfig(func(cfg *provisionConfig) { cfg.Allow = allow }); err != nil {
 		end()
 		return err
 	}
-	n.mu.Lock()
-	n.cfg = cfg
-	n.mu.Unlock()
 	end()
 	n.revokeDisallowed()
 	return nil
@@ -991,27 +1160,24 @@ func (n *Node) revokeDisallowed() {
 }
 
 // SignOut leaves the tailnet, deregisters the node and forgets the admin
-// token, returning the shim to its unprovisioned state.
+// token on legacy containers. A managed installation returns to local
+// control with its existing owner credential.
 //
-// The saved settings are deleted first: if that fails nothing has changed,
-// the node stays provisioned and the caller's token stays valid, so the
-// client keeps it. Once they are gone a restart can't revive the old token,
-// and any later failure (logout, tailnet state) is returned but leaves the
-// node signed out.
+// Commit the disconnected configuration (or delete the legacy one) before
+// retiring PD authority and waiting for logout. A failed file transaction
+// leaves the existing owner and session intact.
 func (n *Node) SignOut(presented string) error {
 	end, err := n.beginOp(presented, false)
 	if err != nil {
 		return err
 	}
 	defer end()
-	if err := os.Remove(n.cfgPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("could not delete the saved settings, so nothing was changed: %w", err)
+	// Persistence, session revocation and the callback generation share the
+	// configuration transaction; an older joined-status save cannot recreate it.
+	if err := n.forgetConfig(stateUnprovisioned); err != nil {
+		return fmt.Errorf("could not save the disconnected settings, so nothing was changed: %w", err)
 	}
 	err = n.stop(true)
-	n.mu.Lock()
-	n.cfg = provisionConfig{}
-	n.state, n.lastError = stateUnprovisioned, ""
-	n.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("signed out, but %w", err)
 	}
@@ -1028,15 +1194,19 @@ var errAccessListRetired = errors.New("the remote-access container no longer kee
 
 // Status is what GET /v1/status returns. It never contains a secret.
 type Status struct {
-	Version     string   `json:"version"`
-	Provisioned bool     `json:"provisioned"`
-	State       string   `json:"state"`
-	Hostname    string   `json:"hostname"`
-	TailnetIP   string   `json:"tailnet_ip"`
-	DNSName     string   `json:"dns_name"`
-	Allow       []string `json:"allow"`
-	Sessions    int      `json:"sessions"`
-	Routes      []string `json:"routes"` // extra LAN devices the operator listed
+	Version        string `json:"version"`
+	Provisioned    bool   `json:"provisioned"`
+	State          string `json:"state"`
+	Hostname       string `json:"hostname"`
+	InstallationID string `json:"installation_id,omitempty"`
+	// ManagedOwnerVersion 1 preserves local ownership across tailnet changes.
+	ManagedOwnerVersion int      `json:"managed_owner_version,omitempty"`
+	OwnerKeyVersion     int      `json:"owner_key_version,omitempty"`
+	TailnetIP           string   `json:"tailnet_ip"`
+	DNSName             string   `json:"dns_name"`
+	Allow               []string `json:"allow"`
+	Sessions            int      `json:"sessions"`
+	Routes              []string `json:"routes"` // extra LAN devices the operator listed
 	// ShareDiscovered: share every discovered station device automatically.
 	ShareDiscovered bool     `json:"share_discovered"`
 	Discovered      []Device `json:"discovered_devices"`
@@ -1156,8 +1326,15 @@ func (n *Node) statusLocked() Status {
 	st := Status{
 		Version: version(), Provisioned: n.provisioned(), State: n.state,
 		Hostname: n.cfg.Hostname, DNSName: n.dnsName, Allow: n.cfg.Allow,
-		LastError: n.lastError,
-		Claimable: !n.provisioned() || n.cfg.PendingSignIn,
+		InstallationID: n.cfg.InstallationID,
+		LastError:      n.lastError,
+		Claimable:      n.claimableLocked(),
+	}
+	if n.cfg.InstallationID != "" {
+		st.ManagedOwnerVersion = 1
+		if n.RunDir != "" && !n.nativeStateUnavailable {
+			st.OwnerKeyVersion = 1
+		}
 	}
 	if n.keyExpiry != nil {
 		st.KeyExpiry = n.keyExpiry.UTC().Format(time.RFC3339)

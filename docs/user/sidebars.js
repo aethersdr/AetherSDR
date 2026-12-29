@@ -146,6 +146,7 @@ const sidebars = {
         "smartlink-setup",
         "manual-connection",
         "tailscale-remote-access",
+        "aetherpd",
         "waveform-environment",
         "low-bandwidth-connections",
         "multi-flex"

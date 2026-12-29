@@ -595,6 +595,171 @@ target_include_directories(shared_capture_policy_test PRIVATE src)
 set_target_properties(shared_capture_policy_test PROPERTIES AUTOMOC OFF)
 add_test(NAME shared_capture_policy_test COMMAND shared_capture_policy_test)
 
+# AetherPD fixed session policies: Linux-only, socket-free parser/profile
+# checks. These test entry points perform no privileged setup or radio I/O.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Inject directory/statfs calls into the fixed boot entry. No filesystem,
+    # sockets, privilege changes, firmware peer or radio is accessed.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pd-boot-runtime-policy")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/pd-boot-runtime-policy/pd_release_key.h"
+        CONTENT "/* Test-only public key; this target never authenticates a release. */\nstatic const unsigned char pd_release_key[32]={0};\n")
+    add_executable(pd_boot_runtime_policy_test tools/pd-waveform/boot/boot_runtime_test.c)
+    target_include_directories(pd_boot_runtime_policy_test PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/pd-boot-runtime-policy" third_party/monocypher)
+    target_compile_options(pd_boot_runtime_policy_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(pd_boot_runtime_policy_test PRIVATE -Wl,--gc-sections)
+    set_target_properties(pd_boot_runtime_policy_test PROPERTIES
+        AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    add_test(NAME pd_boot_runtime_policy_test COMMAND pd_boot_runtime_policy_test)
+    set_tests_properties(pd_boot_runtime_policy_test PROPERTIES TIMEOUT 10)
+
+    # The real helper parser and run loop with injected syscalls; no sockets,
+    # radio peer, keying, privileged setup or wall-clock sleeps.
+    add_executable(pd_unkey_guard_parser_test tools/pd-waveform/guardian/unkey_guard_test.c)
+    add_executable(pd_unkey_guard_deadline_test tools/pd-waveform/guardian/unkey_guard_deadline_test.c)
+    add_test(NAME pd_unkey_guard_parser_test COMMAND pd_unkey_guard_parser_test)
+    add_test(NAME pd_unkey_guard_deadline_test COMMAND pd_unkey_guard_deadline_test)
+    set_target_properties(pd_unkey_guard_parser_test pd_unkey_guard_deadline_test PROPERTIES
+        AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    set_tests_properties(pd_unkey_guard_parser_test pd_unkey_guard_deadline_test PROPERTIES TIMEOUT 10)
+
+    # Standalone on-radio DSP, with its own patched WDSP core. These tests
+    # inject sample buffers; no radio peer, API socket or privileged setup.
+    add_library(aether_pd_test_core STATIC
+        tools/pd-waveform/pd_core.c
+        tools/pd-waveform/pd_align.c
+        tools/pd-waveform/pd_eq.c
+        tools/pd-waveform/pd_acquire.c
+        tools/pd-waveform/pd_local_iq.c
+        tools/pd-waveform/pd_stream_guard.c
+        tools/pd-waveform/pd_tx_guard.c
+        tools/pd-waveform/pd_udp_rx.c
+        tools/pd-waveform/pd_owner.c
+        tools/pd-waveform/pd_status.c
+        tools/pd-waveform/pd_capture.c
+        tools/pd-waveform/pd_start_gate.c
+        tools/pd-waveform/pd_calibration.c
+        tools/pd-waveform/vendor/calcc.c
+        tools/pd-waveform/vendor/iqc.c
+        third_party/wdsp/upstream/delay.c
+        third_party/wdsp/upstream/extrapolate.c
+        third_party/wdsp/upstream/nurbs.c
+        third_party/wdsp/upstream/nurbs_fit.c
+        third_party/wdsp/upstream/nurbs_spline.c
+        third_party/wdsp/upstream/fir.c
+        third_party/wdsp/upstream/utilities.c
+        third_party/wdsp/upstream/functions.c
+        third_party/wdsp/upstream/wdsp_platform_posix.c
+        third_party/wdsp/port/wdsp_port.c)
+    target_include_directories(aether_pd_test_core PUBLIC
+        tools/pd-waveform third_party/wdsp/upstream
+        third_party/wdsp/port/include third_party/wdsp/include
+        third_party/fftw3/include)
+    target_compile_options(aether_pd_test_core PUBLIC
+        -include "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wdsp/port/include/wdsp_alloc_guard.h"
+        "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/tools/pd-waveform/pd_wdsp_locks.h"
+        -ffunction-sections -fdata-sections)
+    target_compile_definitions(aether_pd_test_core PUBLIC _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
+    target_link_options(aether_pd_test_core INTERFACE -Wl,--gc-sections)
+    target_link_libraries(aether_pd_test_core PUBLIC Threads::Threads m)
+    set_target_properties(aether_pd_test_core PROPERTIES
+        AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
+    add_executable(pd_recovery_collection_test tools/pd-waveform/recovery_collection_test.c)
+    target_link_libraries(pd_recovery_collection_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_recovery_collection_test COMMAND pd_recovery_collection_test)
+    # Socket-free raw IQ snapshot and real waveform tap; no radio commands.
+    add_executable(pd_capture_test tools/pd-waveform/capture_test.c)
+    target_link_libraries(pd_capture_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_capture_test COMMAND pd_capture_test)
+    add_executable(pd_eq_phase_startup_test tools/pd-waveform/eq_phase_startup_test.c)
+    target_link_libraries(pd_eq_phase_startup_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_eq_phase_startup_test COMMAND pd_eq_phase_startup_test)
+    add_executable(pd_warm_core_test tools/pd-waveform/warm_core_test.c)
+    target_link_libraries(pd_warm_core_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_warm_core_test COMMAND pd_warm_core_test)
+    add_executable(pd_eq_worker_test tools/pd-waveform/eq_worker_test.c)
+    target_link_libraries(pd_eq_worker_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_eq_worker_test COMMAND pd_eq_worker_test)
+    add_executable(pd_fit_rejection_test tools/pd-waveform/fit_rejection_test.c)
+    target_link_libraries(pd_fit_rejection_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_fit_rejection_test COMMAND pd_fit_rejection_test)
+    set_tests_properties(pd_fit_rejection_test PROPERTIES TIMEOUT 60)
+    add_executable(pd_lowess_window_test tools/pd-waveform/lowess_window_test.c)
+    target_link_libraries(pd_lowess_window_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_lowess_window_test COMMAND pd_lowess_window_test)
+    set_target_properties(pd_lowess_window_test PROPERTIES
+        AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    set_tests_properties(pd_lowess_window_test PROPERTIES TIMEOUT 60)
+    add_executable(pd_dispatch_deadline_test
+        tools/pd-waveform/dispatch_deadline_test.c
+        tools/pd-waveform/warm_seed_curve.c)
+    target_link_libraries(pd_dispatch_deadline_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_dispatch_deadline_test COMMAND pd_dispatch_deadline_test)
+    add_executable(pd_calibration_dispatch_test tools/pd-waveform/calibration_dispatch_test.c)
+    target_link_libraries(pd_calibration_dispatch_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_calibration_dispatch_test COMMAND pd_calibration_dispatch_test)
+    # Fixed source-control timing and real native admission; injected status,
+    # no network sockets or radio commands.
+    add_executable(pd_calibration_state_test tools/pd-waveform/calibration_test.c)
+    target_link_libraries(pd_calibration_state_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_calibration_state_test COMMAND pd_calibration_state_test)
+    add_executable(pd_calibration_control_test tools/pd-waveform/calibration_control_test.c)
+    target_link_libraries(pd_calibration_control_test PRIVATE aether_pd_test_core)
+    add_test(NAME pd_calibration_control_test COMMAND pd_calibration_control_test)
+    set_target_properties(pd_capture_test pd_recovery_collection_test pd_eq_phase_startup_test pd_warm_core_test pd_eq_worker_test pd_dispatch_deadline_test pd_calibration_dispatch_test pd_calibration_state_test pd_calibration_control_test
+        PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    set_tests_properties(pd_capture_test pd_recovery_collection_test pd_eq_phase_startup_test pd_warm_core_test pd_eq_worker_test pd_dispatch_deadline_test pd_calibration_dispatch_test pd_calibration_state_test pd_calibration_control_test
+        PROPERTIES TIMEOUT 70)
+
+    # Actual port boundary with injected pthread failures; no sockets or radio.
+    add_executable(pd_pi_lock_policy_test tools/pd-waveform/pi_lock_policy_test.c)
+    target_include_directories(pd_pi_lock_policy_test PRIVATE
+        third_party/wdsp/port/include third_party/wdsp/include
+        third_party/wdsp/upstream third_party/fftw3/include)
+    target_compile_options(pd_pi_lock_policy_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(pd_pi_lock_policy_test PRIVATE -Wl,--gc-sections)
+    target_link_libraries(pd_pi_lock_policy_test PRIVATE Threads::Threads)
+    set_target_properties(pd_pi_lock_policy_test PROPERTIES
+        AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    add_test(NAME pd_pi_lock_policy_test COMMAND pd_pi_lock_policy_test)
+    set_tests_properties(pd_pi_lock_policy_test PROPERTIES TIMEOUT 10)
+
+    add_executable(pd_session_lease_guard_test
+        tools/pd-waveform/session/lease_guard_test.c)
+    add_test(NAME pd_session_lease_guard_test COMMAND pd_session_lease_guard_test)
+    add_executable(pd_startup_iq_test tools/pd-waveform/startup_iq_test.c tools/pd-waveform/pd_local_iq.c tools/pd-waveform/pd_stream_guard.c)
+    add_test(NAME pd_startup_iq_test COMMAND pd_startup_iq_test)
+    add_executable(pd_start_gate_test tools/pd-waveform/start_gate_test.c tools/pd-waveform/pd_start_gate.c tools/pd-waveform/pd_owner.c)
+    add_test(NAME pd_start_gate_test COMMAND pd_start_gate_test)
+    add_executable(pd_iq_stream_policy_test tools/pd-waveform/session/iq_stream_test.c)
+    add_test(NAME pd_iq_stream_policy_test COMMAND pd_iq_stream_policy_test)
+    add_executable(pd_shim_launch_policy_test tools/pd-waveform/session/shim_launch_test.c)
+    add_test(NAME pd_shim_launch_policy_test COMMAND pd_shim_launch_policy_test)
+    # Own child lifetime and inherited Unix datagram readiness gate; no radio peer.
+    add_executable(pd_radio_launch_policy_test tools/pd-waveform/session/radio_launch_test.c)
+    add_test(NAME pd_radio_launch_policy_test COMMAND pd_radio_launch_policy_test)
+    add_executable(pd_fixed_arp_test
+        tools/pd-waveform/session/fixed_arp_test.c)
+    add_test(NAME pd_fixed_arp_test COMMAND pd_fixed_arp_test)
+    add_executable(pd_kernel_probe_json_test
+        tools/pd-waveform/session/kernel_probe_test.c)
+    add_test(NAME pd_kernel_probe_json_test COMMAND pd_kernel_probe_json_test)
+    # Own fixed CPU-child supervision and bounded JSON; no socket/firmware peer.
+    add_executable(pd_cpu_probe_test tools/pd-waveform/session/cpu_probe_test.c)
+    add_test(NAME pd_cpu_probe_test COMMAND pd_cpu_probe_test)
+    add_executable(pd_capture_policy_test
+        tools/pd-waveform/session/capture_test.c
+        tools/pd-waveform/pd_local_iq.c
+        tools/pd-waveform/pd_stream_guard.c)
+    target_include_directories(pd_capture_policy_test PRIVATE tools/pd-waveform)
+    add_test(NAME pd_capture_policy_test COMMAND pd_capture_policy_test)
+    set_target_properties(pd_session_lease_guard_test pd_radio_launch_policy_test pd_shim_launch_policy_test pd_iq_stream_policy_test pd_start_gate_test pd_startup_iq_test pd_fixed_arp_test pd_kernel_probe_json_test pd_cpu_probe_test pd_capture_policy_test
+        PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    set_tests_properties(pd_session_lease_guard_test pd_radio_launch_policy_test pd_shim_launch_policy_test pd_iq_stream_policy_test pd_start_gate_test pd_startup_iq_test pd_fixed_arp_test pd_kernel_probe_json_test pd_cpu_probe_test pd_capture_policy_test
+        PROPERTIES TIMEOUT 10)
+endif()
+
 # ── AetherD control protocol tests ───────────────────────────────────────────
 # AetherD control protocol v1: transport-neutral envelope validation and
 # fail-closed structural limits. QtCore only; no daemon/socket/model dependency.
@@ -6160,9 +6325,272 @@ target_link_libraries(tailscale_interface_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME tailscale_interface_test COMMAND tailscale_interface_test)
 
 # In-radio tailnet shim client: wire parsing and request bodies, socket-free.
+add_executable(aetherpd_protocol_test
+    tests/aetherpd_protocol_test.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_protocol_test PRIVATE src)
+target_compile_definitions(aetherpd_protocol_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
+target_link_libraries(aetherpd_protocol_test PRIVATE Qt6::Core)
+set_target_properties(aetherpd_protocol_test PROPERTIES AUTOMOC OFF)
+add_test(NAME aetherpd_protocol_test COMMAND aetherpd_protocol_test)
+
+# Our HTTP client uses an injected manager; no sockets or fake radio server.
+add_executable(aetherpd_client_test
+    tests/aetherpd_client_test.cpp
+    src/core/AetherPDClient.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_client_test PRIVATE src)
+target_compile_definitions(aetherpd_client_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
+target_link_libraries(aetherpd_client_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_client_test COMMAND aetherpd_client_test)
+set_tests_properties(aetherpd_client_test PROPERTIES TIMEOUT 10)
+
+# Carrier archive construction and bounds; no sockets or radio access.
+add_executable(aetherpd_carrier_image_test
+    tests/aetherpd_carrier_image_test.cpp src/core/AetherPDCarrierImage.cpp)
+target_include_directories(aetherpd_carrier_image_test PRIVATE src)
+target_link_libraries(aetherpd_carrier_image_test PRIVATE Qt6::Core)
+if(USE_SYSTEM_ZLIB)
+    target_link_libraries(aetherpd_carrier_image_test PRIVATE PkgConfig::zlib)
+else()
+    target_link_libraries(aetherpd_carrier_image_test PRIVATE zlibstatic)
+endif()
+add_test(NAME aetherpd_carrier_image_test COMMAND aetherpd_carrier_image_test)
+set_tests_properties(aetherpd_carrier_image_test PROPERTIES TIMEOUT 10)
+
+# Pinned package download: injected replies only; no sockets or credentials.
+add_executable(aetherpd_package_download_test tests/aetherpd_package_download_test.cpp)
+target_include_directories(aetherpd_package_download_test PRIVATE src tests)
+target_compile_definitions(aetherpd_package_download_test PRIVATE
+    AETHERPD_PACKAGE_TESTDATA="${CMAKE_SOURCE_DIR}/tools/pd-waveform/boot/testdata")
+target_link_libraries(aetherpd_package_download_test PRIVATE aethercore Qt6::Test)
+add_test(NAME aetherpd_package_download_test COMMAND aetherpd_package_download_test)
+set_tests_properties(aetherpd_package_download_test PROPERTIES TIMEOUT 20)
+
+# Fixed owner-authenticated inventory GET; injected HTTP/clock, no sockets.
+add_executable(aetherpd_installation_read_test tests/aetherpd_installation_read_test.cpp)
+target_include_directories(aetherpd_installation_read_test PRIVATE src tests)
+target_link_libraries(aetherpd_installation_read_test PRIVATE aethercore Qt6::Test)
+add_test(NAME aetherpd_installation_read_test COMMAND aetherpd_installation_read_test)
+set_tests_properties(aetherpd_installation_read_test PROPERTIES TIMEOUT 20)
+
+# Native publisher fixtures; local files only, no executable is run.
+add_executable(aetherpd_package_test tests/aetherpd_package_test.cpp)
+target_include_directories(aetherpd_package_test PRIVATE src tests)
+target_compile_definitions(aetherpd_package_test PRIVATE
+    AETHERPD_PACKAGE_TESTDATA="${CMAKE_SOURCE_DIR}/tools/pd-waveform/boot/testdata")
+target_link_libraries(aetherpd_package_test PRIVATE aethercore Qt6::Test)
+add_test(NAME aetherpd_package_test COMMAND aetherpd_package_test)
+set_tests_properties(aetherpd_package_test PROPERTIES TIMEOUT 20)
+
+# Authenticated upload: injected byte channel and clock; no sockets.
+# Coordinator event ordering with injected HTTP/channel and recorded radio
+# commands; no radio, peer socket or executable fixture is started.
+add_executable(aetherpd_installation_coordinator_test tests/aetherpd_installation_coordinator_test.cpp)
+target_include_directories(aetherpd_installation_coordinator_test PRIVATE src tests)
+target_compile_definitions(aetherpd_installation_coordinator_test PRIVATE
+    AETHERPD_PACKAGE_TESTDATA="${CMAKE_SOURCE_DIR}/tools/pd-waveform/boot/testdata")
+target_link_libraries(aetherpd_installation_coordinator_test PRIVATE aethercore Qt6::Test)
+add_test(NAME aetherpd_installation_coordinator_test COMMAND aetherpd_installation_coordinator_test)
+set_tests_properties(aetherpd_installation_coordinator_test PROPERTIES TIMEOUT 20)
+
+# Local settings journal only; no sockets or credential backend.
+add_executable(aetherpd_installation_journal_test tests/aetherpd_installation_journal_test.cpp)
+target_include_directories(aetherpd_installation_journal_test PRIVATE src tests)
+target_compile_definitions(aetherpd_installation_journal_test PRIVATE
+    AETHERPD_PACKAGE_TESTDATA="${CMAKE_SOURCE_DIR}/tools/pd-waveform/boot/testdata")
+target_link_libraries(aetherpd_installation_journal_test PRIVATE aethercore Qt6::Test)
+add_test(NAME aetherpd_installation_journal_test COMMAND aetherpd_installation_journal_test)
+set_tests_properties(aetherpd_installation_journal_test PROPERTIES TIMEOUT 20)
+
+add_executable(aetherpd_install_upload_test
+    tests/aetherpd_install_upload_test.cpp
+    src/core/AetherPDInstallUpload.cpp
+    src/core/AetherPDInstallRequestClient.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_install_upload_test PRIVATE src tests)
+target_compile_definitions(aetherpd_install_upload_test PRIVATE
+    AETHERPD_UPLOAD_TESTDATA="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/upload.json")
+target_link_libraries(aetherpd_install_upload_test PRIVATE Qt6::Core Qt6::Network aether_monocypher)
+if(WIN32)
+    target_link_libraries(aetherpd_install_upload_test PRIVATE ws2_32)
+endif()
+add_test(NAME aetherpd_install_upload_test COMMAND aetherpd_install_upload_test)
+set_tests_properties(aetherpd_install_upload_test PROPERTIES TIMEOUT 10)
+
+# Installer request lifecycle: injected HTTP and clock, no sockets.
+add_executable(aetherpd_install_request_client_test
+    tests/aetherpd_install_request_client_test.cpp
+    src/core/AetherPDInstallRequestClient.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_install_request_client_test PRIVATE src tests)
+target_compile_definitions(aetherpd_install_request_client_test PRIVATE
+    AETHERPD_INSTALLATION_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/installation")
+target_link_libraries(aetherpd_install_request_client_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_install_request_client_test COMMAND aetherpd_install_request_client_test)
+set_tests_properties(aetherpd_install_request_client_test PROPERTIES TIMEOUT 10)
+
+# Installation observation retries only fixed GETs; injected transport and clock.
+add_executable(aetherpd_installation_monitor_test
+    tests/aetherpd_installation_monitor_test.cpp
+    src/core/AetherPDInstallationMonitor.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_installation_monitor_test PRIVATE src tests)
+target_compile_definitions(aetherpd_installation_monitor_test PRIVATE
+    AETHERPD_INSTALLATION_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/installation")
+target_link_libraries(aetherpd_installation_monitor_test PRIVATE Qt6::Core Qt6::Network aether_monocypher)
+add_test(NAME aetherpd_installation_monitor_test COMMAND aetherpd_installation_monitor_test)
+set_tests_properties(aetherpd_installation_monitor_test PROPERTIES TIMEOUT 10)
+
+# Bounded helper client: inject HTTP and time; no sockets or radio simulator.
+add_executable(aetherpd_test_client_test
+    tests/aetherpd_test_client_test.cpp
+    src/core/txlinearity/AetherPDTestClient.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_test_client_test PRIVATE src tests)
+target_link_libraries(aetherpd_test_client_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_test_client_test COMMAND aetherpd_test_client_test)
+set_tests_properties(aetherpd_test_client_test PROPERTIES TIMEOUT 10)
+
+# PR4770 measurement core: deterministic signals, no capture sockets or RF.
+add_executable(tx_linearity_telemetry_test tests/tx_linearity_telemetry_test.cpp)
+target_include_directories(tx_linearity_telemetry_test PRIVATE src)
+target_link_libraries(tx_linearity_telemetry_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_telemetry_test COMMAND tx_linearity_telemetry_test)
+set_tests_properties(tx_linearity_telemetry_test PROPERTIES TIMEOUT 10)
+
+# Socket-free capture transport: inject our HTTP replies, never bind a listener.
+add_executable(aetherpd_capture_source_test
+    tests/aetherpd_capture_source_test.cpp
+    src/core/txlinearity/AetherPDCaptureSource.cpp
+    src/core/txlinearity/TxLinearityController.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/dsp/FftwPlannerLock.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_capture_source_test PRIVATE src tests ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(aetherpd_capture_source_test PRIVATE Qt6::Core Qt6::Network ${FFTW3_LIBRARIES})
+add_test(NAME aetherpd_capture_source_test COMMAND aetherpd_capture_source_test)
+set_tests_properties(aetherpd_capture_source_test PROPERTIES TIMEOUT 15)
+
+# Socket-free controller: inject capture callbacks, telemetry, clock and TX lease.
+add_executable(tx_linearity_controller_test
+    tests/tx_linearity_controller_test.cpp
+    src/core/txlinearity/TxLinearityController.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/dsp/FftwPlannerLock.cpp)
+target_include_directories(tx_linearity_controller_test PRIVATE src tests ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(tx_linearity_controller_test PRIVATE Qt6::Core ${FFTW3_LIBRARIES})
+add_test(NAME tx_linearity_controller_test COMMAND tx_linearity_controller_test)
+set_tests_properties(tx_linearity_controller_test PROPERTIES TIMEOUT 15)
+
+add_executable(tx_linearity_safety_test
+    tests/tx_linearity_safety_test.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp)
+target_include_directories(tx_linearity_safety_test PRIVATE src)
+add_test(NAME tx_linearity_safety_test COMMAND tx_linearity_safety_test)
+set_tests_properties(tx_linearity_safety_test PROPERTIES TIMEOUT 30)
+
+add_executable(tx_linearity_spectrum_test
+    tests/tx_linearity_spectrum_test.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/dsp/FftwPlannerLock.cpp)
+target_include_directories(tx_linearity_spectrum_test PRIVATE src ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(tx_linearity_spectrum_test PRIVATE ${FFTW3_LIBRARIES})
+add_test(NAME tx_linearity_spectrum_test COMMAND tx_linearity_spectrum_test)
+set_tests_properties(tx_linearity_spectrum_test PROPERTIES TIMEOUT 30)
+
+add_executable(tx_linearity_imd_test
+    tests/tx_linearity_imd_test.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/dsp/FftwPlannerLock.cpp)
+target_include_directories(tx_linearity_imd_test PRIVATE src ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(tx_linearity_imd_test PRIVATE ${FFTW3_LIBRARIES})
+add_test(NAME tx_linearity_imd_test COMMAND tx_linearity_imd_test)
+set_tests_properties(tx_linearity_imd_test PROPERTIES TIMEOUT 30)
+
+# PD lifecycle model uses the same injected socket-free HTTP transport.
+add_executable(aetherpd_model_test
+    tests/aetherpd_model_test.cpp
+    src/models/AetherPDModel.cpp
+    src/models/AetherPDOwnerKeyModel.cpp
+    src/core/AetherPDServiceClient.cpp
+    src/core/AetherPDOwnerKeyTransaction.cpp
+    src/core/AetherPDTokenStore.cpp
+    src/core/AetherPDCredentialPersistence.cpp
+    src/core/txlinearity/AetherPDTestClient.cpp
+    src/core/txlinearity/AetherPDCaptureSource.cpp
+    src/core/AetherPDClient.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_model_test PRIVATE src)
+target_compile_definitions(aetherpd_model_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
+target_link_libraries(aetherpd_model_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_model_test COMMAND aetherpd_model_test)
+set_tests_properties(aetherpd_model_test PROPERTIES TIMEOUT 10)
+
+# Production RadioModel lifetime with injected connection state and HTTP.
+add_executable(aetherpd_session_test tests/aetherpd_session_test.cpp)
+target_include_directories(aetherpd_session_test PRIVATE src tests)
+target_compile_definitions(aetherpd_session_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
+target_link_libraries(aetherpd_session_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_session_test COMMAND aetherpd_session_test)
+set_tests_properties(aetherpd_session_test PROPERTIES TIMEOUT 30)
+
+# Client-only per-radio analyzer preferences; no sockets or transmitter.
+add_executable(aetherpd_measurement_settings_test tests/aetherpd_measurement_settings_test.cpp)
+target_include_directories(aetherpd_measurement_settings_test PRIVATE src tests)
+target_link_libraries(aetherpd_measurement_settings_test PRIVATE aethercore Qt6::Core)
+add_test(NAME aetherpd_measurement_settings_test COMMAND aetherpd_measurement_settings_test)
+set_tests_properties(aetherpd_measurement_settings_test PROPERTIES TIMEOUT 10)
+
+# Installer preview/approval UI with injected credentials and HTTP, no sockets.
+add_executable(aetherpd_installation_dialog_test
+    tests/aetherpd_installation_dialog_test.cpp
+    src/gui/AetherPDDialog.cpp src/gui/AetherPDMeasurementDialog.cpp src/gui/AetherPDMeasurementSpectrum.cpp
+    src/gui/AetherPDMeasurementExportDialog.cpp $<TARGET_OBJECTS:aether_test_canon_window> src/gui/CanonPrompt.cpp $<TARGET_OBJECTS:aether_test_resources>)
+target_include_directories(aetherpd_installation_dialog_test PRIVATE src tests)
+target_compile_definitions(aetherpd_installation_dialog_test PRIVATE
+    AETHERPD_PACKAGE_TESTDATA="${CMAKE_SOURCE_DIR}/tools/pd-waveform/boot/testdata")
+target_link_libraries(aetherpd_installation_dialog_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME aetherpd_installation_dialog_test COMMAND aetherpd_installation_dialog_test)
+set_tests_properties(aetherpd_installation_dialog_test PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Socket-free credentials/HTTP injection through the actual radio model and panel.
+add_executable(aetherpd_dialog_test
+    tests/aetherpd_dialog_test.cpp
+    src/gui/AetherPDDialog.cpp
+    src/gui/AetherPDMeasurementDialog.cpp
+    src/gui/AetherPDMeasurementSpectrum.cpp
+    src/gui/AetherPDMeasurementExportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(aetherpd_dialog_test PRIVATE src tests)
+target_compile_definitions(aetherpd_dialog_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
+target_link_libraries(aetherpd_dialog_test PRIVATE aethercore Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME aetherpd_dialog_test COMMAND aetherpd_dialog_test)
+set_tests_properties(aetherpd_dialog_test PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(tailnet_shim_client_test
     tests/tailnet_shim_client_test.cpp
+    src/core/AetherPDProtocol.cpp
     src/core/TailnetShimClient.cpp
+    src/core/TailnetShimCredentialPersistence.cpp
     src/core/TailnetShimTokenStore.cpp   # built without HAVE_KEYCHAIN: the session store
     src/core/TailnetShimDownloader.cpp
     src/core/TailnetLinkTelemetry.cpp
@@ -6170,6 +6598,147 @@ add_executable(tailnet_shim_client_test
 target_include_directories(tailnet_shim_client_test PRIVATE src)
 target_link_libraries(tailnet_shim_client_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME tailnet_shim_client_test COMMAND tailnet_shim_client_test)
+
+# Injected storage and HTTP handlers; no sockets, real keyring, settings or radio.
+add_executable(tailnet_shim_owner_key_transaction_test
+    tests/tailnet_shim_owner_key_transaction_test.cpp
+    src/core/TailnetShimOwnerKeyTransaction.cpp
+    src/core/TailnetShimClient.cpp
+    src/core/AetherPDProtocol.cpp
+    src/core/TailnetShimCredentialPersistence.cpp
+    src/core/TailnetShimTokenStore.cpp)
+target_include_directories(tailnet_shim_owner_key_transaction_test PRIVATE src tests)
+target_link_libraries(tailnet_shim_owner_key_transaction_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME tailnet_shim_owner_key_transaction_test COMMAND tailnet_shim_owner_key_transaction_test)
+set_tests_properties(tailnet_shim_owner_key_transaction_test PROPERTIES TIMEOUT 15)
+
+# Dedicated PD control endpoint and per-feature credentials; injected HTTP and session-only stores.
+add_executable(aetherpd_service_client_test
+    tests/aetherpd_service_client_test.cpp
+    src/core/AetherPDServiceClient.cpp
+    src/core/AetherPDTokenStore.cpp
+    src/core/AetherPDCredentialPersistence.cpp
+    src/core/AetherPDProtocol.cpp
+    src/core/TailnetShimTokenStore.cpp)
+target_include_directories(aetherpd_service_client_test PRIVATE src tests)
+target_link_libraries(aetherpd_service_client_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_service_client_test COMMAND aetherpd_service_client_test)
+set_tests_properties(aetherpd_service_client_test PROPERTIES TIMEOUT 10)
+
+# Restart policy and HTTP injection only; no sockets, keyring or radio.
+add_executable(aetherpd_service_restart_test
+    tests/aetherpd_service_restart_test.cpp
+    src/models/AetherPDServiceRestartModel.cpp
+    src/core/AetherPDServiceClient.cpp
+    src/core/AetherPDTokenStore.cpp
+    src/core/AetherPDCredentialPersistence.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_service_restart_test PRIVATE src tests)
+target_link_libraries(aetherpd_service_restart_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_service_restart_test COMMAND aetherpd_service_restart_test)
+set_tests_properties(aetherpd_service_restart_test PROPERTIES TIMEOUT 10)
+
+# Our owner-key model with injected persistent storage and socket-free HTTP.
+add_executable(aetherpd_owner_key_model_test
+    tests/aetherpd_owner_key_model_test.cpp
+    src/models/AetherPDOwnerKeyModel.cpp
+    src/core/AetherPDOwnerKeyTransaction.cpp
+    src/core/AetherPDServiceClient.cpp
+    src/core/AetherPDTokenStore.cpp
+    src/core/AetherPDCredentialPersistence.cpp
+    src/core/AetherPDProtocol.cpp)
+target_include_directories(aetherpd_owner_key_model_test PRIVATE src tests)
+target_link_libraries(aetherpd_owner_key_model_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME aetherpd_owner_key_model_test COMMAND aetherpd_owner_key_model_test)
+set_tests_properties(aetherpd_owner_key_model_test PROPERTIES TIMEOUT 15)
+
+# Actual radio/session and confirmation widgets; no keychain, sockets or RF.
+add_executable(aetherpd_owner_key_dialog_test
+    tests/aetherpd_owner_key_dialog_test.cpp
+    src/gui/AetherPDDialog.cpp
+    src/gui/AetherPDMeasurementDialog.cpp
+    src/gui/AetherPDMeasurementSpectrum.cpp
+    src/gui/AetherPDMeasurementExportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_resources>)
+target_include_directories(aetherpd_owner_key_dialog_test PRIVATE src tests)
+target_link_libraries(aetherpd_owner_key_dialog_test PRIVATE aethercore Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME aetherpd_owner_key_dialog_test COMMAND aetherpd_owner_key_dialog_test)
+set_tests_properties(aetherpd_owner_key_dialog_test PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Explicit opt-in real OS-keychain qualification; disposable slots, no radio.
+option(AETHER_NATIVE_CREDENTIAL_QUALIFICATION
+    "Opt in to disposable writes against the real local OS keychain" OFF)
+if(AETHER_NATIVE_CREDENTIAL_QUALIFICATION)
+    if(NOT Qt6Keychain_FOUND)
+        message(FATAL_ERROR "Native credential qualification requires Qt6Keychain")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(native_credential_probe
+        tests/native_credential_probe.cpp
+        tests/NativeOwnerKeyProbe.cpp
+        src/core/TailnetShimOwnerKeyTransaction.cpp
+        src/core/TailnetShimClient.cpp
+        src/core/AetherPDProtocol.cpp
+        src/core/TailnetShimCredentialPersistence.cpp
+        src/core/TailnetShimTokenStore.cpp)
+    target_include_directories(native_credential_probe PRIVATE src)
+    target_compile_definitions(native_credential_probe PRIVATE HAVE_KEYCHAIN)
+    target_link_libraries(native_credential_probe PRIVATE Qt6::Core Qt6::Network Qt6Keychain::Qt6Keychain)
+    if(APPLE)
+        target_link_libraries(native_credential_probe PRIVATE Qt6::Gui "-framework Cocoa")
+    endif()
+    add_test(NAME native_credential_qualification
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/qualify_native_credentials.py
+            --binary $<TARGET_FILE:native_credential_probe>
+            --receipt-directory ${CMAKE_BINARY_DIR}
+            --allow-disposable-keychain-writes)
+    set_tests_properties(native_credential_qualification PROPERTIES TIMEOUT 600)
+    # Actual window/client and backend; HTTP is injected, no peer socket or radio.
+    add_executable(native_enrollment_probe
+        tests/native_enrollment_probe.cpp
+        src/gui/TailnetShimDialog.cpp src/gui/QrCodeImage.cpp
+        $<TARGET_OBJECTS:aether_test_canon_message_box> $<TARGET_OBJECTS:aether_test_canon_window>
+        $<TARGET_OBJECTS:aether_test_modem_chrome> $<TARGET_OBJECTS:aether_test_drag_value_popup> $<TARGET_OBJECTS:aether_test_frameless_resizer>
+        $<TARGET_OBJECTS:aether_test_resources>)
+    target_include_directories(native_enrollment_probe PRIVATE src tests)
+    target_link_libraries(native_enrollment_probe PRIVATE aethercore aether_qrcodegen Qt6::Widgets Qt6::Network)
+    add_dependencies(native_enrollment_probe native_credential_probe)
+    add_test(NAME native_enrollment_qualification
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/qualify_native_enrollment.py
+            --binary $<TARGET_FILE:native_enrollment_probe>
+            --credential-binary $<TARGET_FILE:native_credential_probe>
+            --receipt-directory ${CMAKE_BINARY_DIR}
+            --allow-disposable-keychain-writes)
+    set_tests_properties(native_enrollment_qualification PROPERTIES TIMEOUT 600)
+endif()
+
+# Injected OS-keychain adapter and lease: no sockets, real credentials or files.
+add_executable(tailnet_shim_credential_persistence_test
+    tests/tailnet_shim_credential_persistence_test.cpp
+    src/core/TailnetShimCredentialPersistence.cpp)
+target_include_directories(tailnet_shim_credential_persistence_test PRIVATE src)
+target_link_libraries(tailnet_shim_credential_persistence_test PRIVATE Qt6::Core)
+add_test(NAME tailnet_shim_credential_persistence_test COMMAND tailnet_shim_credential_persistence_test)
+set_tests_properties(tailnet_shim_credential_persistence_test PROPERTIES TIMEOUT 10)
+
+# Production callback/keychain ordering; injected signals, no sockets or keyring.
+# Compile the credential object without aethercore's HAVE_KEYCHAIN definition.
+add_library(tailnet_shim_test_credentials OBJECT src/core/TailnetShimTokenStore.cpp)
+target_include_directories(tailnet_shim_test_credentials PRIVATE src)
+target_link_libraries(tailnet_shim_test_credentials PRIVATE Qt6::Core)
+add_executable(tailnet_shim_dialog_test
+    tests/tailnet_shim_dialog_test.cpp
+    src/gui/TailnetShimDialog.cpp src/gui/QrCodeImage.cpp
+    $<TARGET_OBJECTS:aether_test_canon_message_box> $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome> $<TARGET_OBJECTS:aether_test_drag_value_popup> $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:tailnet_shim_test_credentials>
+    $<TARGET_OBJECTS:aether_test_resources>)
+target_include_directories(tailnet_shim_dialog_test PRIVATE src tests)
+target_link_libraries(tailnet_shim_dialog_test PRIVATE aethercore aether_qrcodegen Qt6::Widgets Qt6::Network)
+add_test(NAME tailnet_shim_dialog_test COMMAND tailnet_shim_dialog_test)
+set_tests_properties(tailnet_shim_dialog_test PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The radio health agent: the bundled package matches its pin and is a valid
 # legacy waveform; its readout parses, refuses and summarizes. Socket-free;
@@ -10666,6 +11235,8 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_a11y_test
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_a11y_test.py)
+    add_test(NAME setup_onnxruntime_nuget_test
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/setup_onnxruntime_nuget_test.py)
     add_test(NAME check_command_plane_test
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_command_plane_test.py)
 endif()
@@ -11563,6 +12134,8 @@ target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tci_cw_msg_test COMMAND tci_cw_msg_test)
 
 add_executable(tx_operation_integration_test tests/tx_operation_integration_test.cpp)
+target_compile_definitions(tx_operation_integration_test PRIVATE
+    AETHERPD_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/aetherpd-service/testdata/aetherpd/public")
 target_include_directories(tx_operation_integration_test PRIVATE src tests)
 target_link_libraries(tx_operation_integration_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_operation_integration_test COMMAND tx_operation_integration_test)
@@ -14242,6 +14815,14 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    native_enrollment_probe
+    aetherpd_measurement_settings_test
+    aetherpd_installation_journal_test
+    aetherpd_installation_coordinator_test
+    aetherpd_session_test
+    aetherpd_dialog_test
+    aetherpd_owner_key_dialog_test
+    aetherpd_installation_dialog_test
     spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test

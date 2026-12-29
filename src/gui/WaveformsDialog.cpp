@@ -1,4 +1,6 @@
 #include "WaveformsDialog.h"
+#include "AetherPDDialog.h"
+#include "ControlAvailabilityRegistry.h"
 #include "AetherGpsTools.h"
 #include "CanonIndicators.h"
 #include "core/DigitalVoiceWaveformProcess.h"
@@ -23,6 +25,9 @@
 #include "RoundedMenu.h"
 #include "models/FlexWaveformModel.h"
 #include "models/RadioModel.h"
+#include "models/AetherPDInstallationModel.h"
+#include "models/AetherPDRemovalModel.h"
+#include "models/AetherPDServiceRestartModel.h"
 #include "gui/WaveformInstallGate.h"   // #4210 pure Docker-install gate policy
 #include "ScopedChildWidget.h"
 
@@ -392,6 +397,12 @@ QLabel#WaveformTypeBadge {
     padding: 3px 8px;
     font-size: 12px;
     font-weight: 600;
+}
+QLabel#AetherPDServiceType {
+    color: {{color.canon.muted}};
+    background: transparent;
+    border: none;
+    font-size: 12px;
 }
 QCheckBox {
     background: transparent;
@@ -1390,6 +1401,16 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     // The WSPR receiver ships inside AetherSDR, pinned like the health tools.
     m_installWsprAction = installMenu->addAction(
         tr("WSPR Receiver"), this, &WaveformsDialog::onInstallWsprClicked);
+    m_installAetherPDAction = installMenu->addAction(
+        tr("AetherPD"), this, &WaveformsDialog::onInstallAetherPDClicked);
+    m_installAetherPDAction->setObjectName(QStringLiteral("installAetherPD"));
+    const QString pdTip = tr("Prepare and review an AetherPD installation. Nothing is installed before approval.");
+    m_installAetherPDAction->setToolTip(pdTip);
+    m_installAetherPDAction->setStatusTip(pdTip);
+    auto* pdAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+    pdAvailability->registerAction(m_installAetherPDAction,
+        tr("Connect to a radio that supports on-radio waveforms."),
+        [](bool connected, const RadioCapabilities& caps) { return connected && caps.hasWaveforms; });
     // The FT8 receiver ships the same way. Without this entry the only route
     // was "Legacy Waveform..." pointed at a file the operator had to find --
     // and the package is not on their disk, so in practice there was no route
@@ -1534,6 +1555,8 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     // The Environment… action follows the radio's firmware and platform.
     connect(m_radioModel, &RadioModel::capabilitiesChanged,
             this, &WaveformsDialog::refreshWaveformList);
+    connect(m_radioModel, &RadioModel::capabilitiesChanged,
+            this, &WaveformsDialog::updateInstallButtonState);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &WaveformsDialog::refreshStatus);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
@@ -1582,9 +1605,59 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     // license feature (#4210) — both follow WFP hardware/runtime state — so the
     // former licenseFeaturesChanged refresh connections are no longer needed.
 
+    AetherPDInstallationModel& pdInstallation = m_radioModel->aetherPDInstallationModel();
+    AetherPDRemovalModel& pdRemoval = pdInstallation.removal();
+    AetherPDServiceRestartModel& pdRestart = pdInstallation.serviceRestart();
+    connect(&pdRestart, &AetherPDServiceRestartModel::changed, this, &WaveformsDialog::refreshWaveformList);
+    connect(m_radioModel, &RadioModel::radioTransmittingChanged, this, &WaveformsDialog::refreshWaveformList);
+    connect(&m_radioModel->aetherPDModel(), &AetherPDModel::changed, this, &WaveformsDialog::refreshWaveformList);
+    connect(this, &QDialog::finished, &pdRemoval, &AetherPDRemovalModel::cancelPreparation);
+    connect(&pdRemoval, &AetherPDRemovalModel::changed, this, [this] {
+        AetherPDInstallationModel& installation = m_radioModel->aetherPDInstallationModel();
+        if (installation.removal().state() == AetherPDRemovalModel::State::Idle && !installation.installed()) {
+            installation.refreshInstalled(m_radioModel->controlSession());
+        }
+        refreshWaveformList();
+        updateInstallButtonState();
+    });
+    connect(&pdRemoval, &AetherPDRemovalModel::confirmationReady, this, [this] {
+        AetherPDRemovalModel& removal = m_radioModel->aetherPDInstallationModel().removal();
+        const QByteArray plan = removal.plan();
+        const QPointer<WaveformsDialog> alive(this);
+        ScopedChildWidget<CanonMessageBox> box(tr("Remove AetherPD"), tr("Remove AetherPD from this radio?"), this);
+        box.get()->setInformativeText(tr("This stops AetherPD and removes its service, saved calibration, control identity and startup files. Remote Access (Tailscale) and other waveforms are kept.\n\nA temporary privileged worker performs only the fixed AetherPD cleanup and is removed afterward. No transmission or reboot is needed."));
+        box.get()->setDefaultButton(box.get()->addButton(tr("Cancel"), CanonMessageBox::Role::Reject));
+        QPushButton* confirm = box.get()->addButton(tr("Remove"), CanonMessageBox::Role::Destructive);
+        confirm->setObjectName(QStringLiteral("confirmRemoveAetherPD"));
+        box.get()->exec();
+        if (!alive || !box) { return; }
+        if (box.get()->clickedButton() == confirm) {
+            if (!removal.approve(plan)) { removal.cancelPreparation(); }
+        } else { removal.cancelPreparation(); }
+    });
+    connect(&pdInstallation, &AetherPDInstallationModel::installedChanged, this, [this] {
+        AetherPDInstallationModel& installation = m_radioModel->aetherPDInstallationModel();
+        if (installation.installed()) { installation.serviceRestart().refresh(); }
+        refreshWaveformList();
+        updateInstallButtonState();
+    });
+    connect(&pdInstallation, &AetherPDInstallationModel::changed, this, [this] {
+        AetherPDInstallationModel& installation = m_radioModel->aetherPDInstallationModel();
+        if (installation.state() == AetherPDInstallationModel::State::Finished
+            && installation.outcome() == AetherPDInstallationModel::Coordinator::Outcome::Committed) {
+            installation.refreshInstalled(m_radioModel->controlSession());
+        }
+    });
+    connect(m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (connected) {
+            m_radioModel->aetherPDInstallationModel().refreshInstalled(m_radioModel->controlSession());
+        }
+        refreshWaveformList();
+    });
     refreshStatus();
     updateInstallButtonState();
     refreshWaveformList();
+    pdInstallation.refreshInstalled(m_radioModel->controlSession());
     updateHealthBar();
     if constexpr (kShowLocalDigitalVoiceControls) {
         refreshDStarConfiguration();
@@ -1602,6 +1675,20 @@ void WaveformsDialog::updateInstallButtonState()
         return;
     }
 
+    if (m_installAetherPDAction) {
+        const bool installed = m_radioModel->aetherPDInstallationModel().installed().has_value();
+        const bool checking = m_radioModel->aetherPDInstallationModel().checkingInstalled();
+        m_installAetherPDAction->setEnabled(!busy && connected
+            && m_radioModel->backendCapabilities().hasWaveforms && !installed && !checking);
+        const QString reason = installed ? tr("AetherPD is installed. Use Configure on its Installed Waveforms row.")
+            : checking ? tr("Checking whether AetherPD is already installed on this radio.")
+            : busy ? tr("A waveform install is already in progress.")
+            : !connected ? tr("Connect to a radio before installing AetherPD.")
+            : !m_radioModel->backendCapabilities().hasWaveforms ? tr("This radio does not support on-radio waveforms.")
+            : tr("Prepare and review an AetherPD installation. Nothing is installed before approval.");
+        m_installAetherPDAction->setToolTip(reason);
+        m_installAetherPDAction->setStatusTip(reason);
+    }
     const FlexWaveformModel& wfModel = m_radioModel->flexWaveformModel();
     const QString stagingBlocker = connected ? waveformEnvironmentInstallBlocker(m_radioModel) : QString();
     const QString dockerBlocker = !connected
@@ -1726,6 +1813,41 @@ void WaveformsDialog::onInstallDockerClicked()
         tr("Select Docker Waveform Image"),
         tr("Docker Waveform Images (*.tar *.tar.gz *.tgz);;All Files (*)"),
         true);
+}
+
+void WaveformsDialog::onInstallAetherPDClicked()
+{
+    if (!m_radioModel || !m_radioModel->isConnected()
+        || !m_radioModel->backendCapabilities().hasWaveforms
+        || WaveformInstaller::anyInstalling()) {
+        return;
+    }
+    if (m_radioModel->aetherPDInstallationModel().installed()
+        || m_radioModel->aetherPDInstallationModel().checkingInstalled()) { return; }
+    if (!m_aetherPDInstallDialog) {
+        m_aetherPDInstallDialog = new AetherPDDialog(m_radioModel, this, AetherPDDialog::Mode::Installation);
+        m_aetherPDInstallDialog->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_aetherPDInstallDialog->showAndActivate();
+}
+
+void WaveformsDialog::onRemoveAetherPDClicked()
+{
+    AetherPDRemovalModel& removal = m_radioModel->aetherPDInstallationModel().removal();
+    if (!removal.prepare(m_radioModel->controlSession())) {
+        showWaveformInstallResultDialog(this, tr("AetherPD Removal"),
+            removal.detail().isEmpty() ? tr("AetherPD removal is unavailable while another setup operation or transmission is active.") : removal.detail());
+    }
+}
+
+void WaveformsDialog::onConfigureAetherPDClicked()
+{
+    if (!m_radioModel || !m_radioModel->aetherPDInstallationModel().installed()) { return; }
+    if (!m_aetherPDDialog) {
+        m_aetherPDDialog = new AetherPDDialog(m_radioModel, this);
+        m_aetherPDDialog->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_aetherPDDialog->showAndActivate();
 }
 
 void WaveformsDialog::onInstallRemoteAccessClicked()
@@ -2666,7 +2788,93 @@ void WaveformsDialog::refreshWaveformList()
         }
     }
 
-    if (waveforms.isEmpty()) {
+    const auto pdInstalled = m_radioModel->aetherPDInstallationModel().installed();
+    AetherPDRemovalModel& removal = m_radioModel->aetherPDInstallationModel().removal();
+    AetherPDServiceRestartModel& pdRestart = m_radioModel->aetherPDInstallationModel().serviceRestart();
+    const bool pdRow = pdInstalled.has_value() || removal.pending() || removal.active();
+    if (pdRow) {
+        auto* row = new QFrame(m_listContainer);
+        row->setObjectName(QStringLiteral("RadioWaveformRow"));
+        row->setFrameShape(QFrame::StyledPanel);
+        row->setAttribute(Qt::WA_StyledBackground, true);
+        row->setAccessibleName(tr("Installed AetherPD service"));
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(10, 7, 10, 7);
+        rowLayout->setSpacing(8);
+        auto* name = new QLabel(tr("AetherPD"), row);
+        name->setObjectName(QStringLiteral("installedAetherPD"));
+        name->setAccessibleName(tr("AetherPD installed on this radio"));
+        name->setToolTip(pdInstalled ? tr("Radio-confirmed release: %1").arg(pdInstalled->selectedDigest) : tr("A saved AetherPD removal attempt is awaiting confirmation."));
+        if (!removal.detail().isEmpty()) {
+            name->setText(tr("AetherPD — %1").arg(removal.detail()));
+            name->setWordWrap(true);
+        }
+        rowLayout->addWidget(name, 1);
+        auto* badge = new QLabel(tr("Type: Service"), row);
+        badge->setObjectName(QStringLiteral("AetherPDServiceType"));
+        badge->setAccessibleName(tr("On-radio service"));
+        badge->setToolTip(tr("AetherPD runs as an on-radio service, separate from Flex waveforms."));
+        badge->setAlignment(Qt::AlignCenter);
+        rowLayout->addWidget(badge);
+        auto* configure = new QPushButton(tr("Configure…"), row);
+        configure->setObjectName(QStringLiteral("configureAetherPD"));
+        configure->setAccessibleName(tr("Configure AetherPD"));
+        configure->setAutoDefault(false);
+        configure->setFixedWidth(styledWaveformActionButtonWidth(configure));
+        connect(configure, &QPushButton::clicked, this, &WaveformsDialog::onConfigureAetherPDClicked);
+        configure->setEnabled(pdInstalled.has_value() && !removal.active() && !removal.pending() && !pdRestart.busy());
+        if (!configure->isEnabled()) { configure->setToolTip(tr("Wait for AetherPD service maintenance to finish.")); }
+        configure->setAccessibleDescription(configure->toolTip());
+        rowLayout->addWidget(configure);
+        auto* restart = new QPushButton(tr("Restart"), row);
+        restart->setObjectName(QStringLiteral("restartAetherPD"));
+        restart->setAccessibleName(tr("Restart AetherPD service"));
+        restart->setAutoDefault(false);
+        restart->setFixedWidth(styledWaveformActionButtonWidth(restart));
+        restart->setEnabled(pdRestart.canRestart());
+        restart->setToolTip(pdRestart.detail());
+        restart->setAccessibleDescription(pdRestart.detail());
+        connect(restart, &QPushButton::clicked, this, [this] {
+            const QPointer<AetherPDServiceRestartModel> model(&m_radioModel->aetherPDInstallationModel().serviceRestart());
+            const QString target = model->confirmationTarget();
+            const QPointer<WaveformsDialog> alive(this);
+            ScopedChildWidget<CanonMessageBox> box(tr("Restart AetherPD"), tr("Restart the AetherPD service on this radio?"), this);
+            box.get()->setInformativeText(tr("Correction remains stopped. Restart does not start a correction session, calibration or transmission."));
+            box.get()->setDefaultButton(box.get()->addButton(tr("Cancel"), CanonMessageBox::Role::Reject));
+            QPushButton* confirm = box.get()->addButton(tr("Restart"), CanonMessageBox::Role::Accept);
+            box.get()->exec();
+            if (alive && model && box && box.get()->clickedButton() == confirm && !model->restart(target)) {
+                showWaveformInstallResultDialog(this, tr("AetherPD Restart"),
+                    tr("Restart could not be requested for the confirmed service. Check the AetherPD row before trying again."));
+            }
+        });
+        rowLayout->addWidget(restart);
+        if (!pdRestart.notice().isEmpty()) {
+            auto* restartDetail = new QLabel(pdRestart.notice(), row);
+            restartDetail->setObjectName(QStringLiteral("RowNotice"));
+            restartDetail->setWordWrap(true);
+            restartDetail->setMaximumWidth(250);
+            restartDetail->setAccessibleName(tr("AetherPD service restart status"));
+            rowLayout->insertWidget(1, restartDetail);
+        }
+        auto* remove = new QPushButton(tr("Remove"), row);
+        remove->setObjectName(QStringLiteral("removeAetherPD"));
+        remove->setAccessibleName(tr("Remove AetherPD"));
+        remove->setAutoDefault(false);
+        remove->setFixedWidth(styledWaveformActionButtonWidth(remove));
+        const bool canRemove = removal.available() && !removal.active() && !m_radioModel->isRadioTransmitting()
+            && !m_radioModel->aetherPDInstallationModel().active() && !pdRestart.busy();
+        remove->setEnabled(canRemove);
+        remove->setToolTip(!removal.available() ? tr("This build has no verified AetherPD removal package for the radio firmware.")
+            : !canRemove ? tr("Wait for the current setup operation or transmission to finish.")
+            : tr("Review and confirm removal of AetherPD from this radio."));
+        remove->setAccessibleDescription(remove->toolTip());
+        connect(remove, &QPushButton::clicked, this, &WaveformsDialog::onRemoveAetherPDClicked);
+        rowLayout->addWidget(remove);
+        m_listLayout->insertWidget(m_listLayout->count() - 1, row);
+    }
+
+    if (waveforms.isEmpty() && !pdRow) {
         m_listLayout->insertWidget(0, makeEmptyWaveformsState(m_listContainer));
         return;
     }

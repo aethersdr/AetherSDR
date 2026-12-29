@@ -114,6 +114,9 @@ QString stateText(const TailnetShimStatus& st)
     if (state == QLatin1String("unprovisioned")) {
         return QObject::tr("Not set up");
     }
+    if (state == QLatin1String("local")) {
+        return QObject::tr("Local access ready");
+    }
     if (state == QLatin1String("error")) {
         return QObject::tr("Problem");
     }
@@ -183,11 +186,20 @@ QFrame* makeCard(const QString& title, QWidget* parent, QVBoxLayout** contents)
 
 }  // namespace
 
-TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* parent)
+TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* parent,
+                                   QNetworkAccessManager* network)
     : CanonWindow(tr("Remote Access (Tailscale)"), parent)
     , m_model(model)
+    , m_client(nullptr, network)
+    , m_transactionNetwork(network)
     , m_native(native)
 {
+    setObjectName(QStringLiteral("TailnetShimDialog"));
+    const QPointer<RadioModel> original(model);
+    const RadioControlSession session = model ? model->controlSession() : RadioControlSession{};
+    m_originalSessionCurrent = [original, session] {
+        return original && original->controlSessionCurrent(session);
+    };
     constexpr int kWidth = 600;
     constexpr int kSide = 28;          // body side margins, as About's 24 plus room for cards
     constexpr int kCardPad = 16;       // makeCard() side padding
@@ -495,8 +507,10 @@ TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* pa
 
     auto* footer = new QHBoxLayout;
     m_refreshButton = new QPushButton(tr("Refresh"), body);
+    m_refreshButton->setObjectName(QStringLiteral("tsRefresh"));
     m_refreshButton->setAccessibleName(tr("Refresh remote access status"));
     m_signOutButton = new QPushButton(tr("Disconnect"), body);
+    m_signOutButton->setObjectName(QStringLiteral("tsDisconnect"));
     m_signOutButton->setAccessibleName(tr("Disconnect the radio from your tailnet"));
     m_resetButton = new QPushButton(tr("Reset"), body);
     m_resetButton->setAccessibleName(tr("Reset remote access on this radio"));
@@ -536,6 +550,7 @@ TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* pa
 
     connect(&m_client, &TailnetShimClient::statusReceived, this,
             [this](const TailnetShimStatus& st) {
+        if (!current()) { return; }
         setBusy(false);
         m_statusReadFailed = false;
         showStatus(st);
@@ -549,6 +564,17 @@ TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* pa
         } else if (!st.announceDevicesHidden) {
             m_rereadForToken = false;
         }
+    });
+    connect(&m_client, &TailnetShimClient::signedOut, this,
+            [this](const TailnetShimStatus& st) {
+        if (!current()) { return; }
+        m_signingIn = false;
+        if (!st.provisioned) {
+            TailnetShimTokenStore::clearIfCurrent(m_radioSerial, m_adminToken, m_credentialRevision);
+            m_adminToken.clear();
+        }
+        setBusy(false);
+        showStatus(st);
     });
     connect(&m_client, &TailnetShimClient::requestFailed,
             this, &TailnetShimDialog::onRequestFailed);
@@ -575,7 +601,7 @@ TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* pa
     // that isn't a private LAN address) can't be configured from here.
     const QHostAddress address = m_model ? m_model->radioAddress() : QHostAddress();
     const RadioInfo info = m_model ? m_model->lastRadioInfo() : RadioInfo{};
-    m_lanReachable = m_model && m_model->isConnected() && !address.isNull()
+    m_lanReachable = m_model && m_model->isConnected() && m_originalSessionCurrent() && !address.isNull()
         && address.protocol() == QAbstractSocket::IPv4Protocol
         && (address.isPrivateUse() || address.isLinkLocal());
     // Key the admin token by the radio's own serial (from its `info` reply):
@@ -607,17 +633,25 @@ TailnetShimDialog::TailnetShimDialog(RadioModel* model, bool native, QWidget* pa
     // (or is replaced by another radio, which disconnects first), stop
     // offering changes rather than send them to whatever is there now. A
     // join already under way still finishes and saves its token.
-    connect(m_model, &RadioModel::connectionStateChanged, this, [this](bool connected) {
-        if (connected || !m_lanReachable) {
+    const auto retireSession = [this] {
+        if (m_originalSessionCurrent() || !m_lanReachable) {
             return;
         }
         m_lanReachable = false;
+        m_client.retirePendingReplies();
         m_pollTimer->stop();
+        hideSignIn();
         setStatusLine(tr("Unavailable"), QStringLiteral("idle"));
         showError(tr("The radio disconnected. Reopen this window once it is connected again."));
         updateControls();
-    });
+    };
+    connect(m_model, &RadioModel::connectionStateChanged, this, retireSession);
+    connect(m_model, &RadioModel::otherClientsChanged, this, retireSession);
+    connect(m_model, &QObject::destroyed, this, retireSession);
     TailnetShimTokenStore::load(m_radioSerial, this, [this](const QString& token) {
+        if (m_adminToken.isEmpty()) {
+            m_credentialRevision = TailnetShimTokenStore::revision(m_radioSerial);
+        }
         m_adminToken = tailnetshim::tokenAfterKeychainRead(m_adminToken, token);
         m_tokenLoaded = true;
         updateControls();
@@ -639,7 +673,7 @@ void TailnetShimDialog::maybeSignInUnasked()
     // opens: there is nothing to choose first. Once per window (Refresh
     // tries again), and only once the keychain has answered.
     if (tailnetshim::shouldSignInUnasked(*m_status, m_tokenLoaded, !m_adminToken.isEmpty(),
-                                         m_busy, m_lanReachable, m_autoSignInTried)) {
+                                         m_busy, current(), m_autoSignInTried)) {
         m_autoSignInTried = true;
         signInWithQr();
     }
@@ -702,11 +736,16 @@ void TailnetShimDialog::showMessage(const QString& message, const QString& tone)
 
 void TailnetShimDialog::refresh()
 {
-    if (!m_lanReachable) {
+    if (!current()) {
         return;
     }
     setBusy(true, tr("Checking…"));
     m_client.fetchStatus(m_adminToken);
+}
+
+bool TailnetShimDialog::current() const
+{
+    return m_lanReachable && m_originalSessionCurrent && m_originalSessionCurrent();
 }
 
 void TailnetShimDialog::setBusy(bool busy, const QString& what)
@@ -725,6 +764,7 @@ void TailnetShimDialog::showError(const QString& message)
 
 void TailnetShimDialog::showStatus(const TailnetShimStatus& st)
 {
+    if (!current()) { return; }
     m_status = st;
     // Joined: on the tailnet now, or holding an address from before (an
     // expired sign-in keeps its address and its shared devices).
@@ -856,7 +896,7 @@ void TailnetShimDialog::showStatus(const TailnetShimStatus& st)
 
 void TailnetShimDialog::updateControls()
 {
-    const bool known = m_lanReachable && m_status.has_value() && !m_busy;
+    const bool known = current() && m_status.has_value() && !m_busy;
     const bool provisioned = known && m_status->provisioned;
     const bool haveToken = !m_adminToken.isEmpty();
     // A provisioned container accepts changes only with its admin token,
@@ -867,16 +907,28 @@ void TailnetShimDialog::updateControls()
     // QR code being scanned: not while one is waited on.
     const bool waiting = known && waitingOnPerson(m_status->state);
     const bool qrSupported = known && tailnetshim::supportsQrSignIn(m_status->version);
+    const bool enrollmentSupported = known && tailnetshim::supportsManagedEnrollment(*m_status);
+    const QString enrollmentWhy = known && !enrollmentSupported
+        ? tr("Update the managed AetherPD service before signing in. This runtime does not "
+             "confirm that tailnet enrollment preserves local ownership.") : QString();
 
-    m_refreshButton->setEnabled(m_lanReachable && !m_busy);
-    m_keyEdit->setEnabled(mayChange);
-    m_hostnameEdit->setEnabled(mayChange);
+    m_refreshButton->setEnabled(current() && !m_busy);
+    m_keyEdit->setEnabled(mayChange && enrollmentSupported);
+    m_hostnameEdit->setEnabled(mayChange && enrollmentSupported);
     m_joinButton->setText(provisioned ? tr("Change Key") : tr("Join with Key"));
     m_joinButton->setAccessibleName(provisioned
         ? tr("Rejoin the tailnet with a new auth key")
         : tr("Join the tailnet with this auth key"));
-    m_joinButton->setEnabled(mayChange && !m_keyEdit->text().trimmed().isEmpty());
-    if (known && !qrSupported) {
+    m_joinButton->setEnabled(mayChange && enrollmentSupported && !m_keyEdit->text().trimmed().isEmpty());
+    m_joinButton->setToolTip(enrollmentWhy);
+    m_joinButton->setAccessibleDescription(enrollmentWhy);
+    m_keyEdit->setAccessibleDescription(enrollmentWhy.isEmpty()
+        ? tr("A single-use key from the Tailscale admin console. It is sent to the radio once "
+             "and is not stored.") : enrollmentWhy);
+    m_hostnameEdit->setAccessibleDescription(enrollmentWhy);
+    if (known && !enrollmentSupported) {
+        setWrapped(m_qrHint, enrollmentWhy, m_cardTextWidth);
+    } else if (known && !qrSupported) {
         // An older container may still enforce a Who may connect list this
         // window no longer edits; name it, since updating is what drops it.
         QString hint = tr("This remote-access container (version %1) can only join with an auth "
@@ -893,7 +945,7 @@ void TailnetShimDialog::updateControls()
             m_advancedToggle->setChecked(true);
         }
     }
-    m_qrHint->setVisible(known && !qrSupported);
+    m_qrHint->setVisible(known && (!qrSupported || !enrollmentSupported));
     m_saveSharingButton->setEnabled(provisioned && haveToken && !waiting);
     // The same inputs as sharing, and a shim that has the feature. Each
     // disabled control says why: a tooltip alone isn't announced.
@@ -953,22 +1005,34 @@ void TailnetShimDialog::updateControls()
     // token holder would have no way back.
     const bool joined = known
         && (m_status->state == QLatin1String("running") || !m_status->tailnetIp.isEmpty()
+            || (!m_status->installationId.isEmpty() && waiting)
             || (provisioned && !m_status->claimable
                 && m_status->state == QLatin1String("error")));
     // Without the admin token nothing here can change a radio a tailnet
     // owns: Reset (reinstall the container) takes Disconnect's place.
     const bool lockedOut = provisioned && m_tokenLoaded && !haveToken && !m_status->claimable;
+    const bool managed = known && !m_status->installationId.isEmpty();
     m_signOutButton->setVisible(joined && !lockedOut);
     m_signOutButton->setEnabled(joined && haveToken);
+    const bool pendingManaged = managed && waiting && m_status->tailnetIp.isEmpty();
+    m_signOutButton->setText(pendingManaged ? tr("Cancel sign-in") : tr("Disconnect"));
+    m_signOutButton->setAccessibleName(pendingManaged
+        ? tr("Cancel pending remote access sign-in") : tr("Disconnect the radio from your tailnet"));
     m_resetButton->setVisible(lockedOut);
-    m_resetButton->setEnabled(lockedOut && !m_busy);
+    m_resetButton->setEnabled(lockedOut && !m_busy && !managed);
+    const QString resetWhy = managed
+        ? tr("This managed installation requires its existing owner credential. "
+             "Owner-credential recovery is unavailable in this build.") : QString();
+    m_resetButton->setToolTip(resetWhy);
+    m_resetButton->setAccessibleDescription(resetWhy);
     // An older release on the radio: Update reinstalls it at the pin. Reset,
     // when shown, does the same, so it isn't offered twice.
     const bool outdated = known
         && tailnetshim::updateAvailable(m_status->version, tailnetshim::pinnedVersion(m_native));
     m_updateButton->setVisible(outdated && !lockedOut);
-    m_updateButton->setEnabled(outdated && !m_busy);
-    const QString updateWhy = outdated
+    m_updateButton->setEnabled(outdated && !m_busy && !managed);
+    const QString updateWhy = managed
+        ? tr("Use AetherPD service installation to update this managed runtime.") : outdated
         ? tr("Install version %1 on the radio.").arg(tailnetshim::pinnedVersion(m_native))
         : QString();
     m_updateButton->setToolTip(updateWhy);
@@ -986,7 +1050,7 @@ void TailnetShimDialog::join()
     }
     setBusy(true, tr("Joining the tailnet…"));
     provision(key);
-    // The key leaves this process in the request above and is kept nowhere.
+    // Clear the entry; only the application-owned setup request retains it.
     m_keyEdit->clear();
 }
 
@@ -998,7 +1062,7 @@ void TailnetShimDialog::signInWithQr()
 }
 
 // Provisions with an auth key, or by QR code when it is empty. The join can
-// take a minute and rotates the admin token, so it must not depend on this
+// take a minute and may rotate a legacy container's token, so it must not depend on this
 // window: closing it (or the Waveforms window that owns it) mid-join would
 // otherwise drop the only copy of the new token and leave the container
 // unchangeable until it is reinstalled. The request and the keychain save
@@ -1006,49 +1070,96 @@ void TailnetShimDialog::signInWithQr()
 // still open.
 void TailnetShimDialog::provision(const QString& authKey)
 {
+    if (!current() || !m_status || !tailnetshim::supportsManagedEnrollment(*m_status)) {
+        m_signingIn = false;
+        setBusy(false);
+        showError(tr("Update the managed AetherPD service before signing in."));
+        return;
+    }
+    m_autoSignInTried = true;
+    const std::shared_ptr<void> lease = m_provisioningAuthority(m_radioSerial);
+    if (!lease) {
+        m_signingIn = false;
+        setBusy(false);
+        showError(tr("Remote access setup is already in progress, or its local lock is unavailable. "
+                     "Let the setup finish before trying again."));
+        return;
+    }
     m_messageLabel->hide();
     hideSignIn();
-    auto* transaction = new TailnetShimClient(qApp);
+    m_client.retirePendingReplies();
+    const quint64 generation = m_client.replyGeneration();
+    auto* transaction = new TailnetShimClient(qApp, m_transactionNetwork);
     transaction->setRadioAddress(m_apiAddress);
     const QPointer<TailnetShimDialog> window(this);
     const QString serial = m_radioSerial;
-    connect(transaction, &TailnetShimClient::provisioned, qApp,
-            [transaction, window, serial](const TailnetShimProvisionReply& reply) {
-        // A token the keychain refuses is kept for this session only; the
-        // log says why. The window doesn't: there is nothing to act on.
-        TailnetShimTokenStore::save(serial, reply.adminToken, qApp,
-                                    [](bool persisted, const QString& error) {
-            if (!persisted) {
-                qWarning("Remote access: the new admin token was not saved to the keychain: %s",
-                         qPrintable(error));
-            }
-        });
-        if (window) {
-            window->onProvisioned(reply);
-        }
-        transaction->deleteLater();
-    });
     connect(transaction, &TailnetShimClient::requestFailed, qApp,
-            [transaction, window](const QString& operation, const QString& message,
-                                  bool unauthorized) {
-        if (window) {
-            window->m_signingIn = false;
-            window->onRequestFailed(operation, message, unauthorized);
+            [transaction, window, generation, lease](const QString& operation, const QString& message,
+                                  bool unauthorized, const QByteArray& credential) {
+        if (window && window->m_client.replyGeneration() == generation) {
+            window->onRequestFailed(operation, message, unauthorized, credential);
         }
         transaction->deleteLater();
     });
     // An older container still keeps a Who may connect list: rejoining
     // passes it through rather than silently widening access. 0.5.0
     // ignores it.
-    transaction->provision(authKey, m_hostnameEdit->text().trimmed(),
-                           m_status ? m_status->allow : QStringList{},
-                           tailnetshim::splitAllowList(m_extraDevicesEdit->text()),
-                           m_shareDiscoveredCheck->isChecked(), m_adminToken);
+    const std::function<bool()> sessionCurrent = m_originalSessionCurrent;
+    const QString installation = m_status->installationId;
+    const QString hostname = m_hostnameEdit->text().trimmed();
+    const QStringList allow = m_status->allow;
+    const QStringList routes = tailnetshim::splitAllowList(m_extraDevicesEdit->text());
+    const bool shareDiscovered = m_shareDiscoveredCheck->isChecked();
+    TailnetShimTokenStore::load(serial, transaction,
+        [transaction, window, serial, generation, lease, sessionCurrent, installation,
+         authKey, hostname, allow, routes, shareDiscovered](const QString& token) {
+        if (!sessionCurrent() || (window && window->m_client.replyGeneration() != generation)) {
+            transaction->deleteLater();
+            return;
+        }
+        if (window) {
+            window->m_adminToken = token;
+            window->m_credentialRevision = TailnetShimTokenStore::revision(serial);
+        }
+        if (!installation.isEmpty() && token.isEmpty()) {
+            emit transaction->requestFailed(QStringLiteral("provision"),
+                tr("The managed owner credential could not be loaded. No sign-in was requested."), false, {});
+            return;
+        }
+        connect(transaction, &TailnetShimClient::provisioned, qApp,
+            [transaction, window, serial, generation, lease, installation, token](const TailnetShimProvisionReply& reply) {
+            if (reply.status.installationId != installation
+                || (!installation.isEmpty() && reply.adminToken != token)) {
+                emit transaction->requestFailed(QStringLiteral("provision"),
+                    tr("Remote access returned a different installation or owner credential. "
+                       "The saved credential was kept."), false, {});
+                return;
+            }
+            // The lease survives the network reply and a closed window until
+            // the backend save completes. Other instances cannot rotate a
+            // token while an earlier provisioning reply is still being saved.
+            TailnetShimTokenStore::save(serial, reply.adminToken, qApp,
+                [lease](bool persisted, const QString& error) {
+                if (!persisted) {
+                    qWarning("Remote access: the new admin token was not saved to the keychain: %s",
+                             qPrintable(error));
+                }
+            });
+            if (window && window->m_client.replyGeneration() == generation) {
+                window->onProvisioned(reply);
+            }
+            transaction->deleteLater();
+        });
+        transaction->provision(authKey, hostname, allow, routes, shareDiscovered, token);
+    });
 }
 
 void TailnetShimDialog::onProvisioned(const TailnetShimProvisionReply& reply)
 {
+    if (!current()) { return; }
+    m_client.retirePendingReplies();
     m_adminToken = reply.adminToken;
+    m_credentialRevision = TailnetShimTokenStore::revision(m_radioSerial);
     setBusy(false);
     showStatus(reply.status);
     if (!reply.error.isEmpty()) {
@@ -1069,6 +1180,7 @@ void TailnetShimDialog::onProvisioned(const TailnetShimProvisionReply& reply)
 
 void TailnetShimDialog::onLogin(const TailnetShimLogin& login)
 {
+    if (!current()) { return; }
     if (login.state == QLatin1String("needs_login") && !login.authUrl.isEmpty()) {
         showSignIn(login.authUrl);
     } else if (login.state == QLatin1String("needs_approval")) {
@@ -1152,9 +1264,18 @@ void TailnetShimDialog::setAdvancedOpen(bool open)
 }
 
 void TailnetShimDialog::onRequestFailed(const QString& operation, const QString& message,
-                                        bool unauthorized)
+                                        bool unauthorized, const QByteArray& credential)
 {
+    if (!current()) { return; }
+    // A rejoin may replace the legacy credential while a login is pending.
+    // Its late error has no authority over the replacement credential or UI.
+    if (!credential.isEmpty() && credential != tailnetshim::credentialFingerprint(m_adminToken)) {
+        return;
+    }
     setBusy(false);
+    if (operation == QLatin1String("provision")) {
+        m_signingIn = false;
+    }
     if (operation == QLatin1String("status")) {
         // Nothing is on its way now: say so instead of "Reading…", and let
         // the next status read again with the token.
@@ -1167,16 +1288,22 @@ void TailnetShimDialog::onRequestFailed(const QString& operation, const QString&
         disconnect(m_announceSaved);
     }
     if (unauthorized) {
+        if (m_status && !m_status->installationId.isEmpty()) {
+            m_signingIn = false;
+            hideSignIn();
+            showError(tr("The managed service rejected this computer's owner credential. "
+                         "Owner-credential recovery is unavailable in this build; "
+                         "reinstalling the legacy remote-access waveform does not recover it."));
+            return;
+        }
         // Mid sign-in, a refused token means another computer started the
         // sign-in over, which replaced this window's code and token.
         if (operation == QLatin1String("login")) {
-            // The token is dead: forget it, here and in the keychain, so
-            // Refresh or reopening the window offers a new code instead of
-            // failing with it again. Not unasked in this window, or two open
-            // windows would keep replacing each other's code.
+            // Retire this window's revoked token without deleting a
+            // replacement saved by another window in this process.
             m_signingIn = false;
+            TailnetShimTokenStore::clearIfCurrent(m_radioSerial, m_adminToken, m_credentialRevision);
             m_adminToken.clear();
-            TailnetShimTokenStore::save(m_radioSerial, QString());
             hideSignIn();
             showError(tr("This radio's sign-in was started over from another computer. Finish "
                          "it there, or press Refresh for a new code here."));
@@ -1202,6 +1329,7 @@ void TailnetShimDialog::onRequestFailed(const QString& operation, const QString&
 
 void TailnetShimDialog::saveSharing()
 {
+    if (!current()) { return; }
     m_messageLabel->hide();
     setBusy(true, tr("Saving…"));
     m_client.setSharing(tailnetshim::splitAllowList(m_extraDevicesEdit->text()),
@@ -1369,6 +1497,11 @@ void TailnetShimDialog::saveAnnouncement()
 
 void TailnetShimDialog::reset()
 {
+    if (!current()) { return; }
+    if (m_status && !m_status->installationId.isEmpty()) {
+        showError(tr("Owner-credential recovery is unavailable for this managed installation."));
+        return;
+    }
     const QPointer<TailnetShimDialog> self(this);
     ScopedChildWidget<CanonMessageBox> ask(
         tr("Reset Remote Access?"),
@@ -1385,7 +1518,7 @@ void TailnetShimDialog::reset()
     ask.get()->setDefaultButton(ask.get()->addButton(tr("Cancel"), CanonMessageBox::Role::Reject));
     QPushButton* go = ask.get()->addButton(tr("Reset"), CanonMessageBox::Role::Destructive);
     ask.get()->exec();
-    if (!self || !ask || ask.get()->clickedButton() != go) {
+    if (!self || !ask || !current() || ask.get()->clickedButton() != go) {
         return;
     }
     emit resetRequested(false);
@@ -1394,7 +1527,11 @@ void TailnetShimDialog::reset()
 
 void TailnetShimDialog::updateRadioShim()
 {
-    if (!m_status) {
+    if (!current() || !m_status) {
+        return;
+    }
+    if (!m_status->installationId.isEmpty()) {
+        showError(tr("Use AetherPD service installation to update this managed runtime."));
         return;
     }
     const QPointer<TailnetShimDialog> self(this);
@@ -1414,7 +1551,7 @@ void TailnetShimDialog::updateRadioShim()
     ask.get()->setDefaultButton(ask.get()->addButton(tr("Cancel"), CanonMessageBox::Role::Reject));
     QPushButton* go = ask.get()->addButton(tr("Update"), CanonMessageBox::Role::Destructive);
     ask.get()->exec();
-    if (!self || !ask || ask.get()->clickedButton() != go) {
+    if (!self || !ask || !current() || ask.get()->clickedButton() != go) {
         return;
     }
     emit resetRequested(true);
@@ -1423,17 +1560,23 @@ void TailnetShimDialog::updateRadioShim()
 
 void TailnetShimDialog::signOut()
 {
+    if (!current()) { return; }
     const QPointer<TailnetShimDialog> self(this);
+    const bool managed = m_status && !m_status->installationId.isEmpty();
+    const bool pendingManaged = managed && waitingOnPerson(m_status->state) && m_status->tailnetIp.isEmpty();
     ScopedChildWidget<CanonMessageBox> ask(
-        tr("Disconnect from Your Tailnet?"),
-        tr("Remote sessions end now, and the radio leaves your tailnet."), this);
+        pendingManaged ? tr("Cancel Pending Sign-in?") : tr("Disconnect from Your Tailnet?"),
+        managed ? tr("Remote sessions end now, and any pending sign-in is canceled. Managed local access is retained.")
+                : tr("Remote sessions end now, and the radio leaves your tailnet."), this);
+    ask.get()->setObjectName(QStringLiteral("tsDisconnectConfirmation"));
     ask.get()->setInformativeText(
         tr("To connect it again, open this window on the radio's local network and scan the "
            "new code.\n\n%1").arg(offTailnetWarning()));
     ask.get()->setDefaultButton(ask.get()->addButton(tr("Cancel"), CanonMessageBox::Role::Reject));
-    QPushButton* go = ask.get()->addButton(tr("Disconnect"), CanonMessageBox::Role::Destructive);
+    QPushButton* go = ask.get()->addButton(pendingManaged ? tr("Cancel sign-in") : tr("Disconnect"), CanonMessageBox::Role::Destructive);
+    go->setObjectName(QStringLiteral("tsConfirmDisconnect"));
     ask.get()->exec();
-    if (!self || !ask || ask.get()->clickedButton() != go) {
+    if (!self || !ask || !current() || ask.get()->clickedButton() != go) {
         return;
     }
     m_messageLabel->hide();
@@ -1441,14 +1584,7 @@ void TailnetShimDialog::signOut()
     // reopened (or Refresh), as the confirmation says.
     m_autoSignInTried = true;
     setBusy(true, tr("Disconnecting…"));
-    connect(&m_client, &TailnetShimClient::statusReceived, this,
-            [this](const TailnetShimStatus& st) {
-        if (!st.provisioned) {
-            m_adminToken.clear();
-            TailnetShimTokenStore::save(m_radioSerial, QString());
-            updateControls();
-        }
-    }, Qt::SingleShotConnection);
+    hideSignIn();
     m_client.signOut(m_adminToken);
 }
 

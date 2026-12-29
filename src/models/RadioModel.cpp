@@ -1,4 +1,6 @@
 #include "RadioModel.h"
+#include "AetherPDMeasurementModel.h"
+#include "AetherPDInstallationModel.h"
 #include "core/backends/FileTransferOperation.h"
 #include "core/backends/TuneOutputPolicy.h"
 #include <QScopedValueRollback>
@@ -2168,9 +2170,16 @@ QJsonObject RadioModel::automationInterlockProbe(const QString& source,
 
 RadioModel::RadioModel(QObject* parent)
     : QObject(parent)
+    , m_aetherPDModel(std::make_unique<AetherPDModel>())
     , m_txCoordinator([this](const TxCoordinator::Operation& operation,
                             TxCoordinator::StopReason reason) { stopTxOperation(operation, reason); })
 {
+    connect(this, &RadioModel::otherClientsChanged, this, [this] {
+        m_aetherPDModel->reconcileSession();
+    });
+    connect(this, &RadioModel::connectionStateChanged, this, [this] {
+        m_aetherPDModel->reconcileSession();
+    });
     // Both ends live for the model's lifetime, including backend swaps.
     connect(this, &RadioModel::backendAudioFrameReady, this, [this](const PcmFrame& frame) {
         if (m_demodPcmGate.accept(frame)) {
@@ -3026,13 +3035,19 @@ AprsDigipeaterModel* RadioModel::aprsDigipeater()
 
 RadioModel::~RadioModel()
 {
+    if (m_aetherPDInstallationModel) { m_aetherPDInstallationModel->blockSignals(true); }
+    m_aetherPDInstallationModel.reset();
+    if (m_aetherPDMeasurementModel) { m_aetherPDMeasurementModel->blockSignals(true); }
     m_sessionCommands.retireSession();
+    m_aetherPDModel->blockSignals(true);
+    m_aetherPDModel->clearSession();
     // Observers may already be tearing down. Cleanup must reach the backend
     // without calling presentation slots from a partially destroyed aggregate.
     blockSignals(true);
     resetAdministration(false);
     m_transmitModel.blockSignals(true);
     m_cwxModel.blockSignals(true);
+    m_aetherPDMeasurementModel.reset();
     m_independentTxGrants.reset(); // stop while every model member is still alive
     m_hostCwText.reset();          // key up while every model member is still alive
     // The local controls' TxController aborts its held inputs back into this
@@ -5851,12 +5866,14 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             return true;
         }
     }
-    // Grant cancellation also arrives through the unscoped model stop route.
-    // Retain its original operation so the backend uses the qualified stop
-    // writer, not a legacy unkey that would invalidate the stop certificate.
+    // Retain an admitted PTT operation at the terminal unkey writer. Its exact
+    // write/readback can qualify release; an anonymous cleanup cannot. An
+    // operator Stop without an admitted PTT still uses the cleanup-only fence.
     const TxCoordinator::Operation cleanup = tx ? TxCoordinator::Operation{}
         : request ? m_txCoordinator.requestOperation(*request)
-        : m_txOperation.independent() && m_txOperation.permitsCleanup()
+        : (m_txOperation.independent()
+            || m_txOperationActivities == static_cast<unsigned>(TxActivity::Mox))
+            && m_txOperation.permitsCleanup()
             ? m_txOperation : m_txCoordinator.cleanupFence();
     if (tx) {
         // F2 (#4448): refuse keying on a backend that cannot transmit. The

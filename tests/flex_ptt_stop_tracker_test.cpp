@@ -1,6 +1,7 @@
 #include "core/backends/flex/FlexPttStopTracker.h"
 
 #include <QCoreApplication>
+#include <QString>
 
 #include <cstdio>
 #include <limits>
@@ -97,10 +98,83 @@ void capturedSequenceAndHandoff()
     check(h.coordinator.confirmStopped(candidate), "test-injected candidate crosses coordinator stop barrier");
     check(!h.tracker.evidence(h.now).valid(), "acknowledgment retires the candidate token");
     h.now += 6000;
+    h.tracker.poll(h.now);
+    check(h.tracker.phase() == Phase::Idle && h.tracker.failure() == Failure::None,
+          "acknowledged stop restores readiness before a new operation is acquired");
     const auto next = h.coordinator.acquire(h.other, h.now);
     check(next.accepted() && h.tracker.begin(next.operation, 103, h.now),
           "fresh actor and sequence can begin after acknowledgment, even after old timeout");
     check(!h.coordinator.confirmStopped(candidate), "old proof cannot release replacement operation");
+}
+
+void ownedReadyBeforeKeyReply()
+{
+    // FLEX-8600 4.3.16.42034, 2026-11-16 08:27:16: the radio publishes
+    // our owner with READY between writing xmit 1 and its successful reply.
+    Harness h;
+    check(h.tracker.begin(h.operation, 101, h.now), "arm captured owner-reservation sequence");
+    h.written(101, true);
+    h.feed(kReadyOwned);
+    check(h.tracker.phase() == Phase::AwaitKeyReply && h.tracker.failure() == Failure::None,
+          "owned READY before key reply preserves the pending key transition");
+    check(!h.tracker.evidence(h.now).valid(), "owner reservation is never stop evidence");
+    h.feed(u"R101|0|");
+    h.feed(kRequested);
+    h.feed(kTransmitting);
+    check(h.tracker.phase() == Phase::Transmitting, "captured sequence reaches confirmed software TX");
+    h.complete();
+    check(h.coordinator.confirmStopped(h.tracker.evidence(h.now)),
+          "reservation still requires the complete correlated stop sequence");
+}
+
+void ownerReservationBoundaries()
+{
+    for (const QString& status : {
+             QStringLiteral("S0|interlock tx_client_handle=0x87654321 state=READY reason= source= tx_allowed=1"),
+             QStringLiteral("S87654321|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=1"),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason= source=SW tx_allowed=1"),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason=FAULT source= tx_allowed=1"),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason= source="),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=1 state=READY")}) {
+        Harness h;
+        check(h.tracker.begin(h.operation, 101, h.now), "arm reservation refusal case");
+        h.written(101, true);
+        h.feed(status);
+        check(h.tracker.phase() == Phase::Failed && !h.tracker.evidence(h.now).valid(),
+              "foreign, sourced, inhibited, partial or malformed reservation fails closed");
+    }
+    for (int stage = 0; stage < 3; ++stage) {
+        Harness h;
+        check(h.tracker.begin(h.operation, 101, h.now), "arm reservation phase boundary");
+        if (stage > 0) {
+            h.written(101, true);
+            h.feed(u"R101|0|");
+        }
+        if (stage > 1) {
+            h.feed(kRequested);
+        }
+        h.feed(kReadyOwned);
+        check(h.tracker.phase() == Phase::Failed,
+              "reservation exception applies only after key write and before reply");
+    }
+    Harness timeout;
+    const qint64 deadline = timeout.now + FlexPttStopTracker::kTransitionTimeoutMs;
+    check(timeout.tracker.begin(timeout.operation, 101, timeout.now), "arm reservation deadline check");
+    timeout.written(101, true);
+    timeout.now = deadline - 1;
+    timeout.feed(kReadyOwned);
+    timeout.tracker.poll(deadline);
+    check(timeout.tracker.failure() == Failure::Timeout,
+          "late reservation cannot extend the original transition deadline");
+
+    Harness missingAck;
+    check(missingAck.tracker.begin(missingAck.operation, 101, missingAck.now), "arm missing key acknowledgment");
+    missingAck.written(101, true);
+    missingAck.feed(kReadyOwned);
+    missingAck.feed(kRequested);
+    check(missingAck.tracker.phase() == Phase::Failed,
+          "reservation cannot replace the exact successful key acknowledgment");
 }
 
 void enteredWriterBarrier()
@@ -142,9 +216,11 @@ void missingAndReorderedTransitions()
     beforeReply.feed(kUnkey);
     beforeReply.feed(u"R102|0|");
     beforeReply.feed(kReadyOwned);
-    beforeReply.feed(kIdle);
     check(!beforeReply.tracker.evidence(beforeReply.now).valid(),
-          "status before the matching stop reply cannot be relabeled as later evidence");
+          "early unkey and matched stop reply still need owner-clear");
+    beforeReply.feed(kIdle);
+    check(beforeReply.tracker.evidence(beforeReply.now).sameRequest(beforeReply.stop),
+          "complete original release with idle after matched stop reply handles overlapping cutoff");
 
     Harness early;
     check(early.tracker.begin(early.operation, 101, early.now), "prepare early cancellation");
@@ -280,6 +356,38 @@ void partialInterlockBeforeArming()
     }
 }
 
+void otherClientTriggeredIdle()
+{
+    // FLEX-8600 4.3.16.42034: opening AetherPD helper subscriptions broadcasts
+    // this complete idle shape on the desktop connection with a helper origin.
+    constexpr QStringView helperIdle = u"S522C3F51|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1 amplifier= ";
+    Harness h;
+    h.feed(helperIdle);
+    check(h.tracker.phase() == Phase::Idle && h.tracker.failure() == Failure::None,
+          "another client's global idle update does not poison key readiness");
+    h.feed(u"S522C3F51|interlock tx_allowed=0");
+    check(h.tracker.phase() == Phase::AwaitIdle && !h.tracker.begin(h.operation, 101, h.now),
+          "another client's partial update withdraws readiness without accumulating fields");
+    h.feed(u"S522C3F51|interlock tx_client_handle=0x522c3f51 state=TRANSMITTING reason= source=SW tx_allowed=1");
+    check(h.tracker.phase() == Phase::AwaitIdle && !h.tracker.begin(h.operation, 101, h.now),
+          "foreign payload TX ownership cannot qualify idle");
+    h.feed(helperIdle);
+    h.start();
+    h.complete();
+    check(h.tracker.evidence(h.now).valid(), "helper-triggered preflight retains the full own-operation stop sequence");
+
+    Harness active;
+    active.start();
+    active.feed(helperIdle);
+    check(active.tracker.phase() == Phase::Transmitting && !active.tracker.evidence(active.now).valid(),
+          "foreign-triggered idle neither substitutes for nor poisons the active stop sequence");
+
+    Harness malformed;
+    malformed.feed(u"S522C3F51|interlock tx_client_handle=garbage state=READY reason= source= tx_allowed=1");
+    check(malformed.tracker.failure() == Failure::InvalidInput,
+          "foreign-triggered idle still validates payload ownership syntax");
+}
+
 void attemptIdentityAndReconnect()
 {
     Harness h;
@@ -291,6 +399,15 @@ void attemptIdentityAndReconnect()
           "superseding attempt invalidates captured evidence without new radio events");
     check(!h.tracker.requestStop(h.operation, replacement, 103, h.now),
           "new token cannot be attached to an old READY sequence");
+
+    Harness overlapping;
+    overlapping.start(); overlapping.feed(kUnkey); overlapping.stopReply();
+    const auto superseding = overlapping.coordinator.requestStopConfirmation(overlapping.operation);
+    check(!overlapping.tracker.requestStop(overlapping.operation, superseding, 103, overlapping.now),
+          "partial independent release cannot rebind an already attempted stop");
+    overlapping.feed(kReadyOwned); overlapping.feed(kIdle);
+    check(!overlapping.tracker.evidence(overlapping.now).valid(),
+          "superseding token cannot inherit old write and reply observations");
 
     Harness wrong;
     Harness foreign;
@@ -375,17 +492,106 @@ void failedWritesDeadlinesAndLateEvents()
           "off-thread evidence inspection cannot acknowledge or mutate owner state");
 }
 
+void receiveOwnerClearAfterApiLoss()
+{
+    // FLEX-8600 4.3.16.42034 API-loss trace: owned UNKEY/READY, foreign
+    // no-slice snapshot, global RECEIVE, our stop write/ACK, fresh RECEIVE.
+    for (const QString& reason : {QString{}, QStringLiteral("NO_TX_ASSIGNED")}) {
+        const QString receive = QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=%1 source= tx_allowed=0 amplifier=").arg(reason);
+        const QString foreign = QString(receive).replace(QStringLiteral("S0|"), QStringLiteral("S87654321|"));
+        for (const bool earlyStop : {false, true}) {
+            Harness h;
+            h.start();
+            if (earlyStop) { h.stopReply(); }
+            h.feed(kUnkey);
+            h.feed(kReadyOwned);
+            h.feed(foreign);
+            check(h.tracker.failure() == Failure::None, "foreign no-slice snapshot after own READY is inert");
+            h.feed(receive);
+            if (!earlyStop) {
+                check(!h.tracker.evidence(h.now).valid(), "external RECEIVE cannot replace our stop write and reply");
+                h.stopReply();
+                check(!h.tracker.evidence(h.now).valid(), "stop reply still needs a fresh original-session receive idle");
+                h.feed(foreign);
+                check(!h.tracker.evidence(h.now).valid(), "foreign RECEIVE cannot finish release after stop reply");
+                h.feed(receive);
+            }
+            check(h.tracker.evidence(h.now).sameRequest(h.stop), "complete owned stop sequence accepts no-slice RECEIVE owner clear");
+            check(h.coordinator.confirmStopped(h.tracker.evidence(h.now)), "receive-only owner clear retires only the original stop token");
+            h.tracker.poll(h.now);
+            check(h.tracker.phase() == Phase::AwaitIdle, "confirmed RECEIVE release does not grant transmit readiness");
+            const auto next = h.coordinator.acquire(h.other, h.now);
+            check(next.accepted() && !h.tracker.begin(next.operation, 103, h.now), "new key remains refused until a fresh READY snapshot");
+            h.feed(kIdle);
+            check(h.tracker.begin(next.operation, 103, h.now), "fresh READY restores ordinary admission after receiver recovery");
+        }
+    }
+}
+
+void receiveOwnerClearBoundaries()
+{
+    constexpr QStringView receive = u"S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=NO_TX_ASSIGNED source= tx_allowed=0 amplifier=";
+    for (int stage = 0; stage < 2; ++stage) {
+        Harness h;
+        h.start();
+        if (stage == 1) { h.feed(kUnkey); }
+        h.feed(receive);
+        check(h.tracker.phase() == Phase::Failed && !h.tracker.evidence(h.now).valid(), "RECEIVE never substitutes for owned UNKEY and READY");
+        Harness foreign;
+        foreign.start();
+        if (stage == 1) { foreign.feed(kUnkey); }
+        foreign.feed(QString(receive).replace(QStringLiteral("S0|"), QStringLiteral("S87654321|")));
+        check(foreign.tracker.failure() == Failure::Ownership, "foreign RECEIVE is not ignored before original owned READY");
+    }
+    for (const QString& invalid : {
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=INTERLOCK source= tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=NO_TX_ASSIGNED source=SW tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=RECEIVE reason=NO_TX_ASSIGNED source= tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=NO_TX_ASSIGNED source= tx_allowed=1"),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=NOT_READY reason=NO_TX_ASSIGNED source= tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=READY reason=NO_TX_ASSIGNED source= tx_allowed=0"),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=NO_TX_ASSIGNED source="),
+             QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=RECEIVE reason=NO_TX_ASSIGNED source= tx_allowed=0 state=RECEIVE")}) {
+        Harness h;
+        h.start();
+        h.stopReply();
+        h.feed(kUnkey);
+        h.feed(kReadyOwned);
+        h.feed(invalid);
+        check(h.tracker.phase() == Phase::Failed && !h.tracker.evidence(h.now).valid(), "invalid, contradictory or incomplete receive clear fails closed");
+    }
+    Harness admission;
+    admission.feed(receive);
+    check(!admission.tracker.begin(admission.operation, 101, admission.now), "initial RECEIVE never grants key admission");
+
+    Harness deadline;
+    deadline.start();
+    deadline.feed(kUnkey);
+    deadline.feed(kReadyOwned);
+    deadline.feed(receive);
+    deadline.stopReply();
+    const qint64 expires = deadline.tracker.evidenceDeadlineMs();
+    deadline.now = expires;
+    deadline.feed(receive);
+    check(deadline.tracker.failure() == Failure::Timeout && !deadline.tracker.evidence(deadline.now).valid(), "receive clear cannot renew or cross the stop deadline");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     capturedSequenceAndHandoff();
+    ownedReadyBeforeKeyReply();
+    ownerReservationBoundaries();
     enteredWriterBarrier();
     missingAndReorderedTransitions();
     strictFramesAndOwnership();
     partialInterlockBeforeArming();
+    otherClientTriggeredIdle();
     attemptIdentityAndReconnect();
     failedWritesDeadlinesAndLateEvents();
+    receiveOwnerClearAfterApiLoss();
+    receiveOwnerClearBoundaries();
     return failures == 0 ? 0 : 1;
 }

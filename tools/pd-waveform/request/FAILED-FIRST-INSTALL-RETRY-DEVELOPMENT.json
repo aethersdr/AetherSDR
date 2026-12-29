@@ -1,0 +1,100 @@
+{
+  "updated_utc": "2026-11-16T07:59:11.649880+00:00",
+  "status": "native_failed_fresh_retry_component_tested_and_live_8600_qualified",
+  "production_ready": false,
+  "source_base": "9eb3c7ea43044d8a42ad34c42745761226c3b299",
+  "evidence": "first-install-failed-retry-development under evidence_root",
+  "implemented": [
+    "New authenticated fresh bootstrap delivery can authorize one forward retry only for the exact terminal failed plan.",
+    "Exclusive transaction lock protects bounded root-owned retry publication; original failure retained.",
+    "Partial publication never authorizes a forward step; consumption is synced before advancing.",
+    "Boot recovery consumes/discards authorization and never goes forward.",
+    "Identity, installation ID, token hash, hostname and selected payload remain bound to the original plan.",
+    "Migration and committed redelivery remain cleanup-only."
+  ],
+  "checks": {
+    "whole_worker_namespace_cases": 46,
+    "native_transaction_cases": 26,
+    "transaction_ASan_UBSan_LSan": true,
+    "partial_marker_guard_mutation_detected": true,
+    "ARM64_worker_build": true,
+    "Cortex_A8_ARMv7_boot_build": true,
+    "test_registration": "passed",
+    "diff_check": "passed"
+  },
+  "scope": [
+    "Native whole-worker service/radio adapters are fixtures.",
+    "Injected process death exercises actual filesystem transaction paths but not physical power loss.",
+    "ARMv7 compile does not qualify Linux 2.6/Cortex-A8 hardware or first-install adapter.",
+    "Sanitizer scope is transaction driver and linked components; not whole worker service graph."
+  ],
+  "authority_boundary": "Existing approved public-upload boundary; no new isolation from a process sharing waveform UID and able to redeliver the exact approved job.",
+  "rf_commands": [],
+  "radio_changed": true,
+  "installed_candidate": "0.0.0-retry.d60df159f",
+  "remaining": [
+    "Reconcile failed-install cancellation when the carrier disappeared before cleanup; distinguish absent container from retained image without inferring success.",
+    "Other interrupted transaction boundaries and physical power-loss qualification.",
+    "Authenticated shipping catalogue, cross-platform credentials/transfers, actual FLEX-6000 adapter/hardware, final DSP/PR4770/RF and release gates."
+  ],
+  "source_files": {
+    "tools/pd-waveform/boot/README.md": "69d7026123bd11098b1e0c956d062ad184e5b56761a5be473f93e31f256307a1",
+    "tools/pd-waveform/boot/pd_install_worker.c": "cbf0815dae1bbf87ce2d18c82f8a4a878c8cb326a2c62dd39f129e5ed4295717",
+    "tools/pd-waveform/boot/pd_transaction.c": "e56cf19689e991dd77eb32a19e7f7443c3a81ea821a0155f862a1c10b56b7afe",
+    "tools/pd-waveform/boot/pd_transaction.h": "1bef7f4b5a156734989b004e77d5de3483fcb54ac1bde8213322ffac5114405f",
+    "tools/pd-waveform/boot/test_transaction.py": "4c4bf11d7b669e1ab41acac3bea0c0f0a358a603ed6adb7986acfc40ba2f24c6",
+    "tools/pd-waveform/boot/test_worker.py": "36b9c07ce218046468eba5f41e624c07bf99341ca380523f5b80081cebb1db76",
+    "tools/pd-waveform/boot/transaction_check.c": "3d3039f8144927049519c42a3d390b9aeb3bbfd19bfc12d110ee4a43c6035442",
+    "tools/pd-waveform/request/FIRST-INSTALL.md": "98bba1f3c3419e77add5692424fdb3b1283313b911863a105865f849d08ed3a3"
+  },
+  "files": {
+    "build-checks.py": "b4b17c46d9c97ed4b4f5ee9a5acec1d1579db414fda5a5a004eec1d3da1fd9b4",
+    "build-portability.py": "e29d24d0f28d36d204aafc278c7ee2fc363953655ea25333b632a03e1f5114b4",
+    "build.log": "c1e0791f68a48001e4ec3898fcb7ddb2095dcb0bebcd5102fb8c0504eb027be1",
+    "portability-build.log": "dc0f2d92e454e4462c24a002ed7029956769809bd36fb3fd8d3c2410169dec88",
+    "worker-tests.log": "45c47dc2d6ab71a406d7d96cb8babdcc9c335928768142e443cd9137aff4b9cd",
+    "transaction-tests.log": "d1ab79618995bfe24b8885a0df5369555c341050aa56b1bd8bfb1cad5c72394d",
+    "transaction-asan.log": "7de94fa3d54d0ff5138217947a318dd29698479266ce7507fa5cfee06e65404b",
+    "mutation-test.log": "07ea5671b0b49e02d1b04d9d2a66461d928ed671097c4e6ca98b87ed5c84b18b",
+    "live-qualification-plan.json": "20e7169b791ac1572513ecbae1aa5599afa59438718a8c3875cf04294f67091a"
+  },
+  "binaries": {
+    "worker/pd-install-worker": "d6d973f4b3c4322fbdf057193da44d4bc5b20b1b918e769fed9d4bdfa80ac58d",
+    "transaction/transaction-check": "446f20a5f1a48df25cbd1ea0a9ef7c6dec34bd2839f51b500493649a9af99ea8",
+    "transaction-asan/transaction-check": "233d7eb44a3a7daaad34b0802faafe936c90c061b7cf450f3d069d00681538de",
+    "arm64/pd-install-worker": "a149186c5c9563205bb7da08122d4fa872fd3069252990d0528d8f4752cba0d0",
+    "armv7/pd-boot": "41b42751ceaa4cd914d6191237ba06ff0e2d68f22d3f43448f49df4fc6b3c2b9"
+  },
+  "candidate": {
+    "version": "0.0.0-retry.d60df159f",
+    "source_commit": "d60df159fe39699e7b3375092d21bbeceeae0bea",
+    "evidence": "failed-first-install-candidate under evidence_root",
+    "release_sha256": "8c527f6c0d7adcacdb0480400f0066c6b902623010cda20266cdab942db7ca1e",
+    "release_blake2b_256": "d4d8b4c5a7f9e3d5cfe62e18ffd208f9ea6b3741ffa010ff515d0709ff686734",
+    "publisher_key": "232a86b94d380eb3462a5957639f8e3b744c343148e72fac55e4e5d487d1fe6b",
+    "release_bytes": 9005703,
+    "worker_bytes": 249672,
+    "release_and_worker_native_signature_verification": true,
+    "assembly_reproducible": true,
+    "binary_rebuild_reproducibility_tested": false,
+    "desktop_pins_built": true,
+    "desktop_test_suites_passed": 3,
+    "private_signing_seed_persisted": false,
+    "installed": true
+  },
+  "negative_evidence": [
+    "Initial development version label used an extra hyphen and was rejected by the existing selection schema. Corrected label passed; schema unchanged.",
+    "Fixture-key expectation flag was mistakenly enabled for an independently keyed candidate. The dialog correctly refused the foreign fixture journal. All three suites passed without the fixture-only flag; the initial failure log is retained."
+  ],
+  "candidate_files": {
+    "build-candidate.py": "be6c910b1a353e175c6c9bcad01723ef02e71911febf917cfda4eed30119b5b7",
+    "build-report.json": "df8743e4f7dace032971110abccf73d234ad01fe48c8778983ee2a81f91eb043",
+    "selection.json": "605caa37f5c240fb3ea68d024e1ad09ca1d61c9362efea74405664d120ac20a0",
+    "desktop-configure.log": "26b9d42a835cc8fe7cd3a5818a04b1cd2da76c50b8f6830e17e7d2cf507b35cf",
+    "desktop-configure-final.log": "56f176b72241ac6c4100b5235013ea59b55b0a5e921e0ecce5e22561ed1c0015",
+    "desktop-build.log": "e843b8523931f20fb40e028388cc24d48f55800fb0b37ca76246579bce060d2c",
+    "desktop-tests.log": "eb0f7885859c6374e216e905df3d8379f222af151083beb7f9ff8d6ffc8a58a6",
+    "desktop-tests-final.log": "8fb1bf60f2c4dffd9b11d0cedb4abaf4cacadf77991b847140f707c270d0c858"
+  },
+  "live_qualification": "DESKTOP-FIRST-INSTALL-FAILED-RETRY-QUALIFICATION.json"
+}

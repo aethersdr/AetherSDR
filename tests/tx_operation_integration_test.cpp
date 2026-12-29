@@ -7,6 +7,16 @@
 #include "core/backends/flex/FlexCwxStatus.h"
 #include "core/backends/flex/FlexStatusIngress.h"
 #include "TestSettingsProfile.h"
+#include "AetherPDTestTransport.h"
+#include "models/AetherPDRunLease.h"
+#include "models/AetherPDMeasurementModel.h"
+#include "TxLinearityTestSignals.h"
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QCryptographicHash>
+#include <QSaveFile>
 #include "TestEventLoop.h"
 #include "TxTestAuthority.h"
 #include "CwxControlTestFixture.h"
@@ -58,6 +68,8 @@
 #include <QtEndian>
 #include <cstdio>
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <memory>
 #include <limits>
 #include <vector>
@@ -320,6 +332,13 @@ public:
     {
         radio.applyBackendTransmitDelta(delta);
     }
+    static void interlock(RadioModel& radio, const QString& state)
+    {
+        InterlockStatusDelta delta;
+        delta.state = state;
+        delta.txClientHandle = 7;
+        radio.applyInterlockStatus(delta);
+    }
     static bool cwxDrainArmed(const RadioModel& radio) { return radio.m_cwxDrainArmed; }
     static bool txSessionClosing(const RadioModel& radio) { return radio.m_txSessionClosing; }
     static qsizetype pendingReplies(const RadioModel& radio) { return FlexCommandTestAccess::pending(const_cast<RadioModel&>(radio)); }
@@ -424,16 +443,37 @@ public:
     }
     static void primeInertSession(RadioModel& radio)
     {
-        QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), [connection = FlexCommandTestAccess::wire(radio)] {
+        const auto installSink = [connection = FlexCommandTestAccess::wire(radio)] {
             if (!connection->m_commandSinkForTest) {
                 connection->m_commandSinkForTest = [](quint32, const QString&) {};
             }
-        }, Qt::BlockingQueuedConnection);
+        };
+        if (FlexCommandTestAccess::wire(radio)->thread() == QThread::currentThread()) {
+            installSink();
+        } else {
+            QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), installSink, Qt::BlockingQueuedConnection);
+        }
         FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         radio.m_txSessionClosing = false;
         radio.m_sessionCommands = SessionCommandGuard::create();
         FlexCommandTestAccess::establish(radio);
         FlexCommandTestAccess::session(radio);
+    }
+    static void preparePDLease(RadioModel& radio, RadioConnection& connection, AetherPDTest::Network& network)
+    {
+        FlexCommandTestAccess::inject(radio, &connection);
+        connection.m_handle.store(7);
+        primeInertSession(radio);
+        radio.m_aetherPDModel = std::make_unique<AetherPDModel>(network);
+        radio.m_aetherPDModel->setSession(QHostAddress(QStringLiteral("192.168.50.100")), QString(43, u'a'),
+            radio.sessionControlFence(), aetherpd::StartIdentity{QStringLiteral("0D3EA0E8-B052-4AC6-9D32-D96918634469"), 7});
+    }
+    static void retirePDLease(RadioModel& radio) { radio.resetSessionControls(); }
+    static void pdLeaseKeyed(RadioModel& radio, quint32 owner)
+    {
+        radio.m_txClientHandle = owner;
+        radio.m_radioTransmitting = true;
+        emit radio.radioTransmittingChanged(true);
     }
     static void beginMultiFlexProbe(RadioModel& radio)
     {
@@ -583,7 +623,8 @@ public:
         return cwxEncoder->requestCwTextControl(request, command, current, completion);
     }
     IndependentTxControl independentTxControl() const override { return {1}; }
-    bool independentTxReady() const override { return connected; }
+    std::function<bool()> independentReady;
+    bool independentTxReady() const override { return independentReady ? independentReady() : connected; }
     void stopIndependentTx(const TxCoordinator::Operation& operation,
                            const TxCoordinator::StopRequest& request) override
     {
@@ -930,11 +971,500 @@ void flexSharedProtocolEligibility()
     check(wanBackend.independentTxControl().activities == 0, "the active SmartLink transport has no independent TX activity");
 }
 
+void aetherPDRunLeaseLifecycle()
+{
+    using LeaseState = txlin::ITxLinearityRunLease::State;
+    QFile fixture(QStringLiteral(AETHERPD_TESTDATA_DIR "/idle.json"));
+    check(fixture.open(QIODevice::ReadOnly), "PD lease has public status fixture");
+    const QByteArray idle = fixture.readAll();
+    for (int scenario = 0; scenario < 11; ++scenario) {
+        RadioConnection connection;
+        AetherPDTest::Network controlNetwork, helperNetwork;
+        Fixture f;
+        TxOperationIntegrationTestAccess::preparePDLease(f.radio, connection, controlNetwork);
+        controlNetwork.last->complete(200, idle);
+        qint64 helperNow = 1000;
+        std::unique_ptr<txlin::AetherPDTestClient> helper = std::make_unique<txlin::AetherPDTestClient>(
+            helperNetwork, [&] { return helperNow; });
+        std::shared_ptr<AetherPDRunLease> lease = AetherPDRunLease::create(f.radio, f.radio.controlSession(), std::move(helper));
+        check(bool(lease) && f.commands.empty() && helperNetwork.sent.empty(), "creating lease does not arm helper or key TX");
+        if (!lease) { continue; }
+        TxCoordinator::StopRequest proof;
+        f.backend->stopWriter = [&](const auto&, const auto& request) { proof = request; };
+        const qint64 deadline = TxCoordinator::monotonicMs() + (scenario == 6 ? 1000 : scenario == 7 ? 2100 : scenario == 10 ? 14000 : 10000);
+        const bool started = lease->start(deadline);
+        if (scenario == 6 || scenario == 10) {
+            check(!started && helperNetwork.sent.empty() && !f.commands.contains("mox:on")
+                      && lease->state() == LeaseState::Released,
+                  "insufficient startup budget or ceiling violation refuses before admission or helper request");
+            continue;
+        }
+        check(started && helperNetwork.sent.size() == 1 && !f.commands.contains("mox:on"),
+              "explicit start admits original intent but waits for helper verification");
+        check(!lease->start(deadline), "lease cannot rearm or replace original intent");
+        const int helperBudget = QJsonDocument::fromJson(helperNetwork.sent.front().body).object().value("cleanup_after_ms").toInt();
+        check(helperBudget > 0 && helperBudget <= 9000,
+              "helper cleanup cannot exceed the ten-second authorization ceiling minus startup reserve");
+        const QByteArray observing = QByteArray(R"({"test_id":"0123456789abcdef0123456789abcdef","state":"observing","cleanup_due_ms":"20000","remaining_ms":)")
+            + QByteArray::number(helperBudget) + '}';
+        if (scenario == 1) { lease->release(); }
+        if (scenario == 2) { TxOperationIntegrationTestAccess::retirePDLease(f.radio); }
+        if (scenario == 8) { QThread::msleep(1100); helperNow += 1100; }
+        helperNetwork.last->complete(200, observing);
+        if (scenario == 1 || scenario == 2) {
+            lease->poll();
+            check(!f.commands.contains("mox:on") && lease->state() != LeaseState::Keyed,
+                  "cancel or session retirement during startup cannot key from late readiness");
+        } else {
+            check(helperNetwork.sent.size() == 2 && !f.commands.contains("mox:on"),
+                  "begin receipt alone never keys the radio");
+            if (scenario == 3) { helperNow += 5100; }
+            if (scenario == 9) {
+                QObject::connect(&f.radio, &RadioModel::localTransmitEngaged, &f.radio, [&] {
+                    lease->release();
+                    lease.reset();
+                });
+            }
+            helperNetwork.last->complete(200, observing);
+            if (scenario == 9) {
+                check(!lease && !f.commands.contains("mox:on"),
+                      "reentrant owner destruction fences dispatch and keeps cleanup safe");
+                f.backend->stopWriter = {};
+                continue;
+            }
+            if (scenario == 3 || scenario == 8) {
+                check(!f.commands.contains("mox:on") && lease->state() != LeaseState::Keyed,
+                      "startup consuming usable window cannot dispatch key");
+            } else {
+                if (!lease->error().isEmpty()) {
+                    qWarning().noquote() << "PD lease startup failed in scenario" << scenario << lease->error();
+                }
+                check(f.commands.contains("mox:on") && lease->state() == LeaseState::AwaitingKey,
+                      "verified helper keys through existing PTT gate but waits for radio readback");
+                TxOperationIntegrationTestAccess::pdLeaseKeyed(f.radio, scenario == 4 ? 8 : 7);
+                check(lease->state() == (scenario == 4 ? LeaseState::Failed : LeaseState::Keyed),
+                      "only original operation and GUI owner publish observed keying");
+                if (scenario == 7) {
+                    const TxCoordinator::Operation original = f.radio.transmitOperation();
+                    QThread::msleep(1200); // Leave all owner-thread timers undelivered.
+                    bool refused = false;
+                    std::unique_ptr<QThread> writer(QThread::create([&] {
+                        refused = !original.permitsDispatch(TxCoordinator::monotonicMs());
+                    }));
+                    writer->start(); writer->wait();
+                    check(refused && lease->state() == LeaseState::Failed,
+                          "worker gate expires helper window before GUI timers or grant maximum run");
+                }
+                if (scenario == 5) {
+                    helperNow += 500;
+                    check(lease->state() == LeaseState::Failed, "stale helper readiness cannot remain keyed before timer delivery");
+                }
+            }
+        }
+        lease->release();
+        check(lease->state() == LeaseState::Failed && proof.valid(),
+              "stop request retains release pending rather than claiming RF cessation");
+        TxOperationIntegrationTestAccess::stopEvidence(f.radio,
+            {proof, std::make_shared<const std::atomic<bool>>(true), TxCoordinator::monotonicMs() + 1000});
+        check(lease->state() == LeaseState::Released, "exact qualified operation stop completes the lease");
+        f.backend->stopWriter = {};
+    }
+}
+
+void aetherPDMeasurementWorkflow()
+{
+    using State = AetherPDMeasurementModel::State;
+    QFile fixture(QStringLiteral(AETHERPD_TESTDATA_DIR "/idle.json"));
+    check(fixture.open(QIODevice::ReadOnly), "measurement has public status fixture");
+    QJsonObject sourceStatus = QJsonDocument::fromJson(fixture.readAll()).object();
+    sourceStatus["measurement_control"] = true;
+    sourceStatus["source_purpose"] = "measurement";
+    sourceStatus["measurement"] = QJsonObject{{"source_id", "0000000000000001"}, {"tones", false}};
+    sourceStatus["calibration_state"] = "armed";
+    sourceStatus["calibration_samples_left"] = 192000;
+    sourceStatus["state"] = "measurement_armed";
+    sourceStatus["measurement_capture_batch_version"] = 1;
+    sourceStatus["measurement_tone_control"] = true;
+    sourceStatus["measurement_tone_capture_version"] = 3;
+    sourceStatus["measurement_tone_config"] = QJsonObject{{"source_id", "0000000000000001"},
+        {"min_spacing_hz", 200}, {"max_spacing_hz", 10000}, {"center_hz", 1305}, {"spacing_hz", 1190}};
+    sourceStatus["feedback_binding"] = QJsonObject{{"transport", "local_dax_iq"}, {"channel", 3}, {"pan", 1073741826},
+        {"gui_handle", 7}, {"valid", true}, {"failed", false}};
+    QByteArray idle = QJsonDocument(sourceStatus).toJson();
+    double lowerTone = 710, upperTone = 1900;
+    bool configured = true;
+    const QString captureId = QStringLiteral("0123456789abcdef0123456789abcdef");
+    const auto encode = [](const QJsonObject& object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); };
+    const auto manifest = [&](bool keyed) {
+        QJsonObject object{{"capture_id", captureId}, {"format", "f32le-iq-v1"}, {"source", QJsonObject{{"kind", "local_dax_iq"}, {"stream_id", 1073741825}, {"generation", "7"}}}, {"sample_rate_hz", 48000},
+            {"center_hz", 7150000}, {"sample_count", 16384}, {"chunk_samples", 512},
+            {"keyed", keyed}, {"correcting", keyed}, {"first_receive_ns", "1000000000"},
+            {"last_receive_ns", "1341000000"},
+            {"measurement", QJsonObject{{"source_id", "0000000000000001"}, {"tones", keyed}}}};
+        if (configured) {
+            object["measurement_tone_config"] = sourceStatus["measurement_tone_config"];
+            object["feedback_binding"] = QJsonObject{{"transport", "local_dax_iq"}, {"channel", 3}, {"pan", 1073741826}, {"gui_handle", 7}, {"valid", true}, {"failed", false}};
+        }
+        return encode(object);
+    };
+    std::vector<std::complex<double>> tones = txlin_test::twoTone(16384, 48000, 710, 1900, .2);
+    std::vector<std::complex<double>> products = txlin_test::twoTone(16384, 48000, -480, 3090, .002);
+    const auto chunk = [&](int index) {
+        QByteArray raw(4096, '\0');
+        for (int i = 0; i < 512; ++i) {
+            const std::complex<double> sample = tones[index * 512 + i] + products[index * 512 + i];
+            qToLittleEndian<quint32>(std::bit_cast<quint32>(float(sample.real())), raw.data() + 8 * i);
+            qToLittleEndian<quint32>(std::bit_cast<quint32>(float(sample.imag())), raw.data() + 8 * i + 4);
+        }
+        return encode({{"capture_id", captureId}, {"offset", index * 512}, {"iq_f32le", QString::fromLatin1(raw.toBase64())}});
+    };
+    for (int scenario = 0; scenario < 12; ++scenario) {
+        if (scenario == 11) {
+            configured = true; lowerTone = 804.5; upperTone = 1805.5;
+            sourceStatus["measurement_tone_control"] = true; sourceStatus["measurement_tone_capture_version"] = 3;
+            sourceStatus["measurement_tone_config"] = QJsonObject{{"source_id", "0000000000000001"},
+                {"min_spacing_hz", 200}, {"max_spacing_hz", 10000}, {"center_hz", 1305}, {"spacing_hz", 1001}};
+            idle = encode(sourceStatus);
+            tones = txlin_test::twoTone(16384, 48000, lowerTone, upperTone, .2);
+            products = txlin_test::twoTone(16384, 48000, 2 * lowerTone - upperTone, 2 * upperTone - lowerTone, .002);
+        }
+        RadioConnection connection;
+        AetherPDTest::Network controlNetwork, measurementNetwork;
+        Fixture f;
+        TxOperationIntegrationTestAccess::preparePDLease(f.radio, connection, controlNetwork);
+        controlNetwork.last->complete(200, idle);
+        SliceDelta slice;
+        slice.frequency = 7.15;
+        slice.txAntenna = QStringLiteral("ANT1");
+        f.radio.txSlice()->applyChanges(slice);
+        TransmitDelta power;
+        power.rfPower = 5;
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, power);
+        MeterModel& meters = f.radio.meterModel();
+        const std::array<QString, 5> names = {"SWR", "PATEMP", "+13.8A", "FWDPWR", "REFPWR"};
+        const std::array<QString, 5> units = {"SWR", "degC", "Volts", "Watts", "Watts"};
+        const std::array<float, 5> values = {1.08f, 40.f, 13.8f, 0.f, 0.f};
+        for (int i = 0; i < 5; ++i) {
+            MeterDef def;
+            def.index = i + 1; def.source = (i == 0 || i >= 3) ? "TX" : "RAD";
+            def.sourceIndex = i >= 3 ? i - 2 : 0;
+            def.name = names[i]; def.unit = units[i];
+            meters.defineMeter(def);
+            check(meters.updateValueByName(def.source, def.name, values[i]), "measurement meter sample accepted");
+        }
+        meters.updateValues({4, 5}, {0, 0});
+        const auto directional = meters.directionalPowerSample();
+        check(directional && directional->forwardWatts == 0 && directional->reflectedWatts == 0,
+              "measurement fixture supplies the required same-packet directional pair from distinct TX sensors");
+        if (!directional) {
+            continue;
+        }
+        std::unique_ptr<AetherPDMeasurementModel> model = std::make_unique<AetherPDMeasurementModel>(f.radio, measurementNetwork);
+        const RadioControlSession session = f.radio.controlSession();
+        txlin::LinearityRunConfig config;
+        config.capture.centerFreqHz = 7150000;
+        config.capture.sampleRateHz = 48000;
+        config.capture.settleMsAfterKey = 0;
+        config.targetAverages = 1;
+        config.timeoutMs = 8000;
+        config.maxForwardWatts = 10;
+        config.expectedCorrection = true;
+        txlin::RunRequest request;
+        request.tone1Hz = 7150000 + lowerTone; request.tone2Hz = 7150000 + upperTone;
+        request.allocations = {{7000000, 7300000}};
+        check(!model->prepare(session, config, request, false) && measurementNetwork.sent.empty(),
+              "measurement requires explicit dummy-load confirmation before capture");
+        if (scenario == 0 || scenario == 11) {
+            QJsonObject legacy = sourceStatus; legacy.remove("measurement_capture_batch_version");
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "batch capability refresh accepted");
+            controlNetwork.last->complete(200, encode(legacy));
+            check(!model->prepare(session, config, request, true) && measurementNetwork.sent.empty()
+                && !f.commands.contains("mox:on"), "legacy shim cannot prepare or key a batch measurement");
+            QJsonObject noSource = sourceStatus; noSource.remove("measurement");
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "original session refresh accepted");
+            controlNetwork.last->complete(200, encode(noSource));
+            check(!model->prepare(session, config, request, true) && measurementNetwork.sent.empty(),
+                "source capability without observed arm identity cannot prepare");
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "original session refresh accepted");
+            controlNetwork.last->complete(200, idle);
+            for (int timeout : {0, 2000, 3500, 10001, 14000}) {
+                txlin::LinearityRunConfig bad = config; bad.timeoutMs = timeout;
+                check(!model->prepare(session, bad, request, true) && measurementNetwork.sent.empty(),
+                      "invalid operator timeout cannot prepare capture or helper");
+            }
+            txlin::RunRequest wrongTones = request; wrongTones.tone1Hz += 100;
+            check(!model->prepare(session, config, wrongTones, true), "unmatched generated tones refused");
+            txlin::RunRequest roundedTones = request; roundedTones.tone1Hz += 0.5;
+            check(!model->prepare(session, config, roundedTones, true) && measurementNetwork.sent.empty(),
+                "rounded or shifted tone request cannot enter receive readiness or TX");
+            txlin::RunRequest narrow = request; narrow.allocations = {{7147000, 7156000}};
+            check(!model->prepare(session, config, narrow, true), "allocation must cover alignment noise as well as tone products");
+        }
+        check(model->prepare(session, config, request, true), "measurement preparation accepted");
+        check(model->state() == State::CheckingReceive && !f.commands.contains("mox:on"),
+              "measurement preparation is receive-only");
+        check(measurementNetwork.sent.back().request.url().path() == (configured
+            ? QStringLiteral("/v3/aetherpd/capture") : QStringLiteral("/v2/aetherpd/capture")),
+            "measurement did not select the required provenance version");
+        measurementNetwork.last->complete(200, manifest(false));
+        for (int i = 0; i < 31; ++i) { measurementNetwork.captureChunk(i)->complete(200, chunk(i)); }
+        check(model->state() == State::CheckingReceive && !model->start(session),
+              "partial receive capture cannot start a measurement");
+        measurementNetwork.captureChunk(31)->complete(200, chunk(31));
+        check(model->state() == State::Ready && measurementNetwork.sent.size() == 33
+                  && !f.commands.contains("mox:on") && !model->result(),
+              "complete receive capture grants readiness without keying or publishing a result");
+        check(!model->stop({}) && model->state() == State::Ready, "foreign session cannot cancel preparation");
+        if (scenario == 7 || scenario == 8) {
+            QJsonObject changed = sourceStatus;
+            if (scenario == 7) { changed["measurement"] = QJsonObject{{"source_id", "0000000000000002"}, {"tones", false}}; }
+            else { changed["calibration_state"] = "canceled"; changed["calibration_samples_left"] = 0; changed["state"] = "idle"; }
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "original session refresh accepted");
+            controlNetwork.last->complete(200, encode(changed));
+            check(model->state() == State::Idle && !model->start(session) && !f.commands.contains("mox:on"),
+                "replacement or cancellation of source retires key admission");
+            continue;
+        }
+        if (scenario == 6) {
+            f.radio.transmitModel().setRfPower(5);
+            TxOperationIntegrationTestAccess::transmitDelta(f.radio, power);
+            check(model->state() == State::Idle && !model->start(session) && !f.commands.contains("mox:on"),
+                  "same-value power request retires preparation even after its radio echo");
+            continue;
+        }
+        if (scenario == 1) {
+            slice.frequency = 7.151;
+            f.radio.txSlice()->applyChanges(slice);
+            check(model->state() == State::Idle && !model->start(session) && !f.commands.contains("mox:on"),
+                  "frequency change cancels readiness immediately");
+            continue;
+        }
+        TxCoordinator::StopRequest proof;
+        f.backend->stopWriter = [&](const auto&, const auto& stopped) { proof = stopped; };
+        const auto detach = qScopeGuard([&] { f.backend->stopWriter = {}; });
+        bool operatorCurrent = true;
+        check(model->start(session, [&] { return operatorCurrent; }) && !f.commands.contains("mox:on"),
+              "explicit measurement start waits for helper readiness");
+        const int budget = QJsonDocument::fromJson(measurementNetwork.sent.back().body).object().value("cleanup_after_ms").toInt();
+        check(budget > 0 && budget <= 7000, "selected eight-second timeout reached independent cleanup helper");
+        const QByteArray observing = encode({{"test_id", captureId}, {"state", "observing"},
+            {"cleanup_due_ms", "20000"}, {"remaining_ms", budget}});
+        QPointer<AetherPDTest::Reply> begin = measurementNetwork.last;
+        if (scenario == 2) {
+            power.rfPower = 6;
+            TxOperationIntegrationTestAccess::transmitDelta(f.radio, power);
+        }
+        if (scenario == 3) { model->stop(session); }
+        if (scenario == 9) { operatorCurrent = false; model->poll(); }
+        begin->complete(200, observing);
+        if (scenario == 2 || scenario == 3 || scenario == 9) {
+            check(!f.commands.contains("mox:on"), "late helper response cannot key after power change or cancellation");
+        } else {
+            measurementNetwork.last->complete(200, observing);
+            check(f.commands.contains("mox:on") && model->state() == State::AwaitingKey,
+                  "verified helper requests TX but capture waits for original owner readback");
+            TxOperationIntegrationTestAccess::pdLeaseKeyed(f.radio, 7);
+            model->poll();
+            check(model->state() == State::Capturing, "observed original TX opens measurement capture");
+            if (scenario == 4) {
+                model.reset();
+                check(proof.valid(), "measurement destruction requests original operation cleanup");
+                continue;
+            }
+            if (scenario == 10) {
+                operatorCurrent = false; model->poll();
+                check(proof.valid(), "original operator authorization loss requests owned cleanup");
+            } else if (scenario == 5) {
+                meters.updateValues({4, 5}, {11, 0});
+                model->poll();
+            } else {
+                QJsonObject running = sourceStatus;
+                running["keyed"] = true;
+                running["state"] = "calibrating";
+                running["calibration_state"] = "running";
+                running["measurement"] = QJsonObject{{"source_id", "0000000000000001"}, {"tones", true}};
+                measurementNetwork.last->complete(200, encode(running));
+                check(measurementNetwork.sent.back().request.url().path() == QStringLiteral("/v4/aetherpd/capture/1"),
+                    "measurement did not request one native batch");
+                measurementNetwork.last->complete(200, encode({{"capture_id", captureId},
+                    {"frames", QJsonArray{QJsonDocument::fromJson(manifest(true)).object()}}}));
+                check(proof.valid() && model->state() == State::Releasing && !model->result(),
+                    "sealed batch did not request owned unkey before downloads");
+                QJsonObject stopped = sourceStatus;
+                stopped["calibration_state"] = "canceled";
+                stopped["calibration_samples_left"] = 0;
+                stopped["state"] = "idle";
+                check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "post-acquisition source status requested");
+                controlNetwork.last->complete(200, encode(stopped));
+                check(model->state() == State::Releasing && !model->result() && model->exportResult().isEmpty(),
+                    "stopped source must preserve sealed downloads without publishing partial results");
+                for (int i = 0; i < 32; ++i) {
+                    QJsonObject data = QJsonDocument::fromJson(chunk(i)).object(); data["frame_index"] = 0;
+                    measurementNetwork.captureChunk(i)->complete(200, encode(data));
+                }
+            }
+        }
+        check(model->state() == State::Releasing && !model->result() && model->exportResult().isEmpty()
+                  && model->exportResultCsv().isEmpty() && proof.valid(),
+              "measurement holds result until exact transmission stop evidence");
+        if (scenario == 0 || scenario == 11) {
+            QJsonObject ended = sourceStatus;
+            ended["calibration_state"] = "canceled";
+            ended["calibration_samples_left"] = 0;
+            ended["state"] = "idle";
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "unkey source status requested");
+            controlNetwork.last->complete(200, encode(ended));
+            check(model->state() == State::Releasing && !model->result(),
+                "normal source cancellation on unkey still waits for exact release proof");
+        }
+        TxOperationIntegrationTestAccess::stopEvidence(f.radio,
+            {proof, std::make_shared<const std::atomic<bool>>(true), TxCoordinator::monotonicMs() + 1000});
+        model->poll();
+        check(model->state() == State::Idle && model->result(), "qualified release completes measurement");
+        if (scenario == 0 || scenario == 11) {
+            const auto& result = model->result();
+            check(result && result->measurement.measurement && result->measurement.measurement->valid
+                      && result->powerSetting == 5 && result->mode == "USB" && result->transmitAntenna == "ANT1"
+                      && result->measurement.captures.size() == 1 && !result->measurement.fullScaleKnown,
+                  "composed workflow preserves measurement and station provenance");
+            if (!result || !result->measurement.measurement || !result->measurement.measurement->valid) {
+                continue;
+            }
+            const QJsonObject exported = QJsonDocument::fromJson(model->exportResult()).object();
+            const QJsonObject measured = exported.value("measurement").toObject();
+            check(exported.value("schema").toString() == "aetherpd-linearity-v1"
+                && exported.value("source_id").toString() == "0000000000000001"
+                && exported.value("nominal_power_setting_w").toInt() == 5
+                && !exported.value("full_scale_known").toBool(true)
+                && !measured.value("clipping_known").toBool(true)
+                && measured.value("spectrum_db_raw_iq").toArray().size() == 16384
+                && exported.value("captures").toArray().size() == 1,
+                "export preserves source, station, spectra and unknown calibration after release");
+            check(exported.value("transmit_authorization_timeout_ms").toInt() == 8000
+                && result->config.timeoutMs == 8000 && model->resultSummary().contains("timeout 8 s"),
+                "JSON and completed result retain selected authorization timeout");
+            const QJsonObject capture = exported.value("captures").toArray().first().toObject();
+            if (configured) {
+                const QJsonObject binding = capture.value("source_binding").toObject();
+                check(binding.value("kind").toString() == "local_dax_iq"
+                    && binding.value("channel").toInt() == 3 && binding.value("pan").toInteger() == 1073741826
+                    && binding.value("gui_handle").toInt() == 7 && model->exportResultCsv().contains("0x40000002"),
+                    "released JSON and CSV lost immutable snapshot binding");
+                const QJsonObject profile = capture.value("source_tones").toObject();
+                check(profile.value("source_id").toString() == QStringLiteral("0000000000000001")
+                    && profile.value("lower_offset_hz").toDouble() == lowerTone
+                    && profile.value("upper_offset_hz").toDouble() == upperTone
+                    && exported.value("requested_tone1_hz").toDouble() == 7150000 + lowerTone
+                    && exported.value("requested_tone2_hz").toDouble() == 7150000 + upperTone
+                    && (scenario != 11 || (model->resultSummary().contains("804.5/1805.5 Hz")
+                        && model->exportResultCsv().contains("\"Capture lower tone offset\",\"804.5\""))),
+                    "composed measurement/export lost confirmed fractional tone configuration");
+            } else {
+                check(capture.value("source_tones").isNull(), "legacy capture invented confirmed tone metadata");
+            }
+            const QJsonObject identity = capture.value("source_stream").toObject();
+            check(identity.value("stream_id").toInteger() == 1073741825
+                && identity.value("generation").toString() == QStringLiteral("7")
+                && model->resultSummary().contains("DAX IQ stream 0x40000001"),
+                "completed result and JSON retain actual IQ stream identity");
+            const QByteArray raw = QByteArray::fromBase64(capture.value("iq_f32le").toString().toLatin1());
+            QByteArray original;
+            for (int i = 0; i < 32; ++i) {
+                original.append(QByteArray::fromBase64(QJsonDocument::fromJson(chunk(i)).object()
+                    .value("iq_f32le").toString().toLatin1()));
+            }
+            check(exported.value("raw_iq_format").toString() == "f32le-iq-v1"
+                && capture.value("sample_count").toInt() == 16384
+                && raw.size() == 16384 * 8 && raw == original
+                && capture.value("sha256").toString().toLatin1()
+                    == QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex(),
+                "export lost the exact ordered little-endian IQ used by the analyzer");
+            const QStringList arguments = QCoreApplication::arguments();
+            if (arguments.size() == 3 && arguments[1] == QStringLiteral("--export-linearity-fixture")) {
+                QSaveFile file(arguments[2]);
+                const QByteArray exportedBytes = model->exportResult();
+                check(file.open(QIODevice::WriteOnly) && file.write(exportedBytes) == exportedBytes.size()
+                    && file.commit(), "could not save explicitly requested offline IQ fixture");
+            }
+            for (const QJsonValue& value : measured.value("products").toArray()) {
+                const QJsonObject product = value.toObject();
+                if (product.value("order").toInt() == 3) {
+                    check(std::abs(product.value("dbc_per_tone").toDouble() + 40) < .1
+                        && std::abs(product.value("dbc_fundamental_pep").toDouble() + 46.0206) < .1
+                        && product.contains("dbc_sampled_pep") && product.contains("noise_limited"),
+                        "export distinguishes both PEP references and noise-limited evidence");
+                }
+            }
+            check(model->resultSummary().contains("ADC headroom unknown")
+                && model->resultSummary().contains("dBc per tone / fundamental-derived PEP"),
+                "operator summary names reference conventions and calibration uncertainty");
+            const QByteArray csv = model->exportResultCsv();
+            check(csv.startsWith("Measurement,Value,Unit,Reference,Status\r\n")
+                && csv.contains("\"Nominal power setting\",\"5\",\"W\",\"radio setting; not measured output\"")
+                && csv.contains("\"Capture clipped\",\"\",\"\",\"\",\"unknown\"")
+                && csv.contains("\"Transmit authorization timeout\",\"8000\",\"ms\"")
+                && csv.contains("\"Capture IQ stream ID\",\"0x40000001\"")
+                && csv.contains("\"sampled envelope PEP\"") && !csv.contains("dBFS"),
+                "CSV export preserves explicit references, nominal power and unknown clipping");
+            bool csvImdFound = false;
+            for (const QByteArray& line : csv.split('\n')) {
+                if (!line.startsWith("\"IMD3 lower\",") || !line.contains("\"one tone\"")) { continue; }
+                const QList<QByteArray> fields = line.split(',');
+                bool numeric = false;
+                const double level = fields[1].mid(1, fields[1].size() - 2).toDouble(&numeric);
+                csvImdFound = numeric && std::abs(level + 40) < .1;
+            }
+            check(csvImdFound, "CSV measures the independent analytic -40 dBc IMD3 vector");
+            AetherPDMeasurementModel::Result limited = *result;
+            limited.serial = QStringLiteral("=untrusted,\"quoted\"\nsecond line");
+            limited.measurement.correctionActive.reset();
+            limited.measurement.measurement->products.front().limitedByNoiseFloor = true;
+            limited.measurement.measurement->acprLow.reset();
+            const QByteArray limitedCsv = limited.toCsv();
+            check(limitedCsv.contains("\"'=untrusted,\"\"quoted\"\"\nsecond line\"")
+                && limitedCsv.contains("\"Correction active\",\"\",\"\",\"\",\"unknown\"")
+                && limitedCsv.contains("\"IMD3 lower\",\"\",\"dBc\",\"one tone\",\"noise limited\"")
+                && limitedCsv.contains("\"ACPR lower\",\"\",\"dBc\",\"\",\"unavailable in capture bandwidth\""),
+                "CSV quotes external metadata and does not turn unknown or noise-limited values into measurements");
+            limited.measurement.measurement->valid = false;
+            limited.measurement.measurement->invalidReason = "capture invalid";
+            check(!limited.toCsv().contains("\"IMD3") && limited.toCsv().contains("capture invalid"),
+                "invalid CSV result cannot expose stale product numbers as measurements");
+            limited.measurement.measurement.reset();
+            limited.measurement.error = "measurement canceled";
+            check(limited.toCsv().contains("measurement canceled") && !limited.toCsv().contains("\"IMD3"),
+                "aborted CSV measurement preserves the error without fabricated spectral results");
+            if (result && result->measurement.measurement) {
+                for (const txlin::ImdProduct& product : result->measurement.measurement->products) {
+                    if (product.order == 3) {
+                        check(std::abs(product.dbcPerTone + 40) < .1, "composed workflow measures analytic -40 dBc IMD3");
+                    }
+                }
+            }
+            check(f.radio.requestAetherPD(session, aetherpd::Operation::Status), "next arm status requested");
+            QJsonObject nextArm = sourceStatus;
+            nextArm["measurement"] = QJsonObject{{"source_id", "0000000000000002"}, {"tones", false}};
+            if (configured) {
+                QJsonObject nextProfile = nextArm["measurement_tone_config"].toObject();
+                nextProfile["source_id"] = "0000000000000002";
+                nextArm["measurement_tone_config"] = nextProfile;
+            }
+            controlNetwork.last->complete(200, encode(nextArm));
+            check(!model->prepare(session, config, request, true) && model->status().contains("Cooling down"),
+                "persistent measurement controller preserves TX cooldown for a fresh arm");
+        } else {
+            check(model->result() && !model->result()->measurement.measurement
+                      && !model->result()->measurement.error.empty(),
+                  "canceled or over-power measurement cannot publish a successful analysis");
+        }
+    }
+}
+
 void grantedModelWireStopIdentity()
 {
     // Inject only the terminal writer. These raw observations were captured
     // from FLEX-6700 4.2.18.41174; no synthetic firmware/socket peer runs here.
-    for (int scenario = 0; scenario < 6; ++scenario) {
+    for (int scenario = 0; scenario < 7; ++scenario) {
         GrantedFixture f;
         QStringList writes;
         quint32 sequence = 100;
@@ -1007,19 +1537,98 @@ void grantedModelWireStopIdentity()
         feed(QStringLiteral("R%1|0|").arg(stopSequence));
         feed(u"S0|interlock tx_client_handle=0x12345678 state=UNKEY_REQUESTED reason= source= tx_allowed=1 amplifier=");
         feed(u"S0|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=1 amplifier=");
-        check(!proof.valid() && f.coordinator.hasOwnership(), "owned READY cannot release model ownership");
+        check(!proof.valid() && f.coordinator.hasOwnership() && !a.operation.hasConfirmedStop(),
+              "owned READY cannot publish release or clear model ownership");
         feed(idle);
-        check(proof.valid(), "complete terminal stop trace produces original model stop evidence");
+        check(proof.valid() && !a.operation.hasConfirmedStop(),
+              "wire certificate alone cannot publish release before model validation");
+        if (scenario == 6) {
+            wire.reset(2, 0x12345678);
+            TxOperationIntegrationTestAccess::stopEvidence(f.radio, proof);
+            check(!a.operation.hasConfirmedStop() && f.coordinator.hasOwnership(),
+                  "wire teardown revokes queued evidence before model can publish release");
+            continue;
+        }
         // setBackendForTest deliberately skips production signal wiring;
         // inject into the same receiver, preserving its exact-token checks.
         TxOperationIntegrationTestAccess::stopEvidence(f.radio, proof);
-        check(!f.coordinator.hasOwnership() && !f.coordinator.recovering(),
-              "production model consumes qualified evidence after each cleanup route");
+        check(!f.coordinator.hasOwnership() && !f.coordinator.recovering() && a.operation.hasConfirmedStop(),
+              "production model retains exact-operation release after each qualified cleanup route");
         const auto b = f.grants.acquire(f.b, f.gb.grant, 1, TxCoordinator::Activity::Mox);
         const auto replacement = TxController::fromGrantedPtt(&f.radio, b.input, b.operation);
-        check(b.accepted() && replacement.start() && writes.size() == 3 && writes.last() == "xmit 1",
+        check(b.accepted() && replacement.start() && !b.operation.hasConfirmedStop()
+                  && a.operation.hasConfirmedStop() && writes.size() == 3 && writes.last() == "xmit 1",
               "fresh client reaches terminal writer after complete model-to-wire handoff");
     }
+}
+
+void desktopModelWireHandoff()
+{
+    GrantedFixture f;
+    QStringList writes;
+    quint32 sequence = 100;
+    TxStopEvidence proof;
+    FlexPttWireSession wire([&](quint32, const QString& text) {
+        writes.append(text);
+        return true;
+    }, [&](const TxStopEvidence& evidence) { proof = evidence; });
+    f.backend->independentReady = [&] { return wire.ready(); };
+    const auto feed = [&](QStringView line) { wire.observe(line, TxCoordinator::monotonicMs()); };
+    wire.reset(1, 0x12345678);
+    feed(u"S0|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1");
+    f.backend->keyingWriter = [&](bool on, const TxCoordinator::Operation& operation,
+                                   const TxCoordinator::Completion& completion) {
+        const TxCoordinator::Dispatch dispatch = operation.beginDispatch(TxCoordinator::monotonicMs(), on);
+        if (dispatch) {
+            if (operation.independent()) {
+                if (on) { wire.key(++sequence, {operation, true}, TxCoordinator::monotonicMs()); }
+            } else {
+                wire.desktopPtt(++sequence, {operation, on}, TxCoordinator::monotonicMs());
+            }
+        }
+        completion.finish();
+    };
+    f.backend->stopWriter = [&](const TxCoordinator::Operation& operation,
+                                const TxCoordinator::StopRequest& request) {
+        wire.stop(++sequence, operation, request, TxCoordinator::monotonicMs());
+    };
+    const auto detach = qScopeGuard([&] {
+        f.backend->keyingWriter = {};
+        f.backend->stopWriter = {};
+        f.backend->independentReady = {};
+    });
+    const auto controller = std::make_shared<TxController>(&f.radio);
+    const TxController::Input input = controller->capture(TxController::Activity::Mox);
+    check(input.start(), "scoped desktop PTT starts before explicit Cancel and producer retirement");
+    const TxCoordinator::Operation desktop = f.radio.transmitOperation();
+    feed(u"R101|0|");
+    feed(u"S0|interlock tx_client_handle=0x12345678 state=PTT_REQUESTED reason= source=SW tx_allowed=1");
+    feed(u"S0|interlock tx_client_handle=0x12345678 state=TRANSMITTING reason= source=SW tx_allowed=1");
+    input.stop();
+    check(writes == QStringList{"xmit 1", "xmit 0"} && f.coordinator.hasOwnership(),
+          "normal model PTT records its own off edge without an extra stop or early handoff");
+    feed(u"R102|0|");
+    feed(u"S0|interlock tx_client_handle=0x12345678 state=UNKEY_REQUESTED reason= source= tx_allowed=1");
+    feed(u"S0|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=1");
+    check(!proof.valid() && f.coordinator.hasOwnership(), "desktop owned READY retains the model handoff barrier");
+    feed(u"S0|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1");
+    check(proof.valid() && !desktop.hasConfirmedStop(), "complete desktop sequence yields exact revocable evidence");
+    TxOperationIntegrationTestAccess::stopEvidence(f.radio, proof);
+    check(desktop.hasConfirmedStop() && !f.coordinator.hasOwnership() && writes.size() == 2,
+          "model confirms original desktop operation without reconnecting or another RF command");
+    f.radio.cancelLocalTransmit();
+    check(writes == QStringList{"xmit 1", "xmit 0", "xmit 0"} && !f.radio.independentTxReady(),
+          "explicit extra model Stop withdraws the real wire's readiness after confirmed release");
+    feed(u"R104|0|");
+    feed(u"S0|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1");
+    check(f.radio.independentTxReady() && desktop.hasConfirmedStop() && !f.coordinator.hasOwnership(),
+          "fresh acknowledged cleanup restores production model readiness without another ownership certificate");
+    controller->invalidate();
+    check(writes.size() == 3 && f.radio.independentTxReady(),
+          "retiring the canceled producer after confirmed release emits no redundant off or readiness gap");
+    const auto admitted = f.grants.acquire(f.a, f.ga.grant, 1, TxCoordinator::Activity::Mox);
+    check(admitted.accepted() && writes.size() == 3,
+          "fresh independent analyzer admission follows confirmed desktop release without automatic keying");
 }
 
 void grantedModelPreflightAndCancellation()
@@ -1430,6 +2039,83 @@ void localCompletionDoesNotAuthorizeHandoff()
     check(coordinator.finishLocalIntent(afterTeardown.operation)
               && coordinator.acknowledgeStopped(afterTeardown.operation),
           "test-only admission is retired without dispatching keying");
+}
+
+void aetherPDPowerAfterDesktopRelease()
+{
+    RadioConnection connection;
+    AetherPDTest::Network controlNetwork, measurementNetwork;
+    Fixture f;
+    TxOperationIntegrationTestAccess::preparePDLease(f.radio, connection, controlNetwork);
+    f.backend->caps.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
+        SliceFrequencyControl::Authority::Radio};
+    QFile fixture(QStringLiteral(AETHERPD_TESTDATA_DIR "/idle.json"));
+    check(fixture.open(QIODevice::ReadOnly), "power recovery has public status fixture");
+    QJsonObject source = QJsonDocument::fromJson(fixture.readAll()).object();
+    source["measurement_control"] = true;
+    source["source_purpose"] = "calibration";
+    controlNetwork.last->complete(200, QJsonDocument(source).toJson());
+    check(f.radio.aetherPDModel().status().has_value(), "power recovery status passed the production parser");
+    TransmitDelta power;
+    power.rfPower = 5;
+    power.maxPowerLevel = 10;
+    TxOperationIntegrationTestAccess::transmitDelta(f.radio, power);
+    AetherPDMeasurementModel model(f.radio, measurementNetwork);
+    const RadioControlSession session = f.radio.controlSession();
+    const auto available = [&] { return model.powerControl(session).unavailableReason.isEmpty(); };
+    check(available(), "idle radio with confirmed power permits non-keying power configuration");
+
+    TxCoordinator& coordinator = TxOperationIntegrationTestAccess::coordinator(f.radio);
+    const TxCoordinator::Actor competitor = coordinator.registerActor({true, 0});
+    TxCoordinator::Completion release;
+    f.backend->keyingWriter = [&](bool on, const auto&, const auto& completion) {
+        if (!on) { release = completion; }
+    };
+    f.radio.setTransmit(true);
+    const TxCoordinator::Operation operation = f.radio.transmitOperation();
+    TxCoordinator::Dispatch entered = operation.beginDispatch(TxCoordinator::monotonicMs());
+    check(bool(entered) && !available(), "active desktop transmission blocks power configuration");
+    f.radio.setTransmit(false);
+    check(!available(), "local PTT release without fresh receive cannot enable power configuration");
+    TxOperationIntegrationTestAccess::interlock(f.radio, QStringLiteral("READY"));
+    check(!available(), "fresh receive cannot pass an outstanding terminal cleanup queue");
+    release.finish();
+    check(!available(), "completed cleanup cannot pass an entered terminal writer");
+    entered = {};
+    check(available() && f.radio.transmitOwnershipPending()
+            && !operation.hasConfirmedStop() && !operation.permitsDispatch(TxCoordinator::monotonicMs()),
+        "fresh receive and drained local work permit power edits while retaining unconfirmed TX ownership");
+    check(coordinator.acquire(competitor, TxCoordinator::monotonicMs()).refusal == TxCoordinator::Refusal::Busy
+            && !model.sourceArmReason(session, 1190).isEmpty(),
+        "non-keying power readiness grants neither independent handoff nor analyzer source preparation");
+
+    f.radio.setTransmit(true);
+    check(!available(), "reengagement retires the earlier receive observation");
+    f.radio.setTransmit(false);
+    release.finish();
+    check(!available(), "second local completion cannot reuse receive from the previous over");
+    for (const QString state : {QStringLiteral("PTT_REQUESTED"), QStringLiteral("UNKEY_REQUESTED")}) {
+        TxOperationIntegrationTestAccess::interlock(f.radio, state);
+        check(!available(), "transition status cannot enable post-release power configuration");
+    }
+    TxOperationIntegrationTestAccess::interlock(f.radio, QStringLiteral("READY"));
+    check(available() && f.commands == QStringList({"mox:on", "mox:off", "mox:on", "mox:off"})
+            && measurementNetwork.sent.empty(),
+        "new settled receive restores power configuration without RF, source or capture commands");
+    coordinator.emergencyStop();
+    check(!available(), "emergency recovery blocks non-keying power configuration");
+
+    GrantedFixture independent;
+    const TxGrantManager::Admission admission = independent.grants.acquire(
+        independent.a, independent.ga.grant, 1, TxCoordinator::Activity::Mox);
+    check(admission.accepted(), "independent power fixture acquires an injected bounded grant");
+    const TxController::Input input = TxController::fromGrantedPtt(
+        &independent.radio, admission.input, admission.operation);
+    check(input.start(), "independent power fixture enters the recording backend");
+    input.stop();
+    TxOperationIntegrationTestAccess::interlock(independent.radio, QStringLiteral("READY"));
+    check(independent.radio.transmitOwnershipPending() && !independent.radio.transmitConfigurationIdle(),
+        "an independent unconfirmed owner cannot use the desktop power-configuration exception");
 }
 
 void cwTuneMutualExclusion()
@@ -7202,7 +7888,11 @@ int main(int argc, char** argv)
     txOffDelayMicWindow();
     testInjectionReopensAdmission();
     grantedModelBindingAndHandoff();
+    aetherPDRunLeaseLifecycle();
+    aetherPDMeasurementWorkflow();
+    aetherPDPowerAfterDesktopRelease();
     grantedModelWireStopIdentity();
+    desktopModelWireHandoff();
     grantedModelPreflightAndCancellation();
     grantedModelSessionAndActivityBoundaries();
     protocolProducerLifetimes();

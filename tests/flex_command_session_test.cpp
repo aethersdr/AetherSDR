@@ -1,5 +1,7 @@
 #include "core/backends/flex/FlexCommandSession.h"
 #include "core/backends/flex/FlexBackend.h"
+#include "core/backends/flex/RadioConnection.h"
+#include "core/backends/flex/FlexPttWireSession.h"
 #include "core/backends/flex/WanConnection.h"
 #include "TestSettingsProfile.h"
 
@@ -11,6 +13,23 @@ using namespace AetherSDR;
 using Session = FlexCommandSession;
 
 namespace AetherSDR {
+class RadioConnectionSessionTestAccess {
+public:
+    static void installPtt(RadioConnection& connection, FlexPttWireSession::Writer writer,
+                           FlexPttWireSession::EvidenceSink evidence)
+    {
+        connection.m_state.store(ConnectionState::Connected);
+        connection.m_pttProtocol.store(RadioConnection::PttProtocol::Supported);
+        connection.setLineEpoch(1);
+        connection.m_independentPtt = std::make_unique<FlexPttWireSession>(std::move(writer), std::move(evidence));
+        connection.m_independentPtt->reset(1, 0x12345678);
+    }
+    static void observe(RadioConnection& connection, const QString& line)
+    { connection.m_independentPtt->observe(line, TxCoordinator::monotonicMs()); }
+    static void bindStop(RadioConnection& connection, const TxCoordinator::Operation& operation,
+                         const TxCoordinator::StopRequest& stop)
+    { connection.m_independentPtt->stop(999, operation, stop, TxCoordinator::monotonicMs()); }
+};
 class FlexCommandSessionTestAccess {
 public:
     static void nearExhaustion(Session& session)
@@ -33,6 +52,83 @@ public:
 class FlexCommandSessionTest : public QObject {
     Q_OBJECT
 private slots:
+    void lanDesktopPttKeepsQualifiedStop()
+    {
+        RadioConnection connection;
+        QStringList writes;
+        TxStopEvidence proof;
+        RadioConnectionSessionTestAccess::installPtt(connection,
+            [&](quint32, const QString& command) { writes.append(command); return true; },
+            [&](const TxStopEvidence& evidence) { proof = evidence; });
+        const auto feed = [&](const QString& line) {
+            RadioConnectionSessionTestAccess::observe(connection, line);
+        };
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1"));
+        TxCoordinator coordinator([](const auto&, auto) {});
+        const auto actor = coordinator.registerActor({true, 0});
+        const auto operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+        Session session;
+        session.begin(1);
+        session.bindLan(&connection);
+        Session::Options options;
+        options.tx = true;
+        options.keying = true;
+        options.operation = operation;
+        int written = 0;
+        options.written = [&](Session::WriteResult result) {
+            QCOMPARE(result, Session::WriteResult::Written);
+            ++written;
+        };
+        const quint32 on = session.submit(QStringLiteral("xmit 1"), options);
+        QTRY_COMPARE(writes.size(), 1);
+        QTRY_COMPARE(written, 1);
+        feed(QStringLiteral("R%1|0|").arg(on));
+        session.answer(1, on, 0, {});
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=PTT_REQUESTED reason= source=SW tx_allowed=1"));
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=TRANSMITTING reason= source=SW tx_allowed=1"));
+        options.keying = false;
+        options.cleanup = true;
+        const quint32 off = session.submit(QStringLiteral("xmit 0"), options);
+        QTRY_COMPARE(writes.size(), 2);
+        QTRY_COMPARE(written, 2);
+        QVERIFY(coordinator.finishLocalIntent(operation));
+        const auto stop = coordinator.requestStopConfirmation(operation);
+        RadioConnectionSessionTestAccess::bindStop(connection, operation, stop);
+        feed(QStringLiteral("R%1|0|").arg(off));
+        session.answer(1, off, 0, {});
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=UNKEY_REQUESTED reason= source= tx_allowed=1"));
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x12345678 state=READY reason= source= tx_allowed=1"));
+        QVERIFY(!proof.valid());
+        feed(QStringLiteral("S0|interlock tx_client_handle=0x00000000 state=READY reason= source= tx_allowed=1"));
+        QVERIFY(proof.valid());
+        QVERIFY(coordinator.confirmStopped(proof.request));
+        QCOMPARE(writes, QStringList({QStringLiteral("xmit 1"), QStringLiteral("xmit 0")}));
+    }
+
+    void lanDesktopPttWriteFailureIsUnknown()
+    {
+        RadioConnection connection;
+        int attempts = 0;
+        RadioConnectionSessionTestAccess::installPtt(connection,
+            [&](quint32, const QString&) { ++attempts; return false; }, [](const auto&) {});
+        TxCoordinator coordinator([](const auto&, auto) {});
+        const auto actor = coordinator.registerActor({true, 0});
+        Session session;
+        session.begin(1);
+        session.bindLan(&connection);
+        Session::Options options;
+        options.tx = true;
+        options.keying = true;
+        options.operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+        int completed = 0;
+        QVERIFY(session.submit(QStringLiteral("xmit 1"), options, [&](const Session::Reply& reply) {
+            QCOMPARE(reply.kind, Session::ReplyKind::Unknown);
+            ++completed;
+        }));
+        QTRY_COMPARE(completed, 1);
+        QCOMPARE(attempts, 1);
+    }
+
     void disconnectedWanCommandCompletesWithoutWriting()
     {
         WanConnection wan;

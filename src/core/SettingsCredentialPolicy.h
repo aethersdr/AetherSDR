@@ -56,11 +56,19 @@ struct ScopedCredential {
 };
 inline constexpr ScopedCredential kSmartLinkCredential{"smartlink/", "/refresh_token"};
 inline constexpr ScopedCredential kIcomCredential{"icom/", "/password"};
+inline constexpr ScopedCredential kAetherPDVersionCredential{"aetherpd/version/", "/record"};
+inline constexpr ScopedCredential kAetherPDControlCredential{"aetherpd/control/", "/owner_token"};
+inline constexpr ScopedCredential kAetherPDControlCandidate{"aetherpd/control/", "/candidate_token"};
+inline constexpr ScopedCredential kAetherPDFirstCredential{"aetherpd/first/", "/admin_token"};
+inline constexpr ScopedCredential kAetherPDRemovalCredential{"aetherpd/removal/", "/owner_token"};
+inline constexpr ScopedCredential kAetherPDOwnerCandidate{"aetherpd/owner/", "/candidate_token"};
 // A remote aetherd's bearer token, keyed by the engine's certificate
 // fingerprint (docs/aetherd-remote-backend.md, *Storage*).
 inline constexpr ScopedCredential kAetherdCredential{"aetherd/", "/token"};
-inline constexpr ScopedCredential kScopedCredentials[] = {kSmartLinkCredential, kIcomCredential,
-                                                          kAetherdCredential};
+inline constexpr ScopedCredential kScopedCredentials[] = {
+    kSmartLinkCredential, kIcomCredential, kAetherdCredential,
+    kAetherPDVersionCredential, kAetherPDControlCredential, kAetherPDControlCandidate,
+    kAetherPDFirstCredential, kAetherPDOwnerCandidate, kAetherPDRemovalCredential};
 
 inline QString scopedCredentialKey(const ScopedCredential& type, const QString& id)
 {

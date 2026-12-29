@@ -1,5 +1,8 @@
 #pragma once
 
+#include "AetherPDProtocol.h"
+
+#include <QByteArray>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -8,6 +11,7 @@
 #include <QStringList>
 
 #include <optional>
+#include <memory>
 #include <utility>
 
 class QNetworkReply;
@@ -56,9 +60,12 @@ struct TailnetShimAnnouncePeer {
 struct TailnetShimStatus {
     QString version;
     bool provisioned{false};
-    // unprovisioned | starting | needs_login | needs_approval | running | error
+    // unprovisioned | local | starting | needs_login | needs_approval | running | error
     QString state;
     QString hostname;
+    QString installationId;
+    int managedOwnerVersion{0};
+    int ownerKeyVersion{0};
     QString tailnetIp;
     QString dnsName;
     QStringList allow;
@@ -126,6 +133,10 @@ QString pinnedVersion(bool native);
 // major.minor.patch and ignoring a suffix such as "-native". False when
 // either can't be read, so an unknown version never offers an update.
 bool updateAvailable(const QString& installed, const QString& pinned);
+// Legacy containers need no managed contract. Installed local control must
+// explicitly support owner-preserving enrollment before any sign-in request.
+bool supportsManagedEnrollment(const TailnetShimStatus& status);
+bool supportsOwnerKeyReplacement(const TailnetShimStatus& status);
 // Whether the Remote Access window should start the QR sign-in without being
 // asked: the radio belongs to no tailnet (never provisioned, or a QR sign-in
 // abandoned with its token or failed here), the container can, nothing is in
@@ -157,6 +168,8 @@ bool announceTickEnabled(bool ticked, int tickedCount);
 // The token the window keeps when the keychain answers: one it already
 // holds (issued by a sign-in meanwhile) wins over the read.
 QString tokenAfterKeychainRead(const QString& held, const QString& read);
+// Correlates an authenticated reply without carrying its bearer token.
+QByteArray credentialFingerprint(const QString& token);
 QString parseError(const QByteArray& json);
 // An empty authKey is left out, which asks for sign-in by QR code.
 QByteArray provisionBody(const QString& authKey, const QString& hostname,
@@ -181,9 +194,19 @@ QStringList splitAllowList(const QString& text);
 class TailnetShimClient : public QObject {
     Q_OBJECT
 public:
-    explicit TailnetShimClient(QObject* parent = nullptr);
+    explicit TailnetShimClient(QObject* parent = nullptr, QNetworkAccessManager* network = nullptr);
+    // The injected transport must outlive this client.
+    TailnetShimClient(QNetworkAccessManager& network, QObject* parent = nullptr);
+
+    // Same-user provisioning/installation admission across windows/processes,
+    // independent of the credential-store lease. Retain through credential saves.
+    static std::shared_ptr<void> acquireProvisioningLease(const QString& radioSerial);
 
     void setRadioAddress(const QHostAddress& address) { m_address = address; }
+    // Retire earlier observations when a control changes remote identity,
+    // including managed operations that retain the same owner credential.
+    void retirePendingReplies();
+    [[nodiscard]] quint64 replyGeneration() const { return m_replyGeneration; }
 
     // With the admin token the status names the tailnet's devices; without
     // it the shim leaves them out (announceDevicesHidden).
@@ -195,24 +218,34 @@ public:
     void setSharing(const QStringList& routes, bool shareDiscovered, const QString& adminToken);
     void setAnnounce(const QString& mode, const QStringList& ids, const QString& adminToken);
     void signOut(const QString& adminToken);
+    // Explicit request or confirmation of the exact previously saved candidate.
+    // No retries or credential-store mutations are performed by this transport.
+    bool replaceOwnerKey(const QString& installationId, const QString& savedCandidate, const QString& adminToken);
 
 signals:
     void statusReceived(const AetherSDR::TailnetShimStatus& status);
+    void signedOut(const AetherSDR::TailnetShimStatus& status);
     void provisioned(const AetherSDR::TailnetShimProvisionReply& reply);
     void loginReceived(const AetherSDR::TailnetShimLogin& login);
-    // operation is "status", "login", "provision", "sharing", "announce" or
-    // "signout". unauthorized is true when the shim refused the admin token.
-    void requestFailed(const QString& operation, const QString& message, bool unauthorized);
+    void ownerKeyConfirmed(const AetherSDR::aetherpd::OwnerKeyReceipt& receipt);
+    // operation is "status", "login", "provision", "sharing", "announce", "signout" or "owner-key". unauthorized
+    // is true when the shim refused the admin token.
+    void requestFailed(const QString& operation, const QString& message, bool unauthorized,
+                       const QByteArray& credentialFingerprint);
 
 private:
     QNetworkReply* send(const QString& method, const QString& path,
                         const QByteArray& body, const QString& adminToken);
-    void handle(QNetworkReply* reply, const QString& operation);
+    void handle(QNetworkReply* reply, const QString& operation,
+                std::optional<aetherpd::OwnerKeyReceipt> expectedOwner = std::nullopt);
 
     QNetworkAccessManager m_nam;
+    QPointer<QNetworkAccessManager> m_network{&m_nam};
     QHostAddress m_address;
     QPointer<QNetworkReply> m_statusReply;   // the status request in flight, if any
     QPointer<QNetworkReply> m_loginReply;    // the login request in flight, if any
+    QPointer<QNetworkReply> m_ownerKeyReply;
+    quint64 m_replyGeneration{0};
 };
 
 }  // namespace AetherSDR

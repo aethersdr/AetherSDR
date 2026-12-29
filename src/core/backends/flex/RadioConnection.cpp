@@ -5,6 +5,7 @@
 #include "core/backends/sim/DemoRadioConstants.h"
 
 #include <algorithm>
+#include <optional>
 #include <QEventLoop>
 #include <QNetworkProxy>
 #include <QTimer>
@@ -598,6 +599,24 @@ bool RadioConnection::independentPttSupported() const
 {
     return isConnected() && !isSyntheticDemo()
         && m_pttProtocol.load() == PttProtocol::Supported;
+}
+
+FlexCommandSession::WriteResult RadioConnection::writeTxCommand(
+    quint32 seq, const QString& command, const TxCoordinator::Operation& operation, bool keying)
+{
+    if (!m_commandSinkForTest && independentPttSupported() && m_independentPtt
+        && !operation.independent()
+        && command == (keying ? QLatin1String("xmit 1") : QLatin1String("xmit 0"))) {
+        const std::optional<bool> written = m_independentPtt->desktopPtt(
+            seq, {operation, keying}, TxCoordinator::monotonicMs());
+        updateIndependentPttTimer();
+        if (!written) { return FlexCommandSession::WriteResult::NotWritten; }
+        // The tracker exposes only a full-write boolean. Failure cannot
+        // distinguish no bytes from a partial write, so it proves no absence.
+        return *written ? FlexCommandSession::WriteResult::Written
+                        : FlexCommandSession::WriteResult::Unknown;
+    }
+    return dispatchCommand(seq, command);
 }
 
 bool RadioConnection::independentPttReady() const

@@ -42,6 +42,7 @@
 #include "SliceModel.h"
 #include "ClientTransverter.h"
 #include "MeterModel.h"
+#include "AetherPDModel.h"
 #include "PanadapterModel.h"
 #include "PanBandTransitions.h"
 #include "ProfileLoadPanWriteQueue.h"
@@ -86,6 +87,9 @@
 
 namespace AetherSDR {
 class TxController;
+class AetherPDMeasurementModel;
+class AetherPDInstallationModel;
+class AetherPDOwnerKeyModel;
 class SerialPortController;
 class FlexStatusIngress;
 struct TxBandDelta;
@@ -176,6 +180,24 @@ public:
     [[nodiscard]] DataLiveness dataLiveness() const;
     TunerModel&       tunerModel()       { return m_tunerModel; }
     TransmitModel&    transmitModel()    { return m_transmitModel; }
+    AetherPDMeasurementModel& aetherPDMeasurementModel();
+    AetherPDInstallationModel& aetherPDInstallationModel();
+    AetherPDOwnerKeyModel& aetherPDOwnerKeyModel();
+    bool refreshAetherPDOwnerKey(const RadioControlSession& session);
+    bool changeAetherPDOwnerKey(const RadioControlSession& session, bool resume);
+    const AetherPDModel& aetherPDModel() const { return *m_aetherPDModel; }
+    void loadAetherPDControlKey(const RadioControlSession& session, QObject* context,
+                                std::function<void(const QString&)> done);
+    bool attachAetherPD(const RadioControlSession& session, const QString& adminToken);
+    QString aetherPDStartUnavailableReason(const RadioControlSession& session) const;
+    std::function<bool()> bindAetherPDCapture(const RadioControlSession& session,
+                                            txlin::AetherPDCaptureSource& source);
+    std::function<bool()> bindAetherPDTest(const RadioControlSession& session,
+                                         txlin::AetherPDTestClient& client);
+    bool requestAetherPD(const RadioControlSession& session, aetherpd::Operation operation,
+                         std::optional<quint32> toneSpacingHz = std::nullopt,
+                         std::optional<aetherpd::IQSelection> selection = std::nullopt);
+    bool detachAetherPD(const RadioControlSession& session);
     EqualizerModel&   equalizerModel()   { return m_equalizerModel; }
     TnfModel&         tnfModel()         { return m_tnfModel; }
     SpotModel&        spotModel()        { return m_spotModel; }
@@ -1082,6 +1104,9 @@ public:
     quint64 transmitStopCount() const { return m_transmitStopCount->load(); }
     std::shared_ptr<const std::atomic<quint64>> transmitStopCounter() const { return m_transmitStopCount; }
     bool transmitOwnershipPending() const { return m_txCoordinator.hasOwnership(); }
+    // Non-keying desktop edits only; this does not release ownership or admit
+    // an independent transmitter after a locally completed over.
+    bool transmitConfigurationIdle() const;
     // Idle for a non-keying selection (DAX TX stream, TCI TX antenna): no TX
     // ownership, or only a locally completed over still awaiting qualified
     // stop evidence, with fresh settled RX seen since and nothing of it still
@@ -1353,6 +1378,11 @@ public:
                                       std::optional<RadioControlSession> expectedSession = {});
     FileTransferHandle beginFileTransfer(FileTransferPurpose purpose, QObject* owner,
         const RadioControlSession& expectedSession, int timeoutMs);
+    // One immutable native-then-container upload sequence. The owner retains
+    // the reservation through cleanup and advances only after native upload ends.
+    FileTransferHandle beginWaveformInstallTransfer(const FileTransferRequest& native,
+        const FileTransferRequest& container, QObject* owner, const RadioControlSession& expectedSession, int timeoutMs);
+    bool advanceWaveformInstallTransfer(const FileTransferHandle& operation);
     bool fileTransferCurrent(const FileTransferHandle& operation) const;
     void finishFileTransfer(const FileTransferHandle& operation, int settleMs = 0);
     ReceiveDispatch requestFileTransfer(const FileTransferHandle& operation,
@@ -2596,6 +2626,9 @@ private:
     PcmEpochLease m_lastAudioSource;
     TunerModel       m_tunerModel;
     TransmitModel    m_transmitModel;
+    std::unique_ptr<AetherPDModel> m_aetherPDModel;
+    std::unique_ptr<AetherPDMeasurementModel> m_aetherPDMeasurementModel;
+    std::unique_ptr<AetherPDInstallationModel> m_aetherPDInstallationModel;
     // Transitional desktop actor: existing integrations still enter through
     // the desktop methods. Independent daemon clients use separate granted
     // actors on the same coordinator and cannot obtain this desktop actor.

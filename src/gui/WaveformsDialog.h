@@ -26,6 +26,7 @@ class AetherGpsTools;
 class RadioModel;
 class WaveformEnvironmentDialog;
 class WaveformInstaller;
+class AetherPDDialog;
 
 // Non-modal WFP status and waveform management (Tools -> Waveforms), mirroring
 // SmartSDR's File -> Waveforms: WFP power/ready/IP, one row per installed
@@ -42,6 +43,9 @@ private slots:
     void onInstallLegacyClicked();
     void onInstallDockerClicked();
     void onInstallRemoteAccessClicked();
+    void onInstallAetherPDClicked();
+    void onConfigureAetherPDClicked();
+    void onRemoveAetherPDClicked();
     // The WSPR receiver (tools/wspr-agent), bundled in AetherSDR.
     void onInstallWsprClicked();
     void onInstallFt8Clicked();
@@ -110,9 +114,12 @@ private:
     QLabel*            m_connectedRadioNameLabel{nullptr};
     QLabel*            m_connectedRadioSerialLabel{nullptr};
     QToolButton*       m_installBtn{nullptr};
+    QPointer<AetherPDDialog> m_aetherPDDialog;
+    QPointer<AetherPDDialog> m_aetherPDInstallDialog;
     QAction*           m_installDockerAction{nullptr};
     QAction*           m_installRemoteAccessAction{nullptr};
     QAction*           m_installWsprAction{nullptr};
+    QAction*           m_installAetherPDAction{nullptr};
     QAction*           m_installFt8Action{nullptr};
     QAction*           m_installAetherGpsAction{nullptr};
     // AetherGPS's install state, shared with the AetherGPS window.

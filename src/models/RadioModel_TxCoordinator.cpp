@@ -312,9 +312,10 @@ void RadioModel::abortProducerPtt(const TxCoordinator::Request& request,
         return;
     }
     const TxCoordinator::Operation operation = m_txCoordinator.requestOperation(request);
-    if (operation.permitsCleanup() && !m_txCoordinator.hasOtherIntents(operation, {})) {
-        // Retry only this operation's one-way stop after a late radio edge.
-        // A new contributor or connection can never inherit this cleanup.
+    if (operation.permitsCleanup() && !operation.hasConfirmedStop()
+        && !m_txCoordinator.hasOtherIntents(operation, {})) {
+        // Retiring a producer may close its unconfirmed radio tail. Qualified
+        // release has already ended that operation; later RF is not its work.
         requestTransmitStop(operation);
     }
 }
@@ -927,9 +928,24 @@ bool RadioModel::independentTxReady() const
         && !m_txCoordinator.recovering();
 }
 
+bool RadioModel::transmitConfigurationIdle() const
+{
+    if (QThread::currentThread() != thread() || m_txSessionClosing || !isConnected()) {
+        return false;
+    }
+    return !m_txCoordinator.hasOwnership()
+        || (m_txCoordinator.hasUnconfirmedLocalCompletion() && m_txOperation.permitsCleanup()
+            && !m_txOperation.independent() && m_daxTxSelectionRxObserved
+            && radioReceivingForTransmitDax() && m_pendingTxDeliveries == 0
+            && !m_txCoordinator.hasInFlightDispatches());
+}
+
 void RadioModel::requestIndependentTxStop(const TxCoordinator::Operation& operation)
 {
-    if (!operation.independent() || !operation.permitsCleanup()
+    if ((!operation.independent()
+            && (m_txOperationActivities != static_cast<unsigned>(TxActivity::Mox)
+                || !m_backend || m_backend->independentTxControl().activities == 0))
+        || !operation.permitsCleanup()
         || !m_backend || m_independentStop.matchesOperation(operation)) {
         return;
     }

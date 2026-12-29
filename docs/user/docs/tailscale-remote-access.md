@@ -263,6 +263,13 @@ Service / GNOME Keyring on Linux), keyed to this radio's serial number. From
 then on the container accepts changes only from a computer that holds it:
 device sharing, disconnecting, or joining again.
 
+A rejoin can replace a legacy container's admin token. A delayed rejection of
+the older token does not remove the replacement saved on this computer.
+Starting a rejoin or disconnect retires older status and sign-in replies. A
+delayed reply cannot restore an obsolete QR code or complete the new operation.
+Only the response to **Disconnect** clears a legacy container's saved token;
+an unrelated status refresh does not.
+
 - The first setup is open to anyone on the radio's local network, the same
   trust the radio's own API uses there. So is a sign-in that was started but
   never finished.
@@ -551,6 +558,8 @@ about a fifth of one core and around 34 MB of memory.
 
 ## Troubleshooting
 
+
+
 - **The container won't install or start**: check that the radio runs
   firmware 4.2.18 or later (see [Firmware Update](./firmware-update.md)).
 - **Remote Access says "Unavailable"**: connect to the radio over its
@@ -614,6 +623,10 @@ about a fifth of one core and around 34 MB of memory.
   - set the applet to the device's LAN address.
 - Before reporting a problem, turn on the relevant log categories in **Help →
   Support & Diagnostics...** (see [Support and Logging](./support-and-logging.md)).
+
+AetherPD is a separate local predistortion service. Its installation, credentials
+and controls are described in [AetherPD](./aetherpd.md); installing or configuring
+AetherPD does not install or change Remote Access.
 
 ## Licensing
 

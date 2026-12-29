@@ -74,6 +74,8 @@ public slots:
                             quint32 keepaliveStopSeq);
     // Transport-thread writes use the backend session's sequence allocator.
     void writeCommand(quint32 seq, const QString& command);
+    FlexCommandSession::WriteResult writeTxCommand(quint32 seq, const QString& command,
+        const TxCoordinator::Operation& operation, bool keying);
     FlexCommandSession::WriteResult dispatchCommand(quint32 seq, const QString& command);
     quint64 commandSessionGeneration() const { return m_sessionGeneration.load(); }
     // The status epoch lines are tagged with (FlexStatusIngress). Set on this

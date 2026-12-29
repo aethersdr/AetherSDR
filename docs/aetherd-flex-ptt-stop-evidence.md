@@ -121,6 +121,20 @@ readiness until a later complete eligible idle observation; it does not poison
 the connection. Fields are never carried forward across partial messages to
 manufacture an idle sample.
 
+Before arming, the status envelope may identify another client that triggered
+the update. The API defines this as the triggering client, independently of
+the payload's `tx_client_handle`. FLEX-8600 firmware 4.3.16.42034 broadcasts
+complete idle samples with AetherPD helper handles when their subscriptions
+open. Such a sample undergoes the same complete idle validation; a nonzero
+payload owner or incomplete fields cannot qualify readiness. During an active
+attempt, a complete eligible idle snapshot triggered by another client is
+ignored: it neither advances nor invalidates the original stop sequence, and
+does not extend its deadline. Configuration-only updates are also inert.
+Other foreign-origin state still rejects the attempt. Only the original
+connection's full ordered sequence can certify release. A captured 8600 trace
+covers these interleaved helper broadcasts; replay tests exercise the fix,
+while live qualification of the changed tracker remains outstanding.
+
 During an armed lifecycle, relevant interlock observations must still contain
 state, source, client handle, TX-allowed and reason together. Partial evidence,
 malformed numbers, duplicate fields, foreign ownership, physical keying,
@@ -143,7 +157,114 @@ Even a candidate result cannot cross the coordinator's entered-writer barrier.
 Tests retain it while a writer exits and then acknowledge that exact token. No
 request refused as busy/recovering is automatically retried.
 
+## Recovery after an independent radio-side cutoff
+
+A complete software-PTT release can precede the desktop's stop request when
+an independent helper unkeys during a desktop stall. The captured FLEX-8600
+4.3.16 trace is retained in
+[`DESKTOP-STALL-QUALIFICATION.json`](../tools/pd-waveform/QUALIFICATION.md#evidence-archive).
+The original key write, matching success reply, owned PTT_REQUESTED and owned
+TRANSMITTING must already have qualified the original operation. Recovery then
+requires the following observations on that original connection:
+
+1. Complete UNKEY_REQUESTED with the original GUI owner and empty source,
+   followed by complete READY retaining that owner, then complete unowned READY.
+2. The original coordinator operation is fenced and its exact stop request is
+   bound to a full `xmit 0` write and matching successful reply on the original
+   connection. This exchange may interleave with the release transitions.
+3. A complete unowned READY (or the narrowly qualified missing-receiver
+   RECEIVE below) arrives after that acknowledgment. It can be the
+   owner-clear in step 1 if it arrives later; otherwise another idle sample is
+   required. An earlier idle sample cannot satisfy this condition retroactively.
+
+The early release sequence alone cannot admit another operation or produce a
+certificate. Neither can the stop reply, nor an idle sample received before it.
+A helper-triggered idle snapshot cannot substitute for step 3. The five-second
+budget starts at the first stop request or independent UNKEY_REQUESTED,
+whichever arrives first. No later request, acknowledgment or idle renews it.
+Once the original connection has reported owned READY, helper subscriptions
+may repeat that same complete owned-READY state during receive recovery.
+These snapshots are ignored without advancing release or renewing its deadline.
+They cannot replace a missing original owned READY, stop acknowledgment or
+post-acknowledgment owner-clear. A different owner, source, inhibit or incomplete
+snapshot still invalidates the active attempt.
+Contradictory input, a new TX interval, missing transitions, ownership changes,
+partial writes, malformed replies and disconnect still invalidate the attempt.
+A superseding stop token cannot inherit an earlier write or acknowledgment.
+Unconsumed evidence keeps the same revocation and coordinator entered-writer
+barriers as ordinary release. This path sends no new positive key command and
+does not rearm a source.
+
+This is a bounded extension for overlapping radio-side and desktop stop, not
+a general recovery from failed evidence. The normal acknowledged-stop sequence
+remains supported. Firmware without a complete idle after the matching reply
+remains in recovery. Protocol ordering and the complete original lifecycle are
+the basis for this implementation inference; ambient READY alone is never
+enough. FLEX-8600 traces cover both complete release before the desktop stop and
+stop acknowledgment between owned READY and owner-clear. Socket-free tests
+cover all nine placements of stop and reply around the three transitions;
+that enumeration is not a claim of hardware coverage for every placement.
+
+## Receive owner-clear after PD API loss
+
+FLEX-8600 firmware 4.3.16.42034 can remove the PD receive slice when the
+waveform API connection closes. The captured sequence contains owned
+`UNKEY_REQUESTED` and `READY`, then unowned `RECEIVE` with `tx_allowed=0`, an
+empty source, and reason empty or `NO_TX_ASSIGNED`. A helper-origin snapshot
+can precede the original connection's owner-clear.
+
+That exact receive state can finish only the original release sequence. It
+still requires the owned UNKEY/READY transitions, the exact terminal stop
+write and successful matching reply, and a fresh original/global owner-clear
+after the reply. Helper snapshots after owned READY are ignored without
+advancing proof or extending deadlines. Other reasons, partial or contradictory
+fields, foreign ownership and missing transitions remain refusals.
+
+A consumed receive-only release leaves the tracker waiting for fresh READY;
+it does not grant a new transmit operation. New admission retains its existing
+READY/allowed checks. The captured keyed fault unkeyed safely before the source
+cutoff, but the earlier client left its measurement pending because it refused
+this receive state. The release-only fix is covered by socket-free replay and
+admission/deadline refusals; live completion on the updated client remains a
+separate qualification requirement.
+
 ## Production composition and qualification
+
+### Desktop software-PTT handoff
+
+The LAN desktop writer records an admitted MOX operation's existing `xmit 1`
+and `xmit 0` writes, preserving the original operation through unscoped PTT
+release. This does not route desktop keying through independent-client grants
+or add a second off command. Tracking failure preserves the authorized desktop
+PTT edges and refuses handoff evidence.
+
+The desktop's contributors and terminal queues may finish before or after the
+radio's release sequence. The tracker retains the exact off sequence and its
+readback while waiting for the coordinator's original-operation stop token.
+That token can bind only once, after the off writer has entered, and cannot
+renew the original transition deadline. The same complete key-on, acknowledged
+off, owned UNKEY_REQUESTED, owned READY and unowned READY sequence is required.
+A later token cannot attach to an ambient idle report or inherit a superseded
+token's write. Contradiction or disconnect revokes pending evidence.
+
+Only a MOX-only desktop operation requests this confirmation. Mixed CW, TUNE,
+ATU and other generators retain their existing handoff barriers. Unwritten
+desktop operations cannot use the independent path's local no-dispatch proof.
+The coordinator still checks the exact stop token and entered-writer barrier.
+These are implementation and socket-free test claims; qualification on the
+installed radio and ordinary desktop remains a separate gate.
+
+An additional operator unkey after confirmed release withdraws readiness until
+its own full terminal write, successful reply and a fresh complete unowned
+idle report on the original connection. It creates no stop certificate and
+cannot recycle the consumed operation's evidence. Repeated unkeys replace only
+the pending sequence; they cannot extend the first cleanup deadline. Partial
+or helper-triggered idle, missing replies and timeout never restore readiness.
+
+Retiring a desktop input producer after qualified release sends no additional
+unkey for that completed operation. This avoids withdrawing readiness while a
+new caller is being constructed. An unconfirmed tail still receives its original
+cleanup; an explicit operator Stop still uses the write/reply/fresh-idle barrier.
 
 `RadioConnection` constructs the wire session on its existing worker thread.
 The session observes raw lines before presentation parsing, uses that
@@ -196,3 +317,14 @@ the PR with their tested revisions. The later shared-API eligibility update
 removes the model/build restriction, not any stop-recognition requirement.
 That update's tests are recorded separately in the PR; this earlier hardware
 run is not represented as a test of the updated binary or additional radios.
+
+The release-only missing-receiver exception has one separate FLEX-8600
+qualification with on-radio AetherPD and FDX disabled. At the 5 W setting, the
+radio reached idle while the desktop was paused after a fixed DSP API-socket
+fault. Its connection log received owned READY and unowned RECEIVE before the
+desktop's unkey write; the analyzer then reported the interrupted measurement
+and released its operation. Explicit original USB receive restoration, two fresh
+local DAX IQ captures and exact resource cleanup passed. The
+[case report](../tools/pd-waveform/QUALIFICATION.md#evidence-archive) (`DSP-API-LOSS-FIXED-DESKTOP-QUALIFICATION.json`)
+pins the binaries, retained failures and scope. This single fault case does not
+qualify other ownership orderings, sustained RF or FLEX-6000 operation.

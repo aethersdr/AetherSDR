@@ -1,11 +1,15 @@
 #include "TailnetShimClient.h"
 
 #include "TailnetShimRelease.h"
+#include "TailnetShimCredentialPersistence.h"
+#include "AetherPDTransportPolicy.h"
 
 #include <QJsonArray>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QNetworkProxy>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QUrl>
@@ -28,6 +32,12 @@ constexpr const char* kWithTokenProperty = "aetherWithToken";
 }  // namespace
 
 namespace tailnetshim {
+
+QByteArray credentialFingerprint(const QString& token)
+{
+    return token.isEmpty() ? QByteArray{}
+        : QCryptographicHash::hash("Bearer " + token.toUtf8(), QCryptographicHash::Sha256);
+}
 
 namespace {
 // Status strings are shown in the window. Real ones are short; the caps
@@ -70,6 +80,16 @@ std::optional<TailnetShimStatus> statusFromObject(const QJsonObject& o)
     st.provisioned = o.value(QStringLiteral("provisioned")).toBool();
     st.state = field(o, QStringLiteral("state"));
     st.hostname = field(o, QStringLiteral("hostname"));
+    st.installationId = field(o, QStringLiteral("installation_id"));
+    if (!st.installationId.isEmpty()) {
+        static const QRegularExpression identity(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+        if (!identity.match(st.installationId).hasMatch()
+            || st.installationId == QString(64, QLatin1Char('0'))) {
+            return std::nullopt;
+        }
+    }
+    st.managedOwnerVersion = o.value(QStringLiteral("managed_owner_version")).toInt();
+    st.ownerKeyVersion = o.value(QStringLiteral("owner_key_version")).toInt();
     st.tailnetIp = field(o, QStringLiteral("tailnet_ip"));
     st.dnsName = field(o, QStringLiteral("dns_name"));
     st.allow = fieldList(o, QStringLiteral("allow"));
@@ -229,6 +249,17 @@ bool updateAvailable(const QString& installed, const QString& pinned)
     return false;
 }
 
+bool supportsManagedEnrollment(const TailnetShimStatus& st)
+{
+    return st.installationId.isEmpty() || st.managedOwnerVersion == 1;
+}
+
+bool supportsOwnerKeyReplacement(const TailnetShimStatus& st)
+{
+    return !st.installationId.isEmpty() && st.provisioned && !st.claimable
+        && st.managedOwnerVersion == 1 && st.ownerKeyVersion == 1;
+}
+
 bool shouldRereadWithToken(const TailnetShimStatus& st, bool haveToken, bool alreadyReread)
 {
     return st.announceDevicesHidden && haveToken && !alreadyReread;
@@ -257,7 +288,8 @@ bool announceTickEnabled(bool ticked, int tickedCount)
 bool shouldSignInUnasked(const TailnetShimStatus& st, bool tokenLoaded, bool haveToken,
                          bool busy, bool lanReachable, bool alreadyTried)
 {
-    if (alreadyTried || busy || !lanReachable || !tokenLoaded || !supportsQrSignIn(st.version)) {
+    if (alreadyTried || busy || !lanReachable || !tokenLoaded || !supportsQrSignIn(st.version)
+        || !supportsManagedEnrollment(st)) {
         return false;
     }
     const bool fresh = !st.provisioned && st.state == QLatin1String("unprovisioned");
@@ -265,7 +297,11 @@ bool shouldSignInUnasked(const TailnetShimStatus& st, bool tokenLoaded, bool hav
     // this computer's attempt failed (error) before anyone signed in.
     const bool abandoned = st.claimable && st.provisioned
         && (!haveToken || st.state == QLatin1String("error"));
-    return fresh || abandoned;
+    // The installed local service already has an owner. Opening Remote
+    // Access may enroll it only after that owner's keychain token is loaded.
+    const bool localOwner = !st.installationId.isEmpty() && st.provisioned && !st.claimable
+        && st.state == QLatin1String("local") && haveToken;
+    return fresh || abandoned || localOwner;
 }
 
 QString tokenAfterKeychainRead(const QString& held, const QString& read)
@@ -352,13 +388,40 @@ QStringList splitAllowList(const QString& text)
 
 }  // namespace tailnetshim
 
-TailnetShimClient::TailnetShimClient(QObject* parent)
+TailnetShimClient::TailnetShimClient(QObject* parent, QNetworkAccessManager* network)
     : QObject(parent)
+    , m_network(network ? network : &m_nam)
 {
+    m_nam.setProxy(QNetworkProxy::NoProxy);
     m_nam.setTransferTimeout(kTransferTimeoutMs);
     // The API never redirects; following one would carry the admin token
     // in its Authorization header to wherever it pointed.
     m_nam.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
+}
+
+TailnetShimClient::TailnetShimClient(QNetworkAccessManager& network, QObject* parent)
+    : TailnetShimClient(parent, &network)
+{}
+
+std::shared_ptr<void> TailnetShimClient::acquireProvisioningLease(const QString& radioSerial)
+{
+    const QString serial = radioSerial.trimmed();
+    if (serial.isEmpty() || serial.toUtf8().size() > 512) { return {}; }
+    return tailnetshim::CredentialPersistence::systemAuthority()(QStringLiteral("TailnetShim/Provision/") + serial);
+}
+
+void TailnetShimClient::retirePendingReplies()
+{
+    ++m_replyGeneration;
+    const QPointer<QNetworkReply> status = m_statusReply;
+    const QPointer<QNetworkReply> login = m_loginReply;
+    const QPointer<QNetworkReply> ownerKey = m_ownerKeyReply;
+    m_statusReply.clear();
+    m_loginReply.clear();
+    m_ownerKeyReply.clear();
+    if (status) { status->abort(); }
+    if (login) { login->abort(); }
+    if (ownerKey) { ownerKey->abort(); }
 }
 
 QNetworkReply* TailnetShimClient::send(const QString& method, const QString& path,
@@ -370,34 +433,56 @@ QNetworkReply* TailnetShimClient::send(const QString& method, const QString& pat
     url.setPort(kTailnetShimApiPort);
     url.setPath(path);
     QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(path == QLatin1String("/v1/provision") ? kTransferTimeoutMs
                                                                   : kQuickTimeoutMs);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     if (!adminToken.isEmpty()) {
         req.setRawHeader("Authorization", "Bearer " + adminToken.toUtf8());
     }
-    QNetworkReply* reply = method == QLatin1String("GET") ? m_nam.get(req)
-        : method == QLatin1String("PUT")                  ? m_nam.put(req, body)
-                                                          : m_nam.post(req, body);
+    QNetworkReply* reply = method == QLatin1String("GET") ? m_network->get(req)
+        : method == QLatin1String("PUT")                  ? m_network->put(req, body)
+                                                          : m_network->post(req, body);
     reply->setProperty(kWithTokenProperty, !adminToken.isEmpty());
     return reply;
 }
 
-void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation)
+void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation,
+                              std::optional<aetherpd::OwnerKeyReceipt> expectedOwner)
 {
-    connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
-        if (received > kMaxReplyBytes) {
+    const QByteArray authorization = reply->request().rawHeader("Authorization");
+    const QByteArray credential = authorization.isEmpty() ? QByteArray{}
+        : QCryptographicHash::hash(authorization, QCryptographicHash::Sha256);
+    const quint64 generation = m_replyGeneration;
+    const qint64 limit = expectedOwner ? 512 : kMaxReplyBytes;
+    if (expectedOwner) { reply->setReadBufferSize(limit + 1); }
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply, limit](qint64 received, qint64) {
+        if (received > limit) {
             reply->abort();
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, operation] {
+    if (expectedOwner) {
+        connect(reply, &QIODevice::readyRead, reply, [reply, limit] {
+            if (reply->bytesAvailable() > limit) { reply->abort(); }
+        });
+        connect(reply, &QNetworkReply::metaDataChanged, reply, [reply, limit] {
+            bool valid = false;
+            const qint64 size = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong(&valid);
+            if (valid && size > limit) { reply->abort(); }
+        });
+    }
+    connect(reply, &QNetworkReply::finished, this, [this, reply, operation, credential, generation, expectedOwner] {
         if (reply == m_statusReply) {
             m_statusReply = nullptr;
         }
         if (reply == m_loginReply) {
             m_loginReply = nullptr;
         }
+        if (reply == m_ownerKeyReply) { m_ownerKeyReply = nullptr; }
         reply->deleteLater();
+        if (generation != m_replyGeneration) {
+            return;
+        }
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         if (code == 0) {
@@ -405,7 +490,7 @@ void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation)
                                tr("Remote access did not answer on the radio (%1). It may "
                                   "still be starting.")
                                    .arg(reply->errorString()),
-                               false);
+                               false, credential);
             return;
         }
         if (code < 200 || code >= 300) {
@@ -413,13 +498,24 @@ void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation)
             if (message.isEmpty()) {
                 message = tr("Remote access on the radio returned HTTP %1.").arg(code);
             }
-            emit requestFailed(operation, message, code == 401);
+            emit requestFailed(operation, message, code == 401, credential);
+            return;
+        }
+        if (operation == QLatin1String("owner-key")) {
+            const std::optional<aetherpd::OwnerKeyReceipt> receipt = code == 200 && reply->error() == QNetworkReply::NoError
+                ? aetherpd::parseOwnerKeyReceipt(body) : std::nullopt;
+            if (!receipt || !expectedOwner || *receipt != *expectedOwner) {
+                emit requestFailed(operation, tr("The radio did not confirm the exact saved owner credential. Keep both credentials."),
+                                   false, credential);
+                return;
+            }
+            emit ownerKeyConfirmed(*receipt);
             return;
         }
         if (operation == QLatin1String("provision")) {
             const auto parsed = tailnetshim::parseProvisionReply(body);
             if (!parsed) {
-                emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false);
+                emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false, credential);
                 return;
             }
             emit provisioned(*parsed);
@@ -428,7 +524,7 @@ void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation)
         if (operation == QLatin1String("login")) {
             const auto login = tailnetshim::parseLoginReply(body);
             if (!login) {
-                emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false);
+                emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false, credential);
                 return;
             }
             emit loginReceived(*login);
@@ -436,11 +532,15 @@ void TailnetShimClient::handle(QNetworkReply* reply, const QString& operation)
         }
         auto st = tailnetshim::parseStatus(body);
         if (!st) {
-            emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false);
+            emit requestFailed(operation, tr("Remote access on the radio sent an unreadable reply."), false, credential);
             return;
         }
         st->readWithToken = reply->property(kWithTokenProperty).toBool();
-        emit statusReceived(*st);
+        if (operation == QLatin1String("signout")) {
+            emit signedOut(*st);
+        } else {
+            emit statusReceived(*st);
+        }
     });
 }
 
@@ -467,6 +567,7 @@ void TailnetShimClient::provision(const QString& authKey, const QString& hostnam
                                   const QStringList& allow, const QStringList& routes,
                                   bool shareDiscovered, const QString& adminToken)
 {
+    retirePendingReplies();
     handle(send(QStringLiteral("POST"), QStringLiteral("/v1/provision"),
                 tailnetshim::provisionBody(authKey, hostname, allow, routes, shareDiscovered),
                 adminToken),
@@ -476,6 +577,7 @@ void TailnetShimClient::provision(const QString& authKey, const QString& hostnam
 void TailnetShimClient::setSharing(const QStringList& routes, bool shareDiscovered,
                                    const QString& adminToken)
 {
+    retirePendingReplies();
     handle(send(QStringLiteral("PUT"), QStringLiteral("/v1/routes"),
                 tailnetshim::sharingBody(routes, shareDiscovered), adminToken),
            QStringLiteral("sharing"));
@@ -491,8 +593,22 @@ void TailnetShimClient::setAnnounce(const QString& mode, const QStringList& ids,
 
 void TailnetShimClient::signOut(const QString& adminToken)
 {
+    retirePendingReplies();
     handle(send(QStringLiteral("POST"), QStringLiteral("/v1/signout"), {}, adminToken),
            QStringLiteral("signout"));
+}
+
+bool TailnetShimClient::replaceOwnerKey(const QString& installationId, const QString& savedCandidate,
+                                       const QString& adminToken)
+{
+    const std::optional<QByteArray> body = aetherpd::ownerKeyBody(installationId, savedCandidate);
+    if (!body || !m_network || m_ownerKeyReply || !aetherpd::validAdminToken(adminToken) || !aetherpd::lanAddress(m_address)) { return false; }
+    retirePendingReplies();
+    const aetherpd::OwnerKeyReceipt expected{installationId,
+        QCryptographicHash::hash(savedCandidate.toLatin1(), QCryptographicHash::Sha256)};
+    m_ownerKeyReply = send(QStringLiteral("POST"), QStringLiteral("/v1/owner-key"), *body, adminToken);
+    handle(m_ownerKeyReply, QStringLiteral("owner-key"), expected);
+    return true;
 }
 
 }  // namespace AetherSDR
