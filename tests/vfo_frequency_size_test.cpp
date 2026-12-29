@@ -2,6 +2,7 @@
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 #include "core/backends/SliceDelta.h"
+#include "gui/RxApplet.h"
 #include "gui/VfoDisplayDefaults.h"
 #include "gui/VfoWidget.h"
 #include "models/SliceModel.h"
@@ -232,6 +233,35 @@ private slots:
         QTest::keyClicks(flag.edit(), QStringLiteral("7.1"));
         flag.slice->setFrequency(14.300);
         QCOMPARE(flag.edit()->text(), QStringLiteral("7.1"));
+    }
+
+    // #3807: the RX applet keeps its own entry box.
+    void openRxAppletEntryFollowsTheSliceUntilEdited()
+    {
+        SliceModel slice(0);
+        slice.setFrequency(14.200);
+        RxApplet rx;
+        rx.setSlice(&slice);
+        QLineEdit* edit = nullptr;
+        for (QLineEdit* candidate : rx.findChildren<QLineEdit*>()) {
+            if (candidate->accessibleName() == QStringLiteral("Frequency entry")) {
+                edit = candidate;
+            }
+        }
+        QVERIFY(edit);
+        auto* stack = qobject_cast<QStackedWidget*>(edit->parentWidget());
+        QVERIFY(stack);
+        QTest::mouseDClick(stack->widget(0), Qt::LeftButton);
+        QCOMPARE(stack->currentWidget(), edit);
+
+        slice.setFrequency(14.250);
+        QCOMPARE(edit->text(), QStringLiteral("14.250000"));
+        QCOMPARE(edit->selectedText(), edit->text());
+
+        QTest::keyClicks(edit, QStringLiteral("7.1"));
+        slice.setFrequency(14.300);
+        QCOMPARE(edit->text(), QStringLiteral("7.1"));
+        rx.setSlice(nullptr);
     }
 
     void sideButtonsFollowTheWiderFlag()
