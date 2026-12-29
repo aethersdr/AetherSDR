@@ -158,7 +158,7 @@ int main(int argc, char** argv)
 
         QsoRecorder rec;
         rec.setRecordingDir(tmp.path());
-        rec.setBackendOwnsRxAudioProvider([]() { return true; });
+        rec.setCanRecordWithoutPcAudioProvider([]() { return true; });
 
         int blocked = 0;
         QObject::connect(&rec, &QsoRecorder::recordingBlocked,
@@ -179,14 +179,14 @@ int main(int argc, char** argv)
         EXPECT_TRUE(tmp.isValid());
         setMode("Client", "False");
 
-        bool seamNative = false;
+        bool independent = false;
         QsoRecorder rec;
         rec.setRecordingDir(tmp.path());
-        rec.setBackendOwnsRxAudioProvider([&]() { return seamNative; });
+        rec.setCanRecordWithoutPcAudioProvider([&]() { return independent; });
 
         EXPECT_TRUE(rec.evaluateStart()
                     == RecordStartDecision::BlockedPcAudioDisabled);
-        seamNative = true;   // backend swap, nothing else touched
+        independent = true;   // backend swap, nothing else touched
         EXPECT_TRUE(rec.evaluateStart() == RecordStartDecision::Allow);
     }
 
@@ -226,7 +226,7 @@ int main(int argc, char** argv)
         EXPECT_TRUE(reason != RecordStartDecision::BlockedPcAudioDisabled);
     }
 
-    // ── Radio-side outranks the seam-native exemption ───────────────────────
+    // ── Radio-side outranks the local demodulator exemption ───────────────────────
     // A sim/HL2 backend does not make the client recorder the right tool when
     // the operator asked the radio to record.
     {
@@ -236,7 +236,7 @@ int main(int argc, char** argv)
 
         QsoRecorder rec;
         rec.setRecordingDir(tmp.path());
-        rec.setBackendOwnsRxAudioProvider([]() { return true; });
+        rec.setCanRecordWithoutPcAudioProvider([]() { return true; });
 
         rec.startRecording();
         EXPECT_TRUE(!rec.isRecording());
@@ -255,7 +255,7 @@ int main(int argc, char** argv)
         bool radioCanRecord = false;
         QsoRecorder rec;
         rec.setRecordingDir(tmp.path());
-        rec.setBackendOwnsRxAudioProvider([]() { return true; });   // HL2 shape
+        rec.setCanRecordWithoutPcAudioProvider([]() { return true; });   // HL2 shape
         rec.setRadioSideRecordingReachableProvider([&]() { return radioCanRecord; });
 
         EXPECT_TRUE(recordsOnClient(false, false));
@@ -288,7 +288,7 @@ int main(int argc, char** argv)
         bool radioCanRecord = false;
         QsoRecorder rec;
         rec.setRecordingDir(tmp.path());
-        rec.setBackendOwnsRxAudioProvider([]() { return true; });   // HL2 shape
+        rec.setCanRecordWithoutPcAudioProvider([]() { return true; });   // HL2 shape
         rec.setRadioSideRecordingReachableProvider([&]() { return radioCanRecord; });
 
         bool wentToSlice = false;

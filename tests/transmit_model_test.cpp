@@ -748,6 +748,18 @@ int main(int argc, char** argv)
         freshTx.applyChanges(td([](TransmitDelta& d) { d.atuStatusRaw = QStringLiteral("TUNE_FAIL_BYPASS"); }));
         ok &= expect(failures.isEmpty(),
                      "Initial status FailBypass without InProgress does not emit atuTuneFailed");
+
+        // 7. A refused start that also ends an InProgress status is announced once
+        atuTx.applyChanges(td([](TransmitDelta& d) { d.atuStatusRaw = QStringLiteral("TUNE_BYPASS"); }));
+        atuTx.atuStart();
+        atuTx.applyChanges(td([](TransmitDelta& d) { d.atuStatusRaw = QStringLiteral("TUNE_IN_PROGRESS"); }));
+        failures.clear();
+        atuTx.applyChanges(td([](TransmitDelta& d) {
+            d.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+            d.atuStartRefused = true;
+        }));
+        ok &= expect(failures.size() == 1 && failures.first().first == ATUStatus::Fail,
+                     "A refused start emits atuTuneFailed once");
     }
 
     // PTT Mic Override (#6442): v4.3 firmware reports it, earlier firmware never

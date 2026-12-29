@@ -6,10 +6,13 @@
 #include <QWidget>
 #include <QTimer>
 #include <QColor>
+#include <QPoint>
 #include <QPointer>
 #include <QVector>
 
 #include <QGeoView/QGVGlobal.h>
+
+#include <optional>
 
 class QGVMap;
 class QGVItem;
@@ -142,8 +145,8 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
-    // Watches the inner QGraphicsView viewport for mouse-move so the hover
-    // card can appear instantly (QGeoView's own tooltip path is delayed and
+    // Watches the inner QGraphicsView viewport: clicks and double-clicks, and
+    // mouse-move so the hover card can appear instantly (QGeoView's own tooltip path is delayed and
     // its mapMouseMove signal doesn't fire reliably for plain hovering).
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -203,6 +206,7 @@ private:
     MapTerminatorItem* m_terminatorItem{nullptr};
     QTimer* m_terminatorTimer{nullptr};
     QVector<MapMarkerItem*> m_homeMarkers;
+    std::optional<QPoint> m_clickStart;   // left button down on the map, not dragged yet
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};

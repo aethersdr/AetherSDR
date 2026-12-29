@@ -115,6 +115,7 @@ option(USE_SYSTEM_LIBMOSQUITTO "Use system libmosquitto" OFF)
 option(USE_SYSTEM_RTMIDI       "Use system RtMidi"       OFF)
 option(USE_SYSTEM_LIBWHISPER   "Use system libwhisper"   OFF)
 option(USE_SYSTEM_SQLITE       "Use system sqlite3"      OFF)
+option(USE_SYSTEM_LIBZSTD      "Use system libzstd"      OFF)
 
 # Build features options
 
@@ -1271,6 +1272,11 @@ set(CORE_SOURCES
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
     src/core/FldigiRttyDemod.cpp
+    src/core/FldigiRttyMod.cpp
+    src/core/RttyTxStream.cpp
+    src/core/RttyTxSettings.cpp
+    src/core/RttyTxRoute.cpp
+    src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
     src/core/SignalClassifier.cpp
@@ -1309,8 +1315,10 @@ set(CORE_SOURCES
     src/core/NetScheduleStore.cpp
     src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
+    src/core/CquamDemodulator.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp
+    src/core/CquamDsp.cpp
     src/core/WaveOutWriter.cpp
     src/core/tnc/Ax25AudioCapture.cpp
     src/core/tnc/AetherAx25LibmodemShim.cpp
@@ -1413,6 +1421,8 @@ set(MODEL_SOURCES
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
+    src/models/CquamModel.cpp
+    src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
     src/models/CwxModel.cpp
@@ -1429,6 +1439,7 @@ set(MODEL_SOURCES
     src/models/ClientTransverter.cpp
     src/models/XvtrPolicy.cpp
     src/models/AntennaGeniusModel.cpp
+    src/models/AntennaGeniusSettingsFile.cpp
     src/models/GreenHeronModel.cpp
     src/models/MicrohamTrioModel.cpp
     src/models/MicrohamTrioRadioLink.cpp
@@ -1616,6 +1627,8 @@ set(GUI_SOURCES
     src/gui/PanadapterApplet.cpp
     src/gui/MiniPanScope.cpp
     src/gui/MiniPanApplet.cpp
+    src/gui/MiniPanSettingsDialog.cpp
+    src/gui/MiniPanTrace.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
     src/gui/FloatingRestoreMarkers.cpp
@@ -1629,7 +1642,9 @@ set(GUI_SOURCES
     src/gui/AdaptiveFilterControls.cpp
     src/gui/FilterPassbandWidget.cpp
     src/gui/AnalogMeterFaceTheme.cpp
+    src/gui/MultiScaleMeterFace.cpp
     src/gui/SMeterGeometry.cpp
+    src/gui/SMeterSettingsDialog.cpp
     src/gui/SMeterWidget.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
     src/gui/CrossNeedleMeterWidget.cpp
@@ -1723,6 +1738,9 @@ set(GUI_SOURCES
     src/gui/MeterSlider.cpp
     src/gui/PhaseKnob.cpp
     src/gui/AntennaGeniusApplet.cpp
+    src/gui/AntennaGeniusSetupDialog.cpp
+    src/gui/TunerGeniusSetupDialog.cpp
+    src/gui/PowerGeniusSetupDialog.cpp
     src/gui/ShackSwitchApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
@@ -1897,20 +1915,30 @@ endif()
 # per-file --patch-from deltas (RFC #5304, docs/architecture/update-manifest.md)
 # on every platform alike. Symbols are hidden so this copy can never interpose
 # on the system libzstd the AppImage carries for Qt (AETHER_SHARED_CORE).
-file(GLOB AETHER_ZSTD_SOURCES
-    ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/common/*.c
-    ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/decompress/*.c)
-add_library(aether_zstd STATIC ${AETHER_ZSTD_SOURCES})
-target_include_directories(aether_zstd PUBLIC ${CMAKE_SOURCE_DIR}/third_party/zstd/lib)
-target_compile_definitions(aether_zstd
-    PUBLIC ZSTDLIB_VISIBLE= ZSTDLIB_HIDDEN= ZSTDERRORLIB_VISIBLE= ZSTDERRORLIB_HIDDEN=
-    PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_TRACE=0 XXH_NAMESPACE=ZSTD_)
-set_target_properties(aether_zstd PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
-    POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-if(MSVC)
-    target_compile_options(aether_zstd PRIVATE /w)
+# USE_SYSTEM_LIBZSTD finds the library through pkg-config, as SQLite does:
+# not every distro installs zstd's CMake package files. 1.4.0 is where the
+# advanced decompression calls UpdateStager uses became stable.
+if(USE_SYSTEM_LIBZSTD)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(libzstd REQUIRED IMPORTED_TARGET GLOBAL libzstd>=1.4.0)
+    add_library(aether_zstd ALIAS PkgConfig::libzstd)
+    message(STATUS "System zstd ${libzstd_VERSION} via pkg-config")
 else()
-    target_compile_options(aether_zstd PRIVATE -w)
+    file(GLOB AETHER_ZSTD_SOURCES
+        ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/common/*.c
+        ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/decompress/*.c)
+    add_library(aether_zstd STATIC ${AETHER_ZSTD_SOURCES})
+    target_include_directories(aether_zstd PUBLIC ${CMAKE_SOURCE_DIR}/third_party/zstd/lib)
+    target_compile_definitions(aether_zstd
+        PUBLIC ZSTDLIB_VISIBLE= ZSTDLIB_HIDDEN= ZSTDERRORLIB_VISIBLE= ZSTDERRORLIB_HIDDEN=
+        PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_TRACE=0 XXH_NAMESPACE=ZSTD_)
+    set_target_properties(aether_zstd PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
+        POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+    if(MSVC)
+        target_compile_options(aether_zstd PRIVATE /w)
+    else()
+        target_compile_options(aether_zstd PRIVATE -w)
+    endif()
 endif()
 
 # CTR2-Max registration check: the stock firmware's LittleFS volume, read
@@ -3535,7 +3563,8 @@ endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
 target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h
-    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h)
+    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h
+    src/models/RttyTxModel.cpp src/models/RttyTxModel.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).
@@ -3565,6 +3594,7 @@ if(ORT_FOUND)
         src/core/DeepCwEngine.cpp src/core/DeepCwEngine.h
         src/core/DeepCwCommitter.cpp src/core/DeepCwCommitter.h
         src/models/DeepCwRxBackend.cpp src/models/DeepCwRxBackend.h
+        src/models/DeepRttyRxBackend.cpp src/models/DeepRttyRxBackend.h
         src/core/CwModelAssets.cpp src/core/CwModelAssets.h)
     target_include_directories(aethercore PRIVATE "${CMAKE_SOURCE_DIR}/third_party/deepfist")
     # PUBLIC include dir: core/SignalClassifier.h includes onnxruntime under

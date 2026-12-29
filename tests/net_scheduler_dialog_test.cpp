@@ -17,6 +17,7 @@
 #include <QToolButton>
 #include <QFontDatabase>
 #include <QApplication>
+#include <QByteArray>
 #include <QComboBox>
 #include <QImage>
 #include <QLineEdit>
@@ -29,10 +30,12 @@
 #include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSize>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTimeZone>
+#include <QWidget>
 #include <QtTest>
 
 #include <functional>
@@ -242,24 +245,30 @@ private slots:
     // A rectangle the PersistentDialog era saved restores in the canon window.
     void legacyGeometryCarriesOver()
     {
-        // The minimum moves with the font, so seed just above whatever it is
-        // here: a fixed width would be clamped up under wider metrics, and the
-        // case would test the clamp rather than the carry-over.
-        const QSize seeded = [] {
+        const QSize minimum = [] {
             TestSchedule store;
             NetSchedulerDialog probe(store.service, [] { return MemoryEntry{}; });
-            return probe.minimumSize() + QSize(6, 6);
+            return probe.minimumSize();
         }();
         QWidget legacy;
-        legacy.setGeometry(2, 20, seeded.width(), seeded.height());  // inside the offscreen 800x600 screen
-        AppSettings::instance().setValue(kGeometryKey,
-                                         QString::fromLatin1(legacy.saveGeometry().toBase64()));
+        legacy.setGeometry(2, 20, minimum.width() + 6, minimum.height() + 6);
+        const QByteArray saved = legacy.saveGeometry();
+
+        // Qt fits legacy geometry to the screen. With wide fonts the minimum
+        // can exceed the screen width, but the saved height still carries over.
+        QWidget reference;
+        QVERIFY(reference.restoreGeometry(saved));
+        const QSize expected = reference.size().expandedTo(minimum);
+        if (expected == minimum) {
+            QSKIP("Neither dimension can restore above the dialog minimum");
+        }
+        AppSettings::instance().setValue(kGeometryKey, QString::fromLatin1(saved.toBase64()));
 
         TestSchedule store;
         NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
-        QCOMPARE(dlg.size(), seeded);
+        QCOMPARE(dlg.size(), expected);
     }
 
     // A legacy rectangle smaller than the window's minimum opens at the minimum.

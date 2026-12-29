@@ -169,10 +169,11 @@ to appear outside FM.
 
 ### Antenna tuner
 
-On the IC-705 and IC-7300MK2, AetherSDR checks tuner status about every
-three seconds during a tune. If the radio refuses a status check while idle,
-AetherSDR checks again in about a minute. You can still use **ATU** during
-that wait. AetherSDR never starts a tune automatically to retry a status check.
+During a tune, AetherSDR checks tuner status about once a second, including
+while transmitting. On the IC-705 and IC-7300MK2, if the radio refuses a status
+check while idle, AetherSDR checks again in about a minute. You can still use
+**ATU** during that wait. AetherSDR never starts a tune automatically to retry
+a status check.
 
 ### Controllers
 
