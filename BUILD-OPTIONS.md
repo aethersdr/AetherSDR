@@ -111,6 +111,7 @@ receive/transmit limits. Compiling a backend does not establish hardware support
 | `USE_SYSTEM_RTMIDI` | OFF | Use system RtMidi instead of the bundled snapshot. |
 | `USE_SYSTEM_LIBWHISPER` | OFF | Use system libwhisper for ASR. Its GPU support and shader packaging are determined by that library's build. |
 | `USE_SYSTEM_SQLITE` | OFF | Use system sqlite3 instead of the bundled snapshot. |
+| `USE_SYSTEM_LIBZSTD` | OFF | Use system libzstd instead of the bundled snapshot. |
 
 The `USE_SYSTEM_*` choices are primarily for distro packaging. Dependencies
 enabled in the build use bundled, pinned snapshots by default. Qt setup and

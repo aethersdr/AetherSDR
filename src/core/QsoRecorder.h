@@ -103,6 +103,10 @@ public:
     {
         m_canRecordWithoutPcAudio = std::move(provider);
     }
+    void setProcessedRxAvailableProvider(std::function<bool()> provider)
+    {
+        m_processedRxAvailable = std::move(provider);
+    }
 
     // Answers "can the radio record on its own side?"
     // (RadioModel::radioSideRecordingReachable). Read live on every start. With
@@ -163,6 +167,7 @@ public slots:
     // Observes current speaker metadata even while stopped or TX-gated. The
     // observed block advances the replay cursor but is never replayed at start.
     void feedRxFrame(const AetherSDR::PcmFrame& frame);
+    void feedProcessedRxFrame(const AetherSDR::PcmFrame& frame);
     void feedCwAudio(const QByteArray& pcm);
 
     // TX state tracking (connect to TransmitModel::moxChanged)
@@ -232,6 +237,8 @@ private:
     void releasePlaybackSink(bool stop, bool playedToEnd);
     void endPlayback(bool playedToEnd);
 
+    void acceptRxFrame(const PcmFrame& frame, bool processed);
+
     enum class PcmSource { None, TypedRx, LegacyRx, Voice, Cw };
     void feedFixedPcm(const QByteArray& pcm, PcmSource source);
     bool selectPcmSegment(PcmSource source, PcmFormat format,
@@ -247,6 +254,9 @@ private:
     // Latches the 'ignoring a second speaker producer' warning to once per
     // selected source, since RX frames arrive continuously.
     bool     m_foreignSourceWarned{false};
+    bool     m_recordProcessedRx{true};
+    bool     m_rxTapProcessed{false};
+    std::function<bool()> m_processedRxAvailable;
     std::optional<QsoRecordingFormat> m_fileFormat;
     PcmSource m_pcmSource{PcmSource::None};
     PcmFrame m_pcmEpoch;
