@@ -188,7 +188,12 @@ void QsoRecorder::beginRecording(StartTrigger trigger)
     m_recordingDir = s.value("QsoRecordingDir", m_recordingDir).toString();
     m_idleTimeoutSecs = s.value("QsoRecordingIdleTimeout", "120").toInt();
     m_autoRecord = s.value("QsoRecordingAutoRecord", "False").toString() == "True";
-    m_recordProcessedRx = QsoRecordingSettings::processedRx();
+    // AppSettings is read outside the feed lock; the field it sets is not.
+    const bool processedRx = QsoRecordingSettings::processedRx();
+    {
+        std::lock_guard<std::mutex> lock(m_writeMutex);
+        m_recordProcessedRx = processedRx;
+    }
     startFile();
 }
 

@@ -5879,9 +5879,15 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             return;
         }
         recordingFed = true;
-        QVector<float> samples(data.size() / static_cast<qsizetype>(sizeof(float)));
+        // A filter still filling its block (NNR) hands back an empty block:
+        // nothing to record, and no raw audio in its place.
+        const qsizetype sampleCount = data.size() / static_cast<qsizetype>(sizeof(float));
+        if (sampleCount <= 0) {
+            return;
+        }
+        QVector<float> samples(sampleCount);
         std::memcpy(samples.data(), data.constData(),
-                    static_cast<std::size_t>(samples.size()) * sizeof(float));
+                    static_cast<std::size_t>(sampleCount) * sizeof(float));
         if (const auto frame = m_recordingProducer.produce(std::move(samples))) {
             emit rxRecordingPcmReady(*frame);
         }
