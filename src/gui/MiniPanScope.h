@@ -26,6 +26,7 @@ public:
     // mini-pan's own while Max Scale or FFT Floor sets it (MiniPanTrace).
     void setDbmRange(float minDbm, float maxDbm);
     float maxDbm() const { return m_maxDbm; }
+    void clearPeaks();
     // Total visible span in kHz (e.g. 10.0 for a ±5 kHz view).
     void setSpanKHz(double kHz);
     // VFO (carrier) frequency: the readout drawn in the top row between the
@@ -54,6 +55,9 @@ public:
     void setHeatMap(bool on);
     // Grid: the horizontal dB rules.
     void setShowGrid(bool on);
+
+signals:
+    void dbmRangeChanged();
 
 protected:
     void paintEvent(QPaintEvent* e) override;

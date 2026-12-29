@@ -8,6 +8,7 @@
 
 #include <QColor>
 #include <QJsonObject>
+#include <QString>
 
 namespace AetherSDR {
 
@@ -46,6 +47,11 @@ public:
     static Display display();       // every field validated; defaults where absent
     static void setDisplay(const Display& d);
 
+    // The settings window's place, as CanonWindow writes it. Setting it does not
+    // write to disk; the window commits when it hides.
+    static QString windowGeometry();
+    static void setWindowGeometry(const QString& geometry);
+
     // Total displayed span in kHz: 6.0 (±3 kHz), 10.0 (±5 kHz) or 20.0 (±10 kHz).
     // Anything else in the store falls back to the ±5 kHz default, so a
     // hand-edited value can never reach "display pan set … bandwidth=".
@@ -60,7 +66,8 @@ public:
 
 private:
     static QJsonObject readObj();
-    static void write(const QJsonObject& o);
+    static void store(const QJsonObject& o);   // in memory
+    static void write(const QJsonObject& o);   // and committed
 };
 
 } // namespace AetherSDR

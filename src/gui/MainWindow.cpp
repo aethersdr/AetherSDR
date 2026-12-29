@@ -9708,7 +9708,7 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
     if (panBw <= 0.0) return;
 
     // Until it has settings of its own, the mini-pan starts from this pan's look.
-    MiniPanTrace::Frame frame{bins, pan->centerMhz(), panBw, pan->minDbm(), pan->maxDbm()};
+    MiniPanTrace::Frame frame{pan->panId(), bins, pan->centerMhz(), panBw, pan->minDbm(), pan->maxDbm()};
     if (auto* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
         MiniPanSettings::Display look;
         look.heatMap = sw->fftHeatMap();

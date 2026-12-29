@@ -199,7 +199,7 @@ Click the gear in the applet's title bar to open **Mini-Pan Settings**. The wind
 | **De-comb Hz** | Off–600 Hz, default Off | As on the Display panel. |
 | **FFT Line**, **FFT Fill** | 1.0 px, 70 | Trace thickness and fill opacity, each with a color button. |
 | **Peak Hold** + **On** | Hold–60 dB/s, default 10; off | With **On** ticked, draws an amber line at the highest recent level on each frequency. The slider sets how fast it falls; at **Hold** it never falls. Turn it off and on again to clear it. |
-| **Max Scale** + **Fixed** | -120 to 20 dBm; Fixed off | The signal level at the top of the mini-pan. Lower it to make weak signals taller. Moving the slider turns on **Fixed**; with it off, the top follows the main pan's dBm scale. |
+| **Max Scale** + **Fixed** | -120 to 20 dBm; Fixed off | The signal level at the top of the mini-pan. Lower it to make weak signals taller. Moving the slider turns on **Fixed**; with it off, the top follows the main pan's dBm scale. If you set it at or below the noise floor, **FFT Floor Auto** can't hold its height. |
 | **FFT Floor** + **Auto** | 1–99, default 75; Auto off | With **Auto** on, keeps the noise floor at this height (% from top). With it off, the bottom of the mini-pan follows the main pan's dBm scale. |
 | **Reset to Defaults** | | Resets every setting in this window. |
 

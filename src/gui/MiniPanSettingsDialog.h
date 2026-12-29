@@ -27,6 +27,7 @@ public:
     static void open(MiniPanApplet* applet, QWidget* owner);
 
 signals:
+    void scaleMaxShown();
     void refreshed();   // the controls show the applet's settings again
 
 private:
@@ -45,6 +46,7 @@ private:
 
     void change(const std::function<void(Display&)>& edit);
     void refresh();
+    void syncScaleMax();
 
     QPointer<MiniPanApplet> m_applet;
     QRadioButton* m_spanClose{nullptr};

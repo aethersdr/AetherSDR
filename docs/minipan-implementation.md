@@ -95,8 +95,8 @@ does not change the mini-pan, and the reverse.
 | FFT Smooth | sized in mini-pan pixels, over the visible window only |
 | De-comb Hz | the main pan's algorithm (`FftTraceDecomb.h`), over the whole frame |
 | FFT Line, FFT Fill, Heat Map, Grid | `MiniPanScope` setters |
-| Peak Hold + decay | per source bin, after De-comb and before FFT Smooth; follows a retuned pan by whole bins, and counts frames FFT FPS does not draw |
-| Max Scale + Fixed | the dBm level at the top; with FFT Floor on Auto the range stretches between the two |
+| Peak Hold + decay | per source bin, after De-comb and before FFT Smooth; follows a retuned pan by whole bins, starts afresh on another pan, and counts frames FFT FPS does not draw |
+| Max Scale + Fixed | the dBm level at the top; with FFT Floor on Auto the range stretches between the two, and a top at or below the noise floor wins over FFT Floor |
 | FFT Floor + Auto | places the frame's noise floor, keeping the main pan's dB range |
 
 Two things still come from the main pan, because they are in the frames or the

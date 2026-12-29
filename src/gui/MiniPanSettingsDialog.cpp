@@ -23,6 +23,8 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace AetherSDR {
 
 namespace {
@@ -54,7 +56,7 @@ MiniPanSettingsDialog::MiniPanSettingsDialog(MiniPanApplet* applet, QWidget* par
     setAttribute(Qt::WA_DeleteOnClose);
     setModal(false);
     setReturnClicksDefault(false);
-    setGeometryKey(QStringLiteral("MiniPanSettingsGeometry"));
+    setGeometryStore(&MiniPanSettings::windowGeometry, &MiniPanSettings::setWindowGeometry);
     theme::setContainer(this, QStringLiteral("canon/miniPanSettings"));
     FramelessResizer::install(this);
     applyCanonSheet(bodyWidget(), [] { return GeniusSetup::styleSheet(); });
@@ -169,7 +171,11 @@ MiniPanSettingsDialog::MiniPanSettingsDialog(MiniPanApplet* applet, QWidget* par
     connect(m_scaleMaxFixed, &QCheckBox::toggled, this, [this](bool on) {
         change([&](Display& d) {
             d.scaleMaxFixed = on;
-            d.scaleMaxDbm = m_scaleMax->value();   // no jump from the scale on screen
+            if (on) {   // no jump from the scale on screen
+                d.scaleMaxDbm = std::clamp(qRound(m_applet->scope()->maxDbm()),
+                                           MiniPanSettings::kScaleMaxLowDbm,
+                                           MiniPanSettings::kScaleMaxHighDbm);
+            }
         });
     });
     m_scaleMaxFixed->setAccessibleName(tr("Fixed maximum scale"));
@@ -209,6 +215,11 @@ MiniPanSettingsDialog::MiniPanSettingsDialog(MiniPanApplet* applet, QWidget* par
     root->addStretch(1);
 
     connect(applet, &MiniPanApplet::displaySettingsChanged, this, &MiniPanSettingsDialog::refresh);
+    connect(applet->scope(), &MiniPanScope::dbmRangeChanged, this, [this]() {
+        if (m_applet && !m_applet->displaySettings().scaleMaxFixed) {
+            syncScaleMax();
+        }
+    });
     connect(applet, &MiniPanApplet::spanChanged, this, &MiniPanSettingsDialog::refresh);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &MiniPanSettingsDialog::refresh);
@@ -249,9 +260,9 @@ QSlider* MiniPanSettingsDialog::addRow(
     connect(slider, &QSlider::valueChanged, this, [this, edit](int v) {
         change([&](Display& d) { edit(d, v); });
     });
-    connect(this, &MiniPanSettingsDialog::refreshed, value, [value, slider, text]() {
-        value->setText(text(slider->value()));
-    });
+    const auto showValue = [value, slider, text]() { value->setText(text(slider->value())); };
+    connect(this, &MiniPanSettingsDialog::refreshed, value, showValue);
+    connect(this, &MiniPanSettingsDialog::scaleMaxShown, value, showValue);
     return slider;
 }
 
@@ -308,6 +319,15 @@ void MiniPanSettingsDialog::change(const std::function<void(Display&)>& edit)
     m_applet->setDisplaySettings(d);   // comes back through refresh()
 }
 
+// While Max Scale is not fixed, its slider shows the scale on screen.
+void MiniPanSettingsDialog::syncScaleMax()
+{
+    const Display d = m_applet->displaySettings();
+    const QSignalBlocker blocker(m_scaleMax);
+    m_scaleMax->setValue(d.scaleMaxFixed ? d.scaleMaxDbm : qRound(m_applet->scope()->maxDbm()));
+    emit scaleMaxShown();
+}
+
 void MiniPanSettingsDialog::refresh()
 {
     if (!m_applet) {
@@ -348,9 +368,8 @@ void MiniPanSettingsDialog::refresh()
     slide(m_line, qRound(d.lineWidth * 2.0f));
     slide(m_fill, d.fillPercent);
     slide(m_floor, d.floorPosition);
-    // While it follows the main pan, start the slider from the scale on screen.
     check(m_scaleMaxFixed, d.scaleMaxFixed);
-    slide(m_scaleMax, d.scaleMaxFixed ? d.scaleMaxDbm : qRound(m_applet->scope()->maxDbm()));
+    syncScaleMax();
     check(m_peakHold, d.peakHold);
     slide(m_peakDecay, d.peakDecayDbPerSec);
     m_peakDecay->setEnabled(d.peakHold);

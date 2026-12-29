@@ -9,6 +9,7 @@
 #include "core/dsp/SpectrumTemporalAverage.h"
 #include "gui/FftTraceDecomb.h"
 
+#include <QString>
 #include <QVector>
 
 #include <optional>
@@ -19,6 +20,7 @@ namespace AetherSDR {
 class MiniPanTrace {
 public:
     struct Frame {
+        QString panId;              // a different pan starts the history afresh
         QVector<float> bins;        // dBm, across the whole source pan
         double centerMhz{0.0};
         double bandwidthMhz{0.0};
@@ -32,7 +34,8 @@ public:
         float maxDbm{0.0f};
     };
 
-    void setSettings(const MiniPanSettings::Display& settings) { m_settings = settings; }
+    // Turning averaging or Peak Hold off discards what it had accumulated.
+    void setSettings(const MiniPanSettings::Display& settings);
     void reset();
 
     // Every frame feeds the average. Returns the view to draw, or nothing when
@@ -48,6 +51,7 @@ private:
     void trackFloor(const QVector<float>& bins, double elapsedSec);
 
     MiniPanSettings::Display m_settings;
+    QString m_panId;
     std::optional<SpectrumTemporalAverage> m_average;
     int m_averageBins{0};
     SpectralEnvelope m_envelope;

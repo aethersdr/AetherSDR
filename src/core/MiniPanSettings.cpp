@@ -13,6 +13,7 @@ namespace {
 const QString kMiniPanKey = QStringLiteral("MiniPan");
 const QString kSpanField  = QStringLiteral("spanKHz");
 const QString kDisplayField = QStringLiteral("display");
+const QString kWindowField = QStringLiteral("settingsWindow");
 
 int clampedInt(const QJsonObject& o, const char* key, int lo, int hi, int fallback)
 {
@@ -35,13 +36,28 @@ QJsonObject MiniPanSettings::readObj()
     return QJsonDocument::fromJson(json.toUtf8()).object();
 }
 
+void MiniPanSettings::store(const QJsonObject& o)
+{
+    AppSettings::instance().setValue(
+        kMiniPanKey, QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
+}
+
 void MiniPanSettings::write(const QJsonObject& o)
 {
-    auto& s = AppSettings::instance();
-    s.setValue(kMiniPanKey,
-               QString::fromUtf8(
-                   QJsonDocument(o).toJson(QJsonDocument::Compact)));
-    s.save();
+    store(o);
+    AppSettings::instance().save();
+}
+
+QString MiniPanSettings::windowGeometry()
+{
+    return readObj().value(kWindowField).toString();
+}
+
+void MiniPanSettings::setWindowGeometry(const QString& geometry)
+{
+    QJsonObject o = readObj();
+    o.insert(kWindowField, geometry);
+    store(o);
 }
 
 double MiniPanSettings::spanKHz()

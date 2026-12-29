@@ -19,7 +19,6 @@ constexpr float kPowerBiasDb = 100.0f;
 
 constexpr double kFloorTauSec = 1.0;
 constexpr float kFloorSnapDb = 10.0f;      // a band or antenna change: jump, don't glide
-constexpr float kMinTopAboveFloorDb = 5.0f;
 constexpr float kMinRangeDb = 10.0f;
 constexpr float kMaxRangeDb = 200.0f;
 constexpr double kFrameSlackSec = 0.002;   // delivery jitter
@@ -30,6 +29,17 @@ std::span<float> spanOf(QVector<float>& bins)
 }
 
 } // namespace
+
+void MiniPanTrace::setSettings(const MiniPanSettings::Display& settings)
+{
+    m_settings = settings;
+    if (!m_settings.peakHold) {
+        m_peaks.clear();
+    }
+    if (m_settings.average <= 0) {
+        m_average.reset();
+    }
+}
 
 void MiniPanTrace::reset()
 {
@@ -46,6 +56,10 @@ std::optional<MiniPanTrace::View> MiniPanTrace::process(
 {
     if (frame.bins.size() < 4 || !(frame.bandwidthMhz > 0.0) || !(viewSpanMhz > 0.0)) {
         return std::nullopt;
+    }
+    if (frame.panId != m_panId) {
+        reset();   // another antenna, perhaps, on the same frequencies
+        m_panId = frame.panId;
     }
     const double elapsedSec = std::max(0.0, nowSec - m_lastFrameSec);
     m_lastFrameSec = nowSec;
@@ -72,7 +86,12 @@ std::optional<MiniPanTrace::View> MiniPanTrace::process(
     }
     // Paced from the schedule, not from this frame, so a limit that is not a
     // divisor of the source rate still averages out to it.
-    m_nextViewSec = std::max(m_nextViewSec + 1.0 / m_settings.fps, nowSec);
+    // More than an interval behind, the schedule restarts from here.
+    const double interval = 1.0 / m_settings.fps;
+    m_nextViewSec += interval;
+    if (m_nextViewSec <= nowSec) {
+        m_nextViewSec = nowSec + interval;
+    }
 
     const double viewLowMhz = viewCenterMhz - viewSpanMhz / 2.0;
     const auto toView = [&](QVector<float> source) {
@@ -86,10 +105,10 @@ std::optional<MiniPanTrace::View> MiniPanTrace::process(
     const float floorFrac = static_cast<float>(m_settings.floorPosition) / 100.0f;
     const float top = static_cast<float>(m_settings.scaleMaxDbm);
     if (m_settings.scaleMaxFixed && floorPlaced) {
-        // Both ends are the operator's: stretch the range to fit between them.
-        const float above = std::max(top - *m_floorDbm, kMinTopAboveFloorDb);
-        view.maxDbm = *m_floorDbm + above;
-        view.minDbm = view.maxDbm - std::clamp(above / floorFrac, kMinRangeDb, kMaxRangeDb);
+        // The fixed top always holds; the range stretches to put the floor in its
+        // place. A top at or under the floor leaves no place for it.
+        view.maxDbm = top;
+        view.minDbm = top - std::clamp((top - *m_floorDbm) / floorFrac, kMinRangeDb, kMaxRangeDb);
     } else if (m_settings.scaleMaxFixed) {
         view.maxDbm = top;
         view.minDbm = std::min(view.minDbm, top - kMinRangeDb);

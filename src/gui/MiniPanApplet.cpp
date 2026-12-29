@@ -53,6 +53,9 @@ void MiniPanApplet::applyDisplay()
                                 m_display.fillPercent / 100.0f, m_display.lineWidth);
     m_scope->setHeatMap(m_display.heatMap);
     m_scope->setShowGrid(m_display.grid);
+    if (!m_display.peakHold) {
+        m_scope->clearPeaks();   // now, not on the next frame
+    }
 }
 
 void MiniPanApplet::setDisplaySettings(const MiniPanSettings::Display& d)

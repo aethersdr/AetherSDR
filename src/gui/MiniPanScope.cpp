@@ -57,10 +57,7 @@ MiniPanScope::MiniPanScope(QWidget* parent)
 
 void MiniPanScope::updateSpectrum(const QVector<float>& binsDbm, const QVector<float>& peaksDbm)
 {
-    // No local auto-scaling: the vertical window is the source pan's own dBm
-    // range (see setDbmRange). Re-deriving it here would make the mini-pan
-    // disagree with the main pan about how tall a signal is, and would ignore
-    // the FFT Floor slider the operator set on that pan.
+    // No auto-scaling here: MiniPanTrace decides the vertical window (setDbmRange).
     m_bins = binsDbm;
     m_peaks = peaksDbm;
     update();
@@ -72,6 +69,16 @@ void MiniPanScope::setDbmRange(float minDbm, float maxDbm)
         return;                          // set per frame — don't repaint on no-op
     m_minDbm = minDbm;
     m_maxDbm = maxDbm;
+    update();
+    emit dbmRangeChanged();
+}
+
+void MiniPanScope::clearPeaks()
+{
+    if (m_peaks.isEmpty()) {
+        return;
+    }
+    m_peaks.clear();
     update();
 }
 
