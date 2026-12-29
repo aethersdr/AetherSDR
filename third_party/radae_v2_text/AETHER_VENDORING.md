@@ -100,7 +100,7 @@ interleaver `(37·i) mod 112`. One block is 112 symbols at one per ~40 ms step =
 
 ## Local deltas from upstream
 
-**The eight files under `pipeline/` and the two under `util/` are
+**The eight files under `pipeline/` and two of the three under `util/` are
 BYTE-IDENTICAL to upstream** — verify with:
 
 ```
@@ -108,10 +108,11 @@ python -I scripts/setup/rade-v2-vendor-delta.py \
     third_party/radae_v2_text <extracted freedv-backend src/> pipeline util
 ```
 
-Expected: `pipeline/` 0 deleted, 0 added, 0 modified; `util/` 0 deleted,
-**1 added**, 0 modified. There is exactly one addition:
+Expected at `v2.0.0`: `pipeline/` 70 deleted, 0 added, 0 modified; `util/` 45
+deleted, 0 added, **1 modified**. "Deleted" lists upstream files we don't vendor.
+There is exactly one difference:
 
-1. **`util/logging/ulog.h` is OURS** — a ~50-line shim, not upstream code.
+1. **`util/logging/ulog.h` is OURS** — a ~50-line shim in place of upstream's.
 
 `util/audio_spin_mutex.h` and `util/freedv_sanitizers.h` are upstream files,
 added at the 2026-12-13 re-vendor: `rade_text.cpp` now does

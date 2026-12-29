@@ -26,7 +26,8 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | DSP | `aether.dsp` | NR2, RN2, CW decoder processing |
 | RADE | `aether.rade` | FreeDV Radio Autoencoder digital voice |
 | Flex waveform | `aether.flex.waveform` | Waveform registration and control plane: waveform create/set/remove and the stream ids |
-| RADE V2 codec | `aether.radev2.codec` | Codec core: start-up geometry, TX/RX callsign on the inline data channel, and end-of-over tail sizing |
+| RADE V2 codec | `aether.radev2.codec` | Codec core: start-up geometry and end-of-over tail sizing |
+| RADE V2 text | `aether.radev2.text` | Callsign channel: each text decoded, repeats included, and each text queued to send |
 | Flex waveform RX | `aether.flex.waveform.rx` | Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps |
 | Flex waveform TX | `aether.flex.waveform.tx` | Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey |
 | SmartLink | `aether.smartlink` | Auth0 login, TLS tunnel, WAN streaming |

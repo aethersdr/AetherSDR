@@ -90,7 +90,7 @@ LogManager::LogManager()
         {"aether.vita49",     "VITA-49",      "UDP packet routing: FFT, waterfall, meters, DAX"},
         {"aether.dsp",        "DSP",          "NR2, RN2, CW decoder processing"},
         {"aether.rade",       "RADE",         "FreeDV Radio Autoencoder digital voice"},
-        // RADE V2 (RAD2) — four categories, all event-level rather than
+        // RADE V2 (RAD2) — five categories, all event-level rather than
         // per-packet, so none needs the separate high-rate treatment that
         // "aether.hl2.tx" below does.
         //
@@ -104,7 +104,8 @@ LogManager::LogManager()
         // toggle exist at all; a category not in this list has no way to be
         // turned on.
         {"aether.flex.waveform", "Flex waveform",  "Waveform registration and control plane: waveform create/set/remove and the stream ids"},
-        {"aether.radev2.codec", "RADE V2 codec",   "Codec core: start-up geometry, TX/RX callsign on the inline data channel, and end-of-over tail sizing"},
+        {"aether.radev2.codec", "RADE V2 codec",   "Codec core: start-up geometry and end-of-over tail sizing"},
+        {"aether.radev2.text",  "RADE V2 text",    "Callsign channel: each text decoded, repeats included, and each text queued to send"},
         {"aether.flex.waveform.rx", "Flex waveform RX", "Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps"},
         {"aether.flex.waveform.tx", "Flex waveform TX", "Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey"},
         {"aether.smartlink",  "SmartLink",    "Auth0 login, TLS tunnel, WAN streaming"},

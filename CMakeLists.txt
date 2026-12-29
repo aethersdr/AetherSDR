@@ -564,6 +564,13 @@ if(NOT FFTW3_FOUND)
         "macOS: brew install fftw; Windows: run scripts/setup/setup-fftw.ps1.")
 endif()
 
+# Someone who built without RADE would otherwise get V2 without asking for it.
+if(DEFINED CACHE{ENABLE_RADE} AND NOT ENABLE_RADE AND ENABLE_RADE_V2)
+    message(WARNING
+        "ENABLE_RADE=OFF no longer turns RADE off: RADE V2 is being built. "
+        "Use -DENABLE_RADE_V2=OFF to build without it.")
+endif()
+
 # RADE V1 and its options are gone. Say so once to a build tree that still has
 # them, then forget them.
 foreach(_removed_option IN ITEMS ENABLE_RADE RADE_WAV_TAP RADE_TAP_DIR)
