@@ -12,8 +12,10 @@
 #include <QEventLoop>
 #include <QTimer>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 
 using namespace AetherSDR;
@@ -94,6 +96,73 @@ struct Harness {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
     }
     std::string trace() const { return route.calls.join(",").toStdString(); }
+};
+
+// CONSTRUCTED: a keyboard source in the shape of RTTY, without its tones. Every
+// character lasts kCharFrames and carries its own code in every frame, so what
+// was sent reads back as text. With nothing typed it idles on '_', as RTTY does
+// on LTRS; endOver() is the operator's Stop.
+struct KeyboardSource : GeneratedAudioSource {
+    // 20.8 ms: not a whole number of pacer ticks, so the end of the audio falls
+    // inside a read.
+    static constexpr int kCharFrames = 500;
+    std::string queue;
+    bool dry = false;                    // give less than asked, without an end
+    std::function<void()> onRead;
+    int reads = 0;
+    int readsAfterEnd = 0;
+    qint64 given = 0;
+    qint64 firstReadMs = -1;
+    qint64 maxAheadFrames = 0;           // beyond real time since the first read
+    QElapsedTimer clock;
+
+    KeyboardSource() { clock.start(); }
+    void endOver() { m_stop = true; }
+
+    int readFrames(float* out, int frames) override
+    {
+        ++reads;
+        if (atEnd()) ++readsAfterEnd;
+        if (firstReadMs < 0) firstReadMs = clock.elapsed();
+        if (onRead) onRead();
+        const int want = dry ? frames / 2 : frames;
+        int n = 0;
+        for (; n < want; ++n) {
+            if (m_left == 0) {
+                if (queue.empty() && m_stop) break;
+                m_char = queue.empty() ? '_' : queue.front();
+                if (!queue.empty()) queue.erase(0, 1);
+                m_left = kCharFrames;
+            }
+            out[2 * n] = out[2 * n + 1] = float(m_char);
+            --m_left;
+        }
+        given += n;
+        maxAheadFrames = std::max(maxAheadFrames, given - 24 * (clock.elapsed() - firstReadMs));
+        return n;
+    }
+    bool atEnd() const override { return m_stop && queue.empty() && m_left == 0; }
+
+    // What was sent, one letter per character; '?' where one is cut short or
+    // the two channels differ.
+    static std::string text(const QByteArray& sent)
+    {
+        const auto* f = reinterpret_cast<const float*>(sent.constData());
+        const qsizetype frames = sent.size() / GeneratedAudioTransmitter::kFrameBytes;
+        std::string out;
+        for (qsizetype at = 0; at < frames; at += kCharFrames) {
+            bool whole = at + kCharFrames <= frames;
+            for (qsizetype i = at; whole && i < at + kCharFrames; ++i)
+                whole = f[2 * i] == f[2 * at] && f[2 * i + 1] == f[2 * at];
+            out += whole ? char(f[2 * at]) : '?';
+        }
+        return out;
+    }
+
+private:
+    char m_char = '_';
+    int m_left = 0;
+    bool m_stop = false;
 };
 
 bool ordered(const QStringList& calls, const QStringList& expected)
@@ -429,6 +498,297 @@ int main(int argc, char** argv)
         const qint64 keyedAfter = h.route.timeOf("keyOn") - restartAt;
         report("stale_timer_does_not_key_the_next_transmission_early",
                done && keyedAfter >= 55, "keyedAfter=" + std::to_string(keyedAfter));
+    }
+
+    // ── Live source ─────────────────────────────────────────────────────
+
+    // First asked at sample zero, after the key and the lead-in; at its end the
+    // same barrier, drain and unkey as a block.
+    {
+        Harness h;
+        KeyboardSource src;
+        src.queue = "RYRYRYRYRY";
+        src.endOver();
+        QString err;
+        const bool started = h.tx.start(src, err);
+        const bool notAskedYet = src.reads == 0;
+        qint64 keyedMs = -1;
+        h.route.onKeyOn = [&] { keyedMs = src.clock.elapsed(); };
+        const bool done = h.waitDone();
+        report("live_source_is_asked_from_sample_zero_and_sent_to_its_end",
+               started && notAskedYet && done && h.result.outcome == Outcome::Completed
+                   && KeyboardSource::text(h.route.sent) == "RYRYRYRYRY" && src.readsAfterEnd == 0
+                   && keyedMs >= 0 && src.firstReadMs >= keyedMs + 4   // leadMs is 5
+                   && ordered(h.route.calls, {"admit", "claim", "keyOn", "send", "finish", "keyOff",
+                                              "release", "clear"}),
+               KeyboardSource::text(h.route.sent) + " " + h.trace());
+    }
+
+    // Nothing typed: the radio stays keyed on the idle character, with no gap,
+    // and text typed later joins at the next character.
+    {
+        Harness h;
+        KeyboardSource src;
+        QString err;
+        h.tx.start(src, err);
+        h.spin(200);
+        const qint64 sentMs = h.route.sent.size() / GeneratedAudioTransmitter::kFrameBytes / 24;
+        const qint64 dueMs = h.route.clock.elapsed() - h.route.firstSendMs;
+        const bool idling = h.tx.phase() == Phase::Sending && h.route.keyed && sentMs >= dueMs - 20;
+        src.queue = "CQ";
+        h.spin(120);
+        src.endOver();
+        const bool done = h.waitDone();
+        const std::string text = KeyboardSource::text(h.route.sent);
+        const size_t cq = text.find("CQ");
+        std::string rest = text;
+        if (cq != std::string::npos) rest.erase(cq, 2);
+        report("live_source_idles_keyed_without_a_gap_until_text_comes",
+               idling && done && h.result.outcome == Outcome::Completed && cq != std::string::npos
+                   && cq >= 5 && rest.find_first_not_of('_') == std::string::npos,
+               text + " sentMs=" + std::to_string(sentMs) + " dueMs=" + std::to_string(dueMs));
+    }
+
+    // Stop: the waiting text still goes out, and the radio is unkeyed only
+    // after the drain and the tail.
+    {
+        Harness h;
+        h.route.drainMs = 40;
+        KeyboardSource src;
+        src.queue = "THE QUICK BROWN FOX";
+        QString err;
+        h.tx.start(src, err);
+        h.spin(80);
+        const bool waiting = src.queue.size() > 5;
+        src.endOver();
+        h.spin(30);
+        const bool stillKeyed = h.route.keyed && h.tx.phase() == Phase::Sending;
+        const bool done = h.waitDone();
+        const qint64 hold = h.route.timeOf("keyOff") - h.route.timeOf("finish");
+        report("stop_sends_the_waiting_text_then_drains_and_unkeys",
+               waiting && stillKeyed && done && h.result.outcome == Outcome::Completed
+                   && KeyboardSource::text(h.route.sent) == "THE QUICK BROWN FOX" && hold >= 48,
+               KeyboardSource::text(h.route.sent) + " drainHold=" + std::to_string(hold));
+    }
+
+    // Stop before the key goes down, with nothing typed: there is nothing to key
+    // for. From the settle time, and from the wait for a transmit stream.
+    for (const bool waitForStream : {false, true}) {
+        GeneratedAudioTiming slow = fastTiming();
+        slow.settleMs = 40;
+        Harness h(slow);
+        h.route.needs = waitForStream;
+        KeyboardSource src;
+        QString err;
+        const bool started = h.tx.start(src, err);
+        const bool notKeyedYet =
+            h.tx.phase() == (waitForStream ? Phase::WaitingForStream : Phase::Settling);
+        src.endOver();
+        if (waitForStream) {
+            h.spin(20);
+            h.tx.onStreamReady();
+        }
+        const bool done = h.waitDone();
+        report(waitForStream ? "stop_with_nothing_typed_while_waiting_for_a_stream_never_keys"
+                             : "stop_with_nothing_typed_before_the_key_never_keys",
+               started && notKeyedYet && done && h.result.outcome == Outcome::Stopped
+                   && h.result.reason.isEmpty() && !h.route.calls.contains("keyOn")
+                   && src.reads == 0 && h.route.sendCalls == 0
+                   && ordered(h.route.calls, {"admit", "claim", "keyOff", "release", "clear"}),
+               h.trace());
+    }
+
+    // Abort in the middle of a character: unkeyed at once, and neither the rest
+    // of the character nor the waiting text is sent.
+    {
+        Harness h;
+        KeyboardSource src;
+        src.queue = "RYRYRYRYRYRYRYRYRYRY";
+        QString err;
+        h.tx.start(src, err);
+        const auto sentFrames = [&] {
+            return h.route.sent.size() / GeneratedAudioTransmitter::kFrameBytes;
+        };
+        QElapsedTimer t;
+        t.start();
+        while ((sentFrames() < 3 * KeyboardSource::kCharFrames
+                || sentFrames() % KeyboardSource::kCharFrames == 0)
+               && t.elapsed() < 1000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+        const bool sending = h.tx.phase() == Phase::Sending;
+        const qsizetype sentAtAbort = sentFrames();
+        const int readsAtAbort = src.reads;
+        h.tx.stop();
+        const bool unkeyedAtOnce = !h.route.keyed && h.result.done;
+        h.spin(60);
+        const std::string text = KeyboardSource::text(h.route.sent);
+        report("abort_in_the_middle_of_a_character_unkeys_at_once",
+               sending && unkeyedAtOnce && h.result.outcome == Outcome::Stopped
+                   && !text.empty() && text.back() == '?' && !src.queue.empty()
+                   && sentFrames() == sentAtAbort && src.reads == readsAtAbort
+                   && !h.route.calls.contains("finish"),
+               text + " " + h.trace());
+    }
+
+    // Abort after Stop, while the end of the audio is still on its way out:
+    // before the barrier returns, and in the drain after it.
+    for (const int drainMs : {-1, 500}) {
+        Harness h;
+        h.route.drainMs = drainMs;
+        KeyboardSource src;
+        src.queue = "73";
+        QString err;
+        h.tx.start(src, err);
+        src.endOver();
+        const Phase wanted = drainMs < 0 ? Phase::Draining : Phase::Tail;
+        QElapsedTimer t;
+        t.start();
+        while (h.tx.phase() != wanted && t.elapsed() < 1000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+        const bool ending = h.tx.phase() == wanted && h.route.keyed;
+        h.tx.stop();
+        report(drainMs < 0 ? "abort_while_stop_waits_for_the_barrier_unkeys_at_once"
+                           : "abort_while_stop_drains_unkeys_at_once",
+               ending && !h.route.keyed && h.result.done && h.result.outcome == Outcome::Stopped,
+               h.trace());
+    }
+
+    // The source runs dry: it gives less than asked and has not ended. Unkeyed
+    // at once and reported; the short read is not sent.
+    {
+        Harness h;
+        KeyboardSource src;
+        src.queue = "RYRYRYRYRY";
+        QString err;
+        h.tx.start(src, err);
+        h.spin(80);
+        const bool sending = h.tx.phase() == Phase::Sending;
+        const qsizetype sentBefore = h.route.sent.size();
+        src.dry = true;
+        const bool done = h.waitDone(150);
+        report("source_that_runs_dry_fails_closed",
+               sending && done && h.result.outcome == Outcome::Failed
+                   && h.result.reason.contains("ran dry") && !h.route.keyed
+                   && h.route.sent.size() == sentBefore && !h.route.calls.contains("finish"),
+               h.result.reason.toStdString() + " " + h.trace());
+    }
+
+    // Paced like a block, and never asked for more than the cushion (20 ms
+    // here) ahead of real time: typing ahead must not be sent ahead.
+    {
+        Harness h;
+        KeyboardSource src;
+        src.queue = "RYRYRYRYRYRYRYRYRYRY";
+        src.endOver();
+        QString err;
+        h.tx.start(src, err);
+        const bool done = h.waitDone();
+        const qint64 sendSpan = h.route.timeOf("finish") - h.route.firstSendMs;
+        report("live_source_is_asked_at_most_the_cushion_ahead",
+               done && h.result.outcome == Outcome::Completed && sendSpan >= 300 && src.reads > 10
+                   && src.maxAheadFrames <= 24 * (20 + 2),
+               "span=" + std::to_string(sendSpan) + " reads=" + std::to_string(src.reads)
+                   + " maxAheadFrames=" + std::to_string(src.maxAheadFrames));
+    }
+
+    // The source ends the transmission while it is being asked: what it returns
+    // from that read is not sent.
+    {
+        Harness h;
+        KeyboardSource src;
+        qint64 givenAtAbort = -1;
+        src.onRead = [&] {
+            if (src.reads == 3) {
+                givenAtAbort = src.given;
+                h.tx.abort(QStringLiteral("aborted from the source"));
+            }
+        };
+        QString err;
+        h.tx.start(src, err);
+        const bool done = h.waitDone();
+        const qint64 sentFrames = h.route.sent.size() / GeneratedAudioTransmitter::kFrameBytes;
+        report("source_that_ends_the_transmission_while_asked_sends_nothing_more",
+               done && h.result.outcome == Outcome::Failed && givenAtAbort > 0
+                   && sentFrames == givenAtAbort && !h.route.calls.contains("finish"),
+               h.trace() + " sent=" + std::to_string(sentFrames) + " given="
+                   + std::to_string(givenAtAbort));
+    }
+
+    // The end-of-audio barrier follows the last chunk by one tick, for a block
+    // and for a live source alike: the same hold before the unkey.
+    for (const bool live : {false, true}) {
+        GeneratedAudioTiming slow = fastTiming();
+        slow.chunkMs = 40;
+        slow.leadBufferMs = 80;
+        Harness h(slow);
+        KeyboardSource src;
+        src.queue = "RYRYRYRYRY";
+        src.endOver();
+        const QByteArray pcm = audio(200);
+        const qsizetype total = live ? 10 * KeyboardSource::kCharFrames
+                                             * GeneratedAudioTransmitter::kFrameBytes
+                                     : pcm.size();
+        // A posted event runs before the next tick's timer.
+        bool checked = false;
+        bool sameTick = false;
+        h.route.onSend = [&] {
+            if (h.route.sent.size() == total)
+                QMetaObject::invokeMethod(&h.tx, [&] {
+                    checked = true;
+                    sameTick = h.route.calls.contains("finish");
+                }, Qt::QueuedConnection);
+        };
+        QString err;
+        live ? h.tx.start(src, err) : h.tx.start(pcm, err);
+        const bool done = h.waitDone();
+        report(live ? "live_source_ends_a_tick_after_its_last_chunk_like_a_block"
+                    : "block_ends_a_tick_after_its_last_chunk",
+               done && h.result.outcome == Outcome::Completed && checked && !sameTick, h.trace());
+    }
+
+    // The route ends the transmission while it takes the last chunk: finished
+    // once, and no drain on a transmitter that has already unkeyed.
+    {
+        Harness h;
+        KeyboardSource src;
+        src.queue = "73";
+        src.endOver();
+        int finishedCount = 0;
+        QObject::connect(&h.tx, &GeneratedAudioTransmitter::finished, [&] { ++finishedCount; });
+        h.route.onSend = [&] {
+            if (src.atEnd()) h.tx.abort(QStringLiteral("the route ended it"));
+        };
+        QString err;
+        h.tx.start(src, err);
+        h.spin(250);
+        report("route_that_ends_the_transmission_on_the_last_chunk_finishes_once",
+               finishedCount == 1 && h.result.outcome == Outcome::Failed && !h.tx.isActive()
+                   && !h.route.calls.contains("finish"),
+               h.trace() + " finished=" + std::to_string(finishedCount));
+    }
+
+    // Admission is the route's, as for a block: refused, the source is never
+    // asked, and the next transmission is unaffected by it. A source with
+    // nothing to send is refused like an empty block.
+    {
+        Harness h;
+        KeyboardSource src;
+        KeyboardSource nothing;
+        nothing.endOver();
+        QString err;
+        const bool empty = h.tx.start(nothing, err) || !err.contains("no audio")
+                           || !h.route.calls.isEmpty();
+        const bool originated = h.tx.start(src, err, TxCoordinator::Request{});
+        h.route.admitAccepted = false;
+        const bool admitted = h.tx.start(src, err);
+        h.route.admitAccepted = true;
+        const QByteArray pcm = audio(40);
+        const bool block = h.tx.start(pcm, err);
+        const bool done = h.waitDone();
+        report("refused_live_source_is_never_asked_and_leaves_nothing_behind",
+               !empty && !originated && !admitted && block && done && src.reads == 0
+                   && h.result.outcome == Outcome::Completed && h.route.sent == pcm,
+               h.trace());
     }
 
     std::printf("\n%s (%d failed)\n", g_failed ? "FAILED" : "PASSED", g_failed);

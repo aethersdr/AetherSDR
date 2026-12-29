@@ -222,6 +222,15 @@ public:
     float compPeak() const { return m_compPeak; }
     void setCompressionMaximumDb(float maximum);
     bool hasCompressionMeterValue() const { return m_hasCompPeakValue; }
+    // Whether the radio defines these meters at all, for a scale to be offered.
+    bool hasCompressionMeter() const
+    {
+        return !m_compPeakIdxByTxSource.isEmpty() || !m_compPeakIdxBySlice.isEmpty();
+    }
+    bool hasAlcMeter() const
+    {
+        return !m_swAlcIdxByTxSource.isEmpty() || !m_swAlcIdxBySlice.isEmpty();
+    }
 
     // Convenience: instantaneous mic level and compression (non-peak).
     float micLevel() const { return m_micLevel; }

@@ -976,6 +976,7 @@ void TxApplet::refreshTxOutputMetering(bool connected, const RadioCapabilities& 
                          kFwdGaugeLabel, kFwdGaugeName, kFwdGaugeDescription);
     presentGaugeMetering(static_cast<HGauge*>(m_swrGauge), metered, output,
                          kSwrGaugeLabel, kSwrGaugeName, kSwrGaugeDescription);
+    emit txOutputMeteringChanged(m_txOutputMetered, m_unmeteredTxOutput);
 }
 
 void TxApplet::setBandPlanManager(BandPlanManager* bandPlan)

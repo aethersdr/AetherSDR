@@ -21,6 +21,8 @@ namespace AetherSDR {
 
 // "datasheet, not measured", "entered 2026-12-22", "measured 2026-12-22".
 QString passiveAmpGainSourceText(const PassiveAmpGain& gain);
+// The form's note while no preset or gain has been chosen.
+QString passiveAmpNoGainText();
 
 // The Peripherals form of a passive amplifier. Every edit is written to the
 // model at once. A preset fills the fields; editing one of its figures turns

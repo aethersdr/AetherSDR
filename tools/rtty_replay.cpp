@@ -111,7 +111,8 @@ bool pumpUntil(const std::function<bool()>& done, int timeoutMs)
     t.start();
     while (!done()) {
         if (t.elapsed() > timeoutMs) { return false; }
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        // All events, not only queued calls: a decoder that loads a model first runs on timers.
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
         QThread::msleep(1);
     }
     return true;
@@ -222,6 +223,26 @@ int main(int argc, char** argv)
                    {audio.rate, audio.channels == 1 ? PcmLayout::Mono : PcmLayout::Stereo});
     model.start();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    // DeepRTTY: wait for its model. While another run holds the model folder the request is
+    // refused at once: ask again for about a minute. A failed download is tried once more.
+    const bool late = !model.delayNote().isEmpty();
+    if (late) {
+        int downloads = 0;
+        for (int tries = 0; ; ++tries) {
+            if (model.preparing()) { ++downloads; }
+            pumpUntil([&] { return !model.preparing(); }, 60000);
+            if (!model.canRetry() || downloads == 2 || tries == 240) { break; }
+            pumpFor(250);
+            model.retry();
+        }
+        if (model.preparing() || model.canRetry()) {
+            std::fprintf(stderr, "%s: %s\n", qPrintable(model.status()), qPrintable(model.detail()));
+            return 3;
+        }
+        // Its text comes seconds late: silence after the recording brings out the last of it.
+        const int seconds = 5 + options.value(QStringLiteral("interval"), 1).toInt();
+        audio.samples.resize(audio.samples.size() + size_t(seconds * audio.rate * audio.channels), 0.0f);
+    }
 
     // Each reset also sends a neutral reading; the rest come one per 0.5 s decoded.
     const size_t frames = audio.samples.size() / size_t(audio.channels);

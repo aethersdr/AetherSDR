@@ -1094,17 +1094,34 @@ void KiwiSdrManager::assignSliceToProfile(int sliceId, const QString& profileId,
         m_clientHasTrackedSlice.insert(profileId, sliceId >= 0 && frequencyMhz > 0.0);
         const bool connected =
             KiwiSdrClient::stateHasReceiveAudio(state(profileId));
+        const bool cquam = m_cquamSlices.contains(sliceId);
         invokeClient(profileId, [sliceId, frequencyMhz, mode, filterLowHz,
                                  filterHighHz, panId, bandName, connected,
-                                 cwPitchHz](
+                                 cwPitchHz, cquam](
                                     KiwiSdrClient* client) {
             client->setTrackedSlice(sliceId, frequencyMhz, mode, filterLowHz,
                                     filterHighHz, panId, bandName, cwPitchHz);
+            client->setCquamEnabled(cquam);
             client->setAudioActive(connected);
         });
     }
     connectProfile(profileId);
     emit audioSourceEnabledChanged(profileId, true);
+}
+
+void KiwiSdrManager::setCquamEnabledForSlice(int sliceId, bool enabled)
+{
+    if (enabled) {
+        m_cquamSlices.insert(sliceId);
+    } else {
+        m_cquamSlices.remove(sliceId);
+    }
+    const QString profileId = m_sliceAssignments.value(sliceId);
+    if (!profileId.isEmpty() && client(profileId)) {
+        invokeClient(profileId, [enabled](KiwiSdrClient* c) {
+            c->setCquamEnabled(enabled);
+        });
+    }
 }
 
 void KiwiSdrManager::clearSliceAssignment(int sliceId)
@@ -1120,6 +1137,7 @@ void KiwiSdrManager::clearSliceAssignment(int sliceId)
     if (KiwiSdrClient* c = client(previousProfile)) {
         Q_UNUSED(c);
         invokeClient(previousProfile, [](KiwiSdrClient* client) {
+            client->setCquamEnabled(false);
             client->setAudioActive(false);
         });
     }
@@ -1338,6 +1356,16 @@ KiwiSdrClient* KiwiSdrManager::ensureClient(const QString& id)
             m_waterfallDetails.insert(id, detail);
         }
         emit profileWaterfallAvailabilityChanged(id, available, detail);
+    }, Qt::QueuedConnection);
+    connect(c, &KiwiSdrClient::cquamPilotLockChanged,
+            this, [this, id, c](bool locked) {
+        if (client(id) != c) {
+            return;
+        }
+        const int sliceId = assignedSliceForProfile(id);
+        if (sliceId >= 0) {
+            emit cquamPilotLockChanged(sliceId, locked);
+        }
     }, Qt::QueuedConnection);
     connect(c, &KiwiSdrClient::pcmFrameReady,
             this, [this, id, c](const PcmFrame& frame) {

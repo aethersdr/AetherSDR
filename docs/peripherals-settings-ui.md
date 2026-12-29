@@ -18,7 +18,7 @@ comes from:
 | `● OFFLINE` | No connection. |
 | `Connecting…` | A connection attempt is in progress. |
 
-These are the same words the TGXL, PGXL and Antenna Genius applets use. A device that needs the operator (a rejected code, a failed connection, a
+The TGXL, PGXL and Antenna Genius applets show a light in their title bars instead. A device that needs the operator (a rejected code, a failed connection, a
 credential problem) also shows **Needs attention**.
 
 The detail page repeats the state in a status line that is always visible. It is
@@ -49,8 +49,8 @@ reconnect after a drop. **Connect** always works and does not change the toggle;
 a session it starts is not reconnected after it drops.
 
 - **TGXL and PGXL:** **Connect directly when available**. Off, the device is
-  controlled through the radio's relay whenever the radio offers one (the applet
-  shows RADIO); a live direct session continues until it drops.
+  controlled through the radio's relay whenever the radio offers one (the light in
+  the applet's title bar is yellow); a live direct session continues until it drops.
 - **Antenna Genius and ShackSwitch:** **Connect automatically**. These have no
   relay, so off leaves the device offline until you click **Connect**.
 

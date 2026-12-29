@@ -64,10 +64,16 @@ public:
                               bool vfoBEqualsRx = false);
     int resolvePttSlice(int rxSliceId, const QVector<TciSliceEndpoint>& endpoints);
 
-    bool setSplitRequested(bool enabled);
+    // requesterRxSliceId: the RX slice whose client asked for split. It is
+    // kept apart from rxSliceId(), which any receiver's PTT or VFO B rewrites.
+    bool setSplitRequested(bool enabled, int requesterRxSliceId = -1);
     bool splitRequested() const
     {
         return m_splitRequested;
+    }
+    int splitRequesterRxSliceId() const
+    {
+        return m_splitRequesterRxSliceId;
     }
 
     void bindCreatedRoute(int rxSliceId, int txSliceId);
@@ -98,6 +104,7 @@ private:
         const QVector<TciSliceEndpoint>& endpoints, int sliceId);
 
     bool m_splitRequested { false };
+    int m_splitRequesterRxSliceId { -1 };
     int m_rxSliceId { -1 };
     int m_txSliceId { -1 };
     TxRouteOwner m_owner { TxRouteOwner::None };

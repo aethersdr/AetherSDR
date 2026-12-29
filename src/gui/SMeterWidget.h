@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QRectF>
+#include <QVector>
 #include <QWidget>
 #include <limits>
 #include <QTimer>
@@ -13,7 +15,12 @@
 #include "SharedTxMeterSelection.h"
 #include "core/KiwiSdrProtocol.h"
 #include "models/RadioSwrValidityFilter.h"
+#include "MeterSmoother.h"
+#include "MultiScaleMeterFace.h"
 #include "SMeterGeometry.h"
+
+#include <array>
+#include <optional>
 
 class QPainter;
 
@@ -53,13 +60,27 @@ public:
         QFont font;
     };
     PaintedTextForTest txValueTextForTest() const { return m_txValueText; }
+    // Ink of the outside (S scale) labels and the EST label's box, backing
+    // included, from the last paint; the box is empty without an EST label.
+    QVector<QRectF> outsideLabelInkForTest() const { return m_outsideLabelInk; }
+    QRectF estLabelBoxForTest() const { return m_estLabelBox; }
 
     // Let a detached meter consume its resizable window while preserving the
     // compact fixed-height sidebar layout when docked.
     void setFloating(bool floating);
     void setFaceTheme(AnalogMeterFaceTheme theme);
+    // Print every scale (MultiScaleMeterFace), on whichever face theme is chosen;
+    // with allNeedles, give each one with a reading its own needle.
+    void setMultiScale(bool on, bool allNeedles);
 
-    enum class TxMode { Power, SWR, Level, Compression };
+    // Show another meter's readings with this one's own settings, as if this
+    // one were receiving or transmitting. For previews: call it repeatedly.
+    void mirrorReadings(const SMeterWidget& live, bool transmitting);
+    bool isTransmitting() const { return m_transmitting; }
+    const MeterScaleSupport& scaleSupport() const { return m_scaleSupport; }
+
+    // In the order of VuMeterSettingsCodec::txMeterItems().
+    enum class TxMode { Power, SWR, Level, Compression, Alc, Current, Voltage };
     enum class RxMode { SMeter, SMeterPeak };
     enum class DecayRate { Fast, Medium, Slow };
 
@@ -72,13 +93,21 @@ public slots:
         const AetherSDR::KiwiSdrProtocol::MeterReading& reading);
 
     // Update TX meter values.
-    void setTxMeters(float fwdPower, float swr);
+    void setTxMeters(float fwdPower, float swr, bool swrMeasured = true);
     // The radio-native SWR value remains the displayed source. Instantaneous
     // forward power is used only to reject samples taken without measurable RF.
-    void setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr);
+    void setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr,
+                          bool swrMeasured = true);
 
     // Update mic/compression meter values.
     void setMicMeters(float micLevel, float compLevel, float micPeak, float compPeak);
+
+    // Transmit readings for the ALC, Id and Vd scales; nullopt when there is no
+    // current one. ALC is 0..1 of its range, with the text to show for it.
+    void setAlc(std::optional<float> fraction, const QString& text = {});
+    void setPaCurrent(std::optional<float> amps);
+    void setPaVoltage(std::optional<float> volts);
+    void setScaleSupport(const AetherSDR::MeterScaleSupport& support);
 
     // Switch between RX and TX needle source.
     void setTransmitting(bool tx);
@@ -88,7 +117,9 @@ public slots:
     void setRxMode(const QString& mode);
 
     // Set TX power gauge scale: barefoot (120W), Aurora (600W), amplifier (2000W).
-    void setPowerScale(int maxWatts, bool hasAmplifier);
+    // fittedRedStartWatts above 0: the arc is exactly maxWatts (a passive
+    // amplifier's, see passiveAmpArcWatts) and red from that power.
+    void setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts = 0);
 
     // Marks TX power as estimated or measured for an amplifier with no data
     // link. The radio's SWR is then the amplifier input's and is not shown.
@@ -120,10 +151,11 @@ private:
                             const QPointF& tip,
                             const QSizeF& faceSize,
                             const AnalogMeterFaceThemeCatalog::Palette& palette) const;
+    void drawPivotGlow(QPainter& painter, const QPointF& bottomCenter, float coverRadius) const;
     void drawPhysicalMask(QPainter& painter, const QRectF& face,
                           const AnalogMeterFaceThemeCatalog::Palette& palette) const;
     void finishTxMeterUpdate();
-    void updateRadioSwr(float forwardPowerInstant, float swr, qint64 timestampMs);
+    void updateRadioSwr(float forwardPowerInstant, float swr, qint64 timestampMs, bool measured);
 
     // Map dBm to fraction (0.0 = left, 1.0 = right) for RX S-meter scale
     float dbmToFraction(float dbm) const;
@@ -131,8 +163,25 @@ private:
     // Map TX value to fraction based on current TX mode
     float txValueToFraction(float value) const;
 
-    // Get the current TX value based on mode
-    float currentTxValue() const;
+    float txValue(TxMode mode) const;
+    // The SWR on this face's scale: only the multi-scale one reaches infinity.
+    float shownSwr() const;
+
+    // The scale the needle reads on transmit: the selected one, or power where
+    // the multi-scale face has no arc for it (Level).
+    TxMode shownTxMode() const;
+    // False when that scale has no reading to show.
+    bool hasTxValue(TxMode mode) const;
+    QString txValueText() const;
+    QString accessibleTxText(TxMode mode) const;
+    // Whether that scale has a needle of its own, beside or instead of the one.
+    bool hasOwnNeedle(TxMode mode) const;
+    void txReadingChanged();
+    // The Id, Vd and ALC scales as the two-arc faces print them.
+    SMeterGeometry::StaticScale auxiliaryScale(TxMode mode) const;
+
+    MultiScaleMeterFace::State multiScaleState() const;
+    void paintMultiScale(QPainter& painter);
 
     // RX state
     SMeterGeometry m_geometry;
@@ -157,12 +206,21 @@ private:
 
     // TX meter values (updated continuously, used when transmitting)
     float   m_txPower{0.0f};
+    // Whether m_txSwr was measured in this transmission, or is the resting 1.0.
+    bool    m_txSwrValid{false};
+    bool    m_txSwrOverRange{false};
     float   m_txSwr{1.0f};
     RadioSwrValidityFilter m_radioSwrFilter;
     QElapsedTimer m_radioSwrClock;
     float   m_micLevel{-50.0f};  // MIC meter — drives Level mode needle
     float   m_micPeak{-50.0f};   // MICPEAK meter — reserved for future peak tick
     float   m_compLevel{0.0f};
+    std::optional<float> m_alcFraction;
+    QString m_alcText;
+    std::optional<float> m_paCurrent;
+    std::optional<float> m_paVoltage;
+    MeterScaleSupport m_scaleSupport;
+    MultiScaleMeterFace::State m_backgroundCacheState;
 
     // Mode state
     TxMode  m_txMode{TxMode::Power};
@@ -176,6 +234,9 @@ private:
 
     float   m_needleFraction{0.0f};
     float   m_targetNeedleFraction{0.0f};
+    bool    m_multiScale{false};
+    bool    m_allNeedles{false};
+    std::array<MeterSmoother, 7> m_scaleNeedles;    // by TxMode
 
     // Peak hold line state
     bool           m_peakHoldEnabled{false};
@@ -203,8 +264,11 @@ private:
     bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
     QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
+    QVector<QRectF> m_outsideLabelInk;  // for tests
+    QRectF m_estLabelBox;               // for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
+    int  m_lastFittedRedStartWatts{0};
     bool m_havePowerScale{false};
 };
 

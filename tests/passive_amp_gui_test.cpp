@@ -24,6 +24,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -68,6 +70,14 @@ void recordAccessibility(QAccessibleEvent* event)
 QLabel* label(QWidget* root, const char* name)
 {
     return root->findChild<QLabel*>(QLatin1String(name));
+}
+
+// Connected and tied, as "Use with the connected radio" does.
+void tieToHl2(PassiveAmpModel& model)
+{
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                             QStringLiteral("HL2 bench")});
+    model.bindToConnectedRadio();
 }
 
 void settingsForm()
@@ -168,7 +178,9 @@ void presetName()
 void radioBindingForm()
 {
     PassiveAmpModel model;
-    model.setConfig(PassiveAmpConfig{});
+    PassiveAmpConfig entered;
+    entered.defaultGain = {14.0, PassiveAmpGainSource::User, QDate()};
+    model.setConfig(entered);
     const PassiveAmpRadio hl2{QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
                               QStringLiteral("HL2 bench")};
     const PassiveAmpRadio flex{QStringLiteral("flex"), QStringLiteral("1234"), QStringLiteral("FLEX-6600")};
@@ -195,6 +207,81 @@ void radioBindingForm()
     report("radio: moving it binds the connected radio",
            model.config().radio == flex && model.estimating()
            && !form.bindRadioButton()->isEnabled());
+
+    // Settings that name no radio, and a radio connected afterwards: no
+    // silent attachment, the form and the applet say so.
+    PassiveAmpModel loose;
+    loose.setConfig(entered);
+    loose.setPresent(true);
+    loose.setTxFrequencyMhz(7.1);
+    loose.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget looseForm(&loose, {});
+    PassiveAmpApplet looseApplet;
+    looseApplet.setModel(&loose);
+    loose.setConnectedRadio(flex);
+    report("radio: a radio connected later is not tied without asking",
+           loose.config().radio.isEmpty() && !loose.estimating()
+           && label(&looseApplet, "passiveAmpOutput")->text()
+                  == QStringLiteral("No output reading: ") + passiveAmpNotTiedReason(),
+           label(&looseApplet, "passiveAmpOutput")->text().toStdString());
+    report("radio: the form says it is tied to no radio and offers the connected one",
+           looseForm.radioLabel()->text().startsWith(QStringLiteral("Not tied to a radio"))
+           && looseForm.radioLabel()->text().contains(QStringLiteral("FLEX-6600"))
+           && looseForm.bindRadioButton()->isEnabled(),
+           looseForm.radioLabel()->text().toStdString());
+    looseForm.bindRadioButton()->click();
+    report("radio: choosing it ties it and the estimate starts",
+           loose.config().radio == flex && loose.estimating());
+    loose.clearSettings();
+}
+
+void noGainForm()
+{
+    PassiveAmpModel model;
+    model.clearSettings();
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                             QStringLiteral("HL2 bench")});
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget form(&model, PassiveAmpSettingsWidget::bundledPresets());
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    QLabel* output = label(&applet, "passiveAmpOutput");
+    QLabel* provenance = label(&form, "passiveAmpProvenance");
+    QLabel* gainNote = label(&form, "passiveAmpGainNote");
+    report("no gain: the gain field reads Not entered",
+           form.gainSpin()->value() == 0.0 && form.gainSpin()->text() == QStringLiteral("Not entered"),
+           form.gainSpin()->text().toStdString());
+    report("no gain: the form does not say every figure is yours",
+           !provenance->text().contains(QStringLiteral("every figure is yours"))
+           && provenance->text().contains(QStringLiteral("no gain entered")),
+           provenance->text().toStdString());
+    report("no gain: the gain note says what to do",
+           gainNote->text().contains(QStringLiteral("choose a preset or enter the gain"))
+           && !gainNote->text().contains(QStringLiteral("entered.")) && !gainNote->isHidden(),
+           gainNote->text().toStdString());
+    report("no gain: the applet shows no estimate and says why",
+           !model.estimating()
+           && output->text() == QStringLiteral("No output reading: ") + passiveAmpNoGainReason()
+           && label(&applet, "passiveAmpGain")->isHidden(),
+           output->text().toStdString());
+
+    form.gainSpin()->setValue(14.0);
+    report("no gain: entering a gain estimates, from the user's figure",
+           model.estimating() && output->text() == QStringLiteral("Estimated output 100 W")
+           && output->toolTip().contains(QStringLiteral("gain source: entered")),
+           output->text().toStdString());
+    report("no gain: then every figure is the user's",
+           provenance->text().contains(QStringLiteral("every figure is yours")));
+    form.gainSpin()->setValue(0.0);
+    report("no gain: clearing the gain stops the estimate", !model.estimating()
+           && !model.config().defaultGain.entered());
+    form.presetCombo()->setCurrentIndex(form.presetCombo()->findData(QStringLiteral("60dbm-100w-hf6m")));
+    report("no gain: choosing a preset estimates from its datasheet gain",
+           model.estimating() && output->toolTip().contains(QStringLiteral("datasheet")),
+           output->toolTip().toStdString());
+    model.clearSettings();
 }
 
 void formText()
@@ -231,12 +318,27 @@ void meterScale()
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     const SharedTxMeterSelection selection = selectSharedTxMeters(
-        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())));
+        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())),
+        static_cast<int>(std::ceil(model.nominalOnBand())));
     SMeterWidget arc;
-    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier, selection.fittedRedStartWatts);
     const float arcEnd = arc.property("txPowerScaleMaxWatts").toFloat();
     report("S-meter: the arc holds the amplifier's maximum output, not only its nominal",
            arcEnd >= 125.0f, std::to_string(arcEnd));
+    report("S-meter: 100 W nominal, 125 W maximum: the 150 W arc, not the 600 W one",
+           arcEnd == 150.0f, std::to_string(arcEnd));
+    report("S-meter: red from the amplifier's nominal output",
+           arc.property("txPowerRedStartWatts").toFloat() == 100.0f,
+           std::to_string(arc.property("txPowerRedStartWatts").toFloat()));
+    SMeterWidget radioArc;
+    radioArc.setPowerScale(100, false);
+    const float radio100 = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    radioArc.setPowerScale(500, false);
+    const float radio500 = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    radioArc.setPowerScale(100, true);
+    const float amplifier = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    report("S-meter: the radio's own arcs are unchanged (120, 600, 2000 W)",
+           radio100 == 120.0f && radio500 == 600.0f && amplifier == 2000.0f);
     model.clearSettings();
 }
 
@@ -246,6 +348,7 @@ void routing()
     PassiveAmpConfig c;
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
     model.setConfig(c);
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(0.002, 1.5, true);
@@ -282,6 +385,7 @@ void applet()
     c.name = QStringLiteral("Test PA");
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
     model.setConfig(c);
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.3, true);
@@ -330,6 +434,15 @@ void applet()
            && output->toolTip().isEmpty() && inLine->text() == QStringLiteral("Bypass"));
     model.setInLine(true);
     report("applet: model state drives the toggle", inLine->isChecked());
+
+    model.setTxOutputMetering(false, QStringLiteral("RF1"));
+    report("applet: on an output the radio cannot meter, no estimate and why",
+           output->text() == QStringLiteral("No output reading: ")
+                                 + passiveAmpUnmeteredReason(QStringLiteral("RF1"))
+           && label(&applet, "passiveAmpGain")->isHidden(), output->text().toStdString());
+    model.setTxOutputMetering(true, QString());
+    report("applet: back on a metered output the estimate returns",
+           output->text().startsWith(QStringLiteral("Estimated output")), output->text().toStdString());
 
     model.setMeasuredOutput(88.0);
     report("applet: a fresh measurement reads plain, measured in the tooltip",
@@ -516,15 +629,57 @@ void meters()
             docked.setFaceTheme(theme);
             docked.setTxPowerQualifier(TxPowerQualifier::None);
             const QImage themePlain = docked.grab().toImage();
+            const QRect plainValue = docked.txValueTextForTest().box;
             docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
             const QImage themeEstimated = docked.grab().toImage();
+            // At docked width the readout steps down under EST, so the watts
+            // differ too: the label is what differs left of both value texts.
+            const qreal themeDpr = themePlain.devicePixelRatio();
+            const int valueLeft = qFloor(std::min(plainValue.left(),
+                                                  docked.txValueTextForTest().box.left()) * themeDpr);
+            const QRect left(0, 0, valueLeft, themePlain.height());
+            const QRect labelPixels = differingPixels(themePlain.copy(left), themeEstimated.copy(left));
             std::string detail;
-            const bool placed = labelBeforeText(differingPixels(themePlain, themeEstimated),
-                                                docked.txValueTextForTest(), 1.0, themePlain,
-                                                themeEstimated, &detail);
+            const bool placed = labelBeforeText(labelPixels, docked.txValueTextForTest(), 1.0,
+                                                themePlain, themeEstimated, &detail);
             report((std::string("S-meter, docked, ") + name + ": the EST label reads").c_str(), placed,
                    detail);
+            const QRectF est = docked.estLabelBoxForTest();
+            const QVector<QRectF> scaleLabels = docked.outsideLabelInkForTest();
+            const bool clear = !est.isEmpty() && !scaleLabels.isEmpty()
+                && std::none_of(scaleLabels.cbegin(), scaleLabels.cend(),
+                                [&est](const QRectF& ink) {
+                                    return ink.intersects(est.adjusted(-2.0, 0.0, 0.0, 2.0));
+                                });
+            report((std::string("S-meter, docked, ") + name
+                    + ": EST keeps 2 px clear of every S scale label").c_str(),
+                   clear, "EST " + rectText(est.toAlignedRect()));
         }
+        // The readout steps down at docked width only because EST would reach the "9".
+        docked.setFaceTheme(AnalogMeterFaceTheme::AetherDefault);
+        docked.setTxPowerQualifier(TxPowerQualifier::None);
+        docked.grab();
+        const int plainPixels = docked.txValueTextForTest().font.pixelSize();
+        docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        docked.grab();
+        const int dockedPixels = docked.txValueTextForTest().font.pixelSize();
+        report("S-meter, docked: the readout steps down to clear the S scale (control)",
+               dockedPixels < plainPixels && dockedPixels >= qCeil(plainPixels * 0.6),
+               std::to_string(dockedPixels) + " of " + std::to_string(plainPixels));
+        SMeterWidget wide;
+        wide.setTransmitting(true);
+        wide.setTxMode(QStringLiteral("Power"));
+        wide.setTxMeters(100.0f, 1.3f);
+        wide.resize(400, wide.sizeHint().height());
+        wide.ensurePolished();
+        wide.grab();
+        const int widePlain = wide.txValueTextForTest().font.pixelSize();
+        wide.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        wide.grab();
+        report("S-meter, wide: with room, the readout keeps its size under EST",
+               wide.txValueTextForTest().font.pixelSize() == widePlain,
+               std::to_string(wide.txValueTextForTest().font.pixelSize()) + " of "
+                   + std::to_string(widePlain));
     }
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: a measured reading paints exactly as a plain one",
@@ -758,12 +913,22 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    // Standalone widget tests bypass main.cpp's bundled-font registration.
+    // Without an installed font every glyph is an empty box, and the EST
+    // label's size and contrast checks measure boxes, not text.
+    for (const char* font : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        report((std::string("setup: bundled font loads: ") + font).c_str(),
+               QFontDatabase::addApplicationFont(QString::fromLatin1(font)) >= 0);
+    }
+    report("setup: the application font has glyphs",
+           QFontMetrics(QApplication::font()).inFontUcs4(U'A'));
     AppSettings::instance().load();
     QAccessible::installUpdateHandler(recordAccessibility);
 
     settingsForm();
     presetName();
     radioBindingForm();
+    noGainForm();
     formText();
     meterScale();
     routing();

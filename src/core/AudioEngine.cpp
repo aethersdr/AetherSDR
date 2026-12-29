@@ -4165,7 +4165,15 @@ bool AudioEngine::openRxSink(int producerRate)
     const bool opened = m_rxSinkOpener
         ? m_rxSinkOpener(producerRate) : openRxSinkDevice(producerRate);
     m_rxSinkProducerRate = opened ? producerRate : 0;
+    setRxOutputOpen(opened);
     return opened;
+}
+
+void AudioEngine::setRxOutputOpen(bool open)
+{
+    if (m_rxOutputOpen.exchange(open) != open) {
+        emit rxOutputOpenChanged(open);
+    }
 }
 
 bool AudioEngine::openRxSinkDevice(int producerRate)
@@ -4323,6 +4331,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
     }
     if (m_radeRxResampler && static_cast<int>(m_radeRxResampler->dstRate()) != m_rxOutputRate.load()) {
         m_radeRxResampler.reset();
+        m_radeRxResamplerR.reset();
     }
 
     // Guard against the audio backend silently stopping the sink after idle/sleep
@@ -4334,6 +4343,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
             return;
         }
         m_audioDevice = nullptr;
+        setRxOutputOpen(false);
         if (!m_audioSink) {
             return;   // intentional stop (stopRxStream nulls this)
         }
@@ -4567,6 +4577,7 @@ void AudioEngine::closeRxSink()
     m_pendingRxSinkRate.reset();
     m_rxSinkProducerRate = 0;
     m_audioDevice = nullptr;
+    setRxOutputOpen(false);
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {
@@ -5074,6 +5085,7 @@ void AudioEngine::setRxDeviceRate(int rate)
     m_rxResamplerR.reset();
     m_radeRxBuffer.clear();
     m_radeRxResampler.reset();
+    m_radeRxResamplerR.reset();
     m_kiwiSdrOutputBuffer.clear();
     m_kiwiSdrRxResampler.reset();
     m_kiwiSdrRxResamplerR.reset();
@@ -8909,8 +8921,15 @@ void AudioEngine::publishMicCaptureDevice(const QAudioDevice& dev)
 {
     m_micCapturePeak = 0.0f;
     m_micCaptureMs = 0.0;
-    const QMutexLocker lock(&m_micCaptureDeviceMutex);
-    m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    bool changed = false;
+    {
+        const QMutexLocker lock(&m_micCaptureDeviceMutex);
+        changed = m_micCaptureDevice.id != dev.id();
+        m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    }
+    if (changed) {
+        emit micCaptureDeviceChanged();
+    }
 }
 
 AudioEngine::MicCaptureDevice AudioEngine::micCaptureDevice() const
@@ -9536,8 +9555,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                             nextStage, nextAttempt]() {
             if (!m_audioSource) return;
             if (watchdogGen != m_txLifecycleGeneration) return;
-            if (m_audioSource->state() != QAudio::ActiveState) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openIsSilent(txCaptureState(m_audioSource->state()),
+                                                      m_txReceivedAnyBytes,
+                                                      txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio) << "AudioEngine: TX source opened but produced no bytes in 1.5 s — "
                                   "retrying (WASAPI silent open, #2929)"
                                << "rate:" << m_txInputRate
@@ -9546,9 +9568,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                                << nextAttempt.rate << "Hz"
                                << AudioFormatNegotiator::toString(nextAttempt.fmt)
                                << nextAttempt.channels << "ch";
-            m_txOpenStage = nextStage;
-            m_txSilentOpenRetryArmed = true;
-            QMetaObject::invokeMethod(this, [this, watchdogAddr, watchdogPort]() {
+            QMetaObject::invokeMethod(this, [this, watchdogGen, watchdogAddr, watchdogPort,
+                                             nextStage]() {
+                if (!m_audioSource || watchdogGen != m_txLifecycleGeneration) return;
+                m_txOpenStage = nextStage;
+                m_txSilentOpenRetryArmed = true;
                 stopTxStream();
                 startTxStream(watchdogAddr, watchdogPort);
             }, Qt::QueuedConnection);
@@ -9556,14 +9580,16 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
     } else {
         // Terminal rung. The mic is open and may simply never speak, and until
         // now that end state was completely silent in the logs too: no
-        // watchdog, no warning, a QAudioSource sitting in ActiveState
-        // delivering nothing. Say so once, so the failure is diagnosable
-        // instead of merely inaudible.
+        // watchdog, no warning, a QAudioSource delivering nothing. Say so
+        // once, so the failure is diagnosable instead of merely inaudible.
         const quint64 exhaustedGen = m_txLifecycleGeneration;
         QTimer::singleShot(1500, this, [this, exhaustedGen]() {
             if (!m_audioSource) return;
             if (exhaustedGen != m_txLifecycleGeneration) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openProducedNothing(m_txReceivedAnyBytes,
+                                                             txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio)
                 << "AudioEngine: TX source produced no bytes in 1.5 s and the open "
                    "ladder is exhausted — capture is silent, no retry left (#2929)"
@@ -10434,10 +10460,13 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Host-modulated modem and playback audio bypass the strip and the
-        // MIC slider. These blocks carry passesStrip false, so they bypass
-        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
-        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
+        // On a host-modulating radio three producers reach this arm: AX.25
+        // packet, the client-side voice keyer (#6292) and TX playback of a
+        // receive recording (#5913). RADE never does (see activateRADE()).
+        // None gets client-side mic gain (an IC-9700 on LAN MOD input still
+        // sets their level with the MIC slider, in the radio). The blocks
+        // carry passesStrip false, so they bypass the strip and the
+        // modulator's voice stages. AX.25 keeps its fixed kTxAfskAmplitude.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
@@ -11108,18 +11137,39 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
 {
     if (!m_audioDevice || !m_audioDevice->isOpen()) return;
 
-    // Decoded RADE speech goes into its own output-rate buffer. The drain
-    // timer mixes it with m_rxOutputBuffer sample-wise so both are heard
-    // simultaneously without doubling the fill rate. A dedicated resampler
-    // preserves the filter state independently from the main RX output
-    // resampler used by processMixedRxAudioData().
-    if (m_rxOutputRate.load() != DEFAULT_SAMPLE_RATE) {
-        if (!m_radeRxResampler)
-            m_radeRxResampler = std::make_unique<Resampler>(24000, m_rxOutputRate.load());
+    // Decoded overlay audio (RADE speech, C-QUAM stereo) has its own
+    // output-rate buffer, mixed with m_rxOutputBuffer by the drain timer.
+    // L and R are resampled separately: processStereoToStereo() downmixes,
+    // which would collapse C-QUAM stereo to mono.
+    const int outRate = m_rxOutputRate.load();
+    if (outRate != DEFAULT_SAMPLE_RATE) {
+        if (!m_radeRxResampler || !m_radeRxResamplerR) {
+            m_radeRxResampler = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+            m_radeRxResamplerR = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+        }
+        const int frames = static_cast<int>(pcm.size() / (2 * static_cast<int>(sizeof(float))));
+        if (frames <= 0) {
+            return;
+        }
         const auto* src = reinterpret_cast<const float*>(pcm.constData());
-        m_radeRxBuffer.append(
-            m_radeRxResampler->processStereoToStereo(
-                src, pcm.size() / (2 * static_cast<int>(sizeof(float)))));
+        std::vector<float> left(static_cast<size_t>(frames));
+        std::vector<float> right(static_cast<size_t>(frames));
+        for (int i = 0; i < frames; ++i) {
+            left[static_cast<size_t>(i)] = src[2 * i];
+            right[static_cast<size_t>(i)] = src[2 * i + 1];
+        }
+        const QByteArray outL = m_radeRxResampler->process(left.data(), frames);
+        const QByteArray outR = m_radeRxResamplerR->process(right.data(), frames);
+        const qsizetype n = std::min(outL.size(), outR.size()) / static_cast<qsizetype>(sizeof(float));
+        QByteArray stereo(n * 2 * static_cast<qsizetype>(sizeof(float)), Qt::Uninitialized);
+        const auto* l = reinterpret_cast<const float*>(outL.constData());
+        const auto* r = reinterpret_cast<const float*>(outR.constData());
+        auto* dst = reinterpret_cast<float*>(stereo.data());
+        for (qsizetype i = 0; i < n; ++i) {
+            dst[2 * i] = l[i];
+            dst[2 * i + 1] = r[i];
+        }
+        m_radeRxBuffer.append(stereo);
     } else {
         m_radeRxBuffer.append(pcm);
     }
