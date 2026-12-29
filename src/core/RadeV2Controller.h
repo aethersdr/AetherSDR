@@ -122,6 +122,10 @@ private:
     bool m_elsewhere{false};  // another client provides RAD2; the session waits
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_txActive{false};
+    // Overs are numbered, because a stalled codec can still be in an earlier one when
+    // the operator keys again. m_codecOver is the last one it has begun.
+    quint64 m_over{0};
+    quint64 m_codecOver{0};
     bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.

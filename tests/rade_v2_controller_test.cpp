@@ -286,20 +286,26 @@ private slots:
     void aStalledCodecStillUnkeys()
     {
         Bench b;
+        const auto tick = [&b] { emit b.backend->waveformTxClock(b.backend->opened, 128, false); };
         b.key();
+        QTRY_VERIFY((tick(), b.backend->transmitBlocks > 0));
         StalledCodec stall(*b.controller);
         b.unkey();
         QVERIFY(b.keyed());
+        for (int i = 0; i < 20; ++i) { tick(); }  // the radio keeps asking
         QTRY_VERIFY_WITH_TIMEOUT(!b.keyed(), 1500);
         QCOMPARE(b.count(Action::EndTx), 0);
         QCOMPARE(b.count(Action::CancelTx), 1);
 
         // The operator keys again; then the codec wakes and reports the old tail.
         b.key();
+        const int sent = b.backend->transmitBlocks;
         stall.resume();
         QTest::qWait(200);
         QVERIFY2(b.keyed(), "the previous over's tail ended the new one");
         QCOMPARE(b.count(Action::EndTx), 0);
+        QVERIFY2(b.backend->transmitBlocks == sent, "the previous over's audio went out in the new one");
+        QTRY_VERIFY((tick(), b.backend->transmitBlocks > sent));
     }
 
     void anotherTxSliceIsLeftAlone()
