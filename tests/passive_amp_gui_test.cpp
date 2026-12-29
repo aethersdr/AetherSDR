@@ -804,7 +804,35 @@ void meters()
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
-           && sMeter.toolTip().isEmpty() && sMeter.accessibleDescription().isEmpty());
+           && sMeter.toolTip().isEmpty()
+           && sMeter.accessibleDescription()
+                  == QStringLiteral("Signal strength meter, shows S-units or TX power"));
+    // On a dBFS radio the relative level arrives every 100 ms; the qualifier's
+    // description must survive it, and clearing the qualifier must give the
+    // relative level's own description, not a stale one.
+    {
+        SMeterWidget relative;
+        relative.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        relative.setRelativeLevel(-60.0f, 1);
+        relative.setRelativeLevel(-58.0f, 1);
+        report("S-meter, dBFS radio: the estimate's description survives the relative level",
+               relative.accessibleDescription().contains(QStringLiteral("not measured"))
+               && relative.toolTip() == relative.accessibleDescription(),
+               relative.accessibleDescription().toStdString());
+        relative.setTxPowerQualifier(TxPowerQualifier::None);
+        report("S-meter, dBFS radio: clearing the qualifier gives the relative description",
+               relative.accessibleDescription().contains(QStringLiteral("dBFS"))
+               && relative.toolTip().isEmpty(), relative.accessibleDescription().toStdString());
+        relative.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        relative.setLevel(-80.0f);
+        report("S-meter: the estimate's description survives a calibrated level too",
+               relative.accessibleDescription().contains(QStringLiteral("not measured")));
+        relative.setTxPowerQualifier(TxPowerQualifier::None);
+        report("S-meter: clearing it then gives the calibrated meter's description",
+               relative.accessibleDescription()
+                   == QStringLiteral("Signal strength meter, shows S-units or TX power"),
+               relative.accessibleDescription().toStdString());
+    }
 
     CrossNeedleMeterWidget cross;
     cross.setTransmitting(true);

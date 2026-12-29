@@ -79,6 +79,7 @@ SMeterWidget::SMeterWidget(QWidget* parent)
         s_accessibilityFactoryInstalled = true;
         QAccessible::installFactory(sMeterAccessibleFactory);
     }
+    updateDescription();
 
     QString geometryError;
     const SMeterGeometry loadedGeometry = SMeterGeometry::loadResource(&geometryError);
@@ -249,10 +250,8 @@ void SMeterWidget::setFaceTheme(AnalogMeterFaceTheme theme)
 
 void SMeterWidget::setLevel(float dbm) // a11y-check: skip -- settled update is timer-throttled
 {
-    if (m_relativeLevel) {
-        setAccessibleDescription(tr("Signal strength meter, shows S-units or TX power"));
-    }
     m_relativeLevel = false;
+    updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
     m_receiveMeterReadingActive = false;
     updateReceiveLevel(dbm);
@@ -296,9 +295,8 @@ void SMeterWidget::setRelativeLevel(std::optional<float> dbfs, int receiverId, c
     const bool reset = !m_relativeLevel || receiverId != m_relativeReceiver || !valid;
     const float value = valid ? *dbfs : -120.0f;
     if (reset) { m_peakDbm = value; m_peakHoldDbm = value; m_peakHoldTimerRunning = false; }
-    setAccessibleDescription(unavailableReason.isEmpty()
-        ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level") : unavailableReason);
     m_relativeLevel = true; m_relativeValid = valid; m_relativeReceiver = receiverId;
+    updateDescription();
     m_receiveMeterReadingActive = false;
     if (!valid) {
         m_levelDbm = value;
@@ -314,10 +312,8 @@ void SMeterWidget::setRelativeLevel(std::optional<float> dbfs, int receiverId, c
 void SMeterWidget::setReceiveMeterReading(
     const KiwiSdrProtocol::MeterReading& reading)
 {
-    if (m_relativeLevel) {
-        setAccessibleDescription(tr("Signal strength meter, shows S-units or TX power"));
-    }
     m_relativeLevel = false;
+    updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
     m_receiveMeterReading = reading;
     m_receiveMeterReadingActive = true;
@@ -498,6 +494,7 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
     m_relativeValid = live.m_relativeValid;
     m_relativeReceiver = live.m_relativeReceiver;
     m_relativeUnavailableReason = live.m_relativeUnavailableReason;
+    updateDescription();
     m_receiveMeterReading = live.m_receiveMeterReading;
     m_receiveMeterReadingActive = live.m_receiveMeterReadingActive;
     if (sourceChanged || usesUnavailableRxMeter()) {
@@ -1693,26 +1690,35 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
     if (qualifier == m_txQualifier) {
         return;
     }
-    if (m_txQualifier == TxPowerQualifier::None) {
-        m_unqualifiedDescription = accessibleDescription();
-    }
     m_txQualifier = qualifier;
-    const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
-        : qualifier == TxPowerQualifier::Measured ? "measured" : "";
+    const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated" : "";
     setProperty("txPowerQualifier", QString::fromLatin1(key));
-    const QString detail = qualifier == TxPowerQualifier::None ? QString()
-        : qualifier == TxPowerQualifier::Estimated
-            ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
-                 "No SWR is shown: the radio measures it at the amplifier input, "
-                 "not at the antenna.")
-            : tr("Transmit power is measured at the amplifier output. "
-                 "No SWR is shown: the radio measures it at the amplifier input, "
-                 "not at the antenna.");
-    setToolTip(detail);
-    setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
+    updateDescription();
     updateNeedleTarget();
     update();
     scheduleAccessibleValue();
+}
+
+// The tooltip and description from the receive source and the TX qualifier
+// together: every setter that changes either calls this.
+void SMeterWidget::updateDescription()
+{
+    const QString detail = m_txQualifier == TxPowerQualifier::Estimated
+        ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
+             "No SWR is shown: the radio measures it at the amplifier input, "
+             "not at the antenna.")
+        : QString();
+    const QString description = !detail.isEmpty() ? detail
+        : !m_relativeLevel ? tr("Signal strength meter, shows S-units or TX power")
+        : m_relativeUnavailableReason.isEmpty()
+            ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level")
+            : m_relativeUnavailableReason;
+    if (toolTip() != detail) {
+        setToolTip(detail);
+    }
+    if (accessibleDescription() != description) {
+        setAccessibleDescription(description);
+    }
 }
 
 // --- Peak hold configuration -------------------------------------------------

@@ -149,6 +149,7 @@ private:
     QString unavailableRxMeterLabel() const;
     QString sUnitsTextFor(float dbm) const;
     void scheduleAccessibleValue();
+    void updateDescription();
     void publishAccessibleValue();
     void rebuildBackgroundLayer();
     void drawPhysicalNeedle(QPainter& painter, const QPointF& pivot,
@@ -266,7 +267,6 @@ private:
     // change, and this forces a needle-target recompute plus repaint.
     TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
     bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
-    QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
     PaintedTextForTest m_multiScaleMarkedText;  // for tests
     QVector<QRectF> m_outsideLabelInk;  // for tests
