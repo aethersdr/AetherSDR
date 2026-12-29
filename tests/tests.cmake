@@ -11787,6 +11787,14 @@ if(Qt6WebSockets_FOUND)
              COMMAND freedv_reporter_message_test)
     set_tests_properties(freedv_reporter_message_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Which of the reporter server's bundled events make a spot. No network.
+    add_executable(freedv_bulk_update_test tests/freedv_bulk_update_test.cpp)
+    target_include_directories(freedv_bulk_update_test PRIVATE src)
+    target_link_libraries(freedv_bulk_update_test PRIVATE
+        aethercore Qt6::Core Qt6::Test
+    )
+    add_test(NAME freedv_bulk_update_test COMMAND freedv_bulk_update_test)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a
