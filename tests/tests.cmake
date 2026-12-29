@@ -6343,24 +6343,28 @@ add_test(NAME biquad_test COMMAND biquad_test)
 # Socket/device-free tests of the real optional wrappers. The local C API
 # substitutes only apply half-gain and expose sample counts; these tests do
 # not load a downloaded model, SDK pack or GPU and do not claim inference.
-add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
-set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-add_executable(nr_rate_domain_test
-    tests/nr_rate_domain_test.cpp
-    tests/nr_test_df_api.cpp
-    src/core/DeepFilterFilter.cpp
-    src/core/NvidiaAfxFilter.cpp
-    src/core/Resampler.cpp
-)
-target_compile_definitions(nr_rate_domain_test PRIVATE HAVE_DFNR HAVE_NVIDIA_AFX)
-target_include_directories(nr_rate_domain_test PRIVATE
-    src third_party/deepfilter/include third_party/r8brain)
-target_link_libraries(nr_rate_domain_test PRIVATE Qt6::Core ${CMAKE_DL_LIBS})
-set_target_properties(nr_rate_domain_test PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-rate-domain-tests")
-add_dependencies(nr_rate_domain_test nr_test_nvafx_api)
-add_test(NAME nr_rate_domain_test
-    COMMAND nr_rate_domain_test $<TARGET_FILE:nr_test_nvafx_api>)
+# Needs only the DeepFilterNet header: nr_test_df_api.cpp stands in for the
+# library, so this also runs when ENABLE_DFNR is OFF. Source packages may omit it.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/deepfilter/include/deep_filter.h")
+    add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
+    set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    add_executable(nr_rate_domain_test
+        tests/nr_rate_domain_test.cpp
+        tests/nr_test_df_api.cpp
+        src/core/DeepFilterFilter.cpp
+        src/core/NvidiaAfxFilter.cpp
+        src/core/Resampler.cpp
+    )
+    target_compile_definitions(nr_rate_domain_test PRIVATE HAVE_DFNR HAVE_NVIDIA_AFX)
+    target_include_directories(nr_rate_domain_test PRIVATE
+        src third_party/deepfilter/include third_party/r8brain)
+    target_link_libraries(nr_rate_domain_test PRIVATE Qt6::Core ${CMAKE_DL_LIBS})
+    set_target_properties(nr_rate_domain_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-rate-domain-tests")
+    add_dependencies(nr_rate_domain_test nr_test_nvafx_api)
+    add_test(NAME nr_rate_domain_test
+        COMMAND nr_rate_domain_test $<TARGET_FILE:nr_test_nvafx_api>)
+endif()
 
 if(ENABLE_SPECBLEACH)
     add_executable(specbleach_rate_domain_test
