@@ -3,6 +3,7 @@
 #include "gui/StatusBarDateTimeWidget.h"
 #include "gui/StatusBarLayout.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -14,6 +15,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QStringList>
 #include <QTimeZone>
 #include <QtTest>
 
@@ -104,7 +106,7 @@ private slots:
 
         clock.show();
         const int width = clock.minimumSizeHint().width();
-        clock.setGpsTime("2026-12-31", "00:59:59Z");
+        clock.setGpsTime("2026-12-31", "00:59:59Z", true);
         QLabel* time = label(clock, "UTC time");
         QVERIFY(time);
         QCOMPARE(time->text(), "00:59:59Z");
@@ -166,21 +168,36 @@ private slots:
         QVERIFY(time && date);
         const QDateTime sample(QDate(2004, 2, 29), QTime(11, 22, 33), QTimeZone::UTC);
         const QString gpsDay = Clock::format(sample, {}, QTimeZone::UTC, QLocale::system()).date;
-        clock.setGpsTime({}, "11:22:33Z");
+        const QDateTime midnight(QDate(2027, 1, 1), QTime(0, 0), QTimeZone::UTC);
+        QCOMPARE(Clock::gpsSample({}, "23:59:58Z", midnight.addSecs(1)), midnight.addSecs(-2));
+        QCOMPARE(Clock::gpsSample({}, "00:00:02Z", midnight.addSecs(-1)), midnight.addSecs(2));
+        QCOMPARE(Clock::gpsSample("2027-01-01", "23:59:58Z", midnight), midnight.addSecs(86398));
+
+        // A lock change carries cached fields, not a new time observation.
+        clock.setGpsTime("2004-02-29", "11:22:33Z", true);
+        QCOMPARE(date->text(), gpsDay);
+        QTRY_VERIFY_WITH_TIMEOUT(time->text() != "11:22:33Z", 3500);
+        clock.setGpsTime("2004-02-29", "11:22:33Z", false);
+        QVERIFY(date->text() != gpsDay);
+        clock.setGpsTime("2004-02-29", "11:22:33Z", true);
+        QCOMPARE(date->text(), gpsDay);
+        QVERIFY(time->text() != "11:22:33Z");
+
+        clock.setGpsTime({}, "11:22:33Z", true);
         QCOMPARE(time->text(), "11:22:33Z");
         for (const char* invalid : {"", "1:22:33Z", "11:22:33", "11:22:33Z ", "24:00:00Z", "00:60:00Z"}) {
-            clock.setGpsTime("2004-02-29", "11:22:33Z");
+            clock.setGpsTime("2004-02-29", "11:22:33Z", true);
             QCOMPARE(date->text(), gpsDay);
             QCOMPARE(time->text(), "11:22:33Z");
             const QDateTime before = QDateTime::currentDateTimeUtc();
-            clock.setGpsTime("2004-02-29", invalid);
+            clock.setGpsTime("2004-02-29", invalid, true);
             const QDateTime after = QDateTime::currentDateTimeUtc();
             QVERIFY(date->text() != gpsDay);
             QVERIFY(time->text() == before.toString("HH:mm:ss'Z'")
                     || time->text() == after.toString("HH:mm:ss'Z'"));
         }
-        clock.setGpsTime("2004-02-29", "11:22:33Z");
-        clock.setGpsTime("2004-02-29junk", "11:22:33Z");
+        clock.setGpsTime("2004-02-29", "11:22:33Z", true);
+        clock.setGpsTime("2004-02-29junk", "11:22:33Z", true);
         QVERIFY(date->text() != gpsDay);
     }
 
@@ -212,7 +229,7 @@ private slots:
         QAction* amPm = action(clock, "12-hour (AM/PM)");
         QVERIFY(amPm);
         amPm->trigger();
-        clock.setGpsTime("2026-12-31", "12:59:59Z");
+        clock.setGpsTime("2026-12-31", "12:59:59Z", true);
         layout->activate();
         QCOMPARE(clock.geometry(), reserved);
         QLabel* time = label(clock, "UTC time");
@@ -230,11 +247,24 @@ private slots:
         QVERIFY(menu);
         QTest::keyClick(&clock, Qt::Key_Menu);
         QVERIFY(menu->isVisible());
+        QAccessibleInterface* accessibleMenu = QAccessible::queryAccessibleInterface(menu);
+        QVERIFY(accessibleMenu);
+        QStringList headings;
+        for (int i = 0; i < accessibleMenu->childCount(); ++i) {
+            QAccessibleInterface* item = accessibleMenu->child(i);
+            QVERIFY(item);
+            if (item->role() == QAccessible::Heading) {
+                QVERIFY(!item->state().disabled && !item->state().invisible);
+                QVERIFY(!item->rect().isEmpty());
+                headings.append(item->text(QAccessible::Name));
+            }
+        }
+        QCOMPARE(headings, QStringList({"Time zone", "Format"}));
         menu->close();
         QTest::keyClick(&clock, Qt::Key_F10, Qt::ShiftModifier);
         QVERIFY(menu->isVisible());
         menu->close();
-        for (QLabel* row : clock.findChildren<QLabel*>()) {
+        for (QLabel* row : clock.findChildren<QLabel*>(Qt::FindDirectChildrenOnly)) {
             QVERIFY(row->testAttribute(Qt::WA_TransparentForMouseEvents));
             const QPoint point = row->geometry().center();
             QContextMenuEvent event(QContextMenuEvent::Mouse, point, clock.mapToGlobal(point));

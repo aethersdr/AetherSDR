@@ -3,6 +3,8 @@
 #include "StatusBarCompactLabel.h"
 #include "core/AppSettings.h"
 
+#include <QAccessible>
+#include <QAccessibleObject>
 #include <QAction>
 #include <QActionGroup>
 #include <QContextMenuEvent>
@@ -14,18 +16,57 @@
 #include <QLocale>
 #include <QMenu>
 #include <QPainter>
+#include <QPointer>
 #include <QStyle>
 #include <QStyleOptionFocusRect>
 #include <QTimeZone>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 namespace AetherSDR {
 namespace {
 
 const QString kClockKey = QStringLiteral("StatusBarClock");
 
-QDateTime gpsSample(const QString& date, const QString& time)
+// QMenu exposes actions to assistive technology, even for widget rows.
+// Give each non-selectable title a heading role in the menu tree.
+class ClockMenuHeading final : public QAccessibleObject {
+public:
+    ClockMenuHeading(QWidgetAction* action, QLabel* label)
+        : QAccessibleObject(action), m_label(label) {}
+
+    QAccessible::Role role() const override { return QAccessible::Heading; }
+    QAccessible::State state() const override
+    {
+        QAccessible::State result;
+        result.invisible = !m_label || !m_label->isVisible();
+        return result;
+    }
+    QString text(QAccessible::Text kind) const override
+    {
+        return m_label && kind == QAccessible::Name ? m_label->text() : QString();
+    }
+    QRect rect() const override
+    {
+        return m_label ? QRect(m_label->mapToGlobal(QPoint()), m_label->size()) : QRect();
+    }
+    QAccessibleInterface* parent() const override
+    {
+        return m_label ? QAccessible::queryAccessibleInterface(m_label->parentWidget()) : nullptr;
+    }
+    int childCount() const override { return 0; }
+    QAccessibleInterface* child(int) const override { return nullptr; }
+    int indexOfChild(const QAccessibleInterface*) const override { return -1; }
+
+private:
+    QPointer<QLabel> m_label;
+};
+
+} // namespace
+
+QDateTime StatusBarDateTimeWidget::gpsSample(const QString& date, const QString& time,
+                                            const QDateTime& receivedUtc)
 {
     const QString pattern = QStringLiteral("HH:mm:ss'Z'");
     const QTime parsed = QTime::fromString(time, pattern);
@@ -33,17 +74,26 @@ QDateTime gpsSample(const QString& date, const QString& time)
         return {};
     }
 
-    // A time-only receiver uses the computer's UTC day. An explicit date
-    // must be valid before either part of the sample can be trusted.
-    const QDate day = date.isEmpty() ? QDateTime::currentDateTimeUtc().date()
-                                     : QDate::fromString(date, Qt::ISODate);
-    if (!date.isEmpty() && day.toString(Qt::ISODate) != date) {
+    // A time-only report can straddle midnight with the computer. Choose
+    // the nearest UTC day, but never adjust an explicit receiver date.
+    if (date.isEmpty()) {
+        constexpr int kHalfDayMs = 12 * 60 * 60 * 1000;
+        const int delta = receivedUtc.time().msecsTo(parsed);
+        QDate day = receivedUtc.date();
+        if (delta > kHalfDayMs) {
+            day = day.addDays(-1);
+        } else if (delta < -kHalfDayMs) {
+            day = day.addDays(1);
+        }
+        return QDateTime(day, parsed, QTimeZone::UTC);
+    }
+
+    const QDate day = QDate::fromString(date, Qt::ISODate);
+    if (day.toString(Qt::ISODate) != date) {
         return {};
     }
     return QDateTime(day, parsed, QTimeZone::UTC);
 }
-
-} // namespace
 
 StatusBarDateTimeWidget::StatusBarDateTimeWidget(QWidget* parent)
     : QWidget(parent), m_date(new QLabel(this)), m_time(new QLabel(this)),
@@ -76,7 +126,16 @@ StatusBarDateTimeWidget::StatusBarDateTimeWidget(QWidget* parent)
     m_menu->setObjectName(QStringLiteral("statusBarClockMenu"));
     const auto addChoice = [this](const QString& title, const QString& first,
                                   const QString& second, bool useSecond) {
-        m_menu->addAction(title)->setEnabled(false);
+        // The application stylesheet paints native menu sections as lines.
+        // A label keeps the heading visible while a separator skips keyboard selection.
+        auto* heading = new QWidgetAction(m_menu);
+        auto* label = new QLabel(title, m_menu);
+        label->setContentsMargins(18, 4, 8, 4);
+        QAccessible::registerAccessibleInterface(new ClockMenuHeading(heading, label));
+        heading->setText(title);
+        heading->setSeparator(true);
+        heading->setDefaultWidget(label);
+        m_menu->addAction(heading);
         auto* group = new QActionGroup(m_menu);
         QAction* defaultAction = group->addAction(m_menu->addAction(first));
         QAction* alternate = group->addAction(m_menu->addAction(second));
@@ -87,7 +146,6 @@ StatusBarDateTimeWidget::StatusBarDateTimeWidget(QWidget* parent)
     };
     m_local = addChoice(tr("Time zone"), tr("UTC"), tr("Local"),
                         prefs.value("timeZone").toString() == QLatin1String("Local"));
-    m_menu->addSeparator();
     m_twelveHour = addChoice(tr("Format"), tr("24-hour"), tr("12-hour (AM/PM)"),
                              prefs.value("format").toString() == QLatin1String("12Hour"));
     m_menu->addSeparator();
@@ -153,20 +211,26 @@ StatusBarDateTimeWidget::Display StatusBarDateTimeWidget::format(
     return {locale.toString(display.date(), dateFormat), time};
 }
 
-void StatusBarDateTimeWidget::setGpsTime(const QString& date, const QString& time)
+void StatusBarDateTimeWidget::setGpsTime(const QString& date, const QString& time, bool eligible)
 {
-    const QDateTime sample = gpsSample(date, time);
-    if (sample != m_gpsUtc) {
-        m_gpsUtc = sample;
+    // Oscillator and partial GPS reports can repeat cached fields. Only
+    // a changed timestamp can restart the age, even after a loss of lock.
+    if (date != m_reportDate || time != m_reportTime) {
+        m_reportDate = date;
+        m_reportTime = time;
+        m_gpsUtc = gpsSample(date, time, QDateTime::currentDateTimeUtc());
         m_sampleAge.start();
-        refresh();
+    } else if (eligible == m_gpsEligible) {
+        return;
     }
+    m_gpsEligible = eligible;
+    refresh();
 }
 
 void StatusBarDateTimeWidget::refresh()
 {
-    const QDateTime utc = m_gpsUtc.isValid() ? m_gpsUtc.addMSecs(m_sampleAge.elapsed())
-                                              : QDateTime::currentDateTimeUtc();
+    const QDateTime utc = m_gpsEligible && m_gpsUtc.isValid()
+        ? m_gpsUtc.addMSecs(m_sampleAge.elapsed()) : QDateTime::currentDateTimeUtc();
     const Options options{m_local->isChecked(), m_twelveHour->isChecked(), m_showSeconds->isChecked()};
     const Display display = format(utc, options, QTimeZone::LocalTime, QLocale::system());
     m_date->setText(display.date);

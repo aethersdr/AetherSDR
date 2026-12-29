@@ -274,6 +274,8 @@ Right-click the date or time at the right end of the status bar. From the keyboa
 
 Changes take effect immediately. AetherSDR remembers these choices on this computer across radios. They affect only the status bar clock.
 
+The clock uses the computer’s time when GPS time is unavailable. When GPS becomes usable again, the clock accounts for time elapsed since the last report. If the receiver supplies only a time of day, AetherSDR uses the UTC date closest to the computer’s clock before converting to local time.
+
 ## Using the applet panel
 
 The applet panel holds the radio controls (S-Meter, RX, TX, Phone, P/CW, EQ and many more).

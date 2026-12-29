@@ -19,8 +19,10 @@ class StatusBarDateTimeWidget final : public QWidget {
 public:
     explicit StatusBarDateTimeWidget(QWidget* parent = nullptr);
 
-    // An empty time withdraws the sample. Some receivers supply only UTC time.
-    void setGpsTime(const QString& date, const QString& time);
+    // Lock and fix changes affect eligibility independently of sample arrival.
+    void setGpsTime(const QString& date, const QString& time, bool eligible);
+    static QDateTime gpsSample(const QString& date, const QString& time,
+                               const QDateTime& receivedUtc);
 
     struct Options {
         bool local = false;
@@ -50,6 +52,9 @@ private:
     QAction* m_local;
     QAction* m_twelveHour;
     QAction* m_showSeconds;
+    QString m_reportDate;
+    QString m_reportTime;
+    bool m_gpsEligible{false};
     QDateTime m_gpsUtc;
     QElapsedTimer m_sampleAge;
 };

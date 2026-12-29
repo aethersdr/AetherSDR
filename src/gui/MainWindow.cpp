@@ -2437,11 +2437,8 @@ MainWindow::MainWindow(QWidget* parent)
             && m_radioModel.gpsPositionValid();
         const bool lockedGpsdo = normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
             && m_radioModel.oscLocked();
-        if (m_radioModel.gpsTimeValid() && (usablePositionTime || lockedGpsdo)) {
-            m_statusClock->setGpsTime(m_radioModel.gpsDate(), m_radioModel.gpsTime());
-        } else {
-            m_statusClock->setGpsTime({}, {});
-        }
+        const bool eligible = m_radioModel.gpsTimeValid() && (usablePositionTime || lockedGpsdo);
+        m_statusClock->setGpsTime(m_radioModel.gpsDate(), m_radioModel.gpsTime(), eligible);
     };
     connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
     connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
