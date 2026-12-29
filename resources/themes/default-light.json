@@ -40,7 +40,8 @@
             "spectrum": "{color.gray.950}",
             "app":      "{color.gray.900}"
           },
-          "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8" },
+          "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8",
+                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" } },
           "canvas": {
             "background": "#7b7b7c",
             "dots":       "#501a2a3a"

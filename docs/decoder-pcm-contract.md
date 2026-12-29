@@ -137,8 +137,24 @@ fractional milliseconds until output rounding. Using the original end accounts
 for staged input; subtracting the measured converter delay keeps acoustic content
 aligned. WWV/WWVB's existing detector-delay compensation remains separate.
 
-Producer frames carry positions, not capture UTC. This preserves an arrival-based
-estimate and cannot establish radio, device, network or RF latency.
+Producer frames carry positions and the time they were handed over, not capture UTC.
+This preserves an arrival-based estimate and cannot establish radio, device, network
+or RF latency.
+
+### Capture time of a block
+
+`DecoderPcmBlock::captureMs` is the UTC time at which the block's first output sample
+was heard, for decoders that work in UTC slots. AetherClock does not use it.
+
+- Each frame's hand-over time minus its position gives an offset. Delivery can only make
+  it larger, so the adapter takes the smallest offset of the last 5 s of audio.
+- A frame that is late, or a stall that catches up within 5 s of audio, does not move it.
+- Audio that is lost without a discontinuity, as Flex DAX packets are, dates the blocks
+  after it early by the lost time, until 5 s of audio have passed. A sample clock that
+  runs slow is followed the same way.
+- Offsets are taken on the steady clock. A wall clock that is set takes effect with the
+  next frame.
+- A discontinuity starts over.
 
 ## Evidence boundary
 

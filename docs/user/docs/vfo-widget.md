@@ -21,7 +21,7 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 
 ### Tuning indicator (CW and RTTY)
 
-In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only.
+In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only. While the **DUP+** or **DUP−** badge shows, the indicator is hidden: click the badge to set simplex and it returns.
 
 - The pointer above the middle segment marks the pitch. One block lights up: **green** in the middle when you are within 20 Hz, **amber** to the side when you are off.
 - Each side segment covers 40 Hz. The filter sets how many there are: 7 at 150 Hz and wider, 5 at 100 Hz, 3 at 50 Hz.
@@ -120,7 +120,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 
 #### DSP
 
-The radio's own noise-reduction and filter toggles for the current mode, with level sliders where they apply: **NR**, **NB**, **ANF**, **NRL**, **NRS**, **RNN**, **NRF**, **ANFL**, **ANFT**, plus **APF** in CW and **MN** (manual notch) on radios that have it. Right-click a button for a quick parameter popup.
+The radio's own noise-reduction and filter toggles for the current mode, with level sliders where they apply: **NR**, **NB**, **ANF**, **NRL**, **ANFL**, the SmartSDR+ filters **NRS**, **RNN**, **NRF** and **ANFT**, plus **APF** in CW and **MN** (manual notch) on radios that have it. On a FlexRadio, filters the radio does not have or is not licensed for are dimmed, and the tooltip says why. Right-click a button for a quick parameter popup.
 
 On radios whose noise blanker runs in AetherSDR (Hermes-Lite 2 and ANAN-G2),
 **NB** cycles Off → **NB** → **NB2** → Off. NB2 rebuilds the blanked stretch
@@ -187,10 +187,6 @@ On the panadapter spectrum display, screen readers can read each adaptive filter
 - **DAX Ch** — Off, or a DAX audio channel. The list follows the radio's capacity (up to 8 channels).
 
 DAX IQ channels and the WFM satellite-data demodulator are in the panadapter's overlay **DAX** flyout, not on the flag. See [DAX Virtual Audio](./dax-virtual-audio.md) and [DAX IQ Streaming](./dax-iq-streaming.md).
-
-## Known issues
-
-- With **Client Side** recording, the slice recording stops capturing audio when you transmit, so your own transmission is not recorded ([#4141](https://github.com/aethersdr/AetherSDR/issues/4141)).
 
 ## Troubleshooting
 
