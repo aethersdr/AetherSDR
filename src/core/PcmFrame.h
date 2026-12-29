@@ -107,8 +107,9 @@ public:
     // time; DecoderPcmAdapter turns it into one.
     qint64 producedMs() const { return m_producedMs; }
     // The same moment on the steady clock, whose zero is arbitrary. The wall clock may be set at
-    // any time, so intervals between frames are measured on this one.
-    qint64 producedSteadyMs() const { return m_producedSteadyMs; }
+    // any time, so intervals between frames are measured on this one. It is producedNs() unless
+    // the producer gave its own time; a queue's age limit always uses producedNs().
+    qint64 producedSteadyMs() const { return m_givenSteadyMs.value_or(m_producedNs / 1'000'000); }
     bool current() const
     {
         return m_epoch && m_epoch->active.load(std::memory_order_acquire);
@@ -135,7 +136,7 @@ private:
     qint64 m_producedNs = 0;
     quint64 m_firstSample = 0;
     qint64 m_producedMs = 0;
-    qint64 m_producedSteadyMs = 0;
+    std::optional<qint64> m_givenSteadyMs;
     bool m_discontinuity = false;
 };
 
@@ -236,9 +237,7 @@ public:
         frame.m_firstSample = position;
         frame.m_producedMs = producedMs.value_or(QDateTime::currentMSecsSinceEpoch());
         // A caller that gives only the wall time says that the two clocks run together.
-        frame.m_producedSteadyMs = producedSteadyMs.value_or(producedMs.value_or(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count()));
+        frame.m_givenSteadyMs = producedSteadyMs ? producedSteadyMs : producedMs;
         frame.m_discontinuity = m_first || discontinuity;
         m_nextSample = position + count;
         m_first = false;
