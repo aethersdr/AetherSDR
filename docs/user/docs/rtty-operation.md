@@ -12,7 +12,7 @@ applies_to: ["FlexRadio", "Hermes-Lite 2"]
 
 :::
 
-RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, and the usual DAX and CAT path for external RTTY software. The decoder also works on the [Hermes-Lite 2](./hermes-lite-2.md).
+RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, [transmitting from the keyboard](#transmitting-from-the-pane) on a FlexRadio, and the usual DAX and CAT path for external RTTY software. On the [Hermes-Lite 2](./hermes-lite-2.md), **RTTY** mode receives with the same Mark and Shift geometry and opens the decoder; it does not transmit there.
 
 Squelch switches itself off when a slice enters RTTY, because it would break the decode, and AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
 
@@ -84,10 +84,30 @@ The list after **Sens** picks the receive decoder. One runs at a time, and the c
 
 - **AetherSDR** (default): AetherSDR's own decoder.
 - **fldigi**: the RTTY receiver of fldigi 4.2.13, built into AetherSDR. fldigi itself does not need to be installed or running.
+- **DeepRTTY**: a neural decoder for weak or fading signals. It decodes 45.45 baud with 170 Hz shift only, and its text comes about 2 seconds late. Not available on Intel Macs. See [DeepRTTY](#deeprtty).
 
-**Mark**, **Shift**, **Baud** and **REV** apply to both. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
+**Mark**, **Shift**, **Baud** and **REV** apply to every decoder. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
 
 With **fldigi** selected, a **⚙** button holds that decoder's own settings, and a label beside it shows how far its AFC (automatic frequency control) has moved from Mark. AFC follows a signal that is slightly off tune; it moves only the decoder, never the radio or the M and S lines. See [fldigi decoder settings](#fldigi-decoder-settings).
+
+#### DeepRTTY
+
+**DeepRTTY decodes only 45.45 baud with 170 Hz shift**, the usual amateur RTTY setting. For any other speed or shift, use the AetherSDR or fldigi decoder. **Mark** can have any value above 0 Hz.
+
+DeepRTTY ([e04/DeepRTTY](https://github.com/e04/DeepRTTY)) reads whole stretches of the signal at once, so it can copy stations that the other two decoders print only in pieces. That takes time:
+
+- Text appears about 2 seconds after it was sent.
+- After you tune, or change **REV** or **Mark**, it listens for about 7 seconds before the first text, and the stats bar says so. Tune first, then wait.
+- When a station finishes, wait for its last text before you tune, or change **REV** or **Mark**: text that has not appeared yet is lost. Allow about 3 seconds, or more with a longer [decode interval](#deeprtty-decoder-settings).
+- It takes some processor time, more than the other two decoders. If the stats bar keeps going back to **Listening** when you have not tuned or changed a setting, the computer may not be keeping up, and some text is lost. Choose a longer [decode interval](#deeprtty-decoder-settings).
+
+Its model is not part of the AetherSDR download. The first time you select DeepRTTY, AetherSDR downloads the model (about 14 MB) from its own published source and checks it; the stats bar shows the progress. **Cancel** stops the download, and **Retry** appears if it fails or you cancel it. A canceled download does not start again until you click **Retry**, switch to another decoder and back, or restart AetherSDR. After that the model is kept and works offline. If the stats bar shows **Model unavailable**, choose another decoder.
+
+If **Baud** or **Shift** is set to something else, the stats bar says so and no text is printed. Because the model gives no signal-to-noise figure, the bar shows how late the text is in place of the dB figure.
+
+A letter is colored by how sure the model is of it and of the last change between letters and figures before it, since one wrong change spoils everything that follows. DeepRTTY uses the usual rhythm of words and numbers as well as the tones, so on a very weak signal it can print a wrong letter that looks believable. Wait for the repeat before you trust a callsign.
+
+With the wrong **REV** it prints little or nothing.
 
 #### Starting settings
 
@@ -96,7 +116,7 @@ These suit most amateur RTTY and are the defaults. Tune so that both blocks of t
 | Setting | Start with | Change it when |
 |---|---|---|
 | **Mark** / **Shift** / **Baud** | 2125 / 170 / 45.45 | The station uses another shift or speed. |
-| **REV** | Off | The text is garbage. |
+| **REV** | Off | The text is garbage, or with DeepRTTY there is no text at all. |
 | **Sens** | 0 | Noise fills the pane. Raise it in small steps: every step hides some correct letters too. |
 | **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. Squelch can also cut parts of a strong station, sooner at higher speeds, with quiet audio or a very clean signal: turn both off. |
 
@@ -107,6 +127,31 @@ Like the [CW Decoder](./cw-decoder.md), the RTTY decoder follows the **selected 
 #### Closing and reopening the pane
 
 Closing the pane with **✕** turns the decoder off, and it stays closed on later RTTY slices. To bring it back, open **Settings → Radio Setup... → Phone & CW** and set **RTTY Decode** (in the **Digital** group) to **Enabled**.
+
+### Transmitting from the pane
+
+On a **FlexRadio**, the line under the received text transmits RTTY without other software. Other radios do not show the line.
+
+1. Set the slice to **RTTY** and make it the transmit slice. Check your frequency, antenna and **RF Power**.
+2. Type in the box. Nothing is sent yet.
+3. Press **Send** to send the text and return to receive, or **TX** to stay on the air while you type more. With nothing left to send, the radio sends the RTTY idle signal.
+4. End with **Stop**, or press **TX** again: the rest of the text and a new line go out, then the radio returns to receive.
+
+**Abort** returns to receive at once, and what was not sent stays in the box. Text appears among the received text, in its own color, as it goes out.
+
+**Mark**, **Shift**, **Baud** and **REV** are the decoder's, so you transmit on the tones you receive on. With **REV** off, mark goes out on the higher tone, as most stations send it. Changes to them take effect at the next transmission.
+
+RTTY runs the transmitter at full power for as long as it is on. Use a power your radio, amplifier and antenna can hold.
+
+The radio also returns to receive at once, keeping the unsent text, when:
+
+- nothing has been typed for the idle limit (30 seconds unless you change it);
+- the radio's transmit time-out is reached;
+- you close the pane or select another slice, the slice leaves RTTY, or another slice becomes the transmit slice;
+- you press another transmit control: **MOX**, **TUNE**, **ATU**, a CW key, a footswitch connected to the computer, or a program that keys over CAT. It does not transmit on the same press: use it again;
+- you press a footswitch or PTT connected to the radio itself. The radio then stays in transmit until you release it.
+
+A program connected over TCI, the voice keyer on this computer, AetherModem and the WSPR beacon do not start while RTTY is transmitting. One that was already waiting to key when RTTY started, for example for its transmit stream, ends the RTTY over when it keys, as another transmit control does, and does not transmit on that attempt either.
 
 ### Using external RTTY software
 
@@ -135,15 +180,45 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | Control | Options | What it does |
 |---|---|---|
 | **Mark** | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz | The slice's Mark tone, the same value as **Mark** on the VFO's **DSP** tab. A mark set there in 25 Hz steps (for example 2150 Hz) is listed as its own entry. |
-| **Shift** | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
+| **Shift** | 45, 50, 75, 85, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |
-| **Decoder** | **AetherSDR**, fldigi | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
-| **⚙** | — | The fldigi decoder's own settings. Shown only while **fldigi** is selected. |
+| **Decoder** | **AetherSDR**, fldigi, DeepRTTY | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
+| **⚙** | — | The selected decoder's own settings. Shown for **fldigi** and **DeepRTTY**. |
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
 | **✕** | — | Close the decoder pane |
+
+### Transmit controls
+
+| Control | Keys in the box | What it does |
+|---|---|---|
+| Text box | — | What is still to be sent. **Enter** sends a new line, **Backspace** removes the last character not yet sent. |
+| **TX** | **Ctrl-T** | Transmit: sends the text, then idles while you type. Pressed again, the same as **Stop**. |
+| **Stop** | **Ctrl-R** | Send the rest of the text and a new line, then return to receive |
+| **Send** | — | Transmit the text and return to receive |
+| **Abort** | **Esc** | Return to receive now and keep the text not yet sent |
+| **⚙** | — | The transmit settings below, while not transmitting |
+
+These keys work only while the text box has focus; pressing **TX** or **Send** puts it there. On macOS, use **Command** instead of **Ctrl**. **RTTY Transmit**, **RTTY Send**, **RTTY Stop** and **RTTY Abort** can also be mapped to a [key](./keyboard-shortcuts.md) or a [MIDI control](./midi-controller-mapping.md); none has a default key.
+
+### Transmit settings
+
+Saved for each radio. All but the last two are fldigi's own transmit settings.
+
+| Setting | Options | What it does |
+|---|---|---|
+| **Stop bits** | 1, **1.5**, 2 | Length of the stop signal after each character |
+| **Figures** | **US-TTY**, ITA2 | Which punctuation set to send |
+| **Unshift on space** | **On** / off | Send a shift to letters before every space, for receivers that return to letters after one |
+| **CR CR LF** | On / **off** | Send two carriage returns before each line feed |
+| **Auto CR LF** | **On** / off | Start a new line after **Auto CR LF after** characters (68–80, default 72) |
+| **LTRS at key-up** | 0–10 (default 2) | Letters-shift characters sent first, so receivers can synchronize |
+| **Shaped keying** | **On** / off | Round the edges between the tones for a narrower signal |
+| **Soft start** | On / **off** | Fade the tones in over **Soft start length** (0–500 ms, default 100). With **Shaped keying** on, they also fade out at the end. |
+| **Drive level** | −60 to 0 dBFS (default −4) | How hard the tones drive the radio's transmitter. It is not output power: set that with **RF Power**. Lower it if the ALC shows compression. |
+| **Unkey when idle for** | 5–180 s (default 30) | Return to receive after this long with nothing to send. It cannot be switched off. |
 
 ### fldigi decoder settings
 
@@ -161,6 +236,13 @@ These are fldigi's receive settings. Your choices are saved with the decoder.
 | **Lowercase** | On / **off** | Print the text in lowercase. |
 
 With **Squelch** off, AFC also follows noise and can drift away from Mark between transmissions. If you leave squelch off, turn **AFC** off too.
+
+### DeepRTTY decoder settings
+
+| Setting | Options | What it does |
+|---|---|---|
+| **Decode interval** | **1 s**, 2 s, 4 s | How often the last 6 seconds are decoded. A longer interval takes less processor time, and the text comes later: about 4 seconds at 2 s and 7 seconds at 4 s. 4 s is the longest, because each decode must overlap the one before it within those 6 seconds. |
+| **Unshift on space** | **On** / off | Return to letters after every space. |
 
 ### Mark frequencies
 
@@ -188,10 +270,6 @@ With **Squelch** off, AFC also follows noise and can drift away from Mark betwee
 | 20m | 14.080 – 14.100 MHz | RTTY activity center ~14.085 |
 | 15m | 21.080 – 21.100 MHz | RTTY ~21.085 |
 | 10m | 28.080 – 28.100 MHz | RTTY ~28.085 |
-
-## Known issues
-
-- The squelch threshold line can still appear on the panadapter in RTTY, although squelch is off in that mode ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
 
 ## Troubleshooting
 
@@ -231,7 +309,7 @@ The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift*
 
 1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
 2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
-3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round.
+3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round. With **DeepRTTY** the wrong REV shows as little or no text and **UNLOCK**, so try **REV** there too.
 4. If you use external software, verify the DAX channel is routing audio correctly.
 
 ## See also

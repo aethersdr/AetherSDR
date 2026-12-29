@@ -3,6 +3,7 @@
 #include "PeripheralLossAnnouncement.h"
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QWidget>
 #include <QPushButton>
 #include <QComboBox>
@@ -19,6 +20,7 @@ class HGauge;
 class AmpModel;
 class AccessoryPortRow;
 class PanelKey;
+class ContainerStatusLight;
 struct AmpPortInfo;
 
 // Applet for the 4O3A Power Genius XL (PGXL). setFloating() picks a
@@ -94,6 +96,13 @@ public:
     void setRadioConnected(bool connected);
     void setDirectFailureReason(const QString& reason);
 
+    // The connection light in the applet's title bar, which owns it: green
+    // direct, yellow through the radio, red with neither.
+    void setStatusLight(ContainerStatusLight* light);
+    // The amplifier (`direct`) or the radio answered. Pulses the light when
+    // that is the path in use.
+    void noteLinkActivity(bool direct);
+
     // Docked (applet rail) vs floating/canvas presentation. Driven by the
     // container's dockModeChanged — see the AMP entry in AppletPanel.
     void setFloating(bool floating);
@@ -126,7 +135,6 @@ protected:
 private:
     void buildUI();
     void buildExpandedUI();
-    void placeReadings();
     void updateVoltsLabel();
     void updateTempLabel();
     void updateValueLabels();
@@ -212,7 +220,7 @@ private:
     QLabel*  m_vddLabel{nullptr};      // "Vdd 50.0 V"
     QString  m_drainVoltsText{QStringLiteral("—")};
     QString  m_mainsVoltsText{QStringLiteral("—")};
-    QLabel*  m_sourceLabel{nullptr}; // bottom-right connection source
+    QPointer<ContainerStatusLight> m_statusLight; // in the container title bar
     bool     m_directConnected{false};
     QString  m_directFailureReason;
     PeripheralLossAnnouncement m_lossAnnouncement;
@@ -220,8 +228,6 @@ private:
 
     QWidget*     m_telemetryBox{nullptr};
     QGridLayout* m_telemetryGrid{nullptr};
-    // The presentation the readings were last placed for; -1 before the first.
-    int          m_readingsPlacedFloating{-1};
 
     QComboBox*   m_fanCombo{nullptr};
     QPushButton* m_operateBtn{nullptr};

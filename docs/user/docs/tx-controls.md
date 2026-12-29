@@ -36,7 +36,6 @@ These controls operate the radio. External Elecraft tuners have their own applet
   can train its predistortion against the output of an external linear
   amplifier rather than its own PA.
 
-
 Hover **RF Pwr** or **SWR** for a floating badge with the exact value
 (for example `12 W` or `1.12:1`). Forward power drops to zero as soon as you
 unkey, and SWR does not show a stale reading while you receive.
@@ -101,15 +100,14 @@ the Tuner Genius XL.
 
 ### ATU, MEM and pre-tuning
 
-
-
-
 - **MEM** shows the tuner's real memory state as the radio reports it, not
   just your last click.
 - ATU tune failures are reported in the status bar. Screen readers receive an
   immediate announcement, including when the status bar is hidden.
 - After a successful match, pressing **ATU** again at the same TX frequency
   requests bypass. At a different TX frequency, it starts a new matching cycle.
+- Releasing **MOX** during an ATU cycle returns the radio to receive, so it can
+  cut that cycle short.
 - On FlexRadio, selecting **XVTA**, **XVTB** or **XVTR** as the TX antenna dims
   **ATU**, **MEM** and the **Success**, **Byp** and **Mem** indicators. The
   internal ATU is outside that transmit path. **TUNE** remains available for
@@ -413,11 +411,6 @@ Right-click it to open the editor:
   duration (100–500 ms)
 - **Morse fields** — WPM (20–60), pitch (400–1200 Hz)
 - **Test intro / Test outro** — audition locally without keying
-
-## Known issues
-
-- With **Mic source** set to **PC**, transmit audio can be silent after startup until you switch the source to **BAL** and back to **PC** ([#5442](https://github.com/aethersdr/AetherSDR/issues/5442)).
-- On a remote FLEX-8600 over SmartLink, **TUNE** may not work while AetherSDR is connected to Genius peripherals (Antenna Genius, PGXL, TGXL) ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
 
 ## Troubleshooting
 

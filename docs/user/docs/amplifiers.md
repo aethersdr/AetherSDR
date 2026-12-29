@@ -301,8 +301,6 @@ changes the displayed history; polling chatter does not displace normal events. 
 continues collecting; **Resume** catches up. **Copy** and **Save…** export the
 visible paused log or the current buffer.
 
-
-
 *Settings and Debug. Station identifiers are redacted.*
 
 **NO RESPONSE** means the connection is open without valid amplifier replies.
@@ -358,7 +356,7 @@ backup and is never overwritten by Restore.
 
 > **Not yet validated on real hardware.** The KPA1500 support follows
 > Elecraft's published programming reference but has not been run against a
-> physical amplifier ([#4097](https://github.com/aethersdr/AetherSDR/issues/4097)).
+> physical amplifier.
 > Reports from owners are welcome.
 
 Add it with **Peripherals → Add → Elecraft KPA1500**, enter the amplifier's IP
@@ -592,8 +590,8 @@ The **LP-100A Meter** applet is in the **Metering** category and is
   program is already polling it; AetherSDR rides along instead of doubling
   the traffic), `NO DATA` (connected but the meter stopped answering) or
   `OFFLINE`. In both built-in themes, `LIVE` and `SHARED` use the green
-  checked toggle colors and `NO DATA` uses the amber ones. Each of these
-  three labels has at least 4.5:1 contrast against its background.
+  checked toggle colors, `NO DATA` uses the amber ones, and every pill state
+  has at least 4.5:1 contrast against its background.
 - The meter reports which range it is on but not its full-scale value. Right
   click the applet to set each range's full scale, or **Reset to defaults**.
 
@@ -625,7 +623,8 @@ The **LP-500/700 Meter** applet is in the **Metering** category:
   dimmed while the meter is not sending readings.
 - A status pill: `LIVE`, `NO DATA` (the meter is open on USB but sends no
   readings) or `OFFLINE` (the meter was unplugged; the tile stays, dimmed,
-  and comes back when the meter does).
+  and comes back when the meter does). In both built-in themes, every pill
+  state has at least 4.5:1 contrast against its background.
 
 Only one program can use the meter at a time. Close TelePost's LP 500 VM
 before connecting AetherSDR, and disconnect AetherSDR before starting LP 500
@@ -646,12 +645,6 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-
-## Known issues
-
-- The original 1K-FA briefly disconnects the radio's antenna path while it powers up, and AetherSDR does not yet hold off transmitting during that time ([#6231](https://github.com/aethersdr/AetherSDR/issues/6231)).
-
-- An SPE amplifier set to connect at startup shows connected but no data until you disconnect and reconnect it ([#4893](https://github.com/aethersdr/AetherSDR/issues/4893)).
 
 ## Troubleshooting
 

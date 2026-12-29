@@ -169,10 +169,11 @@ to appear outside FM.
 
 ### Antenna tuner
 
-On the IC-705 and IC-7300MK2, AetherSDR checks tuner status about every
-three seconds during a tune. If the radio refuses a status check while idle,
-AetherSDR checks again in about a minute. You can still use **ATU** during
-that wait. AetherSDR never starts a tune automatically to retry a status check.
+During a tune, AetherSDR checks tuner status about once a second, including
+while transmitting. On the IC-705 and IC-7300MK2, if the radio refuses a status
+check while idle, AetherSDR checks again in about a minute. You can still use
+**ATU** during that wait. AetherSDR never starts a tune automatically to retry
+a status check.
 
 ### Controllers
 
@@ -343,12 +344,6 @@ radio never reported as transmitting.
 - DAX, SmartLink or Multi-Flex.
 - Arbitrary extra receivers or panadapters beyond the model’s fixed hardware.
 - Anything a model has not been proven to support: those controls are hidden, dimmed with a reason, or refuse with a notice.
-
-## Known issues
-
-- On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
-- In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
 
 ## Troubleshooting
 

@@ -540,12 +540,6 @@ after every change.
 | Exciter | Odd, high Air 12, high Mix 40 % |
 | Reverb | Off |
 
-## Known issues
-
-- With the default AetherTX chain, transmit output can be well below the radio's rated power, and reaching full PEP needs a high **Trim** ([#2876](https://github.com/aethersdr/AetherSDR/issues/2876)).
-- Turning on **RN2** in AetherTX can sharply reduce your transmit audio level and RF output ([#4859](https://github.com/aethersdr/AetherSDR/issues/4859)).
-- With **Mic source** set to **PC**, transmit audio can be silent after startup until you switch the source to **BAL** and back to **PC** ([#5442](https://github.com/aethersdr/AetherSDR/issues/5442)).
-
 ## Troubleshooting
 
 ### You changed a knob and nothing happened
