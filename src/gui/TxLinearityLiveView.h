@@ -15,6 +15,9 @@ namespace AetherSDR {
 // spills over them on each side. Drawn from a txlin::LiveSnapshot and nothing
 // else. The spill is shown and never judged: it has one color at any level,
 // because no published limit fits speech.
+// AetherTX's own output is audio, and its frequencies are spaced as on the
+// other stages. The radio's output lies on both sides of the carrier, where
+// there are no octaves: that one is spaced evenly in Hz.
 class TxLinearityLiveView : public StageView
 {
     Q_OBJECT
@@ -53,6 +56,7 @@ private:
         double filterHighHz{0.0};
         double floorDb{-90.0};   // the foot of the scale
         bool filter{false};
+        bool octaves{false};     // audio: evenly spaced in octaves, as on the EQ
         bool others{false};      // another signal was on the port
 
         bool operator==(const Frame&) const = default;

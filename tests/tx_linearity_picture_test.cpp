@@ -91,6 +91,7 @@ class TxLinearityPictureTest : public QObject {
 
 private slots:
     void everythingStandsWhereItWasMeasured();
+    void audioIsSpacedInOctaves();
     void spillHasOneColorAtAnyLevel();
     void anUntrustedSpectrumIsGray();
     void onlyTheOperatorsSignalMovesThePicture();
@@ -123,6 +124,40 @@ void TxLinearityPictureTest::everythingStandsWhereItWasMeasured()
     QVERIFY(lit(4400.0, -42.0) > nothing + 80);
     QVERIFY(std::abs(lit(4400.0, -25.0) - nothing) < 40);
     QVERIFY(std::abs(lit(-3000.0, -48.0) - nothing) < 40);
+}
+
+void TxLinearityPictureTest::audioIsSpacedInOctaves()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    const auto octave = [&](double hz) { return view.xFor(2.0 * hz) - view.xFor(hz); };
+    // The radio's output has two sides of a carrier: evenly spaced.
+    view.setSnapshot(signal(-35.0));
+    (void)view.grab();
+    QVERIFY(std::abs(octave(2000.0) - 2.0 * octave(1000.0)) < 0.5);
+    QVERIFY(view.xFor(-3000.0) < view.xFor(0.0) - 20.0);
+
+    // Audio: every octave as wide as the next, and what is drawn stands there.
+    auto audio = signal(-35.0);
+    audio.source = txlin::LiveSource::AetherTxOutput;
+    view.setSnapshot(audio);
+    const QImage shot = view.grab().toImage();
+    QVERIFY(std::abs(octave(200.0) - octave(2000.0)) < 0.5);
+    QVERIFY(octave(200.0) > 30.0);
+    // The filter's lower wall stands clear of the edge, and 0 Hz has a place.
+    QVERIFY(view.xFor(100.0) > view.xFor(0.0) + 20.0);
+    QVERIFY(std::isfinite(view.xFor(0.0)) && view.xFor(-500.0) == view.xFor(0.0));
+    const auto lit = [&](double hz, double db) {
+        const QColor at = pixel(shot, {view.xFor(hz), view.yFor(db)});
+        return at.red() + at.green() + at.blue();
+    };
+    QVERIFY(lit(300.0, -12.0) > lit(4400.0, -12.0) + 80);
+    QVERIFY(lit(4400.0, -42.0) > lit(4400.0, -12.0) + 80);
+
+    // And back, when the radio is heard again.
+    view.setSnapshot(signal(-35.0));
+    (void)view.grab();
+    QVERIFY(view.xFor(-3000.0) < view.xFor(0.0) - 20.0);
 }
 
 void TxLinearityPictureTest::spillHasOneColorAtAnyLevel()

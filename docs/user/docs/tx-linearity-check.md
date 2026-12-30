@@ -83,7 +83,7 @@ Everything should drop by 10 dB together, so the spill **relative to your signal
 
 Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay with the time they were measured.
 
-The picture shows the frequencies around you, with the two bright walls of your transmit filter:
+The picture shows the frequencies around you, with the two bright walls of your transmit filter. For AetherTX's own output the frequencies are on a logarithmic scale, as on the EQ. The radio's output lies on both sides of your carrier, so there they are evenly spaced.
 
 - **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves. White is only a label. It does not mean good or bad, at any level.
