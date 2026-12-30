@@ -26,8 +26,8 @@ enum class TxFunctionOwner : std::uint8_t { Off = 0, Radio, AetherTx };
 
 // `aetherTxRunning` is what the strip would really run for audio that passes it,
 // before suppression: not "enabled and not BYPASS". BYPASS clears the stages'
-// enables once, so a stage switched on again runs, and ClientComp's rotator and
-// drive never stop. See aetherTxRotatorRunning / aetherTxCompressorRunning.
+// enables once, so a stage switched on again runs. ClientComp's rotator is a
+// function of its own: see AetherTxCompSwitches.
 struct TxFunctionInputs {
     bool aetherTxRunning = false;
     bool radioWanted = false;      // false where the radio cannot offer the stage
@@ -35,16 +35,27 @@ struct TxFunctionInputs {
 using TxProcessingInputs = std::array<TxFunctionInputs, kTxVoiceFunctionCount>;
 using TxProcessingOwners = std::array<TxFunctionOwner, kTxVoiceFunctionCount>;
 
-// ClientComp::process: the rotator and the drive run whatever its enable says.
-// Drive into ClientComp's limiter is a clipper, so it counts as compression.
-constexpr bool aetherTxRotatorRunning(int phaseRotatorStages) noexcept
-{
-    return phaseRotatorStages > 0;
-}
-constexpr bool aetherTxCompressorRunning(bool enabled, float driveDb, bool limiter) noexcept
-{
-    return enabled || (driveDb > 0.0f && limiter);
-}
+// What ClientComp is set to. Off, the strip leaves the whole stage out. On, its
+// curve compresses above 1:1; at 1:1 only gain into its limiter does, which is
+// a clipper. The rotator alone leaves the compression to the radio.
+struct AetherTxCompSwitches {
+    bool enabled = false;
+    float ratio = 1.0f;
+    float driveDb = 0.0f;
+    float makeupDb = 0.0f;
+    bool limiter = false;
+    int phaseRotatorStages = 0;
+
+    [[nodiscard]] constexpr bool rotatorRuns() const noexcept
+    {
+        return enabled && phaseRotatorStages > 0;
+    }
+    [[nodiscard]] constexpr bool compressionRuns() const noexcept
+    {
+        // Makeup follows Drive (ClientComp::process), so Drive counts twice.
+        return enabled && (ratio > 1.0f || (limiter && 2.0f * driveDb + makeupDb > 0.0f));
+    }
+};
 
 // The strip's clarity stage (ClientClarity) is a phase rotator and an envelope
 // clipper that removes its own overshoot, so it owns all three functions or,

@@ -16,6 +16,7 @@
 #include "core/dsp/FftwPlannerLock.h"
 #include "ClientEq.h"
 #include "ClientComp.h"
+#include "ClientCompOffState.h"
 #include "ClientGate.h"
 #include "ClientTube.h"
 #include "ClientPudu.h"
@@ -146,6 +147,7 @@ static void copyDfnrSettings(const DeepFilterFilter& source,
 
 namespace {
 constexpr qint64 kTxAutoRestartMinRuntimeMs = 60000;
+constexpr auto kClientCompTxVersionKey = "ClientCompTxVersion";
 constexpr qint64 kScopeEmitMinIntervalMs = 25;  // ~40 fps, per RX/TX source
 // The strip's "Waveform CE-SSB" panel renders at higher refresh than
 // the floating Waveform applet, so its dedicated post-chain emit
@@ -7118,9 +7120,37 @@ AudioEngine::TxChainOrder AudioEngine::txChainOrder() const
                                         : TxChainOrder::CompThenEq;
 }
 
+void AudioEngine::migrateClientCompOffState()
+{
+    auto& s = AppSettings::instance();
+    if (s.contains(kClientCompTxVersionKey)) return;
+    ClientCompOffState c;
+    c.enabled = s.value("ClientCompTxEnabled", "False").toString() == "True";
+    c.ratio = s.value("ClientCompTxRatio", c.ratio).toFloat();
+    c.makeupDb = s.value("ClientCompTxMakeupDb", c.makeupDb).toFloat();
+    c.driveDb = s.value("ClientCompTxDriveDb", c.driveDb).toFloat();
+    c.phaseRotatorStages = s.value("ClientCompTxPhaseRotatorStages", c.phaseRotatorStages).toInt();
+    c.limiterEnabled = s.value("ClientCompTxLimEnabled", "True").toString() == "True";
+    c.limiterCeilingDb = s.value("ClientCompTxLimCeilingDb", c.limiterCeilingDb).toFloat();
+    if (c.usedWhileOff()) {
+        qCInfo(lcAudioSummary) << "AetherTX Compressor: off now includes Drive, Phase and the limiter."
+                        << "This one was off with them in use, so it is on at 1:1 to sound the"
+                        << "same. Before: ratio" << c.ratio << "makeup" << c.makeupDb
+                        << "dB, drive" << c.driveDb << "dB (now the makeup)";
+        c.keepSound();
+        s.setValue("ClientCompTxEnabled", "True");
+        s.setValue("ClientCompTxRatio", QString::number(c.ratio));
+        s.setValue("ClientCompTxMakeupDb", QString::number(c.makeupDb));
+        s.setValue("ClientCompTxDriveDb", QString::number(c.driveDb));
+    }
+    s.setValue(kClientCompTxVersionKey, "2");
+    s.save();
+}
+
 void AudioEngine::loadClientCompSettings()
 {
     if (!m_clientCompTx) return;
+    migrateClientCompOffState();
     auto& s = AppSettings::instance();
     m_clientCompTx->setEnabled(
         s.value("ClientCompTxEnabled", "False").toString() == "True");

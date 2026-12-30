@@ -1447,13 +1447,14 @@ void MainWindow::wireHostModulatedVoiceChain()
         if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
             const ClientEq* eqTx = m_audio->clientEqTx();
             const ClientCfc* cfcTx = m_audio->clientCfcTx();
+            const AetherTxCompSwitches compSwitches{
+                comp->isEnabled(), comp->ratio(), comp->driveDb(), comp->makeupDb(),
+                comp->limiterEnabled(), comp->phaseRotatorStages()};
             const quint8 chain = aetherTxRunningMask(
-                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
-                comp->driveDb(), comp->limiterEnabled(), cfcTx && cfcTx->isEnabled());
+                eqTx && eqTx->isEnabled(), compSwitches, cfcTx && cfcTx->isEnabled());
             const bool aetherVoice = m_audio->clientClarityTxRuns();
             m_appletPanel->phoneCwApplet()->setAetherTxCompression(
-                aetherTxCompressorRunning(comp->isEnabled(), comp->driveDb(), comp->limiterEnabled()),
-                aetherVoice);
+                compSwitches.compressionRuns(), aetherVoice);
             txp->setAetherTxRunning(static_cast<quint8>(chain | (aetherVoice ? kTxClarityMask : 0u)));
         }
 

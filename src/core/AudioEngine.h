@@ -742,6 +742,9 @@ public:
     TxChainOrder txChainOrder() const;
 
     void loadClientCompSettings();
+    // Settings from before the Compressor's switch covered its Drive, Phase and
+    // limiter keep their sound, once (ClientCompOffState.h).
+    void migrateClientCompOffState();
     void loadClientCompRxSettings();
     void saveClientCompRxSettings() const;
     void saveClientCompSettings() const;

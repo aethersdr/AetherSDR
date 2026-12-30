@@ -167,6 +167,15 @@ void ClientComp::reset() noexcept
     }
 }
 
+void ClientComp::restMeters() noexcept
+{
+    m_meters.inputPeakDb.store(-120.0f, std::memory_order_relaxed);
+    m_meters.outputPeakDb.store(-120.0f, std::memory_order_relaxed);
+    m_meters.gainReductionDb.store(0.0f, std::memory_order_relaxed);
+    m_meters.limiterGrDb.store(0.0f, std::memory_order_relaxed);
+    m_meters.limiterActive.store(false, std::memory_order_relaxed);
+}
+
 float ClientComp::inputPeakDb() const noexcept
 { return m_meters.inputPeakDb.load(std::memory_order_relaxed); }
 float ClientComp::outputPeakDb() const noexcept
@@ -274,6 +283,8 @@ ClientComp::BlockControls ClientComp::blockControls() noexcept
     recacheIfDirty();
     BlockControls c;
     c.enabled = m_atomics.enabled.load(std::memory_order_acquire);
+    c.ratio = m_atomics.ratio.load(std::memory_order_relaxed);
+    c.makeupDb = m_atomics.makeupDb.load(std::memory_order_relaxed);
     c.driveDb = m_cached.driveDb;
     c.phaseRotatorStages = m_cached.phaseRotatorStages;
     c.limiterEnabled = m_cached.limEnabled;
@@ -308,11 +319,10 @@ void ClientComp::process(float* interleaved, int frames, int channels,
     // symmetrize asymmetric voice peaks; the drive gain then pushes
     // more material across the threshold so the existing comp curve
     // engages harder and the brickwall limiter below contains the
-    // resulting hot peaks. These run independent of the comp's enabled
-    // flag — they're a useful pair even when the comp curve itself is
-    // bypassed (Drive + Limiter alone is the simplest broadcast PAPR
-    // setup). Their work happens *before* the input peak meter so the
-    // GR readout reflects the comp's workload at the boosted level.
+    // resulting hot peaks. In here they do not look at the comp's enabled
+    // flag; AetherTX does not call process() for a stage that is off. Their
+    // work happens *before* the input peak meter so the GR readout reflects
+    // the comp's workload at the boosted level.
     if (!skipRotator && controls.phaseRotatorStages > 0 && m_phaseRotator) {
         m_phaseRotator->process(interleaved, frames, channels);
     }

@@ -1,5 +1,6 @@
 #include "core/ClientClarity.h"
 #include "core/ClientComp.h"
+#include "core/ClientCompOffState.h"
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/ClientPudu.h"
@@ -18,6 +19,7 @@
 #include <QByteArray>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1640,6 +1642,208 @@ void testClarityOffIsTheStripWithoutIt()
                && !off.processor.lastStripFacts().ran(AetherSDR::TxVoiceFunction::Cessb));
 }
 
+// ── The Compressor's switch ─────────────────────────────────────────────
+// The strip with one compressor in it, float in and float out of the stages.
+struct CompRig {
+    AetherSDR::ClientComp comp;
+    TxVoiceProcessor processor;
+    bool prepared{false};
+
+    explicit CompRig(bool withStage = true)
+    {
+        TxVoiceProcessor::Processors p;
+        p.comp = withStage ? &comp : nullptr;
+        processor.setProcessors(p);
+        prepared = processor.prepare(TxVoiceProcessor::kDspRate, 4096);
+        processor.setMeasurementCaptureEnabled(true);
+        processor.setStageOrder(static_cast<uint64_t>(TxVoiceProcessor::Stage::Comp));
+    }
+    void set(const AetherSDR::ClientCompOffState& c)
+    {
+        comp.setEnabled(c.enabled);
+        comp.setRatio(c.ratio);
+        comp.setMakeupDb(c.makeupDb);
+        comp.setDriveDb(c.driveDb);
+        comp.setPhaseRotatorStages(c.phaseRotatorStages);
+        comp.setLimiterEnabled(c.limiterEnabled);
+        comp.setLimiterCeilingDb(c.limiterCeilingDb);
+    }
+    std::vector<float> run(const std::vector<float>& in)
+    {
+        QByteArray out;
+        prepared = processor.processFloat48(in.data(), static_cast<int>(in.size() / 2), out) && prepared;
+        const QByteArray& f = processor.postChannelStripFloat48Stereo();
+        const auto* s = reinterpret_cast<const float*>(f.constData());
+        return {s, s + f.size() / static_cast<int>(sizeof(float))};
+    }
+};
+
+// 10 ms of a lopsided voice-like sound: silence, quiet, and well over full scale.
+std::vector<float> compInput(int block)
+{
+    constexpr int kFrames = 480;
+    constexpr std::array<double, 5> kLevels{0.0, 0.05, 0.4, 1.4, 0.2};
+    const double level = kLevels[static_cast<std::size_t>(block / 4) % kLevels.size()];
+    std::vector<float> x(2 * kFrames);
+    for (int i = 0; i < kFrames; ++i) {
+        const double t = (block * kFrames + i) / 48000.0;
+        const double v = level * (0.6 * std::sin(2.0 * M_PI * 220.0 * t)
+                                  + 0.3 * std::sin(2.0 * M_PI * 440.0 * t + 0.9)
+                                  + 0.1 * std::sin(2.0 * M_PI * 1900.0 * t));
+        x[2 * static_cast<std::size_t>(i)] = static_cast<float>(v);
+        x[2 * static_cast<std::size_t>(i) + 1] = static_cast<float>(v);
+    }
+    return x;
+}
+
+void testCompOffIsTheStripWithoutIt()
+{
+    CompRig off;
+    CompRig without(false);
+    off.set({.enabled = false, .driveDb = 12.0f, .phaseRotatorStages = 4,
+             .limiterEnabled = true, .limiterCeilingDb = -20.0f});
+    bool same = true;
+    bool idle = true;
+    for (int i = 0; i < 40; ++i) {
+        const std::vector<float> in = compInput(i);
+        const std::vector<float> out = off.run(in);
+        same = same && out == in && out == without.run(in);
+        const AetherSDR::TxStripFacts facts = off.processor.lastStripFacts();
+        idle = idle && facts.passesStrip && facts.ranMask == 0 && facts.suppressedMask == 0;
+    }
+    report("compressor off: Drive, Phase and limiter are out of the audio too",
+           same && off.prepared && without.prepared);
+    report("compressor off: the facts name nothing of it", idle);
+}
+
+// Settings from before "off means off": the samples a stage that was off
+// made then, against those the same settings make now, as migrated.
+void testMigratedCompSoundsTheSame()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    bool sameAudio = true;
+    bool sameFacts = true;
+    int cases = 0;
+    for (const float drive : {0.0f, 0.5f, 6.0f, 18.0f}) {
+        for (const int phase : {0, 1, 4, 6}) {
+            for (const bool limiter : {false, true}) {
+                for (const float ceiling : {-1.0f, -9.5f}) {
+                    for (const unsigned held : {0u, 1u << AetherSDR::txIndex(F::PhaseRotator),
+                                                1u << AetherSDR::txIndex(F::Compressor)}) {
+                        AetherSDR::ClientCompOffState saved{
+                            .enabled = false, .ratio = 4.0f, .makeupDb = 9.0f, .driveDb = drive,
+                            .phaseRotatorStages = phase, .limiterEnabled = limiter,
+                            .limiterCeilingDb = ceiling};
+                        if (!saved.usedWhileOff()) {
+                            continue;
+                        }
+                        // What the strip did then with a stage that was off.
+                        CompRig then;
+                        then.set(saved);
+                        const bool rotator = phase > 0;
+                        const bool compression = drive > 0.0f && limiter;
+                        const bool skipRotator =
+                            rotator && (held >> AetherSDR::txIndex(F::PhaseRotator) & 1u);
+                        const bool skipCompression =
+                            compression && (held >> AetherSDR::txIndex(F::Compressor) & 1u);
+
+                        saved.keepSound();
+                        CompRig now;
+                        now.set(saved);
+                        now.processor.setRadioHeldFunctions(static_cast<std::uint8_t>(held));
+                        for (int i = 0; i < 24; ++i) {
+                            const std::vector<float> in = compInput(i);
+                            std::vector<float> before = in;
+                            then.comp.process(before.data(), 480, 2, skipRotator, skipCompression);
+                            const std::vector<float> after = now.run(in);
+                            sameAudio = sameAudio && now.prepared && after.size() == before.size()
+                                && std::memcmp(after.data(), before.data(),
+                                               before.size() * sizeof(float)) == 0;
+                            const AetherSDR::TxStripFacts f = now.processor.lastStripFacts();
+                            sameFacts = sameFacts
+                                && f.ran(F::PhaseRotator) == (rotator && !skipRotator)
+                                && f.suppressed(F::PhaseRotator) == skipRotator
+                                && f.ran(F::Compressor) == (compression && !skipCompression)
+                                && f.suppressed(F::Compressor) == skipCompression;
+                        }
+                        ++cases;
+                    }
+                }
+            }
+        }
+    }
+    report("a compressor that was off with Drive, Phase or a limiter: same samples as migrated",
+           sameAudio && cases > 100);
+    report("... and the same functions left to the radio", sameFacts);
+}
+
+void testCompSwitchDoesNotClick()
+{
+    CompRig rig;
+    const AetherSDR::ClientCompOffState settings{
+        .enabled = true, .ratio = 1.0f, .makeupDb = 12.0f, .driveDb = 0.0f,
+        .phaseRotatorStages = 0, .limiterEnabled = true, .limiterCeilingDb = -1.0f};
+    rig.set(settings);
+    // 100 Hz at 0.2: 0.0026 a sample at most, 0.0104 with the 12 dB.
+    const auto tone = [](int block) {
+        std::vector<float> x(2 * 128);
+        for (int i = 0; i < 128; ++i) {
+            const double t = (block * 128 + i) / 48000.0;
+            x[2 * static_cast<std::size_t>(i)] = x[2 * static_cast<std::size_t>(i) + 1] =
+                static_cast<float>(0.2 * std::cos(2.0 * M_PI * 100.0 * t));
+        }
+        return x;
+    };
+    double worst = 0.0;
+    double last = 0.0;
+    bool loudAtOnce = false;
+    bool passesWhenOff = false;
+    bool meterMoved = false;
+    bool meterRests = false;
+    for (int block = 0; block < 60; ++block) {
+        // Off at the crest of the tone, where a cut would be largest; then on.
+        if (block == 15) rig.comp.setEnabled(false);
+        if (block == 30) rig.comp.setEnabled(true);
+        const std::vector<float> in = tone(block);
+        const std::vector<float> out = rig.run(in);
+        if (block == 0) {
+            loudAtOnce = out[0] > 0.7f;  // nothing to fade from
+            last = static_cast<double>(out[0]);
+        }
+        for (std::size_t i = 0; i < out.size(); i += 2) {
+            worst = std::max(worst, std::abs(static_cast<double>(out[i]) - last));
+            last = static_cast<double>(out[i]);
+        }
+        if (block == 14) meterMoved = rig.comp.outputPeakDb() > -20.0f;
+        if (block == 20) {
+            passesWhenOff = out == in;
+            meterRests = rig.comp.outputPeakDb() <= -120.0f && rig.comp.inputPeakDb() <= -120.0f;
+        }
+    }
+    report("compressor switched while transmitting: no step in the audio", worst < 0.02,
+           QString::number(worst).toStdString());
+    report("... full strength from the first block of a stream", loudAtOnce);
+    report("... untouched audio once it is off", passesWhenOff);
+    report("... and its meters fall to rest", meterMoved && meterRests);
+
+    // On again it starts fresh: a limiter driven hard before would hold the
+    // level down for its release time.
+    CompRig hot;
+    hot.set(settings);
+    CompRig fresh;
+    fresh.set({.enabled = false, .ratio = 1.0f, .makeupDb = 12.0f});
+    for (int i = 0; i < 4; ++i) {
+        hot.run(std::vector<float>(2 * 480, 1.0f));
+    }
+    hot.comp.setEnabled(false);
+    const std::vector<float> quiet(2 * 480, 0.01f);
+    hot.run(quiet);
+    fresh.run(quiet);
+    hot.comp.setEnabled(true);
+    fresh.comp.setEnabled(true);
+    report("... and holds nothing from before", hot.run(quiet) == fresh.run(quiet));
+}
+
 void testClarityOnAddsItsDelayAndOwnsItsFunctions()
 {
     using F = AetherSDR::TxVoiceFunction;
@@ -1765,6 +1969,9 @@ void testClarityLeavesAWideFilterAlone()
 
 int main()
 {
+    testCompOffIsTheStripWithoutIt();
+    testMigratedCompSoundsTheSame();
+    testCompSwitchDoesNotClick();
     testClarityOffIsTheStripWithoutIt();
     testClarityOnAddsItsDelayAndOwnsItsFunctions();
     testClarityStepsAside();

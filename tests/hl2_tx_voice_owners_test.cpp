@@ -7,8 +7,8 @@
 //            over TCI in USB is indistinguishable from TCI voice and gets them
 //   T-OWN-3  AX.25 and QSO playback (Microphone past the strip): none; and the
 //            engine tags them so (AudioEngine::sendModemTxAudio)
-//   T-OWN-4  BYPASS is a one-shot disable: the strip's rotator keeps running, so
-//            the radio's rotator stays off while its EQ and compressor run
+//   T-OWN-4  BYPASS is a one-shot disable: the strip runs nothing, the
+//            Compressor's Phase and Drive included, and the radio's stages do
 //   T-OWN-5  a source change inside one transmission re-asserts nothing (a
 //            request waits for a new TX context); changes mid-over only stop
 //            stages; the strip told of the hold keeps the radio's stage to the
@@ -347,7 +347,7 @@ void ownBypass(AudioEngine& audio)
     comp->setDriveDb(0.0f);
     audio.setTxBypassed(true);
     check(!eq->isEnabled() && !comp->isEnabled(), "T-OWN-4: BYPASS cleared the strip's enables");
-    check(comp->phaseRotatorStages() == 4, "T-OWN-4: BYPASS left ClientComp's rotator on");
+    check(comp->phaseRotatorStages() == 4, "T-OWN-4: BYPASS keeps the Phase setting");
 
     // The strip as AudioEngine builds it, on these processors.
     TxVoiceProcessor proc;
@@ -364,22 +364,28 @@ void ownBypass(AudioEngine& audio)
     }
     proc.processCapturedInt16(pcm);
     const TxStripFacts facts = proc.lastStripFacts();
-    check(facts.passesStrip && facts.ran(F::PhaseRotator) && !facts.ran(F::Eq)
+    check(facts.passesStrip && !facts.ran(F::PhaseRotator) && !facts.ran(F::Eq)
               && !facts.ran(F::Compressor),
-          "T-OWN-4: under BYPASS the strip really ran its rotator only");
+          "T-OWN-4: under BYPASS the strip ran nothing, Phase included");
 
     Rig r(eqAndComp());
     r.feed(TxAudioSource::Microphone, facts);
-    check(!on(r.applied(), F::PhaseRotator), "T-OWN-4: the radio's rotator stays off (the strip's runs)");
     check(on(r.applied(), F::Eq) && on(r.applied(), F::Compressor),
           "T-OWN-4: the radio's EQ and compressor run (the strip's are bypassed)");
     r.tx.reset();
 
-    // Drive into the limiter is compression although the compressor is off.
+    // Drive into the limiter is compression at 1:1 too, while the stage is on.
     comp->setLimiterEnabled(true);
     comp->setDriveDb(6.0f);
+    comp->setRatio(1.0f);
     proc.processCapturedInt16(pcm);
-    check(proc.lastStripFacts().ran(F::Compressor), "T-OWN-4: drive + limiter counts as compression");
+    check(!proc.lastStripFacts().ran(F::Compressor), "T-OWN-4: Drive does not run in a stage that is off");
+    comp->setEnabled(true);
+    proc.processCapturedInt16(pcm);
+    check(proc.lastStripFacts().ran(F::Compressor) && proc.lastStripFacts().ran(F::PhaseRotator),
+          "T-OWN-4: switched on, drive into the limiter counts as compression at 1:1");
+    comp->setEnabled(false);
+    comp->setRatio(3.0f);
     comp->setDriveDb(0.0f);
     comp->setPhaseRotatorStages(0);
     audio.setTxBypassed(false);

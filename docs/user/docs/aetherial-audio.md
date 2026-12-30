@@ -40,6 +40,11 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 >   changed keeps its order without either stage. Old gate and de-esser
 >   settings are ignored.
 > - The compressor's **Drive** and **Phase** are saved in AetherTX profiles.
+> - AetherTX's **Compressor** is really off when it is off. Its **Drive**,
+>   **Phase** and **Limiter** used to run on. If you used one of them that way,
+>   the stage is now on at **Ratio** 1:1, with your Drive as **Makeup**, and
+>   sounds as before; an old profile does the same when you load it. The ratio
+>   and makeup it had saved are written to the log.
 
 <img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain stages Gate (selected), EQ, De-esser, Compressor, Tube, Exciter, Reverb and Final Output, with MIC and TX indicators, REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the gate's level graph with View (Level, Curve), Mode (Gate, Expander), RN2 and Peek controls, and six knobs: Thresh, Return, Hold, Release, Floor and Ratio." />
 
@@ -551,8 +556,9 @@ In AetherTX the picture shows what the compressor is doing to your voice:
   set the ratio (Shift for fine steps). The fader and the **Ratio** knob do the
   same.
 
-It moves only while the stage is on and hears you. Switched off, it turns gray;
-the limiter, Drive and Phase still work then, so the level meters stay live.
+It moves only while the stage is on and hears you. Switched off, it turns gray,
+and nothing of the stage is in your audio: the limiter, Drive and Phase are off
+too.
 With the system's reduced-motion setting on, it shows the readings without
 trails. A screen reader gets the reduction and the output level in words.
 

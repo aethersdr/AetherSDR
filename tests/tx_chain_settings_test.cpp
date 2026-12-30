@@ -16,6 +16,7 @@
 #include "core/ClientCfc.h"
 #include "core/ChannelStripPresets.h"
 #include "core/ClientClarity.h"
+#include "core/ClientComp.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/ClientMultiband.h"
 #include "core/ClientQuindarTone.h"
@@ -130,6 +131,9 @@ private slots:
     void theOldDefaultBecomesTheNewDefault();
     void aGateThatWasOnBecomesRn2Once();
     void aGateThatWasOffLeavesRn2Alone();
+    void aCompressorUsedWhileOffKeepsItsSoundOnce_data();
+    void aCompressorUsedWhileOffKeepsItsSoundOnce();
+    void anUntouchedCompressorStaysOff();
     void aFreshInstallGetsTheLookaheadLimiterOn();
     void aSavedFinalLimiterIsKept();
     void aTxProfileCarriesTheLookahead();
@@ -399,6 +403,111 @@ void TxChainSettingsTest::aGateThatWasOffLeavesRn2Alone()
     QVERIFY(!s.contains("ClientGateTxEnabled"));
     QVERIFY(!s.contains("ClientGateTxRatio"));
     QVERIFY(!s.value("AetherialTubePreampTx").toString().contains(QStringLiteral("\"rn2\":true")));
+}
+
+namespace {
+void saveComp(bool enabled, float drive, int phase, bool limiter, float ceiling)
+{
+    auto& s = AppSettings::instance();
+    s.remove("ClientCompTxVersion");  // as an older version left it
+    s.setValue("ClientCompTxEnabled", enabled ? "True" : "False");
+    s.setValue("ClientCompTxRatio", "4.5");
+    s.setValue("ClientCompTxMakeupDb", "7");
+    s.setValue("ClientCompTxThresholdDb", "-21");
+    s.setValue("ClientCompTxDriveDb", QString::number(drive));
+    s.setValue("ClientCompTxPhaseRotatorStages", QString::number(phase));
+    s.setValue("ClientCompTxLimEnabled", limiter ? "True" : "False");
+    s.setValue("ClientCompTxLimCeilingDb", QString::number(ceiling));
+    s.save();
+}
+void clearComp()
+{
+    auto& s = AppSettings::instance();
+    for (const char* key : {"Version", "Enabled", "Ratio", "MakeupDb", "ThresholdDb", "DriveDb",
+                            "PhaseRotatorStages", "LimEnabled", "LimCeilingDb"}) {
+        s.remove(QStringLiteral("ClientCompTx") + QLatin1String(key));
+    }
+    s.save();
+}
+}  // namespace
+
+// Off used to leave Drive, Phase and the limiter running. Whoever used them
+// that way gets the stage on at 1:1, once; what they do next is theirs.
+void TxChainSettingsTest::aCompressorUsedWhileOffKeepsItsSoundOnce_data()
+{
+    QTest::addColumn<float>("drive");
+    QTest::addColumn<int>("phase");
+    QTest::addColumn<bool>("limiter");
+    QTest::addColumn<float>("ceiling");
+    QTest::newRow("Drive") << 7.5f << 0 << false << -1.0f;
+    QTest::newRow("Phase") << 0.0f << 4 << true << -1.0f;
+    QTest::newRow("the limiter's ceiling") << 0.0f << 0 << true << -6.0f;
+}
+
+void TxChainSettingsTest::aCompressorUsedWhileOffKeepsItsSoundOnce()
+{
+    QFETCH(float, drive);
+    QFETCH(int, phase);
+    QFETCH(bool, limiter);
+    QFETCH(float, ceiling);
+    saveComp(false, drive, phase, limiter, ceiling);
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Compressor: off now includes.*ratio 4.5"));
+    auto& s = AppSettings::instance();
+    {
+        AudioEngine engine;
+        const ClientComp& c = *engine.clientCompTx();
+        QVERIFY(c.isEnabled());
+        QCOMPARE(c.ratio(), 1.0f);
+        QCOMPARE(c.makeupDb(), drive);
+        QCOMPARE(c.driveDb(), 0.0f);
+        QCOMPARE(c.phaseRotatorStages(), phase);
+        QCOMPARE(c.limiterEnabled(), limiter);
+        QCOMPARE(c.limiterCeilingDb(), ceiling);
+        QCOMPARE(c.thresholdDb(), -21.0f);
+    }
+    s.load();  // what is on disk, not the cache
+    QCOMPARE(s.value("ClientCompTxEnabled").toString(), QStringLiteral("True"));
+    // Switched off now, with Drive up: that is what the operator wants.
+    {
+        AudioEngine engine;
+        engine.clientCompTx()->setEnabled(false);
+        engine.clientCompTx()->setDriveDb(6.0f);
+        engine.saveClientCompSettings();
+    }
+    s.save();
+    s.load();
+    AudioEngine engine;
+    QVERIFY(!engine.clientCompTx()->isEnabled());
+    QCOMPARE(engine.clientCompTx()->driveDb(), 6.0f);
+    clearComp();
+}
+
+void TxChainSettingsTest::anUntouchedCompressorStaysOff()
+{
+    auto& s = AppSettings::instance();
+    const auto staysAsItIs = [&s](bool enabled) {
+        {
+            AudioEngine engine;
+            const ClientComp fresh;
+            QCOMPARE(engine.clientCompTx()->isEnabled(), enabled);
+            QCOMPARE(engine.clientCompTx()->limiterEnabled(), fresh.limiterEnabled());
+        }
+        s.load();
+        QVERIFY(s.contains("ClientCompTxVersion"));
+    };
+    // Never saved, and saved as shipped (another control writes the lot).
+    clearComp();
+    staysAsItIs(false);
+    saveComp(false, 0.0f, 0, true, ClientComp{}.limiterCeilingDb());
+    staysAsItIs(false);
+    // On is on: its ratio, Drive and makeup are what is heard.
+    saveComp(true, 6.0f, 4, true, -6.0f);
+    staysAsItIs(true);
+    AudioEngine engine;
+    QCOMPARE(engine.clientCompTx()->ratio(), 4.5f);
+    QCOMPARE(engine.clientCompTx()->driveDb(), 6.0f);
+    QCOMPARE(engine.clientCompTx()->makeupDb(), 7.0f);
+    clearComp();
 }
 
 namespace {

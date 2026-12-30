@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClientComp.h"
 #include "TxChainLayout.h"
 #include "TxStripFacts.h"
 
@@ -15,7 +16,6 @@ namespace AetherSDR {
 class ClientCfc;
 class ClientMultiband;
 class ClientClarity;
-class ClientComp;
 class ClientEq;
 class ClientFinalLimiter;
 class ClientPudu;
@@ -146,7 +146,7 @@ public:
 
     // What the channel strip really ran on the last block it processed, by
     // transmit voice function (TxProcessingPolicy.h): EQ, ClientComp's phase
-    // rotator, and its compression (enabled, or drive into the limiter), and
+    // rotator, and its compression (AetherTxCompSwitches), and
     // the CFC, each the twin of a radio stage. The
     // clarity stage counts as kTxClarityFunctions. A block that did not reach
     // the strip leaves passesStrip false.
@@ -222,6 +222,9 @@ private:
     void noteContentDelay(int frames48) noexcept;
     uint32_t nextDitherRandom24() noexcept;
     float nextTpdfDitherLsb() noexcept;
+    void processComp(float* samples, int frames, const ClientComp::BlockControls& controls,
+                     bool radioHoldsRotator, bool radioHoldsCompression,
+                     bool clarityRuns) noexcept;
     static int16_t quantizeTransportSample(
         float sample, float ditherLsb) noexcept;
 
@@ -261,6 +264,9 @@ private:
     // 0 without a stage that holds audio back.
     int m_contentDelay{0};
     bool m_cfcRan{false};         // in the last block
+    static constexpr int kCompFadeFrames = 240;  // 5 ms
+    int m_compWet{-1};            // 0 off .. kCompFadeFrames on; -1: nothing processed yet
+    std::vector<float> m_compDry;
     // The last Quindar tone, on the timeline of what goes out.
     std::int64_t m_toneFrom{0};
     std::int64_t m_toneTo{0};

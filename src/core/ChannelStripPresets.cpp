@@ -6,6 +6,7 @@
 #include "ClientMultiband.h"
 #include "ClientMultibandJson.h"
 #include "ClientComp.h"
+#include "ClientCompOffState.h"
 #include "ClientEq.h"
 #include "ClientClarity.h"
 #include "ClientClarityJson.h"
@@ -14,6 +15,7 @@
 #include "ClientPudu.h"
 #include "ClientReverb.h"
 #include "ClientTube.h"
+#include "LogManager.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -186,6 +188,36 @@ QString jstr(const QJsonObject& o, const QString& k,
 {
     const auto v = o.value(k);
     return v.isString() ? v.toString() : fallback;
+}
+
+// AetherTX's Compressor object. 2: off covers its Drive, Phase and limiter.
+constexpr int kCompVersion = 2;
+
+// An object from before that, changed so that it sounds as it did
+// (ClientCompOffState.h). Decided from what the object itself says.
+QJsonObject compWithItsSound(QJsonObject o)
+{
+    if (jnum(o, "version", 1) >= kCompVersion) return o;
+    ClientCompOffState c;
+    c.enabled = jbool(o, "enabled", true);
+    c.ratio = static_cast<float>(jnum(o, "ratio", static_cast<double>(c.ratio)));
+    c.makeupDb = static_cast<float>(jnum(o, "makeupDb", static_cast<double>(c.makeupDb)));
+    c.driveDb = static_cast<float>(jnum(o, "driveDb", 0.0));
+    c.phaseRotatorStages = static_cast<int>(std::clamp(jnum(o, "phaseRotatorStages", 0.0), 0.0, 6.0));
+    c.limiterEnabled = jbool(o, "limiterEnabled", c.limiterEnabled);
+    c.limiterCeilingDb = static_cast<float>(
+        jnum(o, "limiterCeilingDb", static_cast<double>(c.limiterCeilingDb)));
+    if (!c.usedWhileOff()) return o;
+    qCInfo(lcAudioSummary) << "AetherTX profile from an older version: its Compressor was off with Drive,"
+                    << "Phase or its limiter in use, so it is on at 1:1 to sound the same."
+                    << "Before: ratio" << c.ratio << "makeup" << c.makeupDb << "dB, drive"
+                    << c.driveDb << "dB (now the makeup)";
+    c.keepSound();
+    o["enabled"] = c.enabled;
+    o["ratio"] = c.ratio;
+    o["makeupDb"] = c.makeupDb;
+    o["driveDb"] = c.driveDb;
+    return o;
 }
 
 } // namespace
@@ -713,6 +745,7 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
     // Comp.
     if (auto* c = engine->clientCompTx()) {
         QJsonObject o;
+        o["version"]          = kCompVersion;
         o["enabled"]          = c->isEnabled();
         o["thresholdDb"]      = c->thresholdDb();
         o["ratio"]            = c->ratio();
@@ -867,7 +900,7 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     // Comp.
     if (auto* c = engine->clientCompTx();
         c && preset.contains("comp") && preset.value("comp").isObject()) {
-        const auto o = preset.value("comp").toObject();
+        const auto o = compWithItsSound(preset.value("comp").toObject());
         c->setEnabled(jbool(o, "enabled", c->isEnabled()));
         c->setThresholdDb(jnum(o, "thresholdDb", c->thresholdDb()));
         c->setRatio(jnum(o, "ratio", c->ratio()));

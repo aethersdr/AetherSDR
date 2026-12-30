@@ -27,7 +27,7 @@ struct CompLive {
     };
 
     std::uint32_t hops{0};     // counts up while the stage processes audio
-    std::uint32_t curveOn{0};  // 0: only Drive, Phase or the limiter ran
+    std::uint32_t curveOn{0};  // 0: only the rest of the stage ran
     std::array<Hop, kHops> recent{};
 };
 
@@ -48,7 +48,8 @@ public:
     // Never call concurrently with process(); parameter setters remain atomic.
     void prepare(double sampleRate);
 
-    // Main thread — global enable / bypass. Lock-free.
+    // Main thread — global enable / bypass. Lock-free. process() then leaves the
+    // curve out; AetherTX leaves out the whole stage (TxVoiceProcessor).
     void setEnabled(bool on) noexcept;
     bool isEnabled() const noexcept;
 
@@ -103,6 +104,8 @@ public:
     // belong to one version.
     struct BlockControls {
         bool enabled = false;          // the compressor curve
+        float ratio = 1.0f;
+        float makeupDb = 0.0f;
         float driveDb = 0.0f;
         int phaseRotatorStages = 0;
         bool limiterEnabled = false;
@@ -121,6 +124,9 @@ public:
 
     // Audio thread — flush envelope state (e.g. on TX start).
     void reset() noexcept;
+    // Audio thread — the caller leaves the stage out from here on: the meters
+    // show nothing instead of the last block.
+    void restMeters() noexcept;
 
     // UI thread — read-only snapshots of the latest detector state for
     // meters. Updated once per block on the audio thread via atomics.

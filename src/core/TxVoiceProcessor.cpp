@@ -51,6 +51,7 @@ bool TxVoiceProcessor::prepare(int inputRate, int maxInputFrames)
 
     m_inputMono.reserve(static_cast<size_t>(maxInputFrames));
     m_egressMono.reserve(static_cast<size_t>(m_maxDspFrames));
+    m_compDry.reserve(static_cast<size_t>(m_maxDspFrames) * kChannels);
     m_resampledMono48.reserve(m_maxDspFrames * static_cast<int>(sizeof(float)));
     m_resampled24.reserve(
         (m_maxDspFrames / 2 + 32) * static_cast<int>(sizeof(float)));
@@ -118,6 +119,7 @@ void TxVoiceProcessor::reset()
     }
     if (m_processors.comp) {
         m_processors.comp->reset();
+        m_compWet = -1;
     }
     if (m_processors.tube) {
         m_processors.tube->reset();
@@ -581,28 +583,8 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     // all come from this snapshot, so a UI toggle between them
                     // cannot leave the facts saying other than what ran.
                     const ClientComp::BlockControls controls = m_processors.comp->blockControls();
-                    if (!(controls.enabled || controls.driveDb > 0.0f
-                          || controls.phaseRotatorStages > 0 || controls.limiterEnabled)) {
-                        break;
-                    }
-                    const bool rotator = aetherTxRotatorRunning(controls.phaseRotatorStages);
-                    const bool compression = aetherTxCompressorRunning(
-                        controls.enabled, controls.driveDb, controls.limiterEnabled);
-                    const bool heldRotator = rotator && radioHolds(TxVoiceFunction::PhaseRotator);
-                    // The clarity stage has a rotator of its own.
-                    const bool skipRotator = heldRotator || clarityRuns;
-                    const bool skipCompression =
-                        compression && radioHolds(TxVoiceFunction::Compressor);
-                    m_processors.comp->process(samples, frames, kChannels, controls, skipRotator,
-                                               skipCompression);
-                    if (rotator && !clarityRuns) {
-                        heldRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)
-                                    : m_lastStripFacts.markRan(TxVoiceFunction::PhaseRotator);
-                    }
-                    if (compression) {
-                        skipCompression ? m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor)
-                                        : m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
-                    }
+                    processComp(samples, frames, controls, radioHolds(TxVoiceFunction::PhaseRotator),
+                                radioHolds(TxVoiceFunction::Compressor), clarityRuns);
                 }
                 break;
             case Stage::Gate:
@@ -644,6 +626,68 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     m_processors.multiband->process(samples, frames, kChannels);
                 }
                 break;
+        }
+    }
+}
+
+void TxVoiceProcessor::processComp(float* samples, int frames,
+                                   const ClientComp::BlockControls& controls,
+                                   bool radioHoldsRotator, bool radioHoldsCompression,
+                                   bool clarityRuns) noexcept
+{
+    ClientComp& comp = *m_processors.comp;
+    // Off means off: nothing of it is in the audio, Drive, Phase and limiter
+    // included. Switched while the strip runs it fades, so it does not click;
+    // the first block of a stream has nothing to fade from.
+    const int target = controls.enabled ? kCompFadeFrames : 0;
+    if (m_compWet < 0) {
+        m_compWet = target;
+    }
+    if (m_compWet == 0 && target == 0) {
+        return;
+    }
+    const bool fading = m_compWet != target;
+    if (fading) {
+        if (m_compWet == 0) {
+            comp.reset();  // what it still holds is from before it was off
+        }
+        m_compDry.assign(samples, samples + static_cast<std::ptrdiff_t>(frames) * kChannels);
+    }
+
+    ClientComp::BlockControls run = controls;
+    run.enabled = true;
+    const AetherTxCompSwitches switches{true, run.ratio, run.driveDb, run.makeupDb,
+                                        run.limiterEnabled, run.phaseRotatorStages};
+    const bool rotator = switches.rotatorRuns();
+    const bool compression = switches.compressionRuns();
+    const bool heldRotator = rotator && radioHoldsRotator;
+    // The clarity stage has a rotator of its own.
+    const bool skipRotator = heldRotator || clarityRuns;
+    const bool skipCompression = compression && radioHoldsCompression;
+    comp.process(samples, frames, kChannels, run, skipRotator, skipCompression);
+    if (rotator && !clarityRuns) {
+        heldRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)
+                    : m_lastStripFacts.markRan(TxVoiceFunction::PhaseRotator);
+    }
+    if (compression) {
+        skipCompression ? m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor)
+                        : m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
+    }
+
+    if (fading) {
+        const int step = target > m_compWet ? 1 : -1;
+        for (int f = 0; f < frames; ++f) {
+            if (m_compWet != target) {
+                m_compWet += step;
+            }
+            const float wet = static_cast<float>(m_compWet) / static_cast<float>(kCompFadeFrames);
+            for (int ch = 0; ch < kChannels; ++ch) {
+                const auto i = static_cast<std::size_t>(f) * kChannels + static_cast<std::size_t>(ch);
+                samples[i] = m_compDry[i] + wet * (samples[i] - m_compDry[i]);
+            }
+        }
+        if (m_compWet == 0) {
+            comp.restMeters();
         }
     }
 }
