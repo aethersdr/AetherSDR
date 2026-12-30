@@ -492,6 +492,7 @@ private slots:
         detail->setCurrentText(QStringLiteral("ANT1"));
         QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
         // The radio refused it: the status it sends back restores its own value.
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_ant"}, {"source_tx_ant", "ANT2"}});
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
 
@@ -521,11 +522,13 @@ private slots:
         QCOMPARE(detail->currentIndex(), -1);
         detail->setCurrentText(QStringLiteral("B"));
         QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "B"}});
         source->setCurrentText(QStringLiteral("TX Slice"));
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
         QCOMPARE(detail->currentText(), QStringLiteral("B"));
 
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         backend->commands.clear();
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "A"}});
         QCOMPARE(detail->currentText(), QStringLiteral("A"));
@@ -580,7 +583,12 @@ private slots:
         FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
         QCOMPARE(name->text(), QStringLiteral("Amp"));
         // Once sent, the radio's value wins again, also if it refused ours.
+        backend->commands.clear();
         QTest::keyClick(name, Qt::Key_Return);
+        // A status that arrives before our request goes out is older than the edit.
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
+        QCOMPARE(name->text(), QStringLiteral("Amp"));
+        QTRY_VERIFY(backend->commands.contains(QStringLiteral("sub usb_cable all")));
         FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
         QCOMPARE(name->text(), QStringLiteral("Old"));
     }
@@ -625,6 +633,7 @@ private slots:
                                                 QStringLiteral("RX_A"), QStringLiteral("XVTR")};
         transverter.txAntennaList = QStringList{QStringLiteral("XVTR")};
         slice->applyChanges(transverter);
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source_tx_ant", "ANT1"}});
         QCOMPARE(ports(), (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("XVTR")}));
         QCOMPARE(detail->currentText(), QStringLiteral("ANT1"));
@@ -649,6 +658,21 @@ private slots:
         backend->commands.clear();
         detail->setCurrentText(QStringLiteral("B"));
         QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_slice=B")});
+
+        // With the box focused, a set value still goes; typing waits for Return.
+        dialog.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&dialog));
+        detail->setFocus();
+        QTRY_VERIFY(detail->hasFocus());
+        backend->commands.clear();
+        detail->setCurrentText(QStringLiteral("A"));
+        QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_slice=A")});
+        backend->commands.clear();
+        detail->lineEdit()->selectAll();
+        QTest::keyClicks(detail->lineEdit(), QStringLiteral("B"));
+        QVERIFY(backend->commands.isEmpty());
+        QTest::keyClick(detail->lineEdit(), Qt::Key_Return);
+        QVERIFY(backend->commands.contains(QStringLiteral("usb_cable setbit CABLE1 0 source_slice=B")));
     }
 
     void malformedTimingsRestoreObservedValues()

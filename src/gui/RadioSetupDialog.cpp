@@ -9004,6 +9004,13 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         }
         const UsbCable cable = cableModel->cables().value(sn);
         const QString& t = cable.type;
+        // A status that predates a newer edit would undo it on the page. The
+        // pending request brings the current one.
+        const int shown = stack->currentIndex();
+        if (m_model->usbCableStatusPending()
+            && (*editors)[shown] == CableEditor{sn, cable.lifetime}) {
+            return;
+        }
 
         if (t == "cat") {
             (*editors)[1] = {sn, cable.lifetime};
@@ -9247,10 +9254,10 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         else if (proto == "rx_ant") sendBitFieldProp(UsbField::SourceRxAntenna, text);
         else if (proto == "ordinal_slice") sendBitFieldProp(UsbField::SourceSlice, text);
     };
-    // While focused, send a picked or finished value, not each keystroke.
+    // Keystrokes wait for Return, a pick or focus leaving; a set value goes now.
     connect(bitWidgets.sourceDetail, &QComboBox::currentTextChanged, this,
             [sendBitDetail, bitWidgets](const QString& text) {
-        if (!bitWidgets.sourceDetail->hasFocus()) { sendBitDetail(text); }
+        if (!bitWidgets.sourceDetail->lineEdit()->isModified()) { sendBitDetail(text); }
     });
     connect(bitWidgets.sourceDetail, &QComboBox::textActivated, this, sendBitDetail);
     connect(bitWidgets.sourceDetail->lineEdit(), &QLineEdit::editingFinished, this,

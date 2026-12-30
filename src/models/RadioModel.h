@@ -183,6 +183,8 @@ public:
     DvkModel&         dvkModel()         { return m_dvkModel; }
     NavtexModel&      navtexModel()      { return m_navtexModel; }
     UsbCableModel&    usbCableModel()    { return m_usbCableModel; }
+    // True while a cable edit still has its status request to send.
+    bool usbCableStatusPending() const { return m_usbCableStatusTimer.isActive(); }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
     // Route our DAX IQ streams to DaxIqModel and the stream router (the
     // desktop's DAX IQ applet turns this on; each stream makes a PipeWire pipe).
