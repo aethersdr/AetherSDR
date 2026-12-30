@@ -1404,12 +1404,13 @@ radio changes and still run the local mode contract audit.
   modes and aliases. It checks reported passbands, compares hardware DATA for
   USB/DIGU, LSB/DIGL, FM/DFM and AM/DAM, and checks restoration. The rewrite
   uses `IRadioBackend::setSliceMode()` directly because the desktop setter
-  can ignore a repeat request. A backend report alone cannot establish how
-  the radio demodulates a signal.
+  can ignore a repeat request. A missing echo leaves the rewrite inconclusive.
+  A backend report alone cannot establish how the radio demodulates a signal.
 - `passband-tuning` checks sideband centres, carrier-straddling filters and
   whether DIGU kept the exact CW edges. It requests narrow and wide filters
-  and restores the reported starting edges. Missing mode or filter reports
-  are inconclusive, even when the desktop displays the requested values.
+  and restores the reported starting edges. Both edges must be reported with
+  or after the mode. A mode-only report can confirm the mode but leaves its
+  passband inconclusive and prevents width writes without a confirmed baseline.
 - `squelch-mode-consistency` audits the advertised modes and checks whether
   a voice → data/CW → voice change activates squelch. It skips this round trip
   when squelch is already on in the selected voice mode.

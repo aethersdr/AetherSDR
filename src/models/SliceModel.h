@@ -54,6 +54,14 @@ public:
         quint64 mode = 0;
         quint64 filterLow = 0;
         quint64 filterHigh = 0;
+        bool lowReportedForMode = false;
+        bool highReportedForMode = false;
+
+        bool freshPassbandSince(const ReceiveReportCounts& before) const
+        {
+            return lowReportedForMode && highReportedForMode
+                && filterLow != before.filterLow && filterHigh != before.filterHigh;
+        }
     };
     ReceiveReportCounts receiveReportCounts() const { return m_receiveReportCounts; }
     // Records explicit filter intent without an optimistic value or a wire

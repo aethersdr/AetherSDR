@@ -2096,25 +2096,35 @@ bool RadioCertification::waitForProbe(const QPointer<SliceModel>& slice,
     return current() && reported();
 }
 
-bool RadioCertification::probeMode(const QString& mode, bool rewrite)
+RadioCertification::ModeConfirmation RadioCertification::probeMode(const QString& mode, ModeProbe probe)
 {
     const QPointer<SliceModel> slice(diagnosticSlice());
-    if (!slice || !interruption().isEmpty()) { return false; }
-    const quint64 before = slice->receiveReportCounts().mode;
-    if (rewrite) {
+    if (!slice || !interruption().isEmpty()) { return {}; }
+    const auto before = slice->receiveReportCounts();
+    const bool measure = probe == ModeProbe::MeasurePassband;
+    const bool elided = !slice->receiveControlsConfirmed() && slice->mode() == mode;
+    if (probe == ModeProbe::Rewrite || (measure && elided)) {
         // SliceModel elides a same-mode command on optimistic backends.
         IRadioBackend* backend = m_radio->backend();
-        if (!backend || slice->receiveObservation().mode != mode) { return false; }
-        backend->setSliceMode(slice->sliceId(), mode);
-    } else {
-        if (!slice->receiveControlsConfirmed() && slice->mode() == mode) {
-            return !slice->squelchAwaitingModeReport() && slice->receiveObservation().mode == mode;
+        if (!backend || slice->squelchAwaitingModeReport() || slice->receiveObservation().mode != mode) {
+            return {};
         }
-        if (!setDiagnosticMode(mode)) { return false; }
+        backend->setSliceMode(slice->sliceId(), mode);
+    } else if (elided) {
+        return {!slice->squelchAwaitingModeReport() && slice->receiveObservation().mode == mode, false};
+    } else if (!setDiagnosticMode(mode)) {
+        return {};
     }
-    return waitForProbe(slice, [&] {
-        return slice->receiveReportCounts().mode != before && slice->receiveObservation().mode.has_value();
+    const auto modeReported = [&] {
+        return slice->receiveReportCounts().mode != before.mode && slice->receiveObservation().mode.has_value();
+    };
+    const bool settled = waitForProbe(slice, [&] {
+        return modeReported() && (!measure || slice->receiveReportCounts().freshPassbandSince(before));
     });
+    // A mode-only reply can still establish the mode and DATA even when
+    // the IF read timed out. Never grade its cached edges or restore them.
+    if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { return {}; }
+    return {modeReported(), measure && settled};
 }
 
 bool RadioCertification::probeFilter(int low, int high)
@@ -2126,8 +2136,7 @@ bool RadioCertification::probeFilter(int low, int high)
     return waitForProbe(slice, [&] {
         const auto reports = slice->receiveReportCounts();
         const auto& rx = slice->receiveObservation();
-        return reports.filterLow != before.filterLow && reports.filterHigh != before.filterHigh
-            && rx.filterLowHz && rx.filterHighHz;
+        return reports.freshPassbandSince(before) && rx.filterLowHz && rx.filterHighHz;
     });
 }
 
@@ -2287,7 +2296,8 @@ void RadioCertification::stageModeMap()
 
     for (const QString& mode : probes) {
         const bool isAdv = listContains(advertised, mode);
-        if (!probeMode(mode)) {
+        const ModeConfirmation confirmation = probeMode(mode, ModeProbe::MeasurePassband);
+        if (!confirmation.mode) {
             results[mode] = QJsonObject{{QStringLiteral("advertised"), isAdv},
                                         {QStringLiteral("class"), QStringLiteral("inconclusive")}};
             unconfirmed << mode;
@@ -2301,7 +2311,7 @@ void RadioCertification::stageModeMap()
             {QStringLiteral("advertised"), isAdv},
             {QStringLiteral("readback"), back},
         };
-        if (rx.filterLowHz && rx.filterHighHz) {
+        if (confirmation.passband && rx.filterLowHz && rx.filterHighHz) {
             const int lo = *rx.filterLowHz;
             const int hi = *rx.filterHighHz;
             const certmath::PassbandGeometry geom =
@@ -2326,7 +2336,7 @@ void RadioCertification::stageModeMap()
             entry[QStringLiteral("class")] = QStringLiteral("retained");
             retained << mode;
             retainedHwData.insert(mode.toUpper(), hwData);
-            if (!probeMode(back, true)) {
+            if (!probeMode(back, ModeProbe::Rewrite).mode) {
                 entry[QStringLiteral("rewritePreserved")] = QJsonValue::Null;
                 unconfirmed << mode + QStringLiteral(" rewrite");
             } else {
@@ -2375,8 +2385,8 @@ void RadioCertification::stageModeMap()
             if (isAdv) { advertisedFailed << (mode + QStringLiteral(" (unclassified)")); }
             continue;
         }
-        if (!probeMode(baseline) || !same(*slice->receiveObservation().mode, baseline)
-            || !probeMode(mode)) {
+        if (!probeMode(baseline).mode || !same(*slice->receiveObservation().mode, baseline)
+            || !probeMode(mode).mode) {
             entry[QStringLiteral("class")] = QStringLiteral("inconclusive");
             results[mode] = entry;
             unconfirmed << mode + QStringLiteral(" reprobe");
@@ -2439,7 +2449,7 @@ void RadioCertification::stageModeMap()
         }
     }
 
-    const bool restored = slice && !restore.isEmpty() && probeMode(restore)
+    const bool restored = slice && !restore.isEmpty() && probeMode(restore).mode
         && same(*slice->receiveObservation().mode, restore);
     const std::optional<int> restoredHwData = restored ? slice->hardwareDataMode() : std::nullopt;
     if (!restored || (restoreHwData && !restoredHwData)) {
@@ -2583,7 +2593,7 @@ void RadioCertification::stagePassbandTuning(const Options& o)
         if (!supports(fromMode) || !supports(toMode)) { continue; }
         const QString key = QStringLiteral("%1->%2").arg(fromMode, toMode);
         const auto capture = [&](const QString& mode) -> std::optional<std::pair<int, int>> {
-            if (!probeMode(mode)) { return std::nullopt; }
+            if (!probeMode(mode, ModeProbe::MeasurePassband).passband) { return std::nullopt; }
             const auto& rx = slice->receiveObservation();
             if (!same(*rx.mode, mode) || !rx.filterLowHz || !rx.filterHighHz) {
                 return std::nullopt;
@@ -2629,7 +2639,7 @@ void RadioCertification::stagePassbandTuning(const Options& o)
     // and verify filter width responds to narrower/wider writes and restores.
     QJsonObject widthProbe;
     const QString widthMode = supports(QStringLiteral("USB")) ? QStringLiteral("USB") : o.mode;
-    if (!widthMode.isEmpty() && probeMode(widthMode)
+    if (!widthMode.isEmpty() && probeMode(widthMode, ModeProbe::MeasurePassband).passband
         && same(*slice->receiveObservation().mode, widthMode)) {
         const auto before = slice->receiveObservation();
         const RadioCapabilities caps = m_radio->backendCapabilities();
@@ -2692,7 +2702,7 @@ void RadioCertification::stagePassbandTuning(const Options& o)
         widthProbe[QStringLiteral("result")] = QStringLiteral("inconclusive");
         problems << QStringLiteral("INCONCLUSIVE — missing mode or filter report for width tuning");
     }
-    if (!restoreMode.isEmpty() && (!probeMode(restoreMode)
+    if (!restoreMode.isEmpty() && (!probeMode(restoreMode).mode
                                   || !same(*slice->receiveObservation().mode, restoreMode))) {
         problems << QStringLiteral("INCONCLUSIVE — mode restoration unconfirmed");
     }
@@ -2798,7 +2808,7 @@ void RadioCertification::stageSquelchModeConsistency()
         }
     }
     const auto select = [&](const QString& mode) {
-        return probeMode(mode) && same(*slice->receiveObservation().mode, mode);
+        return probeMode(mode).mode && same(*slice->receiveObservation().mode, mode);
     };
     QStringList missing;
     if (voiceMode.isEmpty() || nonVoiceTargets.isEmpty()) {
@@ -4047,8 +4057,8 @@ QJsonObject RadioCertification::run(const Options& o)
             ? QStringLiteral("the backend is receive-only") : QString();
     };
     // The neutral mode verb cannot select D2/D3 or recreate a hardware
-    // DATA flag that the starting mode name does not represent. Check before
-    // any band changes, TX preparation or mode requests, including "all".
+    // DATA flag that the starting mode name does not represent. Both tune
+    // and all include the mode sweep, so check before either run changes state.
     QString unsafeStart;
     if (const SliceModel* slice = diagnosticSlice(); doTune && slice && slice->hardwareDataMode()) {
         const int level = *slice->hardwareDataMode();
