@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <QDateTime>
@@ -762,6 +763,7 @@ RadioCapabilities FlexBackend::capabilities() const
         {QStringLiteral("SAM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}, 50};
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
+    caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;

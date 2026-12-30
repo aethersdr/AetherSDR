@@ -110,7 +110,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 *The VFO flag audio tab with radio Auto AGC-T enabled.*
 
 - **AF** slider with mute
-- **Pan** (left/right) with a center marker
+- **Pan** (left/right) with a center marker. This slider is dimmed when the Icom receiver supplies a single mono feed.
 - **SQL** — squelch on/off and level. When the receiver reports the gate, the slider dims while the gate is closed. Its tooltip shows the gate state for this slice.
 - **Stereo** — AM and SAM only: decode C-QUAM AM stereo. See [AM stereo (C-QUAM)](#am-stereo-c-quam).
 - **AGC-T** — AGC mode (Off / Slow / Med / Fast) and threshold
