@@ -512,6 +512,28 @@
             }
           }
         },
+        "spectrum": {
+          "tokens": {},
+          "scopes": {
+            "vfo": {
+              "tokens": {
+                "color.accent.warning": "{color.amber.500}"
+              },
+              "scopes": {
+                "duplexBadge": {
+                  "tokens": {
+                    "color.accent.warning": "#8a5200"
+                  }
+                }
+              }
+            },
+            "tnfPopup": {
+              "tokens": {
+                "color.accent.warning": "{color.amber.500}"
+              }
+            }
+          }
+        },
         "applet": {
           "tokens": {},
           "scopes": {

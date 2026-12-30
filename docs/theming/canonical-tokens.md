@@ -86,6 +86,10 @@ the lighter `#a85a00`, which clears 3:1 against the panel: `dialog/propDashboard
 HF Propagation Dashboard) and `canon/aetherMap/bandConditions` (AetherMap's band
 conditions).
 
+Surfaces that stay dark in Default Light keep `color.amber.500`: `spectrum/vfo` (the
+VFO flag) and `spectrum/tnfPopup` (the notch hover popup). The flag's `DUP+` badge is a
+fill under light text, so `spectrum/vfo/duplexBadge` uses `#8a5200`.
+
 ### SWR meter zones
 
 | Token | Default dark | Default light | Purpose |

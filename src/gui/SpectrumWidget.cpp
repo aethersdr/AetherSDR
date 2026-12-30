@@ -2348,6 +2348,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     m_overlayMenu->raise();
 
     m_tnfHoverPopup = new QLabel(this);
+    theme::setContainer(m_tnfHoverPopup, QStringLiteral("spectrum/tnfPopup"));
     m_tnfHoverPopup->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_tnfHoverPopup->setMargin(6);
     m_tnfHoverPopup->hide();
@@ -17924,7 +17925,11 @@ void SpectrumWidget::updateTnfHoverPopup()
     const QString title = QStringLiteral("RF Tracking Notch");
     const QString freq = QString("%1 MHz").arg(formatFlagFrequency(tnf->freqMhz));
     const QString widthText = QString("%1 Hz Wide").arg(tnf->widthHz);
-    const QColor baseColor = tnfColor(*tnf);
+    // The popup is dark in every theme, so a temporary notch takes its warning
+    // color from the popup's own scope.
+    const QColor baseColor = tnf->permanent
+        ? tnfColor(*tnf)
+        : AetherSDR::ThemeManager::instance().color(m_tnfHoverPopup, QStringLiteral("color.accent.warning"));
     QColor fillBase(0x0f, 0x0f, 0x1a, 220);
     fillBase.setRed((fillBase.red() * 3 + baseColor.red()) / 4);
     fillBase.setGreen((fillBase.green() * 3 + baseColor.green()) / 4);
