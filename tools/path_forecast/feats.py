@@ -96,10 +96,10 @@ def feats(aux,tla,tlo,pwr,T,solq,solw,ab,ah,an,rr,rb,rh,rs,rla,rlo,qr,qb,qh,tab=
     X.update(g_st=np.full(n,ms),g_band=mb[qb],g_path=mp,g_pband=mpb,g_slot=msl,g_n=np.full(n,min(ns,999)),g_nb=np.minimum(np.bincount(rb,minlength=9)[qb],999),sexp=S0+msl)
     # listeners anywhere against what a typical station would get
     if len(ah):
-        c=np.log1p(an)-aux.reach(tgeo(tla,tlo,ab,ah,solw,pwr)); m0=c.sum()/(len(c)+3); m1=(np.bincount(ab,c,9)+4*m0)/(np.bincount(ab,minlength=9)+4); z=age<=24
+        c=np.log1p(an)-aux.reach(tgeo(tla,tlo,ab,ah,solw,pwr)); m0=c.sum()/(len(c)+3); m1=(np.bincount(ab,c,9)+4*m0)/(np.bincount(ab,minlength=9)+4); z=age<=24; nz=np.bincount(ab[z],minlength=9)
         m2=(np.bincount(ab[z],c[z],9)+3*m1)/(np.bincount(ab[z],minlength=9)+3)
-    else: m0=0.; m1=m2=np.zeros(9)
-    X.update(k_st=np.full(n,m0),k_band=m1[qb],k_day=(m2-m1)[qb])
+    else: m0=0.; m1=m2=nz=np.zeros(9)
+    X.update(k_st=np.full(n,m0),k_band=m1[qb],k_day=np.where(nz>0,m2-m1,0.)[qb])
     if RA is not None: far(X,aux,P0,RA,C,A,O,Or,ab,ah,T,rr,rb,rh,qr,qb,hq,qi,uq)
     return X
 def far(X,aux,P0,RA,C,A,O,Or,ab,ah,T,rr,rb,rh,qr,qb,hq,qi,uq):

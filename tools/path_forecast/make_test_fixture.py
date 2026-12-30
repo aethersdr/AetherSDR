@@ -163,9 +163,10 @@ def main():
             ("empty history", operator(47.6, -122.3, 0), 18),
             ("one hour", operator(-33.9, 151.2, 1, f107=130.), 18),       # 6.5 steps of 20: rounds to even
             ("28 days", operator(51.5, -0.1, 672, 37., step=9), 45),
-            ("one band, silent today", operator(35.7, 139.7, 672, bands=[6], step=3), 18),
+            ("silent today", operator(35.7, 139.7, 672, step=9), 27),
             ("north pole", operator(90., 0., 72, f107=70.), 18),
-            ("date line", operator(-17.8, 179.9, 240, step=9), 27)):
+            ("date line", operator(-17.8, 179.9, 240, step=9), 27),
+            ("one band, silent today", operator(35.7, 139.7, 672, bands=[6], step=3), 18)):
         if "silent" in name:
             op["air"] = op["air"][op["air"][:, 1] < op["issue"] - 30]
             op["reports"] = op["reports"][op["reports"][:, 2] < op["issue"] - 30]

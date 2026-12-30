@@ -544,7 +544,11 @@ bool PathForecast::readHistory(const PathForecastHistory& history,
         m_stationReach = sum / static_cast<double>(onAir.size() + 3);
         for (int b = 0; b < kBandCount; ++b) {
             m_bandReach[b] = (sums[b] + 4 * m_stationReach) / (m_airHours[b] + 4);
-            m_dayReach[b] = (daySums[b] + 3 * m_bandReach[b]) / (dayCounts[b] + 3);
+            // Exactly the band's own value without an hour on the air today: the
+            // trees may split right at a difference of 0.
+            m_dayReach[b] = dayCounts[b] > 0
+                ? (daySums[b] + 3 * m_bandReach[b]) / (dayCounts[b] + 3)
+                : m_bandReach[b];
         }
     }
     return true;
@@ -589,6 +593,24 @@ std::shared_ptr<const PathForecast> PathForecast::prepare(
 bool PathForecast::validHour(qint64 hour) const
 {
     return hour >= m_issueHour && hour <= m_issueHour + kMaxLeadHours;
+}
+
+bool PathForecast::validHours(qint64 firstHour, int hours) const
+{
+    return hours >= 1 && hours <= kMaxLeadHours + 1 && validHour(firstHour)
+        && validHour(firstHour + hours - 1);
+}
+
+std::vector<int> PathForecast::receiversNear(const Vec& position) const
+{
+    static const double closest = std::cos(kAreaKm / kEarthRadiusKm);
+    std::vector<int> near;
+    for (size_t i = 0; i < m_heard.size(); ++i) {
+        if (dot(position, m_heard[i].position) >= closest) {
+            near.push_back(static_cast<int>(i));
+        }
+    }
+    return near;
 }
 
 std::optional<PathForecast::Target> PathForecast::targetFor(
@@ -764,8 +786,7 @@ QVector<PathForecastValue> PathForecast::pathTable(const PathForecastPlace& plac
                                                    qint64 firstHour, int hours,
                                                    const std::atomic_bool* cancel) const
 {
-    if (hours < 1 || hours > kMaxLeadHours + 1 || !validHour(firstHour)
-        || !validHour(firstHour + hours - 1)) {
+    if (!validHours(firstHour, hours)) {
         return {};
     }
     const std::optional<Target> target = targetFor(place);
@@ -783,6 +804,41 @@ QVector<PathForecastValue> PathForecast::pathTable(const PathForecastPlace& plac
         }
     }
     return table;
+}
+
+PathForecastArea PathForecast::areaTable(double lat, double lon, qint64 firstHour, int hours,
+                                         const std::atomic_bool* cancel) const
+{
+    if (!validPlace(lat, lon) || !validHours(firstHour, hours)) {
+        return {};
+    }
+    const std::vector<int> near = receiversNear(unitVector(lat * kRad, lon * kRad));
+    if (near.empty()) {
+        return {0, pathTable({lat, lon, {}}, firstHour, hours, cancel)};
+    }
+    std::vector<HourContext> contexts;
+    for (int i = 0; i < hours; ++i) {
+        contexts.push_back(hourContext(firstHour + i));
+    }
+    PathForecastArea area{static_cast<int>(near.size()),
+                          QVector<PathForecastValue>(qsizetype{kBandCount} * hours, {-1.0f, 0.0f})};
+    for (const int index : near) {
+        if (isCanceled(cancel)) {
+            return {};
+        }
+        Target target = m_heard[index];
+        addNeighbors(target);
+        for (int b = 0; b < kBandCount; ++b) {
+            for (int i = 0; i < hours; ++i) {
+                const PathForecastValue value = evaluate(target, b, contexts[i]);
+                PathForecastValue& best = area.values[qsizetype{b} * hours + i];
+                if (value.chance > best.chance) {
+                    best = value;
+                }
+            }
+        }
+    }
+    return area;
 }
 
 QVector<float> PathForecast::inputs(const PathForecastPlace& place, int bandMeters,
@@ -809,7 +865,7 @@ std::shared_ptr<const PathForecastGrid> PathForecastGrid::prepare(
     const std::shared_ptr<PathForecastGrid> grid(new PathForecastGrid);
     grid->m_columns = columns;
     grid->m_rows = rows;
-    grid->m_cells.reserve(static_cast<size_t>(rows) * columns);
+    grid->m_near.reserve(static_cast<size_t>(rows) * columns);
     for (int row = 0; row < rows; ++row) {
         const double lat = 90.0 - (row + 0.5) * 180.0 / rows;
         for (int column = 0; column < columns; ++column) {
@@ -817,9 +873,20 @@ std::shared_ptr<const PathForecastGrid> PathForecastGrid::prepare(
                 return nullptr;
             }
             const double lon = -180.0 + (column + 0.5) * 360.0 / columns;
-            grid->m_cells.push_back(forecast->makeTarget(lat, lon, -1));
-            forecast->addNeighbors(grid->m_cells.back());
+            grid->m_near.push_back(
+                forecast->receiversNear(PathForecast::unitVector(lat * kRad, lon * kRad)));
+            if (grid->m_near.back().empty()) {
+                grid->m_new.push_back(forecast->makeTarget(lat, lon, -1));
+                forecast->addNeighbors(grid->m_new.back());
+            }
         }
+    }
+    grid->m_known = forecast->m_heard;
+    for (PathForecast::Target& receiver : grid->m_known) {
+        if (isCanceled(cancel)) {
+            return nullptr;
+        }
+        forecast->addNeighbors(receiver);
     }
     grid->m_forecast = std::move(forecast);
     return grid;
@@ -833,13 +900,28 @@ QVector<PathForecastValue> PathForecastGrid::values(int bandMeters, qint64 hour,
         return {};
     }
     const PathForecast::HourContext context = PathForecast::hourContext(hour);
-    QVector<PathForecastValue> found;
-    found.reserve(static_cast<qsizetype>(m_cells.size()));
-    for (const PathForecast::Target& cell : m_cells) {
+    std::vector<PathForecastValue> known;
+    known.reserve(m_known.size());
+    for (const PathForecast::Target& receiver : m_known) {
         if (isCanceled(cancel)) {
             return {};
         }
-        found.append(m_forecast->evaluate(cell, band, context));
+        known.push_back(m_forecast->evaluate(receiver, band, context));
+    }
+    QVector<PathForecastValue> found;
+    found.reserve(static_cast<qsizetype>(m_near.size()));
+    auto next = m_new.cbegin();
+    for (const std::vector<int>& near : m_near) {
+        if (isCanceled(cancel)) {
+            return {};
+        }
+        if (near.empty()) {
+            found.append(m_forecast->evaluate(*next++, band, context));
+            continue;
+        }
+        const int best = *std::ranges::max_element(
+            near, {}, [&known](int index) { return known[index].chance; });
+        found.append(known[best]);
     }
     return found;
 }

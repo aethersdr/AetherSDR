@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QtEndian>
 #include <QtTest>
 
@@ -82,7 +83,6 @@ private slots:
         double worstInput = 0.0;
         QString worstName;
         int queries = 0;
-        int undecided = 0;
         for (const QJsonValue& value : std::as_const(m_cases)) {
             const QJsonObject in = value.toObject();
             const Case c = caseFrom(in);
@@ -124,15 +124,6 @@ private slots:
                 const QVector<PathForecastValue> table = forecast->pathTable(place, hour, 1);
                 QCOMPARE(table.size(), PathForecast::kBandCount);
                 ++queries;
-                // After a day off the band, k_day is x - x: 0 or rounding noise
-                // of either sign, and a trained tree may split exactly at 0.
-                constexpr int kDay = PathForecastInput::KDay;
-                if (std::abs(actual[kDay]) < 1e-12f
-                    && actual[kDay] != qFromLittleEndian<float>(
-                           wanted.constData() + (i * m_names.size() + kDay) * 4)) {
-                    ++undecided;
-                    continue;
-                }
                 const PathForecastValue v = table[PathForecast::bandIndex(band)];
                 worstChance = std::max(
                     worstChance, std::abs(v.chance - in.value("chance").toArray().at(i).toDouble()));
@@ -140,12 +131,34 @@ private slots:
                     worstSnr, std::abs(v.snrDb - in.value("snr").toArray().at(i).toDouble()));
             }
         }
-        qInfo("%d queries (%d on inputs only), largest difference: "
+        qInfo("%d queries, largest difference: "
               "chance %.2g, SNR %.2g dB, input %.2g (%s)",
-              queries, undecided, worstChance, worstSnr, worstInput, qPrintable(worstName));
-        QVERIFY(undecided < queries / 2);
+              queries, worstChance, worstSnr, worstInput, qPrintable(worstName));
         QVERIFY(worstChance < 1e-6);
         QVERIFY(worstSnr < 1e-5);
+    }
+
+    // Not even rounding noise: the trees may split right at 0.
+    void aDayOffTheAirIsExactlyNoDifference()
+    {
+        if (qEnvironmentVariableIsSet("PATH_FORECAST_FIXTURE_DIR")) {
+            QSKIP("made for the silent operator of the small fixture");
+        }
+        Case c = caseFrom(m_cases.at(3).toObject());
+        for (int variant = 0; variant < 20; ++variant) {
+            for (PathForecastHistory::AirHour& air : c.history.airHours) {
+                QVERIFY(c.issue - air.hour > 24);
+                air.listeners = 1 + variant * 3 + static_cast<int>(air.hour % 7);
+            }
+            const auto forecast =
+                PathForecast::prepare(m_model, c.station, c.history, c.issue, c.solar);
+            QVERIFY(forecast);
+            for (const int band : PathForecast::kBandMeters) {
+                // QCOMPARE takes rounding noise for 0.
+                QVERIFY(forecast->inputs({0, 0, {}}, band, c.issue)[PathForecastInput::KDay]
+                        == 0.0f);
+            }
+        }
     }
 
     void gridMatchesSinglePathsAndCancels()
@@ -157,19 +170,74 @@ private slots:
         QVERIFY(grid);
         const QVector<PathForecastValue> cells = grid->values(20, c.issue + 5);
         QCOMPARE(cells.size(), 72);
+        int known = 0;
         for (int i = 0; i < cells.size(); ++i) {
-            const QVector<PathForecastValue> path = forecast->pathTable(
-                {75.0 - 30.0 * (i / 12), -165.0 + 30.0 * (i % 12), {}}, c.issue);
-            QCOMPARE(path.size(), 9 * 24);
-            QCOMPARE(cells[i].chance, path[4 * 24 + 5].chance);
-            QCOMPARE(cells[i].snrDb, path[4 * 24 + 5].snrDb);
+            const PathForecastArea area = forecast->areaTable(
+                75.0 - 30.0 * (i / 12), -165.0 + 30.0 * (i % 12), c.issue);
+            QCOMPARE(area.values.size(), 9 * 24);
+            QCOMPARE(cells[i].chance, area.values[4 * 24 + 5].chance);
+            QCOMPARE(cells[i].snrDb, area.values[4 * 24 + 5].snrDb);
+            known += area.receivers > 0 ? 1 : 0;
         }
+        QVERIFY(known > 0 && known < cells.size());
 
         const std::atomic_bool canceled{true};
         QVERIFY(!PathForecast::prepare(m_model, c.station, c.history, c.issue, c.solar, &canceled));
         QVERIFY(!PathForecastGrid::prepare(forecast, 12, 6, &canceled));
         QVERIFY(grid->values(20, c.issue, &canceled).isEmpty());
         QVERIFY(forecast->pathTable({0, 0, {}}, c.issue, 24, &canceled).isEmpty());
+        QVERIFY(forecast->areaTable(75.0, 0.0, c.issue, 24, &canceled).values.isEmpty());
+    }
+
+    // An area is as good as its best receiver, on whichever band it reported.
+    void areaTakesItsBestKnownReceiver()
+    {
+        if (qEnvironmentVariableIsSet("PATH_FORECAST_FIXTURE_DIR")) {
+            QSKIP("made for the receivers of the small fixture");
+        }
+        Case c = caseFrom(m_cases.at(2).toObject());
+        // Two receivers moved next to each other, one with reports on 80 m only.
+        PathForecastHistory& history = c.history;
+        QSet<int> reported;
+        for (const PathForecastHistory::Report& report : history.reports) {
+            reported.insert(report.receiver);
+        }
+        QVERIFY(reported.contains(0) && reported.contains(2));
+        history.reports.removeIf([](const PathForecastHistory::Report& report) {
+            return report.receiver == 2 && report.bandMeters != 80;
+        });
+        for (int i = 0; i < history.receivers.size(); ++i) {
+            history.receivers[i].lat = -60.0;
+            history.receivers[i].lon = -150.0 + 5.0 * i;
+        }
+        history.receivers[0].lat = 36.0;
+        history.receivers[0].lon = 138.0;
+        history.receivers[2].lat = 36.0 + 499.0 / 111.195;  // north of the place
+        history.receivers[2].lon = 138.0;
+        const auto forecast =
+            PathForecast::prepare(m_model, c.station, history, c.issue, c.solar);
+        QVERIFY(forecast);
+
+        const PathForecastArea area = forecast->areaTable(36.0, 138.0, c.issue + 1);
+        QCOMPARE(area.receivers, 2);
+        const auto one = forecast->pathTable({0, 0, QStringLiteral("Q0")}, c.issue + 1);
+        const auto other = forecast->pathTable({0, 0, QStringLiteral("Q2")}, c.issue + 1);
+        int wins = 0;
+        for (int i = 0; i < area.values.size(); ++i) {
+            const PathForecastValue& best = other[i].chance > one[i].chance ? other[i] : one[i];
+            wins += other[i].chance > one[i].chance ? 1 : 0;
+            QCOMPARE(area.values[i].chance, best.chance);
+            QCOMPARE(area.values[i].snrDb, best.snrDb);
+        }
+        QVERIFY(wins > 0 && wins < area.values.size());
+
+        // 2 km further south, the second one is too far away.
+        QCOMPARE(forecast->areaTable(35.98, 138.0, c.issue + 1).receivers, 1);
+        const PathForecastArea unknown = forecast->areaTable(0.0, 60.0, c.issue + 1);
+        QCOMPARE(unknown.receivers, 0);
+        QCOMPARE(unknown.values[0].chance,
+                 forecast->pathTable({0.0, 60.0, {}}, c.issue + 1)[0].chance);
+        QVERIFY(forecast->areaTable(qQNaN(), 0.0, c.issue + 1).values.isEmpty());
     }
 
     void refusesBadInput()

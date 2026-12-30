@@ -23,6 +23,8 @@ struct PathForecastSolar {
 };
 
 struct PathForecastStation {
+    static constexpr int kMaxPowerDbm = 60;  // the most a WSPR message can say, 1 kW
+
     double lat{0.0};
     double lon{0.0};
     double powerDbm{23.0};
@@ -41,6 +43,12 @@ struct PathForecastValue {
     float snrDb{0.0f};   // median if there are reports, dB in 2500 Hz
 };
 
+// The best receiver of an area in each hour.
+struct PathForecastArea {
+    int receivers{0};  // of the history within kAreaKm; 0: one without a past
+    QVector<PathForecastValue> values;  // as from pathTable()
+};
+
 // The forecast of one operator at one issue time. The math is a port of
 // tools/path_forecast/feats.py and must stay in step with it. Immutable, so
 // const methods may run on any thread. prepare() and the grid block for up to
@@ -53,6 +61,7 @@ public:
                                                              17, 15, 12, 10};
     // The model is trained on targets 1 and 24 hours after the issue hour.
     static constexpr int kMaxLeadHours = 48;
+    static constexpr double kAreaKm = 500.0;
 
     // Only history before issueHour counts. nullptr if canceled or if an input
     // is invalid.
@@ -71,6 +80,13 @@ public:
     QVector<PathForecastValue> pathTable(const PathForecastPlace& place, qint64 firstHour,
                                          int hours = 24,
                                          const std::atomic_bool* cancel = nullptr) const;
+
+    // The highest chance over the receivers of the history near the place, on
+    // whichever band they reported, each with its own past. Without any, the
+    // chance of a receiver without a past at the place. The chances are not
+    // combined: receivers near each other hear the same openings.
+    PathForecastArea areaTable(double lat, double lon, qint64 firstHour, int hours = 24,
+                               const std::atomic_bool* cancel = nullptr) const;
 
     // What the trees see, by PathForecastInput. Empty if invalid.
     QVector<float> inputs(const PathForecastPlace& place, int bandMeters,
@@ -149,6 +165,8 @@ private:
     Target makeTarget(double lat, double lon, int receiver) const;
     void addNeighbors(Target& target) const;
     std::optional<Target> targetFor(const PathForecastPlace& place) const;
+    std::vector<int> receiversNear(const Vec& position) const;  // indices into m_heard
+    bool validHours(qint64 firstHour, int hours) const;
     bool validHour(qint64 hour) const;
     void fillInputs(Row& row, const Target& target, int band,
                     const HourContext& hour) const;
@@ -196,8 +214,8 @@ private:
     std::array<double, kBandCount> m_dayReach{};
 };
 
-// Map cells prepared for one forecast. Every cell is a receiver without a past.
-// prepare() is the slow part and serves every band and hour.
+// Map cells prepared for one forecast, with the rule of areaTable() for the
+// center of each. prepare() is the slow part and serves every band and hour.
 class PathForecastGrid {
 public:
     // Cells run north to south, and west to east from 180 W. Up to 360 a side.
@@ -216,7 +234,9 @@ private:
     PathForecastGrid() = default;
 
     std::shared_ptr<const PathForecast> m_forecast;
-    std::vector<PathForecast::Target> m_cells;
+    std::vector<PathForecast::Target> m_known;  // the receivers of the history
+    std::vector<std::vector<int>> m_near;       // per cell, indices into m_known
+    std::vector<PathForecast::Target> m_new;    // for the cells without any, in order
     int m_columns{0};
     int m_rows{0};
 };
