@@ -511,6 +511,7 @@ private:
     MeterPoller m_meters;
     IcomCivScheduler m_civScheduler;
     QElapsedTimer m_clock;
+    std::optional<qint64> m_nowMsForTest;
 
     std::unique_ptr<Resampler> m_rxResampler;
     std::unique_ptr<Resampler> m_txResampler;

@@ -323,6 +323,7 @@ IcomCivBackend::IcomCivBackend(QObject* parent)
 
 qint64 IcomCivBackend::nowMs() const
 {
+    if (m_nowMsForTest) { return *m_nowMsForTest; }
     return m_clock.elapsed();
 }
 
@@ -374,6 +375,12 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveModeControl = std::nullopt;
     c.receiveFilterControl = std::nullopt;
     c.receiveAudioControl = std::nullopt;
+    using AudioField = SliceAudioRequest::Field;
+    // Only the dual-receiver monitor implements per-slice mute and pan.
+    // The single-receiver path accepts gain alone.
+    c.sliceAudioControl = hasDualReceivers()
+        ? SliceAudioControl{{AudioField::Gain, AudioField::Mute, AudioField::Pan}}
+        : SliceAudioControl{{AudioField::Gain}};
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;

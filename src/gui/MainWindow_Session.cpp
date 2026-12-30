@@ -50,6 +50,7 @@
 // is what it exists for.
 #include "core/UlanziDialBackend.h"
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
 #include "PanLayoutShrinkPolicy.h"
