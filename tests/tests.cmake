@@ -13672,6 +13672,11 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientReverbApplet.cpp
     src/gui/StripReverbPanel.cpp
+    src/gui/CompView.cpp
+    src/gui/StageControls.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
     src/gui/StripTubePanel.cpp
     src/gui/StripCompPanel.cpp
     src/gui/ClientCompEditorCanvas.cpp
@@ -14146,6 +14151,11 @@ add_executable(tx_aether_voice_ui_test
     src/gui/AetherVoiceDial.cpp
     src/gui/StripAetherVoicePanel.cpp
     src/gui/StripReverbPanel.cpp
+    src/gui/CompView.cpp
+    src/gui/StageControls.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
     src/gui/StripTubePanel.cpp
     src/gui/StripWaveformPanel.cpp
     src/gui/WaveformScopeModel.cpp
@@ -14161,6 +14171,33 @@ target_include_directories(tx_aether_voice_ui_test PRIVATE src tests)
 target_link_libraries(tx_aether_voice_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME tx_aether_voice_ui_test COMMAND tx_aether_voice_ui_test)
 set_tests_properties(tx_aether_voice_ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The pictures on AetherTX's Tube and Compressor pages. Socket-free.
+add_executable(tx_showcase_ui_test
+    tests/tx_showcase_ui_test.cpp
+    src/gui/ClientCompCurveWidget.cpp
+    src/gui/ClientCompEditorCanvas.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/ClientTubeCurveWidget.cpp
+    src/gui/CompView.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StageControls.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/StripCompPanel.cpp
+    src/gui/StripTubePanel.cpp
+    src/gui/TubeView.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tx_showcase_ui_test PRIVATE src tests)
+target_link_libraries(tx_showcase_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME tx_showcase_ui_test COMMAND tx_showcase_ui_test)
+set_tests_properties(tx_showcase_ui_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).

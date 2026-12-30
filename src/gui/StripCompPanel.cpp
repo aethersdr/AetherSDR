@@ -5,6 +5,7 @@
 #include "ClientCompLimiterButton.h"
 #include "ClientCompMeter.h"
 #include "ClientCompThresholdFader.h"
+#include "CompView.h"
 #include "EditorFramelessTitleBar.h"
 #include "Theme.h"
 #include "core/AppSettings.h"
@@ -38,10 +39,12 @@ constexpr const char* kWindowStyle =
 
 } // namespace
 
-StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
+StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
+    , m_look(look)
 {
+    const bool light = m_look == StageLook::Light;
     setWindowTitle("Aetherial Compressor");
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
@@ -70,7 +73,7 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
     // looks after arming the limiter rather than in the knob row.
     toolbar->addWidget(new QLabel("Limiter:"));
 
-    m_limiterEnable = new ClientCompLimiterButton;
+    m_limiterEnable = light ? new LightLimiterButton : new ClientCompLimiterButton;
     m_limiterEnable->setToolTip(
         "Brickwall peak limiter on the compressor output.\n"
         "Button glows red when the limiter is actively clamping.");
@@ -119,14 +122,25 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
     // matching the Client EQ output-fader visual language. Drag the amber
     // handle to set threshold; the chevron on the curve canvas stays linked
     // via the shared ClientComp state.
-    m_threshFader = new ClientCompThresholdFader;
+    m_threshFader = light ? new LightThresholdFader : new ClientCompThresholdFader;
     body->addWidget(m_threshFader);
 
-    m_canvas = new ClientCompEditorCanvas;
-    body->addWidget(m_canvas, 1);
+    if (light) {
+        m_view = new CompView;
+        m_view->setAccessibleName(tr("Compressor picture"));
+        body->addWidget(m_view, 1);
+    } else {
+        m_canvas = new ClientCompEditorCanvas;
+        body->addWidget(m_canvas, 1);
+    }
 
     {
-        m_grMeter = new ClientCompMeter;
+        if (light) {
+            m_lightGrMeter = new LightCompMeter(ClientCompMeter::Mode::GainReduction);
+            m_grMeter = m_lightGrMeter;
+        } else {
+            m_grMeter = new ClientCompMeter;
+        }
         m_grMeter->setMode(ClientCompMeter::Mode::GainReduction);
         m_grMeter->setLabel("GR");
         m_grMeter->setTickSide(ClientCompMeter::TickSide::Left);
@@ -135,7 +149,8 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
         // is roughly 22 + 16 = 38 px, plus padding.
         m_grMeter->setFixedWidth(42);
 
-        m_outputMeter = new ClientCompMeter;
+        m_outputMeter = light ? new LightCompMeter(ClientCompMeter::Mode::Level)
+                              : new ClientCompMeter;
         m_outputMeter->setMode(ClientCompMeter::Mode::Level);
         m_outputMeter->setLabel("Out");
         m_outputMeter->setTickSide(ClientCompMeter::TickSide::Right);
@@ -159,9 +174,15 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
 
     // ── Foot: every knob in one row ─────────────────────────────────
     auto* knobs = new QHBoxLayout;
-    knobs->setSpacing(8);
+    knobs->setSpacing(light ? 4 : 8);
 
     const auto makeKnob = [&](const QString& label) {
+        if (m_look == StageLook::Light) {
+            auto* light = new LightKnob(label);
+            m_lightKnobs.push_back(light);
+            knobs->addWidget(light, 1);
+            return static_cast<ClientCompKnob*>(light);
+        }
         auto* k = new ClientCompKnob;
         k->setCenterLabelMode(true);
         k->setLabel(label);
@@ -258,16 +279,19 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent)
     root->addLayout(knobs);
 
     // ── Signal wiring ───────────────────────────────────────────────
-    if (m_audio && comp()) {
-        m_canvas->setComp(comp());
-    }
+    bindPicture();
 
-    connect(m_canvas, &ClientCompEditorCanvas::thresholdChanged,
-            this, &StripCompPanel::applyThreshold);
+    if (m_view) {
+        connect(m_view, &CompView::thresholdChanged, this, &StripCompPanel::applyThreshold);
+        connect(m_view, &CompView::ratioChanged, this, &StripCompPanel::applyRatio);
+    } else {
+        connect(m_canvas, &ClientCompEditorCanvas::thresholdChanged,
+                this, &StripCompPanel::applyThreshold);
+        connect(m_canvas, &ClientCompEditorCanvas::ratioChanged,
+                this, &StripCompPanel::applyRatio);
+    }
     connect(m_threshFader, &ClientCompThresholdFader::thresholdChanged,
             this, &StripCompPanel::applyThreshold);
-    connect(m_canvas, &ClientCompEditorCanvas::ratioChanged,
-            this, &StripCompPanel::applyRatio);
 
     connect(m_ratio,   &ClientCompKnob::valueChanged,
             this, &StripCompPanel::applyRatio);
@@ -306,6 +330,33 @@ ClientComp* StripCompPanel::comp() const
                               : m_audio->clientCompTx();
 }
 
+void StripCompPanel::bindPicture()
+{
+    if (!comp()) return;
+    if (m_canvas) m_canvas->setComp(comp());
+    if (m_view) m_view->setComp(comp());
+}
+
+void StripCompPanel::refreshPicture()
+{
+    if (m_canvas) m_canvas->update();
+    if (!m_view || !comp()) return;
+    m_view->setRunning(comp()->isEnabled());
+    m_view->syncSettings();
+    for (LightKnob* knob : m_lightKnobs) knob->setLit(comp()->isEnabled());
+}
+
+bool StripCompPanel::isLive()
+{
+    // The meters keep their last reading when the audio stops. The Classic
+    // look has always shown it.
+    if (m_look == StageLook::Classic) return true;
+    const quint32 hops = comp()->liveHops();
+    m_quietTicks = hops != m_lastHops ? 0 : m_quietTicks + 1;
+    m_lastHops = hops;
+    return m_quietTicks * kPanelTickMs < 200;
+}
+
 void StripCompPanel::saveCompSettings() const
 {
     if (!m_audio) return;
@@ -316,7 +367,7 @@ void StripCompPanel::saveCompSettings() const
 void StripCompPanel::showForTx()
 {
     m_side = Side::Tx;
-    if (m_canvas && comp()) m_canvas->setComp(comp());
+    bindPicture();
     if (m_drive) m_drive->setVisible(true);
     if (m_phase) m_phase->setVisible(true);
     const QString title = QString::fromUtf8("Aetherial Compressor \xe2\x80\x94 TX");
@@ -338,7 +389,7 @@ void StripCompPanel::showForTx()
 void StripCompPanel::showForRx()
 {
     m_side = Side::Rx;
-    if (m_canvas && comp()) m_canvas->setComp(comp());
+    bindPicture();
     if (m_drive) m_drive->setVisible(false);
     if (m_phase) m_phase->setVisible(false);
     // Drive and Phase are transmit conditioning (#2887) and have no place in
@@ -395,7 +446,7 @@ void StripCompPanel::syncControlsFromEngine()
         m_phase->setValue(static_cast<float>(c->phaseRotatorStages()));
     }
     if (m_threshFader) m_threshFader->setThresholdDb(c->thresholdDb());
-    if (m_canvas) m_canvas->update();
+    refreshPicture();
 }
 
 void StripCompPanel::setCeilingDb(float db)
@@ -414,20 +465,27 @@ void StripCompPanel::tickMeters()
     if (!m_audio) return;
     ClientComp* c = comp();
     if (!c) return;
-    if (m_threshFader) m_threshFader->setInputPeakDb(c->inputPeakDb());
-    if (m_grMeter)     m_grMeter    ->setValueDb(c->gainReductionDb());
+    const bool live = isLive();
+    if (m_threshFader) m_threshFader->setInputPeakDb(live ? c->inputPeakDb() : -120.0f);
+    if (m_view) {
+        // One reading for the picture and the meter.
+        m_lightGrMeter->setValueDb(-m_view->reductionDb());
+        m_lightGrMeter->setReductionReadout(-m_view->shownReductionDb());
+    } else if (m_grMeter) {
+        m_grMeter->setValueDb(c->gainReductionDb());
+    }
     if (m_outputMeter) {
-        m_outputMeter->setValueDb(c->outputPeakDb());
+        m_outputMeter->setValueDb(live ? c->outputPeakDb() : -120.0f);
         if (c->limiterEnabled()) {
             m_outputMeter->setLimiterCeilingDb(c->limiterCeilingDb());
-            m_outputMeter->setLimiterGrDb(c->limiterGrDb());
+            m_outputMeter->setLimiterGrDb(live ? c->limiterGrDb() : 0.0f);
         } else {
             m_outputMeter->setLimiterCeilingDb(1.0f);  // disable overlay
             m_outputMeter->setLimiterGrDb(0.0f);
         }
     }
     if (m_limiterEnable) {
-        m_limiterEnable->setActive(c->limiterActive() && c->limiterEnabled());
+        m_limiterEnable->setActive(live && c->limiterActive() && c->limiterEnabled());
     }
 
     // Mirror parameter changes made in the applet tile (or other
@@ -451,6 +509,7 @@ void StripCompPanel::tickMeters()
         QSignalBlocker b(m_threshFader);
         m_threshFader->setThresholdDb(c->thresholdDb());
     }
+    if (m_view) refreshPicture();
 }
 
 void StripCompPanel::applyThreshold(float db)
@@ -467,7 +526,7 @@ void StripCompPanel::applyThreshold(float db)
         QSignalBlocker b(m_threshFader);
         m_threshFader->setThresholdDb(db);
     }
-    if (m_canvas) m_canvas->update();
+    refreshPicture();
 }
 
 void StripCompPanel::applyRatio(float ratio)
@@ -482,7 +541,7 @@ void StripCompPanel::applyRatio(float ratio)
         QSignalBlocker b(m_ratio);
         m_ratio->setValue(ratio);
     }
-    if (m_canvas) m_canvas->update();
+    refreshPicture();
 }
 
 void StripCompPanel::applyAttack(float ms)
@@ -504,7 +563,7 @@ void StripCompPanel::applyKnee(float db)
     if (!m_audio) return;
     if (auto* c = comp()) c->setKneeDb(db);
     saveCompSettings();
-    if (m_canvas) m_canvas->update();
+    refreshPicture();
 }
 
 void StripCompPanel::applyDrive(float db)
@@ -526,7 +585,7 @@ void StripCompPanel::applyMakeup(float db)
     if (!m_audio) return;
     if (auto* c = comp()) c->setMakeupDb(db);
     saveCompSettings();
-    if (m_canvas) m_canvas->update();
+    refreshPicture();
 }
 
 void StripCompPanel::applyLimiterEnabled(bool on)

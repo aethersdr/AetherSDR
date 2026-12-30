@@ -1,6 +1,10 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QWidget>
+
+#include <vector>
 
 class QLabel;
 class QPushButton;
@@ -15,6 +19,7 @@ class ClientCompKnob;
 class ClientCompLimiterButton;
 class ClientCompMeter;
 class ClientCompThresholdFader;
+class CompView;
 
 // Floating editor for the TX compressor; showForTx() binds it to
 // AudioEngine::clientCompTx(). Geometry persists in `StripCompPanelGeometry`.
@@ -29,7 +34,10 @@ class StripCompPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    explicit StripCompPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    // AetherRX keeps the Classic look; AetherTX passes Light, which puts a
+    // CompView in the canvas's place and changes no control.
+    explicit StripCompPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                            StageLook look = StageLook::Classic);
     ~StripCompPanel() override;
 
     void showForTx();
@@ -60,6 +68,11 @@ private:
     // Refresh meter widgets from the latest ClientComp snapshot.
     void tickMeters();
 
+    void bindPicture();
+    void refreshPicture();
+    // Whether the stage processed audio in the last moment.
+    bool isLive();
+
     // Drive the toolbar's ceiling slider + its reading from a dB value.
     void setCeilingDb(float db);
 
@@ -77,11 +90,16 @@ private:
     void applyPhase(float stages);
 
     AudioEngine*             m_audio{nullptr};
+    StageLook                m_look{StageLook::Classic};
     Side                     m_side{Side::Tx};
     QWidget*                 m_titleBar{nullptr};   // EditorFramelessTitleBar*
     class ClientComp*        comp() const;
     void                     saveCompSettings() const;
-    ClientCompEditorCanvas*  m_canvas{nullptr};
+    ClientCompEditorCanvas*  m_canvas{nullptr};  // Classic
+    CompView*                m_view{nullptr};    // Light
+    std::vector<LightKnob*>  m_lightKnobs;
+    quint32                  m_lastHops{0};
+    int                      m_quietTicks{0};
     ClientCompKnob*          m_ratio{nullptr};
     ClientCompKnob*          m_attack{nullptr};
     ClientCompKnob*          m_release{nullptr};
@@ -92,6 +110,7 @@ private:
     ClientCompKnob*          m_phase{nullptr};
     ClientCompThresholdFader* m_threshFader{nullptr};
     ClientCompMeter*         m_grMeter{nullptr};
+    LightCompMeter*          m_lightGrMeter{nullptr};  // m_grMeter in Light
     ClientCompMeter*         m_outputMeter{nullptr};
     QPushButton*             m_bypass{nullptr};
     ClientCompLimiterButton* m_limiterEnable{nullptr};

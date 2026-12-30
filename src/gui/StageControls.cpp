@@ -1,0 +1,447 @@
+#include "StageControls.h"
+
+#include "CompView.h"
+#include "MeterSmoother.h"
+#include "StageLight.h"
+#include "core/ThemeManager.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QRadialGradient>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace AetherSDR {
+
+using namespace stagelight;
+
+namespace {
+
+constexpr const char* kValueStyle =
+    "QLineEdit { background: transparent; color: {{color.canon.ink}}; border: 1px solid transparent; "
+    "border-radius: 3px; padding: 0; selection-background-color: {{color.canon.cyan}}; "
+    "selection-color: {{color.canon.onAccent}}; }"
+    "QLineEdit:focus { background: {{color.canon.control}}; border: 1px solid {{color.canon.cyan}}; }";
+
+constexpr double kFloorDb = -60.0;
+
+QFont sized(const QWidget* w, int px, QFont::Weight weight = QFont::Normal)
+{
+    QFont font = w->font();
+    font.setPixelSize(px);
+    font.setWeight(weight);
+    return font;
+}
+
+// One vertical level: a thin track, the level as a line of light from `bottom`,
+// which for a reduction is the upper end.
+void drawLevel(QPainter& p, const Palette& c, double x, double top, double bottom, double levelY,
+               const QColor& color)
+{
+    p.setPen(QPen(withAlpha(c.lineHi, 0.8), 3.0, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(x, top), QPointF(x, bottom));
+    if ((bottom > top ? bottom - levelY : levelY - bottom) <= 0.5) {
+        return;
+    }
+    drawLightBar(p, QPointF(x, bottom), QPointF(x, levelY), color, 3.0);
+}
+
+// A handle across the track, with its caret on the left.
+void drawHandle(QPainter& p, const Palette& c, double x, double y, bool focused)
+{
+    QRadialGradient glow(QPointF(x, y), 15.0);
+    glow.setColorAt(0.0, withAlpha(c.accent, 0.45));
+    glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
+    p.setPen(Qt::NoPen);
+    p.setBrush(glow);
+    p.drawEllipse(QPointF(x, y), 15.0, 15.0);
+    p.setPen(QPen(focused ? c.ink : c.accent, focused ? 2.0 : 1.4));
+    p.setBrush(c.hot);
+    p.drawRoundedRect(QRectF(x - 9.0, y - 3.0, 18.0, 6.0), 3.0, 3.0);
+    p.setBrush(Qt::NoBrush);
+}
+
+void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double textWidth,
+              Qt::Alignment align, const QString& text, double lineFrom, double lineTo)
+{
+    p.setPen(c.muted);
+    p.drawText(QRectF(textLeft, y - 7.0, textWidth, 14.0), align | Qt::AlignVCenter, text);
+    p.setPen(QPen(c.lineHi, 1.0));
+    p.drawLine(QPointF(lineFrom, y), QPointF(lineTo, y));
+}
+
+}  // namespace
+
+namespace stagelight {
+
+void styleToggle(QWidget* button)
+{
+    ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
+        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px; "
+        "font-weight: 600; padding: 2px 7px; min-width: 18px; }"
+        "QPushButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton:checked { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+        "border: 1px solid {{color.canon.cyan}}; }"
+        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
+}
+
+QHBoxLayout* makeKnobRow()
+{
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(4);
+    return row;
+}
+
+}  // namespace stagelight
+
+// ── Knob ────────────────────────────────────────────────────────────────
+
+LightKnob::LightKnob(const QString& label, QWidget* parent)
+    : ClientCompKnob(parent)
+{
+    setCenterLabelMode(true);
+    setLabel(label);
+    setMinimumSize(58, 66);
+    setMaximumHeight(80);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    ThemeManager::instance().applyStyleSheet(findChild<QLineEdit*>(), QString::fromLatin1(kValueStyle));
+}
+
+void LightKnob::setLit(bool lit)
+{
+    if (m_lit != lit) {
+        m_lit = lit;
+        update();
+    }
+}
+
+void LightKnob::paintEvent(QPaintEvent*)
+{
+    const Palette c = paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    // The ring keeps ClientCompKnob's place, whose value stands in its gap.
+    const double diameter = std::min(width() - 4, height() - 4);
+    const QPointF center(width() / 2.0, diameter / 2.0);
+    const double radius = diameter / 2.0 - 6.5;
+    const QRectF ring(center.x() - radius, center.y() - radius, 2.0 * radius, 2.0 * radius);
+    constexpr double kFrom = 225.0;
+    constexpr double kSweep = 270.0;
+    const auto degreesAt = [](double norm) { return kFrom - kSweep * norm; };
+    const auto stroke = [&](double from, double to, const QBrush& brush, double width) {
+        p.setPen(QPen(brush, width, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(ring, qRound(from * 16.0), qRound((to - from) * 16.0));
+    };
+    stroke(degreesAt(0.0), degreesAt(1.0), withAlpha(c.lineHi, 0.75), 2.4);
+
+    // Light from the start, or from 0 on a range that has it inside.
+    const double origin = static_cast<double>(originNorm());
+    const double value = static_cast<double>(norm());
+    const double from = degreesAt(origin);
+    const double to = degreesAt(value);
+    const QColor sweep = m_lit ? c.accent : c.muted;
+    if (std::abs(from - to) > 0.5) {
+        if (m_lit) {
+            stroke(from, to, withAlpha(sweep, 0.12), 10.0);
+            stroke(from, to, withAlpha(sweep, 0.25), 6.0);
+        }
+        stroke(from, to, withAlpha(sweep, m_lit ? 1.0 : 0.6), 2.4);
+    }
+    if (origin > 0.0) {
+        const double a = from * std::numbers::pi / 180.0;
+        const QPointF way(std::cos(a), -std::sin(a));
+        p.setPen(QPen(c.soft, 1.2));
+        p.drawLine(center + way * (radius - 6.0), center + way * (radius - 3.0));
+    }
+
+    const double a = to * std::numbers::pi / 180.0;
+    const QPointF thumb = center + QPointF(std::cos(a), -std::sin(a)) * radius;
+    if (m_lit) {
+        QRadialGradient glow(thumb, 8.0);
+        glow.setColorAt(0.0, withAlpha(c.accent, 0.7));
+        glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(thumb, 8.0, 8.0);
+    }
+    p.setPen(QPen(sweep, 1.6));
+    p.setBrush(m_lit ? c.hot : c.ground);
+    p.drawEllipse(thumb, 3.6, 3.6);
+    p.setBrush(Qt::NoBrush);
+    if (hasFocus()) {
+        p.setPen(QPen(c.ink, 2.0));
+        p.drawEllipse(thumb, 7.5, 7.5);
+    }
+
+    // The name: one size for a row of knobs, less only where it would touch
+    // the ring.
+    QFont name = sized(this, radius < 24.0 ? 9 : 11, QFont::Medium);
+    while (name.pixelSize() > 9
+           && QFontMetricsF(name).horizontalAdvance(label()) > 2.0 * radius - 8.0) {
+        name.setPixelSize(name.pixelSize() - 1);
+    }
+    p.setFont(name);
+    p.setPen(m_lit ? c.soft : c.muted);
+    p.drawText(ring, Qt::AlignCenter, label());
+
+    if (!isInlineEditEnabled()) {
+        p.setFont(sized(this, 11, QFont::DemiBold));
+        p.setPen(c.ink);
+        p.drawText(valueRect(), Qt::AlignCenter, formatValue());
+    }
+}
+
+void LightKnob::resizeEvent(QResizeEvent* event)
+{
+    ClientCompKnob::resizeEvent(event);
+    // The whole width: "12.00 dB" must fit under a knob in the smallest window.
+    if (auto* value = findChild<QLineEdit*>()) {
+        value->setGeometry(valueRect());
+    }
+}
+
+// ── Threshold ───────────────────────────────────────────────────────────
+
+LightThresholdFader::LightThresholdFader(QWidget* parent)
+    : ClientCompThresholdFader(parent)
+{
+    ThemeManager::instance().applyStyleSheet(
+        findChild<QLineEdit*>(), QString::fromLatin1(kValueStyle)
+                                     + QStringLiteral("QLineEdit { font-size: 10px; font-weight: 600; }"));
+    ThemeManager::instance().applyStyleSheet(findChild<QLabel*>(), QStringLiteral(
+        "QLabel { color: {{color.canon.inkSoft}}; font-size: 9px; font-weight: 600; "
+        "background: transparent; border: none; }"));
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, qOverload<>(&QWidget::update));
+}
+
+void LightThresholdFader::setInputPeakDb(float db)
+{
+    // The page's tick is twice the picture's frame rate: smooth on each,
+    // repaint on every other one, and only for a line that moved.
+    smoothInputPeak(db);
+    const int px = qRound((static_cast<double>(m_smoothedPeakDb) - kFloorDb) * 4.0);
+    if (++m_calls % 2 == 0 && px != m_drawnPx && (px > 0 || m_drawnPx > 0)) {
+        m_drawnPx = px;
+        update();
+    }
+}
+
+void LightThresholdFader::paintEvent(QPaintEvent*)
+{
+    const Palette c = paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    m_stripTop = CompView::kTopInset;
+    m_stripH = std::max(1, height() - CompView::kBottomInset - m_stripTop);
+    const double top = m_stripTop;
+    const double bottom = m_stripTop + m_stripH;
+    const auto yFor = [&](double db) { return top + std::clamp(db / kFloorDb, 0.0, 1.0) * m_stripH; };
+    const double x = kLabelColW + kGap + kHandleOverhang + kBarW / 2.0;
+
+    p.setFont(sized(this, 9));
+    for (const int db : {0, -12, -24, -36, -48}) {
+        drawTick(p, c, yFor(db), 0.0, kLabelColW - 2.0, Qt::AlignRight, QString::number(db),
+                 kLabelColW + 1.0, kLabelColW + 6.0);
+    }
+    drawLevel(p, c, x, top, bottom, yFor(static_cast<double>(m_smoothedPeakDb)), c.accent);
+    drawHandle(p, c, x, yFor(static_cast<double>(thresholdDb())), hasFocus());
+}
+
+// ── Output and makeup ───────────────────────────────────────────────────
+
+LightCompMeter::LightCompMeter(Mode mode, QWidget* parent)
+    : ClientCompMeter(parent)
+{
+    setMode(mode);
+    if (mode == Mode::GainReduction) {
+        // ClientCompMeter starts its peak at -120, for a reduction the most
+        // there is, and needs a while to get back from there.
+        m_currentDb = m_peakDb = 0.0f;
+    }
+    m_animTimer.setInterval(StageView::kFrameMs);
+}
+
+void LightCompMeter::setReductionReadout(float db)
+{
+    if (m_reductionReadout != db) {
+        m_reductionReadout = db;
+        update();
+    }
+}
+
+void LightCompMeter::paintReduction(QPainter& p, const Palette& c)
+{
+    // Hangs from the top: the further down, the more is taken out.
+    constexpr double kDeepestDb = -40.0;
+    m_barTop = CompView::kTopInset;
+    m_barH = std::max(1, height() - CompView::kTopInset - CompView::kBottomInset);
+    const double top = m_barTop;
+    const double bottom = m_barTop + m_barH;
+    const double x = width() - 12.0;
+    const auto yFor = [&](double db) {
+        return top + std::clamp(db / kDeepestDb, 0.0, 1.0) * m_barH;
+    };
+    p.setFont(sized(this, 9, QFont::DemiBold));
+    p.setPen(c.soft);
+    p.drawText(QRectF(0.0, -1.0, width(), 12.0), Qt::AlignCenter, m_label.toUpper());
+    p.setFont(sized(this, 9));
+    for (const int db : {0, -10, -20, -30, -40}) {
+        drawTick(p, c, yFor(db), 0.0, x - 11.0, Qt::AlignRight, QString::number(db), x - 9.0, x - 4.0);
+    }
+    drawLevel(p, c, x, bottom, top, top + static_cast<double>(m_smooth.value()) * m_barH, c.accent);
+    if (m_peakDb < -0.3f && m_peakDb > -100.0f) {
+        const double y = yFor(static_cast<double>(m_peakDb));
+        p.setPen(QPen(c.peak, 2.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(x - 4.0, y), QPointF(x + 4.0, y));
+    }
+    p.setFont(sized(this, 10, QFont::DemiBold));
+    p.setPen(c.accent);
+    p.drawText(QRectF(-3.0, height() - 14.0, width() + 6.0, 13.0), Qt::AlignCenter,
+               m_reductionReadout > -0.05f ? QStringLiteral("0.0 dB")
+                                           : QString::asprintf("%.1f dB", m_reductionReadout));
+}
+
+void LightCompMeter::paintEvent(QPaintEvent*)
+{
+    const Palette c = paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (mode() == Mode::GainReduction) {
+        paintReduction(p, c);
+        return;
+    }
+    m_barTop = CompView::kTopInset;
+    m_barH = std::max(1, height() - CompView::kTopInset - CompView::kBottomInset);
+    const double top = m_barTop;
+    const double bottom = m_barTop + m_barH;
+    const auto yFor = [&](double db) { return top + std::clamp(db / kFloorDb, 0.0, 1.0) * m_barH; };
+    const double x = width() / 2.0 + 1.0;
+
+    p.setFont(sized(this, 9, QFont::DemiBold));
+    p.setPen(c.soft);
+    p.drawText(QRectF(0.0, -1.0, width(), 12.0), Qt::AlignCenter, m_label.toUpper());
+
+    p.setFont(sized(this, 9));
+    for (const int db : {0, -12, -24, -36, -48}) {
+        drawTick(p, c, yFor(db), x + 11.0, width() - x - 11.0, Qt::AlignLeft, QString::number(db),
+                 x + 4.0, x + 9.0);
+    }
+    const double span = static_cast<double>(kMakeupMaxDb - kMakeupMinDb);
+    const auto yForMakeup = [&](double db) {
+        return bottom - (db - static_cast<double>(kMakeupMinDb)) / span * m_barH;
+    };
+    if (makeupControlEnabled()) {
+        for (const int db : {24, 12, 0, -12}) {
+            drawTick(p, c, yForMakeup(db), 0.0, x - 13.0, Qt::AlignRight,
+                     db > 0 ? QStringLiteral("+%1").arg(db) : QString::number(db), x - 10.0,
+                     db == 0 ? x + 3.0 : x - 5.0);
+        }
+    }
+
+    drawLevel(p, c, x, top, bottom, bottom - static_cast<double>(m_smooth.value()) * m_barH, c.bright);
+    if (m_ceilingDb <= 0.0f) {
+        const double y = yFor(static_cast<double>(m_ceilingDb));
+        const bool pressing = m_limGrDb < -0.05f;
+        p.setPen(QPen(pressing ? c.peak : c.soft, pressing ? 2.4 : 1.2));
+        p.drawLine(QPointF(x - 7.0, y), QPointF(x + 7.0, y));
+        if (pressing) {
+            const double reach = std::min(static_cast<double>(-m_limGrDb), 12.0) / -kFloorDb * m_barH;
+            p.drawLine(QPointF(x, y), QPointF(x, y + reach));
+        }
+    }
+    if (m_peakDb > static_cast<float>(kFloorDb)) {
+        const double y = yFor(static_cast<double>(m_peakDb));
+        p.setPen(QPen(c.peak, 2.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(x - 4.0, y), QPointF(x + 4.0, y));
+    }
+
+    if (!m_valueLabelClock.isValid() || m_valueLabelClock.elapsed() >= kMeterReadoutUpdateMs
+        || m_cachedValueText.isEmpty()) {
+        m_cachedValueText = m_currentDb <= -100.0f ? QStringLiteral("-∞ dB")
+                                                   : QString::asprintf("%+.1f dB", m_currentDb);
+        m_valueLabelClock.restart();
+    }
+    p.setFont(sized(this, 10, QFont::DemiBold));
+    p.setPen(c.bright);
+    p.drawText(QRectF(0.0, height() - 26.0, width(), 13.0), Qt::AlignCenter, m_cachedValueText);
+    if (makeupControlEnabled()) {
+        drawHandle(p, c, x, yForMakeup(static_cast<double>(m_makeupDb)), hasFocus());
+        p.setPen(c.accent);
+        p.drawText(QRectF(0.0, height() - 14.0, width(), 13.0), Qt::AlignCenter,
+                   QString::asprintf("%+.1f dB", m_makeupDb));
+    }
+}
+
+// ── Level ───────────────────────────────────────────────────────────────
+
+LightLevelMeter::LightLevelMeter(QWidget* parent)
+    : ClientLevelMeter(parent)
+{
+    setFixedWidth(46);
+}
+
+void LightLevelMeter::setPeakDb(float peakDb)
+{
+    smoothPeak(peakDb);
+    const int px = qRound((static_cast<double>(m_smoothedPeak) - kFloorDb) * 4.0);
+    if (++m_calls % 2 == 0 && px != m_drawnPx && (px > 0 || m_drawnPx > 0)) {
+        m_drawnPx = px;
+        update();
+    }
+}
+
+void LightLevelMeter::paintEvent(QPaintEvent*)
+{
+    const Palette c = paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const double top = CompView::kTopInset;
+    const double bottom = std::max(top + 1.0, height() - 18.0);
+    const auto yFor = [&](double db) {
+        return top + std::clamp(db / kFloorDb, 0.0, 1.0) * (bottom - top);
+    };
+    const double x = 11.0;
+    p.setFont(sized(this, 9, QFont::DemiBold));
+    p.setPen(c.soft);
+    p.drawText(QRectF(0.0, -1.0, width(), 12.0), Qt::AlignCenter, m_headerText);
+    p.setFont(sized(this, 9));
+    for (const int db : {0, -6, -12, -20, -40}) {
+        drawTick(p, c, yFor(db), x + 11.0, width() - x - 11.0, Qt::AlignLeft, QString::number(db),
+                 x + 4.0, x + 9.0);
+    }
+    drawLevel(p, c, x, top, bottom, yFor(static_cast<double>(m_smoothedPeak)), c.bright);
+    p.setFont(sized(this, 10, QFont::DemiBold));
+    p.setPen(c.bright);
+    p.drawText(QRectF(-2.0, height() - 14.0, width() + 4.0, 14.0), Qt::AlignCenter, readout());
+}
+
+// ── Limiter ─────────────────────────────────────────────────────────────
+
+void LightLimiterButton::paintEvent(QPaintEvent*)
+{
+    const Palette c = paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+    // Working glows red, armed is mint like the output it holds, off is plain.
+    const QColor light = m_active ? c.danger : isChecked() ? c.bright : c.soft;
+    p.setPen(QPen(hasFocus() ? c.ink : m_active || isChecked() ? light : c.lineHi,
+                  hasFocus() ? 2.0 : 1.0));
+    p.setBrush(m_active ? withAlpha(light, 0.22) : c.control);
+    p.drawRoundedRect(r, 6.0, 6.0);
+    p.setFont(sized(this, 11, QFont::DemiBold));
+    p.setPen(m_active ? c.ink : light);
+    p.drawText(r, Qt::AlignCenter, text());
+}
+
+}  // namespace AetherSDR

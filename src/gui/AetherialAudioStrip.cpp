@@ -198,9 +198,9 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherialAudioStrip::showSettings);
 
-    m_tube        = new StripTubePanel        (m_audio, this);
+    m_tube        = new StripTubePanel        (m_audio, this, StageLook::Light);
     m_eq          = new StripEqPanel          (m_audio, this);
-    m_comp        = new StripCompPanel        (m_audio, this);
+    m_comp        = new StripCompPanel        (m_audio, this, StageLook::Light);
     m_pudu        = new StripPuduPanel        (m_audio, this);
     m_reverb      = new StripReverbPanel      (m_audio, this);
     m_aetherVoice = new StripAetherVoicePanel (m_audio, this);
