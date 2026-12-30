@@ -510,8 +510,10 @@ private:
     void skin(QWidget* control, const QString& flat);
     void applyGlassMeter();
     void paintGlassGround(QPainter& p);
+    bool usesChromePrism() const;
     bool    m_glass{false};
     int     m_glassLight{0};
+    quint64 m_obsidianCacheKey{0};
     QPixmap m_glassBelow;
     QPixmap m_glassAbove;
     float          m_targetSignalMeterFraction{0.0f};
@@ -720,11 +722,15 @@ public:
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
     void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
+    void setFlagStyle(VfoDisplayDefaults::FlagStyle style);
+    VfoDisplayDefaults::FlagStyle flagStyle() const { return m_flagStyle; }
 private:
     void applyFrequencySize();
     void updateFrequencyGeometry();
     VfoDisplayDefaults::FrequencySize m_frequencySize{
         VfoDisplayDefaults::FrequencySize::Small};
+    VfoDisplayDefaults::FlagStyle m_flagStyle{
+        VfoDisplayDefaults::FlagStyle::ChromePrism};
     int m_freqStackBaseWidth{0};
     int m_freqMhzDigits{2};
     int m_expandedWidth{WIDGET_W};

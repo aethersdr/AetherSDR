@@ -30,10 +30,17 @@ struct Palette {
 // The slice's color runs down the edge that touches the VFO line.
 enum class Edge { Left, Right, None };
 
+// Low-cost obsidian glass flag variants (baked once into the cached backdrop
+// pixmap — zero runtime blur passes).
+enum class ObsidianVariant { Clear, Frosted, AnchoredEdge };
+
 // What changes only with size, theme, slice color or side: keep it in a pixmap.
 // Below the light, and above it.
 void paintGlass(QPainter& p, const QRectF& rect, const Palette& c);
 void paintRim(QPainter& p, const QRectF& rect, const Palette& c, const QColor& slice, Edge edge);
+void paintObsidianCard(QPainter& p, const QRectF& rect, const Palette& c,
+                       ObsidianVariant variant, const QColor& slice, Edge edge,
+                       bool onAir, bool collapsed);
 
 // The light in the glass, `level` 0..1.
 void paintLight(QPainter& p, const QRectF& rect, const Palette& c, double level, bool onAir);

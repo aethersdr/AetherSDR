@@ -1361,6 +1361,35 @@ void MainWindow::buildMenuBar()
         });
     }
 
+    auto* vfoStyleMenu = viewMenu->addMenu("VFO Flag Style");
+    auto* vfoStyleGroup = new QActionGroup(vfoStyleMenu);
+    vfoStyleGroup->setExclusive(true);
+    connect(vfoStyleMenu, &QMenu::aboutToShow, this, [vfoStyleGroup] {
+        const int current = static_cast<int>(VfoDisplayDefaults::flagStyle());
+        for (auto* action : vfoStyleGroup->actions()) {
+            action->setChecked(action->data().toInt() == current);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FlagStyle>{
+                 "Chrome Prism", VfoDisplayDefaults::FlagStyle::ChromePrism},
+             {"Clear Obsidian", VfoDisplayDefaults::FlagStyle::ClearObsidian},
+             {"Frosted Obsidian", VfoDisplayDefaults::FlagStyle::FrostedObsidian},
+             {"Anchored Edge Glass", VfoDisplayDefaults::FlagStyle::AnchoredEdgeGlass},
+             {"Adaptive Frost", VfoDisplayDefaults::FlagStyle::AdaptiveFrost}}) {
+        auto* action = vfoStyleMenu->addAction(option.first);
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::flagStyle());
+        vfoStyleGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, style = option.second] {
+            VfoDisplayDefaults::setFlagStyle(style);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFlagStyle(style);
+            }
+        });
+    }
+
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);
     filterEdgesGroup->setExclusive(true);
