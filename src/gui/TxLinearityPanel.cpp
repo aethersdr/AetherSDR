@@ -3,27 +3,26 @@
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "TxLinearityLiveView.h"
+#include "TxLinearityReport.h"
 #include "TxLinearitySpectrumView.h"
+#include "TxPowerBar.h"
 #include "ComboStyle.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 #include "models/TxLinearityModel.h"
 
 #include <QAccessible>
-#include <QCheckBox>
 #include <QAbstractItemView>
 #include <QComboBox>
-#include <QDateTime>
 #include <QEvent>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLocale>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -46,16 +45,6 @@ QLabel* label(QWidget* parent, const QString& name, bool strong = false)
     return out;
 }
 
-QScrollArea* scrolled(QWidget* content, QWidget* parent)
-{
-    auto* scroll = new QScrollArea(parent);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setWidget(content);
-    return scroll;
-}
-
 void setSpoken(QLabel* target, const QString& text, bool announce = false)
 {
     if (target->text() == text) {
@@ -70,35 +59,14 @@ void setSpoken(QLabel* target, const QString& text, bool announce = false)
 }
 
 // Dimmed with the reason where a screen reader and the pointer both find it.
-void setUsable(QWidget* w, bool on, const QString& reason)
+void setUsable(QWidget* w, bool on, const QString& reason, const QString& whenOn = {})
 {
     w->setEnabled(on);
-    w->setToolTip(on ? QString() : reason);
-    w->setAccessibleDescription(on ? QString() : reason);
+    w->setToolTip(on ? whenOn : reason);
+    w->setAccessibleDescription(on ? whenOn : reason);
 }
 
-QString db(double value)
-{
-    const QString text = QString::number(value, 'f', 1);
-    return text == QLatin1String("-0.0") ? QStringLiteral("0.0") : text;
-}
-
-QString sideText(const txlin::SpillSide& side)
-{
-    if (!side.valid) {
-        return QObject::tr("not measured");
-    }
-    QString text = side.limitedByFloor
-        ? QObject::tr("nothing above the noise (below %1 dB)").arg(db(side.shoulderDb))
-        : QObject::tr("%1 dB at %2 Hz").arg(db(side.shoulderDb)).arg(qRound(side.shoulderHz));
-    if (side.adjacentValid) {
-        text += QObject::tr(", next channel %1 dB").arg(db(side.adjacentDb));
-    }
-    if (side.otherSignals) {
-        text += QObject::tr(" (another signal there was left out)");
-    }
-    return text;
-}
+QString db(double value) { return QString::number(value, 'f', 1); }
 
 } // namespace
 
@@ -117,6 +85,9 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         "QCheckBox:focus { text-decoration: underline; }"
         "QPushButton:disabled, QComboBox:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
         " border-color: {{color.canon.line}}; }"
+        "QPushButton#txLinearityCorrection:checked { color: {{color.canon.onAccent}};"
+        " background: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton#txLinearityRun:enabled { border-color: {{color.canon.danger}}; }"
         // While the test transmits, nothing on the page is as loud as this.
         "QPushButton#txLinearityStop { color: {{color.canon.onAccent}}; background: {{color.canon.danger}};"
         " border: 2px solid {{color.canon.danger}}; border-radius: 8px; font-size: 17px; font-weight: 700; }"
@@ -137,105 +108,130 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         }
     });
     box->addWidget(m_stop);
+    box->addWidget(buildHead(compact));
     m_pages = new QStackedWidget(this);
-    m_pages->addWidget(buildLivePage(compact));
-    m_pages->addWidget(buildTestPage(compact));
-    box->addWidget(m_pages);
+    m_liveView = new TxLinearityLiveView(m_pages);
+    m_testView = new TxLinearitySpectrumView(m_pages);
+    m_pages->addWidget(m_liveView);
+    m_pages->addWidget(m_testView);
+    if (!compact) {
+        m_pages->setMinimumHeight(130);
+        m_pages->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    }
+    box->addWidget(m_pages, 1);
+    box->addWidget(buildFoot(compact));
     m_compact = compact;
+
+    m_powerTimer = new QTimer(this);
+    m_powerTimer->setInterval(50);
+    connect(m_powerTimer, &QTimer::timeout, this, &TxLinearityPanel::updatePower);
+    m_reportTimer = new QTimer(this);
+    m_reportTimer->setInterval(1000);
+    connect(m_reportTimer, &QTimer::timeout, this, &TxLinearityPanel::updateReport);
+    m_noticeTimer = new QTimer(this);
+    m_noticeTimer->setSingleShot(true);
+    m_noticeTimer->setInterval(8000);
+    connect(m_noticeTimer, &QTimer::timeout, this, [this] {
+        m_notice.clear();
+        updateStatus();
+    });
 }
 
 TxLinearityPanel::~TxLinearityPanel() = default;
 
-QWidget* TxLinearityPanel::buildLivePage(bool compact)
+QWidget* TxLinearityPanel::buildHead(bool compact)
 {
-    auto* page = new QWidget;
-    auto* col = new QVBoxLayout(page);
+    auto* head = new QWidget(this);
+    auto* col = new QVBoxLayout(head);
     col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(4);
-    m_source = label(page, tr("What is measured"), true);
-    m_status = label(page, tr("Measurement status"));
-    m_status->setObjectName(QStringLiteral("txLinearityStatus"));
-    m_openTest = new QPushButton(tr("Two-tone test..."), page);
-    m_openTest->setObjectName(QStringLiteral("txLinearityOpenTest"));
-    m_openTest->setAccessibleDescription(tr("Opens the diagnostic test. Nothing is transmitted yet."));
-    auto* head = new QHBoxLayout;
-    auto* words = new QVBoxLayout;
-    words->setSpacing(1);
-    words->addWidget(m_source);
-    words->addWidget(m_status);
-    head->addLayout(words, 1);
-    if (!compact) {
-        head->addWidget(m_openTest, 0, Qt::AlignTop);
-    }
-    col->addLayout(head);
-    m_liveView = new TxLinearityLiveView(page);
-    col->addWidget(m_liveView, 2);
-
-    // The picture's numbers in full. A page has room for two columns, with
-    // each name over its value.
-    auto* grid = new QGridLayout;
-    grid->setHorizontalSpacing(compact ? 6 : 16);
-    grid->setVerticalSpacing(compact ? 2 : 0);
-    int count = 0;
-    const auto row = [&](const QString& name, const QString& objectName) {
-        auto* title = label(page, name);
-        title->setText(name);
-        title->setWordWrap(false);
-        ThemeManager::instance().applyStyleSheet(title, QStringLiteral(
-            "QLabel { color: {{color.canon.muted}}; font-size: 10px; }"));
-        auto* value = label(page, name);
-        value->setObjectName(objectName);
-        if (compact) {
-            grid->addWidget(title, count, 0, Qt::AlignTop);
-            grid->addWidget(value, count, 1);
-        } else {
-            grid->addWidget(title, 2 * (count / 2), count % 2);
-            grid->addWidget(value, 2 * (count / 2) + 1, count % 2, Qt::AlignTop);
-        }
-        ++count;
-        return value;
+    col->setSpacing(3);
+    const auto button = [&](const QString& text, const char* name) {
+        auto* b = new QPushButton(text, head);
+        b->setObjectName(QLatin1String(name));
+        b->setAutoDefault(false);
+        return b;
     };
-    m_below = row(tr("Below your filter"), QStringLiteral("txLinearityBelow"));
-    m_above = row(tr("Above your filter"), QStringLiteral("txLinearityAbove"));
-    m_bandwidth = row(tr("Occupied bandwidth"), QStringLiteral("txLinearityBandwidth"));
-    m_power = row(tr("Peak and average"), QStringLiteral("txLinearityPower"));
-    m_floor = row(tr("Noise floor"), QStringLiteral("txLinearityFloor"));
-    m_events = row(tr("Splatter bursts"), QStringLiteral("txLinearityEvents"));
-    grid->setColumnStretch(1, 1);
-    if (!compact) {
-        grid->setColumnStretch(0, 1);
-        for (QLabel* value : {m_below, m_above}) {
-            value->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_back = button(tr("Back to live"), "txLinearityBack");
+    m_correction = button(tr("APD off"), "txLinearityCorrection");
+    m_correction->setCheckable(true);
+    m_correction->setAccessibleName(tr("Radio's predistortion (APD)"));
+    m_run = button(tr("Two-tone test"), "txLinearityRun");
+    m_run->setAccessibleName(tr("Transmit the two-tone test"));
+    markTxKeying(m_run);
+    m_report = button(tr("Report"), "txLinearityReportButton");
+    m_report->setAccessibleDescription(tr("Every figure as text"));
+    // Room for the longest caption, so that nothing moves as it changes.
+    const auto widest = [](QPushButton* b, const QStringList& captions) {
+        const QString shown = b->text();
+        int width = 0;
+        for (const QString& caption : captions) {
+            b->setText(caption);
+            width = std::max(width, b->sizeHint().width());
         }
-        // A fixed place, so that the picture does not move as the sentences
-        // change; in the smallest window it is the figures that give way.
-        auto* figures = new QWidget;
-        grid->setContentsMargins(0, 0, 0, 0);
-        figures->setLayout(grid);
-        const int place = 7 * m_below->fontMetrics().lineSpacing() + 6;
-        figures->setMinimumHeight(place);
-        auto* scroll = scrolled(figures, page);
-        scroll->setMinimumHeight(44);
-        scroll->setMaximumHeight(place);
-        col->addWidget(scroll, 3);
-        m_liveView->setMinimumHeight(144);
-        m_liveView->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
-    } else {
-        col->addLayout(grid);
+        b->setText(shown);
+        b->setMinimumWidth(width);
+    };
+    widest(m_correction, {tr("APD off"), tr("APD on"), tr("APD active")});
+    widest(m_run, {tr("Two-tone test"), tr("Next test in %1 s").arg(30)});
+    // Empty while all is well: the picture speaks for itself.
+    m_status = label(head, tr("Status"));
+    m_status->setObjectName(QStringLiteral("txLinearityStatus"));
+    const int lines = 2 * m_status->fontMetrics().lineSpacing();
+    m_status->setMaximumHeight(lines);
+    if (!compact) {
+        m_status->setMinimumHeight(lines);   // the buttons stay where they are
     }
 
-    m_feedbackText = label(page, tr("Feedback from the radio"));
-    m_feedbackText->setObjectName(QStringLiteral("txLinearityFeedbackText"));
-    col->addWidget(m_feedbackText);
-    // Where the radio transmits, and where its sample comes back in.
-    auto* antennas = compact ? static_cast<QBoxLayout*>(new QVBoxLayout)
-                             : static_cast<QBoxLayout*>(new QHBoxLayout);
-    const auto choice = [&](const QString& name, const QString& objectName, int stretch) {
+    auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(6);
+    if (compact) {
+        auto* top = new QHBoxLayout;
+        top->addWidget(m_status, 1);
+        top->addWidget(m_back);
+        col->addLayout(top);
+        buttons->addWidget(m_correction, 1);
+        buttons->addWidget(m_report, 1);
+        col->addWidget(m_run);
+        col->addLayout(buttons);
+    } else {
+        buttons->addWidget(m_back);
+        buttons->addWidget(m_status, 1);
+        buttons->addWidget(m_correction);
+        buttons->addWidget(m_run);
+        buttons->addWidget(m_report);
+        col->addLayout(buttons);
+    }
+
+    connect(m_back, &QPushButton::clicked, this, [this] {
+        if (m_model) {
+            m_model->stopTwoToneTest();   // its picture goes away
+        }
+        showPage(0);
+    });
+    connect(m_correction, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            (void)m_model->setCorrectionEnabled(on);
+        }
+        updateTest();   // shows what the radio has, also after a refusal
+    });
+    connect(m_run, &QPushButton::clicked, this, &TxLinearityPanel::startTest);
+    connect(m_report, &QPushButton::clicked, this, &TxLinearityPanel::openReport);
+    m_back->hide();
+    return head;
+}
+
+QWidget* TxLinearityPanel::buildFoot(bool compact)
+{
+    auto* foot = new QWidget(this);
+    auto* col = new QVBoxLayout(foot);
+    col->setContentsMargins(0, 2, 0, 0);
+    col->setSpacing(4);
+    const auto choice = [&](QBoxLayout* into, const QString& name, const QString& objectName, int stretch) {
         auto* pair = new QHBoxLayout;
-        QLabel* text = label(page, name);
+        QLabel* text = label(foot, name);
         text->setText(name);
         text->setWordWrap(false);
-        auto* combo = new QComboBox(page);
+        auto* combo = new QComboBox(foot);
         applyComboStyle(combo, QStringLiteral(
             "QComboBox { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
             " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px;"
@@ -260,16 +256,32 @@ QWidget* TxLinearityPanel::buildLivePage(bool compact)
         text->setBuddy(combo);
         pair->addWidget(text);
         pair->addWidget(combo, 1);
-        antennas->addLayout(pair, stretch);
+        into->addLayout(pair, stretch);
         return combo;
     };
-    m_outputChoice = choice(tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 2);
-    m_feedbackChoice = choice(tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 3);
-    if (compact) {
-        antennas->addWidget(m_openTest);
-    }
+    const auto across = [&] {
+        return compact ? static_cast<QBoxLayout*>(new QVBoxLayout) : static_cast<QBoxLayout*>(new QHBoxLayout);
+    };
+    auto* power = across();
+    m_powerBar = new TxPowerBar(foot);
+    m_powerBar->setObjectName(QStringLiteral("txLinearityPowerBar"));
+    m_powerChoice = choice(power, tr("Power"), QStringLiteral("txLinearityPowerChoice"), 0);
+    m_powerChoice->setAccessibleName(tr("Power measured by"));
+    m_powerChoice->addItems({tr("Radio"), tr("Amp"), tr("LP-100A")});   // in the order of PowerSource
+    power->addWidget(m_powerBar, 1);
+    col->addLayout(power);
+    // Where the radio transmits, and where its sample comes back in.
+    auto* antennas = across();
+    m_outputChoice = choice(antennas, tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 2);
+    m_feedbackChoice = choice(antennas, tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 3);
     col->addLayout(antennas);
 
+    connect(m_powerChoice, &QComboBox::activated, this, [this](int index) {
+        if (m_model) {
+            m_model->setPowerSource(TxLinearityModel::PowerSource(index));
+            updatePower();
+        }
+    });
     connect(m_outputChoice, &QComboBox::activated, this, [this](int index) {
         if (m_model) {
             m_model->chooseTransmitOutput(m_outputChoice->itemData(index).toString());
@@ -288,105 +300,29 @@ QWidget* TxLinearityPanel::buildLivePage(bool compact)
         }
         updateFeedback();   // the list shows what is in use, also after a refusal
     });
-    connect(m_openTest, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(1); });
-    return page;
+    return foot;
 }
 
-QWidget* TxLinearityPanel::buildTestPage(bool compact)
+void TxLinearityPanel::showPage(int page)
 {
-    auto* page = new QWidget;
-    auto* col = new QVBoxLayout(page);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(6);
-    // First what can be done, in reach without scrolling; then the picture;
-    // then the words.
-    auto* top = compact ? static_cast<QBoxLayout*>(new QVBoxLayout)
-                        : static_cast<QBoxLayout*>(new QHBoxLayout);
-    auto* back = new QPushButton(tr("Back to live"), page);
-    back->setObjectName(QStringLiteral("txLinearityBack"));
-    m_loadConfirmed = new QCheckBox(compact ? tr("Dummy load or clear frequency")
-                                            : tr("A dummy load is connected, or this frequency is clear"),
-                                    page);
-    m_loadConfirmed->setObjectName(QStringLiteral("txLinearityLoadConfirmed"));
-    m_loadConfirmed->setToolTip(tr("Needed again before every test."));
-    m_run = new QPushButton(tr("Transmit test"), page);
-    m_run->setObjectName(QStringLiteral("txLinearityRun"));
-    markTxKeying(m_run);
-    if (compact) {
-        auto* buttons = new QHBoxLayout;
-        buttons->addWidget(back);
-        buttons->addWidget(m_run, 1);
-        top->addWidget(m_loadConfirmed);
-        top->addLayout(buttons);
-    } else {
-        // What is confirmed is read whole, in every size: a row of its own.
-        top->addWidget(back);
-        top->addStretch(1);
-        top->addWidget(m_run);
-        col->addWidget(m_loadConfirmed);
+    m_pages->setCurrentIndex(page);
+    m_back->setVisible(page == 1);
+    updateStatus();
+}
+
+void TxLinearityPanel::startTest()
+{
+    if (!m_model) {
+        return;
     }
-    col->insertLayout(compact ? -1 : 0, top);
-    m_testState = label(page, tr("Test status"));
-    m_testState->setObjectName(QStringLiteral("txLinearityTestState"));
-    col->addWidget(m_testState);
-
-    m_testView = new TxLinearitySpectrumView(page);
-    col->addWidget(m_testView, 3);
-    m_verdict = label(page, tr("Verdict"), true);
-    m_verdict->setObjectName(QStringLiteral("txLinearityVerdict"));
-    col->addWidget(m_verdict);
-
-    auto* words = compact ? page : new QWidget;
-    auto* text = compact ? col : new QVBoxLayout(words);
-    if (!compact) {
-        text->setContentsMargins(0, 0, 0, 0);
-        auto* scroll = scrolled(words, page);
-        scroll->setMinimumHeight(56);
-        col->addWidget(scroll, 2);
+    m_notice.clear();
+    if (m_model->startTwoToneTest(this)) {
+        showPage(1);
+        return;
     }
-    m_correction = new QCheckBox(tr("Radio's predistortion (SmartSignal)"), words);
-    m_correction->setObjectName(QStringLiteral("txLinearityCorrection"));
-    m_comparison = label(words, tr("Predistortion off and on"));
-    m_comparison->setObjectName(QStringLiteral("txLinearityComparison"));
-    m_products = label(words, tr("Distortion products"));
-    m_products->setObjectName(QStringLiteral("txLinearityProducts"));
-    m_products->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_about = label(words, tr("About this test"));
-    m_about->setText(tr("This transmits. The radio makes the two tones itself, so they do not pass through "
-                        "AetherTX: the test checks the radio and any amplifier, not the compressor, "
-                        "AetherVoice or your audio. Stop, Back to live, closing this view and the "
-                        "TUNE button all end it. The app keeps the time limit itself: if the app "
-                        "hangs, only the radio's own transmit time-out or switching the radio off "
-                        "ends the transmission."));
-    text->addWidget(m_about);
-    text->addWidget(m_correction);
-    text->addWidget(m_comparison);
-    text->addWidget(m_products);
-    m_words = text;
-    text->addStretch(1);
-
-    connect(back, &QPushButton::clicked, this, [this] {
-        if (m_model) {
-            m_model->stopTwoToneTest();   // Stop is on the page that goes away
-        }
-        m_pages->setCurrentIndex(0);
-    });
-    connect(m_loadConfirmed, &QCheckBox::clicked, this, [this](bool on) {
-        if (m_model) {
-            m_model->setLoadConfirmed(on);
-        }
-    });
-    connect(m_run, &QPushButton::clicked, this, [this] {
-        if (m_model) {
-            (void)m_model->startTwoToneTest(this);
-        }
-    });
-    connect(m_correction, &QCheckBox::clicked, this, [this](bool on) {
-        if (m_model && !m_model->setCorrectionEnabled(on)) {
-            updateTest();
-        }
-    });
-    return page;
+    m_notice = m_model->diagnostic().reason;
+    m_noticeTimer->start();
+    updateStatus();
 }
 
 void TxLinearityPanel::setModel(TxLinearityModel* model)
@@ -409,6 +345,7 @@ void TxLinearityPanel::setModel(TxLinearityModel* model)
     updateLive();
     updateFeedback();
     updateTest();
+    updatePower();
 }
 
 void TxLinearityPanel::reportVisible(bool visible)
@@ -424,6 +361,8 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
     reportVisible(true);
     updateFeedback();
     updateTest();
+    updatePower();
+    m_powerTimer->start();
 }
 
 // The applet column gives a widget its minimum height, and wrapped text needs
@@ -443,6 +382,7 @@ bool TxLinearityPanel::event(QEvent* event)
 void TxLinearityPanel::hideEvent(QHideEvent* event)
 {
     reportVisible(false);
+    m_powerTimer->stop();
     QWidget::hideEvent(event);
 }
 
@@ -456,67 +396,79 @@ void TxLinearityPanel::updateLive()
     if (int(s.state) == m_shownState && !renewed) {
         return;
     }
-    const bool stateChanged = int(s.state) != m_shownState;
     m_shownState = int(s.state);
-    updateFigures();
-    if (stateChanged) {
-        QAccessibleEvent event(m_status, QAccessible::DescriptionChanged);
-        QAccessible::updateAccessibility(&event);
+    updateStatus();
+}
+
+// A few words when something is wrong; otherwise nothing.
+void TxLinearityPanel::updateStatus()
+{
+    if (!m_model) {
+        return;
+    }
+    const TxLinearityModel::Diagnostic& d = m_model->diagnostic();
+    const TxLinearityModel::Feedback& f = m_model->feedback();
+    const txlin::LiveSnapshot& s = m_liveView->said();
+    QString text;
+    if (m_pages->currentIndex() == 1) {
+        text = !d.reason.isEmpty() ? d.reason
+            : d.latest && d.state != TxLinearityModel::TestState::Running
+                ? QString::fromStdString(d.latest->limits.text) : QString();
+    } else if (!m_notice.isEmpty()) {
+        text = m_notice;
+    } else if (f.state != TxLinearityModel::FeedbackState::Connected) {
+        text = f.text;
+    } else if (s.state != txlin::LiveState::Idle && s.state != txlin::LiveState::Collecting
+               && s.state != txlin::LiveState::NoBaseline) {
+        text = QString::fromStdString(s.reason);
+    }
+    setSpoken(m_status, text, /*announce=*/true);
+    if (m_compact) {
+        m_status->setVisible(!text.isEmpty());
     }
 }
 
-void TxLinearityPanel::updateFigures()
+void TxLinearityPanel::updatePower()
 {
-    // The same moment as the numbers on top of the picture.
-    const txlin::LiveSnapshot& s = m_liveView->said();
-    setSpoken(m_source,
-              s.source == txlin::LiveSource::RadioOutput ? tr("Radio's output")
-                  : tr("No sample from the radio"));
+    if (!m_model) {
+        return;
+    }
+    using Source = TxLinearityModel::PowerSource;
+    const Source source = m_model->powerSource();
+    if (m_powerChoice->currentIndex() != int(source)) {
+        m_powerChoice->setCurrentIndex(int(source));
+    }
+    const TxLinearityModel::PowerReading reading = m_model->power(source);
+    m_powerBar->setReading(reading,
+        reading.connected           ? tr("No reading")
+        : source == Source::Radio   ? tr("No radio")
+        : source == Source::Lp100a  ? tr("No LP-100A")
+                                    : tr("No amp"));
+}
 
-    QString status;
-    if (s.state == txlin::LiveState::Collecting && s.speechSeconds > 0.0) {
-        status = tr("Collecting speech: %1 of %2 s")
-                     .arg(db(std::min(s.speechSeconds, s.neededSeconds)), db(s.neededSeconds));
-    } else if (s.state == txlin::LiveState::Valid) {
-        status = tr("Measuring your signal now");
-    } else if (s.state == txlin::LiveState::Held) {
-        status = tr("Your last transmission, at %1")
-                     .arg(QLocale().toString(QDateTime::fromMSecsSinceEpoch(s.measuredAtMs).time(),
-                                             QLocale::ShortFormat));
+void TxLinearityPanel::openReport()
+{
+    if (!m_model) {
+        return;
     }
-    if (!s.reason.empty() && !(s.state == txlin::LiveState::Collecting && !status.isEmpty())) {
-        status += (status.isEmpty() ? QString() : QStringLiteral(". ")) + QString::fromStdString(s.reason);
+    if (!m_reportDialog) {
+        m_reportDialog = new TxLinearityReportDialog(window());
+        m_reportDialog->setAttribute(Qt::WA_DeleteOnClose);
     }
-    setSpoken(m_status, status);
+    updateReport();
+    m_reportDialog->show();
+    m_reportDialog->raise();
+    m_reportDialog->activateWindow();
+    m_reportTimer->start();
+}
 
-    const QString none = QStringLiteral("--");
-    if (!s.figuresValid) {
-        for (QLabel* value : {m_bandwidth, m_below, m_above, m_power, m_floor}) {
-            setSpoken(value, none);
-        }
-    } else {
-        QString bandwidth = tr("%1 Hz hold 99 % of the power").arg(qRound(s.occupiedHz()));
-        if (s.mode == txlin::LiveMode::Am) {
-            bandwidth += tr(" (the carrier counts, so AM reads narrow)");
-        }
-        setSpoken(m_bandwidth, bandwidth);
-        setSpoken(m_below, sideText(s.lower));
-        setSpoken(m_above, sideText(s.upper));
-        setSpoken(m_power, s.powerValid
-            ? tr("peak %1 dB over average").arg(db(s.peakToAverageDb))
-            : tr("not shown for this mode"));
-        setSpoken(m_floor, tr("%1 dB: weaker spill cannot be seen").arg(db(s.noiseFloorDb)));
+void TxLinearityPanel::updateReport()
+{
+    if (!m_model || !m_reportDialog) {
+        m_reportTimer->stop();
+        return;
     }
-    if (!s.figuresValid) {
-        setSpoken(m_events, none);
-    } else if (s.events.empty()) {
-        setSpoken(m_events, tr("none in the last 10 s"));
-    } else {
-        const txlin::SplatterEvent& e = s.events.back();
-        setSpoken(m_events, tr("%1 in the last 10 s, newest %2 dB %3 your filter")
-                                .arg(s.events.size())
-                                .arg(db(e.levelDb), e.upper ? tr("above") : tr("below")));
-    }
+    m_reportDialog->setReport(txLinearityReport(*m_model, m_liveView->said()));
 }
 
 void TxLinearityPanel::updateFeedback()
@@ -526,7 +478,7 @@ void TxLinearityPanel::updateFeedback()
     }
     using State = TxLinearityModel::FeedbackState;
     const TxLinearityModel::Feedback& f = m_model->feedback();
-    setSpoken(m_feedbackText, f.text, /*announce=*/true);
+    updateStatus();
     // An open list keeps its lines: only a real change makes new ones.
     const auto fill = [](QComboBox* combo, const QStringList& names, const QStringList& values,
                          const QString& current) {
@@ -553,12 +505,12 @@ void TxLinearityPanel::updateFeedback()
          m_model->feedbackInput());
     const bool running = m_model->diagnostic().state == TxLinearityModel::TestState::Running;
     const bool supported = f.state != State::Unsupported && m_feedbackChoice->count() > 1;
-    const QString why = running ? tr("A test is running.")
-        : f.state == State::Unsupported ? f.text : tr("Open a panadapter first.");
+    const QString why = running ? tr("A test is running")
+        : f.state == State::Unsupported ? f.text : tr("Open a panadapter first");
     const bool onAir = m_model->transmitting();
-    setUsable(m_feedbackChoice, supported && !running && !onAir, onAir ? tr("Stop transmitting first.") : why);
+    setUsable(m_feedbackChoice, supported && !running && !onAir, onAir ? tr("Stop transmitting first") : why);
     setUsable(m_outputChoice, !outputs.isEmpty() && !running && !onAir,
-              running || onAir ? tr("Stop transmitting first.") : tr("Choose a transmit slice first."));
+              running || onAir ? tr("Stop transmitting first") : tr("Choose a transmit slice"));
 }
 
 // The key that started the test stops it, and in a scrolled column the button
@@ -585,128 +537,43 @@ void TxLinearityPanel::updateTest()
     using State = TxLinearityModel::TestState;
     const TxLinearityModel::Diagnostic& d = m_model->diagnostic();
     const bool running = d.state == State::Running;
-    {
-        const QSignalBlocker block(m_loadConfirmed);
-        m_loadConfirmed->setChecked(m_model->loadConfirmed());
-    }
-
-    QString status;
-    if (running) {
-        status = tr("Transmitting: %1 of %2 averages, stops in %3 s at the latest")
-                     .arg(d.averages).arg(std::max(1, d.targetAverages))
-                     .arg(double(d.remainingMs) / 1000.0, 0, 'f', 1);
-    } else {
-        status = d.reason;
-        if (d.state == State::CoolingDown) {
-            status += (status.isEmpty() ? QString() : QStringLiteral(". "))
-                + tr("The next test can start in %1 s").arg((d.cooldownMs + 999) / 1000);
-        } else if (d.state != State::Unavailable) {
-            QStringList missing;
-            for (const TxLinearityModel::SetupStep& step : d.steps) {
-                if (!step.done) {
-                    missing << step.text;
-                }
-            }
-            if (!missing.isEmpty()) {
-                status += (status.isEmpty() ? QString() : QStringLiteral(". "))
-                    + tr("Still to do: %1").arg(missing.join(QStringLiteral("; ")));
-            } else if (status.isEmpty()) {
-                status = tr("Ready. Transmits at the radio's Tune power (%1) for up to %2 s")
-                             .arg(d.tunePower).arg(d.limitMs / 1000);
-            }
-        }
-        for (const QString& warning : d.warnings) {
-            status += QStringLiteral(". ") + warning;
-        }
-    }
-    setSpoken(m_testState, status, /*announce=*/!running && d.state != State::CoolingDown);
     const bool started = running && !m_stop->isEnabled();
-    setUsable(m_stop, running, tr("No test is running."));
+    setUsable(m_stop, running, tr("No test is running"));
     m_stop->setVisible(running);
     if (started) {
         showStop();
     }
-    setUsable(m_run, d.state == State::Ready, status);
-    // Until there is something to draw, the words have its place, what the test
-    // does first.
-    m_testView->setVisible(running || d.latest.has_value());
-    if (d.latest.has_value() != (m_words->indexOf(m_about) > m_words->indexOf(m_products))) {
-        m_words->removeWidget(m_about);
-        m_words->insertWidget(d.latest ? m_words->indexOf(m_products) + 1 : 0, m_about);
+    const bool resting = d.state == State::CoolingDown;
+    const qint64 rest = (d.cooldownMs + 999) / 1000;
+    m_run->setText(resting ? tr("Next test in %1 s").arg(rest) : tr("Two-tone test"));
+    QString about = tr("Transmits at Tune power %1 on %2. Use a dummy load.")
+                        .arg(d.tunePower).arg(m_model->transmitOutput());
+    for (const QString& warning : d.warnings) {
+        about += QLatin1Char('\n') + warning;
     }
+    setUsable(m_run, d.state == State::Ready,
+              running ? tr("A test is running") : resting ? tr("Resting between tests") : d.reason,
+              about);
+
     m_testView->setRun({running, d.remainingMs, d.limitMs, d.averages, d.targetAverages});
-    setUsable(m_loadConfirmed, !running && d.state != State::Unavailable, status);
-
-    if (!d.latest) {
-        m_testView->clear();
-        m_testView->clearReferenceResult();
-        setSpoken(m_verdict, tr("No test yet"));
-        setSpoken(m_products, QString());
+    if (d.latest) {
+        m_testView->setResult(d.latest->measurement);
     } else {
-        const txlin::LinearityResult& r = d.latest->measurement;
-        m_testView->setResult(r);
-        if (d.correctionOff && d.latest->correction.enabled) {
-            m_testView->setReferenceResult(d.correctionOff->measurement);
-        } else {
-            m_testView->clearReferenceResult();
-        }
-        setSpoken(m_verdict, QString::fromStdString(d.latest->limits.text), /*announce=*/true);
-        QStringList lines;
-        for (const txlin::ImdProduct& p : r.products) {
-            const QString name = tr("IMD%1 %2").arg(p.order).arg(p.upper ? tr("upper") : tr("lower"));
-            lines << (p.limitedByNoiseFloor
-                ? tr("%1: below the noise floor").arg(name)
-                : tr("%1: %2 dB from one tone, %3 dB from PEP (limit %4)")
-                      .arg(name, db(p.dbcPerTone), db(p.dbcPep),
-                           db(txlin::csiLimitDbcPerTone(p.order))));
-        }
-        const auto band = [&](const QString& name, const std::optional<txlin::BandPower>& low,
-                              const std::optional<txlin::BandPower>& high) {
-            if (low && high) {
-                const auto one = [](const txlin::BandPower& b) {
-                    return (b.limitedByNoiseFloor ? tr("below %1") : QStringLiteral("%1"))
-                        .arg(db(b.dbcPerTone));
-                };
-                lines << tr("%1: %2 and %3 dB from one tone, below and above")
-                             .arg(name, one(*low), one(*high));
-            }
-        };
-        if (r.valid) {
-            band(tr("Shoulder"), r.shoulderLow, r.shoulderHigh);
-            band(tr("Adjacent channel"), r.acprLow, r.acprHigh);
-            lines << tr("Noise floor: %1 dB from one tone")
-                         .arg(db(r.noiseFloorDb - 0.5 * (r.tone1.powerDb + r.tone2.powerDb)));
-            lines << (r.envelope.valid
-                ? tr("Gain at the peaks: %1 dB, phase shift %2 degrees (for these two tones only)")
-                      .arg(db(r.envelope.compressionDb), db(r.envelope.phaseShiftDeg))
-                : tr("Gain and phase curve: %1").arg(QString::fromStdString(r.envelope.invalidReason)));
-            lines << tr("Limits: %1. One measurement, not a certification.")
-                         .arg(QString::fromLatin1(txlin::csiSource()));
-        }
-        setSpoken(m_products, lines.join(QLatin1Char('\n')));
+        m_testView->clear();
+    }
+    if (d.latest && d.correctionOff && d.latest->correction.enabled) {
+        m_testView->setReferenceResult(d.correctionOff->measurement);
+    } else {
+        m_testView->clearReferenceResult();
     }
 
-    {
-        const QSignalBlocker block(m_correction);
-        m_correction->setChecked(d.correction.enabled);
-    }
+    m_correction->setChecked(d.correction.enabled);
+    m_correction->setText(!d.correction.enabled ? tr("APD off")
+                          : d.correction.applied ? tr("APD active") : tr("APD on"));
     setUsable(m_correction, d.correction.available && !running,
-              running ? tr("A test is running.") : d.correction.text);
-    QString comparison = d.correction.text;
-    if (d.correction.available) {
-        if (d.comparison.valid) {
-            const auto one = [](int order, const std::optional<double>& v) {
-                return v ? tr("IMD%1 %2%3 dB").arg(order).arg(*v > 0.0 ? QStringLiteral("+") : QString(), db(*v))
-                         : tr("IMD%1 below the noise").arg(order);
-            };
-            comparison += tr(". On compared with off: %1, %2, %3")
-                              .arg(one(3, d.comparison.imd3Db), one(5, d.comparison.imd5Db),
-                                   one(7, d.comparison.imd7Db));
-        } else {
-            comparison += QStringLiteral(". ") + d.comparison.reason;
-        }
-    }
-    setSpoken(m_comparison, comparison);
+              running ? tr("A test is running") : d.correction.text,
+              tr("Predistortion: %1").arg(d.correction.text));
+    updateStatus();
 }
 
 } // namespace AetherSDR

@@ -17,6 +17,7 @@ constexpr const char* kFieldAverages = "averages";
 constexpr const char* kFieldTimeout = "timeoutSec";
 constexpr const char* kFieldWindow = "window";
 constexpr const char* kFieldMaxOrder = "maxOrder";
+constexpr const char* kFieldPowerSource = "powerSource";
 constexpr const char* kFieldOwedTuneMode = "owedTuneMode";
 constexpr const char* kFieldOwedReceiver = "owedReceiver";
 
@@ -108,6 +109,7 @@ TxLinearitySettings TxLinearitySettings::load()
     out.timeoutSec = readInt(obj, kFieldTimeout, out.timeoutSec);
     out.window = readString(obj, kFieldWindow, out.window);
     out.maxOrder = readInt(obj, kFieldMaxOrder, out.maxOrder);
+    out.powerSource = readString(obj, kFieldPowerSource, out.powerSource);
 
     out.clampToValidRanges();
     return out;
@@ -121,6 +123,7 @@ void TxLinearitySettings::save() const
     obj[QLatin1String(kFieldTimeout)] = timeoutSec;
     obj[QLatin1String(kFieldWindow)] = window;
     obj[QLatin1String(kFieldMaxOrder)] = maxOrder;
+    obj[QLatin1String(kFieldPowerSource)] = powerSource;
     store(obj);
 }
 

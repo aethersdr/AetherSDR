@@ -189,7 +189,7 @@ void TxLinearitySpectrumView::paintStill(QPainter& p, const Palette& c)
     const Key limit{tr("ARRL limit"), tr("Limit"), c.accent, 2.0};
     if (m_hasReference) {
         drawKeys(p, c, row, {tones,
-                             {tr("Distortion, SmartSignal off"), tr("Off"), withAlpha(c.muted, 0.7), 8.0},
+                             {tr("Distortion, APD off"), tr("Off"), withAlpha(c.muted, 0.7), 8.0},
                              {tr("on"), tr("On"), c.ink, 8.0}, limit});
     } else {
         drawKeys(p, c, row, {tones, {tr("Distortion"), tr("Distortion"), c.ink, 8.0}, limit});
@@ -303,7 +303,7 @@ void TxLinearitySpectrumView::paintBeams(QPainter& p, const Palette& c) const
         small.setPixelSize(10);
         p.setFont(small);
         p.drawText(QRectF(f.left() + 6.0, noise, f.width() - 12.0, 12.0), Qt::AlignRight | Qt::AlignVCenter,
-                   tr("Noise: nothing weaker can be seen"));
+                   tr("Noise"));
     }
 }
 
@@ -347,9 +347,7 @@ void TxLinearitySpectrumView::paintRun(QPainter& p, const Palette& c) const
     p.setFont(words);
     p.setPen(c.soft);
     p.drawText(QRectF(area.left(), middle + 10.0, area.width(), 16.0), Qt::AlignCenter,
-               tr("Stops by itself then, at the latest"));
-    p.drawText(QRectF(area.left(), middle + 27.0, area.width(), 16.0), Qt::AlignCenter,
-               tr("Measured %1 of %2").arg(m_run.averages).arg(std::max(1, m_run.targetAverages)));
+               tr("%1 of %2").arg(m_run.averages).arg(std::max(1, m_run.targetAverages)));
 }
 
 }  // namespace AetherSDR

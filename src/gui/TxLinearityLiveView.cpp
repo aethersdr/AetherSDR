@@ -377,7 +377,7 @@ void TxLinearityLiveView::paintLive(QPainter& p, const Palette& c)
         p.setPen(c.soft);
         if (f.bottom() - y >= 11.0) {
             p.drawText(QRectF(f.left() + 6.0, y, f.width() - 12.0, 12.0), Qt::AlignRight | Qt::AlignVCenter,
-                       tr("Noise: nothing weaker can be seen"));
+                       tr("Noise"));
         }
 
         // The width that holds 99 %, and the strongest spill on each side:

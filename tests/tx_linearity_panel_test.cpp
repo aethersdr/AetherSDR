@@ -1,17 +1,20 @@
-// The Linearity page and applet: live first, the test behind a button, two
-// views over one model, and every figure and reason available as text.
+// The Linearity page and applet: live first, the test at one press, two views
+// over one model, and every figure and reason available as text.
 #include "TestSettingsProfile.h"
 #include "TxLinearityReplay.h"
 
 #include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
 #include "gui/TxLinearityPanel.h"
+#include "gui/TxLinearityReport.h"
+#include "gui/TxPowerBar.h"
 
 #include <QApplication>
-#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
-#include <QStackedWidget>
+#include <QTextBrowser>
 
 #include <cstdio>
 
@@ -31,7 +34,7 @@ T* find(QWidget& w, const char* name)
     Q_ASSERT(found);
     return found;
 }
-QString text(QWidget& w, const char* name) { return find<QLabel>(w, name)->text(); }
+QString statusText(QWidget& w) { return find<QLabel>(w, "txLinearityStatus")->text(); }
 
 void settle(TxLinearityReplay& r)
 {
@@ -68,8 +71,11 @@ int main(int argc, char** argv)
     applet.show();
     QCoreApplication::processEvents();
     check(r.model.active(), "a shown view starts the measurement");
-    check(find<QPushButton>(page, "txLinearityOpenTest")->isVisible()
-              && !find<QPushButton>(page, "txLinearityRun")->isVisible(), "live opens first, the test is behind a button");
+    auto* run = find<QPushButton>(page, "txLinearityRun");
+    auto* back = find<QPushButton>(page, "txLinearityBack");
+    check(run->isVisible() && !back->isVisible(), "live opens first");
+    check(!run->isEnabled() && !run->toolTip().isEmpty() && run->toolTip() == run->accessibleDescription(),
+          "without feedback the test is dimmed, with the reason");
 
     r.connectFeedback();
     r.play(TxLinearityReplay::noise(2.5));
@@ -82,56 +88,107 @@ int main(int argc, char** argv)
     settle(r);
     save(page, "live-page");
     save(applet, "live-applet");
-    check(find<QLabel>(page, "txLinearityBandwidth")->text().contains(QLatin1String("Hz"))
-              && text(page, "txLinearityBandwidth") == text(applet, "txLinearityBandwidth"), "both views show the same figures");
-    check(find<QLabel>(page, "txLinearityAbove")->accessibleDescription() == text(page, "txLinearityAbove")
-              && !find<QLabel>(page, "txLinearityAbove")->accessibleName().isEmpty(), "each figure is named and spoken");
+    // The figures, in the report behind its button.
+    find<QPushButton>(page, "txLinearityReportButton")->click();
+    const auto reports = [] {
+        QList<TxLinearityReportDialog*> open;
+        for (QWidget* w : QApplication::topLevelWidgets()) {
+            if (auto* d = qobject_cast<TxLinearityReportDialog*>(w); d && d->isVisible()) { open << d; }
+        }
+        return open;
+    };
+    check(reports().size() == 1, "one press opens the report");
+    auto* text = find<QTextBrowser>(*reports().first(), "txLinearityReportText");
+    for (const char* line : {"Your voice", "Below your filter", "Above your filter", "Occupied bandwidth", "Peak over average",
+                             "Noise floor", "Splatter bursts", "Two-tone test", "Predistortion (APD)", "TX output"}) {
+        check(text->toPlainText().contains(QLatin1String(line)), line);
+    }
+    save(*reports().first(), "report-live");
+    find<QPushButton>(page, "txLinearityReportButton")->click();
+    check(reports().size() == 1, "a second press opens no second one");
+    find<QPushButton>(*reports().first(), "txLinearityReportCopy")->click();
+    check(QGuiApplication::clipboard()->text() == text->toPlainText(), "it can be copied");
+    int labels = 0;
+    for (const QLabel* l : page.findChildren<QLabel*>()) {
+        labels += l->window() == &page && l->isVisible() && !l->text().isEmpty();
+    }
+    check(labels == 3 && statusText(page).isEmpty(), "beside the picture there are only the names of the lists");
+
+    // Output power.
+    auto* bar = find<TxPowerBar>(page, "txLinearityPowerBar");
+    auto* source = find<QComboBox>(page, "txLinearityPowerChoice");
+    const auto refresh = [] { QElapsedTimer t; t.start(); while (t.elapsed() < 120) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); } };
+    r.sendMeters();
+    refresh();
+    check(source->currentText() == QLatin1String("Radio") && bar->spokenState().contains(QLatin1String("watts")), "the radio's power is shown");
+    source->setCurrentIndex(2);
+    emit source->activated(2);
+    refresh();
+    check(bar->spokenState() == QLatin1String("No LP-100A"), "a source that is not there says so");
+    r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 50.0, 100.0);
+    refresh();
+    check(bar->spokenState() == QLatin1String("50 watts, peak 50 watts") && bar->fullScale() == 120.0, "and is read when it is");
+    check(find<QComboBox>(applet, "txLinearityPowerChoice")->currentIndex() == 2, "both views follow the choice");
+    r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 900.0, 100.0);
+    refresh();
+    check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
+    save(page, "power-lp100a");
+    source->setCurrentIndex(0);
+    emit source->activated(0);
+
+    // The radio's predistortion.
+    auto* apd = find<QPushButton>(page, "txLinearityCorrection");
+    check(!apd->isEnabled() && !apd->toolTip().isEmpty(), "no predistortion: dimmed, with the reason");
+    r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "0"}, {"equalizer_active", "0"}});
+    check(apd->isEnabled() && !apd->isChecked() && apd->text() == QLatin1String("APD off"), "off");
+    r.backend->writes.clear();
+    apd->click();
+    check(r.radio.transmitModel().apdEnabled() && r.txCommands.isEmpty(), "one press asks for it, and keys nothing");
+    r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "1"}, {"equalizer_active", "1"}});
+    check(apd->isChecked() && apd->text() == QLatin1String("APD active")
+              && find<QPushButton>(applet, "txLinearityCorrection")->isChecked(), "on and correcting, in both views");
+    apd->click();
+    check(!r.radio.transmitModel().apdEnabled(), "and off again");
+    r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "0"}, {"equalizer_active", "0"}});
     r.key(false);
     for (int i = 0; i < 5; ++i) { r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples); r.frame(); }
 
-    auto* open = find<QPushButton>(page, "txLinearityOpenTest");
-    auto* run = find<QPushButton>(page, "txLinearityRun");
-    auto* confirm = find<QCheckBox>(page, "txLinearityLoadConfirmed");
     check(transmitControlMatch(run) == TransmitControlMatch::Marker, "the automation bridge knows this button keys");
-    for (const char* name : {"txLinearityOpenTest", "txLinearityStop", "txLinearityLoadConfirmed", "txLinearityCorrection"}) {
+    for (const char* name : {"txLinearityStop", "txLinearityBack", "txLinearityReportButton", "txLinearityCorrection"}) {
         check(transmitControlMatch(find<QAbstractButton>(page, name)) == TransmitControlMatch::None, "and that this one does not");
     }
-    open->click();
-    check(r.txCommands.isEmpty() && run->isVisible(), "opening the test transmits nothing");
-    check(!run->isEnabled() && !run->accessibleDescription().isEmpty() && !run->toolTip().isEmpty(),
-          "without confirmation it is dimmed, with the reason");
-    confirm->click();
-    check(run->isEnabled() && find<QCheckBox>(applet, "txLinearityLoadConfirmed")->isChecked(), "one confirmation, seen by both views");
+    check(run->isEnabled() && run->toolTip().contains(QLatin1String("dummy load")) && run->toolTip().contains(QLatin1String("ANT1")),
+          "it says that it transmits, and where");
     run->click();
-    check(r.txCommands == QStringList({"transmit tune 1"}), "the click transmits");
-    check(!run->isEnabled() && find<QPushButton>(applet, "txLinearityStop")->isEnabled(), "either view can stop it");
+    check(r.txCommands == QStringList({"transmit tune 1"}) && back->isVisible(), "one press transmits");
+    check(!run->isEnabled() && !apd->isEnabled() && find<QPushButton>(applet, "txLinearityStop")->isEnabled(), "either view can stop it");
     auto tones = txlin_test::MemoryPolynomialPa(1.0, -0.12, 0.0).apply(txlin_test::twoTone(
         std::size_t(2 * TxLinearityReplay::kRate), TxLinearityReplay::kRate, TxLinearityReplay::kCarrierHz + 710.0,
         TxLinearityReplay::kCarrierHz + 1900.0, 0.4));
     txlin_test::addNoise(tones, 2e-5, 5);
     r.play(tones);
     save(page, "test-page");
-    find<QPushButton>(applet, "txLinearityOpenTest")->click();
     save(applet, "test-applet");
-    check(text(page, "txLinearityProducts").contains(QLatin1String("IMD3"))
-              && text(page, "txLinearityProducts") == text(applet, "txLinearityProducts"), "both show the result");
-    check(!text(page, "txLinearityVerdict").contains(QLatin1String("compliant"), Qt::CaseInsensitive), "without claiming a certification");
-    check(!confirm->isChecked(), "and the next test needs a new confirmation");
-    std::printf("[INFO] %s\n%s\n", qPrintable(text(page, "txLinearityVerdict")), qPrintable(text(page, "txLinearityProducts")));
+    find<QPushButton>(page, "txLinearityReportButton")->click();
+    check(text->toPlainText().contains(QLatin1String("IMD3 upper")) && text->toPlainText().contains(QLatin1String("From PEP")),
+          "the report has the products");
+    save(*reports().first(), "report-test");
+    reports().first()->close();
+    check(!statusText(page).isEmpty() && !statusText(page).contains(QLatin1String("compliant"), Qt::CaseInsensitive), "the verdict claims no certification");
+    check(!run->isEnabled() && run->text().startsWith(QLatin1String("Next test in")), "the button counts the rest period down");
 
     for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
     r.txCommands.clear();
-    confirm->click();
+    check(run->text() == QLatin1String("Two-tone test"), "and is ready again");
     run->click();
     check(r.txCommands == QStringList({"transmit tune 1"}), "a second test runs");
     find<QPushButton>(page, "txLinearityBack")->click();
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
-              && find<QPushButton>(page, "txLinearityOpenTest")->isVisible(), "Back to live stops it");
+              && !back->isVisible(), "Back to live stops it");
     for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
     r.txCommands.clear();
-    open->click();
-    confirm->click();
+    refresh();
     run->click();
     page.hide();
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "closing the view that was clicked stops it too");

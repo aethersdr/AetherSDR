@@ -35,9 +35,11 @@ constexpr double kToneHighHz = 1900.0;
 constexpr double kCwHalfWidthHz = 300.0;
 constexpr double kFmAudioHz = 3000.0;
 constexpr int kCountdownMs = 100;
-constexpr double kConfirmedSpanHz = 1000.0;   // "this frequency is clear" covers no more
-constexpr qint64 kConfirmationMs = 5 * 60 * 1000;
 const QString kTwoTone = QStringLiteral("two_tone");
+// In the order of PowerSource.
+const QStringList kPowerSourceKeys{QStringLiteral("radio"), QStringLiteral("amp"), QStringLiteral("lp100a")};
+const QString kPgxl = QStringLiteral("PGXL");
+constexpr double kPgxlWatts = 2000.0;
 
 bool isLowerSideband(const QString& mode)
 {
@@ -73,7 +75,7 @@ bool hearsCarrier(double centerMhz, const SliceModel& slice)
 
 QString kChooseInput()
 {
-    return TxLinearityModel::tr("To check the radio's own output, choose the sampler input that hears it.");
+    return TxLinearityModel::tr("Choose a sampler input");
 }
 
 bool sameCorrection(const TxLinearityModel::CorrectionState& a,
@@ -146,11 +148,35 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         checkTestContext();
         const bool counting = m_controller.running()
             || m_controller.safety().cooldownRemainingMs(m_controller.nowMs()) > 0;
-        if (!counting && !loadConfirmed()) {
+        if (!counting) {
             m_countdown->stop();
         }
         if (counting || m_diagnostic.cooldownMs > 0) {
             updateDiagnostic();
+        }
+    });
+
+    const qsizetype known = kPowerSourceKeys.indexOf(TxLinearitySettings::load().powerSource);
+    m_powerSource = PowerSource(std::max<qsizetype>(0, known));
+    // The Power Genius XL: the radio's relay, and its own connection when the
+    // relay is silent.
+    AmpModel& amp = m_radio.amplifier();
+    connect(&amp, &AmpModel::presenceChanged, this, [this](bool present) {
+        setPowerDevice(PowerSource::Amplifier, kPgxl, present);
+    });
+    if (amp.present()) {
+        setPowerDevice(PowerSource::Amplifier, kPgxl, true);
+    }
+    connect(&m_radio.meterModel(), &MeterModel::ampMetersChanged, this, [this](float watts) {
+        if (m_radio.meterModel().hasAmpPower() && m_radio.amplifier().present()) {
+            m_ampRelayAtMs = QDateTime::currentMSecsSinceEpoch();
+            reportPower(PowerSource::Amplifier, kPgxl, watts, kPgxlWatts);
+        }
+    });
+    connect(&amp, &AmpModel::directMetersChanged, this, [this](float watts) {
+        if (m_radio.amplifier().present()
+            && QDateTime::currentMSecsSinceEpoch() - m_ampRelayAtMs > 1000) {
+            reportPower(PowerSource::Amplifier, kPgxl, watts, kPgxlWatts);
         }
     });
 
@@ -223,7 +249,6 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_askedDeadline->stop();
             m_feedbackTried = false;
             clearTestResults();
-            setLoadConfirmed(false);
             // What is owed stays stored, for the next connection to this radio.
             m_owedSerial.reset();
             m_owedTuneMode.clear();
@@ -239,7 +264,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_chosenInput.clear();
             returnReceiver();
             setFeedback(FeedbackState::NotSetUp,
-                        tr("The radio did not switch the receiver to %1.").arg(input));
+                        tr("Could not switch to %1").arg(input));
         }
         m_askedAntenna.clear();
         m_askedFullDuplex.reset();
@@ -261,7 +286,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     });
     connect(&m_radio, &RadioModel::panadapterRemoved, this, [this](const QString& panId) {
         if (m_target && m_target->panId == panId) {
-            dropFeedback(tr("The feedback panadapter was closed."));
+            dropFeedback(tr("Panadapter closed"));
         }
         emit feedbackChanged();
     });
@@ -329,9 +354,8 @@ void TxLinearityModel::refresh()
     if (!supported) {
         setFeedback(FeedbackState::Unsupported,
                     m_radio.isConnected()
-                        ? tr("This radio gives the app no receiver to hear its own transmitter with, "
-                             "so its signal cannot be measured.")
-                        : tr("Connect a radio first."));
+                        ? tr("This radio cannot hear its own transmitter")
+                        : tr("Connect a radio"));
     } else if (m_feedback.state == FeedbackState::Unsupported) {
         setFeedback(FeedbackState::NotSetUp,
                     kChooseInput());
@@ -348,12 +372,12 @@ void TxLinearityModel::updateActivity()
     } else if (!active() && (m_borrowed || !m_awaitedInput.isEmpty())) {
         // The operator's receiver goes back; the choice is kept.
         m_awaitedInput.clear();
-        dropFeedback(tr("Feedback resumes when the linearity check is shown again."));
+        dropFeedback(tr("Paused"));
         returnReceiver();
     } else if (!active() && m_capture) {
         releaseFeedback();
         setFeedback(FeedbackState::NotSetUp,
-                    tr("Feedback resumes when the linearity check is shown again."));
+                    tr("Paused"));
     }
     // Live pauses during the test; both use the same feedback.
     m_monitor.setRunning(active() && !m_controller.running());
@@ -375,18 +399,17 @@ void TxLinearityModel::updateKeyed()
 QString TxLinearityModel::liveUnavailable() const
 {
     if (!m_radio.isConnected()) {
-        return tr("Connect a radio to measure your signal.");
+        return tr("Connect a radio");
     }
     if (!m_radio.txSlice()) {
-        return tr("Choose a transmit slice first.");
+        return tr("Choose a transmit slice");
     }
     if (m_feedback.state != FeedbackState::Connected) {
         return m_feedback.state == FeedbackState::NotSetUp
-            ? tr("Choose a sampler input to see your signal on the band.") : m_feedback.text;
+            ? tr("Choose a sampler input") : m_feedback.text;
     }
     return passband() ? QString()
-                      : tr("Your transmit frequency is outside the feedback panadapter. "
-                           "Center it on your frequency.");
+                      : tr("Center the panadapter on your frequency");
 }
 
 std::optional<txlin::LivePassband> TxLinearityModel::passband() const
@@ -514,7 +537,7 @@ QList<TxLinearityModel::FeedbackChoice> TxLinearityModel::feedbackChoices() cons
             best = rank;
             choice.panId = pan->panId();
             choice.blocked = free ? QString()
-                : tr("DAX IQ channel %1 already uses the panadapter on %2. Set its IQ channel to None first.")
+                : tr("IQ channel %1 is in use on %2")
                       .arg(pan->daxiqChannel()).arg(input);
         }
         out.append(choice);
@@ -607,7 +630,7 @@ bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
     if (!asked && pan->rxAntenna() != antenna) {
         m_chosenInput.clear();
         returnReceiver();
-        setFeedback(FeedbackState::NotSetUp, tr("The radio did not switch the receiver to %1.").arg(antenna));
+        setFeedback(FeedbackState::NotSetUp, tr("Could not switch to %1").arg(antenna));
         return false;
     }
     m_awaitedInput = antenna;
@@ -616,7 +639,7 @@ bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
         return m_target.has_value();
     }
     m_askedDeadline->start();
-    setFeedback(FeedbackState::Connecting, tr("Switching the receiver to %1.").arg(antenna));
+    setFeedback(FeedbackState::Connecting, tr("Switching to %1").arg(antenna));
     return true;
 }
 
@@ -929,7 +952,7 @@ bool TxLinearityModel::connectFeedback(const QString& panId)
         qCWarning(lcTransmit) << "TX linearity: pan" << panId << "is on IQ channel" << pan->daxiqChannel()
                               << "and its stream exists:" << m_radio.daxIqModel().stream(pan->daxiqChannel()).exists;
         setFeedback(FeedbackState::NotSetUp,
-                    tr("DAX IQ channel %1 already uses the panadapter on %2. Set its IQ channel to None first.")
+                    tr("IQ channel %1 is in use on %2")
                         .arg(pan->daxiqChannel()).arg(pan->rxAntenna()));
         return false;
     }
@@ -940,7 +963,7 @@ bool TxLinearityModel::connectFeedback(const QString& panId)
     }
     if (!active()) {
         setFeedback(FeedbackState::NotSetUp,
-                    tr("Feedback resumes when the linearity check is shown again."));
+                    tr("Paused"));
     }
     return true;
 }
@@ -961,7 +984,7 @@ bool TxLinearityModel::acquireFeedback()
 {
     m_feedbackPan = m_radio.panadapter(m_target->panId);
     if (!m_feedbackPan || m_feedbackPan->rxAntenna() != m_target->antenna) {
-        dropFeedback(tr("The feedback panadapter changed. Choose the input again."));
+        dropFeedback(tr("Choose the sampler input again"));
         return false;
     }
     DaxIqModel& iq = m_radio.daxIqModel();
@@ -990,12 +1013,12 @@ bool TxLinearityModel::acquireFeedback()
     if (!m_lease || !take()) {
         m_target->channel = freeChannel();
         if (m_target->channel == 0) {
-            dropFeedback(tr("All four DAX IQ channels are in use. Free one first."));
+            dropFeedback(tr("All DAX IQ channels are in use"));
             return false;
         }
         makeLease();
         if (!take()) {
-            dropFeedback(tr("The feedback stream could not be started."));
+            dropFeedback(tr("Feedback did not start"));
             return false;
         }
     }
@@ -1003,7 +1026,7 @@ bool TxLinearityModel::acquireFeedback()
                                [this](const QString& antenna) {
         if (m_target && antenna != m_target->antenna) {
             m_chosenInput.clear();   // the operator took it elsewhere
-            dropFeedback(tr("The feedback panadapter moved to another antenna. Choose the input again."));
+            dropFeedback(tr("Choose the sampler input again"));
         }
     });
     m_capture = std::make_unique<txlin::IqStreamCapture>(
@@ -1011,7 +1034,7 @@ bool TxLinearityModel::acquireFeedback()
     m_controller.setCaptureSource(m_capture.get());
     m_freeing.reset();
     m_freeingDeadline->stop();
-    setFeedback(FeedbackState::Connecting, tr("Waiting for the feedback stream."));
+    setFeedback(FeedbackState::Connecting, tr("Waiting for feedback"));
     qCInfo(lcTransmit) << "TX linearity: feedback requested from pan" << m_target->panId
                        << "antenna" << m_target->antenna << "IQ channel" << m_target->channel;
     return true;
@@ -1030,7 +1053,7 @@ void TxLinearityModel::makeLease()
     });
     connect(m_lease.get(), &DaxIqChannelLease::lost, this, [this, lease = m_lease.get()] {
         if (lease == m_lease.get()) {
-            dropFeedback(tr("The radio refused the feedback stream, or something else took it."));
+            dropFeedback(tr("Feedback stopped"));
         }
     }, Qt::QueuedConnection);
 }
@@ -1123,8 +1146,8 @@ void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
         m_feedback.state = FeedbackState::Connecting;   // force the change through
         setFeedback(FeedbackState::Connected,
                     m_borrowed && !m_borrowed->muted.isEmpty()
-                        ? tr("Hearing the radio's output on %1. Receive audio is muted.").arg(m_target->antenna)
-                        : tr("Hearing the radio's output on %1.").arg(m_target->antenna));
+                        ? tr("%1, receive audio muted").arg(m_target->antenna)
+                        : tr("%1").arg(m_target->antenna));
         updateLiveConfig();
     }
     m_monitor.submitIq(iq, rate);
@@ -1141,8 +1164,7 @@ TxLinearityModel::CorrectionState TxLinearityModel::correctionState() const
     const TransmitModel& tx = m_radio.transmitModel();
     out.available = m_radio.isConnected() && tx.apdConfigurable();
     if (!out.available) {
-        out.text = tr("This radio reports no adaptive predistortion on this band, so there is "
-                      "nothing to compare.");
+        out.text = tr("Not available on this band");
         return out;
     }
     out.enabled = tx.apdEnabled();
@@ -1151,35 +1173,35 @@ TxLinearityModel::CorrectionState TxLinearityModel::correctionState() const
         && (stage ? *stage == ApdLifecycleState::Active || *stage == ApdLifecycleState::Hold
                   : tx.apdEqualizerActive());
     out.text = !out.enabled ? tr("Off")
-        : out.applied       ? tr("On and correcting")
-        : stage             ? tr("On, but not correcting yet: %1")
+        : out.applied       ? tr("Correcting")
+        : stage             ? tr("On, not correcting (%1)")
                                   .arg(TransmitModel::apdLifecycleStateName(*stage))
-                            : tr("On, but not correcting yet");
+                            : tr("On, not correcting");
     return out;
 }
 
 QString TxLinearityModel::testUnavailable() const
 {
     if (!m_radio.isConnected()) {
-        return tr("Connect a radio first.");
+        return tr("Connect a radio");
     }
     const RadioCapabilities caps = m_radio.backendCapabilities();
     if (!caps.canTransmit || !caps.twoToneGenerator) {
-        return tr("This radio has no two-tone generator, so the test cannot run on it.");
+        return tr("This radio has no two-tone generator");
     }
     if (m_feedback.state == FeedbackState::Unsupported) {
         return m_feedback.text;
     }
     const SliceModel* slice = m_radio.txSlice();
     if (!slice) {
-        return tr("Choose a transmit slice first.");
+        return tr("Choose a transmit slice");
     }
     if (!isUpperSideband(slice->mode()) && !isLowerSideband(slice->mode())) {
-        return tr("Set the transmit slice to USB or LSB: the test tones are audio tones.");
+        return tr("Needs USB or LSB");
     }
     const TransmitModel& tx = m_radio.transmitModel();
     if (tx.txFilterLow() > kToneLowHz - 100.0 || tx.txFilterHigh() < kToneHighHz + 100.0) {
-        return tr("The transmit filter cuts off a test tone. It must pass 600 to 2000 Hz.");
+        return tr("The transmit filter must pass 600 to 2000 Hz");
     }
     return {};
 }
@@ -1195,21 +1217,6 @@ bool TxLinearityModel::toneFrequencies(double& lowHz, double& highHz) const
     lowHz = lower ? carrier - kToneHighHz : carrier + kToneLowHz;
     highHz = lower ? carrier - kToneLowHz : carrier + kToneHighHz;
     return true;
-}
-
-void TxLinearityModel::setLoadConfirmed(bool confirmed)
-{
-    m_confirmedFor = confirmed ? testContext() : std::nullopt;
-    if (m_confirmedFor) {
-        m_confirmedAtMs = m_controller.nowMs();
-        m_controller.safety().confirmDummyLoad();
-        watchTestContext();
-        m_countdown->start();
-    } else {
-        m_controller.safety().clearDummyLoadConfirmation();
-    }
-    m_refusal.clear();
-    updateDiagnostic();
 }
 
 std::optional<TxLinearityModel::TestContext> TxLinearityModel::testContext() const
@@ -1243,35 +1250,21 @@ void TxLinearityModel::watchTestContext()
 
 void TxLinearityModel::checkTestContext()
 {
-    const bool running = m_controller.running();
-    if (!running && !loadConfirmed()) {
+    if (!m_controller.running()) {
         return;
     }
-    const std::optional<TestContext>& was = running ? m_runContext : m_confirmedFor;
+    const std::optional<TestContext>& was = m_runContext;
     const std::optional<TestContext> now = testContext();
-    const double span = running ? 1.0 : kConfirmedSpanHz;
     const bool same = was && now && was->serial == now->serial && was->sliceId == now->sliceId
         && was->mode == now->mode && was->antenna == now->antenna
-        && std::abs(was->carrierHz - now->carrierHz) <= span;
-    if (running) {
-        if (!same) {
-            m_controller.stopRun(txlin::AbortReason::ConditionsChanged);
-        }
-        return;
-    }
-    const bool expired = m_controller.nowMs() - m_confirmedAtMs >= kConfirmationMs;
-    if (!same || expired) {
-        setLoadConfirmed(false);
-        m_refusal = expired ? tr("The confirmation is more than five minutes old. Confirm again")
-                            : tr("The frequency, mode, transmit slice or transmit antenna changed. "
-                                 "Confirm again");
-        updateDiagnostic();
+        && std::abs(was->carrierHz - now->carrierHz) <= 1.0;
+    if (!same) {
+        m_controller.stopRun(txlin::AbortReason::ConditionsChanged);
     }
 }
 
 bool TxLinearityModel::startTwoToneTest(QObject* view)
 {
-    checkTestContext();
     m_refusal.clear();
     m_radioRefusal.clear();
     m_diagnostic.warnings.clear();
@@ -1281,7 +1274,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
         return false;
     };
     if (m_controller.running()) {
-        return refuse(tr("A test is already running."));
+        return refuse(tr("A test is running"));
     }
     const QString blocked = testUnavailable();
     if (!blocked.isEmpty()) {
@@ -1290,13 +1283,13 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     const TransmitModel& tx = m_radio.transmitModel();
     if (tx.isTransmitting() || tx.isTuning() || m_radio.isRadioTransmitting()
         || m_radio.isRadioUnkeying()) {
-        return refuse(tr("The radio is already transmitting. Stop that first."));
+        return refuse(tr("Already transmitting"));
     }
     if (m_feedback.state != FeedbackState::Connected || !m_feedbackPan) {
-        return refuse(tr("No feedback is arriving yet. Choose the sampler input that hears the radio."));
+        return refuse(tr("No feedback yet"));
     }
     if (!active()) {
-        return refuse(tr("Open the linearity check first, so the Stop button is in reach."));
+        return refuse(tr("Open the Linearity tab first"));
     }
 
     const TxLinearitySettings settings = TxLinearitySettings::load();
@@ -1335,7 +1328,10 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     m_runCorrection = correctionState();
     m_diagnostic.averages = 0;
     m_runContext = testContext();
+    watchTestContext();
+    m_controller.safety().confirmDummyLoad();   // the click, for this one run
     if (!m_controller.startRun(request, config)) {
+        m_controller.safety().clearDummyLoadConfirmation();
         return false;
     }
     m_runView = view;
@@ -1512,18 +1508,17 @@ void TxLinearityModel::updateComparison()
     const auto& off = m_diagnostic.correctionOff;
     const auto& on = m_diagnostic.correctionOn;
     if (!off || !on) {
-        out.reason = !off && !on ? tr("Run the test once with predistortion off and once with it on.")
-            : !off               ? tr("Now run the test with predistortion off.")
-                                 : tr("Now run the test with predistortion on.");
+        out.reason = !off && !on ? tr("Test once with APD off and once with it on")
+            : !off               ? tr("Now test with APD off")
+                                 : tr("Now test with APD on");
         return;
     }
     if (!on->correction.applied) {
-        out.reason = tr("The radio was not correcting during the test with predistortion on, so there "
-                        "is no difference to show.");
+        out.reason = tr("APD was not correcting");
         return;
     }
     if (off->conditions != on->conditions) {
-        out.reason = tr("Frequency, power, mode or feedback changed between the two tests. Run both again.");
+        out.reason = tr("Conditions changed. Run both tests again");
         return;
     }
     const auto worst = [](const txlin::LinearityResult& r, int order) -> std::optional<double> {
@@ -1548,7 +1543,7 @@ void TxLinearityModel::updateComparison()
     out.imd7Db = delta(7);
     out.valid = out.imd3Db || out.imd5Db || out.imd7Db;
     if (!out.valid) {
-        out.reason = tr("No product was above the noise floor in both tests.");
+        out.reason = tr("Below the noise in both tests");
     }
 }
 
@@ -1573,6 +1568,61 @@ bool TxLinearityModel::setCorrectionEnabled(bool on)
     return true;
 }
 
+void TxLinearityModel::setPowerSource(PowerSource source)
+{
+    if (source == m_powerSource) {
+        return;
+    }
+    m_powerSource = source;
+    TxLinearitySettings settings = TxLinearitySettings::load();
+    settings.powerSource = kPowerSourceKeys[int(source)];
+    settings.save();
+}
+
+void TxLinearityModel::setPowerDevice(PowerSource source, const QString& device, bool connected)
+{
+    if (connected) {
+        m_powerFeeds[device].source = source;
+    } else {
+        m_powerFeeds.remove(device);
+    }
+}
+
+void TxLinearityModel::reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts)
+{
+    if (std::isfinite(watts)) {
+        m_powerFeeds[device] = {source, std::max(0.0, watts), fullScaleWatts, QDateTime::currentMSecsSinceEpoch()};
+    }
+}
+
+TxLinearityModel::PowerReading TxLinearityModel::power(PowerSource source) const
+{
+    PowerReading out;
+    if (source == PowerSource::Radio) {
+        const MeterModel& meters = m_radio.meterModel();
+        out.connected = m_radio.isConnected();
+        out.fullScaleWatts = m_radio.transmitModel().maxPowerLevel();
+        if (const auto watts = meters.fwdPowerIfLive(); watts && out.connected) {
+            out.watts = *watts;
+            out.peakWatts = std::max(*watts, meters.fwdPowerInstant());
+        }
+        return out;
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const PowerFeed& feed : m_powerFeeds) {
+        if (feed.source != source) {
+            continue;
+        }
+        out.connected = true;
+        out.fullScaleWatts = std::max(out.fullScaleWatts, feed.fullScaleWatts);
+        if (feed.watts && now - feed.atMs <= MeterModel::kTxMeterStaleMs) {
+            out.watts = std::max(out.watts.value_or(0.0), *feed.watts);
+            out.peakWatts = *out.watts;
+        }
+    }
+    return out;
+}
+
 void TxLinearityModel::updateDiagnostic()
 {
     Diagnostic& d = m_diagnostic;
@@ -1586,28 +1636,25 @@ void TxLinearityModel::updateDiagnostic()
     d.remainingMs = m_controller.remainingMs();
     d.limitMs = m_controller.safety().limits().maxTransmitMs;
     d.cooldownMs = m_controller.safety().cooldownRemainingMs(m_controller.nowMs());
-    d.steps = {
-        {tr("Choose the sampler input that hears the radio's output"), connected},
-        {tr("Connect a dummy load, or confirm that the frequency is clear"), loadConfirmed() || running},
-    };
-    d.state = running                       ? TestState::Running
-        : !blocked.isEmpty()                ? TestState::Unavailable
-        : d.cooldownMs > 0                  ? TestState::CoolingDown
-        : connected && loadConfirmed()      ? TestState::Ready
-        : d.latest                          ? TestState::Finished
-                                            : TestState::SettingUp;
-    d.reason = running ? QString() : !blocked.isEmpty() ? blocked : m_refusal;
+    d.state = running            ? TestState::Running
+        : !blocked.isEmpty()     ? TestState::Unavailable
+        : d.cooldownMs > 0       ? TestState::CoolingDown
+        : connected              ? TestState::Ready
+                                 : TestState::SettingUp;
+    d.reason = running           ? QString()
+        : !blocked.isEmpty()     ? blocked
+        : !m_refusal.isEmpty()   ? m_refusal
+        : !connected             ? tr("Choose a sampler input")
+                                 : QString();
 
     // A sampler on INTERNAL shares the receiver port with the feedback.
     const SliceModel* slice = m_radio.txSlice();
     static const QString kSamplerWarning =
-        tr("The predistortion sampler is set to INTERNAL. A panadapter on another receive port can stop "
-           "it from training; use one on the transmit antenna.");
+        tr("APD samples INTERNAL: listen on the transmit antenna");
     d.warnings.removeAll(kSamplerWarning);
     // The app's own limits run in the app.
     static const QString kNoRadioTimeout =
-        tr("The radio's own transmit time-out is off. Set one in Radio Setup, Transmit: it is what ends the "
-           "transmission if this app stops responding.");
+        tr("The radio's transmit time-out is off");
     d.warnings.removeAll(kNoRadioTimeout);
     if (blocked.isEmpty() && tx.interlockTimeout() <= 0) {
         d.warnings.append(kNoRadioTimeout);

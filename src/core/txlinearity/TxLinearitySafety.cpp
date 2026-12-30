@@ -28,21 +28,20 @@ std::string abortReasonText(AbortReason reason)
 {
     switch (reason) {
     case AbortReason::None:             return "";
-    case AbortReason::TransmitTimeout:  return "The test reached its time limit";
-    case AbortReason::HighSwr:          return "SWR above the configured limit";
-    case AbortReason::PaOverTemp:       return "PA temperature above the configured limit";
-    case AbortReason::LowSupplyVoltage: return "Supply voltage below the configured limit";
-    case AbortReason::TelemetryStale:   return "The radio's power and SWR meters stopped updating";
-    case AbortReason::CaptureLost:      return "The feedback stream stopped";
+    case AbortReason::TransmitTimeout:  return "Time limit reached";
+    case AbortReason::HighSwr:          return "SWR too high";
+    case AbortReason::PaOverTemp:       return "PA too hot";
+    case AbortReason::LowSupplyVoltage: return "Supply voltage too low";
+    case AbortReason::TelemetryStale:   return "Power and SWR meters stopped";
+    case AbortReason::CaptureLost:      return "Feedback stopped";
     case AbortReason::FeedbackSilent:
-        return "The feedback receiver delivers only zeros while transmitting, so there is nothing "
-               "to measure. Choose another receiver";
+        return "Only zeros from this input while transmitting";
     case AbortReason::VitalsLost:
-        return "The radio stopped reporting its PA temperature or supply voltage";
+        return "PA temperature or supply voltage stopped reporting";
     case AbortReason::ConditionsChanged:
-        return "The frequency, mode, transmit slice or transmit antenna changed during the test";
-    case AbortReason::TransmitEnded:    return "The transmission ended before the test did";
-    case AbortReason::OperatorStop:     return "Stopped by the operator";
+        return "Frequency, mode, slice or antenna changed";
+    case AbortReason::TransmitEnded:    return "Transmission ended early";
+    case AbortReason::OperatorStop:     return "Stopped";
     }
     return "";
 }

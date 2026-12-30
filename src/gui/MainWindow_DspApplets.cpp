@@ -220,6 +220,7 @@ void MainWindow::wireTxLinearity()
     if (!m_txLinearity) {
         m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
         m_txLinearity->setBandPlan(m_bandPlanMgr);
+        wireTxLinearityPower();
     }
     if (m_appletPanel) {
         m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());
@@ -229,6 +230,68 @@ void MainWindow::wireTxLinearity()
         page->setModel(m_txLinearity.get());
         m_aetherialStrip->setLinearityPage(page);
     }
+}
+
+// The meters and amplifiers this app talks to itself. The radio, and a Power
+// Genius the radio knows, are the model's own.
+void MainWindow::wireTxLinearityPower()
+{
+    using Source = TxLinearityModel::PowerSource;
+    TxLinearityModel* model = m_txLinearity.get();
+    const auto follow = [model](auto* link, Source source, const QString& device) {
+        using Link = std::remove_pointer_t<decltype(link)>;
+        connect(link, &Link::connected, model, [=] { model->setPowerDevice(source, device, true); });
+        connect(link, &Link::disconnected, model, [=] { model->setPowerDevice(source, device, false); });
+        if (link->isConnected()) {
+            model->setPowerDevice(source, device, true);
+        }
+    };
+    const QString lp = QStringLiteral("LP-100A");
+    follow(&m_lpMeterConn, Source::Lp100a, lp);
+    connect(&m_lpMeterConn, &LpMeterConnection::readingUpdated, model, [=, this](const LpMeter::Reading& r) {
+        model->reportPower(Source::Lp100a, lp, r.powerW, m_lpMeterConn.gaugeCeilingW());
+    });
+    const QString acom = QStringLiteral("ACOM");
+    follow(&m_acomConn, Source::Amplifier, acom);
+    connect(&m_acomConn, &AcomConnection::telemetryUpdated, model, [=](const Acom::Telemetry& t) {
+        model->reportPower(Source::Amplifier, acom, t.forwardPowerW);
+    });
+    const QString spe = QStringLiteral("SPE");
+    follow(&m_speConn, Source::Amplifier, spe);
+    connect(&m_speConn, &SpeConnection::statusUpdated, model, [=](const Spe::Status& s) {
+        model->reportPower(Source::Amplifier, spe, s.outputPowerW);
+    });
+    const QString vkamp = QStringLiteral("VKAMP");
+    follow(&m_vkampConn, Source::Amplifier, vkamp);
+    connect(&m_vkampConn, &VkampConnection::telemetryUpdated, model, [=](const Vkamp::Telemetry& t) {
+        model->reportPower(Source::Amplifier, vkamp, t.outputWatts());
+    });
+    const QString kpa1500 = QStringLiteral("KPA1500");
+    follow(&m_kpa1500Conn, Source::Amplifier, kpa1500);
+    connect(&m_kpa1500Conn, &Kpa1500Connection::statusUpdated, model, [=](const Kpa1500::Status& s) {
+        if (s.forwardWatts) { model->reportPower(Source::Amplifier, kpa1500, *s.forwardWatts, 1500.0); }
+    });
+    const QString kpa500 = QStringLiteral("KPA500");
+    follow(&m_kpa500Conn, Source::Amplifier, kpa500);
+    connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, model, [=](const Kpa500::Status& s) {
+        if (s.forwardPowerW) { model->reportPower(Source::Amplifier, kpa500, *s.forwardPowerW, 500.0); }
+    });
+    const QString rfkit = QStringLiteral("RF-KIT");
+    follow(&m_rfkitConn, Source::Amplifier, rfkit);
+    connect(&m_rfkitConn, &RfkitConnection::statusUpdated, model, [=](const Rfkit::Status& s) {
+        if (s.power) { model->reportPower(Source::Amplifier, rfkit, s.power->forward.value); }
+    });
+    const QString kxpa100 = QStringLiteral("KXPA100");
+    const auto kxpaLink = [=, this] {
+        model->setPowerDevice(Source::Amplifier, kxpa100, m_kxpa100Model.isConnected());
+    };
+    connect(&m_kxpa100Model, &Kxpa100Model::availabilityChanged, model, kxpaLink);
+    kxpaLink();
+    connect(&m_kxpa100Model, &Kxpa100Model::statusUpdated, model, [=, this](const Kxpa100::Status& s) {
+        if (s.forwardWatts && m_kxpa100Model.isConnected()) {
+            model->reportPower(Source::Amplifier, kxpa100, *s.forwardWatts, 100.0);
+        }
+    });
 }
 
 // Advisory only: the key has already been accepted and is left alone.

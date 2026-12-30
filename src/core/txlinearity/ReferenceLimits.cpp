@@ -28,7 +28,7 @@ LimitCheck checkCsiLimits(const LinearityResult& result)
         return out;
     }
     if (result.clipped) {
-        out.text = "No verdict: the feedback receiver may be overloaded";
+        out.text = "No verdict: feedback overloaded";
         return out;
     }
     bool seen[3] = {false, false, false};
@@ -55,21 +55,21 @@ LimitCheck checkCsiLimits(const LinearityResult& result)
     if (!first && out.worstMarginDb < 0.0) {
         out.verdict = Verdict::OverLimits;
         char text[96];
-        std::snprintf(text, sizeof(text), "IMD%d is %.1f dB over the ARRL CSI limit",
+        std::snprintf(text, sizeof(text), "IMD%d %.1f dB over the ARRL limit",
                       out.worstOrder, -out.worstMarginDb);
         out.text = text;
         return out;
     }
     if (floorTooHigh || !seen[0] || !seen[1] || !seen[2]) {
         out.text = floorTooHigh
-            ? "No verdict: the noise floor is above the limits. Use less attenuation"
-            : "No verdict: not every product up to IMD7 was measured";
+            ? "No verdict: noise above the limits"
+            : "No verdict: a product was not measured";
         return out;
     }
     out.verdict = Verdict::WithinLimits;
     char text[96];
-    std::snprintf(text, sizeof(text), "Within the ARRL CSI limits, IMD%d closest at %.1f dB",
-                  out.worstOrder, out.worstMarginDb);
+    std::snprintf(text, sizeof(text), "Within the ARRL limits by %.1f dB (IMD%d)",
+                  out.worstMarginDb, out.worstOrder);
     out.text = text;
     return out;
 }

@@ -13314,7 +13314,12 @@ add_executable(tx_linearity_panel_test
     src/gui/StageView.cpp
     src/gui/TxLinearityLiveView.cpp
     src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
     src/gui/TxLinearitySpectrumView.cpp
+    src/gui/TxPowerBar.cpp
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(tx_linearity_panel_test PRIVATE src tests)
@@ -13331,7 +13336,12 @@ add_executable(tx_linearity_picture_test
     src/gui/StageView.cpp
     src/gui/TxLinearityLiveView.cpp
     src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
     src/gui/TxLinearitySpectrumView.cpp
+    src/gui/TxPowerBar.cpp
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(tx_linearity_picture_test PRIVATE src tests)

@@ -18,8 +18,7 @@
 //   replay.onFrame = [&] { save(panel.grab()); };
 //   replay.play(voice);                      // complex samples at kRate, 0 Hz = pan center
 //
-// The two-tone test: replay.model.setLoadConfirmed(true);
-// replay.model.startTwoToneTest(); then play(tones). The stand-in radio answers
+// The two-tone test: replay.model.startTwoToneTest(); then play(tones). The stand-in radio answers
 // the tune command as a FLEX does and nothing leaves the process.
 #include "FlexRadioStatusTestSupport.h"
 #include "IqStatusFixture.h"

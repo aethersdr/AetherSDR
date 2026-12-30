@@ -16,10 +16,16 @@ A transmitter or amplifier that is driven too hard spreads your signal onto the 
 
 It is the last tab in AetherTX, **Linearity**, and there is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same measurement. It is not a processing stage. It has no on/off switch and never changes your audio.
 
-There are two views:
+The picture has two views:
 
 - **Live**, the one that opens, measures your own signal while you talk. It never keys the radio.
-- **Two-tone test...** is a diagnostic. It transmits two steady tones and measures the distortion between them.
+- **Two-tone test** is a diagnostic. **One press of the button transmits** two steady tones and measures the distortion between them. **Back to live** returns to your own signal.
+
+The other controls on the tab:
+
+- **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
+- **Report** opens every figure and the test result as text that you can select and copy. The window stays open and follows the measurement.
+- **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
 ## Requirements
 
@@ -36,7 +42,7 @@ The check looks at the band around your transmission, through a receiver in the 
 
 Two lists at the bottom of the **Linearity** tab say how your signal travels:
 
-- **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing, but it does cancel a dummy-load confirmation.
+- **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing.
 - **Sampler input** is the port the sample of your signal comes back on.
 
 For an amplifier with its sample connected to the radio, that is for example **ANT1** and **RX_A**.
@@ -85,9 +91,9 @@ The spill **relative to your signal** should stay the same. If it improves, the 
 
 ## Using the live view
 
-Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay with the time they were measured.
+Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay.
 
-The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
+The line above the picture says why when nothing can be measured. The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
 - **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves. White is only a label. It does not mean good or bad, at any level.
@@ -96,19 +102,33 @@ The picture shows the band around your carrier, with the two bright walls of you
 - The **dashed line** is the noise. Nothing weaker can be seen.
 - **Gray** patches under **Others, left out** were on the port before you transmitted.
 
-A gray spectrum with a few words over it means that it can't be measured; the line under the source says why.
+A gray spectrum with a few words over it means that it can't be measured; the line above it says why.
+
+Press **Report** for these figures:
 
 | Figure | Meaning |
 |---|---|
 | **Occupied bandwidth** | The width that holds 99 % of your power |
 | **Below your filter**, **Above your filter** | The strongest spill just outside your transmit filter, and the total in the next 3 kHz, both compared with your signal |
-| **Peak and average** | How far your peaks stand above your average power |
-| **Noise floor** | Weaker spill than this cannot be seen. "Nothing above the noise" means exactly that, not that there is none |
+| **Peak over average** | How far your peaks stand above your average power |
+| **Noise floor** | Weaker spill than this cannot be seen. "Below the noise" does not mean that there is none |
 | **Splatter bursts** | Short jumps of the spill, kept for 10 seconds. An overload of the feedback receiver clears them, and none are counted until it is over |
 
 Other stations don't count. The check listens on the port before you transmit and leaves out what was already there.
 
 The live view gives no pass or fail. No published limit fits a voice signal, so use it to compare: change one thing, talk the same way, and see which way the figures move.
+
+### Output power
+
+Choose under **Power** which meter the bar follows. The choice is kept.
+
+| Source | What it reads |
+|---|---|
+| **Radio** | The radio's own forward power meter |
+| **Amp** | A connected amplifier's output, for example a Power Genius XL. If several are connected, the one that delivers the most |
+| **LP-100A** | A connected TelePost LP-100A wattmeter |
+
+The bar grows with the square root of the power, as on a wattmeter, so that a few watts still show. The gold mark is the peak of the last two seconds. If the source is not connected, or has not sent a reading for two seconds, the bar says so.
 
 ### Modes
 
@@ -119,20 +139,18 @@ The live view gives no pass or fail. No published limit fits a voice signal, so 
 
 ## Using the two-tone test
 
-:::warning[This transmits]
+:::warning[One press transmits]
 
-Use a dummy load. The test keys the radio at its **Tune** power for up to 10 seconds, usually about one second.
+Use a dummy load. The **Two-tone test** button keys the radio at once, at its **Tune** power, for up to 10 seconds, usually about one second. There is no second question. Its tooltip names the power and the antenna.
 
 :::
 
 The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass through AetherTX**, so the test says nothing about your compressor, AetherVoice or microphone. It checks the radio and the amplifier.
 
-1. Set the radio's Tune power to a low value.
-2. Press **Two-tone test...**.
-3. Tick the box to confirm the dummy load. It is needed again before every test, and after five minutes or any change of frequency (more than 1 kHz), mode, transmit slice, transmit antenna or radio.
-4. Press **Transmit test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
+1. Connect the dummy load, and set the radio's Tune power to a low value.
+2. Press **Two-tone test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
 
-After each test there is a 30-second rest. The test ends by itself when:
+After each test there is a 30-second rest, which the button counts down. The test ends by itself when:
 
 - the time limit is reached
 - SWR goes above 2.0
@@ -146,7 +164,7 @@ After each test there is a 30-second rest. The test ends by itself when:
 
 :::warning[If the app stops responding]
 
-The time limit and the other checks run in AetherSDR. If the app hangs during a test, they cannot unkey the radio. Then only the radio's own transmit time-out, or switching the radio off, is certain to end the transmission. Set the time-out before you test: **Timeout (sec)** in **Settings → Radio Setup... → Transmit**. The page warns you while it is off.
+The time limit and the other checks run in AetherSDR. If the app hangs during a test, they cannot unkey the radio. Then only the radio's own transmit time-out, or switching the radio off, is certain to end the transmission. Set the time-out before you test: **Timeout (sec)** in **Settings → Radio Setup... → Transmit**. The button's tooltip and the report warn you while it is off.
 
 :::
 
@@ -156,8 +174,7 @@ While it transmits, a large red **Stop** button lies across the top of the tab a
 
 ### Read the result
 
-In the picture the two tall mint bars are the tones. The white bars beside them are the distortion products, each at its own frequency, with its level on top. The cyan mark on each is the limit for that product. The dashed line is the noise.
-
+In the picture the two tall mint bars are the tones. The white bars beside them are the distortion products, each at its own frequency, with its level on top. The cyan mark on each is the limit for that product. The dashed line is the noise. The line above the picture gives the verdict, and **Report** has the rest:
 
 - **IMD3**, **IMD5** and **IMD7** are the distortion products. Each is given twice, compared with **one tone** and with **PEP** (peak envelope power). The second is always 6 dB lower. Check which one a published figure uses before you compare.
 - A product below the noise floor is never given a number.
@@ -167,13 +184,13 @@ In the picture the two tall mint bars are the tones. The white bars beside them 
 
 ### Compare predistortion off and on
 
-On a FlexRadio with SmartSignal, run the test once with **Radio's predistortion (SmartSignal)** off and once with it on, at the same frequency and power. The difference is then shown for each product; a negative number is an improvement. In the picture, the wider gray bars behind the white ones are the test with it off. If the radio was not correcting during the second test, no difference is shown.
+On a FlexRadio with SmartSignal, run the test once with **APD** off and once with it on, at the same frequency and power. The report then gives the difference for each product; a negative number is an improvement. In the picture, the wider gray bars behind the white ones are the test with it off. If the radio was not correcting during the second test, no difference is given.
 
 ## Troubleshooting
 
 ### The figures stay empty while I talk
 
-Read the line under the source; it says why. Common reasons:
+Read the line above the picture; it says why. Common reasons:
 
 - Not enough speech yet. Keep talking for a few seconds.
 - The feedback is too weak. Reduce the attenuation, but stay below the safe level.
@@ -185,13 +202,13 @@ Read the line under the source; it says why. Common reasons:
 2. Check in the **DAX IQ** applet that at least one of the four channels is free.
 3. Choose the **Sampler input** again.
 
-### The Transmit test button is dimmed
+### The Two-tone test button is dimmed
 
-The line below it lists what is missing. The slice must be in USB or LSB, the transmit filter must pass 600 to 2000 Hz, and the test frequency must lie inside the active band plan.
+Its tooltip says what is missing. A sampler input must be in use, the slice must be in USB or LSB, and the transmit filter must pass 600 to 2000 Hz. The test frequency must also lie inside the active band plan; if it doesn't, the button works but the line above the picture says why nothing was sent.
 
 ## Accessibility
 
-Every figure shown in the plot is also given as text, and each has its own accessible name. A change of status, a refusal and a verdict are announced to screen readers. The dimmed controls carry the reason in their description.
+Every figure shown in the plot is also given as text in the report, which can be read with the keyboard. The picture and the power bar describe themselves to screen readers. A change of status, a refusal and a verdict are announced to screen readers. The dimmed controls carry the reason in their description.
 
 ## See also
 

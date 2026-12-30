@@ -633,45 +633,43 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
         : 0.0;
     if (m_keyed && m_silentSec >= 0.5) {
         out.state = LiveState::NoSignal;
-        out.reason = "The feedback stream has stopped arriving";
+        out.reason = "Feedback stopped";
         return;
     }
     if (m_keyed && m_zeroSec >= 0.5) {
         out.state = LiveState::NoSignal;
-        out.reason = "The feedback receiver delivers only zeros while you transmit. This radio "
-                     "may mute that port on transmit: choose another receiver";
+        out.reason = "Only zeros from this input while transmitting";
         return;
     }
     if (m_keyed && nowMs < m_overloadUntilMs) {
         out.state = LiveState::Overloaded;
-        out.reason = "The sample is far too strong (+" + std::to_string(std::lround(toDb(m_loudest)))
-            + " dB), so what you see may be the receiver's own distortion. Lower the RF gain or add attenuation";
+        out.reason = "Sample far too strong (+" + std::to_string(std::lround(toDb(m_loudest)))
+            + " dB). Lower the RF gain";
         return;
     }
     if (!enough) {
         out.state = m_keyed ? LiveState::Collecting : LiveState::Idle;
-        out.reason = !m_keyed ? "Transmit as usual to measure your signal"
+        out.reason = !m_keyed ? "Transmit to measure"
             : m_speechFrames == 0 && m_sinceEdgeSec > 3.0
-            ? "No signal recognized yet. Check the feedback level"
+            ? "No signal recognized"
             : "Collecting speech";
         return;
     }
     if (!base) {
         out.state = LiveState::NoBaseline;
-        out.reason = "Pause for a second, so other signals on this port can be told from yours";
+        out.reason = "Pause for a second";
         return;
     }
     if (range < kMinRangeDb) {
         out.state = LiveState::TooLow;
-        out.reason = "The feedback is too weak to judge: less than 30 dB above the noise. "
-                     "Use less attenuation";
+        out.reason = "Feedback too weak";
         return;
     }
     out.state = m_keyed ? LiveState::Valid : LiveState::Held;
     fillFigures(out, *base);
     if (m_keyed && toDb(m_loudest) > kCautionDbfs) {
         out.reason = "Strong sample (+" + std::to_string(std::lround(toDb(m_loudest)))
-            + " dB). Lower the RF gain by 8 dB to check: the figures should stay the same";
+            + " dB)";
     }
 }
 

@@ -31,7 +31,7 @@ class TxController;
 // Live (the default) measures the operator's own signal while they transmit.
 // It cannot key: LiveMonitor only receives samples. The two-tone test is the
 // diagnostic and the only thing here that transmits, through a TxController,
-// one confirmed click at a time.
+// one click at a time.
 class TxLinearityModel : public QObject
 {
     Q_OBJECT
@@ -57,11 +57,7 @@ public:
     };
 
     // ── Two-tone test ──────────────────────────────────────────────────────
-    enum class TestState { Unavailable, SettingUp, CoolingDown, Ready, Running, Finished };
-    struct SetupStep {
-        QString text;
-        bool done{false};
-    };
+    enum class TestState { Unavailable, SettingUp, CoolingDown, Ready, Running };
     struct CorrectionState {   // the radio's own predistortion
         bool available{false};
         bool enabled{false};
@@ -86,7 +82,6 @@ public:
     struct Diagnostic {
         TestState state{TestState::Unavailable};
         QString reason;            // unavailable, refused or aborted: why
-        QList<SetupStep> steps;
         QStringList warnings;
         qint64 remainingMs{0};     // of the key-down limit
         qint64 limitMs{0};
@@ -119,7 +114,7 @@ public:
     // radio goes; the stream itself is held only while a view is visible.
     bool connectFeedback(const QString& panId);
     // The antenna the transmit slice transmits on. Choosing another keys nothing
-    // and is refused while transmitting; a dummy-load confirmation ends with it.
+    // and is refused while transmitting.
     [[nodiscard]] QStringList transmitOutputs() const;
     [[nodiscard]] QString transmitOutput() const;
     bool chooseTransmitOutput(const QString& antenna);
@@ -136,14 +131,29 @@ public:
     [[nodiscard]] QString feedbackPanId() const { return m_target ? m_target->panId : QString(); }
 
     [[nodiscard]] const Diagnostic& diagnostic() const { return m_diagnostic; }
-    [[nodiscard]] bool loadConfirmed() const { return m_controller.safety().dummyLoadConfirmed(); }
-    void setLoadConfirmed(bool confirmed);
-    // Keys the transmitter. Call it from the operator's click only. Hiding
+    // Keys the transmitter. Call it from the operator's click only: the click is
+    // what confirms the dummy load, for that one test. Hiding
     // `view`, the one that was clicked, ends the test: its Stop goes with it.
     bool startTwoToneTest(QObject* view = nullptr);
     void stopTwoToneTest();
     void clearTestResults();
     bool setCorrectionEnabled(bool on);
+
+    // ── Output power ───────────────────────────────────────────────────────
+    enum class PowerSource { Radio, Amplifier, Lp100a };
+    struct PowerReading {
+        bool connected{false};
+        std::optional<double> watts;   // none: nothing current
+        double peakWatts{0.0};         // of this reading
+        double fullScaleWatts{0.0};
+    };
+    [[nodiscard]] PowerSource powerSource() const { return m_powerSource; }
+    void setPowerSource(PowerSource source);   // stored
+    [[nodiscard]] PowerReading power(PowerSource source) const;
+    // From the devices the app talks to itself. The radio, and an amplifier the
+    // radio relays, are read here. Of several amplifiers the strongest counts.
+    void setPowerDevice(PowerSource source, const QString& device, bool connected);
+    void reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts = 0.0);
 
     // For replays and tests: no thread and no timer, time from `clock` (epoch
     // ms), one step() per picture. See tests/TxLinearityReplay.h.
@@ -164,7 +174,7 @@ private:
         int previousRate{0};
     };
 
-    // What the operator confirmed the load for, and what a test runs under.
+    // What a test runs under.
     struct TestContext {
         QString serial;
         int sliceId{-1};
@@ -286,8 +296,6 @@ private:
     std::shared_ptr<TxController> m_txController;
     bool m_keyedByUs{false};
     QObject* m_runView{nullptr};   // compared, never used
-    std::optional<TestContext> m_confirmedFor;
-    qint64 m_confirmedAtMs{0};
     std::optional<TestContext> m_runContext;
     QList<QMetaObject::Connection> m_contextConns;
 
@@ -309,6 +317,16 @@ private:
     CorrectionState m_runCorrection;
     Diagnostic m_diagnostic;
     QTimer* m_countdown{nullptr};
+
+    struct PowerFeed {
+        PowerSource source{PowerSource::Radio};
+        std::optional<double> watts;
+        double fullScaleWatts{0.0};
+        qint64 atMs{0};
+    };
+    PowerSource m_powerSource{PowerSource::Radio};
+    QHash<QString, PowerFeed> m_powerFeeds;   // by device
+    qint64 m_ampRelayAtMs{0};
 };
 
 } // namespace AetherSDR

@@ -9,6 +9,7 @@
 #include "core/txlinearity/ReferenceLimits.h"
 #include "gui/TxLinearityLiveView.h"
 #include "gui/TxLinearityPanel.h"
+#include "gui/TxLinearityReport.h"
 #include "gui/TxLinearitySpectrumView.h"
 
 #include <QCheckBox>
@@ -279,7 +280,6 @@ void TxLinearityPictureTest::theFiguresBesideItAgree()
     r.play(Replay::noise(1.0));
     r.key(true);
     const auto* view = page.findChild<TxLinearityLiveView*>();
-    const auto* bandwidth = named<QLabel>(page, "txLinearityBandwidth");
     std::mt19937 random(3);
     std::normal_distribution<double> normal(0.0, 0.05);
     QSet<QString> seen;
@@ -295,11 +295,11 @@ void TxLinearityPictureTest::theFiguresBesideItAgree()
         }
         r.play(x);
         if (view->said().figuresValid) {
-            QCOMPARE(bandwidth->text(), QStringLiteral("%1 Hz hold 99 % of the power")
-                                            .arg(qRound(view->said().occupiedHz())));
+            const QString width = QStringLiteral("%1 Hz (99 % of the power)").arg(qRound(view->said().occupiedHz()));
+            QVERIFY(txLinearityReport(r.model, view->said()).contains(width));
             QVERIFY(view->spokenState().contains(
                 QStringLiteral("%1 Hz").arg(qRound(view->said().occupiedHz()))));
-            seen << bandwidth->text();
+            seen << width;
         }
     }
     QVERIFY2(seen.size() > 3, qPrintable(QStringLiteral("%1 widths; %2").arg(seen.size()).arg(view->headline())));
@@ -315,8 +315,9 @@ void TxLinearityPictureTest::burstsGoWithTheFigures()
     r.connectFeedback();
     r.play(Replay::noise(2.5));
     r.key(true);
-    const auto* bursts = named<QLabel>(page, "txLinearityEvents");
-    QCOMPARE(bursts->text(), QStringLiteral("--"));
+    const auto* view = page.findChild<TxLinearityLiveView*>();
+    const auto report = [&] { return txLinearityReport(r.model, view->said()); };
+    QVERIFY(!report().contains(QStringLiteral("Splatter bursts")));
     // Speech, and 100 ms of wide noise over the filter near its end.
     auto x = txlin_test::voiceLike(std::size_t(6.0 * Replay::kRate), Replay::kRate,
                                    Replay::kCarrierHz + 300.0, Replay::kCarrierHz + 2700.0, 0.2, 31);
@@ -328,13 +329,13 @@ void TxLinearityPictureTest::burstsGoWithTheFigures()
         x[std::size_t(5.3 * Replay::kRate) + i] += fade * wide[std::size_t(0.2 * Replay::kRate) + i];
     }
     r.play(x);
-    QVERIFY2(bursts->text().startsWith(QStringLiteral("1 in the last 10 s, newest")), qPrintable(bursts->text()));
+    QVERIFY2(report().contains(QStringLiteral("1 in 10 s, newest")), qPrintable(report()));
 
     // The feedback goes silent: no figures, so no bursts either, though they
     // are a second old.
     r.play(Replay::Samples(std::size_t(1.0 * Replay::kRate)));
     QVERIFY(!r.model.live().figuresValid && !r.model.live().events.empty());
-    QCOMPARE(bursts->text(), QStringLiteral("--"));
+    QVERIFY(!report().contains(QStringLiteral("Splatter bursts")));
 }
 
 void TxLinearityPictureTest::productsStandAtTheirLevels()
@@ -346,8 +347,6 @@ void TxLinearityPictureTest::productsStandAtTheirLevels()
     page.show();
     r.connectFeedback();
     r.play(Replay::noise(1.0));
-    named<QPushButton>(page, "txLinearityOpenTest")->click();
-    named<QCheckBox>(page, "txLinearityLoadConfirmed")->click();
     named<QPushButton>(page, "txLinearityRun")->click();
     r.play(twoTones(-0.12));
     QVERIFY(r.model.diagnostic().latest.has_value());
@@ -416,7 +415,7 @@ void TxLinearityPictureTest::stopOutranksEverything()
     QFETCH(QSize, size);
     QFETCH(bool, onTestPage);
     Replay r;
-    TxLinearityPanel other(TxLinearityPanel::Layout::Page);   // the one that starts the test
+    TxLinearityPanel other(TxLinearityPanel::Layout::Page);
     TxLinearityPanel panel(applet ? TxLinearityPanel::Layout::Applet : TxLinearityPanel::Layout::Page);
     for (TxLinearityPanel* p : {&other, &panel}) {
         p->setModel(&r.model);
@@ -425,14 +424,9 @@ void TxLinearityPictureTest::stopOutranksEverything()
     }
     auto* stop = named<QPushButton>(panel, "txLinearityStop");
     QVERIFY(!stop->isVisible());
-    if (onTestPage) {
-        named<QPushButton>(panel, "txLinearityOpenTest")->click();
-    }
     r.connectFeedback();
     r.play(Replay::noise(1.0));
-    named<QPushButton>(other, "txLinearityOpenTest")->click();
-    named<QCheckBox>(other, "txLinearityLoadConfirmed")->click();
-    named<QPushButton>(other, "txLinearityRun")->click();
+    named<QPushButton>(onTestPage ? panel : other, "txLinearityRun")->click();
     QCoreApplication::processEvents();
     QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
 
@@ -497,11 +491,9 @@ void TxLinearityPictureTest::stopStops()
     QVERIFY(QTest::qWaitForWindowActive(&column));
     r.connectFeedback();
     r.play(Replay::noise(1.0));
-    named<QPushButton>(*applet, "txLinearityOpenTest")->click();
-    named<QCheckBox>(*applet, "txLinearityLoadConfirmed")->click();
     auto* run = named<QPushButton>(*applet, "txLinearityRun");
     auto* stop = named<QPushButton>(*applet, "txLinearityStop");
-    column.ensureWidgetVisible(named<QLabel>(*applet, "txLinearityProducts"));
+    column.ensureWidgetVisible(run);
     run->setFocus();
     QTest::keyClick(run, Qt::Key_Space);
     QCoreApplication::processEvents();
@@ -524,8 +516,6 @@ void TxLinearityPictureTest::closingTheViewThatStartedItEndsTheTest()
     }
     r.connectFeedback();
     r.play(Replay::noise(1.0));
-    named<QPushButton>(page, "txLinearityOpenTest")->click();
-    named<QCheckBox>(page, "txLinearityLoadConfirmed")->click();
     named<QPushButton>(page, "txLinearityRun")->click();
     QCoreApplication::processEvents();
     QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);

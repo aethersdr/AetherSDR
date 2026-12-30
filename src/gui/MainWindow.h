@@ -2710,6 +2710,7 @@ private:
 
     std::unique_ptr<TxLinearityModel> m_txLinearity;
     void wireTxLinearity();
+    void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

@@ -10,20 +10,15 @@ namespace AetherSDR {
 //
 // Shape:
 //   {"daxChannel":int, "averages":int, "timeoutSec":int, "window":string,
-//    "maxOrder":int, "owedTuneMode":{serial:string}, "owedReceiver":{serial:object}}
+//    "maxOrder":int, "powerSource":string, "owedTuneMode":{serial:string}, "owedReceiver":{serial:object}}
 // The last two are there only while something is owed; see owedTuneMode() and
 // owedReceiver().
 //
 // There is no legacy-flat-key migration here because this feature has never
 // shipped: the object is the only shape its settings have ever had.
 //
-// WHAT IS DELIBERATELY ABSENT. The dummy-load / verified-clear confirmation is
-// NOT persisted and must never be added to this object. A test requires explicit
-// confirmation before every test transmission and requires it not to be
-// remembered across runs or sessions — the antenna on the other end of the
-// coax is not a preference, it is a fact that can change between one run and
-// the next. TxLinearitySafety holds it in memory for exactly one run and
-// clears it on stop.
+// WHAT IS DELIBERATELY ABSENT. That a dummy load is connected is never stored:
+// the operator's click on the test button confirms it, for that one test.
 //
 // The transmit timeout IS persisted, but restoring it can only ever tighten
 // the interlock: TxLinearitySafety::setLimits() refuses a value that loosens a
@@ -35,6 +30,7 @@ struct TxLinearitySettings {
     int timeoutSec = 10;
     QString window = QStringLiteral("blackman-harris-7");
     int maxOrder = 7;
+    QString powerSource = QStringLiteral("radio");   // or "amp", "lp100a"
 
     // Read the whole object, falling back to the defaults above for any field
     // the stored document is missing or has stored with the wrong type. A
