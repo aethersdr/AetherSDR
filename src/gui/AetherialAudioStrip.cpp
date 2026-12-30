@@ -528,6 +528,7 @@ void AetherialAudioStrip::refreshReadabilityRow()
     if (!reason.isEmpty()) {
         m_tabs->setStageNote(Readability, tr("Not available"), reason, reason);
     }
+    m_tabs->setStageValue(Readability, m_readability->tileText());
     m_tabs->refreshFromHost();
 }
 
@@ -563,7 +564,6 @@ void AetherialAudioStrip::refreshStageOwnerNotice()
 void AetherialAudioStrip::setTxFilterCutoffs(int lowHz, int highHz)
 {
     if (m_eq) m_eq->setTxFilterCutoffs(lowHz, highHz);
-    if (m_readability) m_readability->setTxFilterCutoffs(lowHz, highHz);
 }
 
 void AetherialAudioStrip::setRadioVoiceStages(const QString& stages, const QString& applet)

@@ -3,7 +3,8 @@
 // the block size; its delay is the one it reports, for every shape of network;
 // no input takes it above the ceiling or leaves it non-finite; the audio path
 // does not allocate; reset gives a fresh stage's output; enabling, disabling
-// and new weights do not click; and a damaged weight file is refused.
+// and new weights do not click; a display's reading is whole and changes no
+// sample; and a damaged weight file is refused.
 // Socket-free.
 //
 //   tx_clarity_test --parity <weights.bin> <reference.ref>
@@ -23,12 +24,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -814,10 +817,105 @@ void testAllocations()
     s->reset();
     s->process(x.data() + 36000, 6000, 1);
     s->setEnabled(false);
+    s->setPassband(100, 4000);
     s->process(x.data() + 42000, 6000, 1);
     inCallback = false;
     report("the audio path does not allocate", callbackAllocations == 0,
            fmt("%.0f allocations", static_cast<double>(callbackAllocations)));
+}
+
+// The reading a display takes is the band gains at the current amount, a new
+// one per hop, and taking it changes no sample.
+void testLiveReading()
+{
+    auto watched = makeStage(fixture("small.bin"));
+    auto alone = makeStage(fixture("small.bin"));
+    watched->setAmount(1.0f);
+    alone->setAmount(1.0f);
+    std::vector<float> a = voice(48000);
+    std::vector<float> b = a;
+    AetherSDR::ClarityLive live;
+    bool read = true;
+    bool advances = true;
+    double furthest = 0.0;
+    for (std::size_t at = 0; at < a.size(); at += 480) {
+        alone->process(a.data() + at, 480, 1);
+        watched->process(b.data() + at, 480, 1);
+        const std::uint32_t before = live.hops;
+        read = watched->readLive(live) && read;
+        advances = advances && live.hops - before <= 2;
+        for (int k = 0; k < live.bands; ++k) {
+            furthest = std::max(furthest, std::fabs(static_cast<double>(
+                live.gainDb[static_cast<std::size_t>(k)])));
+        }
+    }
+    report("live reading: taking it changes no sample", read && a == b);
+    report("live reading: one hop of the stage per 8 ms", advances && live.hops >= 120
+               && live.hops <= 126, fmt("%.0f hops", live.hops));
+    bool rising = live.bands > 0 && live.bands <= AetherSDR::ClarityLive::kMaxBands;
+    for (int k = 1; k < live.bands; ++k) {
+        rising = rising && live.hz[static_cast<std::size_t>(k)] > live.hz[static_cast<std::size_t>(k - 1)];
+    }
+    report("live reading: band centers rise, the sent band is the stage's",
+           rising && live.highHz > live.lowHz && live.lowHz == watched->outputBand().lowHz
+               && live.highHz == watched->outputBand().highHz);
+    report("live reading: the gains are the network's", furthest > 0.5, fmt("%.1f dB", furthest));
+
+    watched->setAmount(0.0f);
+    std::vector<float> more = voice(9600);
+    run(*watched, more);
+    furthest = 0.0;
+    if (watched->readLive(live)) {
+        for (int k = 0; k < live.bands; ++k) {
+            furthest = std::max(furthest, std::fabs(static_cast<double>(
+                live.gainDb[static_cast<std::size_t>(k)])));
+        }
+    }
+    report("live reading: no gain at 0 percent", furthest < 0.01, fmt("%.3f dB", furthest));
+}
+
+// Read from another thread while the audio thread writes: only whole readings.
+// Every band's center is constant, so a torn one would show in hops alone;
+// the hop count must never run backward.
+void testLiveReadingAcrossThreads()
+{
+    auto s = makeStage(fixture("small.bin"));
+    std::atomic<bool> done{false};
+    std::thread audio([&]() {
+        std::vector<float> x = voice(96000);
+        run(*s, x, 64);
+        done.store(true);
+    });
+    AetherSDR::ClarityLive live;
+    bool ordered = true;
+    long readings = 0;
+    while (!done.load()) {
+        const std::uint32_t before = live.hops;
+        if (s->readLive(live)) {
+            ++readings;
+            ordered = ordered && live.hops >= before;
+        }
+    }
+    audio.join();
+    report("live reading: whole and in order across threads",
+           ordered && readings > 0 && s->readLive(live) && live.hops > 200);
+}
+
+void testPassband()
+{
+    auto s = makeStage(fixture("small.bin"));
+    const int top = s->outputBand().highHz;
+    const auto covers = [&](int low, int high) {
+        s->setPassband(low, high);
+        return s->coversPassband() && s->passband().lowHz == low && s->passband().highHz == high;
+    };
+    report("passband: unknown or narrower than the stage's is covered",
+           covers(0, 0) && covers(300, 2400) && covers(100, top)
+               && covers(100, top + ClientClarity::kPassbandMarginHz));
+    report("passband: a wider one is not",
+           !covers(100, top + ClientClarity::kPassbandMarginHz + 1) && !covers(50, 6000));
+    ClientClarity empty;
+    report("passband: no weights, no band", empty.outputBand().highHz == 0);
 }
 
 void testWeightFiles()
@@ -939,6 +1037,9 @@ int main(int argc, char** argv)
     testReset();
     testSwitching();
     testAllocations();
+    testLiveReading();
+    testLiveReadingAcrossThreads();
+    testPassband();
     std::printf("%s: %d failed\n", g_failed ? "FAIL" : "PASS", g_failed);
     return g_failed ? 1 : 0;
 }

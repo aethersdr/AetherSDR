@@ -11,6 +11,8 @@
 // parsed. ClarityEngine allocates and plans its FFTs in the constructor, under
 // the FFTW planner lock; tick() and reset() never allocate, lock or throw.
 
+#include "core/dsp/ClarityLive.h"
+
 #include <QByteArray>
 #include <QString>
 
@@ -35,6 +37,10 @@ struct ClarityModel {
     int rotatorStages{0};
     double rotatorHz{0.0};
     double driveDb{0.0}; // the drive the weights were trained with
+    // The audio band these weights send: where the last band-pass is 6 dB
+    // down, to the nearest 10 Hz.
+    int passLowHz{0};
+    int passHighHz{0};
 
     // The speech level the gains are relative to, in mean band power. A hop
     // above gate * level moves it; after holdHops below that it leaks down, but
@@ -106,6 +112,9 @@ public:
     // kRatio-th tick from the first.
     Sample baseband() const noexcept { return m_baseband; }
 
+    // Fills `live` from the newest hop. Audio thread.
+    void readLive(ClarityLive& live) const noexcept;
+
 private:
     static constexpr int kPolyphaseTaps = (kResamplerTaps + kRatio - 1) / kRatio;
     static constexpr int kLimiterWindow = kLimiterLookahead + 1;
@@ -166,6 +175,9 @@ private:
     double m_levelLeak{1.0};
     double m_levelFloor{0.0};
     int m_closedHops{0};
+    bool m_speech{false};
+    double m_levelDb{0.0};         // the level the newest gains are relative to
+    std::vector<float> m_bandHz;
     std::vector<float> m_bandPower, m_bandDb, m_lastBandDb, m_features, m_projected;
     std::vector<float> m_state, m_gateInput, m_gateHidden, m_networkOut, m_gainDb;
 

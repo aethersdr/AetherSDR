@@ -71,6 +71,7 @@ class ClientTube;
 class ClientPudu;
 class ClientPuduMonitor;
 class ClientClarity;
+struct ClarityLive;
 class ClientReverb;
 class ClientFinalLimiter;
 class ClientTxTestTone;
@@ -529,9 +530,19 @@ public:
     void setClientClarityTxEnabled(bool on);
     int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
     void setClientClarityTxPercent(int percent);
-    // The band it sends, set by the stage's data file format (tx-clarity.md).
-    static constexpr int kClientClarityLowHz = 200;
-    static constexpr int kClientClarityHighHz = 2850;
+    struct AudioBand {
+        int lowHz{0};
+        int highHz{0};
+        bool operator==(const AudioBand&) const = default;
+    };
+    // The band it sends; 0, 0 while it cannot run.
+    AudioBand clientClarityTxBand() const;
+    // The radio's transmit filter in audio Hz (0, 0: unknown), and whether the
+    // stage can send all of it. While it cannot, it stays out of the audio
+    // rather than narrow it. Any change emits clientClarityStateChanged().
+    void setTxAudioPassband(int lowHz, int highHz);
+    AudioBand txAudioPassband() const;
+    bool clientClarityTxCoversPassband() const;
     // Its delay while it runs, in ms; 0 while it cannot.
     double clientClarityTxDelayMs() const;
     // Whether the transmit slice is in a voice mode
@@ -540,6 +551,12 @@ public:
     bool txVoiceMode() const;
     // Would it run on microphone audio, before any radio hold?
     bool clientClarityTxRuns() const;
+    // What the stage is doing right now, for its page. False when there was no
+    // whole reading to be had; ask again next frame.
+    bool clientClarityTxLive(ClarityLive& live) const;
+    // The SSB envelope's highest point since the last call, in dB against the
+    // stage's ceiling. One caller: its page.
+    float takeClientClarityTxEnvelopeDb();
     enum class ClarityData { Ready, Missing, Unusable };
     ClarityData clientClarityTxData() const { return m_clientClarityData; }
     // Loads the stage's data file; not on the audio thread. A failure is

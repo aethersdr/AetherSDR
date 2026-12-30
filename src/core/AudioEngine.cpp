@@ -23,6 +23,7 @@
 #include "ClientReverb.h"
 #include "ClientClarity.h"
 #include "ClientClarityJson.h"
+#include "core/dsp/ClarityLive.h"
 #include "ClientFinalLimiter.h"
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
@@ -7554,9 +7555,46 @@ double AudioEngine::clientClarityTxDelayMs() const
     return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;
 }
 
+AudioEngine::AudioBand AudioEngine::clientClarityTxBand() const
+{
+    const auto band = m_clientClarityTx->outputBand();
+    return {band.lowHz, band.highHz};
+}
+
+void AudioEngine::setTxAudioPassband(int lowHz, int highHz)
+{
+    const AudioBand before = txAudioPassband();
+    m_clientClarityTx->setPassband(lowHz, highHz);
+    if (txAudioPassband() != before) {
+        emit clientClarityStateChanged();
+    }
+}
+
+AudioEngine::AudioBand AudioEngine::txAudioPassband() const
+{
+    const auto band = m_clientClarityTx->passband();
+    return {band.lowHz, band.highHz};
+}
+
+bool AudioEngine::clientClarityTxCoversPassband() const
+{
+    return m_clientClarityTx->coversPassband();
+}
+
+bool AudioEngine::clientClarityTxLive(ClarityLive& live) const
+{
+    return m_clientClarityTx->readLive(live);
+}
+
+float AudioEngine::takeClientClarityTxEnvelopeDb()
+{
+    return m_clientClarityTx->takeEnvelopePeakDb() - m_clientClarityTx->outputDb();
+}
+
 bool AudioEngine::clientClarityTxRuns() const
 {
-    return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode();
+    return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode()
+        && m_clientClarityTx->coversPassband();
 }
 
 void AudioEngine::setTxVoiceMode(bool voice)

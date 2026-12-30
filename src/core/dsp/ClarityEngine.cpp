@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <numeric>
+#include <tuple>
 #include <utility>
 
 namespace AetherSDR {
@@ -55,9 +57,39 @@ double besselI0(double x)
 
 // A Kaiser-windowed sinc at 4 kHz for 48 kHz audio, unity at DC. Down, the
 // prototype's (beta 5). Up, a deeper stop band in the same length: the signal
-// ends at 2.9 kHz and its images start at 5.1 kHz, so there is room for it.
+// ends below 3 kHz and its images start at 5.1 kHz, so there is room for it.
 constexpr double kDownBeta = 5.0;
 constexpr double kUpBeta = 9.0;
+
+// Where a complex band-pass is 6 dB below its peak, to the nearest 5 Hz.
+std::pair<int, int> passBand(const std::vector<double>& tapsRe, const std::vector<double>& tapsIm)
+{
+    constexpr int kStepHz = 5;
+    std::vector<double> magnitude;
+    for (int hz = 0; hz <= ClarityModel::kSampleRate / 2; hz += kStepHz) {
+        std::complex<double> sum{};
+        std::complex<double> phasor{1.0, 0.0};
+        const auto step = std::polar(1.0, -2.0 * kPi * hz / ClarityModel::kSampleRate);
+        for (std::size_t n = 0; n < tapsRe.size(); ++n) {
+            sum += std::complex<double>(tapsRe[n], tapsIm[n]) * phasor;
+            phasor *= step;
+        }
+        magnitude.push_back(std::abs(sum));
+    }
+    const double half = 0.5 * *std::max_element(magnitude.begin(), magnitude.end());
+    const auto passes = [half](double m) { return m >= half; };
+    const auto low = std::find_if(magnitude.begin(), magnitude.end(), passes);
+    const auto high = std::find_if(magnitude.rbegin(), magnitude.rend(), passes);
+    // The step nearer half amplitude, on either side of the crossing.
+    const auto nearest = [&](auto inside, auto outside) {
+        return std::abs(*outside - half) < std::abs(*inside - half);
+    };
+    int lowAt = static_cast<int>(low - magnitude.begin());
+    int highAt = static_cast<int>(magnitude.rend() - high) - 1;
+    lowAt -= lowAt > 0 && nearest(low, low - 1) ? 1 : 0;
+    highAt += high != magnitude.rbegin() && nearest(high, high - 1) ? 1 : 0;
+    return {lowAt * kStepHz, highAt * kStepHz};
+}
 
 template <int kTaps>
 std::array<double, kTaps> lowPass(double beta)
@@ -260,6 +292,7 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     if (!in.ok()) {
         return fail(QStringLiteral("a weight is not finite or is out of range"));
     }
+    std::tie(m->passLowHz, m->passHighHz) = passBand(m->clipTapsRe, m->clipTapsIm);
     return m;
 }
 
@@ -360,6 +393,18 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model)
     m_spectra.assign(size((m.lookahead + 1) * m.bins() * 2), 0.0);
 
     m_bandPower.assign(size(m.bands), 0.0f);
+    m_bandHz.assign(size(m.bands), 0.0f);
+    for (int b = 0; b < m.bands; ++b) {
+        double weight = 0.0;
+        double sum = 0.0;
+        for (int k = 0; k < m.bins(); ++k) {
+            const double w = std::abs(m.bandAnalysis[size(k * m.bands + b)]);
+            weight += w;
+            sum += w * k;
+        }
+        m_bandHz[size(b)] = weight > 0.0
+            ? static_cast<float>(sum / weight * ClarityModel::kSampleRate / m.window) : 0.0f;
+    }
     m_bandDb = m_bandPower;
     m_lastBandDb = m_bandPower;
     m_gainDb = m_bandPower;
@@ -528,7 +573,8 @@ void ClarityEngine::analyze() noexcept
 void ClarityEngine::trackLevel(double power) noexcept
 {
     const ClarityModel::LevelTracker& t = m_model->level;
-    if (power > t.gate * m_level) {
+    m_speech = power > t.gate * m_level;
+    if (m_speech) {
         m_closedHops = 0;
         m_level += (power - m_level) * (power > m_level ? t.attack : t.release);
         return;
@@ -549,6 +595,7 @@ void ClarityEngine::updateGains() noexcept
         / static_cast<double>(bands);
     trackLevel(mean);
     const double levelDb = toDb(m_level);
+    m_levelDb = levelDb;
     for (std::size_t b = 0; b < bands; ++b) {
         m_bandDb[b] = static_cast<float>(toDb(static_cast<double>(m_bandPower[b])));
         m_features[b] = static_cast<float>((m_bandDb[b] - levelDb) / kFeatureScaleDb);
@@ -569,6 +616,22 @@ void ClarityEngine::updateGains() noexcept
             -levelDb + static_cast<double>(m_model->baseGainDb[b])
             + kBandRangeDb * std::tanh(static_cast<double>(m_networkOut[b]) / kBandSlope) + overall
             + evenOut);
+    }
+}
+
+void ClarityEngine::readLive(ClarityLive& live) const noexcept
+{
+    live.hops = static_cast<std::uint32_t>(m_frames);
+    live.bands = m_model->bands <= ClarityLive::kMaxBands ? m_model->bands : 0;
+    live.speech = m_speech && m_frames > 0;
+    live.lowHz = m_model->passLowHz;
+    live.highHz = m_model->passHighHz;
+    for (int b = 0; b < live.bands; ++b) {
+        const auto at = static_cast<std::size_t>(b);
+        live.hz[at] = m_bandHz[at];
+        live.gainDb[at] = static_cast<float>(
+            m_amount * (static_cast<double>(m_gainDb[at]) + m_levelDb));
+        live.levelDb[at] = static_cast<float>(static_cast<double>(m_bandDb[at]) - m_levelDb);
     }
 }
 

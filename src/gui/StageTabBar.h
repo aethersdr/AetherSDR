@@ -103,6 +103,8 @@ public:
     void setStageNote(int id, const QString& note, const QString& reason,
                       const QString& boxHint);
     [[nodiscard]] QString stageNote(int id) const;
+    // A short reading under the label ("75 %"), where no note stands.
+    void setStageValue(int id, const QString& value);
     // Dim and lock a stage's enable box. Its reason goes in setStageNote().
     void setStageAvailable(int id, bool available);
 
@@ -145,6 +147,7 @@ private:
         QWidget*   indent{nullptr};   // stands in for an absent grip
         QString    label;
         QString    note;
+        QString    value;
     };
     QVector<Row> m_stages;
     QVector<int> m_laidOut;

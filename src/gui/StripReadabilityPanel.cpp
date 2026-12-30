@@ -1,14 +1,13 @@
 #include "StripReadabilityPanel.h"
 
-#include "Theme.h"
+#include "ReadabilityDial.h"
 #include "core/AudioEngine.h"
 #include "core/ThemeManager.h"
+#include "core/dsp/ClarityLive.h"
 
 #include <QAccessible>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QSignalBlocker>
-#include <QSlider>
 #include <QStringList>
 #include <QVBoxLayout>
 
@@ -17,14 +16,17 @@ namespace AetherSDR {
 namespace {
 
 constexpr const char* kPanelStyle =
-    "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
+    "QWidget { background: transparent; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 12px; }";
-constexpr const char* kValueStyle =
-    "QLabel { color: {{color.text.primary}}; font-size: 14px; font-weight: bold; }";
 constexpr const char* kWarningStyle =
     "QLabel { background: {{color.background.warning}}; color: {{color.accent.warning}}; "
     "border: 1px solid {{color.accent.warning}}; border-radius: 4px; padding: 7px; "
     "font-size: 11px; }";
+
+QString kiloHertz(int hz)
+{
+    return QStringLiteral("%1 kHz").arg(QString::number(hz / 1000.0, 'g', 3));
+}
 
 // Text that changes has to reach a screen reader as a change.
 void setLiveText(QLabel* label, const QString& text)
@@ -47,38 +49,19 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     ThemeManager::instance().applyStyleSheet(this, kPanelStyle);
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 8, 16, 14);
-    root->setSpacing(12);
+    root->setContentsMargins(8, 0, 8, 8);
+    root->setSpacing(6);
 
-    auto* intro = new QLabel(tr("Makes your voice easier to copy through noise, at the same "
-                                "peak power. For SSB."));
-    intro->setWordWrap(true);
-    root->addWidget(intro);
-    root->addStretch(1);
-
-    auto* row = new QHBoxLayout;
-    row->setSpacing(10);
-    row->addWidget(new QLabel(tr("Natural")));
-    m_amount = new QSlider(Qt::Horizontal);
+    m_amount = new ReadabilityDial;
     m_amount->setObjectName(QStringLiteral("readabilityAmountSlider"));
     m_amount->setAccessibleName(tr("Readability, natural to pile-up"));
-    m_amount->setAccessibleDescription(
-        tr("0 to 100 percent. Up to 50 costs nothing on a clear signal; 100 is for weak signals."));
-    m_amount->setRange(0, 100);
-    m_amount->setPageStep(10);
-    m_amount->setTickPosition(QSlider::TicksBelow);
-    m_amount->setTickInterval(25);
     m_amount->setToolTip(tr("Natural keeps your voice as it is. Toward Pile-up it carries "
                             "further into noise and sounds harder on a strong signal."));
-    applyPrimarySliderStyle(m_amount);
-    row->addWidget(m_amount, 1);
-    row->addWidget(new QLabel(tr("Pile-up")));
-    m_amountValue = new QLabel;
-    m_amountValue->setMinimumWidth(56);
-    m_amountValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    ThemeManager::instance().applyStyleSheet(m_amountValue, kValueStyle);
-    row->addWidget(m_amountValue);
-    root->addLayout(row);
+    if (m_audio) {
+        m_amount->setSource({[this](ClarityLive& live) { return m_audio->clientClarityTxLive(live); },
+                             [this]() { return m_audio->takeClientClarityTxEnvelopeDb(); }});
+    }
+    root->addWidget(m_amount, 1);
 
     m_guidance = new QLabel;
     m_guidance->setObjectName(QStringLiteral("readabilityGuidance"));
@@ -86,7 +69,6 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     m_guidance->setAlignment(Qt::AlignCenter);
     m_guidance->setWordWrap(true);
     root->addWidget(m_guidance);
-    root->addStretch(1);
 
     m_warning = new QLabel;
     m_warning->setObjectName(QStringLiteral("readabilityWarning"));
@@ -100,11 +82,12 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     m_status->setObjectName(QStringLiteral("readabilityStatus"));
     m_status->setAccessibleName(tr("Readability status"));
     m_status->setWordWrap(true);
+    m_status->setAlignment(Qt::AlignCenter);
     root->addWidget(m_status);
 
     syncControlsFromEngine();
 
-    connect(m_amount, &QSlider::valueChanged, this, [this](int percent) {
+    connect(m_amount, &QAbstractSlider::valueChanged, this, [this](int percent) {
         if (m_audio) {
             m_audio->setClientClarityTxPercent(percent);
         }
@@ -124,13 +107,6 @@ void StripReadabilityPanel::syncControlsFromEngine()
     const QSignalBlocker block(m_amount);
     m_amount->setValue(m_audio->clientClarityTxPercent());
     refreshGuidance();
-    refreshStatus();
-}
-
-void StripReadabilityPanel::setTxFilterCutoffs(int lowHz, int highHz)
-{
-    m_filterLowHz = lowHz;
-    m_filterHighHz = highHz;
     refreshStatus();
 }
 
@@ -159,21 +135,31 @@ QString StripReadabilityPanel::unavailableReason() const
               "version of AetherSDR. Reinstall AetherSDR to get it back.");
 }
 
+QString StripReadabilityPanel::tileText() const
+{
+    if (!m_audio) {
+        return {};
+    }
+    if (m_audio->clientClarityTxEnabled() && !m_audio->clientClarityTxRuns()) {
+        return tr("Standing by");
+    }
+    return (m_audio->clientClarityTxEnabled() ? tr("On · %1 %") : tr("Off · %1 %"))
+        .arg(m_audio->clientClarityTxPercent());
+}
+
 QString StripReadabilityPanel::guidanceFor(int percent)
 {
     if (percent <= 50) {
-        return tr("Rag-chews and good paths: no words lost on a clear signal.");
+        return tr("Rag-chews and good paths: stays close to your natural voice.");
     }
     if (percent <= 75) {
-        return tr("Everyday DX: most of the gain on weak signals. A clear signal loses 1 or 2 "
-                  "words in 100.");
+        return tr("Everyday DX: most of the weak-signal gain, close to natural on clear signals.");
     }
     return tr("Pile-ups and weak signals only: sounds hard on a clear signal.");
 }
 
 void StripReadabilityPanel::refreshGuidance()
 {
-    m_amountValue->setText(tr("%1 %").arg(m_amount->value()));
     setLiveText(m_guidance, guidanceFor(m_amount->value()));
 }
 
@@ -183,44 +169,57 @@ void StripReadabilityPanel::refreshStatus()
         return;
     }
     const QString unavailable = unavailableReason();
+    const AudioEngine::AudioBand sent = m_audio->clientClarityTxBand();
+    const AudioEngine::AudioBand filter = m_audio->txAudioPassband();
     m_amount->setEnabled(unavailable.isEmpty());
+    m_amount->setBand(sent.lowHz, sent.highHz);
+    m_amount->setRunning(m_audio->clientClarityTxRuns());
     // A disabled control says why on the accessible channel.
-    if (!unavailable.isEmpty()) {
-        m_amount->setAccessibleDescription(unavailable);
-    }
+    m_amount->setAccessibleDescription(!unavailable.isEmpty() ? unavailable
+        : tr("0 to 100 percent. Up to 50 stays close to your natural voice; 100 is for "
+             "weak signals."));
 
     QStringList warnings;
     QString status;
     const bool on = m_audio->clientClarityTxEnabled();
     if (!unavailable.isEmpty()) {
         warnings << unavailable;
+    } else if (!m_audio->clientClarityTxCoversPassband()) {
+        // On or off: an operator with a wide filter hears of the limit first.
+        const QString limit = tr("Readability limits transmit audio to %1, and your transmit "
+                                 "filter goes to %2.")
+                                  .arg(kiloHertz(sent.highHz), kiloHertz(filter.highHz));
+        if (on) {
+            warnings << limit + QLatin1Char(' ')
+                + tr("It is standing by, so your audio keeps its full width. To use it, bring "
+                     "the filter's high cut down to %1.").arg(kiloHertz(sent.highHz));
+        } else {
+            status = limit;
+        }
     } else if (!on) {
-        status = tr("Off. Tick Readability in the stage list to switch it on.");
+        status = tr("Off. Makes your voice easier to copy through noise at the same peak power. "
+                    "Tick Readability in the stage list to switch it on.");
     } else if (!m_audio->txVoiceMode()) {
         status = tr("Standing by: the transmit slice is not in a voice mode, so Readability "
                     "leaves the audio alone.");
     } else {
-        status = tr("On. Sends %1–%2 Hz and adds %3 ms of delay.")
-                     .arg(AudioEngine::kClientClarityLowHz)
-                     .arg(AudioEngine::kClientClarityHighHz)
+        status = tr("Limits transmit audio to %1–%2 Hz and adds %3 ms of delay.")
+                     .arg(sent.lowHz).arg(sent.highHz)
                      .arg(qRound(m_audio->clientClarityTxDelayMs()));
     }
-    if (unavailable.isEmpty() && on) {
+    if (m_audio->clientClarityTxRuns()) {
         if (!m_radioStages.isEmpty()) {
             warnings << tr("On in the radio: %1. It processes your voice again after "
                            "Readability. Switch it off in the %2 applet.")
                             .arg(m_radioStages, m_radioStagesApplet);
         }
-        if (m_filterHighHz > m_filterLowHz
-            && (m_filterLowHz > AudioEngine::kClientClarityLowHz
-                || m_filterHighHz < AudioEngine::kClientClarityHighHz)) {
+        if (filter.highHz > filter.lowHz
+            && (filter.lowHz > sent.lowHz || filter.highHz < sent.highHz)) {
             warnings << tr("The radio's transmit filter is %1–%2 Hz, narrower than the %3–%4 Hz "
                            "Readability sends. A narrower filter brings back peaks that "
                            "Readability removed, so widen it.")
-                            .arg(m_filterLowHz)
-                            .arg(m_filterHighHz)
-                            .arg(AudioEngine::kClientClarityLowHz)
-                            .arg(AudioEngine::kClientClarityHighHz);
+                            .arg(filter.lowHz).arg(filter.highHz)
+                            .arg(sent.lowHz).arg(sent.highHz);
         }
     }
     setLiveText(m_status, status);

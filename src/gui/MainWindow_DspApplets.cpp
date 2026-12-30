@@ -772,6 +772,8 @@ void MainWindow::wireDspApplets()
             m_clientEqEditor->setTxFilterCutoffs(lo, hi);
         if (m_aetherialStrip)
             m_aetherialStrip->setTxFilterCutoffs(lo, hi);
+        if (m_audio)
+            m_audio->setTxAudioPassband(lo, hi);  // audio Hz on every radio
     };
     {
         const auto& tx = m_radioModel.transmitModel();

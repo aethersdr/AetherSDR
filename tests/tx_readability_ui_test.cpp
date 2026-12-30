@@ -9,6 +9,7 @@
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
 #include "gui/AetherialAudioStrip.h"
+#include "gui/ReadabilityDial.h"
 #include "gui/StageTabBar.h"
 #include "gui/StripReadabilityPanel.h"
 
@@ -20,6 +21,9 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QtTest>
+#include <QWheelEvent>
+
+#include <cmath>
 
 using namespace AetherSDR;
 
@@ -38,6 +42,42 @@ struct Window {
     ~Window() { AppSettings::instance().remove(QStringLiteral("ClientClarityTx")); }
 };
 
+// The dial on its own with readings the test sets, shaped like a voice's.
+struct Dial {
+    ReadabilityDial dial;
+    ClarityLive live;
+    qint64 now{1000};
+
+    explicit Dial(int bands = 24, int highHz = 2850)
+    {
+        live.bands = bands;
+        live.lowHz = 200;
+        live.highHz = highHz;
+        for (int b = 0; b < bands; ++b) {
+            const auto i = static_cast<std::size_t>(b);
+            live.hz[i] = 220.0f + static_cast<float>((highHz - 260) * b) / static_cast<float>(bands - 1);
+            live.gainDb[i] = 20.0f * std::sin(static_cast<float>(b));
+            live.levelDb[i] = 0.0f;
+        }
+        dial.setMotionPreference(Qt::MotionPreference::NoPreference);
+        dial.setSource({[this](ClarityLive& out) { out = live; return true; },
+                        []() { return -6.0f; }});
+        dial.resize(480, 300);
+        dial.setBand(200, highHz);
+        dial.setValue(75);
+    }
+    void frames(int count, bool speech)
+    {
+        for (int i = 0; i < count; ++i) {
+            live.hops += 4;
+            live.speech = speech;
+            now += ReadabilityDial::kFrameMs;
+            dial.frame(now);
+        }
+    }
+    QImage picture() { return dial.grab().toImage(); }
+};
+
 }  // namespace
 
 class TxReadabilityUiTest : public QObject {
@@ -53,6 +93,15 @@ private slots:
     void missingDataLocksTheControlAndSaysWhy();
     void theCompressorSaysItsPhaseStandsBy();
     void saysWhenTheRadioCompresses();
+    void aWideFilterKeepsItOutAndSaysSo();
+    void theRowShowsStateAndAmount();
+    void theDialIsAMouseAndWheelSlider();
+    void theDialSpeaksItsValue();
+    void theDialHasATimerOnlyWhileVisibleAndRunning();
+    void theDialMovesOnlyWithSpeech();
+    void reducedMotionShowsReadingsWithoutTrails();
+    void theDialTakesAnyBandLayout_data();
+    void theDialTakesAnyBandLayout();
     void mainWindowFeedsIt();
 };
 
@@ -72,7 +121,9 @@ void TxReadabilityUiTest::theCheckboxSwitchesTheStage()
     QVERIFY(w.status->text().startsWith(QStringLiteral("Off.")));
     w.box->click();
     QVERIFY(w.audio.clientClarityTxRuns());
-    QVERIFY(w.status->text().startsWith(QStringLiteral("On. Sends 200")));
+    const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
+    QVERIFY(w.status->text().startsWith(QStringLiteral("Limits transmit audio to %1–%2 Hz")
+                                            .arg(sent.lowHz).arg(sent.highHz)));
     QVERIFY(w.warning->isHidden());
     w.box->click();
     QVERIFY(!w.audio.clientClarityTxEnabled());
@@ -101,25 +152,13 @@ void TxReadabilityUiTest::theSliderSetsTheAmount()
     QVERIFY(accessible && accessible->valueInterface());
     QCOMPARE(accessible->role(), QAccessible::Slider);
     QVERIFY(accessible->text(QAccessible::Name).contains(QStringLiteral("Readability")));
+    QCOMPARE(accessible->text(QAccessible::Value), QStringLiteral("100 percent, Pile-up"));
     accessible->valueInterface()->setCurrentValue(50);
     QCOMPARE(w.audio.clientClarityTxPercent(), 50);
 
     // A profile load or BYPASS moves the control, not the other way round.
     w.audio.setClientClarityTxPercent(20);
     QCOMPARE(w.amount->value(), 20);
-
-    const QByteArray shot = qgetenv("READABILITY_SCREENSHOT");
-    if (!shot.isEmpty()) {
-        w.audio.setClientClarityTxPercent(75);
-        w.audio.setClientClarityTxEnabled(true);
-        w.strip.setTxFilterCutoffs(100, 2900);
-        QCoreApplication::processEvents();
-        QVERIFY(w.strip.grab().save(QString::fromLocal8Bit(shot)));
-        w.strip.setTxFilterCutoffs(300, 2700);
-        w.strip.setRadioVoiceStages(QStringLiteral("PROC"), QStringLiteral("Phone/CW"));
-        QCoreApplication::processEvents();
-        QVERIFY(w.strip.grab().save(QString::fromLocal8Bit(shot + "-warning.png")));
-    }
 }
 
 void TxReadabilityUiTest::theRowIsNotPartOfTheChainOrder()
@@ -139,7 +178,7 @@ void TxReadabilityUiTest::warnsAboutWhatTheRadioDoesAfterIt()
 {
     Window w;
     QVERIFY(w.complete());
-    w.strip.setTxFilterCutoffs(300, 2700);
+    w.audio.setTxAudioPassband(300, 2700);
     w.strip.setRadioVoiceStages(QStringLiteral("PROC"), QStringLiteral("Phone/CW"));
     QVERIFY(w.warning->isHidden());  // switched off, nothing to warn about
     w.box->click();
@@ -150,11 +189,12 @@ void TxReadabilityUiTest::warnsAboutWhatTheRadioDoesAfterIt()
 
     w.strip.setRadioVoiceStages(QString(), QString());
     QVERIFY(!w.warning->text().contains(QStringLiteral("PROC")));
-    w.strip.setTxFilterCutoffs(200, 2850);
+    const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
+    w.audio.setTxAudioPassband(sent.lowHz, sent.highHz);
     QVERIFY(w.warning->isHidden());
-    w.strip.setTxFilterCutoffs(200, 2800);
+    w.audio.setTxAudioPassband(sent.lowHz, sent.highHz - 50);
     QVERIFY(!w.warning->isHidden());
-    w.strip.setTxFilterCutoffs(0, 0);  // unknown
+    w.audio.setTxAudioPassband(0, 0);  // unknown
     QVERIFY(w.warning->isHidden());
 }
 
@@ -167,7 +207,7 @@ void TxReadabilityUiTest::saysWhenTheModeKeepsItOut()
     QVERIFY(w.status->text().startsWith(QStringLiteral("Standing by")));
     QVERIFY(w.box->isChecked());
     w.audio.setTxVoiceMode(true);
-    QVERIFY(w.status->text().startsWith(QStringLiteral("On.")));
+    QVERIFY(w.status->text().startsWith(QStringLiteral("Limits")));
 }
 
 void TxReadabilityUiTest::missingDataLocksTheControlAndSaysWhy()
@@ -222,6 +262,184 @@ void TxReadabilityUiTest::saysWhenTheRadioCompresses()
     QCOMPARE(w.strip.stageOwnerNotice(), QStringLiteral("COMP is on."));
 }
 
+void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
+{
+    Window w;
+    QVERIFY(w.complete());
+    const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
+    QVERIFY(sent.highHz > sent.lowHz);
+    w.audio.setTxAudioPassband(50, 4000);
+    // Before it is switched on, the page already names the limit.
+    QVERIFY(w.status->text().contains(QStringLiteral("limits transmit audio to %1 kHz")
+                                          .arg(sent.highHz / 1000.0)));
+    w.box->click();
+    QVERIFY(!w.audio.clientClarityTxRuns());
+    QVERIFY(w.audio.clientClarityTxEnabled());
+    QVERIFY(!w.warning->isHidden());
+    QVERIFY(w.warning->text().contains(QStringLiteral("4 kHz")));
+    QVERIFY(w.warning->text().contains(QStringLiteral("standing by")));
+    QVERIFY(w.tab->text().contains(QStringLiteral("Standing by")));
+    w.audio.setTxAudioPassband(100, sent.highHz);
+    QVERIFY(w.audio.clientClarityTxRuns());
+    QVERIFY(w.warning->isHidden());
+}
+
+void TxReadabilityUiTest::theRowShowsStateAndAmount()
+{
+    Window w;
+    QVERIFY(w.complete());
+    QVERIFY(w.tab->text().contains(QStringLiteral("Off")));
+    w.box->click();
+    w.amount->setValue(40);
+    QVERIFY(w.tab->text().contains(QStringLiteral("On")));
+    QVERIFY(w.tab->text().contains(QStringLiteral("40 %")));
+    // Both lines fit.
+    w.strip.show();
+    QCoreApplication::processEvents();
+    QVERIFY(w.tab->height() >= w.tab->sizeHint().height());
+}
+
+void TxReadabilityUiTest::theDialIsAMouseAndWheelSlider()
+{
+    Dial d;
+    d.dial.show();
+    // Straight above the center the arc is half way.
+    const QImage before = d.picture();
+    int top = 0;
+    while (top < 60 && d.dial.value() == 75) {
+        QTest::mouseClick(&d.dial, Qt::LeftButton, {}, QPoint(240, ++top));
+    }
+    QCOMPARE(d.dial.value(), 50);
+    QVERIFY(d.picture() != before);
+    // The field inside is a view, not a control.
+    QTest::mouseClick(&d.dial, Qt::LeftButton, {}, QPoint(200, 190));
+    QCOMPARE(d.dial.value(), 50);
+
+    QWheelEvent wheel(QPointF(240, 150), QPointF(240, 150), {}, QPoint(0, 120), Qt::NoButton,
+                      Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&d.dial, &wheel);
+    QCOMPARE(d.dial.value(), 51);
+}
+
+void TxReadabilityUiTest::theDialSpeaksItsValue()
+{
+    Dial d;
+    auto* accessible = QAccessible::queryAccessibleInterface(&d.dial);
+    QVERIFY(accessible);
+    QCOMPARE(accessible->text(QAccessible::Value), QStringLiteral("75 percent, toward Pile-up"));
+    d.dial.setValue(20);
+    QCOMPARE(accessible->text(QAccessible::Value), QStringLiteral("20 percent, toward Natural"));
+    accessible->actionInterface()->doAction(QAccessibleActionInterface::increaseAction());
+    QCOMPARE(d.dial.value(), 21);
+}
+
+void TxReadabilityUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
+{
+    Dial d;
+    d.dial.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&d.dial));
+    QVERIFY(!d.dial.isPolling());  // not running
+    d.dial.setRunning(true);
+    QVERIFY(d.dial.isPolling());
+    QVERIFY(!d.dial.isAnimating());
+    d.frames(5, true);
+    QVERIFY(d.dial.isAnimating());
+    d.dial.hide();
+    QVERIFY(!d.dial.isPolling());
+    d.dial.show();
+    QVERIFY(d.dial.isPolling());
+    d.dial.setRunning(false);
+    QVERIFY(!d.dial.isPolling());
+
+    // And the page takes "running" from the stage.
+    Window w;
+    QVERIFY(w.complete());
+    auto* dial = qobject_cast<ReadabilityDial*>(w.amount);
+    QVERIFY(dial);
+    w.tab->click();
+    w.strip.show();
+    QVERIFY(!dial->isPolling());
+    w.box->click();
+    QVERIFY(dial->isPolling());
+    w.audio.setTxVoiceMode(false);
+    QVERIFY(!dial->isPolling());
+    w.audio.setTxVoiceMode(true);
+    QVERIFY(dial->isPolling());
+}
+
+void TxReadabilityUiTest::theDialMovesOnlyWithSpeech()
+{
+    Dial d;
+    d.dial.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&d.dial));
+    d.dial.setRunning(true);
+    const QImage rest = d.picture();
+    d.frames(10, false);
+    QCOMPARE(d.picture(), rest);
+    d.frames(10, true);
+    const QImage speaking = d.picture();
+    QVERIFY(speaking != rest);
+
+    // The stage stops running hops: the picture settles and painting ends.
+    for (int i = 0; i < 120; ++i) {
+        d.now += ReadabilityDial::kFrameMs;
+        d.dial.frame(d.now);
+    }
+    QVERIFY(!d.dial.isAnimating());
+    QCOMPARE(d.picture(), rest);
+
+    d.dial.setRunning(false);
+    QVERIFY(d.picture() != rest);  // dormant looks different
+}
+
+void TxReadabilityUiTest::reducedMotionShowsReadingsWithoutTrails()
+{
+    Dial d;
+    d.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);
+    d.dial.setRunning(true);
+    const QImage rest = d.picture();
+    d.frames(1, true);
+    const QImage first = d.picture();
+    QVERIFY(first != rest);
+    // The first reading is the whole reading, and leaves nothing behind.
+    d.frames(30, true);
+    QCOMPARE(d.picture(), first);
+}
+
+void TxReadabilityUiTest::theDialTakesAnyBandLayout_data()
+{
+    QTest::addColumn<int>("bands");
+    QTest::addColumn<int>("highHz");
+    QTest::newRow("24 to 2.4 kHz") << 24 << 2400;
+    QTest::newRow("34 to 4 kHz") << 34 << 4000;
+    QTest::newRow("40 to 6 kHz") << 40 << 6000;
+    QTest::newRow("the most there can be") << ClarityLive::kMaxBands << 6000;
+}
+
+void TxReadabilityUiTest::theDialTakesAnyBandLayout()
+{
+    QFETCH(int, bands);
+    QFETCH(int, highHz);
+    Dial usual;
+    Dial d(bands, highHz);
+    for (Dial* x : {&usual, &d}) {
+        x->dial.setRunning(true);
+        x->frames(20, true);
+    }
+    QVERIFY(d.picture() != usual.picture());
+    // Every band shows: moving only the last one changes the picture.
+    d.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);
+    d.frames(1, true);
+    const QImage before = d.picture();
+    d.live.gainDb[static_cast<std::size_t>(bands - 2)] += 12.0f;
+    d.frames(1, true);
+    QVERIFY(d.picture() != before);
+    const QByteArray shots = qgetenv("AETHER_READABILITY_SHOTS");
+    if (!shots.isEmpty()) {
+        before.save(QStringLiteral("%1/bands-%2.png").arg(QString::fromLocal8Bit(shots)).arg(bands));
+    }
+}
+
 // MainWindow needs a radio, so these are read from its source: that the calls
 // are there, not that they run.
 void TxReadabilityUiTest::mainWindowFeedsIt()
@@ -236,6 +454,7 @@ void TxReadabilityUiTest::mainWindowFeedsIt()
     const QString dsp = source("/src/gui/MainWindow_DspApplets.cpp");
     QVERIFY(dsp.contains(QStringLiteral("m_audio->clientClarityTxRuns() ? kTxClarityMask")));
     QVERIFY(dsp.contains(QStringLiteral("m_aetherialStrip->setRadioVoiceStages(")));
+    QVERIFY(dsp.contains(QStringLiteral("m_audio->setTxAudioPassband(")));
     QVERIFY(dsp.contains(QStringLiteral("setStageInUseByRadio(AetherialAudioStrip::Readability")));
 }
 

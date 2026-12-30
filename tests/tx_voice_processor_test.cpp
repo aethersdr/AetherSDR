@@ -1657,6 +1657,37 @@ void testClarityStepsAside()
            "loudest block RMS " + std::to_string(loudest));
 }
 
+// A transmit filter wider than the stage can send: it stays out rather than
+// narrow the signal, also when the filter opens mid-transmission.
+void testClarityLeavesAWideFilterAlone()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig wide(true, true);
+    wide.clarity.setPassband(50, 6000);
+    bool same = wide.loaded;
+    for (int i = 0; i < 50; ++i) {
+        same = same && off.run(i) == wide.run(i);
+    }
+    report("clarity on, wide filter: bytes identical to off", same);
+    report("clarity on, wide filter: no delay, nothing owned, switch kept",
+           wide.processor.latencyFrames() == off.processor.latencyFrames()
+               && !wide.processor.lastStripFacts().ran(F::Cessb) && wide.clarity.isEnabled());
+
+    wide.clarity.setPassband(100, wide.clarity.outputBand().highHz);
+    bool differs = false;
+    for (int i = 50; i < 100; ++i) {
+        differs = (off.run(i) != wide.run(i)) || differs;
+    }
+    report("clarity on, filter narrowed while running: back in the audio",
+           differs && wide.processor.lastStripFacts().ran(F::Cessb));
+    wide.clarity.setPassband(50, 4000);
+    wide.run(100);
+    report("clarity on, filter widened while running: out of the audio",
+           !wide.processor.lastStripFacts().ran(F::Cessb)
+               && wide.processor.latencyFrames() == off.processor.latencyFrames());
+}
+
 } // namespace
 
 int main()
@@ -1664,6 +1695,7 @@ int main()
     testClarityOffIsTheStripWithoutIt();
     testClarityOnAddsItsDelayAndOwnsItsFunctions();
     testClarityStepsAside();
+    testClarityLeavesAWideFilterAlone();
     testFixedRateContract();
     testVoiceSrcBandwidthAndAliasRejection();
     testCapturedRateSrcBandwidthAndAliasRejection();

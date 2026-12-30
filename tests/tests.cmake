@@ -14143,6 +14143,7 @@ add_executable(tx_readability_ui_test
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/StripPuduPanel.cpp
+    src/gui/ReadabilityDial.cpp
     src/gui/StripReadabilityPanel.cpp
     src/gui/StripReverbPanel.cpp
     src/gui/StripTubePanel.cpp

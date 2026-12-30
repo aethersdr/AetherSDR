@@ -1847,6 +1847,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/dsp/ClarityLive.h": {
+  "tag": "universal",
+  "note": "One reading of the AetherTX Readability stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/dsp/SpectralEnvelope.h": {
   "tag": "ui-support",
   "note": "Cepstral true envelope of a dB trace for the panadapter's FFT De-comb display option; pure DSP on the drawn trace, no radio state.",

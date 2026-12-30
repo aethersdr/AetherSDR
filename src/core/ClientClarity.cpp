@@ -122,6 +122,22 @@ void ClientClarity::prepare(double sampleRate)
     m_resetRequested.store(false, std::memory_order_relaxed);
 }
 
+namespace {
+
+std::uint64_t packBand(int lowHz, int highHz)
+{
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(lowHz)) << 32)
+        | static_cast<std::uint32_t>(highHz);
+}
+
+ClientClarity::Band unpackBand(std::uint64_t packed)
+{
+    return {static_cast<int>(static_cast<std::uint32_t>(packed >> 32)),
+            static_cast<int>(static_cast<std::uint32_t>(packed))};
+}
+
+}  // namespace
+
 bool ClientClarity::loadWeights(const QString& path)
 {
     QFile file(path);
@@ -157,6 +173,8 @@ bool ClientClarity::loadWeights(const QByteArray& bytes, const QString& name)
         destroyEngine(m_pending.exchange(engine, std::memory_order_acq_rel));
     }
     m_model = std::move(model);
+    m_outputBand.store(packBand(m_model->passLowHz, m_model->passHighHz),
+                       std::memory_order_relaxed);
     m_hasWeights.store(true, std::memory_order_release);
     return true;
 }
@@ -202,6 +220,27 @@ float ClientClarity::outputDb() const noexcept
     return m_outputDb.load(std::memory_order_relaxed);
 }
 
+void ClientClarity::setPassband(int lowHz, int highHz) noexcept
+{
+    m_passband.store(highHz > lowHz ? packBand(std::max(lowHz, 0), highHz) : 0,
+                     std::memory_order_relaxed);
+}
+
+ClientClarity::Band ClientClarity::passband() const noexcept
+{
+    return unpackBand(m_passband.load(std::memory_order_relaxed));
+}
+
+ClientClarity::Band ClientClarity::outputBand() const noexcept
+{
+    return unpackBand(m_outputBand.load(std::memory_order_relaxed));
+}
+
+bool ClientClarity::coversPassband() const noexcept
+{
+    return passband().highHz <= outputBand().highHz + kPassbandMarginHz;
+}
+
 void ClientClarity::reset() noexcept
 {
     m_resetRequested.store(true, std::memory_order_release);
@@ -216,6 +255,53 @@ float ClientClarity::takeEnvelopePeakDb() noexcept
 {
     const float peak = m_envelopePeak.exchange(0.0f, std::memory_order_relaxed);
     return peak > 1e-6f ? 20.0f * std::log10(peak) : -120.0f;
+}
+
+// Every word is stored with release and loaded with acquire, so a reader that
+// saw one word of a newer hop also sees the sequence count that belongs to it.
+void ClientClarity::publishLive() noexcept
+{
+    m_active->readLive(m_liveScratch);
+    const ClarityLive& l = m_liveScratch;
+    const std::uint32_t sequence = m_live.sequence.load(std::memory_order_relaxed);
+    m_live.sequence.store(sequence + 1, std::memory_order_relaxed);
+    m_live.hops.store(l.hops, std::memory_order_release);
+    m_live.bands.store(l.bands, std::memory_order_release);
+    m_live.speech.store(l.speech, std::memory_order_release);
+    m_live.lowHz.store(l.lowHz, std::memory_order_release);
+    m_live.highHz.store(l.highHz, std::memory_order_release);
+    for (std::size_t b = 0; b < static_cast<std::size_t>(l.bands); ++b) {
+        m_live.band[b][0].store(l.hz[b], std::memory_order_release);
+        m_live.band[b][1].store(l.gainDb[b], std::memory_order_release);
+        m_live.band[b][2].store(l.levelDb[b], std::memory_order_release);
+    }
+    m_live.sequence.store(sequence + 2, std::memory_order_release);
+}
+
+bool ClientClarity::readLive(ClarityLive& live) const noexcept
+{
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const std::uint32_t before = m_live.sequence.load(std::memory_order_acquire);
+        if (before % 2 != 0) {
+            continue;
+        }
+        ClarityLive l;
+        l.hops = m_live.hops.load(std::memory_order_acquire);
+        l.bands = m_live.bands.load(std::memory_order_acquire);
+        l.speech = m_live.speech.load(std::memory_order_acquire);
+        l.lowHz = m_live.lowHz.load(std::memory_order_acquire);
+        l.highHz = m_live.highHz.load(std::memory_order_acquire);
+        for (std::size_t b = 0; b < static_cast<std::size_t>(l.bands); ++b) {
+            l.hz[b] = m_live.band[b][0].load(std::memory_order_acquire);
+            l.gainDb[b] = m_live.band[b][1].load(std::memory_order_acquire);
+            l.levelDb[b] = m_live.band[b][2].load(std::memory_order_acquire);
+        }
+        if (m_live.sequence.load(std::memory_order_relaxed) == before) {
+            live = l;
+            return true;
+        }
+    }
+    return false;
 }
 
 void ClientClarity::applyParameters(ClarityEngine* engine) noexcept
@@ -351,6 +437,7 @@ void ClientClarity::process(float* interleaved, int frames, int channels, bool b
         }
     }
     m_envelopePeak.store(static_cast<float>(peak), std::memory_order_relaxed);
+    publishLive();
 }
 
 }  // namespace AetherSDR

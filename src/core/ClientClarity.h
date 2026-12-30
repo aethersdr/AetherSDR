@@ -26,6 +26,8 @@
 #include <memory>
 #include <mutex>
 
+#include "core/dsp/ClarityLive.h"
+
 #include <QByteArray>
 #include <QString>
 
@@ -78,6 +80,21 @@ public:
     void setOutputDb(float db) noexcept;        // -12..0, the envelope ceiling
     float outputDb() const noexcept;
 
+    // The radio's transmit filter in audio Hz; high <= low means unknown. Any
+    // thread, also while running. The format-2 weights send one fixed band
+    // whatever this is: it decides coversPassband().
+    void setPassband(int lowHz, int highHz) noexcept;
+    struct Band {
+        int lowHz{0};
+        int highHz{0};
+    };
+    Band passband() const noexcept;    // as set
+    Band outputBand() const noexcept;  // what the stage sends; 0, 0 without weights
+    // False when the filter's top edge is more than kPassbandMarginHz above
+    // what the stage sends: it would narrow a wide (eSSB) signal.
+    static constexpr int kPassbandMarginHz = 250;
+    bool coversPassband() const noexcept;
+
     // Audio thread, in place; channels 1 or 2 (the mic is duplicated mono, so
     // the left channel is processed and copied to the right).
     void process(float* interleaved, int frames, int channels, bool bypass = false) noexcept;
@@ -93,6 +110,12 @@ public:
     // output ceiling (-120 when nothing has been processed).
     float takeEnvelopePeakDb() noexcept;
 
+    // Any thread: the newest hop's gains, for a display. False, with `live`
+    // untouched, when the audio thread kept writing over it. process() stores
+    // it while the stage is in the audio, without a lock or an allocation;
+    // `hops` standing still means nothing is running.
+    bool readLive(ClarityLive& live) const noexcept;
+
     // Frees engines the audio thread has finished with. loadWeights() does too.
     void collectRetiredEngines();
     static int liveEngineCount() noexcept;
@@ -106,6 +129,7 @@ private:
     bool retire(ClarityEngine* engine) noexcept;
     bool hasRetireSlot() const noexcept;
     void applyParameters(ClarityEngine* engine) noexcept;
+    void publishLive() noexcept;
     void adoptPending() noexcept;
     void setActive(ClarityEngine* engine) noexcept;
 
@@ -113,11 +137,27 @@ private:
     std::atomic<float> m_amount{kDefaultAmount};
     std::atomic<float> m_outputDb{kDefaultOutputDb};
     std::atomic<std::uint64_t> m_version{1};
+    // Low edge in the upper half, high in the lower, so a pair is read whole.
+    std::atomic<std::uint64_t> m_passband{0};
+    std::atomic<std::uint64_t> m_outputBand{0};
     std::atomic<bool> m_resetRequested{false};
     std::atomic<bool> m_restartRequested{false};
     std::atomic<bool> m_hasWeights{false};
     std::atomic<int> m_latencyFrames{0};
     std::atomic<float> m_envelopePeak{0.0f};
+
+    // A ClarityLive in atomic words behind a sequence count: odd while the
+    // audio thread, the only writer, is changing them.
+    struct LiveWords {
+        std::atomic<std::uint32_t> sequence{0};
+        std::atomic<std::uint32_t> hops{0};
+        std::atomic<int> bands{0};
+        std::atomic<bool> speech{false};
+        std::atomic<int> lowHz{0};
+        std::atomic<int> highHz{0};
+        std::array<std::array<std::atomic<float>, 3>, ClarityLive::kMaxBands> band{};
+    };
+    LiveWords m_live;
 
     // Serializes prepare() and loadWeights(); the audio thread never takes it.
     std::mutex m_ownerMutex;
@@ -141,6 +181,7 @@ private:
     int m_nextMix{0};
     double m_gain{1.0};
     double m_gainTarget{1.0};
+    ClarityLive m_liveScratch;
 };
 
 }  // namespace AetherSDR

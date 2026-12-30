@@ -186,8 +186,9 @@ private:
     bool processCapturedMono(int inputFrames, QByteArray& transportInt16Output);
     void processChannelStrip(QByteArray& float48Stereo, uint64_t packedStages,
                              bool clarityRuns) noexcept;
-    // Does the clarity stage run now: switched on, ready, a voice mode, and none
-    // of its functions held by the radio?
+    // Does the clarity stage run now: switched on, ready, a voice mode, a
+    // transmit filter it would not narrow, and none of its functions held by
+    // the radio?
     bool clarityRuns() const noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
     void prepareProcessors();

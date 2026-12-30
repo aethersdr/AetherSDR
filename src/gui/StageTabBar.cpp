@@ -276,7 +276,9 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
             m_host.setStageEnabled(id, on);
         });
         entry.check = box;
-        rowBox->addWidget(box);
+        // Aligned, so the box's own height does not cap the row's: a tab with a
+        // second line needs a taller one.
+        rowBox->addWidget(box, 0, Qt::AlignVCenter);
     } else {
         // Nothing to bypass here, so no box — but the row still ends where
         // the others end rather than running past them.
@@ -423,7 +425,8 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
         r.note = note;
         auto* tab = qobject_cast<QPushButton*>(m_group->button(id));
         if (!tab) return;
-        tab->setText(note.isEmpty() ? r.label : r.label + QLatin1Char('\n') + note);
+        const QString& second = note.isEmpty() ? r.value : note;
+        tab->setText(second.isEmpty() ? r.label : r.label + QLatin1Char('\n') + second);
         // Dimmed, never hidden: the word says why, the tone only follows it.
         ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
             ? QStringLiteral("text-align: left;")
@@ -437,6 +440,18 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
             QAccessible::updateAccessibility(&boxEvent);
         }
         return;
+    }
+}
+
+void StageTabBar::setStageValue(int id, const QString& value)
+{
+    for (Row& r : m_stages) {
+        if (r.id != id || r.value == value) continue;
+        r.value = value;
+        auto* tab = m_group->button(id);
+        if (tab && r.note.isEmpty()) {
+            tab->setText(value.isEmpty() ? r.label : r.label + QLatin1Char('\n') + value);
+        }
     }
 }
 
