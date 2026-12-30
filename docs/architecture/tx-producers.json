@@ -85,6 +85,16 @@
       "activities": []
     },
     {
+      "path": "src/core/RadeV2Controller.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/core/RadioCertification.cpp",
       "creates": [
         "capture"
@@ -216,6 +226,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",
@@ -427,6 +438,16 @@
         "Atu",
         "CwKey",
         "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/MainWindow_Wiring.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
         "Tune"
       ]
     },
@@ -655,6 +676,15 @@
         "Tune",
         "VoiceKeyer"
       ]
+    },
+    {
+      "path": "src/models/TgxlTxController.cpp",
+      "creates": [],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/TxController.cpp",

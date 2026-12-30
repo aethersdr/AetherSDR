@@ -1308,6 +1308,9 @@ void MainWindow::toggleCwKeyerPanel()
     }
 
     m_cwxPanel->setVisible(show);
+    if (show) {
+        m_radioModel.requestCwStoredMacros(false);
+    }
     updateKeyerAvailability();
     if (show && m_splitter) {
         auto sizes = m_splitter->sizes();
@@ -1655,11 +1658,7 @@ void MainWindow::registerShortcutActions()
         });
     m_shortcutManager.registerAction("split_toggle", "Split Toggle", "Slice",
         QKeySequence(), [this]() {
-            if (!m_splitActive) {
-                if (SliceModel* source = activeSlice()) { enterSplit(source->sliceId()); }
-            } else {
-                disableSplit();
-            }
+            toggleSplit(m_activeSliceId);
         });
     // Monitor TX (Hold) is driven by the app-level event filter
     // (handleSplitMonitorShortcut) because QShortcut has no "released" signal.

@@ -131,6 +131,8 @@ private:
     // (m_createdTxSliceId): re-resolves by id at removal time and skips if it's
     // already gone. No-op when we promoted an existing (operator) slice.
     void removeCreatedTxSlice();
+    // Show this client's split in the GUI, and forget it if the operator ends it.
+    void recordClientSplit(SliceModel* rx, SliceModel* tx);
     // Ensure a distinct TX slice exists (promote a non-RX slice or create one,
     // promoted later); no-op if one exists. Used by set_split_vfo enable and
     // set_freq/set_mode VFOB (targetable_vfo, e.g. WSJT-X Rig split).

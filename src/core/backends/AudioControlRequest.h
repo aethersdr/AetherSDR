@@ -63,6 +63,7 @@ struct AudioStreamDelta {
     std::optional<int> iqRate;
     std::optional<QString> pan;
     std::optional<bool> active;
+    std::optional<bool> sliceBound;
 };
 using AudioStreamCompletion = std::function<void(const AudioStreamReply&)>;
 

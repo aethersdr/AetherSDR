@@ -11,10 +11,12 @@
 #include "PanDisplayRequest.h"
 #include "PanLifecycleRequest.h"
 #include "AudioControlRequest.h"
+#include "ReceiveCommand.h"
 
 #include <QFlags>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -129,6 +131,12 @@ struct ReceiveCwPitchControl {
 struct ReceiveAudioControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     // Both gain (0..100) and mute must act on the shared slice's RX audio.
+};
+// Desktop requestSliceAudio fields, including local monitor controls.
+// Independent of the daemon's gain-and-mute receiveAudioControl contract.
+struct SliceAudioControl {
+    QSet<SliceAudioRequest::Field> fields;
+    bool supports(SliceAudioRequest::Field field) const { return fields.contains(field); }
 };
 // radioSession.setRadioSpeaker: the receiver's audio played on the radio's own speaker
 // (a radio with one, fed from this host), dispatched through requestRadioSpeakerAudio()
@@ -521,6 +529,7 @@ struct RadioCapabilities {
     std::optional<ReceiveModeControl> receiveModeControl;
     std::optional<ReceiveFilterControl> receiveFilterControl;
     std::optional<ReceiveAudioControl> receiveAudioControl;
+    std::optional<SliceAudioControl> sliceAudioControl;
     std::optional<ReceiveCwPitchControl> receiveCwPitchControl;
     std::optional<ReceiveDspControl> receiveDspControl;
     std::optional<ReceiveAudioExport> receiveAudioExport;
@@ -802,6 +811,15 @@ struct RadioCapabilities {
     std::optional<DspParameterResetControl> dspParameterReset;
     std::optional<DspParameterControl> dspParameters;
     bool hasExtendedDsp = false;   // extended firmware DSP filters (NRS/RNN/NRF)
+
+    // The noise filters this radio runs, each with the license feature it
+    // refuses the filter without (empty: runs unlicensed). A filter left out is
+    // one the radio does not have. Absent record: no per-filter declaration.
+    struct RadioNoiseFilterControl {
+        enum class Filter { Nrl, Nrs, Rnn, Nrf, Anfl, Anft };
+        QMap<Filter, QString> requiredLicenseFeature;
+    };
+    std::optional<RadioNoiseFilterControl> radioNoiseFilterControl;
 
     // WDSP LMS/FFT filter family: NRL, ANFL, ANFT. Narrower than hasRadioSideDsp and
     // orthogonal to hasExtendedDsp: an Icom has radio-side NR/NB/notch but no LMS
@@ -1140,6 +1158,7 @@ struct RadioCapabilities {
     // modifiers. The CI-V text keyer sends a whole message at a time.
     QString cwTextKeyerName{QStringLiteral("CWX")};
     std::optional<CwTextControl> cwTextControl;
+    std::optional<CwStoredMacrosControl> cwStoredMacrosControl;
     int cwTextMinWpm = 5;
     int cwTextMaxWpm = 100;
     int cwTextMaxMessageChars = 0;  // 0 = backend has no fixed whole-message limit
@@ -1173,6 +1192,16 @@ struct RadioCapabilities {
     // action; meaningless unless hasWaveforms is also true.
     struct WaveformEnvControl {};
     std::optional<WaveformEnvControl> waveformEnvControl;
+    // The radio lets this client host a waveform in-process: it offers the
+    // waveform's mode in each slice's mode list and exchanges the slice's
+    // passband with the client (Flex Waveform API, `waveform create` from this
+    // connection). Engaged gates WaveformSessionRequest; maxSessions is how many
+    // the backend will hold open at once. Flex engages it on a LAN session only
+    // (a VPN to the radio's network counts): over SmartLink the radio sends no
+    // waveform data to the client, so LAN-only is by design (RADE V2 design doc
+    // §6 decision 11, §16 Q12).
+    struct WaveformHost { int maxSessions{1}; };
+    std::optional<WaveformHost> waveformHost;
     // The radio keeps its own list of NTP time sources that a client can list,
     // add, remove, enable and disable (Flex `ntp_sources …`, SmartSDR 4.3.16+ on
     // every platform, FLEX-6000 included). Engaged gates NtpSourceRequest and the

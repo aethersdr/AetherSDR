@@ -25,7 +25,7 @@ Main and auxiliary sources each own left/right output converters; conversion
 preserves channel separation, and equal-rate output needs no converter.
 
 Aggregate diagnostics retain the actual queued-byte count and separately sum
-durations in each queue's domain, including every auxiliary source and RADE.
+durations in each queue's domain, including every auxiliary source.
 The duration peak is tracked independently of the byte peak, so a later rate
 change cannot reinterpret historical storage as a different elapsed duration.
 This is summed application queue occupancy, not end-to-end playback latency;
@@ -76,9 +76,7 @@ not a claim that physical output can be recalled at the exact revocation instant
 
 ## Fixed contracts and scope
 
-CW decoder/sidetone conversion and decoded RADE speech keep their existing
-fixed-rate contracts. RADE output converts from 24 kHz to the device rate,
-independently of the main producer. TX admission, cancellation and deferred
+CW decoder/sidetone conversion keeps its existing fixed-rate contract. TX admission, cancellation and deferred
 release continue through the inherited #5591 coordinator and wiring.
 
 The single-receiver RTL WFM path produces native 48 kHz stereo. Multi-receiver
@@ -90,7 +88,7 @@ keep their separately defined conversion contracts.
 `audio_engine_rates_test` drives production ingress, queueing, effect processing
 and drain into a `QBuffer`. It covers the 24/48-to-24/44.1/48 matrix, stereo and
 frequency content, legacy equivalence, bounded queues, transitions, stale
-frames, concurrent Kiwi/effects and fixed CW/RADE domains. Optional unavailable
+frames, concurrent Kiwi/effects and fixed CW domains. Optional unavailable
 algorithms are explicitly skipped. `pcm_compatibility_test` exercises actual
 backend/model routing. `audio_engine_pcm_lifetime_test` overlaps auxiliary
 ingress/retirement with the production DSP initializer; its race claim requires

@@ -55,7 +55,7 @@
 #include "ProfileSwitcherApplet.h"
 #include "HealthApplet.h"
 #include "KiwiSdrApplet.h"
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
 #endif
 #ifdef HAVE_MQTT
@@ -844,7 +844,6 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     }
 
     // Demo mode noise control — shown only while the demo radio is connected
-    // (MainWindow calls setAppletVisible("DEMO", isSyntheticDemo)). RFC #4288.
     m_demoApplet = new DemoApplet;
     {
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,
@@ -1179,7 +1178,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_appletOrder.append(makeEntry("KSDR", "KiwiSDR", m_kiwiSdrApplet, false,
                                    m_drawer, m_drawerLayout));
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     m_radeApplet = new RadeApplet;
     m_appletOrder.append(makeEntry("RADE", "RADE Status", m_radeApplet, false, m_drawer, m_drawerLayout));
 #endif

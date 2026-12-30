@@ -13,16 +13,20 @@ Repeated confirmation preserves the cursor. A new UDP binding also starts
 a new epoch. Identical late packets after numeric ID reuse cannot be
 distinguished on the wire.
 
-The model and device queues each post at most one wake and drain up to eight
-blocks per turn. Each drops the oldest complete blocks on overflow and checks
-age from PCM production. Stream retirement revokes both queues immediately.
+The model and device queues each post at most one wake. Both drop the oldest
+complete blocks on overflow and check age from PCM production. Stream
+retirement revokes both queues immediately.
 
 - The model allows two seconds of audio and age, up to 640 blocks and
-  2.5 MiB of retained samples. This protects recordings and decoders during
-  short display stalls. Longer stalls can still leave gaps. The audio log
-  reports lost model blocks at most once every five seconds during loss.
-- Playback follows the engine's main receive buffer cap, including jitter
-  and presentation buffering. The 100 ms minimum fits a 90 ms concealment
+  2.5 MiB of retained samples. After eight blocks, it can continue draining
+  the backlog present at the start of the turn, up to 64 blocks total.
+  It stops taking extra blocks once the turn has used two milliseconds.
+  This protects recordings and decoders during recurring display stalls.
+  Longer stalls can still leave gaps. The audio log reports lost model blocks
+  at most once every five seconds during loss.
+- Playback drains at most eight blocks per turn. It follows the engine's
+  main receive buffer cap, including jitter and presentation buffering.
+  The 100 ms minimum fits a 90 ms concealment
   block. Each 100 ms of budget or fraction thereof allows 32 blocks and
   128 KiB of retained samples. Relayed playback uses the same limits.
 
@@ -39,14 +43,35 @@ pending playback and resuming excludes older blocks. This
 cannot recall samples already accepted by the device. Client recording
 on Flex still requires PC Audio, even with independent Line Out demand.
 
+## DAX receive audio and IQ
+
+The optional `IRadioBackend::daxReceive()` endpoint supplies pre-monitor
+24 kHz stereo PCM and native float I/Q pairs at the actual packet rate.
+The backend owns stream routing, packet decoding and revocation. The model
+applies the radio's typed stream reports and handles control requests. An
+observed stream alone gives no authority to create, rebind or remove it.
+A channel can have several independent holders, including two subscribers
+in the same role. The final release starts a 1.5 second grace period for
+a managed RX stream. Session reset invalidates outstanding control tickets.
+
+Each asynchronous subscriber has one pending wake, drains up to 32 blocks
+per turn and retains at most 4,096 blocks, 8 MiB or one second. Overflow
+drops the oldest blocks. A change of IQ pan, rate, stream or UDP binding
+invalidates queued samples. Decoders and TCI audio can instead feed their
+own bounded queues directly. Device output requires desktop opt-in. A
+headless subscriber needs neither an applet nor a virtual audio device.
+The automation bridge's `get dax` reports cumulative PCM and IQ block
+counts at the producer, plus aggregate bounded subscriber drops. These
+counts do not prove playback or audio quality.
+
 ## Display and telemetry delivery
 
 `PanadapterStream` assembles complete frames on its existing UDP worker.
 `FlexReceiveData` owns bounded pending observations before the first Qt queued
 hop. `FlexBackend` emits typed signals on its owner thread; `RadioModel` retains
 its existing `panFeed*` signals and derived meter behavior. The native-backend
-`spectrumFrameReady`/synthesized-waterfall route stays separate. Demo's legacy
-producer and the DAX and IQ transports stay on their existing paths.
+`spectrumFrameReady`/synthesized-waterfall route stays separate. Demo keeps its legacy
+producer.
 
 A session lease parents stream and meter-definition leases. Removal, definition
 identity/unit changes, session retirement and destruction revoke old payloads,

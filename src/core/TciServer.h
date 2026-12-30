@@ -127,10 +127,6 @@ public:
     // TCI receiver that receives this slice's DAX audio, or -1 without a route.
     int daxAudioReceiverForSlice(const SliceModel* slice) const;
 
-    // (ownsDaxChannel() and the cross-consumer peeking it existed for were
-    // replaced by per-consumer holds in PanadapterStream's centralized DAX
-    // channel manager — see acquireDaxChannel/releaseDaxChannel. #3305)
-
     // Snapshot of all currently connected clients (endpoint + subscriptions).
     // Cheap to call; intended for the Radio Setup → TCI tab on demand and
     // whenever clientsChanged() fires.
@@ -212,8 +208,7 @@ public slots:
     // DAX remains the fixed 24 kHz stereo Auxiliary domain.
     void onSlicePcmReady(int sliceId, const PcmFrame& frame);
     void onDaxPcmReady(int channel, const PcmFrame& frame);
-    // IQ data from DAX IQ stream (big-endian float32 I/Q pairs)
-    void onIqDataReady(int channel, const QByteArray& rawPayload, int sampleRate);
+    void onIqDataReady(int channel, const QVector<float>& samples, int sampleRate);
     // IQ from a backend that has its own (HL2): native float32 I/Q pairs for
     // one slice, centred on its pan. See IRadioBackend::sliceIqFrameReady.
     void onSliceIqReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
@@ -221,10 +216,8 @@ public slots:
     void onWaterfallRowReady(quint32 streamId, const QVector<float>& binsDbm,
                              double lowMhz, double highMhz,
                              quint32 timecode, qint64 emittedNs);
-    // A DAX channel's radio-side stream went away — drop its channel→TRX routing
-    // cache entry so a re-registration re-resolves cleanly (#3669/#3766). Bound
-    // to PanadapterStream::daxStreamUnregistered via the MainWindow stream-sink
-    // helper so it survives a backend/family swap (#4448 F6).
+    // RadioModel reports stream retirement across backend swaps. Resolve
+    // the channel again before routing samples from its replacement.
     void onDaxStreamUnregistered(int channel, quint32 streamId);
 
 signals:
@@ -260,6 +253,9 @@ signals:
     // logs its refusal. Each client is named by its endpoint, plus its local
     // process when the OS named it, as the Network Diagnostics table shows it.
     void cwTextRefusedForTciPtt(const QString& refusedClient, const QString& pttClient);
+    // A client asked to key with its own audio in a mode that sends only the PC
+    // microphone. TCI has no reply that says why, so the operator is told.
+    void clientAudioRefusedForMode(const QString& client, const QString& mode);
 
 private:
     // Shared by network and in-process clients: per-client state, the init
@@ -307,6 +303,11 @@ private:
     void broadcastSliceFrequencies(SliceModel* slice);
     // Announce split_enable:0 when trx 0 enters or leaves split.
     void publishMainSplit();
+    // Record a client's split request on the model so the GUI shows it. Queued
+    // and coalesced: a request and its TX route settle in several steps.
+    void scheduleClientSplitSync();
+    void syncClientSplit();
+    bool m_clientSplitSyncQueued{false};
     // The TX slice when it is trx 0's VFO B, else nullptr. A Flex has one TX
     // slice for the whole radio, so TX on another slice is not by itself a
     // split: it may be an independent receiver transmitting (#8213).
@@ -476,6 +477,8 @@ private:
                              const TxCoordinator::Request& txRequest, bool wantsAudio,
                              const DaxTxAudioPermit& daxPermit);
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
+    // The slice a key-up for trx would transmit on now, or null.
+    const SliceModel* pttSliceSnapshot(TciClient* client, int trx) const;
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
     void promoteTxSliceAndContinue(int sliceId, std::function<void(bool)> continuation);
@@ -664,6 +667,11 @@ private:
     bool ensureIqStream(int trx);
     void releaseIqStreamIfUnused(int trx);
     void releaseIqChannel(int channel);
+    void bindDaxReceive();
+    bool ownsIqChannel(int channel) const;
+    QHash<int, quint64> m_iqRevisions;
+    QMetaObject::Connection m_daxPcm;
+    QMetaObject::Connection m_daxIq;
     void reconcileIqStreams();
     void releaseAllIqStreams();
     void resetIqStreamBookkeeping();
@@ -712,7 +720,7 @@ private:
     std::atomic<quint16> m_boundPort{0};
     std::atomic<int>     m_clientCount{0};
     QList<ClientState> m_clients;
-    QSet<int>         m_tciDaxSlices;   // slice IDs where we auto-assigned DAX (#1331)
+    QHash<int, int>   m_tciDaxSlices;   // slice IDs where we auto-assigned DAX (#1331)
     int               m_activeTrx{-1};  // TRX holding GUI focus; -1 = not yet observed (#4160)
     // The focused slice by identity. trx is positional and shifts when an
     // earlier slice is removed, so the pointer is what survives renumbering;
@@ -727,7 +735,6 @@ private:
     // and pending removal are three separate facts — conflating them wedged a
     // receiver whose create was lost or which outlived a stop()/start() cycle.
     QSet<int>          m_tciIqChannels;      // 1-based channels TCI created
-    QSet<int>          m_iqCreateInFlight;   // create issued, status not yet seen
     QHash<QString,int> m_iqPanChannel;       // panId → TCI-owned DAX IQ channel
     int                m_announcedIqSampleRate{48000};
     int                m_iqSampleRate{48000};// shared requested rate, all TCI receivers

@@ -92,6 +92,8 @@ public:
                                   int fftSmoothing = 0,
                                   int fftDecombHz = 0);
 
+    void syncWaterfallScrollback(bool on, int minutes);
+
     // Set the panadapter ID this overlay belongs to (for +RX routing).
     void setPanId(const QString& id);
     QString panId() const { return m_panId; }
@@ -318,6 +320,9 @@ signals:
     // NB Waterfall Blanker (#277)
     void wfBlankerEnabledChanged(bool on);
     void wfBlankerThresholdChanged(float threshold);
+    void wfScrollbackEnabledChanged(bool on);
+    // The slider applies on release: a shorter length discards history.
+    void wfScrollbackMinutesChanged(int minutes);
     void backgroundImageRequested();
     void backgroundImageCleared();
     // Right-click "Clear": turn the background off entirely (no image, just the
@@ -554,6 +559,10 @@ private:
     QPushButton* m_wfBlankerBtn{nullptr};
     QSlider*     m_wfBlankerThreshSlider{nullptr};
     QLabel*      m_wfBlankerThreshLabel{nullptr};
+    QPushButton* m_wfScrollbackBtn{nullptr};
+    QSlider*     m_wfScrollbackSlider{nullptr};
+    QLabel*      m_wfScrollbackLabel{nullptr};
+    void showWfScrollbackState(bool on);
     QSlider*     m_floorSlider{nullptr};
     QLabel*      m_floorLabel{nullptr};
     QPushButton* m_floorEnableBtn{nullptr};

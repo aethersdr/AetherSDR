@@ -42,7 +42,7 @@ SimSignalSource::SimSignalSource(QObject* parent) : QObject(parent)
 
 void SimSignalSource::startSession(quint64 session)
 {
-    // Both callers pass the backend's monotonic pcmSession(), so a repeated
+    // The backend passes its monotonic pcmSession(), so a repeated
     // value is a wiring bug, not a benign retry: PcmProducer refuses a session
     // at or below the current one and the OLD epoch stays live, which used to
     // look like working audio purely by ordering luck.
@@ -153,14 +153,16 @@ void SimSignalSource::onTick()
             // once — every demo pan views the same antenna — but each pan
             // gets its own emission, so the seam carries real multi-pan load
             // and RadioModel routes rows to the right pane (#4887 phase 4).
-            for (const int pan : m_panIndices)
-                emit spectrumFrameReady(pan, m_session, bytes);
+            for (const int pan : m_panIndices) {
+                emit spectrumFrameReady(pan, m_session, bytes, m_panRevision);
+            }
         }
     }
 }
 
-void SimSignalSource::setPanIndices(const QList<int>& indices)
+void SimSignalSource::setPanIndices(const QList<int>& indices, quint64 revision)
 {
+    m_panRevision = revision;
     m_panIndices = indices;
 }
 

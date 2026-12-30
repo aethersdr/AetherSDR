@@ -120,7 +120,6 @@ BASELINE = {
         'dynamic_cast<FlexBackend*>',
         'dynamic_cast<SimBackend*>',
         'dynamic_cast<FlexBackend*>',
-        'dynamic_cast<SimBackend*>',
         'usesFlexCommandPlane()',
     ),
     "src/models/RadioModel.h": (

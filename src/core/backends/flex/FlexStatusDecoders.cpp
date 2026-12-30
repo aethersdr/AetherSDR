@@ -103,8 +103,6 @@ std::optional<quint32> daxTxIdentity(const QString& text)
 void FlexStatusIngress::decodeLine(const ParsedMessage& line)
 {
     if (line.type != MessageType::Status) { return; }
-    // Display identity, ownership and pairing are lifecycle, which the Demo
-    // needs too; SimBackend drops the values its native producer owns.
     if (line.object.startsWith(QLatin1String("display "))) {
         if (auto display = decodeFlexDisplayStatus(line.object, line.kvs)) {
             display->sourceHandle = line.handle;
@@ -124,8 +122,6 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
         }
         return;
     }
-    // Slice identity and ownership are lifecycle too; SimBackend drops the
-    // values its native producer owns.
     if (FlexSliceStatus::isSlice(line.object) && !line.kvs.contains(QStringLiteral("waveform_status"))) {
         if (auto slice = FlexSliceStatus::decode(line.object, line.kvs)) {
             slice->statusEpoch = m_epoch;
@@ -135,8 +131,6 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
         }
         return;
     }
-    // Client lifecycle, the oscillator and static network are the Demo's too;
-    // SimBackend drops the radio-global values its native producer owns.
     if (isFlexRadioStatusObject(line.object)) {
         if (auto radio = decodeFlexRadioStatus(line.object, line.kvs)) {
             radio->statusEpoch = m_epoch;
@@ -147,7 +141,7 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
         return;
     }
     if (!m_decodeValues) {
-        // Identity only (SimBackend): a TGXL's handle, which replayed captured
+        // Identity-only replay retains a TGXL's handle, which replayed captured
         // status relies on; nothing else.
         if (line.object.startsWith(QLatin1String("amplifier"))) { routeAmplifierStatus(line.object, line.kvs); }
         return;
@@ -754,10 +748,13 @@ void FlexStatusIngress::decodeAudioStreamStatus(const QString& object, const QMa
         const int channel = kvs.value(channelKey).toInt(&valid);
         if (valid && channel >= 1 && channel <= (iqChannel ? 4 : 8)) { delta.channel = channel; }
     }
-    if (delta.kind == AudioStreamKind::Iq) {
+    if (kvs.contains(QStringLiteral("slice"))) {
+        delta.sliceBound = !kvs.value(QStringLiteral("slice")).trimmed().isEmpty();
+    }
+    if (delta.kind == AudioStreamKind::Iq || !delta.kind) {
         bool valid = false;
         const int rate = kvs.value(QStringLiteral("daxiq_rate")).toInt(&valid);
-        if (valid) { delta.iqRate = rate; }
+        if (valid && (rate == 24000 || rate == 48000 || rate == 96000 || rate == 192000)) { delta.iqRate = rate; }
         if (kvs.contains(QStringLiteral("pan"))) { delta.pan = kvs.value(QStringLiteral("pan")); }
         if (kvs.contains(QStringLiteral("active"))) { delta.active = kvs.value(QStringLiteral("active")) == QLatin1String("1"); }
     }

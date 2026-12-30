@@ -480,6 +480,13 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
         }
         return false;
     }
+    // A radio that answers nothing until its list is ready would act on the
+    // key up to 40 s late. Releases do not pass here.
+    if (m_ntpListState == NtpListState::Waiting) {
+        emitInterlockNotification(tr("Transmit is unavailable until the radio has sent its NTP sources."),
+                                  QStringLiteral("tx-ntp-list"));
+        return false;
+    }
     if (!m_backend || !refuseKeyOnTransmitIncapableBackend()
         || !refuseKeyInReceiveOnlyMode()) {
         return false;
@@ -874,6 +881,17 @@ unsigned RadioModel::activeTxActivities() const
     return m_txCoordinator.activeActivities(m_txOperation);
 }
 
+bool RadioModel::pttForMicrophone() const
+{
+    // None of ours at all is PTT at the radio. The source is then an earlier key's, or one
+    // that was refused.
+    const unsigned activities = activeTxActivities();
+    if (activities == 0) { return true; }
+    const TransmitModel::PttSource source = m_transmitModel.activePttSource();
+    return (activities & static_cast<unsigned>(TxActivity::Mox)) != 0
+        && source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr;
+}
+
 // A TUNE this client admitted and still holds. A tune state decoded off the
 // radio alone is not one, so live tune power neither reaches it nor hides its
 // drop notice.
@@ -1017,7 +1035,9 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
     if (QThread::currentThread() != thread()) {
         return false;
     }
-    if (macroIndex < 0 || macroIndex > 12 || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
+    const auto& storedMacros = backendCapabilities().cwStoredMacrosControl;
+    const int maxMacros = (isConnected() && storedMacros) ? storedMacros->slotCount : 12;
+    if (macroIndex < 0 || macroIndex > maxMacros || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
         if (!m_hostCwText || !m_hostCwText->hasTextFor(request)) {
             abortProducerCwx(request);
         }
@@ -1306,16 +1326,31 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     }
     const RadioCapabilities caps = backendCapabilities();
     if (!caps.cwTextControl) {
+        // Host keyers play local macros without a radio memory store.
+        if (!caps.hasRadioSideCwKeyer && caps.hostCwKeyingControl
+            && request.field == CwTextRequest::Field::SaveMacro) {
+            return ReceiveDispatch::LocalOnly;
+        }
         // Existing native text adapters dispatch once through TextSender. Their
         // speed setting retains TransmitModel's typed hold-delay policy.
         if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
+        if (request.field == CwTextRequest::Field::SaveMacro
+            || request.field == CwTextRequest::Field::RefreshMacros) {
+            if (!caps.cwStoredMacrosControl) { return ReceiveDispatch::Unsupported; }
+            const auto session = m_cwxSessionValid;
+            const RadioControlFence permitted = [session, current] {
+                return session->load(std::memory_order_acquire) && (!current || current());
+            };
+            return m_backend->requestCwTextControl(request, {{}, false}, permitted);
+        }
         if (request.field == CwTextRequest::Field::Speed) {
             if (request.origin == CwTextRequest::Origin::Operator) {
                 m_transmitModel.setCwSpeed(request.value);
             }
             return ReceiveDispatch::LocalOnly;
         }
-        if (request.keys() || request.field == CwTextRequest::Field::Clear
+        if (request.field == CwTextRequest::Field::Send
+            || request.field == CwTextRequest::Field::Clear
             || request.field == CwTextRequest::Field::Erase) { return ReceiveDispatch::LocalOnly; }
         return ReceiveDispatch::Unsupported;
     }
