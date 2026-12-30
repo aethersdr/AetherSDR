@@ -55,11 +55,11 @@ static bool readWav16(const char* p, std::vector<short>& out, int& rate) {
     size_t pos=12; int ch=1, bits=16; const uint8_t* d=nullptr; uint32_t db=0;
     while (pos+8<=b.size()) {
         uint32_t sz=r32(pos+4); size_t body=pos+8;
-        if (!memcmp(&b[pos],"fmt ",4)) { ch=r16(body+2); rate=int(r32(body+4)); bits=r16(body+14); }
-        else if (!memcmp(&b[pos],"data",4)) { d=&b[body]; db=uint32_t(std::min<size_t>(sz,b.size()-body)); }
+        if (!memcmp(&b[pos],"fmt ",4)) { if (body+16>b.size()) return false; ch=r16(body+2); rate=int(r32(body+4)); bits=r16(body+14); }
+        else if (!memcmp(&b[pos],"data",4)) { d=b.data()+body; db=uint32_t(std::min<size_t>(sz,b.size()-body)); }
         pos=body+sz+(sz&1);
     }
-    if(!d||bits!=16) return false;
+    if(!d||bits!=16||ch<1) return false;
     uint32_t fr=db/uint32_t(2*ch); out.resize(fr);
     for(uint32_t i=0;i<fr;i++) out[i]=short(r16(size_t(d-b.data())+size_t(i)*2*size_t(ch)));
     return true;

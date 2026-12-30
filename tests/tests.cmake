@@ -14242,6 +14242,7 @@ add_test(NAME flex_waveform_provider_test COMMAND flex_waveform_provider_test)
 # RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
 # inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
 # with no error, no level change and no rate change — it just never decodes.
+# Socket-free: outbound packets go to a sink.
 add_executable(flex_waveform_stream_test tests/flex_waveform_stream_test.cpp)
 target_include_directories(flex_waveform_stream_test PRIVATE src)
 target_link_libraries(flex_waveform_stream_test PRIVATE
@@ -14369,14 +14370,6 @@ target_include_directories(resampler_flush_test PRIVATE src)
 target_link_libraries(resampler_flush_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(resampler_flush_test PROPERTIES AUTOMOC ON)
 add_test(NAME resampler_flush_test COMMAND resampler_flush_test)
-
-# The interim framing on RADE V2's inline 25 bit/s data channel (RFC §9.2).
-#
-# Deliberately OUTSIDE the ENABLE_RADE_V2 gate, like the class itself. It is
-# pure bit manipulation with no codec, no Flex protocol and no platform
-# dependency, so building it unconditionally costs nothing and buys what the
-# rest of RADE V2 does not have: coverage with ENABLE_RADE_V2 OFF too. Its caller in RADEV2Engine stays
-# gated.
 
 # The bench WAV taps' ring buffer (src/core/RadeV2Tap.h).
 #

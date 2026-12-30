@@ -19,6 +19,7 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include <QtEndian>
@@ -316,17 +317,28 @@ void FlexWaveformStreamTest::emitCountIsPerStream() {
     // is still flowing. Verified through the public emit path, not by poking
     // the map, so it also covers "first packet is 0" and the 4-bit wrap.
     FlexWaveformStream s;
-    QVERIFY(s.open(0) != 0);
+    std::map<quint32, QList<int>> counts;
+    s.setPacketSinkForTest([&counts](const QByteArray& p) {
+        counts[beU32At(p, 4)].append(int((beU32At(p, 0) >> 16) & 0x0Fu));
+        return true;
+    });
+    QVERIFY(s.open(4991) != 0);
     s.setRadioAddress(QHostAddress::LocalHost);
     s.setRxStreamId(0x81000004u);
     s.setTxStreamId(0x81000005u);
 
-    // Nothing is listening; that is fine — writeDatagram to loopback still
-    // succeeds, and what is under test is the counter, not delivery.
+    // Interleaved, so a shared counter could not produce these two runs.
     const std::vector<float> mono(8, 0.1f);
-    for (int i = 0; i < 3; ++i) QVERIFY(s.emitRxReturn(mono));
-    for (int i = 0; i < 2; ++i) QVERIFY(s.emitTxReturn(mono));
-    QCOMPARE(s.stats().emitted, quint64(5));
+    QList<int> expected;
+    for (int i = 0; i < 18; ++i) {
+        QVERIFY(s.emitRxReturn(mono));
+        QVERIFY(s.emitTxReturn(mono));
+        expected.append(i & 0x0F);
+    }
+    QCOMPARE(counts.size(), size_t(2));
+    QCOMPARE(counts[0x81000004u], expected);
+    QCOMPARE(counts[0x81000005u], expected);
+    QCOMPARE(s.stats().emitted, quint64(36));
     QCOMPARE(s.stats().emitFailed, quint64(0));
 
     // Direct check of the wrap and independence at the builder level.
@@ -340,10 +352,12 @@ void FlexWaveformStreamTest::emitRefusesWithoutDestination() {
     // Every one of these would otherwise be a silent no-send. §7.1's whole
     // theme is that "it went nowhere" must not look like success.
     FlexWaveformStream s;
+    int sent = 0;
+    s.setPacketSinkForTest([&sent](const QByteArray&) { ++sent; return true; });
     const std::vector<float> mono(8, 0.1f);
 
-    QVERIFY(!s.emitRxReturn(mono));                 // socket closed
-    QVERIFY(s.open(0) != 0);
+    QVERIFY(!s.emitRxReturn(mono));                 // not open
+    QVERIFY(s.open(4991) != 0);
     QVERIFY(!s.emitRxReturn(mono));                 // no radio address
     s.setRadioAddress(QHostAddress::LocalHost);
     QVERIFY(!s.emitRxReturn(mono));                 // no stream id
@@ -351,6 +365,7 @@ void FlexWaveformStreamTest::emitRefusesWithoutDestination() {
     QVERIFY(!s.emitRxReturn({}));                   // nothing to send
     QVERIFY(s.emitRxReturn(mono));                  // now it should go
 
+    QCOMPARE(sent, 1);
     QCOMPARE(s.stats().emitted, quint64(1));
     QCOMPARE(s.stats().emitFailed, quint64(4));
 }

@@ -10572,8 +10572,9 @@ void AudioEngine::finishModemTxAudio(quint64 token, const TxCoordinator::Context
 
 void AudioEngine::setMicrophoneContext(const TxCoordinator::Context& context)
 {
-    // Deliberately unguarded, unlike setHostMicrophoneContext: this setter is also the teardown path, and an
-    // empty context is how a caller revokes authority. A permitsDispatch()
+    // Deliberately unguarded, unlike setHostMicrophoneContext: this setter is
+    // also the teardown path, and an empty context is how a caller revokes
+    // authority. A permitsDispatch()
     // check here would make revocation a silent no-op. selectTxContext()
     // re-validates on every block, so nothing downstream trusts this value.
     if (!m_microphoneContext.sameContext(context)) {
