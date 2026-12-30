@@ -490,8 +490,9 @@ private slots:
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
         QVERIFY(backend->commands.isEmpty());
         detail->setCurrentText(QStringLiteral("ANT1"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
         // The radio refused it: the status it sends back restores its own value.
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_ant"}, {"source_tx_ant", "ANT2"}});
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
 
@@ -509,23 +510,25 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
 
         source->setCurrentText(QStringLiteral("RX Ant"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
         QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
         detail->setCurrentText(QStringLiteral("ANT2"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
 
         backend->commands.clear();
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
         QCOMPARE(detail->count(), radio.maxSlices());
         QCOMPARE(detail->currentIndex(), -1);
         detail->setCurrentText(QStringLiteral("B"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "B"}});
         source->setCurrentText(QStringLiteral("TX Slice"));
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
         QCOMPARE(detail->currentText(), QStringLiteral("B"));
 
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         backend->commands.clear();
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "A"}});
         QCOMPARE(detail->currentText(), QStringLiteral("A"));
@@ -577,6 +580,7 @@ private slots:
                                                 QStringLiteral("RX_A"), QStringLiteral("XVTR")};
         transverter.txAntennaList = QStringList{QStringLiteral("XVTR")};
         slice->applyChanges(transverter);
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source_tx_ant", "ANT1"}});
         QCOMPARE(ports(), (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("XVTR")}));
         QCOMPARE(detail->currentText(), QStringLiteral("ANT1"));

@@ -181,6 +181,8 @@ public:
     DvkModel&         dvkModel()         { return m_dvkModel; }
     NavtexModel&      navtexModel()      { return m_navtexModel; }
     UsbCableModel&    usbCableModel()    { return m_usbCableModel; }
+    // True while a cable edit still has its status request to send.
+    bool usbCableStatusPending() const { return m_usbCableStatusTimer.isActive(); }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
     void enableDaxIqOutputs() { m_daxIqModel.enableOutputs(); }
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
@@ -2835,6 +2837,8 @@ private:
     DvkModel         m_dvkModel;
     NavtexModel         m_navtexModel;
     UsbCableModel       m_usbCableModel;
+    QTimer              m_usbCableStatusTimer;  // combines quick cable edits
+    RadioControlSession m_usbCableStatusSession;
     DaxIqModel          m_daxIqModel;
     FlexWaveformModel   m_flexWaveformModel;
     bool m_waveformEnvApplyActive{false};
