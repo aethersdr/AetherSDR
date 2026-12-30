@@ -100,6 +100,8 @@ private:
     void  setMakeupFromY(int y);
     float makeupNorm() const;
 
+protected:
+    // For a subclass that paints the same meter another way.
     bool  m_makeupControl{false};
     float m_makeupDb{kMakeupDefaultDb};
     bool  m_dragging{false};
