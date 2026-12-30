@@ -8,6 +8,7 @@
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
+#include "core/ClientPudu.h"
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
 #include "core/ClientQuindarTone.h"
@@ -17,10 +18,12 @@
 #include "gui/ClientEqIconRow.h"
 #include "gui/ClientEqParamRow.h"
 #include "gui/EqView.h"
+#include "gui/ExciterView.h"
 #include "gui/OutputView.h"
 #include "gui/StripCompPanel.h"
 #include "gui/StripEqPanel.h"
 #include "gui/StripFinalOutputPanel.h"
+#include "gui/StripPuduPanel.h"
 #include "gui/StripTubePanel.h"
 #include "gui/TubeView.h"
 
@@ -260,6 +263,33 @@ struct Eq {
     }
 };
 
+struct Exciter {
+    AudioEngine audio;
+    ClientPudu& dsp{*audio.clientPuduTx()};
+    StripPuduPanel page{&audio, nullptr, StageLook::Light};
+    ExciterView* view{page.findChild<ExciterView*>()};
+    Exciter()
+    {
+        dsp.prepare(kRate);
+        dsp.setEnabled(true);
+        page.syncControlsFromEngine();
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        page.resize(500, 400);
+    }
+};
+
+// The knob a screen reader calls `name`.
+ClientCompKnob* knobNamed(const QWidget& page, const QString& name)
+{
+    for (auto* k : page.findChildren<ClientCompKnob*>()) {
+        const auto* a = QAccessible::queryAccessibleInterface(k);
+        if (a && a->text(QAccessible::Name) == name) {
+            return k;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 class TxShowcaseUiTest : public QObject {
@@ -292,6 +322,10 @@ private slots:
     void theEqsControlsAreTheSame();
     void heldPeaksStay();
     void theEqRestsAndCountsItsPaints();
+    void whatRisesIsWhatTheExciterAdds();
+    void theExcitersControlsAreTheSame();
+    void bodyAndClarityCanBeTunedInThePicture();
+    void theExciterRestsAndSleeps();
 };
 
 // Every test starts from the defaults.
@@ -308,6 +342,7 @@ void TxShowcaseUiTest::init()
     }
     AppSettings::instance().remove(QStringLiteral("ClientFinalLimiterTx"));
     AppSettings::instance().remove(QStringLiteral("QuindarEnabled"));
+    AppSettings::instance().remove(QStringLiteral("StripPuduPanelGeometry"));
 }
 
 void TxShowcaseUiTest::aetherRxKeepsItsLook()
@@ -996,6 +1031,159 @@ void TxShowcaseUiTest::theEqRestsAndCountsItsPaints()
     QTRY_VERIFY(e.view->isPolling());
     e.page.hide();
     QVERIFY(!e.view->isPolling());
+}
+
+void TxShowcaseUiTest::whatRisesIsWhatTheExciterAdds()
+{
+    // Two tones, one in each band; what is added is measured here on what
+    // went in and what came out.
+    Exciter e;
+    e.dsp.setMode(ClientPudu::Mode::Aphex);
+    e.dsp.setPooDriveDb(6.0f);
+    e.dsp.setPooTuneHz(120.0f);
+    e.dsp.setPooMix(0.4f);
+    e.dsp.setDooTuneHz(2000.0f);
+    e.dsp.setDooHarmonicsDb(18.0f);
+    e.dsp.setDooMix(0.1f);
+    qint64 now = 1000;
+    double low = 0.0;
+    double high = 0.0;
+    double voice = 0.0;
+    double added = 0.0;
+    for (int i = 0; i < 120; ++i) {
+        std::vector<float> block(1584 * 2);
+        for (std::size_t f = 0; f < 1584; ++f) {
+            block[f * 2] = block[f * 2 + 1] =
+                static_cast<float>(0.2 * std::sin(low) + 0.1 * std::sin(high));
+            low += 2.0 * std::numbers::pi * 100.0 / kRate;
+            high += 2.0 * std::numbers::pi * 3000.0 / kRate;
+        }
+        const std::vector<float> dry = block;
+        e.dsp.process(block.data(), 1584, 2);
+        if (i > 60) {
+            for (std::size_t f = 0; f < block.size(); ++f) {
+                voice += static_cast<double>(dry[f]) * static_cast<double>(dry[f]);
+                const double wet = static_cast<double>(block[f]) - static_cast<double>(dry[f]);
+                added += wet * wet;
+            }
+        }
+        e.view->frame(now += StageView::kFrameMs);
+    }
+    const double percent = 100.0 * std::sqrt(added / voice);
+    QVERIFY2(percent > 10.0 && std::abs(static_cast<double>(e.view->addedPercent()) - percent) < 1.5,
+             qPrintable(QStringLiteral("%1 %2").arg(percent).arg(e.view->addedPercent())));
+    QCOMPARE(e.view->spokenState(), QStringLiteral("Adds %1 % to your voice: body %2 %, clarity %3 %")
+             .arg(qRound(e.view->addedPercent())).arg(qRound(e.view->bodyPercent()))
+             .arg(qRound(e.view->clarityPercent())));
+    // The voice has two tones; the exciter adds their harmonics, and nothing
+    // in between where neither band works.
+    QVERIFY(e.view->voiceDb(3000.0) > -30.0f);
+    QVERIFY(e.view->voiceDb(6000.0) < -60.0f);
+    QVERIFY(e.view->addedDb(6000.0) > -55.0f);
+    QVERIFY(e.view->addedDb(100.0) > -40.0f);
+    QVERIFY(e.view->addedDb(700.0) < -55.0f);
+
+    // Each band's share goes with its Mix.
+    e.dsp.setDooMix(0.0f);
+    for (int i = 0; i < 60; ++i) {
+        play(e.dsp, 0.2f, 33, 100.0);
+        e.view->frame(now += StageView::kFrameMs);
+    }
+    QVERIFY(e.view->clarityPercent() < 0.5f);
+    QVERIFY(std::abs(e.view->bodyPercent() - e.view->addedPercent()) < 0.5f);
+    QVERIFY(e.view->bodyPercent() > 5.0f);
+}
+
+void TxShowcaseUiTest::theExcitersControlsAreTheSame()
+{
+    Exciter light;
+    AudioEngine audio;
+    StripPuduPanel classic(&audio);
+    classic.showForTx();
+    QVERIFY(!classic.findChild<ExciterView*>());
+    const auto describe = [](const StripPuduPanel& page) {
+        QStringList all;
+        for (const auto* button : page.findChildren<QPushButton*>()) {
+            all << button->text() + button->toolTip() + QString::number(button->isCheckable());
+        }
+        for (auto* knob : page.findChildren<ClientCompKnob*>()) {
+            auto* a = QAccessible::queryAccessibleInterface(knob);
+            all << a->text(QAccessible::Name) + a->valueInterface()->minimumValue().toString()
+                    + a->valueInterface()->maximumValue().toString()
+                    + QString::number(knob->focusPolicy());
+        }
+        return all;
+    };
+    QCOMPARE(describe(light.page), describe(classic));
+    QCOMPARE(describe(light.page).size(), 8);
+
+    const auto end = [&](const char* name) {
+        QTest::keyClick(knobNamed(light.page, QLatin1String(name)), Qt::Key_End);
+    };
+    end("Body drive");
+    end("Body tune");
+    end("Body mix");
+    end("Clarity tune");
+    end("Clarity air");
+    end("Clarity mix");
+    QCOMPARE(light.dsp.pooDriveDb(), 24.0f);
+    QCOMPARE(light.dsp.pooTuneHz(), 160.0f);
+    QCOMPARE(light.dsp.pooMix(), 1.0f);
+    QCOMPARE(light.dsp.dooTuneHz(), 10000.0f);
+    QCOMPARE(light.dsp.dooHarmonicsDb(), 24.0f);
+    QCOMPARE(light.dsp.dooMix(), 1.0f);
+    for (auto* button : light.page.findChildren<QPushButton*>()) {
+        button->click();
+        QCOMPARE(light.dsp.mode(), button->text() == QStringLiteral("Odd")
+                 ? ClientPudu::Mode::Behringer : ClientPudu::Mode::Aphex);
+    }
+}
+
+void TxShowcaseUiTest::bodyAndClarityCanBeTunedInThePicture()
+{
+    Exciter e;
+    e.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&e.page));
+    const auto drag = [&](double from, double to) {
+        const int y = e.view->height() / 2;
+        QTest::mousePress(e.view, Qt::LeftButton, {}, {qRound(e.view->xFor(from)), y});
+        QTest::mouseMove(e.view, {qRound(e.view->xFor(to)), y});
+        QTest::mouseRelease(e.view, Qt::LeftButton, {}, {qRound(e.view->xFor(to)), y});
+    };
+    drag(static_cast<double>(e.dsp.pooTuneHz()), 70.0);
+    QVERIFY(std::abs(e.dsp.pooTuneHz() - 70.0f) < 2.0f);
+    drag(static_cast<double>(e.dsp.dooTuneHz()), 2000.0);
+    QVERIFY(std::abs(e.dsp.dooTuneHz() - 2000.0f) < 40.0f);
+    // The knob goes along, and the range is the knob's.
+    const auto* a = QAccessible::queryAccessibleInterface(knobNamed(e.page, QStringLiteral("Clarity tune")));
+    QVERIFY(std::abs(const_cast<QAccessibleInterface*>(a)->valueInterface()->currentValue().toFloat()
+                     - e.dsp.dooTuneHz()) < 60.0f);
+    drag(2000.0, 300.0);
+    QCOMPARE(e.dsp.dooTuneHz(), 1000.0f);
+    // Away from the marks, nothing.
+    drag(400.0, 600.0);
+    QCOMPARE(e.dsp.dooTuneHz(), 1000.0f);
+    QVERIFY(std::abs(e.dsp.pooTuneHz() - 70.0f) < 2.0f);
+}
+
+void TxShowcaseUiTest::theExciterRestsAndSleeps()
+{
+    Exciter e;
+    e.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&e.page));
+    QTRY_VERIFY((play(e.dsp, 0.3f, 33), e.view->isAnimating()));
+    QTRY_VERIFY(!e.view->isAnimating());
+    QCOMPARE(e.view->spokenState(), QStringLiteral("No audio"));
+    e.dsp.setEnabled(false);
+    QTRY_VERIFY(!e.view->isPolling());
+    QCOMPARE(e.view->spokenState(), QStringLiteral("Exciter off"));
+    e.dsp.setEnabled(true);
+    QTRY_VERIFY(e.view->isPolling());
+    e.page.hide();
+    QVERIFY(!e.view->isPolling());
+    for (const auto* timer : e.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+        QVERIFY(!timer->isActive());
+    }
 }
 
 int main(int argc, char** argv)

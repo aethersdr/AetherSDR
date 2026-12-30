@@ -485,8 +485,12 @@ with symmetric shaping (edgier, cuts through noise).
 | High | **Air** | 0 to 24 dB | Amount of high-frequency harmonic generation |
 | High | **Mix** | 0 to 100 % | How much high-frequency enhancement is added |
 
-The **Exciter** wordmark glows with the wet signal level, confirming the
-exciter is actually adding energy.
+In AetherTX, your voice hangs under the line, low tones on the left and high
+tones on the right, and what the exciter adds rises over it on the same scale.
+The number is the level of what is added, as a percentage of your voice. The
+two marks are the **Tune** settings of Body and Clarity; drag them or use the
+knobs. In AetherRX, the **Exciter** wordmark glows with the level of what is
+added.
 
 **Pitfall:** stacking the exciter on top of a bright EQ shelf and heavy tube
 drive gives a harsh, hyped sound. Pick one place to add brightness.
