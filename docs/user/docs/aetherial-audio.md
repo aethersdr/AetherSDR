@@ -355,7 +355,7 @@ effect when you turn **PROC** on, also after the radio reconnects. Turning
 settings. A compressor you switch off here while the radio is disconnected stays
 off when it reconnects.
 
-<img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, the input levels standing along the bottom and the output levels along the right edge. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
+<img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
 *AetherTX with the Compressor stage selected.*
 
@@ -366,9 +366,10 @@ In AetherTX the picture shows what the compressor is doing to your voice:
 - **The wedge** at the bend is the gain reduction in force. Its arcs trail the
   last moments, and the gold one marks the recent peak. The number is the same
   reduction in dB.
-- **The two outlines** are the levels of the last few seconds: what went in
-  along the bottom, what came out along the right. The harder you compress, the
-  narrower the right one gets.
+- **Voice in** and **Voice out** are how far your voice has reached from quiet to
+  loud over the last few seconds. The lit part is louder than the threshold. The
+  harder you compress, the narrower it comes out below. A dot in each bar marks
+  this moment.
 - Drag the **dashed line** to set the threshold and the **ring** on the bend to
   set the ratio (Shift for fine steps). The fader and the **Ratio** knob do the
   same.
@@ -432,9 +433,10 @@ In AetherTX the picture shows what the tube is doing to your voice:
 - **Input to output:** the tube's curve, bent by the drive in force. The
   glowing points on it are your voice's own samples. Tone is a filter, so it
   moves them off the line.
-- **Harmonics:** what the curve adds to a tone at your voice's level, from the
+- **Added harmonics:** what the curve adds to a tone at your voice's level, from the
   2nd harmonic to the 8th. Even ones are mint, odd ones cyan.
-- **Waveform:** the output in mint over the input in cyan, before **Output**.
+- **Voice in** and **Voice out:** the waveform going in, in cyan, and coming
+  out, in mint, before **Output**.
 - **The number** is the drive in force. **Envelope** moves it with your voice.
   The tube never drives harder than 20 dB, so the last 4 dB of **Drive** add
   nothing by themselves.

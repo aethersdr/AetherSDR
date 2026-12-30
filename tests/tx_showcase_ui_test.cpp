@@ -175,6 +175,7 @@ private slots:
     void aPictureMovesOnlyWithAudio();
     void aPictureHasATimerOnlyWhileVisibleAndRunning();
     void theReadingIsTheStages();
+    void theLoudPartComesOutNarrower();
     void thePicturesSpeak();
     void thresholdAndRatioCanBeDragged();
     void theMetersRestWhenTheAudioStops();
@@ -438,6 +439,33 @@ void TxShowcaseUiTest::theReadingIsTheStages()
     QVERIFY2(std::abs(c.view->shownReductionDb() + c.dsp.gainReductionDb()) < 0.3f,
              qPrintable(c.view->spokenState()
                         + QString::number(static_cast<double>(c.dsp.gainReductionDb()))));
+}
+
+void TxShowcaseUiTest::theLoudPartComesOutNarrower()
+{
+    // Tones from -30 to -6 dB over a threshold of -30: 24 dB of loudness, a
+    // quarter of it left at 4:1. Makeup moves it and does not widen it.
+    Comp c;
+    c.dsp.setThresholdDb(-30.0f);
+    c.dsp.setRatio(4.0f);
+    c.dsp.setKneeDb(0.0f);
+    c.dsp.setAttackMs(0.1f);
+    c.dsp.setReleaseMs(5.0f);
+    c.dsp.setMakeupDb(6.0f);
+    c.page.syncControlsFromEngine();
+    qint64 now = 1000;
+    for (int round = 0; round < 6; ++round) {
+        for (int db = -30; db <= -6; db += 3) {
+            for (int i = 0; i < 3; ++i) {
+                play(c.dsp, std::pow(10.0f, static_cast<float>(db) / 20.0f), 33, 2000.0);
+                c.view->frame(now += StageView::kFrameMs);
+            }
+        }
+    }
+    const float in = c.view->loudSpanDb(false);
+    const float out = c.view->loudSpanDb(true);
+    QVERIFY2(std::abs(in - 24.0f) < 1.5f, qPrintable(QString::number(static_cast<double>(in))));
+    QVERIFY2(std::abs(out - 6.0f) < 1.5f, qPrintable(QString::number(static_cast<double>(out))));
 }
 
 void TxShowcaseUiTest::thePicturesSpeak()

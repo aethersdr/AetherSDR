@@ -431,7 +431,7 @@ AetherVoiceDial::Palette AetherVoiceDial::palette() const
         return ThemeManager::instance().color(this, QString::fromLatin1(name));
     };
     return {token("color.canon.ground"), token("color.canon.cyan"), token("color.canon.aqua"),
-            token("color.canon.sparkHot"), token("color.canon.sparkGold"), token("color.canon.ink"),
+            token("color.canon.sparkHot"), token("color.meter.gainReduction"), token("color.canon.ink"),
             token("color.canon.inkSoft"), token("color.canon.muted"), token("color.canon.line"),
             token("color.canon.lineHi")};
 }

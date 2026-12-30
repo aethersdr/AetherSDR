@@ -3,6 +3,7 @@
 #include "MeterSmoother.h"
 #include "core/ClientComp.h"
 
+#include <QFontMetricsF>
 #include <QHelpEvent>
 #include <QLinearGradient>
 #include <QMouseEvent>
@@ -12,6 +13,7 @@
 #include <QToolTip>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <numeric>
@@ -26,9 +28,11 @@ constexpr float kVoiceDb = -55.0f;        // a hop above this is audio to show
 constexpr qint64 kVoiceHoldMs = 250;
 constexpr qint64 kPeakHoldMs = 900;
 constexpr double kGrabPx = 10.0;
-constexpr double kSkylineReach = 0.24;    // of the plot
-constexpr double kSkylineFull = 0.055;    // share of the voice in one dB that nearly fills it
-constexpr float kSkylineKeep = 0.997f;    // per hop: about two seconds
+constexpr float kRangeKeep = 0.9985f;     // per hop: about three seconds
+constexpr float kQuietShare = 0.10f;      // of the voice below its range,
+constexpr float kLoudShare = 0.98f;       // and up to its loud end
+constexpr double kBarHeight = 7.0;
+constexpr double kBarLabel = 15.0;
 
 double lengthOf(const QPointF& v)
 {
@@ -106,17 +110,45 @@ void CompView::settle()
     m_in.fill(0.0f);
     m_out.fill(0.0f);
     m_trail.fill(0.0f);
+    m_inRange = m_outRange = {};
+    m_heard = 0.0f;
 }
 
 void CompView::addLevel(Bins& bins, float db)
 {
     for (float& bin : bins) {
-        bin *= kSkylineKeep;
+        bin *= kRangeKeep;
     }
     const int at = static_cast<int>(std::floor(static_cast<double>(db) - kMinDb));
     if (at >= 0) {
-        bins[static_cast<std::size_t>(std::min(at, kBins - 1))] += 1.0f - kSkylineKeep;
+        bins[static_cast<std::size_t>(std::min(at, kBins - 1))] += 1.0f - kRangeKeep;
     }
+}
+
+CompView::Range CompView::rangeOf(const Bins& bins)
+{
+    const float whole = std::accumulate(bins.begin(), bins.end(), 0.0f);
+    const auto level = [&](float share) {
+        float sum = 0.0f;
+        for (int i = 0; i < kBins; ++i) {
+            const float bin = bins[static_cast<std::size_t>(i)];
+            if (bin > 0.0f && sum + bin >= share * whole) {
+                return static_cast<float>(kMinDb) + static_cast<float>(i)
+                    + (share * whole - sum) / bin;
+            }
+            sum += bin;
+        }
+        return static_cast<float>(kMinDb);
+    };
+    return {level(kQuietShare), level(kLoudShare)};
+}
+
+float CompView::loudSpanDb(bool output) const
+{
+    const float threshold = m_set.thresholdDb;
+    return output ? std::max(0.0f, m_outRange.loud
+                                       - static_cast<float>(outputDb(static_cast<double>(threshold))))
+                  : std::max(0.0f, m_inRange.loud - threshold);
 }
 
 bool CompView::advance(qint64 nowMs)
@@ -183,6 +215,20 @@ bool CompView::advance(qint64 nowMs)
     m_trailAt = (m_trailAt + 1) % kTrail;
 
     const float mass = std::accumulate(m_in.begin(), m_in.end(), 0.0f);
+    if (voice) {
+        // Eased, so that a new word stretches the bars and does not jerk them.
+        const bool first = m_heard <= 0.0f;
+        const Range in = rangeOf(m_in);
+        const Range out = rangeOf(m_out);
+        const auto ease = [&](float& from, float to) {
+            from = first ? to : toward(from, to, 0.2f, 0.2f);
+        };
+        ease(m_inRange.quiet, in.quiet);
+        ease(m_inRange.loud, in.loud);
+        ease(m_outRange.quiet, out.quiet);
+        ease(m_outRange.loud, out.loud);
+    }
+    m_heard = std::min(1.0f, mass / 0.12f);
     return voice || mass > 0.01f || m_reductionDb > 0.05f || m_peakDb > 0.05f;
 }
 
@@ -259,31 +305,18 @@ QPolygonF CompView::arc(double radiusDb) const
     return points;
 }
 
-// The levels of the last seconds as an outline standing on the input axis, or
-// on the right edge for the output.
-QPolygonF CompView::skyline(const Bins& bins, bool output) const
+QRectF CompView::bars() const
 {
     const QRectF r = plot();
-    const auto bin = [&](int i) {
-        return static_cast<double>(bins[static_cast<std::size_t>(std::clamp(i, 0, kBins - 1))]);
-    };
-    // Shares of what was heard, so that the outline stands from the first word.
-    // It rises over the first moment and sinks with the last.
-    const double heard = std::accumulate(bins.begin(), bins.end(), 0.0);
-    const double whole = std::max(heard, 0.12);
-    QPolygonF points;
-    points.reserve(kBins + 2);
-    points << (output ? r.bottomRight() : r.bottomLeft());
-    for (int i = 0; i < kBins; ++i) {
-        const double smooth = (bin(i - 2) + 2.0 * bin(i - 1) + 3.0 * bin(i) + 2.0 * bin(i + 1)
-                               + bin(i + 2)) / 9.0;
-        const double height = std::tanh(smooth / whole / kSkylineFull) * kSkylineReach;
-        const double db = kMinDb + i + 0.5;
-        points << (output ? QPointF(r.right() - height * r.width(), at(0.0, db).y())
-                          : QPointF(at(db, 0.0).x(), r.bottom() - height * r.height()));
-    }
-    points << (output ? r.topRight() : r.bottomRight());
-    return points;
+    const double height = 2.0 * (kBarHeight + kBarLabel) + std::clamp(r.height() * 0.08, 13.0, 26.0);
+    return {r.left(), r.bottom() - 2.0 - height, r.width(), height};
+}
+
+QRectF CompView::bar(bool output) const
+{
+    const QRectF r = bars();
+    return {r.left(), output ? r.bottom() - kBarLabel - kBarHeight : r.top() + kBarLabel,
+            r.width(), kBarHeight};
 }
 
 // ── Painting ────────────────────────────────────────────────────────────
@@ -300,21 +333,43 @@ void CompView::paintStill(QPainter& p, const Palette& c)
     QFont small = font();
     small.setPixelSize(10);
     p.setFont(small);
+    const QFontMetricsF metrics(small);
     const double chevronX = at(threshold, 0.0).x();
     for (const int db : {-48, -36, -24, -12}) {
         const QPointF cross = at(db, db);
         p.setPen(QPen(c.line, 1.0));
         p.drawLine(QPointF(cross.x(), r.top()), QPointF(cross.x(), r.bottom()));
         p.drawLine(QPointF(r.left(), cross.y()), QPointF(r.right(), cross.y()));
-        if (std::abs(cross.x() - chevronX) > 20.0) {
+        // Clear of the threshold's chevron and of the words at the ends.
+        const double half = 0.5 * metrics.horizontalAdvance(QString::number(db));
+        if (std::abs(cross.x() - chevronX) > 20.0
+            && cross.x() - half > r.left() + metrics.horizontalAdvance(tr("Quiet")) + 6.0
+            && cross.x() + half < r.right() - metrics.horizontalAdvance(tr("Loud")) - 6.0) {
             p.setPen(c.muted);
             p.drawText(QRectF(cross.x() - 20.0, r.bottom() + 3.0, 40.0, 14.0), Qt::AlignCenter,
                        QString::number(db));
         }
     }
 
+    p.setPen(c.muted);
+    const auto end = [&](const QString& word, bool right) {
+        const double width = metrics.horizontalAdvance(word) + 2.0;
+        const QRectF box(right ? r.right() - width : r.left(), r.bottom() + 3.0, width, 14.0);
+        if (chevronX < box.left() - 8.0 || chevronX > box.right() + 8.0) {
+            p.drawText(box, Qt::AlignCenter, word);
+        }
+    };
+    end(tr("Quiet"), false);
+    end(tr("Loud"), true);
+
     p.save();
     p.setClipRect(r);
+    p.setPen(Qt::NoPen);
+    p.setBrush(withAlpha(c.lineHi, 0.45));
+    for (const bool output : {false, true}) {
+        p.drawRect(bar(output));
+    }
+    p.setBrush(Qt::NoBrush);
     // The straight line the curve leaves.
     p.setPen(QPen(withAlpha(c.lineHi, 0.9), 1.0));
     p.drawLine(at(kMinDb, kMinDb + liftDb()), at(kMaxDb, kMaxDb + liftDb()));
@@ -356,6 +411,83 @@ void CompView::paintStill(QPainter& p, const Palette& c)
     p.setBrush(Qt::NoBrush);
 }
 
+void CompView::drawBarLabels(QPainter& p, const Palette& c) const
+{
+    const QRectF r = bars();
+    QFont small = font();
+    small.setPixelSize(11);
+    p.setFont(small);
+    p.setPen(isRunning() ? c.soft : c.muted);
+    // Right of where the curve comes up.
+    const QRectF text(at(-46.0, 0.0).x() + 6.0, r.top(), r.width(), kBarLabel);
+    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, tr("Voice in"));
+    p.drawText(text.translated(0.0, r.height() - kBarLabel), Qt::AlignLeft | Qt::AlignVCenter,
+               tr("Voice out"));
+}
+
+void CompView::drawBars(QPainter& p, const Palette& c) const
+{
+    const QRectF in = bar(false);
+    const QRectF out = bar(true);
+    const auto x = [&](double db) { return at(std::clamp(db, kMinDb, kMaxDb), 0.0).x(); };
+    const double threshold = static_cast<double>(m_set.thresholdDb);
+    const double before = p.opacity();
+    p.setOpacity(before * static_cast<double>(m_heard));
+    p.setPen(Qt::NoPen);
+
+    // The whole of the voice, and its part over the threshold.
+    struct Row {
+        QRectF rect;
+        QColor color;
+        Range range;
+        double loudFrom;
+    };
+    const std::array<Row, 2> rows{{{in, c.accent, m_inRange, threshold},
+                                   {out, c.bright, m_outRange, outputDb(threshold)}}};
+    const bool loud = static_cast<double>(m_inRange.loud) > threshold;
+    for (const Row& row : rows) {
+        const double from = x(static_cast<double>(row.range.quiet));
+        const double to = std::max(from + 2.0, x(static_cast<double>(row.range.loud)));
+        p.setBrush(withAlpha(row.color, 0.42));
+        p.drawRoundedRect(QRectF(QPointF(from, row.rect.top()), QPointF(to, row.rect.bottom())),
+                          3.0, 3.0);
+        const double lit = std::max(from, x(row.loudFrom));
+        if (loud && lit < to) {
+            p.setBrush(row.color);
+            p.drawRoundedRect(QRectF(QPointF(lit, row.rect.top()), QPointF(to, row.rect.bottom())),
+                              3.0, 3.0);
+        }
+    }
+    if (loud) {
+        QPolygonF funnel;
+        funnel << QPointF(x(rows[0].loudFrom), in.bottom() + 1.0)
+               << QPointF(x(static_cast<double>(m_inRange.loud)), in.bottom() + 1.0)
+               << QPointF(std::max(x(rows[1].loudFrom), x(static_cast<double>(m_outRange.loud))),
+                          out.top() - 1.0)
+               << QPointF(x(rows[1].loudFrom), out.top() - 1.0);
+        QLinearGradient light(0.0, in.bottom(), 0.0, out.top());
+        light.setColorAt(0.0, withAlpha(c.accent, 0.34));
+        light.setColorAt(1.0, withAlpha(c.bright, 0.34));
+        p.setBrush(light);
+        p.drawPolygon(funnel);
+    }
+    p.setBrush(Qt::NoBrush);
+
+    // This moment, in both.
+    const QPointF now(x(static_cast<double>(m_level)), in.center().y());
+    const QPointF then(x(static_cast<double>(m_outputDb)), out.center().y());
+    p.setPen(QPen(withAlpha(c.hot, 0.55), 1.0));
+    p.drawLine(now, then);
+    drawGlow(p, now, 0.8);
+    drawGlow(p, then, 0.8, true);
+    p.setPen(QPen(c.ground, 1.5));
+    p.setBrush(c.hot);
+    p.drawEllipse(now, 4.2, 4.2);
+    p.drawEllipse(then, 4.2, 4.2);
+    p.setBrush(Qt::NoBrush);
+    p.setOpacity(before);
+}
+
 void CompView::paintLive(QPainter& p, const Palette& c)
 {
     const QRectF r = plot();
@@ -363,7 +495,7 @@ void CompView::paintLive(QPainter& p, const Palette& c)
     const double boxHeight = std::clamp(r.height() * 0.24, 40.0, 78.0);
     const bool high = curveDb(-34.0) > -26.0;
     const QRectF box = high
-        ? QRectF(r.left() + r.width() * 0.52, r.bottom() - boxHeight - r.height() * 0.26, 0.0, boxHeight)
+        ? QRectF(r.left() + r.width() * 0.52, bars().top() - boxHeight - 12.0, 0.0, boxHeight)
         : QRectF(r.left() + std::min(14.0, r.width() * 0.045), r.top() + 14.0, 0.0, boxHeight);
     const auto number = [&](float db) {
         if (high && isHearing()) {
@@ -384,6 +516,7 @@ void CompView::paintLive(QPainter& p, const Palette& c)
                     tr("Gain reduction"));
     };
     if (!isHearing()) {
+        drawBarLabels(p, c);
         number(0.0f);
         return;
     }
@@ -391,25 +524,8 @@ void CompView::paintLive(QPainter& p, const Palette& c)
     p.save();
     p.setClipRect(r);
 
-    // Where the voice came in, and where it went out.
-    const QPolygonF in = skyline(m_in, false);
-    const QPolygonF out = skyline(m_out, true);
-    QLinearGradient inLight(r.bottomLeft(), QPointF(r.left(), r.bottom() - kSkylineReach * r.height()));
-    inLight.setColorAt(0.0, withAlpha(c.accent, 0.04));
-    inLight.setColorAt(1.0, withAlpha(c.accent, 0.42));
-    QLinearGradient outLight(r.topRight(), QPointF(r.right() - kSkylineReach * r.width(), r.top()));
-    outLight.setColorAt(0.0, withAlpha(c.bright, 0.04));
-    outLight.setColorAt(1.0, withAlpha(c.bright, 0.42));
-    p.setPen(Qt::NoPen);
-    p.setBrush(inLight);
-    p.drawPolygon(in);
-    p.setBrush(outLight);
-    p.drawPolygon(out);
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(withAlpha(c.accent, 0.75), 1.2));
-    p.drawPolyline(in);
-    p.setPen(QPen(withAlpha(c.bright, 0.75), 1.2));
-    p.drawPolyline(out);
+    drawBars(p, c);
+    drawBarLabels(p, c);
 
     // The wedge the curve takes out, up to where the voice stands.
     const double level = std::clamp(static_cast<double>(m_level), kMinDb, kMaxDb);
@@ -470,17 +586,15 @@ void CompView::paintLive(QPainter& p, const Palette& c)
         p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
     }
 
-    // The voice's way: up from its level to the curve, and out to the right.
-    QLinearGradient up(rider, QPointF(rider.x(), r.bottom()));
-    up.setColorAt(0.0, withAlpha(c.accent, 0.9));
-    up.setColorAt(1.0, withAlpha(c.accent, 0.25));
-    p.setPen(QPen(up, 1.2));
-    p.drawLine(rider, QPointF(rider.x(), r.bottom()));
-    QLinearGradient across(rider, QPointF(r.right(), rider.y()));
-    across.setColorAt(0.0, withAlpha(c.bright, 0.25));
-    across.setColorAt(1.0, withAlpha(c.bright, 0.95));
-    p.setPen(QPen(across, 1.2));
-    p.drawLine(rider, QPointF(r.right(), rider.y()));
+    // From the voice's level in its bar up to the curve.
+    const double foot = bar(false).top();
+    if (rider.y() < foot) {
+        QLinearGradient up(rider, QPointF(rider.x(), foot));
+        up.setColorAt(0.0, withAlpha(c.accent, 0.9));
+        up.setColorAt(1.0, withAlpha(c.accent, 0.35));
+        p.setPen(QPen(up, 1.2));
+        p.drawLine(rider, QPointF(rider.x(), foot));
+    }
 
     // The curve, lit as far as the voice reaches.
     if (level > kMinDb + 1.0) {
@@ -585,6 +699,10 @@ bool CompView::event(QEvent* event)
                            "<i>Drag the chevron left/right, or grab anywhere along "
                            "the dashed guide line.</i>")
                 .arg(static_cast<double>(m_comp->thresholdDb()), 0, 'f', 1), this);
+    } else if (bars().contains(help->pos())) {
+        QToolTip::showText(help->globalPos(),
+            tr("How far your voice reaches from quiet to loud, going in and coming out: the lit "
+               "part is louder than the threshold, and the compressor makes it narrower."), this);
     } else {
         QToolTip::hideText();
         event->ignore();

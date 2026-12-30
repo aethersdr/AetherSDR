@@ -12,9 +12,12 @@ class ClientComp;
 // The compressor's picture: its curve as a line of light over the input level,
 // output level upward. The voice rides on it where the detector stands; the
 // wedge between the curve and the straight line it left is the gain reduction,
-// its arcs spreading from the knee and fading behind the voice. Along the
-// bottom stand the levels that came in over the last seconds, along the right
-// edge the levels that went out, so the squeeze shows as a narrower skyline.
+// its arcs spreading from the knee and fading behind the voice.
+//
+// Under the curve lie two bars on one scale from quiet to loud: the range the
+// voice covered over the last seconds going in, and coming out. The part over
+// the threshold is lit, and the light between the bars narrows from one to the
+// other as the compressor squeezes it. A dot in each marks this moment.
 //
 // The threshold's guide line and the knee's ring can be dragged, as on
 // ClientCompEditorCanvas.
@@ -37,6 +40,9 @@ public:
     // which is the number shown. 0 or more. The page's GR meter shows the same.
     [[nodiscard]] float reductionDb() const { return m_reductionDb; }
     [[nodiscard]] float shownReductionDb() const { return m_shownDb; }
+    // How far the voice's part over the threshold reaches, in dB: going in, or
+    // coming out.
+    [[nodiscard]] float loudSpanDb(bool output) const;
 
     [[nodiscard]] QString spokenState() const override;
     QSize sizeHint() const override { return {420, 280}; }
@@ -76,6 +82,11 @@ private:
         bool operator==(const Settings&) const = default;
     };
     using Bins = std::array<float, kBins>;
+    // From the quiet to the loud end of the voice, in dB.
+    struct Range {
+        float quiet{-60.0f};
+        float loud{-60.0f};
+    };
 
     [[nodiscard]] QRectF plot() const;
     [[nodiscard]] QPointF at(double inputDb, double levelDb) const;
@@ -89,7 +100,13 @@ private:
     [[nodiscard]] bool overThreshold(const QPointF& pos) const;
     [[nodiscard]] bool overRatio(const QPointF& pos) const;
     static void addLevel(Bins& bins, float db);
-    [[nodiscard]] QPolygonF skyline(const Bins& bins, bool output) const;
+    static Range rangeOf(const Bins& bins);
+    // The bar of the voice going in, or coming out.
+    [[nodiscard]] QRectF bar(bool output) const;
+    // Every row with its label.
+    [[nodiscard]] QRectF bars() const;
+    void drawBars(QPainter& p, const Palette& c) const;
+    void drawBarLabels(QPainter& p, const Palette& c) const;
 
     ClientComp* m_comp{nullptr};
     Settings m_set;
@@ -108,6 +125,9 @@ private:
     qint64 m_peakMs{0};
     Bins m_in{};
     Bins m_out{};
+    Range m_inRange;
+    Range m_outRange;
+    float m_heard{0.0f};        // how much of the last seconds was voice, 0..1
     std::array<float, kTrail> m_trail{};  // radii in dB, 0 for none
     int m_trailAt{0};
 

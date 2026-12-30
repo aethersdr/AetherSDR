@@ -6,6 +6,8 @@
 #include <QPixmap>
 #include <QWidget>
 
+#include <initializer_list>
+
 class QTimer;
 
 namespace AetherSDR {
@@ -80,6 +82,16 @@ protected:
     // filled from the left.
     void drawNumeral(QPainter& p, const Palette& c, const QRectF& box, const QString& number,
                      const QString& unit, const QString& caption) const;
+
+    // Names lines of light in place: each with a stroke of its color, side by
+    // side in the middle of `rect`. Where they do not fit, the short names.
+    struct Key {
+        QString text;
+        QString brief;
+        QColor color;
+    };
+    void drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
+                  std::initializer_list<Key> keys) const;
 
     void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;

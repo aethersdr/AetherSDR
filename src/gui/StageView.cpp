@@ -205,6 +205,38 @@ void StageView::drawNumeral(QPainter& p, const Palette& c, const QRectF& box,
     p.drawText(QPointF(box.left() + 1.0, base + 6.0 + QFontMetricsF(label).ascent()), caption);
 }
 
+void StageView::drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
+                         std::initializer_list<Key> keys) const
+{
+    constexpr double kStroke = 10.0;
+    constexpr double kGap = 4.0;
+    constexpr double kApart = 12.0;
+    QFont small = font();
+    small.setPixelSize(10);
+    const QFontMetricsF metrics(small);
+    const auto width = [&](bool brief) {
+        double sum = -kApart;
+        for (const Key& key : keys) {
+            sum += kStroke + kGap + metrics.horizontalAdvance(brief ? key.brief : key.text) + kApart;
+        }
+        return sum;
+    };
+    const bool brief = width(false) > rect.width();
+    double x = rect.center().x() - 0.5 * width(brief);
+    p.setFont(small);
+    for (const Key& key : keys) {
+        const QString& text = brief ? key.brief : key.text;
+        p.setPen(QPen(m_running ? key.color : c.muted, 2.0));
+        p.drawLine(QPointF(x, rect.center().y()), QPointF(x + kStroke, rect.center().y()));
+        x += kStroke + kGap;
+        const double advance = metrics.horizontalAdvance(text);
+        p.setPen(m_running ? c.soft : c.muted);
+        p.drawText(QRectF(x, rect.top(), advance + 2.0, rect.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, text);
+        x += advance + kApart;
+    }
+}
+
 // ── Painting ────────────────────────────────────────────────────────────
 
 void StageView::renderStill(const Palette& c)
