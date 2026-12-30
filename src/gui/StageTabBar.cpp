@@ -261,7 +261,7 @@ void StageTabBar::refitRows()
     }
     int twoLined = 0;
     for (const Row& r : m_stages) {
-        twoLined += r.note.isEmpty() && r.value.isEmpty() ? 0 : 1;
+        twoLined += r.note.isEmpty() ? 0 : 1;
     }
     const int entries = std::max(m_fitEntries, static_cast<int>(m_stages.size()));
     const int rows = entries + m_toggleRows;
@@ -507,10 +507,9 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
         r.note = note;
         auto* tab = qobject_cast<QPushButton*>(m_group->button(id));
         if (!tab) return;
-        const QString& second = note.isEmpty() ? r.value : note;
         // The box's own height would cap a row that has a second line.
-        if (r.check && !second.isEmpty()) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
-        tab->setText(second.isEmpty() ? r.label : r.label + QLatin1Char('\n') + second);
+        if (r.check && !note.isEmpty()) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
+        tab->setText(note.isEmpty() ? r.label : r.label + QLatin1Char('\n') + note);
         // Dimmed, never hidden: the word says why, the tone only follows it.
         ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
             ? QStringLiteral("text-align: left;")
@@ -538,21 +537,6 @@ void StageTabBar::setStageHint(int id, const QString& hint)
         tab->setToolTip(hint);
         if (r.note.isEmpty()) tab->setAccessibleDescription(hint);
     }
-}
-
-void StageTabBar::setStageValue(int id, const QString& value)
-{
-    for (Row& r : m_stages) {
-        if (r.id != id || r.value == value) continue;
-        r.value = value;
-        // As in setStageNote(): room for the second line.
-        if (r.check) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
-        auto* tab = m_group->button(id);
-        if (tab && r.note.isEmpty()) {
-            tab->setText(value.isEmpty() ? r.label : r.label + QLatin1Char('\n') + value);
-        }
-    }
-    refitRows();
 }
 
 void StageTabBar::setStageAvailable(int id, bool available)

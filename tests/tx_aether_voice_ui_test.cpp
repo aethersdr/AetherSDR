@@ -96,6 +96,7 @@ private slots:
     void theShippedDataFileRuns();
     void theCheckboxSwitchesTheStage();
     void theSliderSetsTheAmount();
+    void theRowLooksLikeEveryOther();
     void theRowIsNotPartOfTheChainOrder();
     void warnsAboutWhatTheRadioDoesAfterIt();
     void turnsTheRadiosProcessorOffOnlyWhenAsked();
@@ -167,6 +168,35 @@ void TxAetherVoiceUiTest::theSliderSetsTheAmount()
     // A profile load or BYPASS moves the control, not the other way round.
     w.audio.setClientClarityTxPercent(20);
     QCOMPARE(w.amount->value(), 20);
+}
+
+// One line and the same height, whether it is on or off; the percentage is in
+// the tooltip and for a screen reader.
+void TxAetherVoiceUiTest::theRowLooksLikeEveryOther()
+{
+    Window w;
+    QVERIFY(w.complete());
+    w.strip.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.strip));
+    auto* other = w.strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabReverb"));
+    auto* otherBox = w.strip.findChild<QCheckBox*>(QStringLiteral("aetherTxEnableReverb"));
+    QVERIFY(other && otherBox);
+    const auto boxInRow = [](const QWidget* box, const QWidget* tab) {
+        return box->mapToGlobal(QPoint()) - tab->mapToGlobal(QPoint());
+    };
+    for (const int percent : {75, 100}) {
+        w.audio.setClientClarityTxPercent(percent);
+        for (int i = 0; i < 2; ++i) {
+            w.box->click();
+            QApplication::processEvents();
+            QCOMPARE(w.tab->text(), QStringLiteral("AetherVoice"));
+            QCOMPARE(w.tab->size(), other->size());
+            QCOMPARE(boxInRow(w.box, w.tab), boxInRow(otherBox, other));
+            const QString said = QStringLiteral("%1 %").arg(percent);
+            QVERIFY(w.tab->toolTip().contains(said));
+            QVERIFY(w.tab->accessibleDescription().contains(said));
+        }
+    }
 }
 
 void TxAetherVoiceUiTest::theRowIsNotPartOfTheChainOrder()
@@ -411,6 +441,7 @@ void TxAetherVoiceUiTest::aWideFilterKeepsItOutAndSaysSo()
     QVERIFY(w.warning->text().contains(QStringLiteral("8 kHz")));
     QVERIFY(w.warning->text().contains(QStringLiteral("standing by")));
     QVERIFY(w.tab->text().contains(QStringLiteral("Standing by")));
+    QVERIFY(w.tab->accessibleDescription().contains(QStringLiteral("8 kHz")));
     // A little too wide is let through, and the narrowing still said.
     w.audio.setTxAudioPassband(50, 6500);
     QVERIFY(w.audio.clientClarityTxRuns());

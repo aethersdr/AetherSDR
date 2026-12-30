@@ -230,7 +230,6 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     addStage(Enh,     QStringLiteral("Exciter"),    makeStagePage(m_pudu));
     addStage(Reverb,  QStringLiteral("Reverb"),     makeStagePage(m_reverb));
     addStage(AetherVoice, QStringLiteral("AetherVoice"), m_aetherVoice);
-    m_tabs->setStageHint(AetherVoice, StripAetherVoicePanel::purpose());
 
     // Output and waveform share the last tab: the meter is what you read and
     // the waveform is what you read it against, so splitting them would mean
@@ -576,8 +575,11 @@ void AetherialAudioStrip::refreshAetherVoiceRow()
     m_tabs->setStageAvailable(AetherVoice, reason.isEmpty());
     if (!reason.isEmpty()) {
         m_tabs->setStageNote(AetherVoice, tr("Not available"), reason, reason);
+    } else if (m_radioReasons[AetherVoice].isEmpty()) {
+        const QString waits = m_aetherVoice->standingByReason();
+        m_tabs->setStageNote(AetherVoice, waits.isEmpty() ? QString() : tr("Standing by"), waits, {});
     }
-    m_tabs->setStageValue(AetherVoice, m_aetherVoice->tileText());
+    m_tabs->setStageHint(AetherVoice, m_aetherVoice->rowHint());
     m_tabs->refreshFromHost();
 }
 

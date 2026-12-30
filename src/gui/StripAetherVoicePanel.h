@@ -36,7 +36,9 @@ public:
     // For the stage's row: on or off and the amount.
     // What the stage does, in one line: the name alone does not say it.
     [[nodiscard]] static QString purpose();
-    [[nodiscard]] QString tileText() const;
+    [[nodiscard]] QString rowHint() const;
+    // Switched on and left out of the audio; the reason is on the page.
+    [[nodiscard]] QString standingByReason() const;
 
 signals:
     // The operator pressed "Turn PROC off".

@@ -170,16 +170,19 @@ QString StripAetherVoicePanel::purpose()
     return tr("Makes your voice easier to copy through noise, at the same peak power.");
 }
 
-QString StripAetherVoicePanel::tileText() const
+QString StripAetherVoicePanel::rowHint() const
 {
-    if (!m_audio) {
+    return m_audio ? tr("%1 Set to %2 %.").arg(purpose()).arg(m_audio->clientClarityTxPercent())
+                   : purpose();
+}
+
+QString StripAetherVoicePanel::standingByReason() const
+{
+    if (!m_audio || !unavailableReason().isEmpty() || !m_audio->clientClarityTxEnabled()
+        || m_audio->clientClarityTxRuns()) {
         return {};
     }
-    if (m_audio->clientClarityTxEnabled() && !m_audio->clientClarityTxRuns()) {
-        return tr("Standing by");
-    }
-    return (m_audio->clientClarityTxEnabled() ? tr("On · %1 %") : tr("Off · %1 %"))
-        .arg(m_audio->clientClarityTxPercent());
+    return m_warning->text().isEmpty() ? m_status->text() : m_warning->text();
 }
 
 QString StripAetherVoicePanel::guidanceFor(int percent)
