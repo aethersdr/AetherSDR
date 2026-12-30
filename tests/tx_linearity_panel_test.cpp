@@ -180,6 +180,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
     r.txCommands.clear();
+    refresh();   // the countdown ticks in real time
     check(run->text() == QLatin1String("Two-tone test"), "and is ready again");
     run->click();
     check(r.txCommands == QStringList({"transmit tune 1"}), "a second test runs");
