@@ -2,6 +2,7 @@
 
 #include "core/ThemeManager.h"
 
+#include <QEvent>
 #include <QFont>
 #include <QHeaderView>
 #include <QPainter>
@@ -225,6 +226,47 @@ void PathForecastTableView::resizeEvent(QResizeEvent* event)
     const bool scrolls = width() < kLabelWidth + PathForecastTable::kHours * kMinCellWidth;
     setFixedHeight(kHeaderHeight + PathForecastTable::kBands * kRowHeight
                    + (scrolls ? horizontalScrollBar()->sizeHint().height() : 0));
+}
+
+PathForecastFold::PathForecastFold(QWidget* parent)
+    : QToolButton(parent)
+{
+    setAutoRaise(true);
+    setFixedSize(22, 20);
+    ThemeManager::instance().applyStyleSheet(
+        this, QStringLiteral("QToolButton { border: none; padding: 0px; background: transparent; }"
+                             "QToolButton:hover, QToolButton:focus"
+                             " { background: {{color.canon.nested}}; }"));
+    setOpen(true);
+    connect(this, &QToolButton::clicked, this, [this] {
+        m_chosen = true;
+        setOpen(!m_open);
+    });
+}
+
+void PathForecastFold::setRoom(QWidget* room)
+{
+    room->installEventFilter(this);
+    setOpen(room->height() >= kRoomForTable);
+}
+
+bool PathForecastFold::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Resize && !m_chosen) {
+        setOpen(static_cast<QWidget*>(watched)->height() >= kRoomForTable);
+    }
+    return QToolButton::eventFilter(watched, event);
+}
+
+void PathForecastFold::setOpen(bool open)
+{
+    setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    setAccessibleName(open ? tr("Hide the forecast table") : tr("Show the forecast table"));
+    setToolTip(accessibleName());
+    if (m_open != open) {
+        m_open = open;
+        emit openChanged();
+    }
 }
 
 } // namespace AetherSDR

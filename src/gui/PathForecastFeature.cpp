@@ -20,15 +20,9 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace AetherSDR {
-
-namespace {
-// Of the map and table together. Below it, the table would leave a strip of map.
-constexpr int kRoomForTable = 520;
-} // namespace
 
 PathForecastFeature::PathForecastFeature(QWidget* dialog)
     : QObject(dialog)
@@ -68,10 +62,7 @@ PathForecastFeature::PathForecastFeature(QWidget* dialog)
         PathForecastSettings::setBandMeters(PathForecast::kBandMeters[static_cast<size_t>(row)]);
     });
     connect(m_power, &QSpinBox::valueChanged, this, &PathForecastFeature::enterPower);
-    connect(m_fold, &QToolButton::clicked, this, [this] {
-        m_tableWanted = !tableOpen();
-        refresh();
-    });
+    connect(m_fold, &PathForecastFold::openChanged, this, &PathForecastFeature::refresh);
     connect(m_place, &QLineEdit::editingFinished, this, &PathForecastFeature::enterDestination);
     connect(m_clear, &QPushButton::clicked, this, [this] {
         PathForecastSettings::setDestination(std::nullopt);
@@ -176,14 +167,8 @@ void PathForecastFeature::buildControls(QWidget* dialog)
 void PathForecastFeature::buildTablePanel(QWidget* dialog)
 {
     m_tablePanel = new QWidget(dialog);
-    m_fold = new QToolButton(m_tablePanel);
+    m_fold = new PathForecastFold(m_tablePanel);
     m_fold->setObjectName(QStringLiteral("pathForecastFold"));
-    m_fold->setAutoRaise(true);
-    m_fold->setFixedSize(22, 20);
-    ThemeManager::instance().applyStyleSheet(
-        m_fold, QStringLiteral("QToolButton { border: none; padding: 0px; background: transparent; }"
-                               "QToolButton:hover, QToolButton:focus"
-                               " { background: {{color.canon.nested}}; }"));
     m_title = new QLabel(m_tablePanel);
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // the legend comes first
     m_title->setObjectName(QStringLiteral("pathForecastTitle"));
@@ -212,7 +197,7 @@ void PathForecastFeature::buildTablePanel(QWidget* dialog)
 void PathForecastFeature::attach(MapDisplayWidget* map, PropForecastClient* client)
 {
     m_map = map;
-    m_tablePanel->parentWidget()->installEventFilter(this);
+    m_fold->setRoom(m_tablePanel->parentWidget());
     map->setCaption(m_caption);
     m_controller->setPropForecast(client);
     connect(map, &MapDisplayWidget::homePositionChanged, this, &PathForecastFeature::readStation);
@@ -263,20 +248,6 @@ void PathForecastFeature::readPower()
     m_power->setValue(dbm);
     m_controller->setPower(dbm);
     refresh();
-}
-
-bool PathForecastFeature::tableOpen() const
-{
-    return m_tableWanted.value_or(m_tablePanel->parentWidget()->height() >= kRoomForTable);
-}
-
-bool PathForecastFeature::eventFilter(QObject* watched, QEvent* event)
-{
-    if (event->type() == QEvent::Resize && !m_tableWanted
-        && tableOpen() != (m_fold->arrowType() == Qt::DownArrow)) {
-        refresh();
-    }
-    return QObject::eventFilter(watched, event);
 }
 
 void PathForecastFeature::setWindowOpen(bool open)
@@ -400,7 +371,7 @@ void PathForecastFeature::refresh()
     m_table->setTable(table);
     // The colors on the map need their legend whether or not there is a table.
     const bool tabled = usable && table;
-    const bool open = tableOpen();
+    const bool open = m_fold->isOpen();
     QString problem = m_entryProblem;
     if (problem.isEmpty()) {
         problem = state == PathForecastState::Calculating && destination
@@ -411,9 +382,6 @@ void PathForecastFeature::refresh()
     m_legend->setVisible(usable);
     m_table->setVisible(tabled && open);
     m_fold->setVisible(tabled);
-    m_fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-    m_fold->setAccessibleName(open ? tr("Hide the forecast table") : tr("Show the forecast table"));
-    m_fold->setToolTip(m_fold->accessibleName());
     m_tableNote->setText(problem.isEmpty() && table ? PathForecastText::area(*table) : problem);
     m_tableNote->setVisible(!m_tableNote->text().isEmpty());
     if (!tabled) {

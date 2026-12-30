@@ -118,6 +118,30 @@ private slots:
         QVERIFY(old.contains(QStringLiteral("is off")));
     }
 
+    void theTableFoldsForLackOfRoomUntilTheOperatorChooses()
+    {
+        constexpr int kTall = PathForecastFold::kRoomForTable;
+        QWidget room;
+        PathForecastFold fold(&room);
+        room.resize(800, kTall - 1);
+        room.show();
+        fold.setRoom(&room);
+        QVERIFY(!fold.isOpen());
+        QSignalSpy changed(&fold, &PathForecastFold::openChanged);
+        room.resize(800, kTall);
+        QVERIFY(fold.isOpen());
+        QCOMPARE(fold.accessibleName(), QStringLiteral("Hide the forecast table"));
+        QCOMPARE(changed.size(), 1);
+
+        fold.click();
+        QVERIFY(!fold.isOpen());
+        room.resize(800, kTall + 200);
+        QVERIFY(!fold.isOpen());
+        fold.click();
+        room.resize(800, kTall - 100);
+        QVERIFY(fold.isOpen());
+    }
+
     void areaTextSaysWhetherAnybodyIsKnown()
     {
         PathForecastTable table = flat(0.1f);

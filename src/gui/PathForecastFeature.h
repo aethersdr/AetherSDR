@@ -14,12 +14,12 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
-class QToolButton;
 
 namespace AetherSDR {
 
 class MapDisplayWidget;
 class PathForecastCaption;
+class PathForecastFold;
 class PathForecastLegend;
 class PathForecastTableView;
 
@@ -48,9 +48,6 @@ public:
     // Calculates only while the window is open.
     void setWindowOpen(bool open);
 
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
-
 private:
     void buildControls(QWidget* dialog);
     void buildTablePanel(QWidget* dialog);
@@ -59,7 +56,6 @@ private:
     void enterPower(int dbm);
     void chooseDestination(const std::optional<PathForecastPosition>& place, bool showBest);
     void readPower();
-    bool tableOpen() const;
     void readColors();
     void readStation();
     void refresh();
@@ -76,7 +72,6 @@ private:
     QString m_announced;
     int m_beaconPowerDbm{0};
     bool m_windowOpen{false};
-    std::optional<bool> m_tableWanted;  // empty: open while there is room
 
     QGroupBox* m_controls{nullptr};
     QFormLayout* m_form{nullptr};
@@ -90,7 +85,7 @@ private:
     QLabel* m_historyOffer{nullptr};
 
     QWidget* m_tablePanel{nullptr};
-    QToolButton* m_fold{nullptr};
+    PathForecastFold* m_fold{nullptr};
     QLabel* m_title{nullptr};
     QLabel* m_tableNote{nullptr};  // what the numbers are, or why there are none
     PathForecastLegend* m_legend{nullptr};

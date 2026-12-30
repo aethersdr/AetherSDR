@@ -5,6 +5,7 @@
 
 #include <QAbstractTableModel>
 #include <QTableView>
+#include <QToolButton>
 
 #include <optional>
 
@@ -58,6 +59,34 @@ private:
     PathForecastTableModel* m_model;
     QVector<PathForecastHeat::Stop> m_stops;
     bool m_quiet{false};
+};
+
+// Shows or hides the table. Until the operator uses it, the table is open while
+// there is room for it and the map.
+class PathForecastFold final : public QToolButton {
+    Q_OBJECT
+
+public:
+    // Of the map and table together. Below it, the table leaves a strip of map.
+    static constexpr int kRoomForTable = 520;
+
+    explicit PathForecastFold(QWidget* parent = nullptr);
+
+    // The widget that holds the map and the table.
+    void setRoom(QWidget* room);
+    bool isOpen() const { return m_open; }
+
+signals:
+    void openChanged();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    void setOpen(bool open);
+
+    bool m_open{true};
+    bool m_chosen{false};
 };
 
 } // namespace AetherSDR
