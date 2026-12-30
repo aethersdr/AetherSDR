@@ -69,7 +69,7 @@ FlexBackend::FlexBackend(QObject* parent)
         if (isConnected() && !connectionClosing()) {
             emit audioFrameReady(frame);
         }
-    }, &PcmFrame::clockNs, SpeakerFrameQueue::kModelBudgetMs, [](quint64 lost) {
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::Delivery::Model, [](quint64 lost) {
         qCWarning(lcAudio) << "Flex RX dropped" << lost
                            << "audio blocks before recording and decoding";
     });
