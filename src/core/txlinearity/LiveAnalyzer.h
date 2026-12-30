@@ -38,7 +38,7 @@ public:
     static constexpr double kAverageSec = 3.0;
     static constexpr double kSettleSec = 0.1;
     static constexpr double kOverloadDbfs = kFeedbackOverloadDbfs;
-    static constexpr double kCautionDbfs = 0.0;
+    static constexpr double kCautionDbfs = kFeedbackProvenDbfs;
     // Passband over floor below which spill cannot be judged.
     static constexpr double kMinRangeDb = 30.0;
 
@@ -134,6 +134,7 @@ private:
     double m_peak = 0.0;
     double m_hopRawPeak = 0.0;
     std::int64_t m_overloadUntilMs = 0;
+    double m_loudest = 0.0;   // peak power of this transmission
     double m_zeroSec = 0.0;
     double m_silentSec = 0.0;   // keyed, and no samples arrived at all
     std::uint64_t m_sequence = 0;

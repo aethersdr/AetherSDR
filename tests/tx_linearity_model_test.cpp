@@ -530,7 +530,7 @@ void overloadedRun()
     r.transmitStatus(QStringLiteral("apd"), {{"enable", "0"}, {"configurable", "1"}});
     r.ready();
     r.model.startTwoToneTest();
-    Samples hot = tones(2.0, MemoryPolynomialPa(1.0, 0.0, 0.0), 3.0);
+    Samples hot = tones(2.0, MemoryPolynomialPa(1.0, 0.0, 0.0), 150.0);
     const double rail = std::pow(10.0, txlin::kFeedbackOverloadDbfs / 20.0);
     for (auto& s : hot) { s = {std::clamp(s.real(), -rail, rail), std::clamp(s.imag(), -rail, rail)}; }
     r.play(hot);

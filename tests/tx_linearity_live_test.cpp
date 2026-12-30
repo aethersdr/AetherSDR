@@ -190,9 +190,28 @@ void badInput()
     loud.feed(silence(2.5, kNoise, 22));
     loud.analyzer.setKeyed(true);
     auto x = voice;
-    for (auto& s : x) { s *= 30.0; }
+    for (auto& s : x) { s *= 1000.0; }
     loud.feed(x);
     check(loud.snap.state == LiveState::Overloaded && !loud.snap.figuresValid, "too much level blames the receiver");
+
+    // An amplifier's -60 dB sample is stronger than nominal full scale and is
+    // measured all the same.
+    Rig strong;
+    strong.analyzer.configure(feedback());
+    strong.feed(silence(2.5, kNoise, 22));
+    strong.analyzer.setKeyed(true);
+    Rig usual;
+    usual.analyzer.configure(feedback());
+    usual.feed(silence(2.5, kNoise, 22));
+    usual.analyzer.setKeyed(true);
+    auto up = voice;
+    for (auto& s : up) { s *= 20.0; }
+    strong.feed(up);
+    usual.feed(voice);
+    check(strong.snap.peakDbfs > kFeedbackProvenDbfs && strong.snap.state == LiveState::Valid
+              && strong.snap.reason.starts_with("Strong sample (+"), "a strong sample is measured, with a caution");
+    check(usual.snap.reason.empty(), "a usual one has none");
+    near(strong.snap.occupiedHz(), usual.snap.occupiedHz(), 30.0, "and the figures are the same");
 
     Rig weak;
     weak.analyzer.configure(feedback());
@@ -253,7 +272,7 @@ void bursts()
         over.analyzer.setKeyed(true);
         auto loud = voiceWithBurst(9.0, 5.3);
         const std::size_t at = std::size_t(overloadAt * kRate);
-        loud[at] = 10.0;
+        loud[at] = 200.0;
         const auto part = [&loud](double from, double to) {
             return std::vector<std::complex<double>>(loud.begin() + std::ptrdiff_t(from * kRate),
                                                      loud.begin() + std::ptrdiff_t(to * kRate));

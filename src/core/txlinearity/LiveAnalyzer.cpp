@@ -149,6 +149,7 @@ void LiveAnalyzer::resetMeasurement()
     m_hopPeak = m_hopSum = 0.0;
     m_hopCount = 0;
     m_overloadUntilMs = 0;
+    m_loudest = 0.0;
     m_zeroSec = 0.0;
     m_silentSec = 0.0;
     m_sinceEdgeSec = 0.0;
@@ -175,6 +176,7 @@ void LiveAnalyzer::setKeyed(bool keyed)
         return;
     }
     if (keyed) {
+        m_loudest = 0.0;
         m_pauses = {};
         buildBaselineFromHistory();
     } else {
@@ -311,6 +313,7 @@ void LiveAnalyzer::push(std::span<const std::complex<float>> samples, std::int64
 void LiveAnalyzer::processHop(std::int64_t nowMs)
 {
     m_peak = std::max(m_hopRawPeak, m_peak * fromDb(-20.0 * hopSeconds()));
+    m_loudest = m_keyed ? std::max(m_loudest, m_hopRawPeak) : m_loudest;
     if (m_hopRawPeak <= 0.0) {
         m_zeroSec += hopSeconds();
     } else {
@@ -641,8 +644,8 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
     }
     if (m_keyed && nowMs < m_overloadUntilMs) {
         out.state = LiveState::Overloaded;
-        out.reason = "The feedback receiver is overloaded, so what you see may be the receiver's own "
-                     "distortion. Add attenuation";
+        out.reason = "The sample is far too strong (+" + std::to_string(std::lround(toDb(m_loudest)))
+            + " dB), so what you see may be the receiver's own distortion. Lower the RF gain or add attenuation";
         return;
     }
     if (!enough) {
@@ -666,9 +669,9 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
     }
     out.state = m_keyed ? LiveState::Valid : LiveState::Held;
     fillFigures(out, *base);
-    if (m_keyed && out.peakDbfs > kCautionDbfs) {
-        out.reason = "High feedback level. Check with 10 dB more attenuation: every level must stay "
-                     "the same relative to your signal";
+    if (m_keyed && toDb(m_loudest) > kCautionDbfs) {
+        out.reason = "Strong sample (+" + std::to_string(std::lround(toDb(m_loudest)))
+            + " dB). Lower the RF gain by 8 dB to check: the figures should stay the same";
     }
 }
 

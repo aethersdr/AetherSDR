@@ -71,17 +71,17 @@ The Power Genius XL has a -60 dB sample output for this. It goes to a receive-on
 | 500 W | +57 dBm | -3 dBm |
 | 1500 W | +62 dBm | +2 dBm |
 
-The feedback cable must go to a port that cannot transmit. If the check says the receiver is overloaded, lower that panadapter's RF gain first.
+The feedback cable must go to a port that cannot transmit. If the check says the sample is far too strong, lower that panadapter's RF gain first.
 
 ### Make sure you are measuring the transmitter
 
-An overloaded receiver makes distortion of its own that looks exactly like yours. The check refuses to show figures when the level is clearly too high, but it cannot see every case. Test it once for each setup:
+An overloaded receiver makes distortion of its own that looks exactly like yours. The check refuses to show figures when the level is far too high, but it cannot see every case. With a strong sample it shows the figures and says **Strong sample**. That is normal behind an amplifier, and a reason to test the setup once:
 
 1. Note the figures while you transmit.
-2. Add 10 dB of attenuation in the feedback path.
+2. Lower the panadapter's **RF Gain** by 8 dB, or add about 10 dB of attenuation in the feedback path.
 3. Transmit the same way again.
 
-Everything should drop by 10 dB together, so the spill **relative to your signal** stays the same. If it improves, the receiver was making part of it. Keep the extra attenuation.
+The spill **relative to your signal** should stay the same. If it improves, the receiver was making part of it. Keep the lower gain or the extra attenuation.
 
 ## Using the live view
 

@@ -82,10 +82,14 @@ struct CaptureFrame {
     bool silent = false;
 };
 
-// Peak level above which feedback is refused. Clean bench captures on one
-// FLEX-8600 reached +13 dB over nominal full scale, so 0 dB is no proof of
-// clipping and anything higher is unproven.
-inline constexpr double kFeedbackOverloadDbfs = 13.0;
+// Peak levels of the feedback, over the nominal full scale of 32768. The
+// samples are floats and go far beyond it. The strongest clean capture on a
+// FLEX-8600 (50 W, a -60 dB sample into RX_A) peaked 13 dB over it, about
+// -13 dBm at the port. Above that the figures stand, with a caution.
+inline constexpr double kFeedbackProvenDbfs = 13.0;
+// Refused above this: about +8 dBm at the port by the same scale, where the
+// FLEX-6500 and 6700 overload. 1500 W through a -60 dB sample is about 28.
+inline constexpr double kFeedbackOverloadDbfs = 34.0;
 
 // ── Measurement results ─────────────────────────────────────────────────────
 
