@@ -843,7 +843,6 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     }
 
     // Demo mode noise control — shown only while the demo radio is connected
-    // (MainWindow calls setAppletVisible("DEMO", isSyntheticDemo)). RFC #4288.
     m_demoApplet = new DemoApplet;
     {
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,

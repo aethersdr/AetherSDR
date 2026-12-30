@@ -37,12 +37,13 @@ class RadioConnection : public QObject {
     friend class TuneOutputControlTestAccess;
     friend class LanUdpKeepaliveTestAccess;
     friend class RadioAdministrationTestAccess;
-    friend class FlexLanSession;
+    bool m_testTransport{false};
     std::function<bool(const RadioInfo&)> m_connectForTest;
     std::function<void(quint32, const QString&)> m_commandSinkForTest;
 
 public:
     explicit RadioConnection(QObject* parent = nullptr);
+    bool usesTestTransport() const { return m_testTransport; }
     ~RadioConnection() override;
 
     ConnectionState state() const       { return m_state.load(); }

@@ -94,6 +94,7 @@ public:
         RadioConnection* wire = backend.connection();
         QMetaObject::invokeMethod(wire, [wire] {
             wire->m_connectForTest = [wire](const RadioInfo& info) {
+                wire->m_testTransport = info.bindSettings.mode != RadioBindMode::Explicit;
                 // The explicit-source failure cases exercise production validation
                 // with NoDialSocket installed. All other attempts stay in memory.
                 if (info.bindSettings.mode == RadioBindMode::Explicit) { return false; }
@@ -724,6 +725,26 @@ private slots:
         QVERIFY(!model.backend()->connectionSession());
         drain(wire);
         QVERIFY(model.isWan());
+        model.disconnectFromRadio();
+    }
+
+    void reservedDemoIdentityFailsWithoutDialing()
+    {
+        std::atomic<int> attempts{0};
+        RadioModel model;
+        auto* backend = dynamic_cast<FlexBackend*>(model.backend());
+        QVERIFY(backend);
+        RadioConnectionSessionTestAccess::installNoDialSocket(*backend->connection(), attempts);
+        QSignalSpy errors(&model, &RadioModel::connectionError);
+        RadioInfo selected = demoInfo();
+        selected.family = QStringLiteral("flex");
+        model.connectToRadio(selected);
+        QTRY_COMPARE(errors.size(), 1);
+        QCOMPARE(attempts.load(), 0);
+        QVERIFY(!model.isConnected());
+        QVERIFY(!model.backend()->connectionSession());
+        model.connectToRadio(demoInfo());
+        QTRY_VERIFY(model.isConnected());
         model.disconnectFromRadio();
     }
 

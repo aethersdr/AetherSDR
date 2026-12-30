@@ -276,6 +276,7 @@ int main(int argc, char** argv)
         // before the main thread can consume it.
         std::printf("-- deterministic stale-status injection\n");
         g_phase.store("inject");
+        quint64 outgoingEpoch = 0;
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "inject: simulator connected");
         spin(300);
@@ -284,6 +285,18 @@ int main(int argc, char** argv)
             const auto session = outgoing->connectionSession();
             check(session && model.slice(0), "inject: the simulator has a live session and slice");
             if (session) {
+                outgoingEpoch = session->epoch;
+                if (SliceModel* slice = model.slice(0)) {
+                    const double dial = slice->frequency();
+                    check(slice->frequencyReportedKnown(), "malformed: valid initial report");
+                    outgoing->invokeExtension("sim", "malformed", 1);
+                    check(model.slice(0) == slice && slice->frequency() == dial
+                          && !slice->frequencyReportedKnown(),
+                          "malformed: VFO unchanged and reported frequency unknown");
+                    outgoing->setSliceFrequency(0, 7'100'000);
+                    check(model.slice(0) == slice && slice->frequencyReportedKnown(),
+                          "malformed: valid report restores knowledge");
+                }
                 SliceObservation removed;
                 removed.sliceId = 0;
                 removed.ownerHandle = session->clientHandle;
@@ -294,6 +307,9 @@ int main(int argc, char** argv)
             }
         }
         switchTo(model, QStringLiteral("hl2"), rebuilt);   // no spin in between
+        // Independent producers can reuse an epoch. Only the receiver
+        // generation can distinguish the queued removal in this case.
+        emit model.backend()->connectionSessionStarting(outgoingEpoch);
         {
             QSignalSpy added(&model, &RadioModel::sliceAdded);
             QSignalSpy removed(&model, &RadioModel::sliceRemoved);

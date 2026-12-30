@@ -48,8 +48,8 @@ public:
     // Refuse the given epoch from now on, if it is still the current one.
     void retire(quint64 epoch);
     quint64 epoch() const { return m_epoch; }
-    // Replay can retain lifecycle decoding while suppressing control values.
-    void setDecodeValues(bool on) { m_decodeValues = on; }
+    // Decoder tests can retain lifecycle decoding while suppressing control values.
+    void setDecodeValuesForTest(bool on) { m_decodeValues = on; }
     // "memory N [words…]" → the slot index and its key/values, with trailing
     // bare words folded in; nullopt when the index does not parse.
     static std::optional<std::pair<int, QMap<QString, QString>>>

@@ -127,7 +127,7 @@ private:
     // fault drives AE down a fail-closed path; nothing here can key TX.
     //   swr <ratio>  high reflected power (SWR protection / fold-back)
     //   dropslice    remove the active slice     stallscope  stop spectrum/waterfall
-    //   disconnect   force a mid-op disconnect   malformed   garbled status line
+    //   disconnect   force a mid-op disconnect   malformed   non-finite slice frequency
     //   clear        cancel active faults
     // Returns true if the verb was a recognized fault.
     bool applyFault(const QString& fault, const QVariant& arg);

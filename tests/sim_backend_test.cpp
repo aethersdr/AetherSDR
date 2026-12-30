@@ -17,6 +17,7 @@
 #include <QTimer>
 
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -543,8 +544,11 @@ void testPanReuseAndFaults()
     QSignalSpy changes(&sim, &SimBackend::sliceChanged);
     QSignalSpy results(&sim, &SimBackend::extensionResult);
     sim.invokeExtension("sim", "malformed", 1);
-    report("invalid report rejected before publication", results.size() == 1
-           && reports.isEmpty() && changes.isEmpty());
+    report("malformed sends one invalid observation", results.size() == 1
+           && reports.size() == 1 && changes.isEmpty()
+           && std::isnan(reports.first().first().value<AetherSDR::SliceObservation>()
+                             .values.frequency.value_or(0.0)));
+    reports.clear();
     sim.invokeExtension("sim", "dropslice", 2);
     sim.invokeExtension("sim", "clear", 3);
     sim.setSliceFrequency(0, 7'100'000);

@@ -189,7 +189,7 @@ Because you disconnected yourself, AetherSDR does not reconnect to the demo the 
 
 ## Going further
 
-- **Fault injection:** the **Fault Injection** row in the Demo Noise applet shows how AetherSDR handles trouble: a high SWR, a dropped slice, a stalled spectrum, a lost connection or a malformed message. **Clear** undoes them. A dropped slice comes back only after you disconnect and reconnect. See [Demo Mode](./demo-mode.md).
+- **Fault injection:** the **Fault Injection** row in the Demo Noise applet shows how AetherSDR handles trouble: a high SWR, a dropped slice, a stalled spectrum, a lost connection or an invalid frequency report. **Clear** resets high SWR and restarts a stalled spectrum. A dropped slice and its audio return when you reconnect. A valid frequency report clears the invalid reading. See [Demo Mode](./demo-mode.md).
 - **Other presets:** **storm**, **night-40m** and **cw-in-noise** each set up a different band to practise on.
 - **Your own radio:** connect it with [First Connection](./first-connection.md), then work through [Before You Transmit](./before-you-transmit.md) before you key up for the first time.
 

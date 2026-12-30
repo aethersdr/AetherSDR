@@ -202,7 +202,7 @@ private slots:
     void valueDecodingCanBeOff()
     {
         FlexStatusIngress ingress;
-        ingress.setDecodeValues(false);
+        ingress.setDecodeValuesForTest(false);
         QSignalSpy transmit(&ingress, &FlexStatusIngress::transmitChanged);
         QSignalSpy dax(&ingress, &FlexStatusIngress::daxTxStreamChanged);
         QSignalSpy accepted(&ingress, &FlexStatusIngress::lineAccepted);

@@ -825,14 +825,16 @@ void SimBackend::injectDropSlice()
 
 bool SimBackend::injectMalformedStatus()
 {
-    // Exercise the same validation as the initial authoritative report.
-    SliceDelta invalid;
-    invalid.frequency = std::numeric_limits<double>::quiet_NaN();
-    invalid.mode = m_sliceMode;
-    invalid.filterLow = m_filterLowHz;
-    invalid.filterHigh = m_filterHighHz;
-    invalid.inUse = true;
-    return !publishSlice(invalid);
+    // Only the fault bypasses publishSlice so the model sees an invalid
+    // report without changing the signal source or the authoritative VFO.
+    if (!isConnected() || !m_session.sliceLive) { return false; }
+    SliceObservation slice;
+    slice.sliceId = kSliceId;
+    slice.ownerHandle = kClientHandle;
+    slice.statusEpoch = m_session.epoch;
+    slice.values.frequency = std::numeric_limits<double>::quiet_NaN();
+    emit sliceObserved(slice);
+    return true;
 }
 
 QString SimBackend::wirePanIdFor(int index)

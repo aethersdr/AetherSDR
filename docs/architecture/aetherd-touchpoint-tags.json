@@ -1519,7 +1519,7 @@
  },
  "core/backends/sim/DemoRadioConstants.h": {
   "tag": "vendor(sim)",
-  "note": "Backend-only Demo identity, synthetic Flex waterfall rate and pan span; shared compatibility data, not a general engine API.",
+  "note": "Backend-only Demo identity, waterfall rate and pan span; shared compatibility data, not a general engine API.",
   "split": "",
   "confidence": "high"
  },
