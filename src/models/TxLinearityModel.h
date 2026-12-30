@@ -43,9 +43,8 @@ public:
         Connected,
     };
     struct FeedbackChoice {
-        QString panId;
-        QString label;       // "ANT1, 14.200 MHz"
-        QString antenna;
+        QString antenna;     // the receive input, "RX_A"
+        QString panId;       // the panadapter that listens on it at the transmit frequency, or empty
         bool transmitAntenna{false};
         QString blocked;     // why it cannot be chosen, or empty
     };
@@ -116,10 +115,25 @@ public:
     [[nodiscard]] const txlin::LiveSnapshot& live() const { return *m_live; }
     [[nodiscard]] const Feedback& feedback() const { return m_feedback; }
     [[nodiscard]] QList<FeedbackChoice> feedbackChoices() const;
-    // The operator's choice. Kept until disconnected, the antenna changes or
-    // the radio goes; the stream itself is held only while a view is visible.
+    // Opening a view starts it by itself, on the panadapter that listens on the
+    // transmit antenna. Kept until disconnected, the antenna changes or the
+    // radio goes; the stream itself is held only while a view is visible.
     bool connectFeedback(const QString& panId);
+    // The antenna the transmit slice transmits on. Choosing another keys nothing
+    // and is refused while transmitting; a dummy-load confirmation ends with it.
+    [[nodiscard]] QStringList transmitOutputs() const;
+    [[nodiscard]] QString transmitOutput() const;
+    bool chooseTransmitOutput(const QString& antenna);
+    [[nodiscard]] bool transmitting() const;
+    // The operator's choice of a receive input. Without a panadapter there it
+    // opens one, and closes it again when another choice is made. Transmit and
+    // receive antennas of the operator's own slices stay as they are.
+    bool chooseFeedbackInput(const QString& antenna);
+    [[nodiscard]] QString feedbackInput() const
+    { return m_target ? m_target->antenna : m_openingInput; }
+    // The operator wants AetherTX's own output: it no longer starts by itself.
     void disconnectFeedback();
+    [[nodiscard]] QString feedbackPanId() const { return m_target ? m_target->panId : QString(); }
 
     [[nodiscard]] const Diagnostic& diagnostic() const { return m_diagnostic; }
     [[nodiscard]] bool loadConfirmed() const { return m_controller.safety().dummyLoadConfirmed(); }
@@ -208,7 +222,20 @@ private:
     txlin::LiveConfig m_liveConfig;
 
     Feedback m_feedback;
+    void startFeedbackByItself();
+    bool openFeedbackPan(const QString& antenna);
+    void feedbackPanMoved();
+    void closeFeedbackPan();
+    void followCarrier();
+    void noteAntennas();
     std::optional<FeedbackTarget> m_target;
+    bool m_feedbackDeclined{false};   // by the operator, until they ask for it
+    bool m_feedbackTried{false};      // once for each opening and each connection
+    QString m_openingInput;                    // its panadapter is on the way
+    QPointer<PanadapterModel> m_openedPan;     // opened here, so closed here
+    QTimer* m_openingDeadline{nullptr};
+    double m_followedHz{0.0};
+    QStringList m_knownAntennas;
     std::unique_ptr<DaxIqChannelLease> m_lease;
     QPointer<PanadapterModel> m_feedbackPan;
     QMetaObject::Connection m_panAntennaConn;

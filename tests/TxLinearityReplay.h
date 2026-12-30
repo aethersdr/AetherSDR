@@ -74,7 +74,9 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     AetherSDR::TxLinearityModel model{radio};
 
     // `stepped` false: the real threads and timers, in real time.
-    explicit TxLinearityReplay(bool stepped = true) : m_stepped(stepped)
+    // `automatic` false: the operator asked for AetherTX's own output, so the
+    // feedback waits for connectFeedback().
+    explicit TxLinearityReplay(bool stepped = true, bool automatic = false) : m_stepped(stepped)
     {
         using namespace AetherSDR;
         backend->setTxCommandSinkForTest([this](const QString& command, const TxCoordinator::Command&) {
@@ -131,6 +133,9 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         model.setAetherTxInPath([this] { return aetherTxInPath; });
         if (m_stepped) {
             model.setStepped([this] { return nowMs; });
+        }
+        if (!automatic) {
+            model.disconnectFeedback();
         }
         clear();
         txCommands.clear();

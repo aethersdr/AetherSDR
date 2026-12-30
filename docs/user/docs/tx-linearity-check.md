@@ -42,11 +42,24 @@ With **BYPASS** on, AetherTX's output is your unprocessed microphone, and that i
 
 ### Set up feedback from the radio
 
-1. Open a panadapter centered near your transmit frequency.
-2. Give it an antenna port that hears your transmitter (see below).
-3. In the **Linearity** tab, choose that panadapter and press **Use as feedback**.
+Two lists at the bottom of the **Linearity** tab say how your signal travels:
 
-The check then uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed. It never switches antennas or full duplex for you. **Stop feedback** ends it.
+- **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing, but it does cancel a dummy-load confirmation.
+- **Sampler input** is the port the sample of your signal comes back on.
+
+For an amplifier with its sample connected to the radio, that is for example **ANT1** and **RX_A**.
+
+| Sampler input | Use it for |
+|---|---|
+| Your transmit antenna, such as **ANT1** | The radio's own output, with no cable |
+| A receive port, such as **RX_A** | A sample from after your amplifier |
+| **None (audio only)** | The audio leaving the app |
+
+On a FlexRadio on your own network, opening the tab starts with your transmit antenna by itself. Over SmartLink, choose an input first.
+
+If no panadapter listens on the input you choose, the check opens one at your transmit frequency. It closes that panadapter when you choose something else. The receive antennas of your slices and full duplex stay as they are.
+
+The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed.
 
 While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
 
@@ -54,20 +67,19 @@ A panadapter on the transmit antenna can hear the radio's own output with no cab
 
 :::danger[A transmitter can destroy a receiver input]
 
-Never connect a transmitter or an amplifier to a receive port directly. Use a directional coupler or an RF sampler **and** a fixed attenuator rated for the power, and work out the level before you connect anything. Keep the peak level at the receive port at or below **-20 dBm**, and check your radio's manual for its own limit.
+Never connect a transmitter or an amplifier to a receive port directly. Use the amplifier's own sample output, a directional coupler or an RF sampler, and check your radio's manual for the level its receive port accepts.
 
 :::
 
-Work out the attenuation from the peak power:
+The Power Genius XL has a -60 dB sample output for this. It goes to a receive-only port of the radio, such as **RX A**. A -60 dB sample gives this level at the port:
 
-| Peak power | Level | Total attenuation for -20 dBm |
+| Peak power | Level | After a -60 dB sample |
 |---|---|---|
-| 5 W | +37 dBm | 57 dB |
-| 25 W | +44 dBm | 64 dB |
-| 100 W | +50 dBm | 70 dB |
-| 1500 W | +62 dBm | 82 dB |
+| 100 W | +50 dBm | -10 dBm |
+| 500 W | +57 dBm | -3 dBm |
+| 1500 W | +62 dBm | +2 dBm |
 
-The total is the coupler's coupling plus the attenuator. The feedback cable must go to a port that cannot transmit.
+The feedback cable must go to a port that cannot transmit. If the check says the receiver is overloaded, lower that panadapter's RF gain first.
 
 ### Make sure you are measuring the transmitter
 
@@ -122,7 +134,7 @@ Use a dummy load. The test keys the radio at its **Tune** power for up to 10 sec
 
 The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass through AetherTX**, so the test says nothing about your compressor, AetherVoice or microphone. It checks the radio and the amplifier.
 
-1. Set up feedback, and set the radio's Tune power to a low value.
+1. Set the radio's Tune power to a low value.
 2. Press **Two-tone test...**.
 3. Tick the box to confirm the dummy load. It is needed again before every test, and after five minutes or any change of frequency (more than 1 kHz), mode, transmit slice, transmit antenna or radio.
 4. Press **Transmit test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
@@ -178,7 +190,7 @@ Read the line under the source; it says why. Common reasons:
 
 1. Check that the panadapter has no IQ channel of its own: set **IQ Ch** to **None** in its DAX flyout.
 2. Check in the **DAX IQ** applet that at least one of the four channels is free.
-3. Choose the panadapter and press **Use as feedback** again.
+3. Choose the **Sampler input** again.
 
 ### The Transmit test button is dimmed
 

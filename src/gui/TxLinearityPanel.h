@@ -59,8 +59,8 @@ private:
     QLabel* m_power{nullptr};
     QLabel* m_floor{nullptr};
     QLabel* m_events{nullptr};
-    QComboBox* m_feedbackChoice{nullptr};
-    QPushButton* m_feedbackButton{nullptr};
+    QComboBox* m_outputChoice{nullptr};     // where the radio transmits
+    QComboBox* m_feedbackChoice{nullptr};   // where its sample comes in
     QLabel* m_feedbackText{nullptr};
     QPushButton* m_openTest{nullptr};
 

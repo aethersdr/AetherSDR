@@ -4,12 +4,14 @@
 #include "CanonScrollBarStyle.h"
 #include "TxLinearityLiveView.h"
 #include "TxLinearitySpectrumView.h"
+#include "ComboStyle.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 #include "models/TxLinearityModel.h"
 
 #include <QAccessible>
 #include <QCheckBox>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QDateTime>
 #include <QEvent>
@@ -21,6 +23,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -224,32 +227,66 @@ QWidget* TxLinearityPanel::buildLivePage(bool compact)
     m_feedbackText = label(page, tr("Feedback from the radio"));
     m_feedbackText->setObjectName(QStringLiteral("txLinearityFeedbackText"));
     col->addWidget(m_feedbackText);
-    auto* feedback = compact ? static_cast<QBoxLayout*>(new QVBoxLayout)
+    // Where the radio transmits, and where its sample comes back in.
+    auto* antennas = compact ? static_cast<QBoxLayout*>(new QVBoxLayout)
                              : static_cast<QBoxLayout*>(new QHBoxLayout);
-    m_feedbackChoice = new QComboBox(page);
-    m_feedbackChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_feedbackChoice->setObjectName(QStringLiteral("txLinearityFeedbackChoice"));
-    m_feedbackChoice->setAccessibleName(tr("Panadapter that hears the radio's output"));
-    m_feedbackButton = new QPushButton(tr("Use as feedback"), page);
-    m_feedbackButton->setObjectName(QStringLiteral("txLinearityFeedbackButton"));
-    feedback->addWidget(m_feedbackChoice, 1);
-    feedback->addWidget(m_feedbackButton);
+    const auto choice = [&](const QString& name, const QString& objectName, int stretch) {
+        auto* pair = new QHBoxLayout;
+        QLabel* text = label(page, name);
+        text->setText(name);
+        text->setWordWrap(false);
+        auto* combo = new QComboBox(page);
+        applyComboStyle(combo, QStringLiteral(
+            "QComboBox { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
+            " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px;"
+            " padding: 3px 2px 3px 9px; }"
+            "QComboBox:hover { border-color: {{color.canon.cyan}}; }"
+            "QComboBox:focus { border: 2px solid {{color.canon.ink}}; padding: 2px 1px 2px 8px; }"
+            "QComboBox:disabled { color: {{color.canon.muted}}; border-color: {{color.canon.line}}; }"
+            "QComboBox QAbstractItemView { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
+            " border: 1px solid {{color.canon.lineHi}}; padding: 0; outline: none; }"
+            "QComboBox QAbstractItemView::item { min-height: 22px; padding: 0 8px; }"
+            "QComboBox QAbstractItemView::item:selected { background: {{color.canon.cyan}};"
+            " color: {{color.canon.onAccent}}; }"));
+        // The open list: lines that follow the style sheet, and a frame that is
+        // not left white.
+        combo->setItemDelegate(new QStyledItemDelegate(combo));
+        ThemeManager::instance().applyStyleSheet(combo->view()->parentWidget(), QStringLiteral(
+            "background: {{color.canon.nested}}; border: none;"));
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(6);
+        combo->setObjectName(objectName);
+        combo->setAccessibleName(name);
+        text->setBuddy(combo);
+        pair->addWidget(text);
+        pair->addWidget(combo, 1);
+        antennas->addLayout(pair, stretch);
+        return combo;
+    };
+    m_outputChoice = choice(tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 2);
+    m_feedbackChoice = choice(tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 3);
     if (compact) {
-        feedback->addWidget(m_openTest);
+        antennas->addWidget(m_openTest);
     }
-    col->addLayout(feedback);
+    col->addLayout(antennas);
 
-    connect(m_feedbackButton, &QPushButton::clicked, this, [this] {
+    connect(m_outputChoice, &QComboBox::activated, this, [this](int index) {
+        if (m_model) {
+            m_model->chooseTransmitOutput(m_outputChoice->itemData(index).toString());
+            updateFeedback();
+        }
+    });
+    connect(m_feedbackChoice, &QComboBox::activated, this, [this](int index) {
         if (!m_model) {
             return;
         }
-        const auto state = m_model->feedback().state;
-        if (state == TxLinearityModel::FeedbackState::Connected
-            || state == TxLinearityModel::FeedbackState::Connecting) {
+        const QString input = m_feedbackChoice->itemData(index).toString();
+        if (input.isEmpty()) {
             m_model->disconnectFeedback();
-        } else {
-            m_model->connectFeedback(m_feedbackChoice->currentData().toString());
+        } else if (input != m_model->feedbackInput()) {
+            m_model->chooseFeedbackInput(input);
         }
+        updateFeedback();   // the list shows what is in use, also after a refusal
     });
     connect(m_openTest, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(1); });
     return page;
@@ -495,24 +532,38 @@ void TxLinearityPanel::updateFeedback()
     using State = TxLinearityModel::FeedbackState;
     const TxLinearityModel::Feedback& f = m_model->feedback();
     setSpoken(m_feedbackText, f.text, /*announce=*/true);
-    const bool inUse = f.state == State::Connected || f.state == State::Connecting;
-    {
-        const QSignalBlocker block(m_feedbackChoice);
-        const QString current = m_feedbackChoice->currentData().toString();
-        m_feedbackChoice->clear();
-        for (const TxLinearityModel::FeedbackChoice& c : m_model->feedbackChoices()) {
-            m_feedbackChoice->addItem(c.transmitAntenna ? tr("%1 (transmit antenna)").arg(c.label)
-                                                        : c.label, c.panId);
+    // An open list keeps its lines: only a real change makes new ones.
+    const auto fill = [](QComboBox* combo, const QStringList& names, const QStringList& values,
+                         const QString& current) {
+        const QSignalBlocker block(combo);
+        bool same = names.size() == combo->count();
+        for (int i = 0; same && i < names.size(); ++i) {
+            same = combo->itemText(i) == names[i];
         }
-        m_feedbackChoice->setCurrentIndex(std::max(0, m_feedbackChoice->findData(current)));
+        if (!same) {
+            combo->clear();
+            for (int i = 0; i < names.size(); ++i) {
+                combo->addItem(names[i], values[i]);
+            }
+        }
+        combo->setCurrentIndex(std::max(0, int(values.indexOf(current))));
+    };
+    const QStringList outputs = m_model->transmitOutputs();
+    fill(m_outputChoice, outputs, outputs, m_model->transmitOutput());
+    QStringList inputs;
+    for (const TxLinearityModel::FeedbackChoice& c : m_model->feedbackChoices()) {
+        inputs += c.antenna;
     }
+    fill(m_feedbackChoice, QStringList{tr("None (audio only)")} + inputs, QStringList{QString()} + inputs,
+         m_model->feedbackInput());
     const bool running = m_model->diagnostic().state == TxLinearityModel::TestState::Running;
-    const bool supported = f.state != State::Unsupported && m_feedbackChoice->count() > 0;
+    const bool supported = f.state != State::Unsupported && m_feedbackChoice->count() > 1;
     const QString why = running ? tr("A test is running.")
         : f.state == State::Unsupported ? f.text : tr("Open a panadapter first.");
-    setUsable(m_feedbackChoice, supported && !inUse && !running, inUse ? tr("Stop using this feedback first.") : why);
-    m_feedbackButton->setText(inUse ? tr("Stop feedback") : tr("Use as feedback"));
-    setUsable(m_feedbackButton, supported && !running, why);
+    setUsable(m_feedbackChoice, supported && !running, why);
+    const bool onAir = m_model->transmitting();
+    setUsable(m_outputChoice, !outputs.isEmpty() && !running && !onAir,
+              running || onAir ? tr("Stop transmitting first.") : tr("Choose a transmit slice first."));
 }
 
 // The key that started the test stops it, and in a scrolled column the button

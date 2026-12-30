@@ -128,6 +128,141 @@ void liveNeverKeys()
     check(silentWire(r), "a whole live over wrote nothing to the radio");
 }
 
+// Opening the check is enough: the radio's output is heard without a click.
+void feedbackStartsByItself()
+{
+    const auto asked = [](const TxLinearityReplay& r) {
+        const QStringList sent = r.backend->commands();
+        return std::count_if(sent.begin(), sent.end(), [](const QString& c) {
+            return c.startsWith(QLatin1String("stream create type=dax_iq"));
+        });
+    };
+    using Feedback = TxLinearityModel::FeedbackState;
+    QObject view;
+    {
+        TxLinearityReplay r(true, true);
+        check(asked(r) == 0, "nothing is asked for while no view is open");
+        r.model.setViewVisible(&view, true);
+        check(asked(r) == 1 && r.model.feedbackPanId() == r.pan, "opening the check starts the feedback");
+        const QStringList sent = r.backend->commands();
+        check(r.txCommands.isEmpty() && std::none_of(sent.begin(), sent.end(), [](const QString& c) {
+                  return c.contains(QLatin1String("xmit")) || c.contains(QLatin1String("tune"))
+                      || c.contains(QLatin1String("full_duplex")) || c.contains(QLatin1String("ant"));
+              }), "and touches no key, no full duplex and no antenna");
+        r.answerStream(0x120);
+        r.play(TxLinearityReplay::noise(0.3));
+        check(r.model.feedback().state == Feedback::Connected, "and it is heard");
+        // Audio only stays audio only.
+        r.model.disconnectFeedback();
+        r.clear();
+        r.model.setViewVisible(&view, false);
+        r.model.setViewVisible(&view, true);
+        check(asked(r) == 0 && r.model.feedback().state == Feedback::NotSetUp,
+              "the operator who chose audio only is not overruled");
+        check(r.model.connectFeedback(r.pan) && asked(r) == 1, "until they ask for the radio again");
+        r.model.setViewVisible(&view, false);
+    }
+    {
+        TxLinearityReplay r(true, true);
+        r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", "RX_A"}});
+        r.clear();
+        r.model.setViewVisible(&view, true);
+        check(asked(r) == 0, "a panadapter on another antenna is the operator's to choose");
+        r.model.setViewVisible(&view, false);
+    }
+    {
+        TxLinearityReplay r(true, true);
+        r.key(true);
+        r.clear();
+        r.model.setViewVisible(&view, true);
+        check(asked(r) == 0, "nothing is changed in the middle of a transmission");
+        r.key(false);
+        check(asked(r) == 1, "it starts after it");
+        r.model.setViewVisible(&view, false);
+    }
+    {
+        // A refusal is not asked again and again.
+        TxLinearityReplay r(true, true);
+        r.model.setViewVisible(&view, true);
+        r.answerStream(0x120);
+        r.remove(r.pan);
+        r.clear();
+        r.publish(r.pan);
+        r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", "ANT1"}});
+        r.transmitStatus(QStringLiteral("transmit"), {{"rfpower", "40"}});
+        check(asked(r) == 0, "lost feedback is not taken again by itself");
+        r.model.setViewVisible(&view, false);
+    }
+}
+
+// Transmitting on one antenna and listening on another, as with an amplifier's sample.
+void anotherInput()
+{
+    using Feedback = TxLinearityModel::FeedbackState;
+    const QString opened = QStringLiteral("0x40000009");
+    QObject view;
+    TxLinearityReplay r(true, true);
+    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"ant_list", "ANT1,ANT2,RX_A,RX_B"}});
+    r.model.setViewVisible(&view, true);
+    r.answerStream(0x120);
+    QStringList inputs;
+    for (const auto& c : r.model.feedbackChoices()) { inputs << c.antenna; }
+    check(inputs == QStringList({"ANT1", "ANT2", "RX_A", "RX_B"}), "every receive input of the radio can be chosen");
+
+    const auto answerCreate = [&] {
+        for (std::size_t i = r.backend->writes.size(); i-- > 0;) {
+            if (r.backend->writes[i].command.startsWith(QLatin1String("display panafall create"))) {
+                r.backend->answer(i, {RadioControlReply::Kind::Accepted, 0, QStringLiteral("%1,0x42000009").arg(opened)});
+                r.publish(opened, QStringLiteral("0x42000009"));
+                QCoreApplication::sendPostedEvents();
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto sent = [&](const QString& part) {
+        const QStringList all = r.backend->commands();
+        return std::any_of(all.begin(), all.end(), [&](const QString& c) { return c.contains(part); });
+    };
+    r.clear();
+    check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && answerCreate(), "an input nothing listens on gets a panadapter");
+    check(sent(QStringLiteral("%1 rxant=RX_A").arg(opened)) && sent(QStringLiteral("center=14.112")), "on that input and on the transmit frequency");
+    check(!sent(QStringLiteral("slice set")) && !sent(QStringLiteral("txant")) && !sent(QStringLiteral("full_duplex"))
+              && !sent(r.pan + QStringLiteral(" rxant")) && r.txCommands.isEmpty(),
+          "the operator's own antennas stay as they are, and nothing is keyed");
+    r.status(QStringLiteral("display pan %1").arg(opened), {{"rxant", "RX_A"}, {"center", "14.112"}});
+    check(r.model.feedbackPanId() == opened && r.model.feedbackInput() == QLatin1String("RX_A"), "it becomes the feedback");
+    check(r.radio.txSlice()->txAntenna() == QLatin1String("ANT1"), "while transmitting stays on ANT1");
+
+    r.clear();
+    check(r.model.chooseFeedbackInput(QStringLiteral("ANT1")), "another choice");
+    check(sent(QStringLiteral("display panafall remove %1").arg(opened)) || sent(QStringLiteral("remove %1").arg(opened)),
+          "closes the panadapter that was opened for the first");
+    check(r.model.feedbackPanId() == r.pan && !sent(QStringLiteral("remove %1").arg(r.pan)), "and uses the operator's own, which stays open");
+    r.remove(opened);
+
+    // The transmit side: a setting of the slice, never while transmitting.
+    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2"}});
+    check(r.model.transmitOutputs() == QStringList({"ANT1", "ANT2"}) && r.model.transmitOutput() == QLatin1String("ANT1"),
+          "the transmit antennas can be chosen");
+    r.model.setLoadConfirmed(true);
+    r.key(true);
+    check(!r.model.chooseTransmitOutput(QStringLiteral("ANT2")) && r.model.transmitOutput() == QLatin1String("ANT1"), "but not on the air");
+    r.key(false);
+    check(!r.model.chooseTransmitOutput(QStringLiteral("RX_A")), "nor to a port that cannot transmit");
+    check(r.model.chooseTransmitOutput(QStringLiteral("ANT2")) && r.radio.txSlice()->txAntenna() == QLatin1String("ANT2")
+              && r.radio.txSlice()->rxAntenna() == QLatin1String("ANT1"), "another one leaves the receive antenna alone");
+    check(!r.model.loadConfirmed() && r.txCommands.isEmpty(), "asks for the dummy load again, and keys nothing");
+    r.model.chooseTransmitOutput(QStringLiteral("ANT1"));
+
+    r.clear();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_B"));
+    r.model.disconnectFeedback();
+    check(r.model.feedback().state == Feedback::NotSetUp && r.model.feedbackInput().isEmpty(), "a change of mind while it opens");
+    check(answerCreate() && sent(QStringLiteral("remove %1").arg(opened)), "leaves no panadapter behind");
+    r.model.setViewVisible(&view, false);
+}
+
 void nothingWhenHidden()
 {
     Shown r;
@@ -797,6 +932,8 @@ int main(int argc, char** argv)
     DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
     AppSettings::instance().load();
     liveNeverKeys();
+    feedbackStartsByItself();
+    anotherInput();
     nothingWhenHidden();
     feedbackSurvivesHiding();
     cwWithoutFeedback();

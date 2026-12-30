@@ -63,6 +63,17 @@ double carrierHz(const SliceModel& slice)
     return slice.frequency() * 1e6 + (slice.xitOn() ? slice.xitFreq() : 0);
 }
 
+// With room for the signal and its spill inside the 192 kHz the feedback covers.
+bool hearsCarrier(double centerMhz, const SliceModel& slice)
+{
+    return std::abs(carrierHz(slice) - centerMhz * 1e6) <= 60e3;
+}
+
+QString kChooseInput()
+{
+    return TxLinearityModel::tr("To check the radio's own output, choose the sampler input that hears it.");
+}
+
 bool sameCorrection(const TxLinearityModel::CorrectionState& a,
                     const TxLinearityModel::CorrectionState& b)
 {
@@ -92,6 +103,8 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
                     m_live = std::move(none);
                 }
                 emit liveChanged();
+                followCarrier();
+                noteAntennas();
                 // Frequency, mode, filter and panadapter all move underneath.
                 updateLiveConfig();
             });
@@ -171,6 +184,11 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         if (settled) {
             setOwedTuneMode(QString());
         }
+        // The radio would bring an extra panadapter back next time.
+        if (m_openedPan) {
+            dropFeedback(QString());
+            closeFeedbackPan();
+        }
     });
     connect(&tx, &TransmitModel::pttBlocked, this, [this](const QString& why) { m_radioRefusal = why; });
     connect(&m_radio, &RadioModel::interlockNotificationRequested, this,
@@ -179,12 +197,18 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     connect(&tx, &TransmitModel::apdSamplerChanged, this, &TxLinearityModel::updateDiagnostic);
     connect(&tx, &TransmitModel::stateChanged, this, &TxLinearityModel::refresh);
     connect(&tx, &TransmitModel::tunePowerChanged, this, &TxLinearityModel::updateDiagnostic);
-    connect(&m_radio, &RadioModel::radioTransmittingChanged, this, &TxLinearityModel::updateKeyed);
+    connect(&m_radio, &RadioModel::radioTransmittingChanged, this, [this] {
+        updateKeyed();
+        startFeedbackByItself();   // it waits for the end of a transmission
+    });
     connect(&m_radio, &RadioModel::capabilitiesChanged, this, &TxLinearityModel::refresh);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
             m_controller.stopRun(txlin::AbortReason::TransmitEnded);
             dropFeedback(QString());
+            m_openedPan = nullptr;   // it went with the connection
+            closeFeedbackPan();
+            m_feedbackTried = false;
             clearTestResults();
             setLoadConfirmed(false);
             // What is owed stays stored, for the next connection to this radio.
@@ -193,8 +217,23 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         }
         refresh();
     });
-    connect(&m_radio, &RadioModel::panadapterAdded, this, &TxLinearityModel::feedbackChanged);
+    m_openingDeadline = new QTimer(this);
+    m_openingDeadline->setSingleShot(true);
+    m_openingDeadline->setInterval(5000);
+    connect(m_openingDeadline, &QTimer::timeout, this, [this] {
+        const QString input = m_openingInput;
+        closeFeedbackPan();
+        setFeedback(FeedbackState::NotSetUp,
+                    tr("The radio opened no panadapter on %1 in time.").arg(input));
+    });
+    connect(&m_radio, &RadioModel::panadapterAdded, this, [this] {
+        startFeedbackByItself();
+        emit feedbackChanged();
+    });
     connect(&m_radio, &RadioModel::panadapterRemoved, this, [this](const QString& panId) {
+        if (m_openedPan && m_openedPan->panId() == panId) {
+            m_openedPan = nullptr;   // the operator closed it
+        }
         if (m_target && m_target->panId == panId) {
             dropFeedback(tr("The feedback panadapter was closed."));
         }
@@ -241,6 +280,7 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
         return;
     }
     if (visible) {
+        m_feedbackTried = m_feedbackTried && active();
         m_views.insert(view, connect(view, &QObject::destroyed, this,
                                      [this, view] { setViewVisible(view, false); }));
     } else {
@@ -267,7 +307,7 @@ void TxLinearityModel::refresh()
                         : tr("Connect a radio first."));
     } else if (m_feedback.state == FeedbackState::Unsupported) {
         setFeedback(FeedbackState::NotSetUp,
-                    tr("To check the radio's own output, choose the panadapter that hears it."));
+                    kChooseInput());
     }
     updateActivity();
     updateDiagnostic();
@@ -275,6 +315,7 @@ void TxLinearityModel::refresh()
 
 void TxLinearityModel::updateActivity()
 {
+    startFeedbackByItself();
     if (active() && m_target && !m_capture) {
         acquireFeedback();
     } else if (!active() && m_capture) {
@@ -423,25 +464,217 @@ void TxLinearityModel::setFeedback(FeedbackState state, const QString& text)
 
 QList<TxLinearityModel::FeedbackChoice> TxLinearityModel::feedbackChoices() const
 {
-    QList<FeedbackChoice> out;
     const SliceModel* slice = m_radio.txSlice();
     const QString txAntenna = slice ? slice->txAntenna() : QString();
+    QStringList inputs = slice ? slice->rxAntennaList() : QStringList();
     for (const PanadapterModel* pan : m_radio.panadapters()) {
+        inputs += pan->antList();
+        inputs += pan->rxAntenna();
+    }
+    inputs.removeAll(QString());
+    inputs.removeDuplicates();
+
+    QList<FeedbackChoice> out;
+    for (const QString& input : std::as_const(inputs)) {
         FeedbackChoice choice;
-        choice.panId = pan->panId();
-        choice.antenna = pan->rxAntenna();
-        choice.transmitAntenna = !txAntenna.isEmpty() && choice.antenna == txAntenna;
-        choice.label = QStringLiteral("%1, %2 MHz")
-            .arg(choice.antenna.isEmpty() ? tr("Unknown antenna") : choice.antenna)
-            .arg(pan->centerMhz(), 0, 'f', 3);
-        const bool ours = m_target && m_target->panId == choice.panId;
-        if (!ours && pan->daxiqChannel() != 0) {
-            choice.blocked = tr("DAX IQ channel %1 already uses this panadapter. Set its IQ channel "
-                                "to None first.").arg(pan->daxiqChannel());
+        choice.antenna = input;
+        choice.transmitAntenna = input == txAntenna;
+        // Of several, one that is free, then the one the operator transmits on.
+        int best = -1;
+        for (const PanadapterModel* pan : m_radio.panadapters()) {
+            const bool ours = m_target && m_target->panId == pan->panId();
+            if (pan->rxAntenna() != input
+                || (!ours && slice && !hearsCarrier(pan->centerMhz(), *slice))) {
+                continue;
+            }
+            const bool free = ours || pan->daxiqChannel() == 0;
+            const int rank = (ours ? 4 : 0) + (free ? 2 : 0) + (slice && pan->panId() == slice->panId() ? 1 : 0);
+            if (rank <= best) {
+                continue;
+            }
+            best = rank;
+            choice.panId = pan->panId();
+            choice.blocked = free ? QString()
+                : tr("DAX IQ channel %1 already uses the panadapter on %2. Set its IQ channel to None first.")
+                      .arg(pan->daxiqChannel()).arg(input);
         }
         out.append(choice);
     }
     return out;
+}
+
+QStringList TxLinearityModel::transmitOutputs() const
+{
+    const SliceModel* slice = m_radio.txSlice();
+    QStringList out = slice ? slice->txAntennaList() : QStringList();
+    if (const QString now = transmitOutput(); !now.isEmpty() && !out.contains(now)) {
+        out.prepend(now);
+    }
+    return out;
+}
+
+QString TxLinearityModel::transmitOutput() const
+{
+    const SliceModel* slice = m_radio.txSlice();
+    return slice ? slice->txAntenna() : QString();
+}
+
+bool TxLinearityModel::transmitting() const
+{
+    return m_radio.isRadioTransmitting();
+}
+
+bool TxLinearityModel::chooseTransmitOutput(const QString& antenna)
+{
+    SliceModel* slice = m_radio.txSlice();
+    if (!slice || m_controller.running() || m_radio.isRadioTransmitting()
+        || !transmitOutputs().contains(antenna)) {
+        return false;
+    }
+    slice->setTxAntenna(antenna);
+    checkTestContext();
+    noteAntennas();
+    return true;
+}
+
+// The antennas change elsewhere in the app and at the radio too.
+void TxLinearityModel::noteAntennas()
+{
+    const QStringList now = transmitOutputs() + QStringList{transmitOutput(),
+        m_radio.isRadioTransmitting() ? QStringLiteral("on the air") : QString()};
+    if (now != m_knownAntennas) {
+        m_knownAntennas = now;
+        emit feedbackChanged();
+    }
+}
+
+bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
+{
+    const QList<FeedbackChoice> choices = feedbackChoices();
+    const auto it = std::find_if(choices.cbegin(), choices.cend(),
+                                 [&](const FeedbackChoice& c) { return c.antenna == antenna; });
+    if (it == choices.cend() || m_controller.running() || m_feedback.state == FeedbackState::Unsupported) {
+        return false;
+    }
+    if (!m_openedPan || m_openedPan->panId() != it->panId) {
+        dropFeedback(QString());
+        closeFeedbackPan();
+    }
+    return it->panId.isEmpty() ? openFeedbackPan(antenna) : connectFeedback(it->panId);
+}
+
+bool TxLinearityModel::openFeedbackPan(const QString& antenna)
+{
+    m_feedbackDeclined = false;
+    m_feedbackTried = true;
+    if (m_radio.isRadioTransmitting()) {
+        setFeedback(FeedbackState::NotSetUp, tr("Stop transmitting first, then choose %1 again.").arg(antenna));
+        return false;
+    }
+    m_openingInput = antenna;
+    setFeedback(FeedbackState::Connecting, tr("Opening a panadapter on %1.").arg(antenna));
+    m_openingDeadline->start();
+    const QPointer<TxLinearityModel> alive(this);
+    const RadioControlSession session = m_radio.controlSession();
+    const ReceiveDispatch sent = m_radio.requestPanCreation(this,
+        [alive, session, antenna](const RadioControlReply& reply, PanadapterModel* pan) {
+        if (!alive || !alive->m_radio.controlSessionCurrent(session)) {
+            return;
+        }
+        if (reply.kind != RadioControlReply::Kind::Accepted || !pan) {
+            if (alive->m_openingInput == antenna) {
+                alive->closeFeedbackPan();
+                alive->setFeedback(FeedbackState::NotSetUp,
+                                   tr("The radio could not open a panadapter on %1.").arg(antenna));
+            }
+            return;
+        }
+        const SliceModel* slice = alive->m_radio.txSlice();
+        if (alive->m_openingInput != antenna || alive->m_openedPan || !slice) {
+            alive->m_radio.removePanadapter(pan->panId());   // the operator chose something else meanwhile
+            return;
+        }
+        alive->m_openedPan = pan;
+        connect(pan, &PanadapterModel::rxAntennaChanged, alive, &TxLinearityModel::feedbackPanMoved);
+        connect(pan, &PanadapterModel::infoChanged, alive, &TxLinearityModel::feedbackPanMoved);
+        PanGeometryRequest place;
+        place.centerMhz = carrierHz(*slice) * 1e-6;
+        place.bandwidthMhz = 0.1;
+        alive->m_radio.requestPanControl(pan, {PanControlField::ReceiveAntenna, antenna});
+        if (alive && alive->m_openedPan) {
+            alive->m_radio.requestPanDisplay(alive->m_openedPan, {PanDisplayField::Geometry, place});
+        }
+        if (alive) {
+            alive->feedbackPanMoved();
+        }
+    });
+    if (sent == ReceiveDispatch::Unsupported) {
+        closeFeedbackPan();
+        setFeedback(FeedbackState::NotSetUp,
+                    tr("No panadapter is free for %1. Close one, or set one to %1 yourself.").arg(antenna));
+        return false;
+    }
+    return true;
+}
+
+// The feedback starts when the radio reports the input and the frequency.
+void TxLinearityModel::feedbackPanMoved()
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (m_openingInput.isEmpty() || !m_openedPan || !slice || m_openedPan->rxAntenna() != m_openingInput
+        || !hearsCarrier(m_openedPan->centerMhz(), *slice)) {
+        return;
+    }
+    m_openingInput.clear();
+    m_openingDeadline->stop();
+    connectFeedback(m_openedPan->panId());
+}
+
+// A panadapter opened here goes where the transmitter goes. The operator's own
+// stay where they are.
+void TxLinearityModel::followCarrier()
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (!m_openedPan || !m_target || !slice || m_controller.running() || m_radio.isRadioTransmitting()
+        || hearsCarrier(m_openedPan->centerMhz(), *slice) || m_followedHz == carrierHz(*slice)) {
+        return;
+    }
+    m_followedHz = carrierHz(*slice);
+    PanGeometryRequest place;
+    place.centerMhz = m_followedHz * 1e-6;
+    m_radio.requestPanDisplay(m_openedPan, {PanDisplayField::Geometry, place});
+}
+
+void TxLinearityModel::closeFeedbackPan()
+{
+    m_followedHz = 0.0;
+    m_openingInput.clear();
+    m_openingDeadline->stop();
+    if (const QPointer<PanadapterModel> pan = std::exchange(m_openedPan, nullptr)) {
+        disconnect(pan, nullptr, this, nullptr);
+        m_radio.removePanadapter(pan->panId());
+    }
+}
+
+// Waits for a panadapter on the transmit antenna, a free channel and a pause.
+// Over the internet the stream is too much to start unasked.
+void TxLinearityModel::startFeedbackByItself()
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (!active() || m_target || !m_openingInput.isEmpty() || m_feedbackTried || m_feedbackDeclined || !slice
+        || m_feedback.state != FeedbackState::NotSetUp || m_radio.isWan()
+        || m_radio.isRadioTransmitting() || freeChannel() == 0) {
+        return;
+    }
+    QString found;
+    for (const FeedbackChoice& choice : feedbackChoices()) {
+        if (choice.transmitAntenna && choice.blocked.isEmpty()) {
+            found = choice.panId;
+        }
+    }
+    if (!found.isEmpty()) {
+        connectFeedback(found);
+    }
 }
 
 bool TxLinearityModel::connectFeedback(const QString& panId)
@@ -449,21 +682,23 @@ bool TxLinearityModel::connectFeedback(const QString& panId)
     if (m_controller.running()) {
         return false;
     }
+    m_feedbackDeclined = false;
+    m_feedbackTried = true;
     dropFeedback(QString());
     if (m_feedback.state == FeedbackState::Unsupported) {
         return false;
     }
-    const QList<FeedbackChoice> choices = feedbackChoices();
-    const auto it = std::find_if(choices.cbegin(), choices.cend(),
-                                 [&](const FeedbackChoice& c) { return c.panId == panId; });
-    if (it == choices.cend()) {
+    const PanadapterModel* pan = m_radio.panadapter(panId);
+    if (!pan) {
         return false;
     }
-    if (!it->blocked.isEmpty()) {
-        setFeedback(FeedbackState::NotSetUp, it->blocked);
+    if (pan->daxiqChannel() != 0) {
+        setFeedback(FeedbackState::NotSetUp,
+                    tr("DAX IQ channel %1 already uses the panadapter on %2. Set its IQ channel to None first.")
+                        .arg(pan->daxiqChannel()).arg(pan->rxAntenna()));
         return false;
     }
-    m_target = FeedbackTarget{panId, it->antenna, 0, 0};
+    m_target = FeedbackTarget{panId, pan->rxAntenna(), 0, 0};
     updateActivity();
     if (!m_target) {
         return false;
@@ -491,7 +726,7 @@ bool TxLinearityModel::acquireFeedback()
 {
     m_feedbackPan = m_radio.panadapter(m_target->panId);
     if (!m_feedbackPan || m_feedbackPan->rxAntenna() != m_target->antenna) {
-        dropFeedback(tr("The feedback panadapter changed. Choose it again."));
+        dropFeedback(tr("The feedback panadapter changed. Choose the input again."));
         return false;
     }
     DaxIqModel& iq = m_radio.daxIqModel();
@@ -532,7 +767,7 @@ bool TxLinearityModel::acquireFeedback()
     m_panAntennaConn = connect(m_feedbackPan, &PanadapterModel::rxAntennaChanged, this,
                                [this](const QString& antenna) {
         if (m_target && antenna != m_target->antenna) {
-            dropFeedback(tr("The feedback panadapter moved to another antenna. Choose it again."));
+            dropFeedback(tr("The feedback panadapter moved to another antenna. Choose the input again."));
         }
     });
     m_capture = std::make_unique<txlin::IqStreamCapture>(
@@ -619,15 +854,21 @@ void TxLinearityModel::dropFeedback(const QString& why)
     discardLease();
     m_target.reset();
     setFeedback(FeedbackState::NotSetUp,
-                why.isEmpty() ? tr("To check the radio's own output, choose the panadapter that hears it.")
+                why.isEmpty() ? kChooseInput()
                               : why);
     updateLiveConfig();
 }
 
 void TxLinearityModel::disconnectFeedback()
 {
+    m_feedbackDeclined = true;
+    const bool opening = !m_openingInput.isEmpty();
     m_controller.stopRun(txlin::AbortReason::OperatorStop);
     dropFeedback(QString());
+    closeFeedbackPan();
+    if (opening) {
+        setFeedback(FeedbackState::NotSetUp, kChooseInput());
+    }
 }
 
 void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
@@ -805,7 +1046,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
         return refuse(tr("The radio is already transmitting. Stop that first."));
     }
     if (m_feedback.state != FeedbackState::Connected || !m_feedbackPan) {
-        return refuse(tr("No feedback is arriving yet. Choose the panadapter that hears the radio."));
+        return refuse(tr("No feedback is arriving yet. Choose the sampler input that hears the radio."));
     }
     if (!active()) {
         return refuse(tr("Open the linearity check first, so the Stop button is in reach."));
@@ -1099,7 +1340,7 @@ void TxLinearityModel::updateDiagnostic()
     d.limitMs = m_controller.safety().limits().maxTransmitMs;
     d.cooldownMs = m_controller.safety().cooldownRemainingMs(m_controller.nowMs());
     d.steps = {
-        {tr("Choose the panadapter that hears the radio's output"), connected},
+        {tr("Choose the sampler input that hears the radio's output"), connected},
         {tr("Connect a dummy load, or confirm that the frequency is clear"), loadConfirmed() || running},
     };
     d.state = running                       ? TestState::Running

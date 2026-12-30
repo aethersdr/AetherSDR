@@ -93,7 +93,7 @@ int main(int argc, char** argv)
     auto* run = find<QPushButton>(page, "txLinearityRun");
     auto* confirm = find<QCheckBox>(page, "txLinearityLoadConfirmed");
     check(transmitControlMatch(run) == TransmitControlMatch::Marker, "the automation bridge knows this button keys");
-    for (const char* name : {"txLinearityOpenTest", "txLinearityStop", "txLinearityFeedbackButton", "txLinearityLoadConfirmed", "txLinearityCorrection"}) {
+    for (const char* name : {"txLinearityOpenTest", "txLinearityStop", "txLinearityLoadConfirmed", "txLinearityCorrection"}) {
         check(transmitControlMatch(find<QAbstractButton>(page, name)) == TransmitControlMatch::None, "and that this one does not");
     }
     open->click();
