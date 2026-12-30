@@ -423,8 +423,9 @@ The same `rade_tx()` output was pushed through `RADEV2Engine` three ways on the 
   figure: with noise or a signal in the mirrored band the gap would widen, and the radio hands us
   both components anyway.
 - **So this cannot be guarded by asserting sync.** `flex_waveform_stream_test` checks the sign where
-  packets are read. The engine's own decode test asserts sync and speech, not SNR, so it would not
-  notice a sign error made after that point. The test that did was removed (§13).
+  packets are read, and `rade_v2_engine_test` requires more than 10 dB SNR when it decodes the correct
+  signal, which catches a sign error made after that point. An imaginary part dropped inside
+  the engine would still pass: it costs only 0.3 dB on the bench.
 
 ## 7.2 Ownership: `FlexBackend` hosts the waveform; RADE stays above the seam
 
@@ -2382,7 +2383,7 @@ a radio driver that already knows about RADE.
 | `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q; outbound is stereo audio, not I/Q. E3 (per-stream count), E4 (header), malformed and short datagrams. Opens no socket |
 | `flex_waveform_transport_test` | Opens no socket: packets go in through `FlexWaveformStream::ingest()` and out to a sink. E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops); the 500 ms deadline, also while the radio keeps ticking, and nothing answered or sent after it (T11); the 80 ms reserve, once per over and only after the radio asks (T19); cancel; a TX clock from another host is ignored; one packet out per packet in, with bursts kept whole (E6), and the silence gate leaves speech alone (E5) |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam, where the backend binds its own UDP port; the refusals that keep a malformed spec off the wire; a refused registration, and a retry after it; a mode another client provides is left to it, tried again, and taken over when that client leaves (R11); the count of offers read from before the create reply; the first provider stays; the waveform is closed before a disconnect is reported; a backend destroyed with a session open |
-| `rade_v2_engine_test` | The codec core: transmit audio paced by the radio's clock; a tail that carries the end-of-over and the resampler's memory (T9) and is reported only once it has gone out; a second over, and a cancelled one; the signal the radio sends decodes to speech; overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26). When a pause of 80 to 400 ms does leave holes, they are whole 40 ms frames and the rest of the over is unchanged, sample for sample (T17) |
+| `rade_v2_engine_test` | The codec core: transmit audio paced by the radio's clock; a tail that carries the end-of-over and the resampler's memory (T9) and is reported only once it has gone out; a second over, and a cancelled one; the signal the radio sends decodes to speech, above 10 dB SNR, so a conjugated input fails (X2); overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26). When a pause of 80 to 400 ms does leave holes, they are whole 40 ms frames and the rest of the over is unchanged, sample for sample (T17) |
 | `rade_v2_seam_test` | Opens no socket. `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys, also when `RAD2` is left; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15 and T16. S2, and a slice already in `RAD2` when registration completes. A new name for every registration (R10), leaving `RAD2` when another program provides it (R11), and an over the radio asks no audio for (T18) |
 | `rade_v2_mode_identity_test` | G1 and G2, that `RAD2` is offered in a build without D-STAR's helper, and G5: a slice cannot claim `RAD2` until the mode is running |
@@ -2400,7 +2401,7 @@ failures (§17). These no longer have an automated test:
 - that `RAD2` is not offered over SmartLink (§6 decision 11);
 - what FreeDV Reporter is sent, and when (§9.3);
 - the callsign from end to end, D1, D2, and the text reset (§9.2);
-- the SNR gap between correct and conjugated input (§7.1b);
+- that the imaginary part of received I/Q is not dropped inside the engine (§7.1b);
 - the messages for no data, a refused registration and `RAD2` in use elsewhere (§9.6, §9.7);
 - two programs that both withdrew (R11);
 - R1, R3 for a slice created in `RAD2`, R7, and the 19-character limit in R10;
