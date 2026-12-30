@@ -39,6 +39,7 @@
 #include "PanViewLockPolicy.h"
 #include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
+#include "WaterfallScrollback.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
@@ -3979,6 +3980,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
         dst->setWfBlankerEnabled(src->wfBlankerEnabled());
         dst->setWfBlankerThreshold(src->wfBlankerThreshold());
         dst->setWfBlankerMode(src->wfBlankerMode());
+        dst->setWfScrollbackMinutes(src->wfScrollbackMinutes());
+        dst->setWfScrollbackEnabled(src->wfScrollbackEnabled());
 
         // ── BACKGROUND ────────────────────────────────────────────────────
         // "none" is the persisted spelling for background-off; an empty path is
@@ -4100,6 +4103,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
                 dst->backgroundOpacity(), dst->freqGridSpacing(),
                 dst->backgroundFillColor(), dst->freqScaleFontPt(),
                 dst->fftSmoothing(), dst->fftDecombHz());
+            dstMenu->syncWaterfallScrollback(dst->wfScrollbackEnabled(),
+                                             dst->wfScrollbackMinutes());
         }
         ++result.cloned;
         result.held += hold ? 1 : 0;
@@ -5644,6 +5649,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     connect(menu, &SpectrumOverlayMenu::wfBlankerThresholdChanged,
             sw, &SpectrumWidget::setWfBlankerThreshold,
             Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackEnabledChanged,
+            sw, &SpectrumWidget::setWfScrollbackEnabled,
+            Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackMinutesChanged,
+            sw, &SpectrumWidget::setWfScrollbackMinutes,
+            Qt::UniqueConnection);
     connect(menu, &SpectrumOverlayMenu::backgroundImageRequested,
             sw, [sw] {
         const QPointer<SpectrumWidget> spectrum(sw);
@@ -5721,6 +5732,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);
+        sw->setWfScrollbackMinutes(WaterfallScrollback::kDefaultMinutes);
+        sw->setWfScrollbackEnabled(true);
         sw->setShowCursorFreq(false);
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
@@ -5805,6 +5818,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                                   QColor(0x00, 0xe5, 0xff), 100);
         menu->syncExtraDisplaySettings(false, 1.15f, 80, 0,
                                        QColor(0x0a, 0x0a, 0x14), 8, 0, 0);
+        menu->syncWaterfallScrollback(sw->wfScrollbackEnabled(),
+                                      sw->wfScrollbackMinutes());
     });
     connect(menu, &SpectrumOverlayMenu::displaySettingsCloneRequested,
             this, [this, applet, sw] {

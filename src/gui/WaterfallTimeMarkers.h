@@ -8,7 +8,7 @@
 namespace AetherSDR {
 
 // Intervals longer than the retained history can never place a visible line:
-// kWaterfallHistoryMs caps retention at 20 minutes, and a screenful of
+// WaterfallScrollback::kMaxMinutes caps retention at 20, and a screenful of
 // waterfall is only ~11-19 s at typical rates, so 30-minute and 1-hour
 // entries would sit in the menu doing nothing. 15 minutes is already the
 // point of diminishing returns and is kept as the documented upper bound.
