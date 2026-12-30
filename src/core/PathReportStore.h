@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QHash>
+#include "PathForecastHistory.h"
+
 #include <QString>
 #include <QVector>
 
@@ -52,7 +53,6 @@ public:
     static constexpr int kDefaultRetentionDays = 30;
     static constexpr int kMaxRetentionDays = 90;
     static constexpr int kDefaultMaxRecords = 100'000;
-    static constexpr int kHistoryHours = 14 * 24;
 
     explicit PathReportStore(QString filePath = defaultFilePath(),
                              int retentionDays = kDefaultRetentionDays,
@@ -80,11 +80,11 @@ public:
     QVector<PathHourActivity> activity(const QString& ownCall, int bandMeters,
                                        PathReportDirection direction, qint64 fromHour,
                                        qint64 toHour) const;
-    // The one-ended history inputs of the forecast (or*, on*, po*, psnr*,
-    // plast), from the 14 days before issueHour only.
-    QHash<QString, double> historyInputs(const QString& ownCall, const QString& farCall,
-                                         int bandMeters, PathReportDirection direction,
-                                         qint64 issueHour, qint64 targetHour) const;
+    // What the path forecast may know at issueHour: the 28 days before it, on
+    // the forecast's bands. Stations at any distance make an hour count as on
+    // the air, but only paths long enough for the forecast are listed.
+    PathForecastHistory forecastHistory(const QString& ownCall, double ownLat,
+                                        double ownLon, qint64 issueHour) const;
 
 private:
     struct Key {

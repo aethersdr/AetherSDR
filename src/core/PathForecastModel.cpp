@@ -1,417 +1,275 @@
 #include "PathForecastModel.h"
 
-#include <QCryptographicHash>
-#include <QDataStream>
 #include <QFile>
-#include <QSet>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QtEndian>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <cstring>
 #include <iterator>
-#include <numbers>
+#include <span>
 
 namespace AetherSDR {
 
 namespace {
 
-constexpr char kMagic[] = "APFM";
-constexpr quint32 kFormatVersion = 1;
-constexpr int kMagicBytes = 4;
-constexpr int kShaBytes = 32;
-constexpr int kHeaderBytes = kMagicBytes + 4 + 4 + kShaBytes;
-constexpr qint64 kNodeBytes = 20;
+constexpr char kMagic[] = "PFT1";
+constexpr qint64 kPreambleBytes = 8;
 constexpr qint64 kMaxFileBytes = 64 * 1024 * 1024;
-constexpr quint32 kMaxInputs = 1024;
-constexpr int kMaxGridSide = 3600;
+constexpr qint64 kMaxHeaderBytes = 1024 * 1024;
+// Trained leaves are far smaller. The limit keeps every sum inside float range,
+// so no infinity and no NaN can come out of a model.
+constexpr float kMaxLeaf = 1.0e6f;
 
-constexpr double kRad = std::numbers::pi / 180.0;
-constexpr double kEarthRadiusKm = 6371.0;
-constexpr double kPoleLat = 80.8 * kRad;  // geomagnetic dipole pole, epoch 2025
-constexpr double kPoleLon = -72.8 * kRad;
-constexpr std::array<double, 7> kFractions{0.0, 0.17, 0.33, 0.5, 0.67, 0.83, 1.0};
-constexpr qint64 kSecondsPerHour = 3600;
-
-struct BandFrequency {
-    int meters;
-    double mhz;
-};
-constexpr std::array<BandFrequency, 9> kBands{{{80, 3.57}, {60, 5.29}, {40, 7.04},
-    {30, 10.14}, {20, 14.10}, {17, 18.11}, {15, 21.10}, {12, 24.93}, {10, 28.13}}};
-
-enum Input {
-    Freq, Dist, Hops, ElTx, ElRx, ElMid, ElA, ElB, ElMin, ElMax, ElMean, DayFrac,
-    ElMid3, ElMid1, ElTx3, ElRx3, MlMax, MlMid, MlTx, MlRx, MidLat, SSin, SCos,
-    Hemi, AzE, AzN, F107, Ap24, Ap3, Power, InputCount
-};
-using Inputs = std::array<double, InputCount>;
-
-// Names used by features.py, in Input order.
-constexpr std::array<const char*, InputCount> kInputNames{
+constexpr std::array<const char*, PathForecastInput::Count> kInputNames{
     "freq", "dist", "hops", "el_tx", "el_rx", "el_mid", "el_a", "el_b", "el_min",
     "el_max", "el_mean", "dayfrac", "el_mid3", "el_mid1", "el_tx3", "el_rx3",
     "ml_max", "ml_mid", "ml_tx", "ml_rx", "midlat", "ssin", "scos", "hemi",
-    "az_e", "az_n", "f107", "ap24", "ap3", "pwr"};
+    "az_e", "az_n", "f107", "ap24", "ap3", "pwr",
+    "p0", "s0", "lead", "n_air", "span",
+    "lr_path_f", "lr_pband_f", "lr_slot_f", "a1_f", "r1_f", "eb_f", "avg_f",
+    "r0", "o_path", "o_pband", "pbrate", "lr_band_f", "lr_all_f",
+    "lr_path_r", "lr_pband_r", "lr_slot_r", "a1_r", "r1_r", "eb_r", "avg_r",
+    "lr_band_r", "lr_all_r",
+    "now_band24", "now_all24", "now_path24", "now_pany24",
+    "now_band6", "now_all6", "now_path6", "now_pany6",
+    "now_band3", "now_all3", "now_path3", "now_pany3",
+    "near_lr1", "near_lr3", "near_lr24", "age_air", "age_heard", "heard_last",
+    "age_any", "up_ub", "upn_ub", "up_ua", "upn_ua", "up_uh", "upn_uh", "ubfr",
+    "h1", "daysh", "dayfr", "g_st", "g_band", "g_path", "g_pband", "g_slot",
+    "g_n", "g_nb", "sexp", "k_st", "k_band", "k_day"};
 
-struct Vec {
-    double x{0.0};
-    double y{0.0};
-    double z{0.0};
+constexpr std::array<const char*, PathForecastInput::ReachCount> kReachNames{
+    "sun_sine", "sun_sine_minus3h", "sun_sine_plus3h", "lat", "lon", "freq",
+    "pwr", "f107", "ap24", "ssin", "scos"};
+
+struct PartSpec {
+    const char* name;
+    std::span<const char* const> inputs;  // names the part may use
 };
 
-Vec unitVector(double lat, double lon)
-{
-    return {std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
-}
+constexpr std::span<const char* const> kAllInputs{kInputNames};
+constexpr std::span<const char* const> kPathInputs =
+    kAllInputs.first(PathForecastInput::PathInputCount);
 
-double dot(const Vec& a, const Vec& b)
-{
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
+// In PathForecastModel::Part order.
+constexpr std::array<PartSpec, PathForecastModel::PartCount> kParts{{
+    {"ch", kPathInputs},
+    {"sg", kPathInputs},
+    {"re", std::span<const char* const>{kReachNames}},
+    {"one_open", kAllInputs},
+    {"one_snr", kAllInputs},
+}};
 
-double clampUnit(double v)
-{
-    return std::clamp(v, -1.0, 1.0);
-}
-
-// Direction of the point on Earth with the sun overhead.
-Vec sunVector(double epoch)
-{
-    const double d = epoch / 86400.0 - 10957.5;
-    const double g = (357.529 + 0.98560028 * d) * kRad;
-    const double q = 280.459 + 0.98564736 * d;
-    const double l = (q + 1.915 * std::sin(g) + 0.020 * std::sin(2 * g)) * kRad;
-    const double e = (23.439 - 3.6e-7 * d) * kRad;
-    const double ra = std::atan2(std::cos(e) * std::sin(l), std::cos(l));
-    const double gmst = (18.697374558 + 24.06570982441908 * d) * 15 * kRad;
-    return unitVector(std::asin(std::sin(e) * std::sin(l)), -(gmst - ra));
-}
-
-// Everything that does not depend on the two locations.
-struct HourContext {
-    Vec sunNow;
-    Vec sun3hAgo;
-    Vec sunIn1h;
-    Vec pole;
-    Inputs base{};
+struct ArraySpec {
+    const char* name;
+    const char* type;
+    int bytes;
 };
+enum ArrayIndex { Root, Leaf0, Feature, Threshold, Left, Right, Leaf, ArrayCount };
+constexpr std::array<ArraySpec, ArrayCount> kArrays{{
+    {"root", "<i4", 4}, {"leaf0", "<i4", 4}, {"feat", "|u1", 1}, {"thr", "<f4", 4},
+    {"left", "<i2", 2}, {"right", "<i2", 2}, {"leaf", "<f4", 4},
+}};
 
-std::optional<HourContext> makeContext(const PathForecastConditions& c)
+template <typename T>
+T valueAt(const char* data, qint64 index)
 {
-    const auto band = std::ranges::find(kBands, c.bandMeters, &BandFrequency::meters);
-    if (band == kBands.end() || c.epochSeconds < 0 || !std::isfinite(c.powerDbm)
-        || !std::isfinite(c.solar.f107) || !std::isfinite(c.solar.ap24)
-        || !std::isfinite(c.solar.ap3)) {
-        return std::nullopt;
-    }
-    const qint64 hourStart = c.epochSeconds - c.epochSeconds % kSecondsPerHour;
-    const double t = static_cast<double>(hourStart) + 1800.0;  // mid-hour
-    const double phase =
-        2 * std::numbers::pi * std::fmod(t / 86400.0, 365.2425) / 365.2425;
-
-    HourContext ctx;
-    ctx.sunNow = sunVector(t);
-    ctx.sun3hAgo = sunVector(t - 3 * 3600);
-    ctx.sunIn1h = sunVector(t + 3600);
-    ctx.pole = unitVector(kPoleLat, kPoleLon);
-    ctx.base[Freq] = band->mhz;
-    ctx.base[SSin] = std::sin(phase);
-    ctx.base[SCos] = std::cos(phase);
-    ctx.base[F107] = c.solar.f107;
-    ctx.base[Ap24] = c.solar.ap24;
-    ctx.base[Ap3] = c.solar.ap3;
-    ctx.base[Power] = c.powerDbm;
-    return ctx;
+    return qFromLittleEndian<T>(data + index * qint64{sizeof(T)});
 }
 
-bool validLocation(double lat, double lon)
+float floatAt(const char* data, qint64 index)
 {
-    return std::abs(lat) <= 90.0 && std::abs(lon) <= 180.0;  // false for NaN
+    const quint32 bits = valueAt<quint32>(data, index);
+    float value = 0.0f;
+    static_assert(sizeof(value) == sizeof(bits));
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
-// a = transmitter, b = receiver, fromLat = transmitter latitude in radians.
-Inputs pathInputs(const HourContext& ctx, const Vec& a, const Vec& b, double fromLat)
+// Position of each of the file's inputs in `known`; empty if one is unknown,
+// repeated or not text.
+std::vector<quint16> mapInputs(const QJsonValue& names, std::span<const char* const> known)
 {
-    Inputs in = ctx.base;
-    const double w = std::acos(clampUnit(dot(a, b)));
-    const double s = std::max(std::sin(w), 1e-6);
-
-    std::array<double, kFractions.size()> el{};
-    std::array<double, kFractions.size()> ml{};
-    Vec mid;
-    for (size_t i = 0; i < kFractions.size(); ++i) {
-        const double u = std::sin((1 - kFractions[i]) * w) / s;
-        const double v = std::sin(kFractions[i] * w) / s;
-        const Vec p{u * a.x + v * b.x, u * a.y + v * b.y, u * a.z + v * b.z};
-        el[i] = dot(p, ctx.sunNow);
-        ml[i] = std::abs(std::asin(clampUnit(dot(p, ctx.pole)))) / kRad;
-        if (i == 3) {
-            mid = p;
+    std::vector<quint16> positions;
+    const QJsonArray list = names.toArray();
+    for (const QJsonValue& name : list) {
+        const QString text = name.toString();
+        const auto it = std::ranges::find_if(known, [&text](const char* candidate) {
+            return text == QLatin1String(candidate);
+        });
+        const quint16 slot = static_cast<quint16>(std::distance(known.begin(), it));
+        if (it == known.end() || std::ranges::find(positions, slot) != positions.end()) {
+            return {};
         }
+        positions.push_back(slot);
     }
-
-    in[Dist] = w * kEarthRadiusKm;
-    in[Hops] = std::ceil(in[Dist] / 3000.0);
-    in[ElTx] = el[0];
-    in[ElA] = el[1];
-    in[ElMid] = el[3];
-    in[ElB] = el[5];
-    in[ElRx] = el[6];
-    in[ElMin] = *std::ranges::min_element(el);
-    in[ElMax] = *std::ranges::max_element(el);
-    double sum = 0.0;
-    int lit = 0;
-    for (const double e : el) {
-        sum += e;
-        lit += e > -0.1 ? 1 : 0;
-    }
-    in[ElMean] = sum / static_cast<double>(el.size());
-    in[DayFrac] = lit / static_cast<double>(el.size());
-    in[ElMid3] = dot(mid, ctx.sun3hAgo);
-    in[ElMid1] = dot(mid, ctx.sunIn1h);
-    in[ElTx3] = dot(a, ctx.sun3hAgo);
-    in[ElRx3] = dot(b, ctx.sun3hAgo);
-    in[MlMax] = *std::ranges::max_element(ml);
-    in[MlTx] = ml[0];
-    in[MlMid] = ml[3];
-    in[MlRx] = ml[6];
-
-    const double midLat = std::asin(clampUnit(mid.z)) / kRad;
-    in[MidLat] = midLat;
-    const double sign = midLat > 0.0 ? 1.0 : (midLat < 0.0 ? -1.0 : 0.0);
-    in[Hemi] = in[SCos] * sign;
-
-    const double cosLat = std::max(std::cos(fromLat), 1e-6);
-    const double east = (a.x * b.y - a.y * b.x) / cosLat;
-    const double north = b.z * std::cos(fromLat)
-        - std::sin(fromLat) * (a.x * b.x + a.y * b.y) / cosLat;
-    const double r = std::hypot(east, north) + 1e-9;
-    in[AzE] = east / r;
-    in[AzN] = north / r;
-    return in;
-}
-
-std::optional<Inputs> queryInputs(const PathForecastQuery& q)
-{
-    if (!validLocation(q.fromLat, q.fromLon) || !validLocation(q.toLat, q.toLon)) {
-        return std::nullopt;
-    }
-    const std::optional<HourContext> ctx = makeContext(q.conditions);
-    if (!ctx) {
-        return std::nullopt;
-    }
-    return pathInputs(*ctx, unitVector(q.fromLat * kRad, q.fromLon * kRad),
-                      unitVector(q.toLat * kRad, q.toLon * kRad), q.fromLat * kRad);
+    return positions;
 }
 
 } // namespace
 
-std::optional<PathForecastModel> PathForecastModel::fromFile(const QString& path,
-                                                             QString* error)
+const char* PathForecastModel::inputName(int index)
+{
+    return index >= 0 && index < PathForecastInput::Count ? kInputNames[index] : "";
+}
+
+std::shared_ptr<const PathForecastModel> PathForecastModel::fromFile(const QString& path,
+                                                                     QString* error)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error) {
             *error = file.errorString();
         }
-        return std::nullopt;
+        return nullptr;
     }
     return fromBytes(file.read(kMaxFileBytes + 1), error);
 }
 
-std::optional<PathForecastModel> PathForecastModel::fromBytes(const QByteArray& bytes,
-                                                              QString* error)
+std::shared_ptr<const PathForecastModel> PathForecastModel::fromBytes(
+    const QByteArray& bytes, QString* error)
 {
-    const auto fail = [error](const char* reason) -> std::optional<PathForecastModel> {
+    const auto fail = [error](const QString& reason) {
         if (error) {
-            *error = QString::fromLatin1(reason);
+            *error = reason;
         }
-        return std::nullopt;
+        return std::shared_ptr<const PathForecastModel>();
     };
 
-    if (bytes.size() < kHeaderBytes || bytes.size() > kMaxFileBytes
+    if (bytes.size() < kPreambleBytes || bytes.size() > kMaxFileBytes
         || !bytes.startsWith(kMagic)) {
-        return fail("not a path forecast weights file");
+        return fail(QStringLiteral("not a path forecast weights file"));
     }
-    QDataStream in(bytes);
-    in.setVersion(QDataStream::Qt_6_0);
-    in.setByteOrder(QDataStream::LittleEndian);
-    in.setFloatingPointPrecision(QDataStream::DoublePrecision);
-    in.skipRawData(kMagicBytes);
-    quint32 version = 0;
-    quint32 payloadSize = 0;
-    in >> version >> payloadSize;
-    if (version != kFormatVersion) {
-        return fail("unsupported weights version");
+    const qint64 headerBytes = valueAt<quint32>(bytes.constData(), 1);
+    if (headerBytes > kMaxHeaderBytes || headerBytes > bytes.size() - kPreambleBytes) {
+        return fail(QStringLiteral("invalid weights header size"));
     }
-    if (qint64{payloadSize} != bytes.size() - kHeaderBytes) {
-        return fail("weights size mismatch");
+    const QJsonDocument document =
+        QJsonDocument::fromJson(bytes.sliced(kPreambleBytes, headerBytes));
+    const QJsonObject models = document.object().value(QLatin1String("models")).toObject();
+    const QJsonObject inputs = document.object().value(QLatin1String("inputs")).toObject();
+    if (models.isEmpty() || models.keys() != inputs.keys()) {
+        return fail(QStringLiteral("invalid weights header"));
     }
-    const QByteArray payload = bytes.sliced(kHeaderBytes);
-    if (QCryptographicHash::hash(payload, QCryptographicHash::Sha256)
-        != bytes.sliced(kHeaderBytes - kShaBytes, kShaBytes)) {
-        return fail("weights checksum mismatch");
-    }
-    in.skipRawData(kShaBytes);
-
-    PathForecastModel model;
-    quint32 inputCount = 0;
-    quint32 treeCount = 0;
-    quint32 nodeCount = 0;
-    in >> inputCount >> treeCount >> nodeCount >> model.m_bias;
-    // Counts are bounded by the payload before anything is allocated from them.
-    if (in.status() != QDataStream::Ok || inputCount == 0 || inputCount > kMaxInputs
-        || treeCount == 0 || nodeCount == 0 || treeCount > nodeCount
-        || qint64{nodeCount} * kNodeBytes + qint64{treeCount} * 4 > payload.size()
-        || !std::isfinite(model.m_bias)) {
-        return fail("invalid weights header");
+    if (models.size() != PartCount) {
+        return fail(QStringLiteral("wrong set of models in the weights file"));
     }
 
-    QSet<QByteArray> seen;
-    for (quint32 i = 0; i < inputCount; ++i) {
-        quint8 length = 0;
-        in >> length;
-        QByteArray name(length, Qt::Uninitialized);
-        if (length == 0 || in.readRawData(name.data(), length) != length
-            || seen.contains(name)) {
-            return fail("invalid input name");
+    const std::shared_ptr<PathForecastModel> model(new PathForecastModel);
+    qint64 offset = kPreambleBytes + headerBytes;
+    // The body holds the models sorted by name, which is QJsonObject's order.
+    for (auto entry = models.begin(); entry != models.end(); ++entry) {
+        const QString name = entry.key();
+        const auto failModel = [&](const char* reason) {
+            return fail(QStringLiteral("model %1: %2").arg(name, QLatin1String(reason)));
+        };
+        const auto part = std::ranges::find_if(kParts, [&name](const PartSpec& spec) {
+            return name == QLatin1String(spec.name);
+        });
+        if (part == kParts.end()) {
+            return failModel("unexpected model");
         }
-        seen.insert(name);
-        const auto known = std::ranges::find_if(
-            kInputNames, [&name](const char* candidate) { return name == candidate; });
-        if (known != kInputNames.end()) {
-            model.m_sources.push_back(
-                {true, static_cast<int>(std::distance(kInputNames.begin(), known))});
-        } else {
-            model.m_sources.push_back({false, static_cast<int>(model.m_extraNames.size())});
-            model.m_extraNames.append(QString::fromUtf8(name));
+        const std::vector<quint16> positions = mapInputs(inputs.value(name), part->inputs);
+        if (positions.empty()) {
+            return failModel("unexpected input names");
         }
-    }
 
-    model.m_roots.resize(treeCount);
-    for (quint32& root : model.m_roots) {
-        in >> root;
-        if (root >= nodeCount) {
-            return fail("invalid tree root");
+        const QJsonArray arrays = entry.value().toArray();
+        if (arrays.size() != ArrayCount) {
+            return failModel("wrong set of arrays");
+        }
+        std::array<const char*, ArrayCount> data{};
+        std::array<qint64, ArrayCount> count{};
+        for (int i = 0; i < ArrayCount; ++i) {
+            const QJsonArray declared = arrays.at(i).toArray();
+            const qint64 items = declared.at(2).toInteger(-1);
+            if (declared.size() != 3 || declared.at(0).toString() != QLatin1String(kArrays[i].name)
+                || declared.at(1).toString() != QLatin1String(kArrays[i].type)) {
+                return failModel("wrong array name or type");
+            }
+            if (items < 1 || items > (bytes.size() - offset) / kArrays[i].bytes) {
+                return failModel("array does not fit in the file");
+            }
+            data[i] = bytes.constData() + offset;
+            count[i] = items;
+            offset += items * kArrays[i].bytes;
+        }
+        const qint64 treeCount = count[Root];
+        const qint64 nodeCount = count[Feature];
+        const qint64 leafCount = count[Leaf];
+        if (count[Leaf0] != treeCount || count[Threshold] != nodeCount
+            || count[Left] != nodeCount || count[Right] != nodeCount) {
+            return failModel("array sizes do not agree");
+        }
+
+        Ensemble& ensemble = model->m_parts[std::distance(kParts.begin(), part)];
+        ensemble.leaves.resize(leafCount);
+        for (qint64 i = 0; i < leafCount; ++i) {
+            const float value = floatAt(data[Leaf], i);
+            if (!(std::abs(value) <= kMaxLeaf)) {  // also NaN
+                return failModel("invalid leaf value");
+            }
+            ensemble.leaves[i] = value;
+        }
+        ensemble.trees.resize(treeCount);
+        ensemble.nodes.resize(nodeCount);
+        for (qint64 t = 0; t < treeCount; ++t) {
+            // Trees follow one another without gaps.
+            const bool last = t + 1 == treeCount;
+            const qint64 firstNode = valueAt<qint32>(data[Root], t);
+            const qint64 firstLeaf = valueAt<qint32>(data[Leaf0], t);
+            const qint64 endNode = last ? nodeCount : valueAt<qint32>(data[Root], t + 1);
+            const qint64 endLeaf = last ? leafCount : valueAt<qint32>(data[Leaf0], t + 1);
+            if ((t == 0 && (firstNode != 0 || firstLeaf != 0)) || endNode <= firstNode
+                || endNode > nodeCount || endLeaf <= firstLeaf || endLeaf > leafCount) {
+                return failModel("invalid tree start");
+            }
+            ensemble.trees[t] = {static_cast<qint32>(firstNode),
+                                 static_cast<qint32>(firstLeaf)};
+            for (qint64 i = firstNode; i < endNode; ++i) {
+                const int input = valueAt<quint8>(data[Feature], i);
+                Node& node = ensemble.nodes[i];
+                node.threshold = floatAt(data[Threshold], i);
+                node.left = valueAt<qint16>(data[Left], i);
+                node.right = valueAt<qint16>(data[Right], i);
+                // Children always follow their parent, so every walk ends.
+                const auto linkOk = [&](qint64 link) {
+                    return link < 0 ? ~link < endLeaf - firstLeaf
+                                    : link > i - firstNode && link < endNode - firstNode;
+                };
+                if (input >= static_cast<int>(positions.size())
+                    || !std::isfinite(node.threshold) || !linkOk(node.left)
+                    || !linkOk(node.right)) {
+                    return failModel("invalid tree node");
+                }
+                node.input = positions[input];
+            }
         }
     }
-    model.m_nodes.resize(nodeCount);
-    for (quint32 i = 0; i < nodeCount; ++i) {
-        Node& node = model.m_nodes[i];
-        in >> node.slot >> node.value >> node.left >> node.right;
-        const bool leaf = node.slot == -1;
-        // Children always follow their parent, so every walk ends.
-        const bool linksOk = leaf
-            || (node.slot >= 0 && node.slot < static_cast<qint32>(inputCount)
-                && node.left > i && node.left < nodeCount && node.right > i
-                && node.right < nodeCount);
-        if (!linksOk || !std::isfinite(node.value)) {
-            return fail("invalid tree node");
-        }
-    }
-    if (in.status() != QDataStream::Ok || !in.atEnd()) {
-        return fail("weights are truncated or have trailing data");
+    if (offset != bytes.size()) {
+        return fail(QStringLiteral("the weights file has trailing data"));
     }
     return model;
 }
 
-bool PathForecastModel::supportsBand(int bandMeters)
+double PathForecastModel::score(Part part, const float* inputs) const
 {
-    return std::ranges::find(kBands, bandMeters, &BandFrequency::meters) != kBands.end();
-}
-
-QHash<QString, double> PathForecastModel::computedInputs(const PathForecastQuery& query)
-{
-    QHash<QString, double> named;
-    if (const std::optional<Inputs> in = queryInputs(query)) {
-        for (size_t i = 0; i < in->size(); ++i) {
-            named.insert(QString::fromLatin1(kInputNames[i]), (*in)[i]);
-        }
+    const Ensemble& ensemble = m_parts[part];
+    double sum = 0.0;
+    for (const Tree& tree : ensemble.trees) {
+        const Node* nodes = ensemble.nodes.data() + tree.firstNode;
+        int index = 0;
+        do {
+            const Node& node = nodes[index];
+            index = inputs[node.input] <= node.threshold ? node.left : node.right;
+        } while (index >= 0);
+        sum += ensemble.leaves[tree.firstLeaf + ~index];
     }
-    return named;
-}
-
-// One value per slot; computed slots are filled in later.
-std::optional<std::vector<double>> PathForecastModel::resolveExtras(
-    const QHash<QString, double>& extras) const
-{
-    std::vector<double> values(m_sources.size(), 0.0);
-    for (size_t i = 0; i < m_sources.size(); ++i) {
-        if (m_sources[i].computed) {
-            continue;
-        }
-        const auto it = extras.constFind(m_extraNames[m_sources[i].index]);
-        if (it == extras.constEnd() || !std::isfinite(*it)) {
-            return std::nullopt;
-        }
-        values[i] = *it;
-    }
-    return values;
-}
-
-double PathForecastModel::evaluate(const std::vector<double>& values) const
-{
-    double sum = m_bias;
-    for (quint32 index : m_roots) {
-        const Node* node = &m_nodes[index];
-        while (node->slot >= 0) {
-            node = &m_nodes[values[node->slot] <= node->value ? node->left : node->right];
-        }
-        sum += node->value;
-    }
-    return 1.0 / (1.0 + std::exp(-sum));
-}
-
-std::optional<double> PathForecastModel::probability(const PathForecastQuery& query) const
-{
-    const std::optional<Inputs> in = queryInputs(query);
-    std::optional<std::vector<double>> values = resolveExtras(query.conditions.extraInputs);
-    if (!in || !values) {
-        return std::nullopt;
-    }
-    for (size_t i = 0; i < m_sources.size(); ++i) {
-        if (m_sources[i].computed) {
-            (*values)[i] = (*in)[m_sources[i].index];
-        }
-    }
-    return evaluate(*values);
-}
-
-QVector<float> PathForecastModel::probabilityGrid(const PathForecastGridQuery& query,
-                                                  const std::atomic_bool* cancel) const
-{
-    const std::optional<HourContext> ctx = makeContext(query.conditions);
-    std::optional<std::vector<double>> values = resolveExtras(query.conditions.extraInputs);
-    if (!ctx || !values || !validLocation(query.stationLat, query.stationLon)
-        || query.columns < 1 || query.columns > kMaxGridSide || query.rows < 1
-        || query.rows > kMaxGridSide) {
-        return {};
-    }
-
-    const double stationLat = query.stationLat * kRad;
-    const Vec station = unitVector(stationLat, query.stationLon * kRad);
-    QVector<float> grid;
-    grid.reserve(static_cast<qsizetype>(query.rows) * query.columns);
-    for (int row = 0; row < query.rows; ++row) {
-        const double lat = (90.0 - (row + 0.5) * 180.0 / query.rows) * kRad;
-        for (int column = 0; column < query.columns; ++column) {
-            if (cancel && cancel->load(std::memory_order_relaxed)) {
-                return {};
-            }
-            const double lon = (-180.0 + (column + 0.5) * 360.0 / query.columns) * kRad;
-            const Vec cell = unitVector(lat, lon);
-            const Inputs in = query.stationTransmits
-                ? pathInputs(*ctx, station, cell, stationLat)
-                : pathInputs(*ctx, cell, station, lat);
-            for (size_t i = 0; i < m_sources.size(); ++i) {
-                if (m_sources[i].computed) {
-                    (*values)[i] = in[m_sources[i].index];
-                }
-            }
-            grid.append(static_cast<float>(evaluate(*values)));
-        }
-    }
-    return grid;
+    return sum;
 }
 
 } // namespace AetherSDR

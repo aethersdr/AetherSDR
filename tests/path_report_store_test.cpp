@@ -2,9 +2,6 @@
 #include "core/PathReportStore.h"
 
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QtTest>
 
 #include <cmath>
@@ -129,41 +126,47 @@ private slots:
         QCOMPARE(file.readAll(), newer);
     }
 
-    void historyMatchesPython()
+    void givesTheForecastItsHistory()
     {
-        QFile file(QStringLiteral(PATH_FORECAST_FIXTURE_DIR "/history.json"));
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
-        const QString own = root.value("own").toString();
-        PathReportStore store(m_dir.filePath("golden.json"));
-        for (const QJsonValue& value : root.value("reports").toArray()) {
-            const QJsonArray r = value.toArray();
-            const qint64 epoch = r.at(2).toInteger() * kHour;
-            PathReport in{own, r.at(0).toString(), r.at(1).toString(), 20, epoch,
-                          r.at(3).toInt(), kHeard};
-            QCOMPARE(store.addReport(in, epoch), PathReportStore::AddResult::Added);
-            // The same report on another band or in the other direction is not mixed in.
-            in.bandMeters = 40;
-            store.addReport(in, epoch);
-            in.bandMeters = 20;
-            in.direction = PathReportDirection::HeardFar;
-            store.addReport(in, epoch);
-        }
-        const QJsonArray cases = root.value("cases").toArray();
-        QVERIFY(cases.size() >= 40);
-        for (const QJsonValue& value : cases) {
-            const QJsonObject c = value.toObject();
-            const QHash<QString, double> actual = store.historyInputs(
-                own, c.value("far").toString(), 20, kHeard, c.value("issue").toInteger(),
-                c.value("target").toInteger());
-            const QJsonObject expected = c.value("inputs").toObject();
-            QCOMPARE(actual.size(), expected.size());
-            for (auto it = expected.begin(); it != expected.end(); ++it) {
-                QVERIFY2(std::abs(actual.value(it.key(), qQNaN()) - it.value().toDouble())
-                             < 1e-9,
-                         qPrintable(it.key()));
-            }
-        }
+        // The operator is in JO59; IO91 is 1100 km away and JO59, JP50 are near.
+        PathReportStore store(m_dir.filePath("forecast.json"));
+        const auto add = [&store](const char* far, const char* locator, int band,
+                                  qint64 hour, std::optional<int> snr,
+                                  PathReportDirection direction = kHeard) {
+            store.addReport({QStringLiteral("Q0AAA"), QString::fromLatin1(far),
+                             QString::fromLatin1(locator), band, hour * kHour, snr, direction},
+                            kNow);
+        };
+        constexpr qint64 first = kNowHour - PathForecastHistory::kHours;
+        add("Q1AAA", "IO91", 20, first - 1, -1);  // too old
+        add("Q1AAA", "IO91", 20, first, -2);
+        add("Q1AAA", "IO91WM", 20, kNowHour - 1, -3);
+        add("Q2AAA", "JP50", 20, kNowHour - 1, -4);
+        add("Q3AAA", "FN31", 20, kNowHour - 1, std::nullopt);
+        add("Q2AAA", "JP50", 40, kNowHour - 2, -5);
+        add("Q1AAA", "IO91", 20, kNowHour, -6);  // the hour that is still running
+        add("Q1AAA", "IO91", 160, kNowHour - 1, -7);
+        add("Q1AAA", "IO91", 6, kNowHour - 1, -7);
+        add("Q1AAA", "IO91", 15, kNowHour - 1, -8, PathReportDirection::HeardFar);
+        const PathForecastHistory h =
+            store.forecastHistory(QStringLiteral("Q0AAA"), 59.5, 11.0, kNowHour);
+
+        // Near stations make an hour count, but are no path of their own.
+        QCOMPARE(h.airHours.size(), 3);
+        QCOMPARE(h.airHours[0].bandMeters, 40);
+        QCOMPARE(h.airHours[0].listeners, 1);
+        QCOMPARE(h.airHours[1].hour, first);
+        QCOMPARE(h.airHours[2].hour, kNowHour - 1);
+        QCOMPARE(h.airHours[2].listeners, 3);
+        QCOMPARE(h.receivers.size(), 2);
+        QCOMPARE(h.receivers[0].id, QStringLiteral("Q1AAA"));
+        QVERIFY(std::abs(h.receivers[0].lat - 51.5208) < 0.001);  // the longer locator
+        QCOMPARE(h.receivers[1].id, QStringLiteral("Q3AAA"));
+        QCOMPARE(h.reports.size(), 3);
+        QCOMPARE(h.reports[0].snrDb, std::optional<double>(-2.0));
+        QCOMPARE(h.reports[1].receiver, 0);
+        QCOMPARE(h.reports[2].receiver, 1);
+        QVERIFY(!h.reports[2].snrDb);
     }
 
 private:

@@ -1439,6 +1439,7 @@ set(CORE_SOURCES
     src/core/EibiCodeMaps.cpp
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
+    src/core/PathForecast.cpp
     src/core/PathForecastModel.cpp
     src/core/PathReportCollector.cpp
     src/core/PathReportStore.cpp
@@ -2434,6 +2435,13 @@ qt_add_resources(RESOURCES resources/resources.qrc resources/radar.qrc)
 # WDSP 2.00 is an engine-only dependency for raw-IQ radio backends. Its C API,
 # platform shims, and FFTW dependency remain private to aethercore.
 add_subdirectory(third_party/wdsp EXCLUDE_FROM_ALL)
+
+# Checked against a Python reference: a fused multiply-add can put an input on
+# the other side of a tree's threshold. MSVC's default (/fp:precise) has none.
+if(NOT MSVC)
+    set_source_files_properties(src/core/PathForecast.cpp
+        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 
 # aetherd RFC step 1: engine static library — src/core + src/models
 # plus the vendored C/C++ sources those engine files compile against

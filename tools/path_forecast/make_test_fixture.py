@@ -1,132 +1,189 @@
 #!/usr/bin/env python3
-"""Write tests/fixtures/path_forecast from the Python reference, with synthetic data only.
+"""Write tests/fixtures/path_forecast from the Python reference (feats.py), with made-up operators only.
 
-    make_test_fixture.py <output dir>
+    make_test_fixture.py <output dir> [weights.bin]
 
-tiny.apfm + forecast.json: random trees (not trained on anything) and the inputs and
-probabilities features.py gives for them. history.json: made-up reports and the history
-inputs that build.py's query and model.py's ratios() give for them.
+weights.bin: tiny models trained on made-up data. forecast.json: made-up operators, and for
+each query the inputs and answers of the reference. With a weights file as second argument,
+that one is used instead and nothing is trained; such output is for local checks only.
 """
-import ast
+import base64
 import json
-import math
 import os
-import subprocess
 import sys
-import tempfile
 
+import lightgbm as lgb
 import numpy as np
-import pandas as pd
 
 import export_weights
 import features as F
+from aux_model import Aux, sig
+from feats import BANDS, GEO, KEYS, dist, feats, tgeo
+from solar import nominal
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = sys.argv[1]
-rng = np.random.default_rng(7)
-METERS = {3: 80, 5: 60, 7: 40, 10: 30, 14: 20, 18: 17, 21: 15, 24: 12, 28: 10}
-
-
-def forecast():
-    n = 60
-    q = dict(
-        tlat=rng.uniform(-75, 75, n).round(3), tlon=rng.uniform(-180, 180, n).round(3),
-        rlat=rng.uniform(-75, 75, n).round(3), rlon=rng.uniform(-180, 180, n).round(3),
-        band=np.resize(list(METERS), n), hour=rng.integers(473352, 499656, n) * 3600,
-        f107=rng.uniform(70, 250, n).round(2), ap24=rng.uniform(2, 80, n).round(2),
-        ap3=rng.integers(2, 100, n).astype(float), pwr=rng.integers(0, 50, n).astype(float))
-    x = pd.DataFrame(F.core(q["tlat"], q["tlon"], q["rlat"], q["rlon"], q["band"], q["hour"],
-                            q["f107"], q["ap24"], q["ap3"]))
-    x["pwr"] = q["pwr"]
-    x["L"] = np.resize([1.0, 24.0], n)  # an input the engine does not compute
-    names = [str(c) for c in rng.permutation(x.columns)]
-    v = x[names].values
-    m = dict(names=names, bias=-0.25, roots=[], feat=[], thr=[], left=[], right=[])
-
-    def threshold(c):
-        if names[c] == "freq":
-            return 7.04  # equality, and the wrong side if stored as f32
-        s = np.unique(v[:, c])
-        gaps = np.flatnonzero(np.diff(s) > 1e-6 * np.abs(s).max())
-        i = rng.choice(gaps)
-        return float((s[i] + s[i + 1]) / 2)
-
-    def add(depth, first=None):
-        i = len(m["feat"])
-        for k in ("feat", "thr", "left", "right"):
-            m[k].append(0)
-        if depth == 0:
-            m["feat"][i], m["thr"][i] = -1, float(rng.normal(0, 0.3))
-            return i
-        c = int(rng.integers(len(names))) if first is None else first
-        m["feat"][i], m["thr"][i] = c, threshold(c)
-        m["left"][i] = add(depth - 1)
-        m["right"][i] = add(depth - 1)
-        return i
-
-    for c in range(len(names)):  # every input is the root of one tree
-        m["roots"].append(add(3, c))
-
-    def evaluate(row):
-        s = m["bias"]
-        for i in m["roots"]:
-            while m["feat"][i] >= 0:
-                i = m["left"][i] if row[m["feat"][i]] <= m["thr"][i] else m["right"][i]
-            s += m["thr"][i]
-        return 1 / (1 + math.exp(-s))
-
-    with open(f"{OUT}/tiny.apfm", "wb") as f:
-        f.write(export_weights.pack(m))
-    cases = [dict(from_=[float(q["tlat"][i]), float(q["tlon"][i])], to=[float(q["rlat"][i]), float(q["rlon"][i])],
-                  meters=METERS[int(q["band"][i])], epoch=int(q["hour"][i]),
-                  inputs={k: float(x[k][i]) for k in x.columns}, p=evaluate(v[i])) for i in range(n)]
-    with open(f"{OUT}/forecast.json", "w") as f:
-        json.dump(cases, f, indent=0)
+rng = np.random.default_rng(11)
+HOUR0 = 24 * 20000
 
 
-def history():
-    ids = [f"Q{i}{'ABCDEFGHI'[i]}X" for i in range(9)]  # Q calls are never issued
-    grid = ["FN31", "IO91", "PM95", "QF22", "GG66", "KP20", "DM04", "JO59", "KG33"]
-    lat = [ord(g[1]) * 10 - 740 + int(g[3]) + .5 for g in grid]
-    lon = [ord(g[0]) * 20 - 1480 + int(g[2]) * 2 + 1 for g in grid]
-    h0 = 24 * 20000
-    pos = [(ids[t], ids[r], 20, h0 + h, 1, s, s, 30)
-           for t in range(3) for r in range(3, 9) for h in range(24 * 18)
-           # station 0 is never heard by station 8, and is silent 10-13 UTC until the last days
-           if not (t == 0 and (r == 8 or (h % 24 in range(10, 14) and h < 24 * 16)))
-           if h == 0 or rng.random() < 0.12 * (1 + math.cos((h % 24 - 3 * r) * math.pi / 12)) / 2
-           for s in [int(rng.integers(-28, 10))]]
-    pos = pd.DataFrame(pos, columns=["tx", "rx", "band", "h", "n", "snr_max", "snr_med", "power_dbm"])
-    with tempfile.TemporaryDirectory() as d:
-        pos.to_parquet(f"{d}/pos_20.parquet")
-        for role in ("tx", "rx"):
-            # receivers listen in every hour, so closed path-hours are scored too
-            act = pos[["tx", "h"]] if role == "tx" else pd.DataFrame(
-                [(r, h) for r in ids[3:] for h in range(h0, h0 + 24 * 18)], columns=["rx", "h"])
-            act.drop_duplicates().to_parquet(f"{d}/{role}_active_20.parquet")
-        pd.concat(pd.DataFrame(dict(id=ids, role=r, lat=lat, lon=lon, continent="XX", power_dbm=30.))
-                  for r in ("tx", "rx")).to_parquet(f"{d}/stations.parquet")
-        subprocess.run([sys.executable, f"{HERE}/build.py", d, f"{d}/out.parquet", "5000", "20"], check=True)
-        q = pd.read_parquet(f"{d}/out.parquet")
-    with open(f"{HERE}/model.py", encoding="utf-8") as f:  # importing it would read the training data
-        fn = next(n for n in ast.parse(f.read()).body if getattr(n, "name", "") == "ratios")
-    scope = dict(np=np)
-    exec(compile(ast.Module([fn], []), "model.py", "exec"), scope)
-    r = {k: v for k, v in scope["ratios"](q).items() if not k.startswith("g")}
-    own = ids[0]
-    pick = q.index[q.tx == own]
-    pick = rng.choice(pick, min(80, len(pick)), replace=False)
-    for name, empty in (("poall", 0), ("or0", -1), ("psnr1", -99), ("plast", -999)):
-        assert any(r[name][i] == empty for i in pick), f"no case for an empty {name}"
-    out = dict(own=own, reports=[[p.rx, grid[ids.index(p.rx)], int(p.h), int(p.snr_max)]
-                                 for p in pos[pos.tx == own].itertuples()],
-               cases=[dict(far=q.rx[i], issue=int(q["T"][i]), target=int(q.h[i]),
-                           inputs={k: float(v[i]) for k, v in r.items()}) for i in pick])
-    with open(f"{OUT}/history.json", "w") as f:
-        json.dump(out, f, separators=(",", ":"))
-    print(len(out["reports"]), "reports,", len(out["cases"]), "history cases")
+class Trees:
+    """The models of a weights file, evaluated without LightGBM."""
+
+    def __init__(self, data):
+        self.header, self.models = export_weights.read(data)
+        self.aux = Aux(self.raw("ch"), self.raw("sg"), self.raw("re"))
+        self.names = self.header["inputs"]["one_open"]
+
+    def raw(self, name):
+        return lambda x: export_weights.score(self.models[name], x)
 
 
-os.makedirs(OUT, exist_ok=True)
-forecast()
-history()
+def places(n, near=None):
+    if near is None:
+        return np.column_stack([np.degrees(np.arcsin(rng.uniform(-.95, .95, n))), rng.uniform(-180, 180, n)]).round(2)
+    lat = np.clip(near[0] + rng.normal(0, 12, n), -89, 89)
+    return np.column_stack([lat, (near[1] + rng.normal(0, 20, n) + 180) % 360 - 180]).round(2)
+
+
+def operator(lat, lon, hours, power=23., f107=148., receivers=14, bands=range(9), step=5):
+    """A made-up operator with `hours` hours of history before the issue hour."""
+    issue = HOUR0 + int(rng.integers(24 * 400))
+    at = np.concatenate([places(receivers // 2), places(receivers - receivers // 2, (lat, lon))])
+    at = at[dist([lat], [lon], at[:, 0], at[:, 1])[0] > 500]
+    air, reports = [], []
+    for h in range(issue - hours, issue):
+        for b in bands:
+            up = hours == 1 or (h * 7 + b * 5) % step == 0 or (h > issue - 5 and b == 4)
+            if not up:
+                continue
+            chance = .5 * (1 + np.cos((h % 24 - 2 * b - np.arange(len(at))) * np.pi / 12)) * .4
+            heard = np.flatnonzero((rng.random(len(at)) < chance) & (np.arange(len(at)) != 1))
+            air.append((b, h, max(1, len(heard) + int(rng.integers(3)))))
+            reports += [(r, b, h, int(rng.integers(-28, 8))) for r in heard]
+    return dict(station=(lat, lon, power), solar=(f107, float(rng.integers(3, 60)), float(rng.integers(2, 90))),
+                issue=issue, at=at, air=np.array(air, int).reshape(-1, 3), reports=np.array(reports, int).reshape(-1, 4))
+
+
+def questions(op, n):
+    """(receiver or -1, lat, lon, band index, hour): known receivers, and places without a past."""
+    known = rng.integers(0, len(op["at"]), n)
+    place = op["at"][known]
+    new = rng.random(n) < .4
+    place = np.where(new[:, None], np.where(rng.random((n, 1)) < .5, places(n), places(n, op["station"])), place)
+    hour = op["issue"] + rng.choice([0, 1, 2, 3, 7, 12, 23, 24, 48], n)
+    return dict(receiver=np.where(new, -1, known), lat=place[:, 0], lon=place[:, 1],
+                band=np.resize(rng.permutation(9), n), hour=hour)
+
+
+def reference(aux, op, q):
+    """Columns of feats.py for the questions."""
+    n = len(op["at"])
+    new = np.flatnonzero(q["receiver"] < 0)
+    index = q["receiver"].copy()
+    index[new] = n + np.arange(len(new))
+    lat = np.concatenate([op["at"][:, 0], q["lat"][new]])
+    lon = np.concatenate([op["at"][:, 1], q["lon"][new]])
+    b, h, count = op["air"].T
+    r, rb, rh, rs = op["reports"].T
+    return feats(aux, *op["station"], op["issue"], op["solar"], nominal(op["solar"]), b, h, count.astype(float),
+                 r, rb, rh, rs.astype(float), lat, lon, index, q["band"], q["hour"])
+
+
+def columns(x, names):
+    return np.column_stack([x[k] for k in names]).astype("float32")
+
+
+def train():
+    common = dict(num_threads=4, verbose=-1, seed=3, deterministic=True, force_col_wise=True, learning_rate=.2,
+                  feature_fraction=.35, min_data_in_leaf=20, num_leaves=8)
+    n = 6000
+    a, b = places(n), places(n)
+    band, hour = rng.integers(0, 9, n), HOUR0 + rng.integers(0, 24 * 400, n)
+    x = F.core(a[:, 0], a[:, 1], b[:, 0], b[:, 1], KEYS[band], hour * 3600., rng.uniform(70, 250, n),
+               rng.uniform(2, 60, n), rng.uniform(2, 90, n))
+    x["pwr"] = rng.uniform(0, 50, n)
+    x = columns(x, GEO)
+    logit = x[:, GEO.index("el_mid")] * (x[:, 0] - 12) / 6 - x[:, 1] / 6000 + x[:, -1] / 30
+    boost = {"ch": lgb.train(dict(common, objective="binary"), lgb.Dataset(x, rng.random(n) < sig(logit)), 10),
+             "sg": lgb.train(dict(common, objective="regression"), lgb.Dataset(x, 4 * logit - 15 + rng.normal(0, 4, n)), 8)}
+    z = np.concatenate([tgeo(p[0], p[1], band[i::300], hour[i::300], (rng.uniform(70, 250), 7., 6.), rng.uniform(0, 50))
+                        for i, p in enumerate(a[:300])])
+    boost["re"] = lgb.train(dict(common, objective="regression"), lgb.Dataset(z, 2 + z[:, 0] + z[:, 6] / 40), 6)
+    aux = Aux(*[(lambda m: lambda v: m.predict(v, raw_score=True, num_threads=4))(boost[k]) for k in ("ch", "sg", "re")])
+
+    rows, wins = [], []
+    for i in range(60):
+        lat, lon = places(1)[0]
+        op = operator(lat, lon, int(rng.choice([0, 1, 24, 72, 336, 672])), float(rng.uniform(10, 47)), float(rng.uniform(70, 250)))
+        got = reference(aux, op, questions(op, 90))
+        names = [k for k in got if k not in GEO or k in ("freq", "dist", "ap24", "ap3", "pwr")]
+        rows.append(columns(got, names))
+        wins.append(got["eb_f"] + .4 * got["now_band24"] + .3 * got["near_lr24"] + .2 * got["k_day"] + .5 * got["h1"])
+    x, wins = np.concatenate(rows), np.concatenate(wins)
+    data = dict(feature_name=names)
+    common.update(feature_fraction=.15, min_data_in_leaf=10)
+    boost["one_open"] = lgb.train(dict(common, objective="binary"), lgb.Dataset(x, rng.random(len(x)) < sig(wins), **data), 60)
+    boost["one_snr"] = lgb.train(dict(common, objective="regression"), lgb.Dataset(x, 3 * wins + x[:, names.index("sexp")], **data), 20)
+    return export_weights.pack(boost)
+
+
+def answer(trees, op, q):
+    got = reference(trees.aux, op, q)
+    x = columns(got, trees.names)
+    # Every column, also those the models do not use, in a fixed order.
+    every = GEO + [k for k in got if k not in GEO]
+    return dict(names=every, x=columns(got, every), chance=sig(trees.raw("one_open")(x)), snr=trees.raw("one_snr")(x))
+
+
+def record(name, op, q, got):
+    t = op["issue"]
+    return dict(
+        name=name, station=[float(v) for v in op["station"]], solar=[float(v) for v in op["solar"]], issue=t,
+        receivers=[[float(v) for v in p] for p in op["at"]],
+        air=[[int(BANDS[b]), int(h) - t, int(n)] for b, h, n in op["air"]],
+        reports=[[int(r), int(BANDS[b]), int(h) - t, int(s)] for r, b, h, s in op["reports"]],
+        queries=[[int(q["receiver"][i]), float(q["lat"][i]), float(q["lon"][i]), int(BANDS[q["band"][i]]), int(q["hour"][i]) - t]
+                 for i in range(len(q["band"]))],
+        inputs=base64.b64encode(got["x"].astype("<f4").tobytes()).decode(),
+        chance=[float(v) for v in got["chance"]], snr=[float(v) for v in got["snr"]])
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    out = sys.argv[1]
+    os.makedirs(out, exist_ok=True)
+    if len(sys.argv) == 3:
+        with open(sys.argv[2], "rb") as f:
+            data = f.read()
+    else:
+        data = train()
+    trees = Trees(data)
+    cases = []
+    for name, op, n in (
+            ("empty history", operator(47.6, -122.3, 0), 18),
+            ("one hour", operator(-33.9, 151.2, 1, f107=130.), 18),       # 6.5 steps of 20: rounds to even
+            ("28 days", operator(51.5, -0.1, 672, 37., step=9), 45),
+            ("one band, silent today", operator(35.7, 139.7, 672, bands=[6], step=3), 18),
+            ("north pole", operator(90., 0., 72, f107=70.), 18),
+            ("date line", operator(-17.8, 179.9, 240, step=9), 27)):
+        if "silent" in name:
+            op["air"] = op["air"][op["air"][:, 1] < op["issue"] - 30]
+            op["reports"] = op["reports"][op["reports"][:, 2] < op["issue"] - 30]
+        q = questions(op, n)
+        if name == "date line":  # far points on both sides of 180 degrees, and the antipode
+            q["receiver"][:3], q["lat"][:3], q["lon"][:3] = -1, (-40., 52., 17.8), (-179.9, 180., -.1)
+        if name == "north pole":
+            q["receiver"][:2], q["lat"][:2], q["lon"][:2] = -1, (-90., 60.), (0., -180.)
+        got = answer(trees, op, q)
+        cases.append(record(name, op, q, got))
+    with open(f"{out}/weights.bin", "wb") as f:
+        f.write(data)
+    with open(f"{out}/forecast.json", "w") as f:
+        json.dump(dict(names=got["names"], cases=cases), f, separators=(",", ":"))
+    print(len(data), "bytes of weights,", sum(len(c["queries"]) for c in cases), "queries,",
+          len(set(np.concatenate([trees.models[k]["feat"] for k in ("one_open", "one_snr")]).tolist())),
+          "of", len(trees.names), "inputs used")
+
+
+if __name__ == "__main__":
+    main()

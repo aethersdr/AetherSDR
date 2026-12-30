@@ -1,107 +1,93 @@
 #pragma once
 
 #include <QByteArray>
-#include <QHash>
 #include <QString>
-#include <QStringList>
-#include <QVector>
 
-#include <atomic>
-#include <optional>
+#include <array>
+#include <memory>
 #include <vector>
 
 namespace AetherSDR {
 
-// Values already published at the time the forecast is made.
-struct PathForecastSolar {
-    double f107{0.0};  // mean of the last 7 daily F10.7 values
-    double ap24{0.0};  // mean of the last 8 three-hour ap values
-    double ap3{0.0};   // latest three-hour ap value
+// Inputs of the path forecast's trees, in the order of kPathForecastInputNames.
+// Definitions: tools/path_forecast/feats.py.
+namespace PathForecastInput {
+enum Index {
+    // Path, sun, season and field. The climatology models see only these.
+    Freq, Dist, Hops, ElTx, ElRx, ElMid, ElA, ElB, ElMin, ElMax, ElMean, DayFrac,
+    ElMid3, ElMid1, ElTx3, ElRx3, MlMax, MlMid, MlTx, MlRx, MidLat, SSin, SCos,
+    Hemi, AzE, AzN, F107, Ap24, Ap3, Power,
+    PathInputCount,
+    // The operator's own history.
+    P0 = PathInputCount, S0, Lead, NAir, Span,
+    LrPathF, LrPbandF, LrSlotF, A1F, R1F, EbF, AvgF, R0, OPath, OPband, PbRate,
+    LrBandF, LrAllF,
+    LrPathR, LrPbandR, LrSlotR, A1R, R1R, EbR, AvgR, LrBandR, LrAllR,
+    NowBand24, NowAll24, NowPath24, NowPany24,
+    NowBand6, NowAll6, NowPath6, NowPany6,
+    NowBand3, NowAll3, NowPath3, NowPany3,
+    NearLr1, NearLr3, NearLr24, AgeAir, AgeHeard, HeardLast, AgeAny,
+    UpUb, UpnUb, UpUa, UpnUa, UpUh, UpnUh, UbFr, H1, DaysH, DayFr,
+    GSt, GBand, GPath, GPband, GSlot, GN, GNb, SExp, KSt, KBand, KDay,
+    Count
 };
 
-// What a single path and a whole grid have in common.
-struct PathForecastConditions {
-    int bandMeters{20};
-    qint64 epochSeconds{0};  // any time inside the forecast UTC hour
-    double powerDbm{23.0};
-    PathForecastSolar solar;
-    // Inputs the engine cannot compute, by the name in the weights file
-    // (e.g. PathReportStore::historyInputs()).
-    QHash<QString, double> extraInputs;
+// Inputs of the expected number of listeners. Its frequency is a band key
+// (3, 5, 7, ... 28), not MHz.
+enum ReachIndex {
+    SunSine, SunSineMinus3h, SunSinePlus3h, ReachLat, ReachLon, ReachFreqKey,
+    ReachPower, ReachF107, ReachAp24, ReachSSin, ReachSCos,
+    ReachCount
 };
+} // namespace PathForecastInput
 
-struct PathForecastQuery {
-    double fromLat{0.0};  // transmitter, degrees
-    double fromLon{0.0};
-    double toLat{0.0};  // receiver, degrees
-    double toLon{0.0};
-    PathForecastConditions conditions;
-};
-
-struct PathForecastGridQuery {
-    double stationLat{0.0};
-    double stationLon{0.0};
-    bool stationTransmits{true};  // false: every cell transmits to the station
-    int columns{90};
-    int rows{36};
-    PathForecastConditions conditions;
-};
-
-// Gradient-boosted trees over closed-form geography and sun inputs. The math
-// is a port of tools/path_forecast/features.py and must stay in step with it.
-// Immutable once loaded, so const methods may run on any thread.
+// The gradient-boosted trees of the path forecast. PathForecast computes their
+// inputs. Immutable once loaded, so const methods may run on any thread.
 class PathForecastModel {
 public:
-    // The model is trained on paths longer than this.
-    static constexpr double kMinTrainedDistanceKm = 500.0;
+    enum Part {
+        Chance,       // logit of the chance without any history
+        Signal,       // best SNR of an open hour without any history, dB
+        Reach,        // log(1 + stations reporting the operator)
+        OwnChance,    // logit of the chance, given the operator's own reports
+        OwnSignal,    // median SNR of the hour in dB, given the same
+        PartCount
+    };
 
-    // File layout: tools/path_forecast/export_weights.py.
-    static std::optional<PathForecastModel> fromBytes(const QByteArray& bytes,
-                                                      QString* error = nullptr);
-    static std::optional<PathForecastModel> fromFile(const QString& path,
-                                                     QString* error = nullptr);
+    // File layout: tools/path_forecast/export_weights.py. The layout has no
+    // checksum: a resource should be pinned by its hash.
+    static std::shared_ptr<const PathForecastModel> fromBytes(const QByteArray& bytes,
+                                                              QString* error = nullptr);
+    static std::shared_ptr<const PathForecastModel> fromFile(const QString& path,
+                                                             QString* error = nullptr);
 
-    static bool supportsBand(int bandMeters);
+    // Name of a PathForecastInput::Index in the weights file.
+    static const char* inputName(int index);
 
-    // Every input the engine computes itself; empty if the query is invalid.
-    static QHash<QString, double> computedInputs(const PathForecastQuery& query);
-
-    // Input names the caller must supply in extraInputs.
-    const QStringList& requiredExtraInputs() const { return m_extraNames; }
-
-    // Chance of a report, 0-1. nullopt if the query is invalid or a required
-    // extra input is missing.
-    std::optional<double> probability(const PathForecastQuery& query) const;
-
-    // Row-major cell centers, north to south and west to east from 180 W.
-    // Empty if the query is invalid, an extra input is missing or `cancel`
-    // becomes true. Blocking: call it from a worker.
-    QVector<float> probabilityGrid(const PathForecastGridQuery& query,
-                                   const std::atomic_bool* cancel = nullptr) const;
+    // Raw score. `inputs` holds PathForecastInput::ReachCount values for Reach,
+    // PathInputCount for Chance and Signal, and Count for the others. No NaN.
+    double score(Part part, const float* inputs) const;
 
 private:
     struct Node {
-        double value{0.0};  // threshold, or the output of a leaf
-        qint32 slot{-1};    // index into m_sources; -1 marks a leaf
-        quint32 left{0};    // taken when input <= threshold
-        quint32 right{0};
+        float threshold{0.0f};  // left when input <= threshold
+        quint16 input{0};
+        qint16 left{0};  // offset in the tree; negative: leaf ~n
+        qint16 right{0};
     };
-    // Where a named input comes from: the engine's table or m_extraNames.
-    struct Source {
-        bool computed{false};
-        int index{0};
+    struct Tree {
+        qint32 firstNode{0};
+        qint32 firstLeaf{0};
+    };
+    struct Ensemble {
+        std::vector<Tree> trees;
+        std::vector<Node> nodes;
+        std::vector<float> leaves;
     };
 
     PathForecastModel() = default;
-    std::optional<std::vector<double>> resolveExtras(
-        const QHash<QString, double>& extras) const;
-    double evaluate(const std::vector<double>& values) const;
 
-    std::vector<Source> m_sources;
-    std::vector<quint32> m_roots;
-    std::vector<Node> m_nodes;
-    QStringList m_extraNames;
-    double m_bias{0.0};
+    std::array<Ensemble, PartCount> m_parts;
 };
 
 } // namespace AetherSDR

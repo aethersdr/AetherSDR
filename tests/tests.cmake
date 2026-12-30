@@ -15714,6 +15714,7 @@ add_test(NAME flex_slice_observation_test COMMAND flex_slice_observation_test)
 # Fixtures: tools/path_forecast/make_test_fixture.py.
 add_executable(path_forecast_model_test
     tests/path_forecast_model_test.cpp
+    src/core/PathForecast.cpp
     src/core/PathForecastModel.cpp
 )
 target_include_directories(path_forecast_model_test PRIVATE src)
@@ -15724,7 +15725,7 @@ set_target_properties(path_forecast_model_test PROPERTIES AUTOMOC ON)
 add_test(NAME path_forecast_model_test COMMAND path_forecast_model_test)
 
 # Own-report history: bounds, bad input, restart, damaged and newer files, and
-# the forecast's history inputs against the Python reference.
+# what it hands to the forecast.
 add_executable(path_report_store_test
     tests/path_report_store_test.cpp
     src/core/PathReportStore.cpp
@@ -15732,8 +15733,6 @@ add_executable(path_report_store_test
 )
 target_include_directories(path_report_store_test PRIVATE src tests)
 target_link_libraries(path_report_store_test PRIVATE Qt6::Core Qt6::Test)
-target_compile_definitions(path_report_store_test PRIVATE
-    PATH_FORECAST_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/path_forecast")
 set_target_properties(path_report_store_test PROPERTIES AUTOMOC ON)
 add_test(NAME path_report_store_test COMMAND path_report_store_test)
 

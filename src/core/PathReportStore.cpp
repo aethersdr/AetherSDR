@@ -1,10 +1,12 @@
 #include "PathReportStore.h"
 
+#include "MaidenheadLocator.h"
 #include "SettingsPaths.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,8 +16,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
-#include <cstdlib>
 #include <tuple>
 #include <utility>
 
@@ -31,6 +31,7 @@ constexpr int kMinSnrDb = -60;
 constexpr int kMaxSnrDb = 100;
 constexpr quint64 kMinuteMask = (quint64{1} << 60) - 1;
 constexpr std::array<int, 11> kBands{160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6};
+constexpr std::array<int, 9> kForecastBands{80, 60, 40, 30, 20, 17, 15, 12, 10};
 constexpr int kRowFields = 8;
 
 QString normalizedCall(const QString& call)
@@ -310,76 +311,68 @@ QVector<PathHourActivity> PathReportStore::activity(const QString& ownCall, int 
     return found;
 }
 
-QHash<QString, double> PathReportStore::historyInputs(const QString& ownCall,
-                                                      const QString& farCall,
-                                                      int bandMeters,
-                                                      PathReportDirection direction,
-                                                      qint64 issueHour,
-                                                      qint64 targetHour) const
+PathForecastHistory PathReportStore::forecastHistory(const QString& ownCall, double ownLat,
+                                                     double ownLon, qint64 issueHour) const
 {
-    // Hours counted per window: same hour of day, within one hour of it, all,
-    // within one hour with a 72 h decay, and the last six hours.
-    enum Window { Same, Near, All, Decayed, Recent, WindowCount };
-    std::array<double, WindowCount> active{};
-    std::array<double, WindowCount> heard{};
-    double snrSum = 0.0;
-    double nearSnrSum = 0.0;
-    int snrCount = 0;
-    int nearSnrCount = 0;
-    double lastHeard = -999.0;
-
-    const auto hourDistance = [targetHour](qint64 hour) {
-        const qint64 d = std::abs(hour % 24 - targetHour % 24);
-        return std::min(d, 24 - d);
+    PathForecastHistory history;
+    QHash<QString, int> indexOf;
+    struct Place {
+        QString locator;
+        qint64 hour{0};
     };
-    const auto count = [&](std::array<double, WindowCount>& sums, qint64 hour) {
-        const qint64 distance = hourDistance(hour);
-        sums[All] += 1.0;
-        sums[Same] += distance == 0 ? 1.0 : 0.0;
-        if (distance <= 1) {
-            sums[Near] += 1.0;
-            sums[Decayed] += std::exp(-static_cast<double>(issueHour - hour) / 72.0);
-        }
-        sums[Recent] += hour >= issueHour - 6 ? 1.0 : 0.0;
-    };
-
-    const QString far = normalizedCall(farCall);
-    qint64 previousHour = -1;
-    visit(ownCall, bandMeters, direction, issueHour - kHistoryHours, issueHour,
-          [&](const Key& key, const Value& value) {
-              if (key.hour != previousHour) {
-                  previousHour = key.hour;
-                  count(active, key.hour);
-              }
-              if (key.farCall != far) {
-                  return;
-              }
-              count(heard, key.hour);
-              lastHeard = static_cast<double>(key.hour - issueHour);
-              if (value.bestSnrDb) {
-                  snrSum += *value.bestSnrDb;
-                  ++snrCount;
-                  if (hourDistance(key.hour) <= 1) {
-                      nearSnrSum += *value.bestSnrDb;
-                      ++nearSnrCount;
+    QVector<Place> places;  // of history.receivers: the longest locator, then the latest
+    const qint64 fromHour = issueHour - PathForecastHistory::kHours;
+    for (const int band : kForecastBands) {
+        const qsizetype firstOfBand = history.airHours.size();
+        visit(ownCall, band, PathReportDirection::HeardByFar, fromHour, issueHour,
+              [&](const Key& key, const Value& value) {
+                  if (history.airHours.size() == firstOfBand
+                      || history.airHours.last().hour != key.hour) {
+                      history.airHours.append({band, key.hour, 0});
                   }
-              }
-          });
+                  ++history.airHours.last().listeners;
 
-    QHash<QString, double> inputs;
-    constexpr std::array<const char*, WindowCount> kSuffixes{"0", "1", "all", "w", "6"};
-    for (int w = 0; w < WindowCount; ++w) {
-        const QString suffix = QString::fromLatin1(kSuffixes[w]);
-        inputs.insert(QStringLiteral("or") + suffix,
-                      active[w] > 0.0 ? heard[w] / active[w] : -1.0);
-        inputs.insert(QStringLiteral("on") + suffix, active[w]);
+                  const auto known = indexOf.constFind(key.farCall);
+                  const int index = known != indexOf.constEnd()
+                      ? *known
+                      : static_cast<int>(places.size());
+                  if (known == indexOf.constEnd()) {
+                      indexOf.insert(key.farCall, index);
+                      places.append({value.locator, key.hour});
+                      history.receivers.append({key.farCall, 0.0, 0.0});
+                  } else if (Place& place = places[index];
+                             value.locator.size() > place.locator.size()
+                             || (value.locator.size() == place.locator.size()
+                                 && key.hour > place.hour)) {
+                      place = {value.locator, key.hour};
+                  }
+                  std::optional<double> snrDb;
+                  if (value.bestSnrDb) {
+                      snrDb = *value.bestSnrDb;
+                  }
+                  history.reports.append({index, band, key.hour, snrDb});
+              });
     }
-    inputs.insert(QStringLiteral("po1"), heard[Near]);
-    inputs.insert(QStringLiteral("poall"), heard[All]);
-    inputs.insert(QStringLiteral("psnr1"), nearSnrCount > 0 ? nearSnrSum / nearSnrCount : -99.0);
-    inputs.insert(QStringLiteral("psnr"), snrCount > 0 ? snrSum / snrCount : -99.0);
-    inputs.insert(QStringLiteral("plast"), lastHeard);
-    return inputs;
+
+    // Drop the short paths and close the gaps they leave.
+    QVector<PathForecastHistory::Receiver> kept;
+    QVector<int> newIndex(history.receivers.size(), -1);
+    for (int i = 0; i < history.receivers.size(); ++i) {
+        PathForecastHistory::Receiver& receiver = history.receivers[i];
+        if (MaidenheadLocator::toLatLon(places[i].locator, receiver.lat, receiver.lon)
+            && PathForecastHistory::distanceKm(ownLat, ownLon, receiver.lat, receiver.lon)
+                > PathForecastHistory::kMinDistanceKm) {
+            newIndex[i] = static_cast<int>(kept.size());
+            kept.append(receiver);
+        }
+    }
+    history.receivers = kept;
+    for (PathForecastHistory::Report& report : history.reports) {
+        report.receiver = newIndex[report.receiver];
+    }
+    history.reports.removeIf(
+        [](const PathForecastHistory::Report& report) { return report.receiver < 0; });
+    return history;
 }
 
 } // namespace AetherSDR
