@@ -579,7 +579,8 @@
                 "color.canon.cyan":        "#a9d2ff",
                 "color.canon.aqua":        "#eaf4ff",
                 "color.canon.muted":       "#a3b8d1",
-                "color.canon.lineHi":      "#5f9db6d2"
+                "color.canon.lineHi":      "#5f9db6d2",
+                "color.control.unavailable": "#7f92ad"
               }
             }
           }

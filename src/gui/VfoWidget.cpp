@@ -4506,12 +4506,17 @@ void VfoWidget::applyGlass()
     }
     m_glassBelow = {};
     static_cast<FlagReadout*>(m_freqLabel)->setGlass(m_glass);
+    // The main window's sheet gives every widget an opaque ground; the digits
+    // stand on the glass well instead.
+    m_freqStack->setStyleSheet(m_glass
+        ? QStringLiteral("QStackedWidget { background: transparent; border: none; }") : QString());
 
+    // Through ThemeManager, so an unavailable antenna stays dimmed.
     const auto flat = [](const char* color) {
         return kFlatBtn + QStringLiteral("QPushButton { color: %1; }").arg(QLatin1String(color));
     };
-    m_rxAntBtn->setStyleSheet(flat(m_glass ? "#8cc4ff" : "#4488ff"));
-    m_txAntBtn->setStyleSheet(flat(m_glass ? "#ff8a7a" : "#ff4444"));
+    ThemeManager::instance().applyStyleSheet(m_rxAntBtn, flat(m_glass ? "#8cc4ff" : "#4488ff"));
+    ThemeManager::instance().applyStyleSheet(m_txAntBtn, flat(m_glass ? "#ff8a7a" : "#ff4444"));
     m_dbmLabel->setStyleSheet(QStringLiteral(
         "QLabel { background: transparent; border: none; color: %1; font-size: 11px; }")
         .arg(m_glass ? QStringLiteral("#cce6ff") : QStringLiteral("#6888a0")));
