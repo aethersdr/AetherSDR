@@ -492,7 +492,7 @@ int main()
               "LSB positive passband is inverted");
         check(classifyPassbandGeometry("DIGU", 150, 3000) == G::Valid, "DIGU positive passband");
         check(classifyPassbandGeometry("DIGL", -3000, -150) == G::Valid, "DIGL negative passband");
-        check(classifyPassbandGeometry("AM", -3000, 3000) == G::Valid, "AM straddles carrier");
+        check(classifyPassbandGeometry("AM", -1000, 1000) == G::Valid, "narrow AM straddles carrier");
         check(classifyPassbandGeometry("DAM", -3000, 3000) == G::Valid, "DAM straddles carrier");
         check(classifyPassbandGeometry("DAM", 100, 2900) == G::MissingCarrierStraddle,
               "one-sided DAM fails carrier-straddle check");

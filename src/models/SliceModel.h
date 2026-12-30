@@ -56,6 +56,9 @@ public:
         quint64 filterHigh = 0;
         bool lowReportedForMode = false;
         bool highReportedForMode = false;
+        // Actual on/off reply at or after the latest mode report, independent
+        // of optimistic writes and the receive-audio replacement's local gate.
+        std::optional<bool> squelchOnForMode;
 
         bool freshPassbandSince(const ReceiveReportCounts& before) const
         {
@@ -244,6 +247,7 @@ public:
         m_squelchOnKnown = false;
         m_squelchLevelKnown = false;
         m_squelchOnReportedForMode = false;
+        m_receiveReportCounts.squelchOnForMode.reset();
         setRestoreManualSquelchAfterMode(false);
         m_squelchRecoveryAwaitingModeReport = false;
         setDisplayAutoSquelch(false);

@@ -1413,14 +1413,24 @@ radio changes and still run the local mode contract audit.
   uses `IRadioBackend::setSliceMode()` directly because the desktop setter
   can ignore a repeat request. A missing echo leaves the rewrite inconclusive.
   A backend report alone cannot establish how the radio demodulates a signal.
+  Read each result from `measured.modes` in the `mode-map` stage. For example,
+  migrate `measured.USB` to `measured.modes.USB`. FDVL passbands use signed
+  lower-sideband offsets even when the receiver reports positive audio offsets.
+  Narrow AM filters are valid when they straddle the carrier.
 - `passband-tuning` checks sideband centres, carrier-straddling filters and
-  whether DIGU kept the exact CW edges. It requests narrow and wide filters
-  and restores the reported starting edges. Both edges must be reported with
-  or after the mode. A mode-only report can confirm the mode but leaves its
-  passband inconclusive and prevents width writes without a confirmed baseline.
+  whether DIGU kept the exact CW edges. A mode-only reply leaves the
+  passband inconclusive. Both edges must arrive with or after the mode.
+  The width probe skips mutable filter presets because the reported edges
+  cannot recover a saved IF width and independent tuning offsets. On a
+  supported continuous filter it requests narrow and wide settings, then
+  compares the restored edges with the confirmed starting pair. Inspect
+  `measured.widthTuning` for `skippedReason`, `requestedRestore`,
+  `readbackRestore` and `restored`. Missing confirmation is inconclusive.
 - `squelch-mode-consistency` audits the advertised modes and checks whether
   a voice → data/CW → voice change activates squelch. It skips this round trip
-  when squelch is already on in the selected voice mode. Each `policyByMode`
+  when automatic squelch is active or the selected voice mode already has
+  squelch on. Each voice sample needs a fresh on/off report with or after the
+  corresponding mode report. A missing sample is inconclusive. Each `policyByMode`
   row records whether the effective restriction matches DIGU (`matchesDigu`). AM and FM
   data modes can differ from DIGU without raising a policy concern.
 - `mode-contract-audit` checks filter polarity, memory storage and the rigctl,

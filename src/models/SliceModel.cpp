@@ -1969,6 +1969,7 @@ void SliceModel::applyChanges(const SliceDelta& d)
         if (freshMode || m_receiveObservation.mode != d.mode) {
             m_receiveReportCounts.lowReportedForMode = false;
             m_receiveReportCounts.highReportedForMode = false;
+            m_receiveReportCounts.squelchOnForMode.reset();
         }
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
@@ -2000,6 +2001,9 @@ void SliceModel::applyChanges(const SliceDelta& d)
             m_receiveReportCounts.highReportedForMode = freshWidth;
         }
         m_receiveObservation.filterHighHz = d.filterHigh;
+    }
+    if (d.squelchOn && d.modeFilterReport != Report::Snapshot && !m_squelchRecoveryAwaitingModeReport) {
+        m_receiveReportCounts.squelchOnForMode = d.squelchOn;
     }
     if (d.audioGain) {
         const double gain = *d.audioGain;
@@ -2751,6 +2755,7 @@ void SliceModel::invalidateFrequencyObservation()
     m_hardwareDataMode.reset();
     m_receiveReportCounts.lowReportedForMode = false;
     m_receiveReportCounts.highReportedForMode = false;
+    m_receiveReportCounts.squelchOnForMode.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;

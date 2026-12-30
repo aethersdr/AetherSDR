@@ -23,6 +23,7 @@
 #include <QPointer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QList>
 #include <QMap>
 #include <QMetaObject>
@@ -52,7 +53,7 @@ public:
     }
     static void stageSquelchModeConsistency(RadioCertification& cert)
     {
-        cert.stageSquelchModeConsistency();
+        cert.stageSquelchModeConsistency({});
     }
     static void stageModeContractAudit(RadioCertification& cert)
     {
@@ -168,6 +169,8 @@ struct TuneProofFaults {
     enum class WidthReply { Combined, Missing, BeforeMode, LowOnly, Queued };
     WidthReply widthReply = WidthReply::Combined;
     bool ignoreFilters = false;
+    bool savedFilterSlot = false;
+    bool refuseRestore = false;
     bool ignoreModes = false;
     bool silentRewrite = false;
     bool cwuAlias = false;
@@ -189,6 +192,10 @@ public:
         : m_advertised(std::move(advertisedModes)), m_faults(faults)
     {
         m_caps.canTransmit = false;
+        if (faults.savedFilterSlot) {
+            // A different receiver can own the focused (default) controls.
+            m_caps.sliceFilterControls[0].presets = {{1, "FIL1", 2400}, {2, "FIL2", 1800}};
+        }
         m_caps.hasModeIndependentSquelch = false;
         m_caps.squelchLevelScale = legacyDbmSquelchScale();
         m_caps.squelchLevelScale->controlUnavailableModes = {
@@ -312,8 +319,10 @@ public:
             emit sliceChanged(sliceId, preview);
             return;
         }
-        st.lo = lowHz;
-        st.hi = highHz;
+        if (!m_faults.refuseRestore || filterWrites != 3) {
+            st.lo = lowHz;
+            st.hi = highHz;
+        }
         SliceDelta d;
         d.filterLow = st.lo;
         d.filterHigh = st.hi;
@@ -602,6 +611,29 @@ void testFaultInjectionDetection()
               "a genuine advertised change without a report stops the sweep and cannot count as retained");
     }
 
+    for (bool savedSlot : {true, false}) {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes,
+            TuneProofFaults{.savedFilterSlot = savedSlot, .refuseRestore = !savedSlot});
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"));
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertificationTestAccess::stagePassbandTuning(cert, {});
+        const QJsonObject stage = findStage(cert, QStringLiteral("passband-tuning"));
+        const QJsonObject width = stage["measured"].toObject()["widthTuning"].toObject();
+        if (savedSlot) {
+            check(raw->filterWrites == 0 && width["result"] == "skipped",
+                  "a width probe must never edit a receiver's saved filter slot");
+        } else {
+            check(raw->filterWrites == 3 && width["restored"] == false
+                      && width["requestedRestore"] == "100..2900" && width["readbackRestore"] == "100..2800"
+                      && stage["concern"].toString().contains("restoration mismatch"),
+                  "a fresh report of the wide filter does not confirm restoration");
+        }
+    }
+
     using Reply = TuneProofFaults::WidthReply;
     for (Reply reply : {Reply::Missing, Reply::BeforeMode, Reply::LowOnly, Reply::Queued}) {
         RadioModel radio;
@@ -659,11 +691,12 @@ void testFaultInjectionDetection()
     {
         RadioModel radio;
         TuneProofFaults f;
+        f.silentRewrite = true;
         f.stickyCwWidthOnDigu = true;
         auto backend = std::make_unique<TuneProofBackend>(modes, f);
         TuneProofBackend* raw = backend.get();
         radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
-        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        raw->emitInitialSlice(0, QStringLiteral("CW"), 0);
 
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
@@ -713,21 +746,20 @@ void testFaultInjectionDetection()
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
         RadioCertificationTestAccess::stageModeContractAudit(cert);
-        const QString concern = findStage(cert, QStringLiteral("mode-contract-audit"))
-                                    .value(QStringLiteral("concern")).toString();
-        // Option A baseline pins: these document live main gaps that the fix PR resolves.
-        check(concern.contains(QStringLiteral("CWL -> CW -> CW")),
-              "baseline rigctl readback loses the reverse CW sideband");
-        check(concern.contains(QStringLiteral("DFM:"))
-                  && concern.contains(QStringLiteral("SliceModel::filterCarrierStraddlingFamily")),
-              "baseline proof: stageModeContractAudit catches DFM missing from SliceModel carrier-straddling");
-        check(concern.contains(QStringLiteral("DFM:"))
-                  && concern.contains(QStringLiteral("SmartCatProtocol::modeToKenwood")),
-              "baseline proof: stageModeContractAudit catches DFM falling back to USB in SmartCAT");
-        check(concern.contains(QStringLiteral("WFM:"))
-                  && concern.contains(QStringLiteral("RigctlProtocol::smartsdrToHamlib"))
-                  && concern.contains(QStringLiteral("TciProtocol::smartsdrToTci")),
-              "baseline proof: stageModeContractAudit catches WFM falling back to USB in Rigctl/TCI");
+        const QJsonObject rows = findStage(cert, QStringLiteral("mode-contract-audit"))["measured"].toObject();
+        const auto hasProblem = [&](const QString& mode, const QString& fragment) {
+            const QJsonArray problems = rows[mode].toObject()["problems"].toArray();
+            return std::ranges::any_of(problems, [&](const QJsonValue& value) {
+                return value.toString().contains(fragment);
+            });
+        };
+        check(hasProblem("CWL", "CWL -> CW -> CW"), "rigctl readback loses the reverse CW sideband");
+        check(hasProblem("DFM", "SliceModel::filterCarrierStraddlingFamily"),
+              "DFM is missing from SliceModel carrier-straddling");
+        check(hasProblem("DFM", "SmartCatProtocol::modeToKenwood"), "DFM falls back to USB in SmartCAT");
+        check(hasProblem("WFM", "RigctlProtocol::smartsdrToHamlib")
+                  && hasProblem("WFM", "TciProtocol::smartsdrToTci"),
+              "WFM falls back to USB in rigctl and TCI");
     }
 }
 
