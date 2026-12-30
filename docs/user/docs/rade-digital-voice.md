@@ -59,7 +59,7 @@ RAD2 always transmits from the microphone selected in AetherSDR, even when the r
 
 RAD2 sends only your microphone. TX Playback, [AetherModem](./aethermodem-packet-radio.md), the WSPR beacon and NAVTEX don't transmit while the TX slice is in RAD2. Choose another mode for them.
 
-If you select RAD2, or make its slice the TX slice, while you are already transmitting, AetherSDR stops the transmission. Key again to transmit in RAD2.
+If you select RAD2, or make its slice the TX slice, while you are already transmitting, the transmission stops. Key again to transmit in RAD2. If the first press is refused, press again.
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends almost at once, without the end-of-over signal.
 
@@ -157,7 +157,7 @@ Something tried to transmit its own audio, such as a recording or a packet, whil
 
 ### The status bar says "Transmit stopped: RAD2 can't take over"
 
-You were already transmitting when the slice went into RAD2, or when it became the TX slice. AetherSDR stopped the transmission. Key again.
+You were already transmitting when the slice went into RAD2, or when it became the TX slice. AetherSDR stopped the transmission. Key again. If the first press is refused, press again.
 
 ### The status bar says "RAD2 stopped transmitting"
 

@@ -539,7 +539,8 @@ that name their own audio were already refused (§10.4). The first three are ref
 in `RadioModel::setTransmitImpl()`, so anything added later that keys as DAX or WSPR is covered too.
 
 **Transmit that is already on** (T23) when the TX slice moves to the `RAD2` slice, or that slice enters
-`RAD2`, is stopped, whatever keyed it, and the status bar says to key again (§9.7). `TUNE` and the ATU are
+`RAD2`, is stopped, whatever keyed it, and the status bar says to key again (§9.7). When the TX slice
+moves, the radio may end the transmission first, and then there is no message (§10.36). `TUNE` and the ATU are
 left alone (T14). Only PTT that the radio
 has not acted on yet starts an over: it was pressed after `RAD2` was asked for, and the radio gets the two in
 that order.
@@ -2418,8 +2419,24 @@ decode it.
   no audio, but in this state the check counts a miss even when it has. The requests in that time were not
   counted.
 - **Both faults are fixed in `9929f86b6`, by not getting there:** T25 holds the key, and T23 stops the
-  transmission. Neither fix has been tried on a radio.
-- **Not tried:** the TX slice moved to `RAD2` while transmitting. T23 treats it the same, without a reading.
+  transmission.
+
+**The two later fixes on a radio, 2026-12-30.** The same radio, frequency and power setting, 8 transmissions in one
+run, on `9929f86b6`. Times come from a second connection that watched the radio's transmit state. Again, no
+receiver checked any of them.
+
+| Check | Result |
+|---|---|
+| PTT again 11 and 40 ms after `UNKEY_REQUESTED` (T25) | held, 2 of 2. `READY` came 66 and 87 ms after `UNKEY_REQUESTED`, and the radio transmitted again about 45 ms later. The second overs sent 454 and 461 packets without a gap, at 1.0 to 2.9 W, and ended normally |
+| `RAD2` selected while transmitting in USB (T23), 1 try | we stopped it and showed the message. `UNKEY_REQUESTED` came about 35 ms after the change. The first PTT after that was refused, see below. The next gave an ordinary over, 2.70 W |
+| TX slice moved from a USB slice to a `RAD2` slice while transmitting, 1 try | **the radio ended the transmission itself**, 42 ms after the command. We sent no stop and showed no message. The next `RAD2` over was ordinary, 2.82 W |
+
+- **T23 is not shown to work when the TX slice moves.** The radio got there first, so our stop had nothing to do. The
+  unit test covers it.
+- **The refused PTT** was logged as "preceding terminal writer still entered". Plain `main` does the
+  same to the first PTT after a click on the TX indicator stops an over (seen in USB, 2026-12-23). It is not
+  changed here.
+- **Not tried:** leaving `RAD2` with live microphone audio on these builds, and other radios or firmware.
 
 ## 11. Fidelity and licensing
 
@@ -2539,8 +2556,8 @@ Also not covered, before or since: T10 as the controller uses it (a newer over k
 tools. The loopback figure is a pass/fail check: it is too coarse to show low-order numeric
 changes, and it is not evidence for or against a build change.
 
-**On hardware (FLEX-8400).** The fixes of `717110c1b` were checked separately (§10.36). `9929f86b6` has not been
-on a radio.
+**On hardware (FLEX-8400).** The fixes of `717110c1b` were checked separately (§10.36). So were
+the two of `9929f86b6`, except our own stop when the TX slice moves.
 
 - Done on 4.3.19.42208, no RF: registration, `RAD2` in `mode_list`, slice mode and filter, TX slice
   mode, receive stream. Coexists with an installed `freedv-flex` container.
@@ -2568,8 +2585,9 @@ on a radio.
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; the app has also been built once for Intel, in the DMG workflow at `057f35678`. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
-5. **The transmit changes on a radio.** Still open: both changes of `9929f86b6`, T23 and T25, and the TX slice moved to
-   `RAD2` while transmitting (§10.36); and an unkey from the radio's side after a long microphone
+5. **The transmit changes on a radio.** T25 is done, and T23 for `RAD2` selected while transmitting. When
+   the TX slice moved, the radio stopped by itself, so our stop there has not been seen on a radio (§10.36).
+   Still open: an unkey from the radio's side after a long microphone
    stall (§10.27). Keying again while the codec is stalled was
    tried with the fix of `a82fbb9f8`, but nobody received the signal (§10.33). PTT released at the radio itself (T16) was tested by another
    operator with a hardware PTT (§10.35), and by us with `xmit 0` from a second connection (§10.24). Done
