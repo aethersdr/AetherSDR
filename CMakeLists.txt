@@ -1721,6 +1721,7 @@ set(GUI_SOURCES
     src/gui/ClientTubeEditor.cpp
     src/gui/CompView.cpp
     src/gui/OutputView.cpp
+    src/gui/EqView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp

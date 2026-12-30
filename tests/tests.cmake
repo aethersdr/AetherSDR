@@ -14162,6 +14162,7 @@ add_executable(tx_aether_voice_ui_test
     src/gui/StripReverbPanel.cpp
     src/gui/CompView.cpp
     src/gui/OutputView.cpp
+    src/gui/EqView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
@@ -14192,15 +14193,23 @@ add_executable(tx_showcase_ui_test
     src/gui/ClientCompLimiterButton.cpp
     src/gui/ClientCompMeter.cpp
     src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqEditorCanvas.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
+    src/gui/ClientEqIconRow.cpp
+    src/gui/ClientEqOutputFader.cpp
+    src/gui/ClientEqParamRow.cpp
     src/gui/ClientLevelMeter.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/CompView.cpp
     src/gui/OutputView.cpp
+    src/gui/EqView.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/StripCompPanel.cpp
+    src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/StripTubePanel.cpp
     src/gui/TubeView.cpp

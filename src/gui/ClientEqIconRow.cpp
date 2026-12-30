@@ -22,9 +22,17 @@ public:
         // Fixed height, stretchable width — each of the 8 row columns
         // gets equal share of the canvas width so icons align with the
         // bottom param columns.
-        setFixedHeight(52);
-        setMinimumWidth(40);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        if (row->m_colors) {
+            // As high as the row, whose height the window scales, and no
+            // background of the page behind the rounded cell.
+            setStyleSheet(QStringLiteral("background: transparent;"));
+            setMinimumWidth(24);
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        } else {
+            setFixedHeight(52);
+            setMinimumWidth(40);
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        }
         setCursor(Qt::PointingHandCursor);
     }
 
@@ -41,15 +49,27 @@ protected:
         const QRect r = rect();
 
         // Background — darker pill, brightened when selected.
+        const std::optional<EqRowColors>& colors = m_row->m_colors;
+        const auto slot = static_cast<std::size_t>(m_bandIdx);
         QColor bg = m_selected ? QColor("#1a2e42") : QColor("#0e1b28");
-        p.setPen(QPen(m_selected ? ClientEqCurveWidget::bandColor(m_bandIdx)
-                                 : QColor("#243a4e"), 1.0));
+        QColor accent = colors ? colors->band[slot] : ClientEqCurveWidget::bandColor(m_bandIdx);
+        if (colors) {
+            bg = colors->cell;
+            p.setPen(QPen(m_selected ? accent : colors->cellLine, m_selected ? 1.6 : 1.0));
+        } else {
+            p.setPen(QPen(m_selected ? accent : QColor("#243a4e"), 1.0));
+        }
         p.setBrush(bg);
         p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4.0, 4.0);
 
         // Draw the filter-shape glyph in the band's palette colour.
-        QColor accent = ClientEqCurveWidget::bandColor(m_bandIdx);
-        if (!bp.enabled) accent.setAlphaF(0.35f);
+        if (!bp.enabled) {
+            if (colors) {
+                accent = colors->off;
+            } else {
+                accent.setAlphaF(0.35f);
+            }
+        }
         QPen pen(accent);
         pen.setWidthF(1.6);
         pen.setCapStyle(Qt::RoundCap);
@@ -170,6 +190,15 @@ void ClientEqIconRow::setEq(ClientEq* eq)
 {
     m_eq = eq;
     refresh();
+}
+
+void ClientEqIconRow::setColors(const EqRowColors& colors)
+{
+    if (m_colors != colors) {
+        m_colors = colors;
+        m_layout->setSpacing(4);
+        refresh();
+    }
 }
 
 void ClientEqIconRow::setAudioEngine(AudioEngine* engine)

@@ -6,6 +6,7 @@
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
+#include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
@@ -13,8 +14,12 @@
 #include "gui/ClientCompEditorCanvas.h"
 #include "gui/ClientTubeCurveWidget.h"
 #include "gui/CompView.h"
+#include "gui/ClientEqIconRow.h"
+#include "gui/ClientEqParamRow.h"
+#include "gui/EqView.h"
 #include "gui/OutputView.h"
 #include "gui/StripCompPanel.h"
+#include "gui/StripEqPanel.h"
 #include "gui/StripFinalOutputPanel.h"
 #include "gui/StripTubePanel.h"
 #include "gui/TubeView.h"
@@ -22,6 +27,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -213,6 +219,47 @@ struct Output {
     }
 };
 
+struct Eq {
+    AudioEngine audio;
+    ClientEq& dsp{*audio.clientEqTx()};
+    StripEqPanel page{&audio, nullptr, StageLook::Light};
+    EqView* view{page.findChild<EqView*>()};
+    ClientEqEditorCanvas* canvas{view->canvas()};
+    Eq()
+    {
+        dsp.prepare(kRate);
+        dsp.setActiveBandCount(ClientEq::kDefaultBandCount);
+        for (int i = 0; i < ClientEq::kDefaultBandCount; ++i) {
+            dsp.setBand(i, ClientEq::defaultBand(i));
+        }
+        dsp.setMasterGain(1.0f);
+        dsp.setEnabled(true);
+        page.resize(500, 400);
+        page.showForPath(ClientEqApplet::Path::Tx);
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        // showForPath() shows it, and a covered window takes no readings.
+        if (!QTest::qWaitForWindowExposed(&page)) {
+            qFatal("no window");
+        }
+    }
+    void band(int i, float hz, float db, ClientEq::FilterType type = ClientEq::FilterType::Peak)
+    {
+        ClientEq::BandParams b;
+        b.type = type;
+        b.freqHz = hz;
+        b.gainDb = db;
+        b.q = 1.0f;
+        dsp.setBand(i, b);
+    }
+    // Where a level at a frequency is on the canvas.
+    QPoint at(double hz, double db) const
+    {
+        const int plot = canvas->height() - ClientEqCurveWidget::kAudioBandStripPx;
+        return {qRound(std::log10(hz / 20.0) / 3.0 * canvas->width()),
+                qRound((18.0 - db) / 36.0 * plot)};
+    }
+};
+
 }  // namespace
 
 class TxShowcaseUiTest : public QObject {
@@ -240,6 +287,11 @@ private slots:
     void theHorizonIsTheCeiling();
     void theCeilingCanBeDraggedInThePicture();
     void holdCatchesPeaksFromBehindAnotherTab();
+    void theRibbonIsWhatHappensToTheVoice();
+    void theBandsAreGrabbedInThePicture();
+    void theEqsControlsAreTheSame();
+    void heldPeaksStay();
+    void theEqRestsAndCountsItsPaints();
 };
 
 // Every test starts from the defaults.
@@ -753,6 +805,197 @@ void TxShowcaseUiTest::holdCatchesPeaksFromBehindAnotherTab()
     QVERIFY(o.reading(QStringLiteral("PK")) > -6.5);
     o.button(QStringLiteral("HOLD"))->setChecked(false);
     QVERIFY(!timer->isActive());
+}
+
+void TxShowcaseUiTest::theRibbonIsWhatHappensToTheVoice()
+{
+    // Tones in, and the gap between the two spectra is the ribbon's height.
+    Eq e;
+    e.band(2, 300.0f, -9.0f);
+    e.band(6, 2500.0f, 8.0f);
+    e.page.refreshFromEngine();
+    qint64 now = 1000;
+    double phase[3]{};
+    const double tones[] = {304.6875, 984.375, 2507.8125};   // on bins at 48 kHz
+    for (int i = 0; i < 60; ++i) {
+        std::vector<float> block(1584 * 2);
+        for (std::size_t f = 0; f < 1584; ++f) {
+            double sum = 0.0;
+            for (int t = 0; t < 3; ++t) {
+                sum += 0.1 * std::sin(phase[t]);
+                phase[t] += 2.0 * std::numbers::pi * tones[t] / kRate;
+            }
+            block[f * 2] = block[f * 2 + 1] = static_cast<float>(sum);
+        }
+        e.dsp.process(block.data(), 1584, 2);
+        e.view->frame(now += StageView::kFrameMs);
+    }
+    for (const double tone : tones) {
+        const auto hz = static_cast<float>(tone);
+        QVERIFY2(std::abs(e.view->voiceInDb(hz) + 26.0f) < 1.0f,
+                 qPrintable(QString::number(static_cast<double>(e.view->voiceInDb(hz)))));
+        const float gap = e.view->voiceOutDb(hz) - e.view->voiceInDb(hz);
+        QVERIFY2(std::abs(gap - e.view->ribbonDb(hz)) < 0.3f,
+                 qPrintable(QStringLiteral("%1 Hz %2 %3").arg(tone).arg(gap)
+                                .arg(e.view->ribbonDb(hz))));
+    }
+    QVERIFY(e.view->ribbonDb(300.0f) < -8.0f);
+    QVERIFY(e.view->ribbonDb(2500.0f) > 7.0f);
+    const QString said = e.view->spokenState();
+    QVERIFY2(said.contains(QStringLiteral("Boosts up to 7.8 dB at 2.5 kHz"))
+             && said.contains(QStringLiteral("dB at 300 Hz")), qPrintable(said));
+}
+
+void TxShowcaseUiTest::theBandsAreGrabbedInThePicture()
+{
+    Eq e;
+    e.page.setTxFilterCutoffs(100, 3000);
+    QVERIFY(e.canvas->isVisible());
+    // It lies on the plot it is drawn in, edge to edge.
+    QCOMPARE(e.canvas->geometry(), QRect(0, StageView::kTopInset, e.view->width(),
+                                         e.view->height() - StageView::kTopInset));
+    QCOMPARE(e.page.childAt(e.canvas->mapTo(&e.page, QPoint(50, 50))), e.canvas);
+
+    // Band 5 sits at 800 Hz and is off until it is touched.
+    QVERIFY(!e.dsp.band(4).enabled);
+    QTest::mousePress(e.canvas, Qt::LeftButton, {}, e.at(800, 0));
+    QTest::mouseMove(e.canvas, e.at(1000, 9));
+    QTest::mouseRelease(e.canvas, Qt::LeftButton, {}, e.at(1000, 9));
+    QVERIFY(e.dsp.band(4).enabled);
+    QVERIFY(std::abs(e.dsp.band(4).gainDb - 9.0f) < 0.3f);
+    QVERIFY(std::abs(e.dsp.band(4).freqHz - 1000.0f) < 30.0f);
+    e.view->syncSettings();
+    QVERIFY(e.view->ribbonDb(1000.0f) > 8.0f);
+    // The field under it says the same. Fields it replaced are still going.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const auto* field = [&]() -> const QLineEdit* {
+        for (const auto* edit : e.page.findChildren<QLineEdit*>()) {
+            if (edit->accessibleName() == QStringLiteral("Band 5 gain")) {
+                return edit;
+            }
+        }
+        return nullptr;
+    }();
+    QVERIFY(field && std::abs(field->text().remove(QStringLiteral(" dB")).toDouble() - 9.0) < 0.3);
+
+    // Shift-drag is Q.
+    const float q = e.dsp.band(4).q;
+    const QPoint node = e.at(static_cast<double>(e.dsp.band(4).freqHz),
+                             static_cast<double>(e.dsp.band(4).gainDb));
+    QTest::mousePress(e.canvas, Qt::LeftButton, Qt::ShiftModifier, node);
+    QTest::mouseMove(e.canvas, node - QPoint(0, 20));
+    QTest::mouseRelease(e.canvas, Qt::LeftButton, Qt::ShiftModifier, node - QPoint(0, 20));
+    QVERIFY(e.dsp.band(4).q > q * 1.2f);
+
+    // The filter's edge asks the radio.
+    QSignalSpy asked(&e.page, &StripEqPanel::cutoffsDragRequested);
+    QTest::mousePress(e.canvas, Qt::LeftButton, {}, QPoint(e.at(3000, 0).x() + 1, 10));
+    QTest::mouseMove(e.canvas, QPoint(e.at(2700, 0).x(), 10));
+    QTest::mouseRelease(e.canvas, Qt::LeftButton, {}, QPoint(e.at(2700, 0).x(), 10));
+    QVERIFY(!asked.isEmpty());
+    QCOMPARE(asked.last().at(1).toInt(), 100);
+    QVERIFY(std::abs(asked.last().at(2).toInt() - 2700) < 60);
+}
+
+void TxShowcaseUiTest::theEqsControlsAreTheSame()
+{
+    Eq light;
+    AudioEngine audio;
+    StripEqPanel classic(&audio);
+    classic.showForPath(ClientEqApplet::Path::Tx);
+    QVERIFY(!classic.findChild<EqView*>());
+    const auto describe = [](const StripEqPanel& page) {
+        QStringList all;
+        for (const auto* combo : page.findChildren<QComboBox*>()) {
+            QStringList items;
+            for (int i = 0; i < combo->count(); ++i) {
+                items << combo->itemText(i);
+            }
+            all << items.join(QLatin1Char('|')) + combo->toolTip();
+        }
+        for (const auto* button : page.findChildren<QPushButton*>()) {
+            all << button->text() + button->toolTip() + QString::number(button->isCheckable());
+        }
+        for (const auto* edit : page.findChildren<QLineEdit*>()) {
+            all << edit->accessibleName() + QString::number(edit->focusPolicy());
+        }
+        for (const auto* canvas : page.findChildren<ClientEqEditorCanvas*>()) {
+            all << canvas->objectName() + QLatin1String(canvas->metaObject()->className());
+        }
+        all.sort();
+        return all;
+    };
+    QCOMPARE(describe(light.page), describe(classic));
+    // Typing and the output gain still reach the EQ.
+    for (auto* edit : light.page.findChildren<QLineEdit*>()) {
+        if (edit->accessibleName() == QStringLiteral("Band 3 gain")) {
+            edit->setText(QStringLiteral("-4.5"));
+            emit edit->returnPressed();
+        }
+    }
+    QCOMPARE(light.dsp.band(2).gainDb, -4.5f);
+    auto* fader = light.page.findChild<ClientEqOutputFader*>();
+    light.page.grab();
+    QTest::mouseClick(fader, Qt::LeftButton, {}, {fader->width() / 3, fader->height() / 2});
+    QVERIFY(light.dsp.masterGain() < 0.5f);
+}
+
+void TxShowcaseUiTest::heldPeaksStay()
+{
+    Eq e;
+    QPushButton* hold = nullptr;
+    for (auto* b : e.page.findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("Peak Hold")) {
+            hold = b;
+        }
+    }
+    QVERIFY(hold);
+    qint64 now = 1000;
+    const auto run = [&](float peak, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            play(e.dsp, peak, 33, 1000.0);
+            e.view->frame(now += StageView::kFrameMs);
+        }
+    };
+    const auto rest = [&] {
+        run(0.0f, 300);
+        return e.view->grab().toImage();
+    };
+    const QImage empty = rest();
+    run(0.5f, 20);
+    hold->setChecked(true);
+    run(0.5f, 5);
+    const QImage held = rest();
+    QVERIFY(held != empty);
+    QTest::qWait(100);
+    QCOMPARE(rest(), held);
+    // Released, they fall as soon as there is audio again.
+    hold->setChecked(false);
+    run(0.01f, 5);
+    QVERIFY(rest() != held);
+}
+
+void TxShowcaseUiTest::theEqRestsAndCountsItsPaints()
+{
+    Eq e;
+    QTRY_VERIFY((play(e.dsp, 0.3f, 33), e.view->isAnimating()));
+    e.canvas->eqstatsSnapshot(true);
+    QTRY_VERIFY((play(e.dsp, 0.3f, 33),
+                 e.canvas->eqstatsSnapshot(false).value(QStringLiteral("paintCount")).toInt() > 3));
+    QVERIFY(e.canvas->eqstatsSnapshot(false).value(QStringLiteral("fftUpdateCount")).toInt() > 3);
+    // The audio stops: the picture does too.
+    QTRY_VERIFY(!e.view->isAnimating());
+    QTest::qWait(400);
+    e.canvas->eqstatsSnapshot(true);
+    QTest::qWait(300);
+    QCOMPARE(e.canvas->eqstatsSnapshot(false).value(QStringLiteral("paintCount")).toInt(), 0);
+    e.dsp.setEnabled(false);
+    QTRY_VERIFY(!e.view->isPolling());
+    QCOMPARE(e.view->spokenState(), QStringLiteral("EQ off"));
+    e.dsp.setEnabled(true);
+    QTRY_VERIFY(e.view->isPolling());
+    e.page.hide();
+    QVERIFY(!e.view->isPolling());
 }
 
 int main(int argc, char** argv)

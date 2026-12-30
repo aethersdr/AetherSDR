@@ -305,16 +305,32 @@ bands, high shelf and low-pass), each with frequency, gain and Q. Drag band
 handles on the response curve, or select a band and type values. Screen
 readers announce the band number and parameter for each edit field.
 
+In AetherTX the picture shows what the EQ does to your voice right now:
+
+- **EQ curve** is the bright line: above the middle it boosts, below it cuts.
+  Each band's part has the color of its dot, its button above and its values
+  below.
+- **Voice in** (thin) and **Voice out** (bold) are your voice before and after
+  the EQ. Where the bold line stands higher, the EQ lifted it.
+- **Peaks** is the highest the output has been lately.
+- **TX filter** marks the edges of the radio's transmit filter; what lies in the
+  darker areas outside is not sent. Drag an edge to change the filter.
+
+A hollow dot is a band that is off; grab it to turn it on. The spectrum rests
+when no audio comes, and the picture turns gray while the EQ is off.
+
 In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
-with its numeric readout at the end of the strip.
+with its numeric readout at the end of the strip. In AetherTX it also sets the
+output gain: the handle is the gain, and the small mark under the strip is 0 dB.
 
 Toolbar controls:
 
-<img src="/img/screens/aethertx-eq.png" width="720" alt="AetherTX window with EQ selected in the stage column. Ref:, Smoothing, Peak Hold and Reset controls run along the top, above a row of filter-shape buttons. The main area plots the live microphone spectrum with ten band handles on a flat line, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges marked, and the band frequencies and gains listed beneath. An output level meter runs along the bottom." />
+<img src="/img/screens/aethertx-eq.png" width="720" alt="AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle." />
 
 *AetherTX with the EQ stage selected.*
 
-- **Ref:** overlays an amber reference target curve: Off, AT&T 1959, Heil DX,
+- **Ref:** overlays a reference target curve (dotted in AetherTX, amber in
+  AetherRX): Off, AT&T 1959, Heil DX,
   Astatic D-104, Shure 444 or Heil HC-5. It is a visual guide only; it does
   not change the audio.
 - **Smoothing:** fractional-octave smoothing of the analyzer trace (display
