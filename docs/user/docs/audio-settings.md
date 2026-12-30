@@ -54,7 +54,9 @@ If the output device stops taking audio, for example a Bluetooth headset whose l
 
 ### Audio Buffer
 
-**Audio Buffer** limits the backlog of received audio waiting for PC playback. It does not make playback wait for the buffer to fill. The default is **100 ms**, adjustable from 50 to 1000 ms. Increase it if audio stutters over a VPN or SmartLink link with a lot of jitter; lower values reduce latency on a clean LAN. The **Audio Health** page in **Tools → Network Diagnostics...** shows the buffer level live. See [Runtime Monitor](./runtime-monitor.md).
+**Audio Buffer** limits the backlog of received audio waiting for PC playback. The setting does not control how much audio must arrive before playback starts. The default is **100 ms**, adjustable from 50 to 1000 ms. Increase it if audio stutters over a VPN or SmartLink link with a lot of jitter; lower values reduce latency on a clean LAN. The **Audio Health** page in **Tools → Network Diagnostics...** shows the buffer level live. See [Runtime Monitor](./runtime-monitor.md).
+
+On Linux, Flex PC Audio waits for 80 ms of audio on both local and SmartLink connections before starting. This short wait also applies when playback resumes after running out of audio. It helps bridge uneven packet arrivals. The Flex playback buffer allows at least 100 ms of backlog on Linux even if you choose a lower setting.
 
 When the main RX or KiwiSDR backlog exceeds its limit, AetherSDR drops the oldest speaker-ready audio while keeping that source’s client DSP history continuous. Lowering the backlog limit also releases old queued audio when neural noise reduction is enabled. A long interruption can still cause an audible gap; raising the buffer allows more jitter at the cost of additional queued audio.
 

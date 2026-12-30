@@ -765,7 +765,14 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
     caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
-    caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
+    caps.receiveAudioPlayout = std::nullopt;
+#ifdef Q_OS_LINUX
+    // Linux can consume 20 ms per device period. Both LAN and SmartLink
+    // can deliver a burst after a 60 to 73 ms gap, so prime four periods.
+    if (connectionSession() && !connectionClosing()) {
+        caps.receiveAudioPlayout = ReceiveAudioPlayout{80, 100};
+    }
+#endif
     caps.dspParameterReset = std::nullopt;
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // unknown coverage including transverters

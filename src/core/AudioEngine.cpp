@@ -2076,7 +2076,10 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes)
 
 void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedBytes)
 {
-    retireInvalidPcmSources();
+    if (retireInvalidPcmSources()) {
+        // The device was flushed after the caller sampled its queue.
+        playbackQueuedBytes = 0;
+    }
     if ((!m_audioDevice || !m_audioDevice->isOpen()) && !m_lineOutCaptureEnabled) {
         return;
     }
@@ -2131,6 +2134,9 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         m_radeRxBuffer.remove(0, m_radeRxBuffer.size() - outputMaxBufBytes);
     }
 
+    if (playbackQueuedBytes > 0) {
+        m_rxUnderrunArmed.store(true, std::memory_order_relaxed);
+    }
     if (freeBytes > 0 && m_rxBuffer.isEmpty()
         && m_rxPackets.empty()
         && m_kiwiSdrRxBuffer.isEmpty() && m_kiwiSdrRxPackets.empty()
@@ -2145,7 +2151,8 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                     source->prebuffering = true;
                 }
             }
-        } else if (m_rxJitterPrefillMs.load() <= 0 && playbackQueuedBytes <= 0) {
+        } else if (m_rxJitterPrefillMs.load() <= 0 && playbackQueuedBytes <= 0
+                   && m_rxUnderrunArmed.exchange(false, std::memory_order_relaxed)) {
             m_rxBufferUnderrunCount.fetch_add(1);
         }
         if (flexPresentationDelayMs > 0) {
@@ -2192,7 +2199,8 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
             + rawEquivalentAudioBytes(m_rxOutputBuffer.size()
                 + std::max(qsizetype{0}, playbackQueuedBytes), sampleRate, m_rxProducerRate.load());
         const qsizetype reservedBytes = audioBytesForMsAtRate(m_rxProducerRate.load(), flexPresentationDelayMs);
-        if (queuedBytes <= reservedBytes && !m_rxJitterPrebuffering.exchange(true)) {
+        if (queuedBytes <= reservedBytes && !m_rxJitterPrebuffering.exchange(true)
+            && m_rxUnderrunArmed.exchange(false, std::memory_order_relaxed)) {
             m_rxBufferUnderrunCount.fetch_add(1);
         }
         if (queuedBytes >= reservedBytes + audioBytesForMsAtRate(m_rxProducerRate.load(), jitterPrefillMs)) {
@@ -2774,6 +2782,9 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
             len = m_audioDevice->write(chunk);
         }
         if (len > 0) {
+            if (m_audioDevice && m_audioDevice->isOpen()) {
+                m_rxUnderrunArmed.store(true, std::memory_order_relaxed);
+            }
             const qsizetype capturedBytes =
                 alignedStereoFloatBytes(
                     std::min<qsizetype>(len, chunk.size()));
@@ -4192,6 +4203,7 @@ bool AudioEngine::startRxStream()
 
 bool AudioEngine::openRxSink(int producerRate)
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     ++m_rxSinkGeneration;
     m_rxZombieTickCount = 0;
     m_rxStaleTickCount = 0;
@@ -4616,6 +4628,7 @@ void AudioEngine::stopRxStream()
 
 void AudioEngine::closeRxSink()
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     resetLineOutCapture();
     ++m_rxSinkGeneration;
     m_pendingRxSinkRate.reset();
@@ -4933,6 +4946,7 @@ QByteArray AudioEngine::resampleStereo(const QByteArray& pcm,
 
 void AudioEngine::flushRxDevice()
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     if (!m_audioSink) {
         return;
     }

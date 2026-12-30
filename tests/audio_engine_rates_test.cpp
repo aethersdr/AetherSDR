@@ -911,8 +911,55 @@ void transitionsAndRejection()
           "replacement producer is accepted after prior lease revocation");
 }
 
+void speakerBurstRecovery()
+{
+    constexpr int kRate = 24000;
+    constexpr int kBlock = 128;
+    constexpr qsizetype kPeriod = kRate / 50 * kFrameBytes;
+    constexpr int kPrefillMs = 80;
+    Fixture fixture(kRate);
+    fixture.engine.setRxBufferCapMs(100);
+    fixture.engine.setReceiveJitterBuffer(kPrefillMs, 100);
+    PcmProducer producer;
+    producer.start(PcmPurpose::Speaker, -1, {kRate, PcmLayout::Stereo});
+    for (int tick = 0; tick < 220; ++tick) {
+        fixture.tick();
+    }
+    check(fixture.engine.rxBufferUnderrunCount() == 0,
+          "waiting for the first packet is not speaker starvation");
+
+    // Release a whole device period at a time. Keep one period queued
+    // during a 60 ms break in packet delivery.
+    constexpr int blocks = (kPrefillMs * kRate / 1000 + kBlock - 1) / kBlock;
+    constexpr qsizetype burst = blocks * kBlock * kFrameBytes;
+    const auto drain = [&](qsizetype queued) {
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine, burst - queued, queued);
+    };
+    for (int block = 0; block < blocks; ++block) {
+        feed(fixture.engine, producer, tone(kRate, kBlock, block * kBlock));
+        drain(0);
+        check(fixture.output.size() == (block + 1 == blocks ? burst : 0),
+              "start only when enough complete stereo blocks are queued");
+    }
+    for (int elapsed = 20; elapsed < kPrefillMs; elapsed += 20) {
+        drain(burst - elapsed / 20 * kPeriod);
+    }
+    check(fixture.engine.rxBufferUnderrunCount() == 0,
+          "device audio covers a burst gap without restarting prefill");
+    drain(0);
+    drain(0);
+    feed(fixture.engine, producer, tone(kRate, kBlock));
+    drain(0);
+    check(fixture.engine.rxBufferUnderrunCount() == 1 && fixture.output.size() == burst,
+          "count starvation once and hold a lone 5 ms block during recovery");
+    feed(fixture.engine, producer, tone(kRate, (blocks - 1) * kBlock, kBlock));
+    drain(0);
+    check(fixture.output.size() == 2 * burst, "resume with all samples after refill");
+}
+
 void queueBudgetsAndDeviceTransitions()
 {
+    speakerBurstRecovery();
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         fixture.engine.setReceiveJitterBuffer(200, 400);
@@ -942,6 +989,9 @@ void queueBudgetsAndDeviceTransitions()
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         const quint64 before = fixture.engine.rxBufferUnderrunCount();
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before,
+              "an open speaker awaiting its first write cannot underrun");
         AudioEngineRatesTestAccess::drainWithPlayback(
             fixture.engine, rate / 100 * kFrameBytes, rate / 10 * kFrameBytes);
         check(fixture.engine.rxBufferUnderrunCount() == before,
@@ -950,6 +1000,24 @@ void queueBudgetsAndDeviceTransitions()
             fixture.engine, rate / 100 * kFrameBytes, 0);
         check(fixture.engine.rxBufferUnderrunCount() == before + 1,
               "empty software and empty playback sink still increments underrun count");
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 1,
+              "empty polls during the same interruption count only once");
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {rate, PcmLayout::Stereo});
+        feed(fixture.engine, producer, tone(rate, rate / 100));
+        fixture.tick();
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 2,
+              "a successful write re-arms underrun reporting");
+        feed(fixture.engine, producer, tone(rate, rate / 100));
+        fixture.tick();
+        producer.invalidate();
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, rate / 100 * kFrameBytes);
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 2,
+              "retiring a speaker stream is not an interruption");
     }
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);

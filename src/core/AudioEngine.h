@@ -1755,6 +1755,8 @@ private:
     std::atomic<qsizetype> m_rxBufferPeakBytes{0};
     std::atomic<double>    m_rxBufferMs{0.0};
     std::atomic<double>    m_rxBufferPeakMs{0.0};
+    // An empty speaker counts once, after playback and before the next write.
+    std::atomic<bool>      m_rxUnderrunArmed{false};
     std::atomic<quint64>   m_rxBufferUnderrunCount{0};
     std::atomic<int>       m_rxBufferSampleRate{DEFAULT_SAMPLE_RATE};
     std::atomic<int>       m_rxPlaybackQueuedMs{0};
