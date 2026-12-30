@@ -287,10 +287,10 @@ re-vendor.
 
 ## RESOLVED: V2 needs a second Opus patch
 
-**Status: FIXED via a post-extract PATCH_COMMAND. `rade_v2_codec_test` now
-passes end to end — 226 frames synced, 113 decoded, SNR 24.5 dB on loopback.**
+**Status: FIXED via a post-extract PATCH_COMMAND. A codec loopback test (since
+removed; `rade_v2_engine_test` runs the same codec) passed end to end — 226 frames synced, 113 decoded, SNR 24.5 dB on loopback.**
 
-Before the fix, `rade_v2_codec_test` got as far as modulating and then aborted:
+Before the fix, that test got as far as modulating and then aborted:
 
 ```
 Fatal (internal) error in .../build_opus/dnn/nnet.c, line 128:

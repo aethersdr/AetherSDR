@@ -241,7 +241,6 @@ public:
     void submitWaveformAudio(const QString& name, WaveformAudioPath path,
                              const std::vector<float>& mono) override;
     // Where a hosted waveform's streams go, without a connected radio.
-    void setWanModeForTest(bool wan) { m_wanMode = wan; }
     void setWaveformRadioAddressForTest(const QHostAddress& address)
     { m_waveformRadioAddressForTest = address; }
     void setWaveformContestTimingForTest(int settleMs, int attemptScalePercent)

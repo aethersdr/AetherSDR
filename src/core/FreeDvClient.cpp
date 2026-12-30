@@ -91,7 +91,7 @@ void FreeDvClient::startConnection()
     m_stations.clear();
     m_intentionalDisconnect = false;
     m_reconnectAttempts = 0;
-    m_ws->open(m_serverUrl);
+    m_ws->open(QUrl(WsUrl));
     emit started();
 }
 
@@ -141,7 +141,7 @@ void FreeDvClient::onWsDisconnected()
         m_authNeedsRefresh = false;
         m_reconnectAttempts = 0;
         qCDebug(lcDxCluster) << "FreeDvClient: reconnecting with updated auth";
-        m_ws->open(m_serverUrl);
+        m_ws->open(QUrl(WsUrl));
         return;
     }
 
@@ -166,7 +166,7 @@ void FreeDvClient::onReconnectTimer()
     if (m_intentionalDisconnect) return;
     m_reconnectAttempts++;
     qCDebug(lcDxCluster) << "FreeDvClient: reconnect attempt" << m_reconnectAttempts;
-    m_ws->open(m_serverUrl);
+    m_ws->open(QUrl(WsUrl));
 }
 
 // ── Engine.IO / Socket.IO framing ───────────────────────────────────────

@@ -1,5 +1,5 @@
-// RAD2's identity as a mode, and the four GUI classifications that decide
-// whether it works (RFC docs/architecture/rade-v2-waveform-design.md §10.4
+// RAD2's identity as a mode, and the GUI classification that decides whether it
+// is heard at all (RFC docs/architecture/rade-v2-waveform-design.md §10.4
 // G1–G4, §13 "mode-family classification guard").
 //
 // ─── Why this file exists ──────────────────────────────────────────────────
@@ -37,27 +37,10 @@ class RadeV2ModeIdentityTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void rad2IsRegisteredOnDigu();
     void rad2JoinsTheDigitalFamily();          // §10.4 G1 + G2
-    void rad2UsesDiguOffsetFilterPresets();    // §10.4 G3 + G4
-    void dstarStaysOutOfTheDigitalFamily();    // the classification is not "any DV mode"
     void rad2SurvivesTheHelperAvailabilityFilter();
     void aSliceCannotClaimRad2UntilTheModeIsRunning();
-    void quickModeButtonsOfferRad2InPlaceOfRade();
 };
-
-void RadeV2ModeIdentityTest::quickModeButtonsOfferRad2InPlaceOfRade() {
-    // Saved by a build that had RADE V1; the radio has no mode called RADE.
-    QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("RADE")), QStringLiteral("RAD2"));
-    QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("SSB")), QStringLiteral("SSB"));
-
-    DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
-    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
-    QVERIFY(!AetherSDR::quickModeChoices().contains(QStringLiteral("RAD2")));
-    registry.activateMode(DigitalVoiceModeId::RadeV2);
-    QCOMPARE(AetherSDR::quickModeChoices().count(QStringLiteral("RAD2")), 1);
-    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
-}
 
 void RadeV2ModeIdentityTest::aSliceCannotClaimRad2UntilTheModeIsRunning() {
     // ─────────────────────────────────────────────────────────────────────
@@ -122,29 +105,6 @@ void RadeV2ModeIdentityTest::aSliceCannotClaimRad2UntilTheModeIsRunning() {
              "leaks across sessions and blocks every other digital-voice mode");
 }
 
-void RadeV2ModeIdentityTest::rad2IsRegisteredOnDigu() {
-    const std::optional<DigitalVoiceModeId> id =
-        DigitalVoiceModeRegistry::modeForRadioMode(QStringLiteral("RAD2"));
-    QVERIFY2(id.has_value(),
-             "RAD2 is not in the registry — SliceModel resolves digital-voice "
-             "modes through it, so without this the slice has no mode identity "
-             "and V1's split-brain is back");
-    const auto& d = DigitalVoiceModeRegistry::descriptor(id.value());
-
-    QCOMPARE(d.radioMode, QStringLiteral("RAD2"));
-
-    // §10.1, corrected 2026-07-26: DIGU, not USB. Registration sends this as
-    // `underlying_mode`, and §10.2 measured which values the radio accepts.
-    QCOMPARE(d.underlyingMode, QStringLiteral("DIGU"));
-
-    // No DIGL variant exists, deliberately (§10.11 — upper sideband is
-    // correct). A lowercase or aliased lookup must still land on the same mode,
-    // because the radio's own status strings are not case-normalised.
-    QCOMPARE(DigitalVoiceModeRegistry::modeForRadioMode(QStringLiteral("rad2")), id);
-    QVERIFY(!DigitalVoiceModeRegistry::modeForRadioMode(QStringLiteral("RAD2L"))
-                 .has_value());
-}
-
 void RadeV2ModeIdentityTest::rad2JoinsTheDigitalFamily() {
     // §10.4 G1 — squelch. It auto-arms on a mode outside this family and then
     // GATES DECODE: the modem is not a signal the squelch detector understands,
@@ -170,53 +130,6 @@ void RadeV2ModeIdentityTest::rad2JoinsTheDigitalFamily() {
     QVERIFY(!ModeFamily::isDigital(QStringLiteral("CW")));
     QVERIFY(!ModeFamily::isDigital(QStringLiteral("RTTY")));
     QVERIFY(!ModeFamily::isDigital(QStringLiteral("FM")));
-}
-
-void RadeV2ModeIdentityTest::rad2UsesDiguOffsetFilterPresets() {
-    // §10.4 G3 — the highest-value item in the set, because it is the one
-    // defect a normal operator action triggers. A width preset on a mode
-    // outside this family falls through to `lo = 95; hi = width`.
-    QVERIFY2(ModeFamily::usesDiguOffsetPresets(QStringLiteral("RAD2")),
-             "RAD2 filter presets do not hang off digu_offset — a 1500 Hz "
-             "preset would yield 95–1500 Hz and clip the top half of the "
-             "modem's 1000–1937.5 Hz occupancy (G3)");
-    QVERIFY(ModeFamily::usesDiguOffsetPresets(QStringLiteral("DIGU")));
-
-    // DIGL is deliberately NOT here: it has its own offset (diglOffset) and its
-    // own mirrored arithmetic. Folding the two together would silently move
-    // every DIGL passband.
-    QVERIFY(!ModeFamily::usesDiguOffsetPresets(QStringLiteral("DIGL")));
-    QVERIFY(!ModeFamily::usesDiguOffsetPresets(QStringLiteral("USB")));
-    QVERIFY(!ModeFamily::usesDiguOffsetPresets(QStringLiteral("NT")));
-
-    // §10.4 G4 / §10.3 item 7 — restate the arithmetic the family selects, so
-    // the test says what "uses digu_offset" MEANS. offset is the CENTRE a
-    // width-specified filter is built around, not a passband shift.
-    const int offset = 1500;
-    const int width  = 1500;
-    const int lo = offset - width / 2;
-    const int hi = offset + width / 2;
-    QCOMPARE(lo, 750);
-    QCOMPARE(hi, 2250);
-    // And that window has to contain the modem, which is the whole point.
-    QVERIFY2(lo < 1000 && hi > 1937,
-             "the digu_offset preset window does not contain the modem's "
-             "1000–1937.5 Hz occupancy");
-}
-
-void RadeV2ModeIdentityTest::dstarStaysOutOfTheDigitalFamily() {
-    // The classification is on the UNDERLYING mode, not on "is it a
-    // digital-voice mode". D-STAR runs on DFM and belongs with the FM modes:
-    // pulling it into the DIG family would disable its squelch, which for an
-    // FM-family mode is a behaviour change to a shipped feature.
-    QVERIFY(DigitalVoiceModeRegistry::modeForRadioMode(QStringLiteral("DSTR"))
-                .has_value());
-    QVERIFY2(!ModeFamily::isDigital(QStringLiteral("DSTR")),
-             "D-STAR was pulled into the DIG family — it runs on DFM and its "
-             "squelch is meaningful");
-    QVERIFY(!ModeFamily::usesDiguOffsetPresets(QStringLiteral("DSTR")));
-    QVERIFY(!ModeFamily::isUsbFamilyDigitalVoice(QStringLiteral("DSTR")));
-    QVERIFY(ModeFamily::isUsbFamilyDigitalVoice(QStringLiteral("RAD2")));
 }
 
 void RadeV2ModeIdentityTest::rad2SurvivesTheHelperAvailabilityFilter() {

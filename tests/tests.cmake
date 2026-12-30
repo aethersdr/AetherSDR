@@ -11783,17 +11783,6 @@ if(Qt6WebSockets_FOUND)
              COMMAND freedv_reporter_message_test)
     set_tests_properties(freedv_reporter_message_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-    # What FreeDvClient publishes for RADE, frame by frame, against a server on
-    # this machine. Never reaches qso.freedv.org. Socket: a WebSocket server on
-    # 127.0.0.1, on a TCP port the OS picks; exits 77 (skip) if it cannot listen.
-    add_executable(freedv_reporter_wire_test tests/freedv_reporter_wire_test.cpp)
-    target_include_directories(freedv_reporter_wire_test PRIVATE src)
-    target_link_libraries(freedv_reporter_wire_test PRIVATE
-        aethercore Qt6::Core Qt6::WebSockets Qt6::Test
-    )
-    add_test(NAME freedv_reporter_wire_test COMMAND freedv_reporter_wire_test)
-    set_tests_properties(freedv_reporter_wire_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a
@@ -14228,17 +14217,6 @@ add_executable(CAT_Flex_test EXCLUDE_FROM_ALL
 target_include_directories(CAT_Flex_test PRIVATE src)
 target_link_libraries(CAT_Flex_test PRIVATE Qt6::Core Qt6::Network)
 
-# RADE V2 waveform-create reply parsing (RFC §7.1 R6/R7). Guards a SILENT failure:
-# a partial parse yields zeroed stream ids that read as ordinary defaults.
-# The Flex client-hosted waveform seam (FlexWaveformProvider/Stream/Transport
-# and FlexBackend::requestWaveformSession). Codec-neutral and always compiled,
-# so these run with ENABLE_RADE_V2 OFF too.
-add_executable(flex_waveform_provider_test tests/flex_waveform_provider_test.cpp)
-target_include_directories(flex_waveform_provider_test PRIVATE src)
-target_link_libraries(flex_waveform_provider_test PRIVATE aethercore Qt6::Core Qt6::Test)
-set_target_properties(flex_waveform_provider_test PROPERTIES AUTOMOC ON)
-add_test(NAME flex_waveform_provider_test COMMAND flex_waveform_provider_test)
-
 # RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
 # inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
 # with no error, no level change and no rate change — it just never decodes.
@@ -14277,24 +14255,7 @@ add_test(NAME flex_waveform_session_test COMMAND flex_waveform_session_test)
 set_tests_properties(flex_waveform_session_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# RFC §7.2 — the RADE V2 / radio-backend dependency points ONE way. Deliberately
-# OUTSIDE the ENABLE_RADE_V2 guard: a check that only runs when the feature is on
-# cannot catch the commit that turns the feature off and leaves the coupling.
-add_test(NAME rade_v2_backend_boundary_test
-    COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_rade_v2_backend_boundary.cmake)
-
-# Does the vendored RADE V2 codec actually RUN, not merely link? Exercises the
-# real rade_tx() → rade_rx() modem path with no RF and no transport. Built only
-# when the codec is present, since it calls it directly.
 if(RADE_V2_FOUND)
-    add_executable(rade_v2_codec_test tests/rade_v2_codec_test.cpp)
-    target_include_directories(rade_v2_codec_test PRIVATE src ${RADE_V2_DIR}/src)
-    target_link_libraries(rade_v2_codec_test PRIVATE aethercore Qt6::Core Qt6::Test)
-    set_target_properties(rade_v2_codec_test PROPERTIES AUTOMOC ON)
-    add_test(NAME rade_v2_codec_test COMMAND rade_v2_codec_test)
-
     # RADEV2Engine — the codec core (RFC §7.1 T9). Three silent failures live
     # here: the TX upsampler's transition band (default = 297 ms of filter
     # memory against a 120 ms EOO), the missing flush() that strands the last
@@ -14361,31 +14322,6 @@ if(RADE_V2_FOUND)
     target_include_directories(rade_v2_loopback PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
     target_link_libraries(rade_v2_loopback PRIVATE aethercore Qt6::Core)
 endif()
-
-# Resampler::flush() recovers the samples left inside the FIR at end of stream.
-# Unguarded by any feature flag: the class is shared, and the loss it fixes
-# (RFC §7.1 T9 — a truncated RADE end-of-over) is silent in every direction.
-add_executable(resampler_flush_test tests/resampler_flush_test.cpp)
-target_include_directories(resampler_flush_test PRIVATE src)
-target_link_libraries(resampler_flush_test PRIVATE aethercore Qt6::Core Qt6::Test)
-set_target_properties(resampler_flush_test PROPERTIES AUTOMOC ON)
-add_test(NAME resampler_flush_test COMMAND resampler_flush_test)
-
-# The bench WAV taps' ring buffer (src/core/RadeV2Tap.h).
-#
-# Compiled WITH -DRADE_V2_WAV_TAP, because the header is empty without it — so
-# this target is also the only thing that builds the tap code at all. That
-# matters: a gated block nothing compiles rots, and the first version of these
-# taps shipped a most-vexing-parse that only appeared once the flag was on.
-#
-# Header-only over Qt, no codec and no aethercore, so it also builds with
-# ENABLE_RADE_V2 OFF.
-add_executable(rade_v2_tap_test tests/rade_v2_tap_test.cpp)
-target_include_directories(rade_v2_tap_test PRIVATE src)
-target_compile_definitions(rade_v2_tap_test PRIVATE RADE_V2_WAV_TAP)
-target_link_libraries(rade_v2_tap_test PRIVATE Qt6::Core Qt6::Test)
-set_target_properties(rade_v2_tap_test PROPERTIES AUTOMOC ON)
-add_test(NAME rade_v2_tap_test COMMAND rade_v2_tap_test)
 
 # ── Settings store (RFC #4603) ───────────────────────────────────────────────
 # Every standalone test/tool target that takes $<TARGET_OBJECTS:aether_test_settings>

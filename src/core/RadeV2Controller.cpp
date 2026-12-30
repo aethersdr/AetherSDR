@@ -48,7 +48,6 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
                           << "ms; unkeying without it";
         cancelOver(QStringLiteral("end-of-over deadline"));
     });
-    m_receiveWindow.setObjectName(QStringLiteral("rad2ReceiveWindow"));
     m_receiveWindow.setInterval(kReceiveWindowMs);
     connect(&m_receiveWindow, &QTimer::timeout, this, &RadeV2Controller::checkReceiving);
     m_txClockWatch.setInterval(kTxClockCheckMs);

@@ -723,8 +723,6 @@ void RADEV2Engine::endTx() {
     if (nEoo > 0) {
         // rade_api.h marks this "V1 only" and the header is WRONG —
         // rade_api.c:207 dispatches on RADE_MODE_V2 to rade_tx_v2_eoo().
-        // Pinned by rade_v2_codec_test::eooApiWorksForV2(), because a reader
-        // trusting the comment would build around an EOO that does not exist.
         std::vector<RADE_COMP> eoo(static_cast<size_t>(nEoo));
         const int n = rade_tx_eoo(m_rade, eoo.data());
         if (n > 0) {

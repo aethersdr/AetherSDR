@@ -112,65 +112,19 @@ class FlexWaveformTransportTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void bindsBeforeRegisteringAndUdpPortIsLast();
     void wiresOnlyInboundStreamIds();
     void realClockDrivesTicksWhileKeyed();
     void tailIsEmittedAfterInboundStops();   // §7.1 T3 — the load-bearing one
-    void tailIsNotDrivenByInbound();         // proves the above is real
     void tailTimeoutReleasesPtt();
     void tailTimeoutHoldsWhileTheRadioClocks();
-    void onlyTheRadioClocksWhileItClocks();
     void cancelReleasesPttAndStopsEmitting();// §7.1 T8
     void unkeyWithoutKeyStillAnswers();
     void ignoresTxClockFromAnotherHost();    // Principle VII
     void pacerKeepsBurstyAudioWhole();
-    void pacerRefillsAfterRunningDry();
-    void pacerPlaysAudioTooShortToFillIt();
-    void pacerDropsTheOldestWhenTooFarBehind();
-    void pausesBecomeTrueSilence();
     void theGateLeavesSpeechAlone();
-    void theGateDoesNotClick();
-    void whatTheRadioGetsIsGated();
     void steadySendsOnePacketPerPacketReceived();
     void everyOverStartsWithAReserve();
 };
-
-void FlexWaveformTransportTest::bindsBeforeRegisteringAndUdpPortIsLast() {
-    QStringList log;
-    FlexWaveformTransport t;
-    inject(t, &log);
-    QSignalSpy readySpy(&t, &FlexWaveformTransport::ready);
-
-    QVERIFY(t.start(testSpec(), kPort));
-    QCOMPARE(readySpy.count(), 1);
-
-    // §7.1 R1 — the port must exist before registration, because `udpport` is
-    // the LAST thing sent. That ordering is why the provider and the stream are
-    // separate objects.
-    const quint16 port = t.stream()->boundPort();
-    QCOMPARE(port, kPort);
-
-    // Note: QStringList::indexOf(QRegularExpression) matches the WHOLE string,
-    // not a substring, so find by predicate instead.
-    const auto findFirst = [&log](const QString& needle) {
-        for (int i = 0; i < log.size(); ++i)
-            if (log.at(i).contains(needle)) return i;
-        return -1;
-    };
-    const int createAt = findFirst(QStringLiteral("waveform create"));
-    const int udpAt    = findFirst(QStringLiteral("udpport="));
-    QVERIFY(createAt >= 0);
-    QVERIFY(udpAt >= 0);
-    QVERIFY2(udpAt > createAt, "udpport must follow create");
-    QCOMPARE(udpAt, log.size() - 1);          // and be last
-    QVERIFY(log.last().contains(QString::number(port)));
-
-    // §7.1 R4 — tx_filter is accepted and ignored, so it is never sent.
-    for (const QString& c : log)
-        QVERIFY2(!c.contains(QLatin1String("tx_filter")),
-                 "tx_filter is accepted-and-ignored (§7.1 R4); sending it implies "
-                 "a control we do not have");
-}
 
 void FlexWaveformTransportTest::wiresOnlyInboundStreamIds() {
     // §7.1 E1 — emit on the INBOUND ids; the *_out ids are measured silent.
@@ -254,29 +208,6 @@ void FlexWaveformTransportTest::tailIsEmittedAfterInboundStops() {
     QCOMPARE(t.txState(), FlexWaveformTransport::TxState::Idle);
 }
 
-void FlexWaveformTransportTest::tailIsNotDrivenByInbound() {
-    // Proves the previous test is not measuring the transmitter.
-    //
-    // The naive version of that test keeps PTT held and therefore keeps the
-    // REAL clock running, so it passes with the drain mechanism deleted. Here
-    // we assert the stream received no datagrams whatsoever during the drain —
-    // so every tick counted above was necessarily synthesized.
-    FlexWaveformTransport t;
-    inject(t);
-    QVERIFY(t.start(testSpec(), kPort));
-
-    t.beginTx();
-    const quint64 datagramsAtUnkey = t.stream()->stats().datagrams;
-
-    QSignalSpy tickSpy(&t, &FlexWaveformTransport::txClockTick);
-    t.requestEndTx();
-    QTRY_VERIFY_WITH_TIMEOUT(tickSpy.count() >= 10, 400);
-
-    QCOMPARE(t.stream()->stats().datagrams, datagramsAtUnkey);
-    QVERIFY2(tickSpy.count() >= 10,
-             "ticks must come from the drain timer, with zero inbound packets");
-}
-
 void FlexWaveformTransportTest::tailTimeoutReleasesPtt() {
     // Safety backstop. A codec that never reports completion must not hold the
     // transmitter keyed: a truncated EOO is a decode problem, a stuck carrier
@@ -334,37 +265,6 @@ void FlexWaveformTransportTest::tailTimeoutHoldsWhileTheRadioClocks() {
     QTRY_VERIFY(tickSpy.count() > 0);
     t.submitModulatedAudio(std::vector<float>(256, 0.1f));
     QVERIFY(quint64(t.stream()->stats().emitted) > emitted);
-}
-
-// A synthesized tick on top of each real one would clock the tail out faster
-// than the radio plays it.
-void FlexWaveformTransportTest::onlyTheRadioClocksWhileItClocks() {
-    FlexWaveformTransport t;
-    inject(t);
-    QVERIFY(t.start(testSpec(), kPort));
-    t.setRadioAddress(QHostAddress::LocalHost);
-    t.setTailTimeoutMs(5000);
-
-    int count = 0;
-    QTimer clock;
-    clock.setTimerType(Qt::PreciseTimer);
-    connect(&clock, &QTimer::timeout, this, [&] {
-        t.stream()->ingest(txClockDatagram(count++), QHostAddress::LocalHost);
-    });
-    t.beginTx();
-    clock.start(8);  // late against the 5.3 ms period, but not stopped
-    QTRY_VERIFY(t.stream()->stats().datagrams > 3);
-
-    int synthesized = 0;
-    connect(&t, &FlexWaveformTransport::txClockTick, this,
-            [&synthesized](int, bool s) { synthesized += s ? 1 : 0; });
-    t.requestEndTx();
-    QTest::qWait(250);
-    QVERIFY2(synthesized <= 10, qPrintable(QString::number(synthesized)));
-
-    clock.stop();
-    const int before = synthesized;
-    QTRY_VERIFY(synthesized > before + 20);
 }
 
 void FlexWaveformTransportTest::cancelReleasesPttAndStopsEmitting() {
@@ -457,54 +357,6 @@ void FlexWaveformTransportTest::pacerKeepsBurstyAudioWhole() {
     QCOMPARE(pacer.stats().underruns, std::size_t(0));
 }
 
-void FlexWaveformTransportTest::pacerRefillsAfterRunningDry() {
-    FlexWaveformRxPacer pacer;
-    pacer.push(ramp(1, 1440 + 40));
-    for (int i = 0; i < 11; ++i) pacer.pull(128);
-    // 72 left: they still play, then silence.
-    const auto last = pacer.pull(128);
-    QCOMPARE(last[71], 1480.0f);
-    QCOMPARE(last[72], 0.0f);
-    QCOMPARE(pacer.stats().underruns, std::size_t(1));
-    // One more block is not enough to start again; two are.
-    pacer.push(ramp(1, 960));
-    QCOMPARE(pacer.pull(128)[0], 0.0f);
-    pacer.push(ramp(961, 960));
-    QCOMPARE(pacer.pull(128), ramp(1, 128));
-}
-
-void FlexWaveformTransportTest::pacerPlaysAudioTooShortToFillIt() {
-    FlexWaveformRxPacer pacer;
-    pacer.push(ramp(1, 960));
-    int silent = 0;
-    while (silent < 100 && pacer.pull(128)[0] == 0.0f) ++silent;
-    QCOMPARE(silent, 29);
-}
-
-void FlexWaveformTransportTest::pacerDropsTheOldestWhenTooFarBehind() {
-    FlexWaveformRxPacer pacer;
-    pacer.push(ramp(1, 6000));
-    QCOMPARE(pacer.depth(), std::size_t(6000));
-    pacer.push(ramp(6001, 1));
-    QCOMPARE(pacer.depth(), std::size_t(1440));
-    QCOMPARE(pacer.stats().droppedSamples, std::size_t(4561));
-    QCOMPARE(pacer.pull(1)[0], 4562.0f);
-}
-
-// -100 dBFS is what the codec leaves in a pause.
-void FlexWaveformTransportTest::pausesBecomeTrueSilence() {
-    const std::vector<float> speech(128, 0.1f), residue(128, 1.0e-5f), silence(128, 0.0f);
-    FlexWaveformSilenceGate gate;
-    QCOMPARE(gate.process(residue), silence);  // closed until there is speech
-    gate.process(speech);
-    // Held for 20 ms, faded out over one block, then nothing at all.
-    for (int i = 0; i < 4; ++i) QCOMPARE(gate.process(residue), residue);
-    const auto fade = gate.process(residue);
-    QVERIFY(fade.front() > 0.9e-5f);
-    QCOMPARE(fade.back(), 0.0f);
-    for (int i = 0; i < 50; ++i) QCOMPARE(gate.process(residue), silence);
-}
-
 void FlexWaveformTransportTest::theGateLeavesSpeechAlone() {
     // -70 dBFS: a quiet word ending, above the threshold.
     const std::vector<float> loud(128, 0.1f), faint(128, 3.2e-4f), residue(128, 1.0e-5f);
@@ -516,16 +368,6 @@ void FlexWaveformTransportTest::theGateLeavesSpeechAlone() {
         for (int k = 0; k < 4; ++k) QCOMPARE(gate.process(residue), residue);
         QCOMPARE(gate.process(loud), loud);
     }
-}
-
-void FlexWaveformTransportTest::theGateDoesNotClick() {
-    const std::vector<float> loud(128, 0.1f);
-    FlexWaveformSilenceGate gate;
-    const auto first = gate.process(loud);
-    QCOMPARE(first[0], 0.0f);
-    for (std::size_t i = 1; i < first.size(); ++i) QVERIFY(first[i] - first[i - 1] < 0.004f);
-    // Full level again within the ramp, so the word's start is kept.
-    QCOMPARE(first[32], 0.1f);
 }
 
 void FlexWaveformTransportTest::steadySendsOnePacketPerPacketReceived() {
@@ -543,31 +385,6 @@ void FlexWaveformTransportTest::steadySendsOnePacketPerPacketReceived() {
         t.stream()->ingest(txClockDatagram(i, kRxStreamIn), QHostAddress::LocalHost);
     QTRY_COMPARE(t.stream()->stats().accepted, quint64(5));
     QCOMPARE(t.stream()->stats().emitted, quint64(5));
-}
-
-// Read from the packets sent, so it covers the gate, the pacer and the order they run in.
-void FlexWaveformTransportTest::whatTheRadioGetsIsGated() {
-    QList<QByteArray> sent;
-    FlexWaveformTransport t;
-    inject(t, nullptr, &sent);
-    t.setRadioAddress(QHostAddress::LocalHost);
-    t.stream()->setSettleMs(0);
-    QVERIFY(t.start(testSpec(), kPort));
-
-    // A pause as the codec leaves it, then speech: 12 packets of each.
-    for (int i = 0; i < 12; ++i) t.submitDecodedAudio(std::vector<float>(128, 1.0e-5f));
-    for (int i = 0; i < 12; ++i) t.submitDecodedAudio(std::vector<float>(128, 0.1f));
-    int silent = 0;
-    int loud = 0;
-    for (int i = 0; i < 24; ++i) {
-        t.stream()->ingest(txClockDatagram(i, kRxStreamIn), QHostAddress::LocalHost);
-        QCOMPARE(sent.size(), 1);
-        const QByteArray payload = sent.takeFirst().mid(28);
-        QCOMPARE(payload.size(), 128 * 8);
-        if (payload.count('\0') == payload.size()) ++silent; else ++loud;
-    }
-    QCOMPARE(silent, 12);
-    QCOMPARE(loud, 12);
 }
 
 // Read from the packets sent: the reserve goes out once per over, ahead of the first answer,

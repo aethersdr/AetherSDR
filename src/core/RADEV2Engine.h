@@ -5,7 +5,7 @@
 //
 // The missing middle of stage 6. Both sides of it already exist and are
 // verified: `FlexWaveformTransport` carries 24 kHz passband in both directions,
-// and `rade_v2_codec_test` proves the vendored codec modulates and demodulates.
+// and the vendored codec modulates and demodulates.
 // This is the chain between them:
 //
 //   RX:  24 kHz complex → 8 kHz → rade_rx() → features → FARGAN

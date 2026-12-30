@@ -10,7 +10,6 @@
 #include <QHash>
 #include <QDateTime>
 #include <QMetaType>
-#include <QUrl>
 #include <atomic>
 #include "DxClusterClient.h"  // for DxSpot
 
@@ -74,10 +73,6 @@ public:
     // Never report a callsign-shaped part of a longer text: that once turned
     // "109HA2376" into "109HA".
     static bool isReportableCallsign(const QString& text);
-
-    // Tests point this at a local server, so that they never publish to the
-    // public map. Call before startConnection().
-    void setServerUrl(const QUrl& url) { m_serverUrl = url; }
 
     QString myGrid() const { return m_myGrid; }
     QHash<QString, StationInfo> stations() const { return m_stations; }
@@ -183,8 +178,8 @@ private:
     int     m_reconnectAttempts{0};
     int     m_pingIntervalMs{DefaultPingIntervalMs};
 
-    QUrl    m_serverUrl{QStringLiteral(
-        "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket")};
+    static constexpr const char* WsUrl =
+        "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket";
     static constexpr int MaxReconnectDelayMs     = 60000;
     static constexpr int InitialReconnectDelayMs  = 5000;
     static constexpr int DefaultPingIntervalMs    = 25000;
