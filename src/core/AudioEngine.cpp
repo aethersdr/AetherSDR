@@ -7711,6 +7711,11 @@ bool AudioEngine::clientClarityTxRuns() const
         && m_clientClarityTx->coversRadioFilter();
 }
 
+bool AudioEngine::clientClarityTxHoldsPhase() const
+{
+    return m_txVoiceProcessor->clarityRuns();
+}
+
 void AudioEngine::setTxVoiceMode(bool voice)
 {
     if (m_txVoiceProcessor->voiceMode() == voice) {

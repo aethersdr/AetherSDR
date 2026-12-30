@@ -8,10 +8,13 @@
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
+#include "core/TxProcessingPolicy.h"
 #include "gui/AetherialAudioStrip.h"
 #include "gui/AetherVoiceDial.h"
+#include "gui/ClientCompKnob.h"
 #include "gui/StageTabBar.h"
 #include "gui/StripAetherVoicePanel.h"
+#include "gui/StripCompPanel.h"
 #include "models/TransmitModel.h"
 
 #include <QAccessible>
@@ -23,6 +26,8 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QTimer>
+#include <QToolTip>
+#include <QWindow>
 #include <QtTest>
 #include <QWheelEvent>
 
@@ -96,7 +101,7 @@ private slots:
     void turnsTheRadiosProcessorOffOnlyWhenAsked();
     void saysWhenTheModeKeepsItOut();
     void missingDataLocksTheControlAndSaysWhy();
-    void theCompressorSaysItsPhaseStandsBy();
+    void phaseIsDimmedWhileAetherVoiceRuns();
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
     void theBandFollowsTheFilter();
@@ -300,21 +305,85 @@ void TxAetherVoiceUiTest::missingDataLocksTheControlAndSaysWhy()
     QCOMPARE(amount->accessibleDescription(), warning->text());
 }
 
-void TxAetherVoiceUiTest::theCompressorSaysItsPhaseStandsBy()
+void TxAetherVoiceUiTest::phaseIsDimmedWhileAetherVoiceRuns()
 {
     Window w;
     QVERIFY(w.complete());
-    w.audio.clientCompTx()->setPhaseRotatorStages(4);
-    auto* comp = w.strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabCompressor"));
+    ClientComp& dsp = *w.audio.clientCompTx();
+    dsp.setPhaseRotatorStages(4);
+    dsp.setEnabled(true);
+    auto* tab = w.strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabCompressor"));
     auto* notice = w.strip.findChild<QLabel*>(QStringLiteral("aetherTxStageOwnerNotice"));
-    QVERIFY(comp && notice);
-    comp->click();
-    QVERIFY(notice->isHidden());
+    auto* panel = w.strip.findChild<StripCompPanel*>();
+    QVERIFY(tab && notice && panel);
+    ClientCompKnob* phase = nullptr;
+    ClientCompKnob* drive = nullptr;
+    for (ClientCompKnob* knob : panel->findChildren<ClientCompKnob*>()) {
+        if (knob->accessibleName() == QStringLiteral("Phase")) phase = knob;
+        if (knob->accessibleName() == QStringLiteral("Drive")) drive = knob;
+    }
+    QVERIFY(phase && drive);
+    w.strip.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.strip));
+    const QString tip = phase->toolTip();
+    const QString keys = phase->accessibleDescription();
+    QVERIFY(!keys.isEmpty());
+    const QString why = QStringLiteral("AetherVoice does this job while it is on. Your setting is kept.");
+
+    // Switched on from another page, then this one opened.
     w.box->click();
-    QVERIFY(!notice->isHidden());
-    QVERIFY(notice->text().contains(QStringLiteral("Phase")));
-    w.box->click();
+    QVERIFY(w.audio.clientClarityTxRuns());
+    tab->click();
+    QTRY_VERIFY(phase->isVisible());
+    QVERIFY(!phase->isEnabled() && drive->isEnabled());
+    QCOMPARE(phase->toolTip(), why);
+    QAccessibleInterface* a11y = QAccessible::queryAccessibleInterface(phase);
+    QVERIFY(a11y && a11y->state().disabled);
+    QCOMPARE(a11y->text(QAccessible::Description), why);
+    QTRY_COMPARE(a11y->text(QAccessible::Value), QStringLiteral("4 stg"));
+    QCOMPARE(dsp.phaseRotatorStages(), 4);
     QVERIFY(notice->isHidden());
+
+    // The tooltip opens over the ring and over its number.
+    QWindow* window = w.strip.windowHandle();
+    for (const QPoint at : {phase->rect().center(), QPoint(phase->width() / 2, phase->height() - 6)}) {
+        QToolTip::hideText();
+        QTest::mouseMove(window, drive->mapTo(&w.strip, drive->rect().center()));
+        QTest::mouseMove(window, phase->mapTo(&w.strip, at));
+        QTRY_COMPARE_WITH_TIMEOUT(QToolTip::text(), why, 3000);
+    }
+    QToolTip::hideText();
+
+    // Dimmed: none of the light that Drive has.
+    QCoreApplication::processEvents();
+    const auto brightest = [](QWidget* knob) {
+        const QImage shot = knob->grab().toImage();
+        double most = 0.0;
+        for (int y = 0; y < shot.height(); ++y) {
+            for (int x = 0; x < shot.width(); ++x) {
+                most = std::max(most, static_cast<double>(shot.pixelColor(x, y).lightnessF()));
+            }
+        }
+        return most;
+    };
+    const double dimmed = brightest(phase);
+
+    // The mode that keeps AetherVoice out gives Phase back, with the page open.
+    w.audio.setTxVoiceMode(false);
+    QTRY_VERIFY(phase->isEnabled());
+    w.audio.setTxVoiceMode(true);
+    QTRY_VERIFY(!phase->isEnabled());
+    // So does a radio that holds the compression to the end of the over.
+    w.audio.setTxRadioHeldFunctions(1u << txIndex(TxVoiceFunction::Compressor));
+    QTRY_VERIFY(phase->isEnabled());
+    w.audio.setTxRadioHeldFunctions(0);
+    QTRY_VERIFY(!phase->isEnabled());
+    w.box->click();
+    QVERIFY(phase->isEnabled());
+    QCOMPARE(phase->toolTip(), tip);
+    QCOMPARE(phase->accessibleDescription(), keys);
+    QVERIFY(brightest(phase) > dimmed + 0.1);
+    QCOMPARE(dsp.phaseRotatorStages(), 4);
 }
 
 void TxAetherVoiceUiTest::saysWhenTheRadioCompresses()

@@ -565,6 +565,9 @@ public:
     bool txVoiceMode() const;
     // Would it run on microphone audio, before any radio hold?
     bool clientClarityTxRuns() const;
+    // Is it running, and so the one phase rotator? No while the radio holds one
+    // of its functions for the rest of an over: the Compressor's runs then.
+    bool clientClarityTxHoldsPhase() const;
     // What the stage is doing right now, for its page. False when there was no
     // whole reading to be had; ask again next frame.
     bool clientClarityTxLive(ClarityLive& live) const;

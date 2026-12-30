@@ -571,7 +571,7 @@ trails. A screen reader gets the reduction and the output level in words.
 | **Release** | 5 to 2000 ms | Recovery speed |
 | **Knee** | 0 to 24 dB | Soft-knee width (0 = hard knee) |
 | **Drive** | 0 to +18 dB | AetherTX only. Gain before the threshold so the compressor works harder; makeup follows it, so average power rises with the peaks. Default 0 |
-| **Phase** | Off, 1–6 stages | AetherTX only. All-pass phase rotator that evens out lopsided voice peaks before compression, lowering peak-to-average ratio. 4 is the broadcast default |
+| **Phase** | Off, 1–6 stages | AetherTX only. All-pass phase rotator that evens out lopsided voice peaks before compression, lowering peak-to-average ratio. 4 is the broadcast default. Dimmed while AetherVoice runs, which does this job itself |
 
 Drive and Phase together are the PAPR controls: they raise your average
 transmitted power without pushing peaks past the ceiling. They are hidden on
@@ -730,8 +730,8 @@ While it is on:
   **PC** mic and PTT handled by AetherSDR
   (see [TX off delay](./tx-controls.md#tx-off-delay)). With a PTT switch wired to
   the radio, or TCI PTT, hold the key a moment longer yourself.
-- It does the job of the Compressor's **Phase** knob, so Phase stands by and
-  keeps its setting. The Compressor itself still runs if you switch it on.
+- It does the job of the Compressor's **Phase** knob, so that knob is dimmed
+  meanwhile and keeps its setting. The Compressor itself still runs if you switch it on.
   Start with it off, or with **Drive** at 0, and add it only if you hear a need.
 - Leave the radio's own speech processor (**PROC**, or **COMP** on some radios)
   off. It would process your voice a second time, so the page warns you while it

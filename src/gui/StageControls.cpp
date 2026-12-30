@@ -28,7 +28,8 @@ constexpr const char* kValueStyle =
     "QLineEdit { background: transparent; color: {{color.canon.ink}}; border: 1px solid transparent; "
     "border-radius: 3px; padding: 0; selection-background-color: {{color.canon.cyan}}; "
     "selection-color: {{color.canon.onAccent}}; }"
-    "QLineEdit:focus { background: {{color.canon.control}}; border: 1px solid {{color.canon.cyan}}; }";
+    "QLineEdit:focus { background: {{color.canon.control}}; border: 1px solid {{color.canon.cyan}}; }"
+    "QLineEdit:disabled { color: {{color.canon.muted}}; }";
 
 constexpr double kFloorDb = -60.0;
 
@@ -176,6 +177,7 @@ void LightKnob::setMain()
 void LightKnob::paintEvent(QPaintEvent*)
 {
     const Palette c = paletteFor(this);
+    const bool lit = m_lit && isEnabled();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
 
@@ -199,13 +201,13 @@ void LightKnob::paintEvent(QPaintEvent*)
     const double value = static_cast<double>(norm());
     const double from = degreesAt(origin);
     const double to = degreesAt(value);
-    const QColor sweep = m_lit ? c.accent : c.muted;
+    const QColor sweep = lit ? c.accent : c.muted;
     if (std::abs(from - to) > 0.5) {
-        if (m_lit) {
+        if (lit) {
             stroke(from, to, withAlpha(sweep, 0.12), 10.0 * thick);
             stroke(from, to, withAlpha(sweep, 0.25), 6.0 * thick);
         }
-        stroke(from, to, withAlpha(sweep, m_lit ? 1.0 : 0.6), 2.4 * thick);
+        stroke(from, to, withAlpha(sweep, lit ? 1.0 : 0.6), 2.4 * thick);
     }
     if (origin > 0.0) {
         const double a = from * std::numbers::pi / 180.0;
@@ -216,7 +218,7 @@ void LightKnob::paintEvent(QPaintEvent*)
 
     const double a = to * std::numbers::pi / 180.0;
     const QPointF thumb = center + QPointF(std::cos(a), -std::sin(a)) * radius;
-    if (m_lit) {
+    if (lit) {
         QRadialGradient glow(thumb, 8.0 * thick);
         glow.setColorAt(0.0, withAlpha(c.accent, 0.7));
         glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
@@ -225,7 +227,7 @@ void LightKnob::paintEvent(QPaintEvent*)
         p.drawEllipse(thumb, 8.0 * thick, 8.0 * thick);
     }
     p.setPen(QPen(sweep, 1.6));
-    p.setBrush(m_lit ? c.hot : c.ground);
+    p.setBrush(lit ? c.hot : c.ground);
     p.drawEllipse(thumb, 3.6 * thick, 3.6 * thick);
     p.setBrush(Qt::NoBrush);
     if (hasFocus()) {
@@ -235,7 +237,7 @@ void LightKnob::paintEvent(QPaintEvent*)
 
     if (m_main) {
         p.setFont(sized(this, 12, QFont::DemiBold));
-        p.setPen(m_lit ? c.soft : c.muted);
+        p.setPen(lit ? c.soft : c.muted);
         p.drawText(QRectF(0.0, center.y() + 0.86 * radius - 8.0, width(), 16.0), Qt::AlignCenter, label());
         return;
     }
@@ -248,12 +250,12 @@ void LightKnob::paintEvent(QPaintEvent*)
         name.setPixelSize(name.pixelSize() - 1);
     }
     p.setFont(name);
-    p.setPen(m_lit ? c.soft : c.muted);
+    p.setPen(lit ? c.soft : c.muted);
     p.drawText(ring, Qt::AlignCenter, label());
 
     if (!isInlineEditEnabled()) {
         p.setFont(sized(this, 11, QFont::DemiBold));
-        p.setPen(c.ink);
+        p.setPen(isEnabled() ? c.ink : c.muted);
         p.drawText(valueRect(), Qt::AlignCenter, formatValue());
     }
 }

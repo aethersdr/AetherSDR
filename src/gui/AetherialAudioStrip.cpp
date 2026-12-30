@@ -393,12 +393,10 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_checkTimer->setInterval(200);
     connect(m_checkTimer, &QTimer::timeout, this, [this]() {
         if (m_tabs) m_tabs->refreshFromHost();
-        refreshStageOwnerNotice();  // the Compressor's Phase has no signal
     });
     if (m_audio) {
         connect(m_audio, &AudioEngine::clientClarityStateChanged, this, [this]() {
             refreshAetherVoiceRow();
-            refreshStageOwnerNotice();
         });
     }
     refreshAetherVoiceRow();
@@ -593,18 +591,11 @@ void AetherialAudioStrip::refreshStageOwnerNotice()
 {
     if (!m_stageOwnerNotice || !m_tabs) return;
     const int current = m_tabs->currentStage();
-    QString reason = current >= 0 && current < StageCount ? m_radioReasons[current] : QString();
-    QString heading = tr("In use by the radio.");
-    // One phase rotator at a time (TxVoiceProcessor).
-    if (reason.isEmpty() && current == Comp && m_audio && m_audio->clientClarityTxRuns()
-        && m_audio->clientCompTx()->phaseRotatorStages() > 0) {
-        heading = tr("Phase is standing by.");
-        reason = tr("AetherVoice is on and does the same job, so the Compressor's Phase does "
-                    "not run. Its setting is kept.");
-    }
+    const QString reason =
+        current >= 0 && current < StageCount ? m_radioReasons[current] : QString();
     if (m_stageOwnerNotice->accessibleDescription() != reason) {
         m_stageOwnerNotice->setText(reason.isEmpty() ? QString()
-            : QStringLiteral("<b>%1</b> %2").arg(heading, reason.toHtmlEscaped()));
+            : QStringLiteral("<b>%1</b> %2").arg(tr("In use by the radio."), reason.toHtmlEscaped()));
         m_stageOwnerNotice->setAccessibleDescription(reason);
         QAccessibleEvent event(m_stageOwnerNotice, QAccessible::DescriptionChanged);
         QAccessible::updateAccessibility(&event);

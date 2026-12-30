@@ -70,6 +70,8 @@ private:
 
     void bindPicture();
     void refreshPicture();
+    // AetherVoice has a phase rotator of its own, and one runs at a time.
+    void refreshPhase();
     // Whether the stage processed audio in the last moment.
     bool isLive();
 
@@ -108,6 +110,8 @@ private:
     QLabel*                  m_ceilingValue{nullptr};
     ClientCompKnob*          m_drive{nullptr};
     ClientCompKnob*          m_phase{nullptr};
+    bool                     m_phaseRuns{true};
+    QString                  m_phaseKeys;           // what its keys do, for a screen reader
     ClientCompThresholdFader* m_threshFader{nullptr};
     ClientCompMeter*         m_grMeter{nullptr};
     LightCompMeter*          m_lightGrMeter{nullptr};  // m_grMeter in Light

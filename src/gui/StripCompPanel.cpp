@@ -12,6 +12,7 @@
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
 
+#include <QAccessible>
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -36,6 +37,14 @@ constexpr int kDefaultHeight = 400;
 constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
+
+QString phaseToolTip()
+{
+    return QStringLiteral(
+        "Pre-comp phase rotator (#2887). All-pass cascade that "
+        "symmetrizes asymmetric voice peaks before compression. "
+        "0 = off, 4 = broadcast default.");
+}
 
 } // namespace
 
@@ -273,10 +282,8 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent, StageLook l
         return (stages == 0) ? QString("Off")
                              : QString::number(stages) + " stg";
     });
-    m_phase->setToolTip(
-        "Pre-comp phase rotator (#2887). All-pass cascade that "
-        "symmetrizes asymmetric voice peaks before compression. "
-        "0 = off, 4 = broadcast default.");
+    m_phase->setToolTip(phaseToolTip());
+    m_phaseKeys = m_phase->accessibleDescription();
 
     root->addLayout(toolbar);
     root->addLayout(body, 1);
@@ -318,6 +325,10 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent, StageLook l
             this, &StripCompPanel::applyPhase);
 
     syncControlsFromEngine();
+    if (m_audio) {
+        connect(m_audio, &AudioEngine::clientClarityStateChanged,
+                this, &StripCompPanel::refreshPhase);
+    }
 
     m_meterTimer = new QTimer(this);
     m_meterTimer->setInterval(kPanelTickMs);
@@ -348,6 +359,19 @@ void StripCompPanel::refreshPicture()
     m_view->setRunning(comp()->isEnabled());
     m_view->syncSettings();
     for (LightKnob* knob : m_lightKnobs) knob->setLit(comp()->isEnabled());
+}
+
+void StripCompPanel::refreshPhase()
+{
+    const bool runs = m_side == Side::Rx || !m_audio || !m_audio->clientClarityTxHoldsPhase();
+    if (!m_phase || m_phaseRuns == runs) return;
+    m_phaseRuns = runs;
+    const QString reason = tr("AetherVoice does this job while it is on. Your setting is kept.");
+    m_phase->setEnabled(runs);
+    m_phase->setToolTip(runs ? phaseToolTip() : reason);
+    m_phase->setAccessibleDescription(runs ? m_phaseKeys : reason);
+    QAccessibleEvent event(m_phase, QAccessible::DescriptionChanged);
+    QAccessible::updateAccessibility(&event);
 }
 
 bool StripCompPanel::isLive()
@@ -451,6 +475,7 @@ void StripCompPanel::syncControlsFromEngine()
     }
     if (m_threshFader) m_threshFader->setThresholdDb(c->thresholdDb());
     refreshPicture();
+    refreshPhase();
 }
 
 void StripCompPanel::setCeilingDb(float db)
@@ -514,6 +539,7 @@ void StripCompPanel::tickMeters()
         m_threshFader->setThresholdDb(c->thresholdDb());
     }
     if (m_view) refreshPicture();
+    refreshPhase();  // the radio can take AetherVoice's place, without a signal
 }
 
 void StripCompPanel::applyThreshold(float db)
@@ -646,6 +672,7 @@ void StripCompPanel::resizeEvent(QResizeEvent* ev)
 void StripCompPanel::showEvent(QShowEvent* ev)
 {
     QWidget::showEvent(ev);
+    refreshPhase();
     if (m_meterTimer) m_meterTimer->start();
 }
 
