@@ -8,11 +8,11 @@ Aetherial Audio is AetherSDR's client-side audio processing. It runs on your
 computer, independent of the radio's own DSP, and comes as two windows:
 
 - **AetherTX** — the transmit voice chain: RN2 noise reduction, tube preamp,
-  EQ, compressor, AetherVoice exciter, reverb, Readability and a brickwall
+  EQ, compressor, exciter, reverb, Readability and a brickwall
   limiter.
   Open it from **Tools → AetherTX...**
 - **AetherRX** — the receive chain: noise reduction, gate, EQ, compressor,
-  tube, AetherVoice and an output meter. Open it from
+  tube, exciter and an output meter. Open it from
   **Tools → AetherRX...**
 
 The two chains keep completely separate settings, so you can shape your
@@ -134,7 +134,7 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **Tube** | Dynamic tube preamp/saturator. Also holds the **RN2** microphone noise reducer, which runs before it. |
 | **EQ** | Parametric EQ with an optional reference target curve. |
 | **Compressor** | Compressor with Drive/Phase peak-to-average (PAPR) controls and its own brickwall limiter. |
-| **Exciter** | AetherVoice™ harmonic exciter. |
+| **Exciter** | Harmonic exciter. |
 | **Reverb** | Freeverb room reverb. Off by default. |
 | **Readability** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [Readability](#readability-aethertx). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
@@ -185,7 +185,7 @@ first; AetherRX adds finishing on top.
 | **EQ** | Parametric EQ. The page also draws the slice's receive filter edges; dragging an edge changes the receive filter. |
 | **Compressor** | Gentle levelling between loud and quiet stations. |
 | **Tube** | Saturation for warmth, in small doses. |
-| **Exciter** | AetherVoice presence and body. |
+| **Exciter** | Presence and body. |
 | **Final Output** | Output trim, **MUTE** and **BOOST**, output meter and waveform scope. Always last. |
 
 Gate, EQ, Compressor, Tube and Exciter are the reorderable chain. There is no
@@ -421,7 +421,7 @@ saturation, edgier) or **C** (asymmetric, even harmonics, warmest).
 **Example: subtle warmth.** Model A, Drive 6 dB, Tone +0.2, Bias 15 %,
 Dry/Wet 40 %, Output about −1 dB to match unity gain.
 
-### Exciter (AetherVoice™)
+### Exciter
 
 Adds sparkle at the top and body at the bottom. **Even** generates even
 harmonics with asymmetric shaping (warmer); **Odd** generates odd harmonics
@@ -436,7 +436,7 @@ with symmetric shaping (edgier, cuts through noise).
 | High | **Air** | 0 to 24 dB | Amount of high-frequency harmonic generation |
 | High | **Mix** | 0 to 100 % | How much high-frequency enhancement is added |
 
-The AetherVoice wordmark glows with the wet signal level, confirming the
+The **Exciter** wordmark glows with the wet signal level, confirming the
 exciter is actually adding energy.
 
 **Pitfall:** stacking the exciter on top of a bright EQ shelf and heavy tube

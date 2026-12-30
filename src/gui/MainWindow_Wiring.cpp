@@ -6973,7 +6973,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // AetherDSP button on the per-slice DSP tab — toggles the modeless
     // m_rxDialog (press to open, press again to close) so it matches its
-    // sibling AetherVoice button instead of being a one-way launcher (#3877).
+    // sibling AetherTX button instead of being a one-way launcher (#3877).
     // The Settings menu action and the RX chain double-click keep pure open
     // semantics by calling ensureAetherRxDialog() directly.
     connect(w, &VfoWidget::aetherDspRequested, this, [this] {
@@ -7004,9 +7004,9 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         syncAetherDsp();  // apply current state to this freshly-wired slice
     }
 
-    // AetherVoice button on the per-slice DSP tab — toggles the Aetherial
+    // AetherTX button on the per-slice DSP tab — toggles the Aetherial
     // Audio Channel Strip, matching the existing menu / chain entry points.
-    connect(w, &VfoWidget::aetherVoiceRequested,
+    connect(w, &VfoWidget::aetherTxRequested,
             this, &MainWindow::toggleAetherialStrip);
 
     // Per-slice VFO marker style (#1526): push user's saved line thickness and

@@ -1182,7 +1182,7 @@ private:
 
     // Toggle helper for the AetherDSP Settings dialog: open it when hidden,
     // close it when visible.  Gives the per-slice DSP-tab ADSP button the same
-    // press-to-open / press-again-to-close semantics as its sibling AetherVoice
+    // press-to-open / press-again-to-close semantics as its sibling AetherTX
     // button (#3877).  close() deletes the WA_DeleteOnClose dialog and clears
     // the QPointer, so the next press re-creates and re-wires via
     // ensureAetherRxDialog()'s wasFresh path.  Only the DSP-tab button toggles;

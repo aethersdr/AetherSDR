@@ -2139,15 +2139,15 @@ void VfoWidget::buildTabContent()
 
         // AetherTX launcher — opens the transmit chain window. Placed by
         // relayoutDspGrid() beside AetherRX, always at the same width.
-        m_aetherVoiceBtn = new QPushButton("AetherTX");
-        m_aetherVoiceBtn->setObjectName("aetherVoiceBtn");
-        m_aetherVoiceBtn->setCheckable(false);
-        m_aetherVoiceBtn->setFixedHeight(26);
-        m_aetherVoiceBtn->setStyleSheet(kDspToggle);
-        m_aetherVoiceBtn->setAccessibleName("AetherTX");
-        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
-        connect(m_aetherVoiceBtn, &QPushButton::clicked, this,
-                &VfoWidget::aetherVoiceRequested);
+        m_aetherTxBtn = new QPushButton("AetherTX");
+        m_aetherTxBtn->setObjectName("aetherTxBtn");
+        m_aetherTxBtn->setCheckable(false);
+        m_aetherTxBtn->setFixedHeight(26);
+        m_aetherTxBtn->setStyleSheet(kDspToggle);
+        m_aetherTxBtn->setAccessibleName("AetherTX");
+        m_aetherTxBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
+        connect(m_aetherTxBtn, &QPushButton::clicked, this,
+                &VfoWidget::aetherTxRequested);
 
         // The pair share one row container so they can split whatever width
         // the toggles leave on their row -- three cells as readily as four or
@@ -2158,7 +2158,7 @@ void VfoWidget::buildTabContent()
         launcherBox->setContentsMargins(0, 0, 0, 0);
         launcherBox->setSpacing(m_dspGrid->spacing());
         launcherBox->addWidget(m_aetherDspBtn, 1);
-        launcherBox->addWidget(m_aetherVoiceBtn, 1);
+        launcherBox->addWidget(m_aetherTxBtn, 1);
 
         // Radio-side DSP buttons only \u2014 client-side modules (NR2 / NR4 /
         // MNR / BNR / DFNR / RN2 / NNR) live in the spectrum overlay menu and
