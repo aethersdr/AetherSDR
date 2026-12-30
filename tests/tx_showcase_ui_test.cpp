@@ -1,5 +1,4 @@
-// The pictures on AetherTX's Tube and Compressor pages: they draw the curve
-// the audio meets, move only with audio, say in words what they show, and
+// The pictures on AetherTX's stage pages: they draw what the audio meets, move only with audio, say in words what they show, and
 // leave every control doing what it does in the look AetherRX keeps.
 // No radio, no audio device, isolated settings.
 
@@ -7,17 +6,23 @@
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
+#include "core/ClientFinalLimiter.h"
 #include "core/ClientTube.h"
+#include "core/ClientTxTestTone.h"
+#include "core/ClientQuindarTone.h"
 #include "gui/ClientCompEditorCanvas.h"
 #include "gui/ClientTubeCurveWidget.h"
 #include "gui/CompView.h"
+#include "gui/OutputView.h"
 #include "gui/StripCompPanel.h"
+#include "gui/StripFinalOutputPanel.h"
 #include "gui/StripTubePanel.h"
 #include "gui/TubeView.h"
 
 #include <QAccessible>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
@@ -157,6 +162,57 @@ struct Tube {
     }
 };
 
+struct Output {
+    AudioEngine audio;
+    ClientFinalLimiter& dsp{*audio.clientFinalLimiterTx()};
+    StripFinalOutputPanel page{&audio};
+    OutputView* view{page.findChild<OutputView*>()};
+    Output()
+    {
+        dsp.prepare(kRate);
+        dsp.setEnabled(true);
+        page.syncControlsFromEngine();
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        page.resize(500, 270);
+    }
+    QPushButton* button(const QString& text) const
+    {
+        for (auto* b : page.findChildren<QPushButton*>()) {
+            if (b->text() == text) {
+                return b;
+            }
+        }
+        return nullptr;
+    }
+    ClientCompKnob* knob(const QString& name) const
+    {
+        for (auto* k : page.findChildren<ClientCompKnob*>()) {
+            const auto* a = QAccessible::queryAccessibleInterface(k);
+            if (a && a->text(QAccessible::Name).contains(name)) {
+                return k;
+            }
+        }
+        return nullptr;
+    }
+    // The reading above the name `tag`.
+    double reading(const QString& tag) const
+    {
+        for (auto* name : page.findChildren<QLabel*>()) {
+            if (name->text() != tag) {
+                continue;
+            }
+            for (auto* value : page.findChildren<QLabel*>()) {
+                if (value != name && value->toolTip() == name->toolTip()) {
+                    bool number = false;
+                    const double shown = value->text().toDouble(&number);
+                    return number ? shown : -999.0;
+                }
+            }
+        }
+        return -999.0;
+    }
+};
+
 }  // namespace
 
 class TxShowcaseUiTest : public QObject {
@@ -180,6 +236,10 @@ private slots:
     void thresholdAndRatioCanBeDragged();
     void theMetersRestWhenTheAudioStops();
     void reducedMotionDoesNotGlide();
+    void finalOutputsControlsReachTheLimiter();
+    void theHorizonIsTheCeiling();
+    void theCeilingCanBeDraggedInThePicture();
+    void holdCatchesPeaksFromBehindAnotherTab();
 };
 
 // Every test starts from the defaults.
@@ -194,6 +254,8 @@ void TxShowcaseUiTest::init()
                             "Envelope", "ReleaseMs"}) {
         AppSettings::instance().remove(QStringLiteral("ClientTubeTx") + QLatin1String(key));
     }
+    AppSettings::instance().remove(QStringLiteral("ClientFinalLimiterTx"));
+    AppSettings::instance().remove(QStringLiteral("QuindarEnabled"));
 }
 
 void TxShowcaseUiTest::aetherRxKeepsItsLook()
@@ -570,6 +632,127 @@ void TxShowcaseUiTest::reducedMotionDoesNotGlide()
     const auto [gliding, same] = afterOneFrame(Qt::MotionPreference::NoPreference);
     QVERIFY(gliding < still - 1.0f);
     QVERIFY(std::abs(same - applied) < 0.01f);
+}
+
+void TxShowcaseUiTest::finalOutputsControlsReachTheLimiter()
+{
+    Output o;
+    for (const char* text : {"LIM", "DC"}) {
+        QPushButton* b = o.button(QLatin1String(text));
+        QVERIFY(b && b->isCheckable() && b->isChecked() && !b->toolTip().isEmpty());
+        QVERIFY(b->focusPolicy() & Qt::TabFocus);
+        QTest::keyClick(b, Qt::Key_Space);
+    }
+    QVERIFY(!o.dsp.isEnabled());
+    QVERIFY(!o.dsp.dcBlockEnabled());
+    QVERIFY(!o.view->isRunning());
+    QCOMPARE(o.view->spokenState(), QStringLiteral("Limiter off"));
+    o.button(QStringLiteral("LIM"))->click();
+    QVERIFY(o.dsp.isEnabled());
+    QVERIFY(o.view->isRunning());
+    for (const char* text : {"TONE", "QUIN"}) {
+        QPushButton* b = o.button(QLatin1String(text));
+        QVERIFY(b && b->isCheckable() && b->contextMenuPolicy() == Qt::CustomContextMenu);
+        b->setChecked(true);
+    }
+    QVERIFY(o.audio.clientTxTestTone()->isEnabled());
+    QVERIFY(o.audio.clientQuindarTone()->isEnabled());
+    o.audio.clientTxTestTone()->setEnabled(false);
+    QVERIFY(o.button(QStringLiteral("OVR")) && o.button(QStringLiteral("HOLD"))->isCheckable());
+
+    ClientCompKnob* trim = o.knob(QStringLiteral("Trim"));
+    ClientCompKnob* ahead = o.page.findChild<ClientCompKnob*>(QStringLiteral("aetherTxFinalLookahead"));
+    QVERIFY(trim && ahead);
+    const auto range = [](ClientCompKnob* knob) {
+        auto* v = QAccessible::queryAccessibleInterface(knob)->valueInterface();
+        return std::pair{v->minimumValue().toFloat(), v->maximumValue().toFloat()};
+    };
+    QVERIFY(range(trim) == std::pair(-12.0f, 12.0f));
+    QVERIFY(range(ahead) == std::pair(0.0f, ClientFinalLimiter::kMaxLookaheadMs));
+    QTest::keyClick(trim, Qt::Key_End);
+    QTest::keyClick(ahead, Qt::Key_End);
+    QCOMPARE(o.dsp.outputTrimDb(), 12.0f);
+    QCOMPARE(o.dsp.lookaheadMs(), ClientFinalLimiter::kMaxLookaheadMs);
+}
+
+void TxShowcaseUiTest::theHorizonIsTheCeiling()
+{
+    // A tone 9 dB over the ceiling: 9 dB held back, and the peak on the line.
+    Output o;
+    o.dsp.setCeilingDb(-10.0f);
+    o.dsp.setDcBlockEnabled(false);
+    o.page.syncControlsFromEngine();
+    QCOMPARE(o.view->spokenState(), QStringLiteral("No audio"));
+    qint64 now = 1000;
+    for (int i = 0; i < 30; ++i) {
+        play(o.dsp, std::pow(10.0f, -1.0f / 20.0f), 33, 1000.0);
+        o.view->frame(now += StageView::kFrameMs);
+    }
+    QCOMPARE(o.view->spokenState(), QStringLiteral("Holding back 9.0 dB, peak -10.0 dB"));
+    // The meter beside it stands on the same scale.
+    QVERIFY(std::abs(OutputView::heightOf(OutputView::kTopDb) - 1.0) < 1e-9);
+    QVERIFY(std::abs(OutputView::heightOf(OutputView::kTopDb - 40.0) - 0.1) < 1e-9);
+    // Under the ceiling, nothing is held back.
+    for (int i = 0; i < 40; ++i) {
+        play(o.dsp, 0.1f, 33, 1000.0);
+        o.view->frame(now += StageView::kFrameMs);
+    }
+    QCOMPARE(o.view->spokenState(), QStringLiteral("Under the ceiling, peak -20.0 dB"));
+    // The audio stops, and so does the picture.
+    o.view->frame(now += 400);
+    const QImage rest = o.view->grab().toImage();
+    o.view->frame(now += StageView::kFrameMs);
+    QCOMPARE(o.view->grab().toImage(), rest);
+    QCOMPARE(o.view->spokenState(), QStringLiteral("No audio"));
+}
+
+void TxShowcaseUiTest::theCeilingCanBeDraggedInThePicture()
+{
+    Output o;
+    o.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&o.page));
+    const double top = OutputView::kFieldTop;
+    const double bottom = o.view->height() - OutputView::kBottomInset;
+    const auto y = [&](double db) {
+        return qRound(bottom - OutputView::heightOf(db) * (bottom - top));
+    };
+    const QPoint from(120, y(static_cast<double>(o.dsp.ceilingDb())));
+    // Away from the line, a press does nothing.
+    QTest::mousePress(o.view, Qt::LeftButton, {}, {120, y(-20.0)});
+    QTest::mouseMove(o.view, {120, y(-6.0)});
+    QTest::mouseRelease(o.view, Qt::LeftButton, {}, {120, y(-6.0)});
+    QCOMPARE(o.dsp.ceilingDb(), ClientFinalLimiter::kDefaultCeilingDb);
+    QTest::mousePress(o.view, Qt::LeftButton, {}, from);
+    QTest::mouseMove(o.view, {120, y(-6.0)});
+    QVERIFY2(std::abs(o.dsp.ceilingDb() + 6.0f) < 0.4f,
+             qPrintable(QString::number(static_cast<double>(o.dsp.ceilingDb()))));
+    QTest::mouseMove(o.view, {120, static_cast<int>(bottom)});
+    QCOMPARE(o.dsp.ceilingDb(), -12.0f);
+    QTest::mouseRelease(o.view, Qt::LeftButton, {}, {120, static_cast<int>(bottom)});
+}
+
+void TxShowcaseUiTest::holdCatchesPeaksFromBehindAnotherTab()
+{
+    Output o;
+    auto* timer = o.page.findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(timer);
+    QVERIFY(!timer->isActive());
+    o.page.show();
+    QTRY_VERIFY(timer->isActive());
+    o.page.hide();
+    QVERIFY(!timer->isActive());
+
+    o.page.show();
+    o.button(QStringLiteral("HOLD"))->setChecked(true);
+    o.page.hide();
+    QVERIFY(timer->isActive());
+    play(o.dsp, 0.5f, 60);
+    QTRY_VERIFY(o.reading(QStringLiteral("PK")) > -6.5);
+    play(o.dsp, 0.0f, 60);
+    QTest::qWait(300);
+    QVERIFY(o.reading(QStringLiteral("PK")) > -6.5);
+    o.button(QStringLiteral("HOLD"))->setChecked(false);
+    QVERIFY(!timer->isActive());
 }
 
 int main(int argc, char** argv)

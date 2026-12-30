@@ -52,7 +52,10 @@ void drawLevel(QPainter& p, const Palette& c, double x, double top, double botto
     drawLightBar(p, QPointF(x, bottom), QPointF(x, levelY), color, 3.0);
 }
 
-// A handle across the track.
+}  // namespace
+
+namespace stagelight {
+
 void drawHandle(QPainter& p, const Palette& c, double x, double y, bool focused)
 {
     QRadialGradient glow(QPointF(x, y), 15.0);
@@ -80,10 +83,6 @@ void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double t
     p.drawLine(QPointF(lineFrom, y), QPointF(lineTo, y));
 }
 
-}  // namespace
-
-namespace stagelight {
-
 void styleToggle(QWidget* button)
 {
     ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
@@ -94,6 +93,29 @@ void styleToggle(QWidget* button)
         "QPushButton:checked { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
         "border: 1px solid {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
+}
+
+void styleChip(QWidget* button, const QString& on)
+{
+    ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
+        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 10px; "
+        "font-weight: 600; padding: 1px 3px; }"
+        "QPushButton:hover { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton:checked { background: {{color.canon.nested}}; color: {{%1}}; "
+        "border: 1px solid {{%1}}; }"
+        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }").arg(on));
+}
+
+void styleLamp(QWidget* lamp, bool lit, const QString& on)
+{
+    const QString line = lit ? on : QStringLiteral("color.canon.line");
+    ThemeManager::instance().applyStyleSheet(lamp, QStringLiteral(
+        "* { background: %1; color: {{%2}}; border: 1px solid {{%3}}; border-radius: 6px; "
+        "font-size: 10px; font-weight: 600; padding: 1px 3px; }"
+        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }")
+        .arg(lit ? QStringLiteral("{{color.canon.nested}}") : QStringLiteral("transparent"),
+             lit ? on : QStringLiteral("color.canon.muted"), line));
 }
 
 void styleSlider(QWidget* slider)

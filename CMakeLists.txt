@@ -1720,6 +1720,7 @@ set(GUI_SOURCES
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientTubeEditor.cpp
     src/gui/CompView.cpp
+    src/gui/OutputView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp

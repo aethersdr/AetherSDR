@@ -221,12 +221,12 @@ void StageView::drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
         }
         return sum;
     };
-    const bool brief = width(false) > rect.width();
+    const bool brief = width(false) + kApart > rect.width();
     double x = rect.center().x() - 0.5 * width(brief);
     p.setFont(small);
     for (const Key& key : keys) {
         const QString& text = brief ? key.brief : key.text;
-        p.setPen(QPen(m_running ? key.color : c.muted, 2.0));
+        p.setPen(QPen(m_running ? key.color : c.muted, key.width));
         p.drawLine(QPointF(x, rect.center().y()), QPointF(x + kStroke, rect.center().y()));
         x += kStroke + kGap;
         const double advance = metrics.horizontalAdvance(text);

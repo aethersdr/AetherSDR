@@ -206,7 +206,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_aetherVoice = new StripAetherVoicePanel (m_audio, this);
     connect(m_aetherVoice, &StripAetherVoicePanel::radioProcessorOffRequested,
             this, &AetherialAudioStrip::radioProcessorOffRequested);
-    m_waveform    = new StripWaveformPanel    (m_audio, this);
+    m_waveform    = new StripWaveformPanel    (m_audio, this, StageLook::Light);
     m_finalOutput = new StripFinalOutputPanel (m_audio, this);
 
     // In chain order, which is also the order the signal meets them.
@@ -226,8 +226,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         auto* col = new QVBoxLayout(page);
         col->setContentsMargins(0, 0, 0, 0);
         col->setSpacing(8);
-        col->addWidget(m_finalOutput, 0, Qt::AlignTop);
-        col->addWidget(m_waveform, 1);
+        col->addWidget(m_finalOutput, 5);
+        col->addWidget(m_waveform, 2);
         addStage(Output, QStringLiteral("Final Output"), page);
     }
 
@@ -356,8 +356,9 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
                            static_cast<QWidget*>(m_reverb)}) {
         tidyEmbeddedPanel(panel);
     }
-    // The Final Output page stacks two, and their plates say which is which.
-    tidyEmbeddedPanel(m_finalOutput, /*keepTitle=*/true);
+    // The Final Output page stacks two. The tab names the first; the second
+    // keeps its plate.
+    tidyEmbeddedPanel(m_finalOutput);
     tidyEmbeddedPanel(m_waveform, /*keepTitle=*/true);
 
     m_tabs->setCurrentStage(Tube);

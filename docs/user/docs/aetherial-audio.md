@@ -566,13 +566,30 @@ The last stage before the radio.
 | **Look-ahead** | 0 to 5 ms (default 1.5 ms). How far ahead LIM sees a peak coming, so it ramps down in time instead of clamping. It is also the delay LIM adds while it is on; 0 ms is an instant hard limit |
 | **HOLD** | When lit, the **PK / RMS / GR / CRST** readouts latch the worst value since you engaged it. Click again to release |
 
-The horizontal meter shows the input peak, the output peak, gain reduction and
-the limiter ceiling as a draggable handle (−12 to 0 dB, default −0.5 dB).
-Focus **Limiter ceiling** and use the arrow keys to adjust it in 0.1 dB steps.
-**Home** selects −12 dB and **End** selects 0 dB.
+The picture shows the peaks of the last 4 seconds on their way to the radio,
+the newest at the right:
+
+- **Ceiling** is the line no peak passes. Drag it, or the handle on the meter
+  beside it, from −12 to 0 dB (default −0.5 dB).
+- **Voice out**, in mint, is what leaves for the radio. The closer it stands to
+  the line, the more of the ceiling you use.
+- **Held back**, in gold above the line, is what came in too loud and was turned
+  down. A little on the loudest words is normal; gold on every word means the
+  drive is too high.
+
+It rests when no audio comes, and turns gray with LIM off. Trim, DC and the
+meters still work then.
+
+The meter shows the output level on the same scale, with a gold mark at the
+highest peak of the last 1.5 s. Focus **Limiter ceiling** on it and use the
+arrow keys to adjust the ceiling in 0.1 dB steps (Ctrl for 1 dB). **Home**
+selects −12 dB and **End** selects 0 dB.
+
+**PK** and **RMS** are the peak and average output level, **GR** is how far LIM
+turns the peaks down, and **CRST** is how far the peaks stand over the average.
 **OVR** latches red on a clip and clears itself; **LIMIT** lights while the
-limiter is clamping. The waveform scope below the meter shows what you are
-sending.
+limiter is clamping, and **Lim** is the share of the last seconds it did. The
+waveform scope below shows what you are sending.
 
 LIM holds its own 48 kHz output samples under the ceiling. The conversion to
 the radio's 24 kHz rate after it can overshoot that slightly between samples,

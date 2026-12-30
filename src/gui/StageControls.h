@@ -92,8 +92,19 @@ protected:
 
 namespace stagelight {
 
+// A level's handle across an upright track.
+void drawHandle(QPainter& p, const Palette& c, double x, double y, bool focused);
+// One tick of an upright scale, its number beside it.
+void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double textWidth,
+              Qt::Alignment align, const QString& text, double lineFrom, double lineTo);
+
 // For checkable buttons on a page's toolbar.
 void styleToggle(QWidget* button);
+// The same as a row of narrow chips. `on` names the theme token that lights a
+// checked one.
+void styleChip(QWidget* button, const QString& on = QStringLiteral("color.canon.cyan"));
+// A chip that only shows a state: quiet, or lit in `on`.
+void styleLamp(QWidget* lamp, bool lit, const QString& on);
 // The app's slider style with a visible keyboard focus.
 void styleSlider(QWidget* slider);
 

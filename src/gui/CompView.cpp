@@ -418,8 +418,13 @@ void CompView::drawBarLabels(QPainter& p, const Palette& c) const
     small.setPixelSize(11);
     p.setFont(small);
     p.setPen(isRunning() ? c.soft : c.muted);
-    // Right of where the curve comes up.
-    const QRectF text(at(-46.0, 0.0).x() + 6.0, r.top(), r.width(), kBarLabel);
+    // Right of where the curve comes up through the row: on its straight part,
+    // the input level is the output level less the lift.
+    const QRectF field = plot();
+    const double level = kMinDb + (field.bottom() - r.top()) / field.height() * (kMaxDb - kMinDb);
+    const double left = std::clamp(at(level - liftDb(), 0.0).x() + 9.0, at(-46.0, 0.0).x() + 4.0,
+                                   r.right() - 60.0);
+    const QRectF text(left, r.top(), r.width(), kBarLabel);
     p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, tr("Voice in"));
     p.drawText(text.translated(0.0, r.height() - kBarLabel), Qt::AlignLeft | Qt::AlignVCenter,
                tr("Voice out"));

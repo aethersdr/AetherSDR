@@ -89,6 +89,7 @@ protected:
         QString text;
         QString brief;
         QColor color;
+        double width{2.0};  // as its line is drawn
     };
     void drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
                   std::initializer_list<Key> keys) const;

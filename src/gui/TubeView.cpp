@@ -286,7 +286,7 @@ void TubeView::paintStill(QPainter& p, const Palette& c)
     under(QRectF(xy.left(), 0.0, xy.width() / 2.0, 1.0), tr("Input to output"));
     under(QRectF(xy.center().x(), 0.0, xy.width() / 2.0, 1.0), tr("Added harmonics"));
     drawKeys(p, c, QRectF(waveRect().left(), r.bottom() + 3.0, waveRect().width(), 14.0),
-             {{tr("Voice in"), tr("In"), c.accent}, {tr("Voice out"), tr("Out"), c.bright}});
+             {{tr("Voice in"), tr("In"), c.accent, 1.0}, {tr("Voice out"), tr("Out"), c.bright, 2.4}});
 }
 
 void TubeView::paintLive(QPainter& p, const Palette& c)

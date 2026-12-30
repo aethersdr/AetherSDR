@@ -3316,6 +3316,14 @@ set_tests_properties(stage_tab_bar_drag_test PROPERTIES
 add_executable(aethertx_control_accessibility_test
     tests/aethertx_control_accessibility_test.cpp
     src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/OutputView.cpp
+    src/gui/StageControls.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
     src/gui/ClientEqCurveWidget.cpp
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
@@ -13673,6 +13681,7 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/ClientReverbApplet.cpp
     src/gui/StripReverbPanel.cpp
     src/gui/CompView.cpp
+    src/gui/OutputView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
@@ -14152,6 +14161,7 @@ add_executable(tx_aether_voice_ui_test
     src/gui/StripAetherVoicePanel.cpp
     src/gui/StripReverbPanel.cpp
     src/gui/CompView.cpp
+    src/gui/OutputView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
@@ -14173,7 +14183,7 @@ add_test(NAME tx_aether_voice_ui_test COMMAND tx_aether_voice_ui_test)
 set_tests_properties(tx_aether_voice_ui_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# The pictures on AetherTX's Tube and Compressor pages. Socket-free.
+# The pictures on AetherTX's stage pages. Socket-free.
 add_executable(tx_showcase_ui_test
     tests/tx_showcase_ui_test.cpp
     src/gui/ClientCompCurveWidget.cpp
@@ -14185,11 +14195,13 @@ add_executable(tx_showcase_ui_test
     src/gui/ClientLevelMeter.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/CompView.cpp
+    src/gui/OutputView.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/StripCompPanel.cpp
+    src/gui/StripFinalOutputPanel.cpp
     src/gui/StripTubePanel.cpp
     src/gui/TubeView.cpp
     $<TARGET_OBJECTS:aether_test_resources>
