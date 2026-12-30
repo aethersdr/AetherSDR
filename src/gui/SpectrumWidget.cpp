@@ -737,6 +737,20 @@ static QImage coverCrop(const QImage& image, const QSize& targetSize)
     return expanded.copy(cx, cy, targetSize.width(), targetSize.height());
 }
 
+static bool isBundledDefaultBackground(const QString& path)
+{
+    return path == QLatin1String(":/bg-default.jpg")
+        || path == QLatin1String(":/bg-2027.jpg");
+}
+
+static QString activeBundledDefaultBackground(const QWidget* scope)
+{
+    const bool is2027 = ThemeManager::instance().value(
+        scope, QStringLiteral("style.chrome")) == QLatin1String("2027");
+    return is2027 ? QStringLiteral(":/bg-2027.jpg")
+                  : QStringLiteral(":/bg-default.jpg");
+}
+
 static QImage decodeBackgroundImage(const QByteArray& encoded)
 {
     QBuffer buffer;
@@ -2674,6 +2688,24 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         m_wfTimeMarkerAtlasDirty = true;
         rebuildWfStopsCacheFromTheme();
         recolorWaterfallViewport();
+        if (isBundledDefaultBackground(m_bgImagePath)) {
+            const QString wanted = activeBundledDefaultBackground(this);
+            const bool is2027 = (wanted == QLatin1String(":/bg-2027.jpg"));
+            if (wanted != m_bgImagePath) {
+                setBackgroundImage(wanted);
+                if (is2027 && m_bgOpacity == 80) {
+                    setBackgroundOpacity(20);
+                } else if (!is2027 && m_bgOpacity == 20) {
+                    setBackgroundOpacity(80);
+                }
+                if (m_overlayMenu) {
+                    m_overlayMenu->syncExtraDisplaySettings(
+                        m_wfBlankerEnabled, m_wfBlankerThreshold, m_bgOpacity,
+                        m_freqGridSpacingKhz, m_bgFillColor, m_freqScaleFontPt,
+                        m_fftSmoothing, m_fftDecombHz);
+                }
+            }
+        }
         markOverlayDirty("theme");
         update();
     });
@@ -2933,14 +2965,12 @@ void SpectrumWidget::loadSettings()
     m_extendedTnf = DisplaySettings::extendedTnf();
     m_threeDSliceDepth = DisplaySettings::threeDSliceDepth();
 
-    // Background image — default to 2027 Silk Wave on AetherSDR 2027 or legacy
-    // logo on AetherSDR 2026; "none" = explicitly cleared. Existing saved keys
-    // are always preserved untouched.
+    // Background image — bundled default follows the active theme (2027 Silk Wave
+    // on AetherSDR 2027, legacy logo on AetherSDR 2026); "none" = explicitly cleared.
+    // Custom user paths and explicit overrides are always preserved untouched.
     const bool is2027Chrome = ThemeManager::instance().value(
-        QStringLiteral("style.chrome")) == QLatin1String("2027");
-    const QString defaultBgPath = is2027Chrome
-        ? QStringLiteral(":/bg-2027.jpg")
-        : QStringLiteral(":/bg-default.jpg");
+        this, QStringLiteral("style.chrome")) == QLatin1String("2027");
+    const QString defaultBgPath = activeBundledDefaultBackground(this);
     const QString defaultBgOpacity = is2027Chrome
         ? QStringLiteral("20")
         : QStringLiteral("80");
@@ -2948,6 +2978,13 @@ void SpectrumWidget::loadSettings()
     if (bgPath != "none" && !bgPath.isEmpty())
         setBackgroundImage(bgPath);
     m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), defaultBgOpacity).toInt();
+    if (isBundledDefaultBackground(m_bgImagePath)) {
+        if (is2027Chrome && m_bgOpacity == 80) {
+            m_bgOpacity = 20;
+        } else if (!is2027Chrome && m_bgOpacity == 20) {
+            m_bgOpacity = 80;
+        }
+    }
     {
         const QString hex = s.value(settingsKey("BackgroundFillColor"), "#0a0a14").toString();
         QColor c(hex);
@@ -12857,15 +12894,18 @@ const QImage& SpectrumWidget::scaledBackground(const QSize& size)
 
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
-    m_bgImagePath = path;
+    const QString resolved = isBundledDefaultBackground(path)
+        ? activeBundledDefaultBackground(this)
+        : path;
+    m_bgImagePath = resolved;
     m_bgImageData.clear();
     m_bgDragSource = {};
     m_bgScaled = {};
     m_bgScaledSize = {};
-    if (!path.isEmpty()) {
+    if (!resolved.isEmpty()) {
         // Keep the encoded file so a resize still works after it is deleted or
         // its drive is unmounted.
-        QFile file(path);
+        QFile file(resolved);
         if (file.open(QIODevice::ReadOnly)) {
             m_bgImageData = file.readAll();
         }
@@ -12873,11 +12913,11 @@ void SpectrumWidget::setBackgroundImage(const QString& path)
         buffer.open(QIODevice::ReadOnly);
         QImageReader reader(&buffer);
         const bool readable = reader.canRead();
-        qDebug() << "SpectrumWidget: background image" << path
+        qDebug() << "SpectrumWidget: background image" << resolved
                  << "readable:" << readable
                  << "size:" << reader.size();
         if (!readable) {
-            qWarning() << "SpectrumWidget: failed to load background image:" << path;
+            qWarning() << "SpectrumWidget: failed to load background image:" << resolved;
         }
     }
     markBackgroundOverlayDirty("background");

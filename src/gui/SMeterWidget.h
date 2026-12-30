@@ -99,6 +99,7 @@ private:
     QString sUnitsTextFor(float dbm) const;
     void scheduleAccessibleValue();
     void publishAccessibleValue();
+    AnalogMeterFaceTheme effectiveFaceTheme() const;
     void rebuildBackgroundLayer();
     void drawPhysicalNeedle(QPainter& painter, const QPointF& pivot,
                             const QPointF& tip,
