@@ -22,6 +22,13 @@ void IcomCivScheduler::setLinkMetrics(int rttMs, int jitterMs) noexcept
     m_stats.readTimeoutMs = m_readTimeoutMs;
 }
 
+bool IcomCivScheduler::hasReadInFlight(std::uint8_t replyCmd) const noexcept
+{
+    return std::any_of(m_inFlight.cbegin(), m_inFlight.cend(), [replyCmd](const Queued& slot) {
+        return !isWriteRequest(slot.request) && slot.request.replyCmd == replyCmd;
+    });
+}
+
 int IcomCivScheduler::pipelinedReadGapMs() const noexcept
 {
     return m_lastRttMs > kWanRttThresholdMs
@@ -312,6 +319,16 @@ bool IcomCivScheduler::hasPendingKeyPrefix(
                        [matchesPrefix, nowMs](const Expired& expired) {
                            return expired.forgetAtMs > nowMs
                                && matchesPrefix(expired.request);
+                       });
+}
+
+bool IcomCivScheduler::hasPendingConfirmations(std::int64_t nowMs) const noexcept
+{
+    return !m_queue.empty() || !m_inFlight.empty()
+        || std::any_of(m_expired.cbegin(), m_expired.cend(),
+                       [nowMs](const Expired& expired) {
+                           return !expired.request.request.acceptsGenericReply
+                               && expired.forgetAtMs > nowMs;
                        });
 }
 

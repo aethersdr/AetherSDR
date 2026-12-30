@@ -373,7 +373,8 @@ public:
     // the two never interleave on the one TX stream (#7827).
     void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
-    // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
+    // Plays audio decoded on this computer (C-QUAM; float32 stereo, 24 kHz)
+    // mixed over the radio's receive audio.
     void feedDecodedSpeech(const QByteArray& pcm);
 
     // Client-side NR2 (spectral noise reduction)
@@ -1384,8 +1385,8 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // decoded-overlay 24k→device rate, left
-    std::unique_ptr<Resampler> m_radeRxResamplerR;  // ... right (C-QUAM stereo)
+    std::unique_ptr<Resampler> m_decodedRxResampler;   // decoded-overlay 24k→device rate, left
+    std::unique_ptr<Resampler> m_decodedRxResamplerR;  // ... right (C-QUAM stereo)
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump
@@ -1480,6 +1481,7 @@ private:
     QElapsedTimer m_lastDaxRadioChannelLog;
     std::unique_ptr<Resampler> m_txResampler;  // RADE e.g. 48k -> 24k (lazy init)
 
+    friend class RadeMicTestAccess;
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
     friend class AudioEngineMicCapturePeakTestAccess;
@@ -1504,6 +1506,7 @@ private:
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
     int mainRxBufferCapMs() const;
+    int receiveJitterPrefillMs() const;
     void updateSpeakerBudget();
     void clearMainPcmQueues();
     void resetMainPcmState(int producerRate);
@@ -1728,7 +1731,7 @@ private:
     std::deque<QByteArray> m_kiwiSdrRxPackets;  // whole Kiwi packets for NR2 packet-mode
     QByteArray    m_rxOutputBuffer;  // post-DSP speaker audio at output device rate
     QByteArray    m_kiwiSdrOutputBuffer;  // post-DSP Kiwi speaker audio at output device rate
-    QByteArray    m_radeRxBuffer;  // decoded RADE speech at output device rate
+    QByteArray    m_decodedRxBuffer;  // decoded overlay audio at output device rate
     std::atomic<bool> m_kiwiSdrAudioEnabled{false};
     bool m_legacyKiwiDspInitializationPending{false};
     QFutureSynchronizer<void> m_dspInitializationTasks;
@@ -1755,6 +1758,8 @@ private:
     std::atomic<qsizetype> m_rxBufferPeakBytes{0};
     std::atomic<double>    m_rxBufferMs{0.0};
     std::atomic<double>    m_rxBufferPeakMs{0.0};
+    // An empty speaker counts once, after playback and before the next write.
+    std::atomic<bool>      m_rxUnderrunArmed{false};
     std::atomic<quint64>   m_rxBufferUnderrunCount{0};
     std::atomic<int>       m_rxBufferSampleRate{DEFAULT_SAMPLE_RATE};
     std::atomic<int>       m_rxPlaybackQueuedMs{0};

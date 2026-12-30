@@ -1582,6 +1582,50 @@ int main(int argc, char** argv)
         EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
     }
 
+    // ---- Default Light's status accents against the grounds they are drawn
+    //      on: warning is also text, so it takes 4.5:1 except on the two
+    //      control grounds; success and danger are held to 3:1, marks only.
+    //      Known text shortfalls, to be fixed separately: success on nested
+    //      (3.92) and control (3.26), danger on control (3.95) ----
+    {
+        auto contrast = [](const QColor& a, const QColor& b) {
+            auto lum = [](const QColor& c) {
+                auto lin = [](double v) {
+                    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                };
+                return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+            };
+            const double la = lum(a), lb = lum(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        EXPECT_TRUE(tm.setActiveTheme("Default Light"));
+        const struct { const char* ground; double warningFloor; } grounds[] = {
+            {"color.background.0", 4.5}, {"color.background.1", 4.5},
+            {"color.background.2", 3.0}, {"color.canon.ground", 4.5},
+            {"color.canon.raised", 4.5}, {"color.canon.nested", 4.5},
+            {"color.canon.control", 3.0},
+        };
+        for (const auto& g : grounds) {
+            const QColor ground = tm.factoryColor(g.ground);
+            const struct { const char* token; double floor; } accents[] = {
+                {"color.accent.warning", g.warningFloor},
+                {"color.accent.success", 3.0},
+                {"color.accent.danger", 3.0},
+            };
+            for (const auto& a : accents) {
+                const QColor accent = tm.factoryColor(a.token);
+                EXPECT_TRUE(accent.isValid() && ground.isValid());
+                const double r = contrast(accent, ground);
+                if (r < a.floor) {
+                    std::fprintf(stderr, "  Default Light: %s on %s is %.2f:1, floor %.1f:1\n",
+                                 a.token, g.ground, r, a.floor);
+                }
+                EXPECT_TRUE(r >= a.floor);
+            }
+        }
+        EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
+    }
+
     // ---- the color.log.* group (#7037): every log text color resolves in
     //      BOTH bundled themes and clears 4.5:1 on color.canon.nested, the
     //      ground both log panes draw on; the shared highlighter repaints

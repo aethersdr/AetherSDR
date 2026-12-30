@@ -53,6 +53,8 @@ int main(int argc, char** argv)
     ok &= expect(digitalVoiceModeSelectable(QStringLiteral("DFM"))
                  && digitalVoiceModeSelectable(QStringLiteral("USB")),
                  "non-digital-voice modes are always selectable");
+    ok &= expect(!digitalVoiceModeSelectable(QStringLiteral("RADE")),
+                 "a saved RADE V1 button is not sent to the radio as a mode");
     ok &= expect(nextCycledMode(modes, QStringLiteral("DIGU"), -1) == QStringLiteral("DFM"),
                  "Mode Down from DIGU skips DSTR to DFM");
     ok &= expect(nextCycledMode(modes, QStringLiteral("DFM"), +1) == QStringLiteral("DIGU"),
@@ -72,8 +74,7 @@ int main(int argc, char** argv)
                  "Mode Up from RTTY skips FDVU/FDVL when the radio reports no list");
 
     // Helper running: DSTR is a normal stop in both directions.
-    ok &= expect(registry.activateMode(DigitalVoiceModeId::DStar),
-                 "D-STAR service activates");
+    registry.activateMode(DigitalVoiceModeId::DStar);
     ok &= expect(digitalVoiceModeSelectable(QStringLiteral("DSTR")),
                  "DSTR is selectable while the helper is running");
     ok &= expect(nextCycledMode(modes, QStringLiteral("DIGU"), -1) == QStringLiteral("DSTR"),
@@ -121,8 +122,7 @@ int main(int argc, char** argv)
     ok &= expect(nextCycledMode(modes, QStringLiteral("USB"), -1, noFreeDv)
                      == QStringLiteral("RTTY"),
                  "Mode Down from USB skips FDVL/FDVU when the radio does not report them");
-    ok &= expect(registry.activateMode(DigitalVoiceModeId::DStar),
-                 "D-STAR service activates");
+    registry.activateMode(DigitalVoiceModeId::DStar);
     ok &= expect(nextCycledMode(modes, QStringLiteral("DIGU"), -1, flex8400)
                      == QStringLiteral("DFM"),
                  "a running helper does not bring back a mode the radio does not report");

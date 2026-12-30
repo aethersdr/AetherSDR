@@ -162,7 +162,7 @@ public:
     enum class DaxConsumer : quint8 {
         Bridge = 0,   // DAX virtual-audio bridge (macOS CoreAudio / PipeWire)
         Tci    = 1,   // TCI server audio clients (WSJT-X etc.)
-        Rade   = 2,   // RADE digital-voice engine
+        // 2 is unused.
         Clock  = 3,   // AetherClock time-signal decode engine
         CwDecoder = 4, // selected receiver CW decoder (pre-monitor DAX)
         RttyDecoder = 5, // selected receiver RTTY decoder (pre-monitor DAX)
@@ -534,8 +534,7 @@ private:
     quint16      m_radioPort{0};
     QHostAddress m_localAddress;
     // Written on the network thread (first datagram), read from the GUI thread via
-    // hasReceivedPackets() (the connect health watchdog). Atomic for the same
-    // reason RadioConnection::m_syntheticDemo is.
+    // hasReceivedPackets() (the connect health watchdog).
     std::atomic<bool> m_hasReceivedPacket{false};
 
     // Inject only the terminal WAN bind/write in socket-free lifecycle tests.

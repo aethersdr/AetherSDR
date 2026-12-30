@@ -790,7 +790,7 @@ void AetherClockEngine::applyStationPreset(SliceModel* slice, ClockStation stati
 // exists exactly once here.
 void AetherClockEngine::Impl::ingest(const QByteArray& pcm) {
     auto& d = *this;
-    // Payload contract (shared with the Bridge/Tci/Rade DAX consumers):
+    // Payload contract (shared with the Bridge/Tci DAX consumers):
     // float32 interleaved stereo, native-endian, 24 kHz, 8 bytes per frame,
     // 4-byte-aligned buffer. A trailing partial frame is deliberately floored
     // away by the /8 — the stream is frame-oriented and a fragment carries no

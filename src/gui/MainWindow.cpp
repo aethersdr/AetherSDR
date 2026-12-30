@@ -9,12 +9,17 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
 
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
+#include "StatusBarDateTimeWidget.h"
 #include "StatusBarLayout.h"
 #include "AgentControlBadge.h"
 #include "MixerControlAvailability.h"
@@ -277,10 +282,6 @@
 #include "core/AutomationServer.h"
 #include "core/SpotCommandPolicy.h"
 #include "core/SpotModeResolver.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#include "RadeApplet.h"
-#endif
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/IRadioBackend.h"   // seam: SimBackend::audioFrameReady wiring
 #include "core/backends/hl2/Hl2Backend.h"  // dynamic_cast for WDSP setup progress
@@ -331,9 +332,6 @@ constexpr int kPanadapterSliceCapacityStatusMs = 4000;
 // shared between the constructor timer setup here and MainWindow_SwrSweep.cpp.
 constexpr const char* kSuppressAudioDeviceNotificationsKey =
     "SuppressAudioDeviceNotifications";
-// statusBarCompactLabelStyle()/applyStatusBarCompactLabelStyle() live in
-// MainWindowHelpers, shared with MainWindow_Session.cpp's firmware verdict.
-
 int statusBarCompactTextWidth(const QStringList& samples, int horizontalPadding)
 {
     QFont font = QApplication::font();
@@ -1416,7 +1414,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_audio->setCwKeyDown(down);   // keys audible + recorder sidetone
     });
     // Monitor owns a dedicated QAudioSink in pull mode — no
-    // feedDecodedSpeech routing, no timer pacing.  Keeps playback
+    // RX-buffer routing, no timer pacing.  Keeps playback
     // glitch-free on macOS/Windows where QTimer jitter was starving
     // the shared RX sink.
     // Live RX leaves the sink while the monitor is recording or playing, so the
@@ -1887,14 +1885,6 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_appletPanel->rxApplet(), &RxApplet::muteAllToggled,
             this, &MainWindow::onMuteAllSlicesToggle);
-
-#ifdef HAVE_RADE
-    connect(m_appletPanel->rxApplet(), &RxApplet::radeActivated,
-            this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
 
     connect(m_appletPanel->rxApplet(), &RxApplet::wfmActivated,
             this, [this](bool on, int sliceId) {
@@ -2426,74 +2416,24 @@ MainWindow::MainWindow(QWidget* parent)
         m_gpsStatusLabel->setToolTip(tooltip);
     };
 
-    // Frequency reference label from oscillator status (#478)
-    // Show radio oscillator state immediately; GPS status only adds details.
-    connect(&m_radioModel, &RadioModel::oscillatorChanged, this,
-            [this, updateFrequencyReferenceLabel] {
+    // GPSDO presence can arrive on either signal. Re-evaluate clock
+    // eligibility on lock loss even when no more GPS reports follow.
+    const auto updateGpsStatus = [this, normalizeOscillatorValue, updateFrequencyReferenceLabel] {
         updateFrequencyReferenceLabel();
-        // Optional GPSDO presence arrives after the connection capability
-        // event, so re-evaluate the unit-level GPS gate on live oscillator
-        // status rather than leaving the initial hidden state latched.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-    });
-    updateFrequencyReferenceLabel();
-
-    connect(&m_radioModel, &RadioModel::gpsStatusChanged,
-            this, [this, normalizeOscillatorValue, updateFrequencyReferenceLabel](
-                         const QString& /*status*/, int /*tracked*/, int /*visible*/,
-                         const QString& /*grid*/, const QString& /*alt*/,
-                         const QString& /*lat*/, const QString& /*lon*/,
-                         const QString& utcTime) {
-        updateFrequencyReferenceLabel();
-        // Some firmware establishes presence through the GPS status object
-        // rather than an oscillator flag.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-
-        // A locked frequency reference can persist without a valid GPS fix.
-        // Use independently usable GPS time or fall back to the computer clock.
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        applyCapabilitiesToUi(m_radioModel.isConnected(), caps);
+
         const bool usablePositionTime = caps.hasGpsLocation
             && !caps.hasGpsFrequencyReference
             && m_radioModel.gpsPositionValid();
-        if (!utcTime.isEmpty()
-            && m_radioModel.gpsTimeValid()
-            && (usablePositionTime
-                || (normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
-                    && m_radioModel.oscLocked()))) {
-            m_gpsTimeLabel->setText(utcTime);
-            m_useSystemClock = false;
-        } else {
-            m_useSystemClock = true;
-        }
-    });
-
-    // System clock fallback when no GPS is installed
-    auto* clockTimer = new QTimer(this);
-    connect(clockTimer, &QTimer::timeout, this, [this] {
-        auto utc = QDateTime::currentDateTimeUtc();
-        // Show the (UTC) date in the operator's regional field order rather than
-        // a fixed ISO yyyy-MM-dd (#3511). Force a 4-digit year: the locale's
-        // short format is often 2-digit (e.g. 6/21/26), which loses precision
-        // and is easy to misread.
-        const QLocale loc = QLocale::system();
-        QString dateFmt = loc.dateFormat(QLocale::ShortFormat);
-        if (!dateFmt.contains(QLatin1String("yyyy")))
-            dateFmt.replace(QLatin1String("yy"), QLatin1String("yyyy"));
-        QDate displayDate = utc.date();
-        if (!m_useSystemClock) {
-            const QDate radioDate = QDate::fromString(m_radioModel.gpsDate(), Qt::ISODate);
-            if (radioDate.isValid()) {
-                displayDate = radioDate;
-            }
-        }
-        m_gpsDateLabel->setText(loc.toString(displayDate, dateFmt));
-        if (m_useSystemClock) {
-            m_gpsTimeLabel->setText(utc.toString("HH:mm:ssZ"));
-        }
-    });
-    clockTimer->start(1000);
+        const bool lockedGpsdo = normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
+            && m_radioModel.oscLocked();
+        const bool eligible = m_radioModel.gpsTimeValid() && (usablePositionTime || lockedGpsdo);
+        m_statusClock->setGpsTime(m_radioModel.gpsDate(), m_radioModel.gpsTime(), eligible);
+    };
+    connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
+    updateFrequencyReferenceLabel();
 
     // Start discovery — show amber indicator while waiting for connection
     if (m_titleBar) m_titleBar->setDiscovering(true);
@@ -2754,9 +2694,11 @@ MainWindow::~MainWindow()
     }
 
     m_cquam->deactivate();
-#ifdef HAVE_RADE
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2) {
+        m_radeV2->teardown();
+        m_radeV2.reset();  // before the RadioModel it refers to
+    }
 #endif
     // Network diagnostics polls AudioEngine once per second. Destroy the
     // modeless dialog before the audio worker is torn down so no queued refresh
@@ -4660,14 +4602,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
     m_cquam->deactivate();
 
-#ifdef HAVE_RADE
-    // Deactivate RADE before disconnecting so the mute-restore command
-    // reaches the radio while the connection is still alive. Without this,
-    // the destructor's deactivateRADE() runs after disconnectFromRadio()
-    // has already closed the socket — audio_mute=1 is left stranded on
-    // the radio and the slice appears muted on the next session.
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // Deactivate before disconnecting so `waveform remove` reaches the radio
+    // while the connection is still up. §7.1 N1 measured that teardown is
+    // clean even on an abrupt kill — the slice reverts and nothing is
+    // stranded — so unlike V1 this is tidiness rather than a rescue. Do it
+    // anyway: leaving a registration behind for the radio to garbage-collect
+    // is not a habit worth forming.
+    if (m_radeV2) { m_radeV2->teardown(); }
 #endif
 
     // Stop NR2 wisdom generation from starting another plan: the disconnect
@@ -5863,7 +5805,7 @@ void MainWindow::buildUI()
     m_connPanel->hide();
 
     // CWX panel — left of spectrum, hidden by default
-    m_cwxPanel = new CwxPanel(&m_radioModel.cwxModel(), splitter);
+    m_cwxPanel = new CwxPanel(m_radioModel, splitter);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -6250,9 +6192,8 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
-    auto* hbox = new QHBoxLayout(m_statusBarContainer);
-    hbox->setContentsMargins(6, 0, 6, 0);
-    hbox->setSpacing(6);
+    auto* statusRow = new QHBoxLayout(m_statusBarContainer);
+    QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
     auto addSep = [&]() -> QLabel* {
         auto* sep = new QLabel(" · ");
@@ -6844,30 +6785,8 @@ void MainWindow::buildUI()
 
     addSep();
 
-    // UTC date (top) + UTC time (bottom) stacked, right-aligned. Two-row
-    // layout matches all other telemetry stacks in the status bar (#1583).
-    auto* timeStack = new QWidget;
-    reserveTelemetryStack(timeStack, {
-        QStringLiteral("12/31/2026"),
-        QStringLiteral("31/12/2026"),
-        QStringLiteral("HH:mm:ssZ")
-    });
-    auto* timeVbox = new QVBoxLayout(timeStack);
-    timeVbox->setContentsMargins(0, 0, 0, 0);
-    timeVbox->setSpacing(0);
-    timeVbox->setAlignment(Qt::AlignVCenter);
-    m_gpsDateLabel = new QLabel("");
-    applyStatusBarCompactLabelStyle(m_gpsDateLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsDateLabel->setAlignment(Qt::AlignCenter);
-    m_gpsDateLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    m_gpsTimeLabel = new QLabel("");
-    m_gpsTimeLabel->setAccessibleName(tr("UTC time"));
-    applyStatusBarCompactLabelStyle(m_gpsTimeLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsTimeLabel->setAlignment(Qt::AlignCenter);
-    m_gpsTimeLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    timeVbox->addWidget(m_gpsDateLabel);
-    timeVbox->addWidget(m_gpsTimeLabel);
-    hbox->addWidget(timeStack);
+    m_statusClock = new StatusBarDateTimeWidget(m_statusBarContainer);
+    statusRow->addWidget(m_statusClock);
 
     statusBar()->addPermanentWidget(m_statusBarContainer, 1);
     wireStatusBarMessages();
@@ -7908,12 +7827,6 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
         }, Qt::QueuedConnection);
     }
 
-    // Demo ANF / NB / VFO / mode forwarding: no longer wired here. Both ends
-    // are SimBackend's own objects (its synthetic RadioConnection back into
-    // itself), so the wiring moved into SimBackend's constructor where the
-    // pair lives and dies together (M0, #5263) — this site used to rewire it
-    // per backend swap behind a dynamic_cast.
-
     // Spectrum seam (RFC #4288 Route A) is not rendered here:
     // RadioModel::onBackendSpectrumFrame re-emits it on the neutral panFeed path
     // that wireDiscovery() renders, which also feeds the adaptive RX filter and
@@ -8613,12 +8526,18 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_cwxIndicator->setVisible(cwx);
     }
     if (m_cwxPanel) {
+        const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+            ? *caps.cwStoredMacrosControl
+            : CwStoredMacrosControl{};
         m_cwxPanel->configureTextKeyer(
             cwKeyerName,
             connected ? caps.cwTextMinWpm : 5,
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
-            !connected || caps.cwTextHasStoredMacros);
+            !connected || caps.cwTextHasStoredMacros,
+            macroCaps.slotCount,
+            connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
+            macroCaps.supportsSpeedStep);
     }
     if (!cwx) {
         // No keyer, so no panel to show or clear the mode: leave practice here,
@@ -9482,7 +9401,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
             m_appletPanel->rxApplet()->syncStepFromSlice(s->stepHz(), s->stepList());
         }
 
-        // Switch active VFO widget display (NR2/RN2/RADE are wired permanently
+        // Switch active VFO widget display (NR2/RN2 are wired permanently
         // in wireVfoWidget, no disconnect/reconnect needed)
         sw->setActiveVfoWidget(sliceId);
     } else if (s->stepHz() > 0) {
@@ -9511,7 +9430,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
         m_bandSettings.setCurrentBand(BandSettings::bandForFrequency(s->frequency()));
 
 
-    // NOTE: RADE audio mode is now driven by the TX slice (in updateDaxTxMode),
+    // NOTE: RAD2's transmit audio follows the TX slice (RadeV2Controller),
     // not the active/selected slice. Switching which slice the user is looking at
     // should not change the TX audio routing.
 
@@ -9944,22 +9863,11 @@ void MainWindow::onMuteAllSlicesToggle()
     // (foreign clients' slices are deleted from m_slices on client_handle).
     bool anyUnmuted = false;
     for (const SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        if (s && s->sliceId() == m_radeSliceId) continue;  // RADE owns its mute
-#endif
         if (kiwiOwnsSliceMute(s)) continue;  // Kiwi Audio owns its replaced slice
         if (s && !s->audioMute()) { anyUnmuted = true; break; }
     }
 
     for (SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        // Skip the RADE-managed slice in both directions.
-        // Muting: the RADE slice is already forced muted by activateRADE();
-        //   setAudioMute(true) would no-op, but skipping is clearer intent.
-        // Unmuting: setAudioMute(false) would break RADE's audio gating and
-        //   corrupt m_radePrevMute's restore value on deactivateRADE().
-        if (s && s->sliceId() == m_radeSliceId) continue;
-#endif
         if (kiwiOwnsSliceMute(s)) continue;
         if (s) s->setAudioMute(anyUnmuted);
     }

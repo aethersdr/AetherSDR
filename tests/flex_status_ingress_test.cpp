@@ -197,12 +197,12 @@ private slots:
         QCOMPARE(ntp.size(), 1);
     }
 
-    // With value decoding off (SimBackend) a line reaches only lineAccepted:
+    // With value decoding off for replay a line reaches only lineAccepted:
     // no deltas, no DAX TX state.
     void valueDecodingCanBeOff()
     {
         FlexStatusIngress ingress;
-        ingress.setDecodeValues(false);
+        ingress.setDecodeValuesForTest(false);
         QSignalSpy transmit(&ingress, &FlexStatusIngress::transmitChanged);
         QSignalSpy dax(&ingress, &FlexStatusIngress::daxTxStreamChanged);
         QSignalSpy accepted(&ingress, &FlexStatusIngress::lineAccepted);

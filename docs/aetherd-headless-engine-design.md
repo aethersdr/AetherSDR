@@ -599,7 +599,7 @@ existing occupancy edge rather than publishing another `sliceAdded`. The
 resource adapter observes the same model graph; this adds no client-control
 method or transmit authority. Waveform-specific slice status retains its
 separate compatibility route. Native backend values remain on `sliceChanged`;
-Demo's synthetic transport contributes lifecycle only.
+Demo publishes its own session, display and slice observations and supplies receive data directly.
 
 The headless daemon also owns a bounded, observe-only `radioCatalogue` through
 the normalized `RadioDiscoverySource` seam. Native discovery adapters stay under

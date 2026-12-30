@@ -269,6 +269,10 @@ public:
     // tune), false for TCI-hardware, DAX, and CW transmits. See
     // operatorTransmitChanged().
     bool  isOperatorTransmitting() const { return m_operatorTransmitting; }
+    // What is keyed is PTT for a live microphone, here or at the radio: not a program's
+    // or a recording's own audio, nor CW or another keyer.
+    bool ownedHardwarePtt() const;
+    bool  pttForMicrophone() const;
     QStringList antennaList() const { return m_antList; }
     QString antennaAlias(const QString& token) const;
     QString antennaDisplayName(const QString& token,
@@ -550,6 +554,9 @@ public:
     bool hasCwTextKeyer() const;
     bool hasCwTextProgress() const;
     bool hasCwTextStoredMacros() const;
+    int cwTextStoredMacroCount() const;
+    int cwTextMaxMacroChars() const;
+    void requestCwStoredMacros(bool force = false);
     int cwTextMinWpm() const;
     int cwTextMaxWpm() const;
     QString cwTextValidationError(const QString& text) const;
@@ -810,7 +817,6 @@ public:
     // `transmit dax` at all" guard; the table does not second-guess it.
     enum class DaxTxFlagHolder : quint8 {
         Tci,
-        Rade,
         VoiceKeyer,
         Ax25,
         Wspr,
@@ -1230,7 +1236,6 @@ public:
     // inhibited or contended trx true): the teardown that follows is not that
     // input letting go of the time-out latch.
     void noteTxKeyDownRefused(const TxCoordinator::Request& request);
-    void setDigitalVoiceTxSlice(int sliceId);
     QString audioCompressionParam() const;        // "none" or "opus" based on settings
     // The network_mtu to send for this session: the NetworkMtu setting (or
     // `requested`), out-of-range values replaced by the default, capped at
@@ -1418,6 +1423,15 @@ public:
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
+    // A waveform this client hosts (capabilities().waveformHost): open, close
+    // and its TX steps. Everything after Open's answer arrives on
+    // waveformSessionEvent / waveformRxBlock / waveformTxClock.
+    ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
+                                           QObject* replyContext = nullptr,
+                                           const RadioControlCompletion& completion = {});
+    // Host audio back to an open waveform; see IRadioBackend::submitWaveformAudio.
+    void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                             const std::vector<float>& mono);
     // Replace a container's environment and recreate it: clear the staged
     // environment, stage each variable, recreate, wait for the radio's `waveform
     // restarted` status and for a container status carrying the new environment,
@@ -1444,6 +1458,21 @@ public:
     // The radio's NTP time sources as it last reported them, in arrival order
     // (SmartSDR 4.3.16, capabilities().ntpSourceControl). Nothing is kept locally.
     const QList<NtpSourceState>& ntpSources() const { return m_ntpSources; }
+    // The list is asked for on demand, never on connect. With no internet access,
+    // a radio on 4.3.16 answers the first request after a restart only once its
+    // DNS lookup times out, about 40 s, and answers no other command meanwhile (#8174).
+    enum class NtpListState { NotRequested, Waiting, Ready, Failed };
+    NtpListState ntpListState() const { return m_ntpListState; }
+    // The radio's reason, while Failed.
+    QString ntpListError() const { return m_ntpListError; }
+    // Ask once per session; a failed request may be repeated. False when nothing
+    // was sent: already asked, no such list, no registered live session, or
+    // ntpListHeldByTransmit(). While Waiting, beginTxActivity() refuses every
+    // key-down.
+    bool requestNtpSourceList();
+    // Transmitting, or not yet back in settled receive: a radio that stops
+    // answering then could not be unkeyed.
+    bool ntpListHeldByTransmit() const;
     // Refused while an edit of the same id is in flight. With expectedSession,
     // a different session answers Cancelled and sends nothing.
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,
@@ -1597,7 +1626,7 @@ signals:
     void waveformContainersChanged(const QString& name);
     // waveformEnvironmentApplyActive() or waveformEnvironmentStagingUncertain() changed.
     void waveformEnvironmentStagingChanged();
-    // ntpSources() or a replace in flight changed.
+    // ntpSources(), ntpListState() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
     // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
@@ -1661,6 +1690,11 @@ signals:
     // Only a backend that demodulates in this process emits it; Flex per-slice
     // audio arrives as DAX channels instead.
     void backendSliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+    // A hosted waveform's lifecycle, passband and transmit clock, relayed from
+    // the IRadioBackend signals of the same names for the current backend only.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
@@ -1780,6 +1814,11 @@ signals:
     void txAudioGateChanged(bool transmitting);
     // Raw interlock TX state (regardless of ownership — for DAX passthrough).
     void radioTransmittingChanged(bool transmitting);
+    // The radio's interlock state while the transmitter is ours or nobody's.
+    // Emitted for every report, repeats included, after the transmit state above
+    // has followed it. A radio-side unkey shows here as UNKEY_REQUESTED while the
+    // local request is still on.
+    void ownInterlockStateReported(const QString& state);
     // Accepted local PTT intent, including re-engage during a deferred tail.
     // Not radio readback: never use this to publish observed transmit state.
     void localTransmitEngaged();
@@ -2325,6 +2364,7 @@ private:
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
     void wireBackendPcm();
+    void wireBackendWaveformSessions();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
     // (owned via unique_ptr below). As of 2.2b it OWNS the RadioConnection +
@@ -2590,7 +2630,8 @@ private:
                                bool operatorOrigin = true);
     RadioSetupCompletion fencedSetupCompletion(QObject* context,
                                                const RadioSetupCompletion& completion,
-                                               bool requiresLiveSession = true);
+                                               bool requiresLiveSession = true,
+                                               int timeoutMs = 30000);
     // dispatchAllowed, when given, is checked again at the final write.
     bool fileTransferEligible(FileTransferPurpose purpose, bool holdingReservation) const;
     FileTransferHandle m_fileTransferOperation;
@@ -2665,6 +2706,16 @@ private:
     bool m_txInputsStopping{false};
     const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
+    // A key-on held until the radio has finished the over before it; see setTransmitImpl().
+    struct DeferredKeyOn {
+        QPointer<SliceModel> slice;
+        qint64 expiresMs;
+        TxCoordinator::Operation operation;
+        quint64 commandEpoch;
+        TransmitModel::PttSource source;
+    };
+    std::optional<DeferredKeyOn> m_deferredKeyOn;
+    bool deferredKeyOnStands() const;
     quint64 m_tuneCommandEpoch{0};
     quint64 m_tuneStopAwaitingIdle{0};
     quint64 m_tuneStopIdle{0};
@@ -2698,6 +2749,8 @@ private:
                                                   TxActivity activity, bool& dispatched);
     bool dispatchTuneIntent(bool on, const TxCoordinator::Request* request = nullptr);
     bool dispatchAtuIntent(bool start, const TxCoordinator::Request* request = nullptr);
+    // Why a recording, a keyer or a program cannot be sent in the mode of the TX slice, or empty.
+    QString micOnlyModeRefusal() const;
     bool setTransmitImpl(bool tx, TransmitModel::PttSource source,
                          const TxCoordinator::Request* request, bool alreadyClosing = false);
     void endLocalTxActivity(const TxCoordinator::Intent& intent);
@@ -2807,13 +2860,16 @@ private:
         bool removedSeen{false};
     };
     QHash<QString, NtpReplaceGuard> m_ntpReplacing;
-    std::optional<RadioControlSession> m_ntpSubscribedSession;
+    std::optional<RadioControlSession> m_ntpListSession;
+    NtpListState m_ntpListState{NtpListState::NotRequested};
+    QString m_ntpListError;
+    int m_ntpListTimeoutMs{NtpSourceRequest::kListTimeoutMs};
     void applyNtpSourceChanges(const NtpSourceDelta& delta);
     ReceiveDispatch dispatchNtpSource(const NtpSourceRequest& request, QObject* replyContext,
                                       const RadioControlCompletion& completion,
                                       std::optional<RadioControlSession> expectedSession);
     void endNtpSourceReplace(const QString& id, NtpSourceReplaceResult::Outcome outcome);
-    // Subscribe once per session where the radio has NTP sources; clear otherwise.
+    // A new session, or a radio without NTP sources, starts with no list.
     void syncNtpSources(bool connected, const RadioCapabilities& caps);
     DStarModel          m_dstarModel{nullptr, true};
 
@@ -2934,7 +2990,6 @@ private:
     quint64     m_txFailedNotices{0};   // makes each "tx-failed:" key distinct
     qint64      m_interlockNotificationArmedUntilMs{0};
     TransmitModel::PttSource m_interlockNotificationSource{TransmitModel::PttSource::Mox};
-    int         m_digitalVoiceTxSliceId{-1};
     QString     m_lastDigitalVoiceTxSelectionKey;
     bool        m_dstarRuntimeConfigurationPending{false};
     QString     m_lastInterlockSource;   // last seen interlock source= (#2373)

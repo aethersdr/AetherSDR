@@ -366,6 +366,7 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
         {"DFM",  "FM"},   {"FDM",  "FM"},
         {"DIGU", "PKTUSB"}, {"DIGL", "PKTLSB"},
         {"FDV",  "PKTUSB"}, {"FDVU", "PKTUSB"}, {"FDVL", "PKTLSB"},
+        {"RAD2", "PKTUSB"},
         {"RTTY", "RTTY"},
     };
     return map.value(mode.toUpper(), "USB");
@@ -387,6 +388,14 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         // wide-fallback geometry from VfoWidget::applyFilterPreset.
         return {-passband, -95};
     }
+    if (m == "RAD2") {
+        // The RADE V2 modem fills about 1000-1940 Hz. Edges placed from 95 Hz
+        // would cut it, so the width is centred on its 1500 Hz, and is never
+        // less than the mode's own 800-2200 Hz filter.
+        const int width = std::max(passband, 1400);
+        const int low = std::max(0, 1500 - width / 2);
+        return {low, low + width};
+    }
     if (m == "RTTY") {
         // Mark at 0, space at -shift: centre on the midpoint, as the GUI
         // presets do (ModeFilterPresets.cpp), so both tones are inside.
@@ -399,8 +408,9 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
 
 QString RigctlProtocol::hamlibToSmartSDR(const QString& mode, const QString& current)
 {
-    // FreeDV reports its sideband's packet mode. A matching echo keeps FreeDV.
-    if (current.startsWith(QLatin1String("FDV")) && smartsdrToHamlib(current) == mode) {
+    // FreeDV and RAD2 share packet-mode tokens. An echo must keep the waveform.
+    if ((current.startsWith(QLatin1String("FDV")) || current == QLatin1String("RAD2"))
+        && smartsdrToHamlib(current) == mode) {
         return current;
     }
     // Hamlib CWR (CW-reverse) maps to Flex "CW": Flex has no per-slice CW-reverse
