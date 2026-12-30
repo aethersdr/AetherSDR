@@ -5675,9 +5675,8 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         // log-grepping.
         if (!m_radioModel)
             return err(QStringLiteral("no radio model available"));
-        auto* ps = m_radioModel->panStream();
-        if (!ps)
-            return err(QStringLiteral("no panadapter stream available"));
+        auto* ps = m_radioModel->daxReceive();
+        if (!ps) { return err(QStringLiteral("no DAX receive source available")); }
         QJsonArray channels;
         for (const auto& c : ps->daxChannelSnapshot()) {
             channels.append(QJsonObject{
@@ -5686,6 +5685,20 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                      + QString::number(c.streamId, 16)},
                 {QStringLiteral("createPending"), c.createPending},
                 {QStringLiteral("holders"),       QJsonArray::fromStringList(c.holders)},
+            });
+        }
+        QJsonArray iqChannels;
+        const auto& iq = m_radioModel->daxIqModel();
+        for (int channel = 1; channel <= DaxIqModel::NUM_CHANNELS; ++channel) {
+            const auto& stream = iq.stream(channel);
+            if (!stream.exists && !iq.createPending(channel)) { continue; }
+            iqChannels.append(QJsonObject{
+                {QStringLiteral("channel"), channel},
+                {QStringLiteral("streamId"), QStringLiteral("0x") + QString::number(stream.streamId, 16)},
+                {QStringLiteral("sampleRate"), stream.sampleRate},
+                {QStringLiteral("panId"), stream.panId},
+                {QStringLiteral("active"), stream.active},
+                {QStringLiteral("createPending"), iq.createPending(channel)},
             });
         }
         QJsonArray sliceDax;
@@ -5699,6 +5712,10 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("model"), model},
                            {QStringLiteral("channels"), channels},
+                           {QStringLiteral("iqChannels"), iqChannels},
+                           {QStringLiteral("pcmBlocks"), static_cast<qint64>(ps->pcmBlocks())},
+                           {QStringLiteral("iqBlocks"), static_cast<qint64>(ps->iqBlocks())},
+                           {QStringLiteral("deliveryDrops"), static_cast<qint64>(ps->deliveryDrops())},
                            {QStringLiteral("slices"), sliceDax}};
     }
     if (model == QLatin1String("waveforms")) {

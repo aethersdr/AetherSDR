@@ -2,9 +2,8 @@
 // WWV/WWVB from the bound slice's DAX audio; holds DAX via the injected
 // provider), AetherClockModel (Q_PROPERTY mirror for the strip applet and
 // `get clock`), AetherClockApplet (attach(); slice via AppletPanel::setSlice).
-// The pan stream exists only with a live session: the provider resolves
-// panStream() at call time and daxPcmReady is connected on runningChanged(true)
-// and torn down on false. The engine ignores PCM for other channels/slices.
+// Resolve the current DAX provider at each start. Stopping the engine
+// disconnects its subscription and discards any queued samples.
 
 #include "MainWindow.h"
 
@@ -12,8 +11,7 @@
 #include "AetherClockApplet.h"
 #include "core/AetherClockEngine.h"
 #include "models/AetherClockModel.h"
-#include "models/RadioModel.h"  // brings the pan stream seam (tracked baseline);
-                                // no direct vendor include above the seam (EB3)
+#include "models/RadioModel.h"
 
 namespace AetherSDR {
 
@@ -27,12 +25,12 @@ void MainWindow::setupAetherClock()
     // pattern). Resolved at call time — see the file comment.
     m_clockEngine->setDaxChannelProvider(
         [this](int ch) {
-            if (auto* ps = m_radioModel.panStream())
-                ps->acquireDaxChannel(ch, PanadapterStream::DaxConsumer::Clock);
+            if (auto* ps = m_radioModel.daxReceive())
+                ps->acquireDaxChannel(ch, DaxConsumer::Clock);
         },
         [this](int ch) {
-            if (auto* ps = m_radioModel.panStream())
-                ps->releaseDaxChannel(ch, PanadapterStream::DaxConsumer::Clock);
+            if (auto* ps = m_radioModel.daxReceive())
+                ps->releaseDaxChannel(ch, DaxConsumer::Clock);
         });
 
     // Whether this radio has a DAX plane at all. Resolved at call time for the
@@ -52,12 +50,11 @@ void MainWindow::setupAetherClock()
             return;
         }
         const quint64 generation = m_clockEngine->inputGeneration();
-        if (auto* ps = m_radioModel.panStream()) {
-            m_clockDaxConn = connect(
-                ps, &PanadapterStream::daxPcmReady, m_clockEngine,
+        if (auto* ps = m_radioModel.daxReceive()) {
+            m_clockDaxConn = ps->subscribePcm(m_clockEngine,
                 [engine = m_clockEngine, generation](int channel, const PcmFrame& frame) {
                     engine->feedRxAudio(channel, frame, generation);
-                }, Qt::QueuedConnection);
+                });
         }
         m_clockSliceAudioConn = connect(
             &m_radioModel, &RadioModel::backendSliceAudioFrameReady, m_clockEngine,

@@ -1250,6 +1250,7 @@ set(CORE_SOURCES
     src/core/backends/flex/FlexPttWireSession.cpp
     src/core/backends/flex/RadioConnection.cpp  # SmartSDR TCP command/reply/status wire
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
+    src/core/backends/flex/FlexDaxDelivery.cpp
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
     src/core/backends/flex/SmartLinkCredentials.cpp

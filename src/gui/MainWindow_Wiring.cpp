@@ -3526,7 +3526,6 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     if (m_daxBridge && m_radioModel.backendCapabilities().hasDaxStreams) {
-        auto* panStream = m_radioModel.panStream();
         bool txSliceIsDigital = false;
 
         // Post-profile-load reconcile (#3305): reseed the slice→channel shadow
@@ -3554,10 +3553,7 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             if (channel < 1 || channel > 8) {
                 continue;
             }
-            if (panStream) {
-                panStream->acquireDaxChannel(
-                    channel, PanadapterStream::DaxConsumer::Bridge);
-            }
+            m_radioModel.acquireDaxChannel(channel, DaxConsumer::Bridge);
         }
 
         m_audio->setDaxTxMode(txSliceIsDigital);
@@ -3579,14 +3575,8 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             if (rate == 0) {
                 continue;
             }
-            const DaxIqModel::IqStream stream = iq.stream(channel);
-            if (stream.exists && stream.streamId != 0) {
-                if (m_radioModel.panStream()) {
-                    m_radioModel.panStream()->unregisterIqStream(stream.streamId);
-                }
-                m_radioModel.daxIqModel().removeStream(channel);
-                m_radioModel.daxIqModel().handleStreamRemoved(stream.streamId);
-            }
+            // A saved preference cannot displace a current IQ owner.
+            if (iq.stream(channel).exists || iq.createPending(channel)) { continue; }
             iq.setSampleRate(channel, rate);
             iq.createStream(channel);
         }

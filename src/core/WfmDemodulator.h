@@ -77,6 +77,7 @@ private slots:
 
 private:
     std::function<bool(const QString&, int)> m_iqPanBinder;
+    bool ownsIqRoute() const;
     quint64 m_iqRevision{0};
     void ensureDsp(int iqRateHz);
     void processIqFloat(const float* iq, int frames);

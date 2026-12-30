@@ -43,14 +43,35 @@ pending playback and resuming excludes older blocks. This
 cannot recall samples already accepted by the device. Client recording
 on Flex still requires PC Audio, even with independent Line Out demand.
 
+## DAX receive audio and IQ
+
+The optional `IRadioBackend::daxReceive()` endpoint supplies pre-monitor
+24 kHz stereo PCM and native float I/Q pairs at the actual packet rate.
+The backend owns stream routing, packet decoding and revocation. The model
+applies the radio's typed stream reports and handles control requests. An
+observed stream alone gives no authority to create, rebind or remove it.
+A channel can have several independent holders, including two subscribers
+in the same role. The final release starts a 1.5 second grace period for
+a managed RX stream. Session reset invalidates outstanding control tickets.
+
+Each asynchronous subscriber has one pending wake, drains up to 32 blocks
+per turn and retains at most 4,096 blocks, 8 MiB or one second. Overflow
+drops the oldest blocks. A change of IQ pan, rate, stream or UDP binding
+invalidates queued samples. Decoders and TCI audio can instead feed their
+own bounded queues directly. Device output requires desktop opt-in. A
+headless subscriber needs neither an applet nor a virtual audio device.
+The automation bridge's `get dax` reports cumulative PCM and IQ block
+counts at the producer, plus aggregate bounded subscriber drops. These
+counts do not prove playback or audio quality.
+
 ## Display and telemetry delivery
 
 `PanadapterStream` assembles complete frames on its existing UDP worker.
 `FlexReceiveData` owns bounded pending observations before the first Qt queued
 hop. `FlexBackend` emits typed signals on its owner thread; `RadioModel` retains
 its existing `panFeed*` signals and derived meter behavior. The native-backend
-`spectrumFrameReady`/synthesized-waterfall route stays separate. Demo's legacy
-producer and the DAX and IQ transports stay on their existing paths.
+`spectrumFrameReady`/synthesized-waterfall route stays separate. Demo keeps its legacy
+producer.
 
 A session lease parents stream and meter-definition leases. Removal, definition
 identity/unit changes, session retirement and destruction revoke old payloads,

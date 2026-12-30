@@ -775,9 +775,7 @@ private:
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
     void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    QMetaObject::Connection m_tciPcmConnection;
     void wirePanStreamTciSinks();             // MainWindow_Session.cpp
-    void wirePanStreamDaxIqSink();            // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;
@@ -2531,7 +2529,7 @@ private:
 // AetherClock (MainWindow_AetherClock.cpp)
     AetherClockEngine* m_clockEngine{nullptr};
     AetherClockModel* m_clockModel{nullptr};
-    QMetaObject::Connection m_clockDaxConn;  // daxPcmReady feed — live only while the engine runs
+    QMetaObject::Connection m_clockDaxConn;  // DAX feed — live only while the engine runs
     QMetaObject::Connection m_clockSliceAudioConn;  // seam per-slice audio feed — same lifetime
     void setupAetherClock();
 
@@ -2726,6 +2724,7 @@ private:
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
+    QMetaObject::Connection m_daxBridgeAudio;
     QString m_savedMicSelection;  // restore on stopDax
     RadioControlSession m_daxMicOverrideSession{};
     quint64 m_daxMicOverrideRevision{0};

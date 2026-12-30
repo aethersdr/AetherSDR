@@ -72,6 +72,7 @@
 namespace AetherSDR {
 
 class SpeakerFrameQueue;
+class DaxReceive;
 
 // Borrowed handle returned by autoRfGainControl(); see AutoRfGainControl.h.
 class IAutoRfGainControl;
@@ -196,6 +197,9 @@ public:
     virtual ReceiveDispatch requestTransmitControl(const TransmitControlRequest&,
                                                     TunePowerContext = TunePowerContext::Deferred)
     { return ReceiveDispatch::Unsupported; }
+    // Optional in-process per-channel receive plane, owned by this backend.
+    virtual DaxReceive* daxReceive() const { return nullptr; }
+
     // Requests selection of our audio stream, never a global source or PTT edit.
     // A dispatched command's acceptance does not confirm the observed TX bit.
     virtual ReceiveDispatch requestDaxTxOwnership(const DaxTxOwnershipRequest&,

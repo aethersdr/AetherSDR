@@ -3727,11 +3727,16 @@ grace-window stream removal, all without log-grepping.
    "slices":[{"sliceId":0,"daxChannel":1}]}
 ```
 
-Semantics to assert against: a channel with holders and `streamId=0x0` +
-`createPending=true` is mid-create; a channel with a stream and **no** holders
-is inside the 1.5 s removal grace window (it disappears once the removal
-lands); a channel entry that persists with holders across a consumer teardown
-proves the co-hold path.
+A channel with holders, `streamId=0x0` and `createPending=true` is waiting
+for creation. Only managed streams enter the 1.5 second removal grace period
+after their final holder leaves. A passively observed stream can remain
+listed indefinitely with no holders.
+
+The response also includes `iqChannels` with `channel`, `streamId`, `sampleRate`,
+`panId`, `active` and `createPending`. Compare `pcmBlocks` and `iqBlocks` across
+reads to check receive activity. `deliveryDrops` counts queue drops across
+subscribers. Without a receive endpoint the error is
+`no DAX receive source available`.
 
 ### `get daxtx`
 

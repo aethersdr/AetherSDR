@@ -1554,6 +1554,7 @@ void SpectrumOverlayMenu::buildDaxPanel()
     iqLbl->setStyleSheet(kLabelStyle);
     iqRow->addWidget(iqLbl);
     m_daxIqCmb = new GuardedComboBox;
+    m_daxIqCmb->setObjectName(QStringLiteral("panDaxIqChannel"));
     m_daxIqCmb->addItems({"None", "1", "2", "3", "4"});
     AetherSDR::applyComboStyle(m_daxIqCmb);
     iqRow->addWidget(m_daxIqCmb, 1);

@@ -29,7 +29,7 @@ public:
     }
     static void dax(PanadapterStream& stream, quint32 id, int channel, const QByteArray& pcm)
     {
-        stream.publishLegacyDaxAudio(id, channel, pcm);
+        stream.publishDaxAudio(id, channel, stream.m_daxRoutes.value(id), pcm);
     }
 };
 } // namespace AetherSDR
