@@ -282,6 +282,10 @@ struct IcomCivBackendTestAccess {
         const std::vector<std::uint8_t> frame = cmdReadFrequency(0xA4);
         b.queueRead(frame, b.semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
     }
+    static std::string rfPowerReadKey(IcomCivBackend& b)
+    {
+        return b.semanticKey(cmdReadLevel(b.m_session->civAddress(), level::kRfPower));
+    }
     static void queueMeterRead(IcomCivBackend& b)
     {
         const auto frame = cmdReadMeter(b.m_session->civAddress(), meter::kSMeter);
@@ -1114,6 +1118,54 @@ void captureTxWarning(QtMsgType type, const QMessageLogContext& ctx, const QStri
 
 // TUNE power applies live to the carrier, and RF power set during TUNE is what
 // the unkey restores, not a write over the tune drive.
+// Review of #7872 (29-12): an RF power read sent during TUNE whose reply
+// arrives after TUNE has ended carries the carrier's level. It must not be
+// published as the RF power setting, or a client transverter's restore value
+// is dropped as if the operator had changed the power at the radio. Every end
+// of TUNE writes the pre-tune power back, and that write supersedes the read,
+// so its reply is suppressed as stale; this pins that.
+void testLateTuneRfPowerReplyIsNotTheSetting()
+{
+    TxTestAuthority authority;
+    IcomCivBackend backend;
+    backend.setTransmitContext(authority.context);
+    Access::prepare(backend, "IC-705");
+    backend.setTxPower(37);
+    Access::settle(backend);
+    Access::forget(backend);
+    backend.setTune(true, 10, authority.operation);
+    Access::settle(backend);
+    Access::forget(backend);
+
+    Access::queueRfPowerRead(backend);
+    check(Access::inFlightKey(backend) == Access::rfPowerReadKey(backend),
+          "premise: an RF power read is in flight during TUNE");
+    backend.setTune(false, 10, authority.operation);
+    check(!Access::tuning(backend), "premise: TUNE has ended");
+
+    const auto publishedRfPower = [&backend](int percent) {
+        QSignalSpy transmit(&backend, &IRadioBackend::transmitChanged);
+        const auto raw = encodeLevel(percentToLevelRaw(percent));
+        Access::deliver(backend, frame(cmd::kLevel, level::kRfPower, {raw[0], raw[1]}));
+        std::optional<int> rf;
+        for (const QList<QVariant>& args : transmit) {
+            const TransmitDelta d = args.at(0).value<TransmitDelta>();
+            if (d.rfPower) {
+                rf = d.rfPower;
+            }
+        }
+        return rf;
+    };
+    check(!publishedRfPower(10).has_value(),
+          "the late reply to a read sent during TUNE is not published as the RF power");
+    Access::settle(backend);
+    Access::forget(backend);
+
+    Access::queueRfPowerRead(backend);
+    const auto fresh = publishedRfPower(37);
+    check(fresh && *fresh == 37, "a read sent after TUNE is published as the RF power");
+}
+
 void testTunePowerAppliesLive()
 {
     const auto powerWrites = [](const std::vector<CivFrame>& frames) {
@@ -4554,6 +4606,7 @@ int main(int argc, char** argv)
     testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
+    testLateTuneRfPowerReplyIsNotTheSetting();
     testWfmRefusesTransmit();
     testPcAudioRestoresUsb();
     testCompoundModeWrite();

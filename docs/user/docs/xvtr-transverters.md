@@ -114,8 +114,10 @@ is active:
   RF power above the held Max Power, for example after a raise at the front
   panel. Tune off the IF to get the earlier power back.
 - If you change RF power while on the transverter, in AetherSDR or on the
-  radio's front panel, that value is kept when you leave. The earlier power is
-  not written back over it.
+  radio's front panel, the earlier power is not written back when you leave.
+  The radio keeps the power it was held to: a request above Max Power (the
+  slider dragged to 80% with a 5% Max Power, say) is sent as 5%, and 5% is
+  what stays.
 - **RF Power** and **Tune Power** requests above Max Power reach the radio as
   Max Power.
 - **MOX** and **TUNE** are refused until the radio has reported an RF power at

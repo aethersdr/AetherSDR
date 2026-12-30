@@ -1729,6 +1729,16 @@ void RadioModel::wireBackendReceiverState()
         if (generation != m_backendReceiverGeneration) {
             return;
         }
+        // A closed receiver no longer keeps the radio "on the IF": with its
+        // report gone, power held after a Radio Setup edit can be restored
+        // once the remaining receivers are off the IF (#6472). With no report
+        // left, radioOnHeldClientTransverterIf() still holds, which errs safe.
+        const bool droppedIfReport = m_xvtrReportedRadioMhz.remove(sliceId) > 0;
+        const auto recheckHold = qScopeGuard([this, droppedIfReport] {
+            if (droppedIfReport && m_xvtrHoldAfterLeave) {
+                applyClientTransverterPowerCap();
+            }
+        });
         SliceModel* s = slice(sliceId);
         if (!s) {
             noteSliceRetirement(sliceId);

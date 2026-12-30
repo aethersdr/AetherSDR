@@ -736,6 +736,29 @@ static void anEditOnTheIfStillGatesKeyOnAtTheHeldCap(int edit)
           qPrintable(what + QStringLiteral(" the row, then off the IF: MOX keys at any power")));
 }
 
+// Review of #7872 (29-12), nit: a removed receiver's IF report kept the power
+// held. With slice 0's on-IF report gone, another receiver off the IF ends the
+// hold and the earlier power is written back.
+static void aRemovedSliceNoLongerHoldsThePower()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
+    f.reportRfPower(5);
+    f.radio.setClientTransverters({});
+    f.settle();
+    SliceDelta offIf;
+    offIf.frequency = 14.074;
+    emit f.backend->sliceChanged(1, offIf);
+    check(f.backend->rfPowers == QVector<int>{5},
+          "premise: slice 0's report on the IF keeps the power held");
+    emit f.backend->sliceRemoved(0);
+    check(f.backend->rfPowers == (QVector<int>{5, 50}),
+          "removing slice 0 drops its IF report, and the earlier power is written back");
+}
+
 static void editingTheActiveRowThenLeavingTheIfRestores()
 {
     Fixture f;
@@ -1755,6 +1778,7 @@ int main(int argc, char** argv)
         anEditOnTheIfStillGatesKeyOnAtTheHeldCap(edit);
     }
     editingTheActiveRowThenLeavingTheIfRestores();
+    aRemovedSliceNoLongerHoldsThePower();
     aChangeAtTheRadioCancelsTheRestore();
     aStaleReportBeforeTheCapIsConfirmedKeepsTheRestore();
     aTuneCarrierAboveTheCapEndsTheTune();
