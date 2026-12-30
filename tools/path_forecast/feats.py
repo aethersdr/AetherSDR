@@ -38,7 +38,7 @@ def feats(aux,tla,tlo,pwr,T,solq,solw,ab,ah,an,rr,rb,rh,rs,rla,rlo,qr,qb,qh,tab=
     if tab is None: tab=table(aux,tla,tlo,pwr,rla,rlo,int(T)//168,solw,np.unique(np.concatenate([ab,qb])).astype(int))
     C,Z=tab
     age=T-ah; rage=T-rh
-    X['n_air']=np.full(n,len(np.unique(ah))); X['span']=np.full(n,(T-ah.min())/24 if len(ah) else 0.); 
+    X['n_air']=np.full(n,len(np.unique(ah))); X['span']=np.full(n,(T-ah.min())/24 if len(ah) else 0.);
     def cnt(w,rw,am=None,rm=None):
         A=np.zeros((9,24)); np.add.at(A,(ab,ah%24),w if am is None else w*am); O=np.zeros((R,9,24)); np.add.at(O,(rr,rb,rh%24),rw if rm is None else rw*rm); return A,O
     heard=np.zeros(R,bool); heard[rr]=True
@@ -47,7 +47,7 @@ def feats(aux,tla,tlo,pwr,T,solq,solw,ab,ah,an,rr,rb,rh,rs,rla,rlo,qr,qb,qh,tab=
     for nm,(a,o) in (('f',(A,O)),('r',(Ar,Or))):
         as_,os_=sm(a),sm(o); E=a*C; es=sm(E)
         a0,o0=a[qb,hq],o[qr,qb,hq]; a1,o1,e1=as_[qb,hq],os_[qr,qb,hq],es[qr,qb,hq]
-        pb,pe,pa=o.sum(2),E.sum(2),a.sum(1); 
+        pb,pe,pa=o.sum(2),E.sum(2),a.sum(1);
         r_pb=(pb[qr,qb]+1)/(pe[qr,qb]+1); r_p=(pb.sum(1)[qr]+1)/(pe.sum(1)[qr]+1)
         X['lr_path_'+nm]=np.log(r_p); X['lr_pband_'+nm]=np.log(r_pb); X['lr_slot_'+nm]=lr(o1,e1,.5)
         X['a1_'+nm]=a1; X['r1_'+nm]=(o1+.05)/(a1+.3)
