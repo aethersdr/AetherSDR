@@ -225,8 +225,10 @@ private:
     void borrowReceiver(PanadapterModel* pan, const QString& input);
     [[nodiscard]] bool isFreeing(const PanadapterModel& pan) const;
     [[nodiscard]] bool isFreeingAny() const;
-    void awaitFreed(PanadapterModel* pan);
+    void awaitFreed(PanadapterModel* pan, int channel);
     void onFreeing();
+    [[nodiscard]] bool isLeftover(const PanadapterModel& pan) const;
+    void clearLeftover(PanadapterModel* pan);
     [[nodiscard]] bool isTaken(const PanadapterModel& pan) const;
     bool connectAwaited();
     void watchMute(SliceModel* slice);
@@ -251,6 +253,7 @@ private:
         int     channel{0};
     };
     std::optional<Freeing> m_freeing;
+    bool m_freeAskedAgain{false};
     QTimer* m_freeingDeadline{nullptr};
     QMetaObject::Connection m_freeingConn;
 

@@ -8,6 +8,8 @@
 #include <optional>
 #include <utility>
 
+#include <algorithm>
+
 namespace AetherSDR {
 
 void RadioModel::resetAudioControls()
@@ -38,6 +40,15 @@ void RadioModel::resetAudioControls()
             if (!alive) { return; }
         }
     }
+}
+
+bool RadioModel::panHasIqStream(const QString& panId, int channel) const
+{
+    return std::any_of(m_daxStreamDebug.cbegin(), m_daxStreamDebug.cend(), [&](const DaxStreamDebugState& s) {
+        // Not on a panadapter yet: it may be meant for this one.
+        const bool unbound = s.panId.isEmpty() || s.panId.toUInt(nullptr, 0) == 0;
+        return s.type == QLatin1String("dax_iq") && s.daxIqChannel == channel && (unbound || s.panId == panId);
+    });
 }
 
 void RadioModel::applyIqStreamDelta(const AudioStreamDelta& delta)

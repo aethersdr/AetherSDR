@@ -218,6 +218,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_askedAntenna.clear();
             m_askedFullDuplex.reset();
             m_freeing.reset();
+            m_freeAskedAgain = false;
             m_freeingDeadline->stop();
             m_askedDeadline->stop();
             m_feedbackTried = false;
@@ -592,8 +593,14 @@ bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
     m_feedbackDeclined = false;
     m_feedbackTried = true;
     m_chosenInput = antenna;
+    if (!m_freeing) {
+        m_freeAskedAgain = false;   // a new choice may ask the radio again
+    }
     if (isTaken(*pan)) {
         return connectFeedback(pan->panId());   // says why it cannot
+    }
+    if (!isFreeing(*pan) && isLeftover(*pan)) {
+        clearLeftover(pan);
     }
     borrowReceiver(pan, antenna);
     const bool asked = !m_askedAntenna.isEmpty() && m_askedPan == pan->panId();
@@ -643,22 +650,47 @@ bool TxLinearityModel::isFreeingAny() const
 
 bool TxLinearityModel::isTaken(const PanadapterModel& pan) const
 {
-    return pan.daxiqChannel() != 0
+    return pan.daxiqChannel() != 0 && !isLeftover(pan)
         && !(m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == pan.daxiqChannel());
 }
 
-void TxLinearityModel::awaitFreed(PanadapterModel* pan)
+void TxLinearityModel::awaitFreed(PanadapterModel* pan, int channel)
 {
     disconnect(m_freeingConn);
-    m_freeing = Freeing{pan->panId(), m_target->channel};
+    m_freeAskedAgain = false;
+    m_freeing = Freeing{pan->panId(), channel};
     m_freeingDeadline->start();
     m_freeingConn = connect(pan, &PanadapterModel::daxiqChannelChanged, this, [this] {
         if (m_freeing) { onFreeing(); }
     });
 }
 
+// The channel this check uses, set on the panadapter without anybody's stream:
+// left there by an earlier session. Asked for once; what stays is respected.
+bool TxLinearityModel::isLeftover(const PanadapterModel& pan) const
+{
+    const int channel = pan.daxiqChannel();
+    return channel != 0 && !m_freeAskedAgain && channel == TxLinearitySettings::load().daxChannel
+        && !m_radio.daxIqModel().stream(channel).exists && !m_radio.daxIqModel().createPending(channel)
+        && !m_radio.panHasIqStream(pan.panId(), channel);
+}
+
+void TxLinearityModel::clearLeftover(PanadapterModel* pan)
+{
+    qCInfo(lcTransmit) << "TX linearity: clearing IQ channel" << pan->daxiqChannel() << "left on pan" << pan->panId();
+    awaitFreed(pan, pan->daxiqChannel());
+    m_freeAskedAgain = true;
+    m_radio.requestPanIqBinding(pan, 0);
+}
+
 void TxLinearityModel::onFreeing()
 {
+    PanadapterModel* pan = m_freeing ? m_radio.panadapter(m_freeing->panId) : nullptr;
+    if (pan && !m_freeAskedAgain && pan->daxiqChannel() == m_freeing->channel
+        && !m_radio.daxIqModel().stream(m_freeing->channel).exists) {
+        m_freeAskedAgain = true;   // the stream is gone and the channel stayed
+        m_radio.requestPanIqBinding(pan, 0);
+    }
     connectAwaited();
     startFeedbackByItself();
     emit feedbackChanged();
@@ -870,7 +902,10 @@ void TxLinearityModel::startFeedbackByItself()
             found = choice.panId;
         }
     }
-    if (!found.isEmpty()) {
+    PanadapterModel* pan = found.isEmpty() ? nullptr : m_radio.panadapter(found);
+    if (pan && isLeftover(*pan)) {
+        clearLeftover(pan);   // comes back here when the channel is free
+    } else if (pan) {
         connectFeedback(found);
     }
 }
@@ -1021,15 +1056,17 @@ void TxLinearityModel::releaseFeedback()
     // The lease removes the stream; the pan's IQ channel goes back to None and
     // the operator's own rate choice is restored.
     const bool held = m_lease->isHeld();
-    if (held && m_feedbackPan && m_radio.panadapter(m_target->panId) == m_feedbackPan) {
-        awaitFreed(m_feedbackPan);
-        m_radio.requestPanIqBinding(m_feedbackPan, 0);
-    }
     if (m_target->previousRate > 0) {
         m_iqRateDebt = IqRateDebt{m_target->channel, m_target->previousRate};
         restoreIqRate();
     }
     m_lease->release();
+    // Last: each change of the stream puts the panadapter back on the channel,
+    // where the radio would keep it, also for the next session.
+    if (held && m_feedbackPan && m_radio.panadapter(m_target->panId) == m_feedbackPan) {
+        awaitFreed(m_feedbackPan, m_target->channel);
+        m_radio.requestPanIqBinding(m_feedbackPan, 0);
+    }
     m_feedbackPan = nullptr;
 }
 

@@ -10,6 +10,8 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QThread>
 
 #include <cstdio>
@@ -299,7 +301,8 @@ void anotherInput()
     // It also says "free", then the old channel once more, then "free", because
     // each change of the stream repeats the panadapter's channel.
     const QList<QStringList> orders{{"free", "again", "free", "gone", "RX_A"}, {"RX_A", "free", "again", "free", "gone"},
-        {"free", "RX_A", "again", "gone", "free"}, {"free", "again", "RX_A", "gone", "free"}, {"gone", "RX_A", "free"}};
+        {"free", "RX_A", "again", "gone", "free"}, {"free", "again", "RX_A", "gone", "free"}, {"gone", "RX_A", "free"},
+        {"free", "again", "RX_A", "gone", "asked", "free"}};   // it stays on the channel until asked once more
     for (const QStringList& order : orders) {
         next();
         check(r.model.chooseFeedbackInput(QStringLiteral("ANT1")), "the transmit antenna is heard");
@@ -314,12 +317,25 @@ void anotherInput()
         check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::Connecting
                   && r.model.feedbackInput() == QLatin1String("RX_A"), "another input is taken at the first try");
         duplexAnswered(true);
+        const QStringList given = r.backend->commands();
+        const auto place = [&](const QString& part) {
+            return given.indexOf(QRegularExpression(QStringLiteral(".*") + part + QStringLiteral(".*")));
+        };
+        check(place(QStringLiteral("stream remove")) >= 0
+                  && place(QStringLiteral("daxiq_channel=0")) > place(QStringLiteral("stream remove"))
+                  && place(QStringLiteral("daxiq_channel=0")) > place(QStringLiteral("daxiq_rate=")),
+              "the channel is freed after the stream");
+        r.backend->writes.clear();
+        answered = 0;
         bool early = false;
         for (const QString& step : order) {
             early = early || !r.model.feedbackPanId().isEmpty()
                 || r.model.feedbackInput() != QLatin1String("RX_A");
             if (step == QLatin1String("free")) { say(0); }
             else if (step == QLatin1String("again")) { say(ours); }
+            else if (step == QLatin1String("asked")) {
+                check(sent(QStringLiteral("daxiq_channel=0")), "a channel that stays is asked for again");
+            }
             else if (step == QLatin1String("gone")) { r.radio.daxIqModel().handleStreamRemoved(stream); }
             else { r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", step}}); }
             QCoreApplication::sendPostedEvents();
@@ -336,6 +352,24 @@ void anotherInput()
     channel(2);
     check(!r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::NotSetUp,
           "a channel somebody else uses is left alone");
+    channel(0);
+
+    // Left on the panadapter by an earlier session, without a stream.
+    QElapsedTimer settled;
+    for (settled.start(); settled.elapsed() < 3300;) { QCoreApplication::processEvents(QEventLoop::AllEvents, 50); QThread::msleep(5); }
+    next();
+    channel(4);
+    const bool taken = r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    check(taken && r.model.feedbackInput() == QLatin1String("RX_A"), "a leftover channel is no refusal");
+    check(sent(QStringLiteral("daxiq_channel=0")), "a leftover channel is cleared");
+    duplexAnswered(true);
+    antenna(QStringLiteral("RX_A"));
+    check(r.model.feedbackPanId().isEmpty(), "once the radio says so");
+    channel(0);
+    check(r.model.feedbackPanId() == r.pan, "and the first try connects");
+    r.model.disconnectFeedback();
+    duplexAnswered(false);
+    antenna(QStringLiteral("ANT1"));
     channel(0);
 
     // Nothing makes the operator audible to themselves while it listens there.

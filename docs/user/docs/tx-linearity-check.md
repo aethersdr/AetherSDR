@@ -51,7 +51,7 @@ On a FlexRadio on your own network, opening the tab starts with your transmit an
 
 When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. A receiver you unmute or add in the meantime is muted too. Audio that goes to other programs over DAX or TCI is not muted. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, leave the tab or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
 
-The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed.
+The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed. If the panadapter is still set to the check's own channel but nothing streams from it, for example after an earlier session, the check clears that setting by itself.
 
 While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
 

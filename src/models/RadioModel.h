@@ -187,6 +187,8 @@ public:
     // Route our DAX IQ streams to DaxIqModel and the stream router (the
     // desktop's DAX IQ applet turns this on; each stream makes a PipeWire pipe).
     void enableDaxIqRegistry() { m_daxIqRegistry = true; }
+    // Whether any program, this one or another, streams IQ from the panadapter.
+    [[nodiscard]] bool panHasIqStream(const QString& panId, int channel) const;
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
     DStarModel&        dstarModel()        { return m_dstarModel; }
     const DigitalVoiceWaveformMetrics& digitalVoiceWaveformMetrics() const;
