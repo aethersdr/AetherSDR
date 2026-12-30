@@ -13,7 +13,6 @@
 #include <cstring>
 #include <functional>
 #include <numeric>
-#include <tuple>
 #include <utility>
 
 namespace AetherSDR {
@@ -27,9 +26,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr char kMagic[] = "AECLARTY";
 constexpr qsizetype kDigestAt = 16;
 constexpr qsizetype kFieldsAt = 48;
-constexpr qsizetype kHeaderBytes = 128;
-constexpr int kWideFields = 13;
-constexpr qsizetype kWideHeaderBytes = kHeaderBytes + 4 * kWideFields;
+constexpr qsizetype kHeaderBytes = 180;
 constexpr float kMaxWeight = 1.0e4f;
 
 // The gain law, as trained.
@@ -59,53 +56,21 @@ double besselI0(double x)
 }
 
 // A Kaiser-windowed sinc at the inside rate's Nyquist for 48 kHz audio, unity
-// at DC. Down, the prototype's (beta 5). Up, a deeper stop band: from 8 kHz the
-// signal ends below 3 kHz and its images start at 5.1 kHz, from 16 kHz below
-// 6.2 kHz and at 9.8 kHz.
+// at DC. Down, the prototype's (beta 5). Up, a deeper stop band: the signal ends
+// below 6.2 kHz and its images start at 9.8 kHz.
 constexpr double kDownBeta = 5.0;
 constexpr double kUpBeta = 9.0;
 
-// Where a complex band-pass is 6 dB below its peak, to the nearest 5 Hz.
-std::pair<int, int> passBand(const std::vector<double>& tapsRe, const std::vector<double>& tapsIm,
-                             int sampleRate)
+template <std::size_t Taps>
+std::array<double, Taps> resampler(double beta)
 {
-    constexpr int kStepHz = 5;
-    std::vector<double> magnitude;
-    for (int hz = 0; hz <= sampleRate / 2; hz += kStepHz) {
-        std::complex<double> sum{};
-        std::complex<double> phasor{1.0, 0.0};
-        const auto step = std::polar(1.0, -2.0 * kPi * hz / sampleRate);
-        for (std::size_t n = 0; n < tapsRe.size(); ++n) {
-            sum += std::complex<double>(tapsRe[n], tapsIm[n]) * phasor;
-            phasor *= step;
-        }
-        magnitude.push_back(std::abs(sum));
-    }
-    const double half = 0.5 * *std::max_element(magnitude.begin(), magnitude.end());
-    const auto passes = [half](double m) { return m >= half; };
-    const auto low = std::find_if(magnitude.begin(), magnitude.end(), passes);
-    const auto high = std::find_if(magnitude.rbegin(), magnitude.rend(), passes);
-    // The step nearer half amplitude, on either side of the crossing.
-    const auto nearest = [&](auto inside, auto outside) {
-        return std::abs(*outside - half) < std::abs(*inside - half);
-    };
-    int lowAt = static_cast<int>(low - magnitude.begin());
-    int highAt = static_cast<int>(magnitude.rend() - high) - 1;
-    lowAt -= lowAt > 0 && nearest(low, low - 1) ? 1 : 0;
-    highAt += high != magnitude.rbegin() && nearest(high, high - 1) ? 1 : 0;
-    return {lowAt * kStepHz, highAt * kStepHz};
-}
-
-// The first `taps` of the array, zeros after.
-std::array<double, ClarityEngine::kResamplerTaps> resampler(int taps, int ratio, double beta)
-{
-    const int center = taps / 2;
-    std::array<double, ClarityEngine::kResamplerTaps> h{};
-    for (int i = 0; i < taps; ++i) {
-        const double t = i - center;
-        const double x = t / center;
-        const double a = kPi * t / ratio;
-        h[static_cast<std::size_t>(i)] = (i == center ? 1.0 : std::sin(a) / a)
+    constexpr int kCenter = static_cast<int>(Taps / 2);
+    std::array<double, Taps> h{};
+    for (std::size_t i = 0; i < Taps; ++i) {
+        const double t = static_cast<int>(i) - kCenter;
+        const double x = t / kCenter;
+        const double a = kPi * t / ClarityEngine::kRatio;
+        h[i] = (t == 0.0 ? 1.0 : std::sin(a) / a)
             * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - x * x)));
     }
     const double dc = std::accumulate(h.begin(), h.end(), 0.0);
@@ -118,8 +83,8 @@ std::array<double, ClarityEngine::kResamplerTaps> resampler(int taps, int ratio,
 // The prototype's ssb(): a Kaiser-windowed low-pass of half the band's width,
 // unity at DC times `gain`, moved up to the band's middle. 6 dB down at both
 // edges.
-void oneSidedBandPass(double lowHz, double highHz, int taps, double beta, int sampleRate,
-                      double gain, std::vector<double>& re, std::vector<double>& im)
+void oneSidedBandPass(double lowHz, double highHz, int taps, double beta, double gain,
+                      std::vector<double>& re, std::vector<double>& im)
 {
     const int center = taps / 2;
     re.resize(static_cast<std::size_t>(taps));
@@ -128,13 +93,14 @@ void oneSidedBandPass(double lowHz, double highHz, int taps, double beta, int sa
     for (int i = 0; i < taps; ++i) {
         const double t = i - center;
         const double x = center > 0 ? t / center : 0.0;
-        const double a = kPi * (highHz - lowHz) * t / sampleRate;
+        const double a = kPi * (highHz - lowHz) * t / ClarityModel::kSampleRate;
         h[static_cast<std::size_t>(i)] = (i == center ? 1.0 : std::sin(a) / a)
             * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - x * x)));
     }
     const double dc = std::accumulate(h.begin(), h.end(), 0.0);
     for (std::size_t i = 0; i < h.size(); ++i) {
-        const double phase = kPi * (lowHz + highHz) * (static_cast<double>(i) - center) / sampleRate;
+        const double phase = kPi * (lowHz + highHz) * (static_cast<double>(i) - center)
+            / ClarityModel::kSampleRate;
         re[i] = gain * h[i] / dc * std::cos(phase);
         im[i] = gain * h[i] / dc * std::sin(phase);
     }
@@ -189,16 +155,6 @@ public:
         }
     }
 
-    void readTaps(std::vector<double>& re, std::vector<double>& im, int taps)
-    {
-        re.resize(static_cast<std::size_t>(taps));
-        im.resize(re.size());
-        for (std::size_t i = 0; i < re.size(); ++i) {
-            re[i] = static_cast<double>(next());
-            im[i] = static_cast<double>(next());
-        }
-    }
-
     void readMatrix(std::vector<float>& columnMajor, int rows, int columns)
     {
         columnMajor.resize(static_cast<std::size_t>(rows) * static_cast<std::size_t>(columns));
@@ -244,16 +200,13 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
         return qFromLittleEndian<quint32>(data + kFieldsAt + 4 * index);
     };
     const auto inRange = [](quint32 v, quint32 lo, quint32 hi) { return v >= lo && v <= hi; };
-    if (field(0) != kNarrow && field(0) != kWide) {
+    if (field(0) != kArchitecture) {
         return fail(QStringLiteral("unknown network architecture"));
     }
-    const bool isWide = field(0) == kWide;
-    const qsizetype headerBytes = isWide ? kWideHeaderBytes : kHeaderBytes;
-    if (qFromLittleEndian<quint32>(data + 12) != headerBytes || bytes.size() < headerBytes) {
+    if (qFromLittleEndian<quint32>(data + 12) != kHeaderBytes || bytes.size() < kHeaderBytes) {
         return fail(QStringLiteral("unexpected header size"));
     }
-    const int sampleRate = isWide ? 16000 : 8000;
-    if (field(1) != static_cast<quint32>(sampleRate)) {
+    if (field(1) != static_cast<quint32>(kSampleRate)) {
         return fail(QStringLiteral("unsupported network sample rate"));
     }
     if (!inRange(field(2), 32, 1024) || field(2) % 2 != 0 || !inRange(field(3), 8, 512)
@@ -266,8 +219,6 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     PayloadReader scalars(data + kFieldsAt + 4 * 11);
 
     auto m = std::make_shared<ClarityModel>();
-    m->architecture = field(0);
-    m->sampleRate = sampleRate;
     m->window = static_cast<int>(field(2));
     m->hop = static_cast<int>(field(3));
     m->bands = static_cast<int>(field(4));
@@ -275,11 +226,11 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     m->lookahead = static_cast<int>(field(6));
     m->passes = static_cast<int>(field(7));
     m->rotatorStages = static_cast<int>(field(8));
-    const int inputTaps = static_cast<int>(field(9));
-    const int clipTaps = static_cast<int>(field(10));
+    m->rule.inputTaps = static_cast<int>(field(9));
+    m->rule.clipTaps = static_cast<int>(field(10));
     m->rotatorHz = static_cast<double>(scalars.next());
     m->driveDb = static_cast<double>(scalars.next());
-    if (!scalars.ok() || m->rotatorHz <= 0.0 || m->rotatorHz >= sampleRate / 2.0
+    if (!scalars.ok() || m->rotatorHz <= 0.0 || m->rotatorHz >= kSampleRate / 2.0
         || m->driveDb < 0.0 || m->driveDb > 40.0) {
         return fail(QStringLiteral("the rotator frequency or drive is out of range"));
     }
@@ -299,60 +250,48 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     }
     level.holdHops = static_cast<int>(hold);
 
-    double referenceLow = 0.0;
-    double referenceHigh = 0.0;
-    if (isWide) {
-        Wide& w = m->wide;
-        referenceLow = static_cast<double>(scalars.next());
-        referenceHigh = static_cast<double>(scalars.next());
-        w.lowScaleHz = static_cast<double>(scalars.next());
-        w.highScaleHz = static_cast<double>(scalars.next());
-        w.maxHighHz = static_cast<double>(scalars.next());
-        w.topBandDb = static_cast<double>(scalars.next());
-        w.bandBelowHz = static_cast<double>(scalars.next());
-        w.bandAboveHz = static_cast<double>(scalars.next());
-        const double minBands = static_cast<double>(scalars.next());
-        w.inputMarginHz = static_cast<double>(scalars.next());
-        w.inputFloorHz = static_cast<double>(scalars.next());
-        w.kaiserBeta = static_cast<double>(scalars.next());
-        m->powerDivisor = static_cast<double>(scalars.next());
-        const auto whole = [](double hz) { return hz == std::floor(hz); };
-        if (!scalars.ok() || !whole(referenceLow) || !whole(referenceHigh) || !whole(w.maxHighHz)
-            || referenceLow < 0.0 || referenceHigh <= referenceLow || w.maxHighHz < referenceHigh
-            || w.maxHighHz + w.inputMarginHz >= sampleRate / 2.0 || w.lowScaleHz <= 0.0
-            || w.highScaleHz <= 0.0 || w.topBandDb < 0.0 || w.bandBelowHz < 0.0
-            || w.bandAboveHz < 0.0 || !whole(minBands) || minBands < 0.0
-            || w.inputMarginHz < 0.0 || w.inputFloorHz < 0.0 || w.kaiserBeta < 0.0
-            || w.kaiserBeta > 20.0 || m->powerDivisor <= 0.0) {
-            return fail(QStringLiteral("a passband constant is out of range"));
-        }
-        w.minBands = static_cast<int>(minBands);
-        w.inputTaps = inputTaps;
-        w.clipTaps = clipTaps;
+    PassbandRule& rule = m->rule;
+    const double referenceLow = static_cast<double>(scalars.next());
+    const double referenceHigh = static_cast<double>(scalars.next());
+    rule.lowScaleHz = static_cast<double>(scalars.next());
+    rule.highScaleHz = static_cast<double>(scalars.next());
+    rule.maxHighHz = static_cast<double>(scalars.next());
+    rule.topBandDb = static_cast<double>(scalars.next());
+    rule.bandBelowHz = static_cast<double>(scalars.next());
+    rule.bandAboveHz = static_cast<double>(scalars.next());
+    const double minBands = static_cast<double>(scalars.next());
+    rule.inputMarginHz = static_cast<double>(scalars.next());
+    rule.inputFloorHz = static_cast<double>(scalars.next());
+    rule.kaiserBeta = static_cast<double>(scalars.next());
+    m->powerDivisor = static_cast<double>(scalars.next());
+    const auto whole = [](double hz) { return hz == std::floor(hz); };
+    if (!scalars.ok() || !whole(referenceLow) || !whole(referenceHigh) || !whole(rule.maxHighHz)
+        || referenceLow < 0.0 || referenceHigh <= referenceLow || rule.maxHighHz < referenceHigh
+        || rule.maxHighHz + rule.inputMarginHz >= kSampleRate / 2.0 || rule.lowScaleHz <= 0.0
+        || rule.highScaleHz <= 0.0 || rule.topBandDb < 0.0 || rule.bandBelowHz < 0.0
+        || rule.bandAboveHz < 0.0 || !whole(minBands) || minBands < 0.0
+        || rule.inputMarginHz < 0.0 || rule.inputFloorHz < 0.0 || rule.kaiserBeta < 0.0
+        || rule.kaiserBeta > 20.0 || m->powerDivisor <= 0.0) {
+        return fail(QStringLiteral("a passband constant is out of range"));
     }
+    rule.minBands = static_cast<int>(minBands);
 
     const qsizetype bins = m->bins();
     const qsizetype bands = m->bands;
     const qsizetype hidden = m->hidden;
-    // The wide file has its band centers where the narrow one has its taps.
-    const qsizetype floats = m->window + 2 * bins * bands + bands
-        + (isWide ? bands : 2 * (inputTaps + clipTaps)) + hidden * m->features() + hidden + 2 * (3 * hidden * hidden + 3 * hidden)
+    const qsizetype floats = m->window + 2 * bins * bands + 2 * bands + hidden * m->features()
+        + hidden + 2 * (3 * hidden * hidden + 3 * hidden)
         + (bands + 1) * hidden + bands + 1;
-    if (bytes.size() != headerBytes + 4 * floats) {
+    if (bytes.size() != kHeaderBytes + 4 * floats) {
         return fail(QStringLiteral("the size does not match the dimensions"));
     }
 
-    PayloadReader in(data + headerBytes);
+    PayloadReader in(data + kHeaderBytes);
     in.read(m->windowShape, static_cast<std::size_t>(m->window));
     in.read(m->bandSynthesis, static_cast<std::size_t>(bins * bands));
     in.read(m->bandAnalysis, static_cast<std::size_t>(bins * bands));
     in.read(m->baseGainDb, static_cast<std::size_t>(bands));
-    if (isWide) {
-        in.read(m->wide.bandHz, static_cast<std::size_t>(bands));
-    } else {
-        in.readTaps(m->reference.inputTapsRe, m->reference.inputTapsIm, inputTaps);
-        in.readTaps(m->reference.clipTapsRe, m->reference.clipTapsIm, clipTaps);
-    }
+    in.read(m->rule.bandHz, static_cast<std::size_t>(bands));
     in.readMatrix(m->inputWeights, m->hidden, m->features());
     in.read(m->inputBias, static_cast<std::size_t>(hidden));
     in.readMatrix(m->gruInput, 3 * m->hidden, m->hidden);
@@ -364,49 +303,39 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     if (!in.ok()) {
         return fail(QStringLiteral("a weight is not finite or is out of range"));
     }
-    if (isWide) {
-        const std::vector<float>& hz = m->wide.bandHz;
-        if (hz.front() < 0.0f
-            || std::adjacent_find(hz.begin(), hz.end(), std::greater_equal<>()) != hz.end()) {
-            return fail(QStringLiteral("the band centers do not rise"));
-        }
-        m->reference = m->passbandFor(static_cast<int>(referenceLow),
-                                      static_cast<int>(referenceHigh));
-    } else {
-        ClarityPassband& only = m->reference;
-        std::tie(only.lowHz, only.highHz) = passBand(only.clipTapsRe, only.clipTapsIm, sampleRate);
-        only.lastBand = m->bands - 1;
+    const std::vector<float>& hz = m->rule.bandHz;
+    if (hz.front() < 0.0f
+        || std::adjacent_find(hz.begin(), hz.end(), std::greater_equal<>()) != hz.end()) {
+        return fail(QStringLiteral("the band centers do not rise"));
     }
+    m->reference = m->passbandFor(static_cast<int>(referenceLow), static_cast<int>(referenceHigh));
     return m;
 }
 
 ClarityPassband ClarityModel::passbandFor(int lowHz, int highHz) const
 {
-    if (architecture != kWide) {
-        return reference;
-    }
     ClarityPassband p;
-    p.highHz = std::clamp(highHz, 1, static_cast<int>(wide.maxHighHz));
+    p.highHz = std::clamp(highHz, 1, static_cast<int>(rule.maxHighHz));
     p.lowHz = std::clamp(lowHz, 0, p.highHz - 1);
     // reference is still empty while parse() designs it: its features are 0.
     if (reference.highHz > 0) {
-        p.lowFeature = static_cast<float>((p.lowHz - reference.lowHz) / wide.lowScaleHz);
-        p.highFeature = static_cast<float>((p.highHz - reference.highHz) / wide.highScaleHz);
+        p.lowFeature = static_cast<float>((p.lowHz - reference.lowHz) / rule.lowScaleHz);
+        p.highFeature = static_cast<float>((p.highHz - reference.highHz) / rule.highScaleHz);
     }
     const auto hz = [this](int b) {
-        return static_cast<double>(wide.bandHz[static_cast<std::size_t>(b)]);
+        return static_cast<double>(rule.bandHz[static_cast<std::size_t>(b)]);
     };
-    while (p.lastBand + 1 < bands && hz(p.lastBand + 1) <= p.highHz + wide.bandAboveHz) {
+    while (p.lastBand + 1 < bands && hz(p.lastBand + 1) <= p.highHz + rule.bandAboveHz) {
         ++p.lastBand;
     }
-    while (p.firstBand < p.lastBand - wide.minBands
-           && hz(p.firstBand) < p.lowHz - wide.bandBelowHz) {
+    while (p.firstBand < p.lastBand - rule.minBands
+           && hz(p.firstBand) < p.lowHz - rule.bandBelowHz) {
         ++p.firstBand;
     }
-    oneSidedBandPass(std::max(wide.inputFloorHz, p.lowHz - wide.inputMarginHz),
-                     p.highHz + wide.inputMarginHz, wide.inputTaps, wide.kaiserBeta, sampleRate,
-                     2.0, p.inputTapsRe, p.inputTapsIm);
-    oneSidedBandPass(p.lowHz, p.highHz, wide.clipTaps, wide.kaiserBeta, sampleRate, 1.0,
+    oneSidedBandPass(std::max(rule.inputFloorHz, p.lowHz - rule.inputMarginHz),
+                     p.highHz + rule.inputMarginHz, rule.inputTaps, rule.kaiserBeta, 2.0,
+                     p.inputTapsRe, p.inputTapsIm);
+    oneSidedBandPass(p.lowHz, p.highHz, rule.clipTaps, rule.kaiserBeta, 1.0,
                      p.clipTapsRe, p.clipTapsIm);
     return p;
 }
@@ -519,10 +448,8 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model,
     const ClarityModel& m = *m_model;
     const auto size = [](int n) { return static_cast<std::size_t>(n); };
 
-    m_ratio = 48000 / m.sampleRate;
-    m_downCount = 2 * 10 * m_ratio + 1;
-    m_downTaps = resampler(m_downCount, m_ratio, kDownBeta);
-    m_upTaps = resampler(kResamplerTaps, m_ratio, kUpBeta);
+    m_downTaps = resampler<kDownTaps>(kDownBeta);
+    m_upTaps = resampler<kUpTaps>(kUpBeta);
 
     for (auto* v : {&m_hopIn, &m_zero, &m_hopRe, &m_hopIm, &m_outRe, &m_outIm, &m_fadeRe,
                     &m_fadeIm}) {
@@ -540,21 +467,6 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model,
     m_spectra.assign(size((m.lookahead + 1) * m.bins() * 2), 0.0);
 
     m_bandPower.assign(size(m.bands), 0.0f);
-    m_bandHz.assign(size(m.bands), 0.0f);
-    if (!m.wide.bandHz.empty()) {
-        m_bandHz = m.wide.bandHz;
-    }
-    for (int b = 0; b < m.bands && m.wide.bandHz.empty(); ++b) {
-        double weight = 0.0;
-        double sum = 0.0;
-        for (int k = 0; k < m.bins(); ++k) {
-            const double w = std::abs(m.bandAnalysis[size(k * m.bands + b)]);
-            weight += w;
-            sum += w * k;
-        }
-        m_bandHz[size(b)] = weight > 0.0
-            ? static_cast<float>(sum / weight * m.sampleRate / m.window) : 0.0f;
-    }
     m_bandDb = m_bandPower;
     m_lastBandDb = m_bandPower;
     m_gainDb = m_bandPower;
@@ -566,11 +478,11 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model,
     m_networkOut.assign(size(m.bands + 1), 0.0f);
 
     m_levelLeak = std::pow(
-        10.0, -m.level.leakDbPerSecond * m.hop / (10.0 * m.sampleRate));
-    m_topBandWeight = std::pow(10.0, -m.wide.topBandDb / 10.0);
+        10.0, -m.level.leakDbPerSecond * m.hop / (10.0 * ClarityModel::kSampleRate));
+    m_topBandWeight = std::pow(10.0, -m.rule.topBandDb / 10.0);
     m_levelFloor = std::pow(10.0, m.level.floorDb / 10.0);
 
-    const double t = std::tan(kPi * m.rotatorHz / m.sampleRate);
+    const double t = std::tan(kPi * m.rotatorHz / ClarityModel::kSampleRate);
     m_rotatorCoefficient = (t - 1.0) / (t + 1.0);
     m_rotatorState.assign(size(4 * m.rotatorStages), 0.0);
     reset();
@@ -588,8 +500,8 @@ int ClarityEngine::latencyFrames() const noexcept
     const ClarityModel& m = *m_model;
     const int inputFilter = static_cast<int>(m_pass.inputTapsRe.size()) / 2;
     const int clipFilter = static_cast<int>(m_pass.clipTapsRe.size()) / 2;
-    return m_downCount / 2 + kResamplerTaps / 2
-        + m_ratio * (inputFilter + m.window + m.lookahead * m.hop + m.passes * clipFilter)
+    return kDownTaps / 2 + kUpTaps / 2
+        + kRatio * (inputFilter + m.window + m.lookahead * m.hop + m.passes * clipFilter)
         + kLimiterLookahead;
 }
 
@@ -634,7 +546,7 @@ void ClarityEngine::reset() noexcept
     }
     // Start the hop grid where the filters ahead of it put the first input
     // sample, so hops cover the same samples as the offline prototype's.
-    const int ahead = m_downCount / 2 / m_ratio + static_cast<int>(m_pass.inputTapsRe.size()) / 2;
+    const int ahead = kDownTaps / 2 / kRatio + static_cast<int>(m_pass.inputTapsRe.size()) / 2;
     m_hopPos = (m.hop - ahead % m.hop) % m.hop;
     m_spectrumPos = 0;
     m_frames = 0;
@@ -658,14 +570,14 @@ void ClarityEngine::reset() noexcept
 
 ClarityEngine::Sample ClarityEngine::tick(double x) noexcept
 {
-    m_downPos = m_downPos == 0 ? m_downCount - 1 : m_downPos - 1;
+    m_downPos = m_downPos == 0 ? kDownTaps - 1 : m_downPos - 1;
     m_downHistory[static_cast<std::size_t>(m_downPos)] = x;
-    m_downHistory[static_cast<std::size_t>(m_downPos + m_downCount)] = x;
+    m_downHistory[static_cast<std::size_t>(m_downPos + kDownTaps)] = x;
 
     if (m_phase == 0) {
         const double* newest = m_downHistory.data() + m_downPos;
         double low = 0.0;
-        for (int k = 0; k < m_downCount; ++k) {
+        for (int k = 0; k < kDownTaps; ++k) {
             low += m_downTaps[static_cast<std::size_t>(k)] * newest[k];
         }
         const auto at = static_cast<std::size_t>(m_hopPos);
@@ -683,14 +595,14 @@ ClarityEngine::Sample ClarityEngine::tick(double x) noexcept
     }
 
     Sample z;
-    for (int k = 0; m_phase + m_ratio * k < kResamplerTaps; ++k) {
-        const double h = m_upTaps[static_cast<std::size_t>(m_phase + m_ratio * k)];
+    for (int k = 0; m_phase + kRatio * k < kUpTaps; ++k) {
+        const double h = m_upTaps[static_cast<std::size_t>(m_phase + kRatio * k)];
         z.re += h * m_upRe[static_cast<std::size_t>(m_upPos + k)];
         z.im += h * m_upIm[static_cast<std::size_t>(m_upPos + k)];
     }
-    z.re *= m_ratio;
-    z.im *= m_ratio;
-    m_phase = m_phase + 1 == m_ratio ? 0 : m_phase + 1;
+    z.re *= kRatio;
+    z.im *= kRatio;
+    m_phase = m_phase + 1 == kRatio ? 0 : m_phase + 1;
     return limit(z);
 }
 
@@ -781,10 +693,8 @@ void ClarityEngine::updateGains() noexcept
             : static_cast<float>((m_bandDb[b] - m_lastBandDb[b]) / kFeatureScaleDb);
     }
     m_features[2 * bands] = static_cast<float>((levelDb + kFeatureLevelOffsetDb) / kFeatureScaleDb);
-    if (m.architecture == ClarityModel::kWide) {
-        m_features[2 * bands + 1] = pass.lowFeature;
-        m_features[2 * bands + 2] = pass.highFeature;
-    }
+    m_features[2 * bands + 1] = pass.lowFeature;
+    m_features[2 * bands + 2] = pass.highFeature;
     std::copy(m_bandDb.begin(), m_bandDb.end(), m_lastBandDb.begin());
 
     networkStep();
@@ -814,7 +724,7 @@ void ClarityEngine::readLive(ClarityLive& live) const noexcept
     for (int b = 0; b < live.bands; ++b) {
         const auto at = static_cast<std::size_t>(b);
         const std::size_t band = at + static_cast<std::size_t>(m_pass.firstBand);
-        live.hz[at] = m_bandHz[band];
+        live.hz[at] = m_model->rule.bandHz[band];
         live.gainDb[at] = static_cast<float>(
             m_amount * (static_cast<double>(m_gainDb[band]) + m_levelDb));
         live.levelDb[at] = static_cast<float>(static_cast<double>(m_bandDb[band]) - m_levelDb);

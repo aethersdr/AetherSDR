@@ -650,12 +650,12 @@ void TxChainSettingsTest::theTailIsOnlyWhatTheStageHoldsNow()
     QCOMPARE(engine.clientClarityTxTailMs(), 0);  // off
     engine.setClientClarityTxEnabled(true);
     capture();
-    QCOMPARE(engine.clientClarityTxTailMs(), 60);  // 56.5 ms
+    QCOMPARE(engine.clientClarityTxTailMs(), 60);  // 55.9 ms
     // Standing by: the mode, the filter, or the radio has the function.
     engine.setTxVoiceMode(false);
     QCOMPARE(engine.clientClarityTxTailMs(), 0);
     engine.setTxVoiceMode(true);
-    engine.setTxAudioPassband(100, 6000);
+    engine.setTxAudioPassband(100, 8000);
     QCOMPARE(engine.clientClarityTxTailMs(), 0);
     engine.setTxAudioPassband(100, 2900);
     TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
@@ -737,18 +737,16 @@ void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
 // either; the final limiter is off, so nothing else holds it.
 void TxChainSettingsTest::theCeilingHoldsInTheRealAudio_data()
 {
-    QTest::addColumn<QString>("weights");
     QTest::addColumn<int>("filterHigh");
-    QTest::newRow("narrow") << QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin") << 2900;
-    QTest::newRow("wide, AM filter") << QStringLiteral(CLARITY_FIXTURE_DIR "/wide.bin") << 5000;
+    QTest::newRow("FM, 2.9 kHz") << 2900;
+    QTest::newRow("AM, 5 kHz") << 5000;
 }
 
 void TxChainSettingsTest::theCeilingHoldsInTheRealAudio()
 {
-    QFETCH(QString, weights);
     QFETCH(int, filterHigh);
     AudioEngine engine;
-    QCOMPARE(engine.loadClientClarityData(weights), AudioEngine::ClarityData::Ready);
+    QCOMPARE(engine.loadClientClarityData(kClarityFixture), AudioEngine::ClarityData::Ready);
     engine.clientFinalLimiterTx()->setEnabled(false);
     engine.setTxVoiceMode(true);
     engine.setTxAudioPassband(50, filterHigh);

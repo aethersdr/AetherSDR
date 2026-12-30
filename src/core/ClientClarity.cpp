@@ -178,7 +178,7 @@ bool ClientClarity::loadWeights(const QByteArray& bytes, const QString& name)
         destroyEngine(m_pending.exchange(engine, std::memory_order_acq_rel));
     }
     m_outputBand.store(packBand(m_design.lowHz, m_design.highHz), std::memory_order_relaxed);
-    m_maxHighHz.store(static_cast<int>(m_model->maxHighHz()), std::memory_order_relaxed);
+    m_maxHighHz.store(static_cast<int>(m_model->rule.maxHighHz), std::memory_order_relaxed);
     m_hasWeights.store(true, std::memory_order_release);
     return true;
 }
@@ -241,7 +241,7 @@ ClientClarity::Band ClientClarity::wantedBand() const noexcept
     }
     const ClarityPassband& reference = m_model->reference;
     return bandInside(radioFilter(), {reference.lowHz, reference.highHz},
-                      static_cast<int>(m_model->maxHighHz()));
+                      static_cast<int>(m_model->rule.maxHighHz));
 }
 
 void ClientClarity::designPassband()
@@ -254,8 +254,7 @@ void ClientClarity::designPassband()
 // Under m_ownerMutex. Hands a changed passband to the audio thread.
 void ClientClarity::updatePassband()
 {
-    if (!m_model || m_model->architecture != ClarityModel::kWide
-        || wantedBand() == Band{m_design.lowHz, m_design.highHz}) {
+    if (!m_model || wantedBand() == Band{m_design.lowHz, m_design.highHz}) {
         return;
     }
     designPassband();

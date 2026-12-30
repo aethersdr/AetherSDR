@@ -487,11 +487,12 @@ reduced motion, the readings show without trails.
 
 While it is on:
 
-- It limits transmit audio to the range the page shows.
-- **eSSB:** if the radio's transmit filter goes well beyond what AetherVoice can
-  send (more than about 500 Hz above it), AetherVoice stands by and your audio
+- It limits transmit audio to the range the page shows. The range follows the
+  radio's transmit filter, from 215–2820 Hz with an ordinary SSB filter up to
+  6 kHz for **eSSB**.
+- With a transmit filter above 6.5 kHz, AetherVoice stands by and your audio
   keeps its full width. The page says so. To use it, bring the filter's high cut
-  down to the figure the page names.
+  down to 6 kHz.
 - If the radio's transmit filter is narrower than the range, the page says so
   too: a narrower filter brings back peaks that this stage removed. AetherSDR
   does not change the filter.
@@ -511,8 +512,8 @@ While it is on:
   2 the page warns about the radio's EQ, LVLR and CFC; switch those in TX proc.
 - **AM and FM:** it was designed and tested for SSB. It also runs in AM and FM,
   where its peak limit still holds in the audio sent to the radio, but nobody
-  has tuned it for them. In FM the radio raises the high pitches afterwards,
-  which brings back part of the peaks.
+  has tuned it for them. FM transmitters usually raise the high pitches
+  afterwards, which brings back part of the peaks.
 - In a digital or CW mode it stands by, and DAX and TCI audio never reach it.
 
 If the row reads **Not available**, a data file that comes with AetherSDR is

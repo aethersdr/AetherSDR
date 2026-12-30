@@ -7,20 +7,16 @@
   clarity_weights.py reference CKPT.pt OUT.ref $CHAIN [--input 48k.wav]
                      [--amount 1.0] [--double] [--stride 1]
                      [--passband LO HI] [--change SECONDS LO HI]
-  clarity_weights.py random OUT.pt --model MODEL.py --hid 12 --look 1 --seed 1
-
-The model file decides the architecture: narrow (model2.py, 8 kHz inside, one
-passband) or wide (model3.py, 16 kHz, a passband chosen at run time). A narrow
-checkpoint with a wide model file goes through its widen(). `verify` runs a wide
-file at VERIFY_PASSBANDS and with a change of passband under way.
+  clarity_weights.py random OUT.pt --model MODEL.py --hid 12 --seed 1
 
 hid, W and NB come from the checkpoint. The model file, look, drive and passes
 are not in it, so all four are required. `verify` checks an exported file
-against them and runs the native stage and the prototype on one recording: give
-it the values from the training run, not from the export command, since a wrong
-value given to both looks right. `reference` runs the offline prototype (its model.py) and writes what
-tx_clarity_test --parity compares the native stage with. `random` makes the
-small untrained network of the committed fixture.
+against them and runs the native stage and the prototype on one recording, at
+VERIFY_PASSBANDS and with a change of passband under way: give it the values
+from the training run, not from the export command, since a wrong value given to
+both looks right. `reference` runs the offline prototype (its model.py) and
+writes what tx_clarity_test --parity compares the native stage with. `random`
+makes the small untrained network of the committed fixture.
 Needs numpy, scipy and torch.
 """
 import argparse
@@ -36,30 +32,19 @@ import numpy as np
 from scipy import signal
 
 FORMAT_VERSION = 2
-NARROW, WIDE = 1, 2
-HEADER_BYTES = {NARROW: 128, WIDE: 180}
-# What the wide prototype has as literals: the scales of the two edge features,
+ARCHITECTURE = 2
+HEADER_BYTES = 180
+# What the prototype has as literals: the scales of the two edge features,
 # the highest passband it was trained for, how far outside an edge a band is
 # still active (below, above), how many bands below the top one always are, how
 # much wider the input band-pass is and its lowest edge.
-WIDE_LITERALS = {"low scale": 200.0, "high scale": 3150.0, "max high": 6000.0, "below": 60.0,
-                 "above": 90.0, "min bands": 3.0, "margin": 100.0, "floor": 20.0, "beta": 5.0}
+LITERALS = {"low scale": 200.0, "high scale": 3150.0, "max high": 6000.0, "below": 60.0,
+            "above": 90.0, "min bands": 3.0, "margin": 100.0, "floor": 20.0, "beta": 5.0}
 VERIFY_PASSBANDS = ((215, 2820), (100, 4000), (100, 6000))
 VERIFY_CHANGES = (((215, 2820), (100, 6000)), ((100, 6000), (215, 2820)))
 # The level tracker's constants that the prototype has as literals: start level,
 # gate, attack, release. The other three it names: HOLD, LEAK and FLOOR_DB.
 TRACKER = (1e-2, 0.05, 0.1, 0.012)
-
-
-def is_wide(proto):
-    return hasattr(proto, "FC")
-
-
-def one_sided_taps(lo, hi, n, rate=8000):
-    """The prototype's ssb(): a real signal in, its positive-frequency half out."""
-    h = signal.firwin(n, (hi - lo) / 2, fs=rate, window=("kaiser", 5.0))
-    k = np.arange(n) - (n - 1) / 2
-    return 2 * h * np.exp(2j * np.pi * (lo + hi) / 2 * k / rate)
 
 
 def rotator_response(stages, f0, n, rate):
@@ -79,46 +64,37 @@ def tracker_constants(proto):
 
 def packed_dimensions(args, proto, sd):
     """The header from offset 48: what `export` writes and `verify` expects."""
-    wide = is_wide(proto)
-    clip_taps = args.input_taps if wide else sd["h"].shape[0]
-    fields = struct.pack("<11I2f7f", WIDE if wide else NARROW, proto.FR, sd["win"].shape[0],
-                         proto.H, sd["B"].shape[1], sd["inp.weight"].shape[0], args.look,
-                         args.passes, args.rotator_stages, args.input_taps, clip_taps,
+    c = LITERALS
+    fields = struct.pack("<11I2f7f", ARCHITECTURE, proto.FR, sd["win"].shape[0], proto.H,
+                         sd["B"].shape[1], sd["inp.weight"].shape[0], args.look, args.passes,
+                         args.rotator_stages, args.input_taps, args.input_taps,
                          args.rotator_hz, args.drive, *tracker_constants(proto))
-    if wide:
-        c = WIDE_LITERALS
-        fields += struct.pack("<13f", proto.LO, proto.HI, c["low scale"], c["high scale"],
-                              c["max high"], proto.TOP, c["below"], c["above"], c["min bands"],
-                              c["margin"], c["floor"], c["beta"], proto.Q)
-    assert len(fields) == HEADER_BYTES[WIDE if wide else NARROW] - 48
+    fields += struct.pack("<13f", proto.LO, proto.HI, c["low scale"], c["high scale"],
+                          c["max high"], proto.TOP, c["below"], c["above"], c["min bands"],
+                          c["margin"], c["floor"], c["beta"], proto.Q)
+    assert len(fields) == HEADER_BYTES - 48
     return fields
 
 
 def load(args):
-    """The prototype module and the checkpoint, widened if it has to be."""
+    """The prototype module and the checkpoint."""
     sd = load_checkpoint(args.checkpoint)
-    proto = load_prototype(args.model, sd["win"].shape[0], sd["B"].shape[1])
-    if is_wide(proto) and sd["g0"].shape[0] < proto.NB:
-        sd = proto.widen(sd, sd["inp.weight"].shape[0], args.look)
-    if args.input_taps is None:
-        args.input_taps = 161 if is_wide(proto) else 81
-    return proto, sd
+    return load_prototype(args.model, sd["win"].shape[0], sd["B"].shape[1]), sd
 
 
 def export(args):
     proto, sd = load(args)
-    wide = is_wide(proto)
     sd = {k: v.numpy() for k, v in sd.items()}
     expected = {"g0", "B", "BE", "win", "rot", "inp.weight", "inp.bias", "out.weight",
                 "out.bias", "gru.weight_ih_l0", "gru.weight_hh_l0", "gru.bias_ih_l0",
-                "gru.bias_hh_l0"} | (set() if wide else {"h"})
+                "gru.bias_hh_l0"}
     if set(sd) != expected:
         sys.exit(f"not this architecture; differing tensors: {sorted(set(sd) ^ expected)}")
     window = sd["win"].shape[0]
     bins, bands = sd["B"].shape
     hidden = sd["inp.weight"].shape[0]
     shapes = {"B": (window // 2 + 1, bands), "BE": (window // 2 + 1, bands), "g0": (bands,),
-              "inp.weight": (hidden, 2 * bands + (3 if wide else 1)), "gru.weight_ih_l0": (3 * hidden, hidden),
+              "inp.weight": (hidden, 2 * bands + 3), "gru.weight_ih_l0": (3 * hidden, hidden),
               "gru.weight_hh_l0": (3 * hidden, hidden), "out.weight": (bands + 1, hidden)}
     for name, shape in shapes.items():
         if sd[name].shape != shape:
@@ -135,18 +111,13 @@ def export(args):
     if np.abs(rot - sd["rot"]).max() > 1e-6:
         sys.exit("the checkpoint's rotator is not --rotator-stages / --rotator-hz")
 
-    if wide:
-        bands_or_taps = [proto.FC]
-    else:
-        taps_in, taps = one_sided_taps(args.input_low, args.input_high, args.input_taps), sd["h"]
-        bands_or_taps = [np.stack([t.real, t.imag], 1) for t in (taps_in, taps)]
-    payload = [sd["win"], sd["B"], sd["BE"], sd["g0"], *bands_or_taps,
+    payload = [sd["win"], sd["B"], sd["BE"], sd["g0"], proto.FC,
                sd["inp.weight"], sd["inp.bias"], sd["gru.weight_ih_l0"], sd["gru.weight_hh_l0"],
                sd["gru.bias_ih_l0"], sd["gru.bias_hh_l0"], sd["out.weight"], sd["out.bias"]]
     body = packed_dimensions(args, proto, sd)
     body += b"".join(np.ascontiguousarray(p, dtype="<f4").tobytes() for p in payload)
     digest = hashlib.sha256(body).digest()
-    data = b"AECLARTY" + struct.pack("<2I", FORMAT_VERSION, HEADER_BYTES[WIDE if wide else NARROW])
+    data = b"AECLARTY" + struct.pack("<2I", FORMAT_VERSION, HEADER_BYTES)
     data += digest + body
     with open(args.output, "wb") as f:
         f.write(data)
@@ -167,10 +138,10 @@ def load_prototype(path, window, bands):
     spec = importlib.util.spec_from_file_location("clarity_prototype", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    missing = [n for n in ("H", "HOLD", "LEAK", "FLOOR_DB") if not hasattr(module, n)]
+    missing = [n for n in ("FC", "H", "HOLD", "LEAK", "FLOOR_DB") if not hasattr(module, n)]
     if missing:
-        sys.exit(f"{path} has no {', '.join(missing)}: the native stage runs the leaking level "
-                 "tracker (model2.py on)")
+        sys.exit(f"{path} has no {', '.join(missing)}: the native stage runs the 16 kHz "
+                 "network with a passband (model3.py)")
     return module
 
 
@@ -218,15 +189,13 @@ def limit_envelope(z, look=96):
 
 def input_taps(proto, args, band):
     """The prototype's band-pass ahead of the network, as its runner builds it."""
-    low, high = args.input_low, args.input_high
-    if band:
-        low = max(WIDE_LITERALS["floor"], band[0] - WIDE_LITERALS["margin"])
-        high = band[1] + WIDE_LITERALS["margin"]
+    low = max(LITERALS["floor"], band[0] - LITERALS["margin"])
+    high = band[1] + LITERALS["margin"]
     return proto.ssb(low, high, args.input_taps)
 
 
 def run_with_change(proto, net, x, args, drive, old, new, at):
-    """The wide prototype's gains() and forward(), with the passband changing at
+    """The prototype's gains() and forward(), with the passband changing at
     48 kHz sample `at` the way the native stage does it: from the first hop that
     completes there, one hop's fade from the old filters to the new, the network
     and every filter history going on. The prototype has one passband a run, so
@@ -265,7 +234,7 @@ def run_with_change(proto, net, x, args, drive, old, new, at):
     E = (X.abs() ** 2) @ net.BE / (W * proto.Q)
     frames, switch = E.shape[1], first // H + 1
 
-    c = WIDE_LITERALS
+    c = LITERALS
     mask, weight = torch.zeros(frames, NB), torch.zeros(frames, NB)
     index, edges = torch.zeros(frames, NB, dtype=torch.long), torch.zeros(frames, 2)
     for (lo, hi), span in ((old, slice(0, switch)), (new, slice(switch, None))):
@@ -320,10 +289,8 @@ def reference(args):
 
     torch.set_num_threads(1)
     proto, sd = load(args)
-    wide, ratio = is_wide(proto), 48000 // proto.FR
-    if (args.passband or args.change) and not wide:
-        sys.exit("a narrow network has one passband")
-    band = tuple(args.passband or (proto.LO, proto.HI)) if wide else None
+    ratio = 48000 // proto.FR
+    band = tuple(args.passband or (proto.LO, proto.HI))
     net = proto.Net(sd["inp.weight"].shape[0], args.look)
     net.load_state_dict(sd)
     real, cplx = torch.float32, torch.complex64
@@ -357,22 +324,20 @@ def reference(args):
         if change:
             z = run_with_change(proto, net, low, args, drive, band, change[1], change[0])
         else:
-            kw = dict(lo=band[0], hi=band[1]) if wide else {}
             z = net(proto.fconv(low, taps_in, len(taps_in) // 2), amt=args.amount, drive=drive,
-                    passes=args.passes, **kw)[0]
+                    passes=args.passes, lo=band[0], hi=band[1])[0]
         z = z[0].numpy()
     # Up as the native stage does it, with a deeper stop band than the prototype's.
-    # 121 taps at either rate.
     out = limit_envelope(signal.resample_poly(
         z.astype(np.complex128), ratio, 1,
         window=signal.firwin(121, 1 / ratio, window=("kaiser", 9.0)))).real
     stored = x if args.input else x[:0]
     with open(args.output, "wb") as f:
-        f.write((b"AECLREF2" if wide else b"AECLREF1")
+        f.write(b"AECLREF2"
                 + struct.pack("<4If", len(x), len(stored), len(z), args.stride, args.amount))
-        if wide:  # passband, the 48 kHz sample at which it changes (0: never), the new one
-            f.write(struct.pack("<5I", *map(int, band), change[0] if change else 0,
-                                *map(int, change[1] if change else band)))
+        # The passband, the 48 kHz sample at which it changes (0: never), the new one.
+        f.write(struct.pack("<5I", *map(int, band), change[0] if change else 0,
+                            *map(int, change[1] if change else band)))
         f.write(np.ascontiguousarray(stored, dtype="<f4").tobytes())
         f.write(np.stack([z.real, z.imag], 1).astype("<f4").tobytes())
         f.write(np.ascontiguousarray(out[::args.stride], dtype="<f4").tobytes())
@@ -382,25 +347,19 @@ def reference(args):
 
 def verify(args):
     proto, sd = load(args)
-    wide = is_wide(proto)
     with open(args.weights, "rb") as f:
-        header = f.read(HEADER_BYTES[WIDE if wide else NARROW])
+        header = f.read(HEADER_BYTES)
     ok = True
     if header[:8] != b"AECLARTY" or struct.unpack("<I", header[8:12])[0] != FORMAT_VERSION:
         sys.exit(f"{args.weights}: not a version {FORMAT_VERSION} weight file")
     names = ("architecture", "rate", "W", "H", "NB", "hid", "look", "passes", "rotator stages",
              "input taps", "clip taps", "rotator Hz", "drive", "start level", "gate", "attack",
-             "release", "hold", "leak", "floor")
-    layout = "<11I9f"
-    if wide:
-        names += ("reference low", "reference high", "low scale", "high scale", "max high",
-                  "top band dB", "band below", "band above", "min bands", "input margin",
-                  "input floor", "Kaiser beta", "power divisor")
-        layout += "13f"
+             "release", "hold", "leak", "floor", "reference low", "reference high", "low scale",
+             "high scale", "max high", "top band dB", "band below", "band above", "min bands",
+             "input margin", "input floor", "Kaiser beta", "power divisor")
+    layout = "<11I22f"
     if len(header) != struct.calcsize(layout) + 48:
         sys.exit(f"{args.weights}: too short")
-    if struct.unpack("<I", header[48:52])[0] != (WIDE if wide else NARROW):
-        sys.exit(f"{args.weights} and {args.model} are not the same architecture")
     for name, got, want in zip(names, struct.unpack(layout, header[48:]),
                                struct.unpack(layout, packed_dimensions(args, proto, sd))):
         if got != want:
@@ -408,14 +367,11 @@ def verify(args):
             ok = False
     with tempfile.TemporaryDirectory() as folder:
         args.output, args.double, args.stride = os.path.join(folder, "verify.ref"), False, 1
-        runs = [(amount, None, None) for amount in (1.0, 0.5)]
-        if wide:
-            runs = [(amount, band, None) for band in VERIFY_PASSBANDS for amount in (1.0, 0.5)]
-            runs += [(1.0, old, (1.5, *new)) for old, new in VERIFY_CHANGES]
+        runs = [(amount, band, None) for band in VERIFY_PASSBANDS for amount in (1.0, 0.5)]
+        runs += [(1.0, old, (1.5, *new)) for old, new in VERIFY_CHANGES]
         for args.amount, args.passband, args.change in runs:
-            if wide:
-                print(f"passband {args.passband}, amount {args.amount}"
-                      + (f", {args.change[1:]} from {args.change[0]} s" if args.change else ""))
+            print(f"passband {args.passband}, amount {args.amount}"
+                  + (f", {args.change[1:]} from {args.change[0]} s" if args.change else ""))
             reference(args)
             sys.stdout.flush()
             ok &= subprocess.run([args.native, "--parity", args.weights,
@@ -432,8 +388,7 @@ def random_net(args):
     net = proto.Net(args.hid, args.look)
     torch.nn.init.normal_(net.out.weight, std=0.8)
     torch.nn.init.normal_(net.out.bias, std=0.5)
-    if is_wide(proto):
-        torch.nn.init.normal_(net.g0, std=4.0)
+    torch.nn.init.normal_(net.g0, std=4.0)
     torch.save(net.state_dict(), args.output)
 
 
@@ -448,9 +403,7 @@ def main():
         p.add_argument("--look", type=int, required=True)
         p.add_argument("--drive", type=float, required=True)
         p.add_argument("--passes", type=int, required=True)
-        p.add_argument("--input-low", type=float, default=100.0)
-        p.add_argument("--input-high", type=float, default=2950.0)
-        p.add_argument("--input-taps", type=int, help="default 81 narrow, 161 wide")
+        p.add_argument("--input-taps", type=int, default=161)
         p.add_argument("--rotator-stages", type=int, default=6)
         p.add_argument("--rotator-hz", type=float, default=338.0)
 
@@ -480,8 +433,8 @@ def main():
     p.add_argument("--model", required=True)
     p.add_argument("--hid", type=int, default=12)
     p.add_argument("--look", type=int, default=1)
-    p.add_argument("--window", type=int, default=192)
-    p.add_argument("--bands", type=int, default=24)
+    p.add_argument("--window", type=int, default=384)
+    p.add_argument("--bands", type=int, default=34)
     p.add_argument("--seed", type=int, default=1)
     p.set_defaults(run=random_net)
 

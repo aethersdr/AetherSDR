@@ -84,8 +84,8 @@ public:
         bool operator==(const Band&) const = default;
     };
     // The radio's transmit filter in audio Hz; high <= low means unknown. Any
-    // thread but the audio thread, also while running. With wide weights the
-    // stage sends bandInside() of it; narrow ones send their one band.
+    // thread but the audio thread, also while running. The stage sends
+    // bandInside() of it.
     void setRadioFilter(int lowHz, int highHz);
     Band radioFilter() const noexcept;  // as set
     // Sends this band instead, until the next setRadioFilter().
@@ -100,7 +100,6 @@ public:
     [[nodiscard]] static Band bandInside(Band filter, Band reference, int maxHighHz) noexcept;
     // False when the filter's top edge is more than kPassbandMarginHz above
     // the highest the weights can send: the stage would narrow an eSSB signal.
-    // Narrow weights still take ordinary SSB filters, up to 3.3 kHz.
     static constexpr int kPassbandMarginHz = 500;
     bool coversRadioFilter() const noexcept;
 

@@ -98,7 +98,7 @@ private slots:
     void theCompressorSaysItsPhaseStandsBy();
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
-    void wideWeightsFollowTheFilter();
+    void theBandFollowsTheFilter();
     void theRowShowsStateAndAmount();
     void theRowAndThePageSayWhatItDoes();
     void theDialIsAMouseAndWheelSlider();
@@ -335,44 +335,30 @@ void TxAetherVoiceUiTest::aWideFilterKeepsItOutAndSaysSo()
 {
     Window w;
     QVERIFY(w.complete());
-    QCOMPARE(w.audio.loadClientClarityData(
-                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/small.bin")),
-             AudioEngine::ClarityData::Ready);  // one band, whatever ships
-    const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
-    QVERIFY(sent.highHz > sent.lowHz);
-    w.audio.setTxAudioPassband(50, 4000);
+    w.audio.setTxAudioPassband(50, 8000);
     // Before it is switched on, the page already names the limit.
-    QVERIFY(w.status->text().contains(QStringLiteral("limits transmit audio to %1 kHz")
-                                          .arg(sent.highHz / 1000.0)));
+    QVERIFY(w.status->text().contains(QStringLiteral("limits transmit audio to 6 kHz")));
     w.box->click();
     QVERIFY(!w.audio.clientClarityTxRuns());
     QVERIFY(w.audio.clientClarityTxEnabled());
     QVERIFY(!w.warning->isHidden());
-    QVERIFY(w.warning->text().contains(QStringLiteral("4 kHz")));
+    QVERIFY(w.warning->text().contains(QStringLiteral("8 kHz")));
     QVERIFY(w.warning->text().contains(QStringLiteral("standing by")));
     QVERIFY(w.tab->text().contains(QStringLiteral("Standing by")));
-    // An ordinary SSB filter is let through, and the narrowing still said.
-    w.audio.setTxAudioPassband(50, 3300);
+    // A little too wide is let through, and the narrowing still said.
+    w.audio.setTxAudioPassband(50, 6500);
     QVERIFY(w.audio.clientClarityTxRuns());
     QVERIFY(w.warning->isHidden());
-    QVERIFY(w.status->text().contains(QStringLiteral("3.3 kHz")));
-    w.audio.setTxAudioPassband(100, sent.highHz);
+    QVERIFY(w.status->text().contains(QStringLiteral("6.5 kHz")));
+    w.audio.setTxAudioPassband(100, 2900);
     QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
 }
 
-void TxAetherVoiceUiTest::wideWeightsFollowTheFilter()
+void TxAetherVoiceUiTest::theBandFollowsTheFilter()
 {
     Window w;
     QVERIFY(w.complete());
     w.box->click();
-    QCOMPARE(w.audio.loadClientClarityData(
-                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/small.bin")),
-             AudioEngine::ClarityData::Ready);  // one band, whatever ships
-    w.audio.setTxAudioPassband(50, 6000);
-    QVERIFY(!w.audio.clientClarityTxRuns());
-    QCOMPARE(w.audio.loadClientClarityData(
-                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/wide.bin")),
-             AudioEngine::ClarityData::Ready);
     w.audio.setTxAudioPassband(50, 6001);
     QVERIFY(w.audio.clientClarityTxRuns());
     QVERIFY(w.warning->isHidden());
@@ -382,9 +368,6 @@ void TxAetherVoiceUiTest::wideWeightsFollowTheFilter()
     w.audio.setTxAudioPassband(100, 2900);
     QVERIFY(w.status->text().contains(QStringLiteral("215–2820 Hz")));
     QVERIFY(w.amount->grab().toImage() != full);  // the scale moved
-    w.audio.setTxAudioPassband(50, 8000);
-    QVERIFY(!w.audio.clientClarityTxRuns());
-    QVERIFY(w.warning->text().contains(QStringLiteral("6 kHz")));
 }
 
 void TxAetherVoiceUiTest::theRowShowsStateAndAmount()

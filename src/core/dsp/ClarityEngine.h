@@ -1,6 +1,6 @@
 #pragma once
 
-// The signal path of ClientClarity: 48 kHz audio down to 8 or 16 kHz, a one-sided
+// The signal path of ClientClarity: 48 kHz audio down to 16 kHz, a one-sided
 // (complex) band-pass, a short-time spectrum whose band gains a small causal
 // recurrent network sets once per hop, a phase rotator, a drive gain, a loop
 // of envelope clip and band-pass, back up to 48 kHz, and a look-ahead envelope
@@ -39,13 +39,10 @@ struct ClarityPassband {
 
 struct ClarityModel {
     static constexpr std::uint32_t kFormatVersion = 2;
-    // Narrow: 8 kHz inside, one passband, in the file as filter taps. Wide:
     // 16 kHz inside, any passband up to maxHighHz, designed by passbandFor().
-    static constexpr std::uint32_t kNarrow = 1;
-    static constexpr std::uint32_t kWide = 2;
+    static constexpr std::uint32_t kArchitecture = 2;
+    static constexpr int kSampleRate = 16000;
 
-    std::uint32_t architecture{kNarrow};
-    int sampleRate{8000};  // inside
     int window{0};       // samples at that rate
     int hop{0};
     int bands{0};
@@ -55,12 +52,12 @@ struct ClarityModel {
     int rotatorStages{0};
     double rotatorHz{0.0};
     double driveDb{0.0}; // the drive the weights were trained with
-    // The narrow network's only passband; the wide one's reference, at which
-    // the edge features are 0. Edges are where the last band-pass is 6 dB down.
+    // The passband at which the edge features are 0. Edges are where the last
+    // band-pass is 6 dB down.
     ClarityPassband reference;
 
-    // Wide only: the constants it was trained with.
-    struct Wide {
+    // How a passband sets the filters and the active bands, as trained.
+    struct PassbandRule {
         double lowScaleHz{0.0};      // edge features: (edge - reference) / scale
         double highScaleHz{0.0};
         double maxHighHz{0.0};
@@ -75,14 +72,9 @@ struct ClarityModel {
         int clipTaps{0};
         std::vector<float> bandHz;   // band centers
     };
-    Wide wide;
+    PassbandRule rule;
     double powerDivisor{1.0};        // of a band's power, on top of the window
-    double maxHighHz() const noexcept
-    {
-        return architecture == kWide ? wide.maxHighHz : reference.highHz;
-    }
-    // The filters and bands for a passband; the reference one when narrow.
-    // Allocates.
+    // The filters and bands for a passband, clamped to maxHighHz. Allocates.
     [[nodiscard]] ClarityPassband passbandFor(int lowHz, int highHz) const;
 
     // The speech level the gains are relative to, in mean band power. A hop
@@ -111,7 +103,7 @@ struct ClarityModel {
     std::vector<float> outputWeights, outputBias;   // (bands+1) x hidden
 
     int bins() const noexcept { return window / 2 + 1; }
-    int features() const noexcept { return 2 * bands + (architecture == kWide ? 3 : 1); }
+    int features() const noexcept { return 2 * bands + 3; }
 
     // Null, with the reason in *error, unless the bytes are a whole, intact
     // file whose every dimension is in range and every value finite.
@@ -121,10 +113,11 @@ struct ClarityModel {
 
 class ClarityEngine {
 public:
-    static constexpr int kMaxRatio = 6;  // 48 kHz to 8 kHz
-    // Down, the prototype's: ten samples of the lower rate each way. Up, the
-    // same length at either rate, so the wide one's is the steeper.
-    static constexpr int kResamplerTaps = 2 * 10 * kMaxRatio + 1;
+    static constexpr int kRatio = 48000 / ClarityModel::kSampleRate;
+    // Down, the prototype's: ten inside samples each way. Up, twice that, for
+    // steeper edges.
+    static constexpr int kDownTaps = 2 * 10 * kRatio + 1;
+    static constexpr int kUpTaps = 2 * 20 * kRatio + 1;
     static constexpr int kLimiterLookahead = 96;  // 2 ms at 48 kHz
 
     struct Sample {
@@ -160,16 +153,15 @@ public:
     Sample tick(double x) noexcept;
 
     int latencyFrames() const noexcept;
-    int ratio() const noexcept { return m_ratio; }  // 48 kHz to the inside rate
     // The inside sample ahead of the up-sampler and the limiter, new on every
-    // ratio()-th tick from the first.
+    // kRatio-th tick from the first.
     Sample baseband() const noexcept { return m_baseband; }
 
     // Fills `live` from the newest hop. Audio thread.
     void readLive(ClarityLive& live) const noexcept;
 
 private:
-    static constexpr int kPolyphaseTaps = (kResamplerTaps + 2) / 3;  // at the lowest ratio
+    static constexpr int kPolyphaseTaps = (kUpTaps + kRatio - 1) / kRatio;
     static constexpr int kLimiterWindow = kLimiterLookahead + 1;
     static constexpr int kLimiterBox = kLimiterLookahead / 2 + 1;
 
@@ -211,11 +203,9 @@ private:
     bool m_passChanges{false};      // m_passNext takes over in the next hop
 
     // 48 kHz <-> inside
-    int m_ratio{kMaxRatio};
-    int m_downCount{kResamplerTaps};
-    std::array<double, kResamplerTaps> m_downTaps{};
-    std::array<double, kResamplerTaps> m_upTaps{};
-    std::array<double, 2 * kResamplerTaps> m_downHistory{};
+    std::array<double, kDownTaps> m_downTaps{};
+    std::array<double, kUpTaps> m_upTaps{};
+    std::array<double, 2 * kDownTaps> m_downHistory{};
     int m_downPos{0};
     std::array<double, 2 * kPolyphaseTaps> m_upRe{};
     std::array<double, 2 * kPolyphaseTaps> m_upIm{};
@@ -243,7 +233,6 @@ private:
     int m_closedHops{0};
     bool m_speech{false};
     double m_levelDb{0.0};         // the level the newest gains are relative to
-    std::vector<float> m_bandHz;
     std::vector<float> m_bandPower, m_bandDb, m_lastBandDb, m_features, m_projected;
     std::vector<float> m_state, m_gateInput, m_gateHidden, m_networkOut, m_gainDb;
 

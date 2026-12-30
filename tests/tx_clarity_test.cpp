@@ -89,32 +89,29 @@ void seal(QByteArray& bytes)
 }
 
 struct Shape {
-    int window{192};
-    int hop{64};
-    int bands{24};
+    int window{384};
+    int hop{128};
+    int bands{34};
     int hidden{32};
     int look{1};
     int passes{3};
     int rotatorStages{6};
     float driveDb{10.0f};
     float leakDbPerSecond{20.0f};
-    double lowHz{200.0};
-    double highHz{2850.0};
-    bool wide{false};  // 16 kHz inside, any passband
 };
 
-constexpr Shape kWideShape{384, 128, 34, 32, 1, 3, 0, 10.0f, 20.0f, 0.0, 0.0, true};
+constexpr Shape kNoRotator{384, 128, 34, 32, 1, 3, 0};
 
-// The constants the wide prototype was written with, in header order.
-constexpr std::array<float, 13> kWideConstants{215.0f, 2820.0f, 200.0f, 3150.0f, 6000.0f, 7.13f, 60.0f,
+// The constants the prototype was written with, in header order.
+constexpr std::array<float, 13> kConstants{215.0f, 2820.0f, 200.0f, 3150.0f, 6000.0f, 7.13f, 60.0f,
                                                90.0f, 3.0f, 100.0f, 20.0f, 5.0f, 2.0f};
-constexpr int kWideFieldsAt = 20;  // in 32-bit words from offset 48
+constexpr int kConstantsAt = 20;  // in 32-bit words from offset 48
 
 // An untrained network of any shape, with the prototype's window, band and
 // filter formulas (near enough: only the fixture has to match it).
 QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
 {
-    const double rate = s.wide ? 16000.0 : 8000.0;
+    constexpr double rate = ClarityModel::kSampleRate;
     std::vector<float> p;
     for (int i = 0; i < s.window; ++i) {
         p.push_back(static_cast<float>(
@@ -124,7 +121,7 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
     std::vector<double> hat(static_cast<std::size_t>(bins * s.bands));
     std::vector<double> sum(static_cast<std::size_t>(s.bands));
     for (int k = 0; k < bins; ++k) {
-        const double at = std::clamp((k * rate / s.window - 150.0) / (s.wide ? 6000.0 : 2750.0), 0.0, 1.0)
+        const double at = std::clamp((k * rate / s.window - 150.0) / 6000.0, 0.0, 1.0)
             * (s.bands - 1);
         for (int b = 0; b < s.bands; ++b) {
             const double v = std::max(0.0, 1.0 - std::fabs(at - b));
@@ -142,34 +139,10 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
     for (int b = 0; b < s.bands; ++b) {
         p.push_back(static_cast<float>(8.0 * b / s.bands - 4.0));
     }
-    constexpr int kTaps = 81;
-    const auto taps = [&p](double lo, double hi, double gain) {
-        std::vector<double> h(kTaps);
-        double dc = 0.0;
-        for (int i = 0; i < kTaps; ++i) {
-            const double t = i - kTaps / 2;
-            const double x = kPi * (hi - lo) * t / 8000.0;
-            h[static_cast<std::size_t>(i)] = (i == kTaps / 2 ? 1.0 : std::sin(x) / x)
-                * (0.54 + 0.46 * std::cos(2.0 * kPi * t / (kTaps - 1)));
-            dc += h[static_cast<std::size_t>(i)];
-        }
-        for (int i = 0; i < kTaps; ++i) {
-            const double phase = kPi * (lo + hi) * (i - kTaps / 2) / 8000.0;
-            p.push_back(static_cast<float>(gain * h[static_cast<std::size_t>(i)] / dc
-                                           * std::cos(phase)));
-            p.push_back(static_cast<float>(gain * h[static_cast<std::size_t>(i)] / dc
-                                           * std::sin(phase)));
-        }
-    };
-    if (s.wide) {
-        for (int b = 0; b < s.bands; ++b) {
-            p.push_back(static_cast<float>(150.0 + 6000.0 * b / (s.bands - 1)));
-        }
-    } else {
-        taps(100.0, 2950.0, 2.0);
-        taps(s.lowHz, s.highHz, 1.0);
+    for (int b = 0; b < s.bands; ++b) {
+        p.push_back(static_cast<float>(150.0 + 6000.0 * b / (s.bands - 1)));
     }
-    const int learned = s.hidden * (2 * s.bands + (s.wide ? 3 : 1)) + s.hidden
+    const int learned = s.hidden * (2 * s.bands + 3) + s.hidden
         + 2 * (3 * s.hidden * s.hidden + 3 * s.hidden) + (s.bands + 1) * (s.hidden + 1);
     std::uint32_t rng = 1;
     for (int i = 0; i < learned; ++i) {
@@ -177,14 +150,14 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
         p.push_back(weightScale * (static_cast<float>(rng >> 8) / 8388608.0f - 1.0f));
     }
 
-    const qsizetype header = s.wide ? 180 : 128;
+    constexpr qsizetype header = 180;
     QByteArray bytes(header + static_cast<qsizetype>(p.size()) * 4, '\0');
     std::memcpy(bytes.data(), "AECLARTY", 8);
     qToLittleEndian<quint32>(ClarityModel::kFormatVersion, bytes.data() + 8);
     qToLittleEndian<quint32>(static_cast<quint32>(header), bytes.data() + 12);
-    const int tapCount = s.wide ? 161 : kTaps;
-    const std::array<int, 11> fields{s.wide ? 2 : 1, static_cast<int>(rate), s.window, s.hop, s.bands,
-                                     s.hidden, s.look, s.passes, s.rotatorStages, tapCount, tapCount};
+    const std::array<int, 11> fields{ClarityModel::kArchitecture, ClarityModel::kSampleRate,
+                                     s.window, s.hop, s.bands, s.hidden, s.look, s.passes,
+                                     s.rotatorStages, 161, 161};
     for (std::size_t i = 0; i < fields.size(); ++i) {
         putU32(bytes, static_cast<int>(i), static_cast<quint32>(fields[i]));
     }
@@ -202,8 +175,8 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
     for (std::size_t i = 0; i < p.size(); ++i) {
         putFloat(header + 4 * static_cast<qsizetype>(i), p[i]);
     }
-    for (std::size_t i = 0; s.wide && i < kWideConstants.size(); ++i) {
-        putFloat(48 + 4 * (kWideFieldsAt + static_cast<qsizetype>(i)), kWideConstants[i]);
+    for (std::size_t i = 0; i < kConstants.size(); ++i) {
+        putFloat(48 + 4 * (kConstantsAt + static_cast<qsizetype>(i)), kConstants[i]);
     }
     seal(bytes);
     return bytes;
@@ -307,7 +280,7 @@ struct Parity {
     Error output;
 };
 
-// Runs a reference's input through the engine (its 8 kHz signal against the
+// Runs a reference's input through the engine (its inside signal against the
 // prototype's) and through the stage (its output against the prototype's,
 // up-sampled and limited). The reference's delays are all zero, so the same
 // numbers also prove the stage's reported delay.
@@ -316,10 +289,8 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
     Parity result;
     QString error;
     const auto model = ClarityModel::parse(weights, &error);
-    const bool wide = model && model->architecture == ClarityModel::kWide;
-    const qsizetype header = wide ? 48 : 28;
-    if (!model || ref.size() < header
-        || std::memcmp(ref.constData(), wide ? "AECLREF2" : "AECLREF1", 8) != 0) {
+    constexpr qsizetype header = 48;
+    if (!model || ref.size() < header || std::memcmp(ref.constData(), "AECLREF2", 8) != 0) {
         return result;
     }
     const auto u32 = [&ref](qsizetype at) {
@@ -346,12 +317,11 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
 
     // The passband, and the one it changes to on the way.
     const auto passband = [&](qsizetype field) {
-        return wide ? model->passbandFor(static_cast<int>(u32(field)), static_cast<int>(u32(field + 4)))
-                    : model->reference;
+        return model->passbandFor(static_cast<int>(u32(field)), static_cast<int>(u32(field + 4)));
     };
     const auto first = passband(28);
     const auto second = passband(40);
-    const std::size_t changeAt = wide && u32(36) > 0 ? u32(36) : frames * 2;
+    const std::size_t changeAt = u32(36) > 0 ? u32(36) : frames * 2;
 
     // The prototype cuts its signal to the file's length after every filter,
     // where a stream has the ringing before the start and past the end, so
@@ -359,8 +329,8 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
     const std::size_t baseEdge = static_cast<std::size_t>(model->window + model->lookahead * model->hop)
         + static_cast<std::size_t>(model->passes) * (first.clipTapsRe.size() / 2);
     ClarityEngine engine(model, first);
-    const auto ratio = static_cast<std::size_t>(engine.ratio());
-    const std::size_t outEdge = ratio * baseEdge + ClarityEngine::kResamplerTaps / 2
+    constexpr auto ratio = static_cast<std::size_t>(ClarityEngine::kRatio);
+    const std::size_t outEdge = ratio * baseEdge + ClarityEngine::kUpTaps / 2
         + ClarityEngine::kLimiterLookahead;
     if (baseCount <= 2 * baseEdge || frames <= 2 * outEdge) {
         return result;
@@ -368,8 +338,8 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
     engine.setAmount(static_cast<double>(amount));
     engine.setDriveDb(static_cast<double>(ClientClarity::driveFraction(amount)) * model->driveDb);
     const std::size_t baseDelay = static_cast<std::size_t>(
-        (engine.latencyFrames() - ClarityEngine::kLimiterLookahead - ClarityEngine::kResamplerTaps / 2)
-        / engine.ratio());
+        (engine.latencyFrames() - ClarityEngine::kLimiterLookahead - ClarityEngine::kUpTaps / 2)
+        / ClarityEngine::kRatio);
     for (std::size_t i = 0; i < ratio * (baseCount + baseDelay); ++i) {
         if (i == changeAt) {
             engine.setPassband(second);
@@ -410,31 +380,20 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
 }
 
 // The reference is the prototype as it runs, in 32-bit floats. Its own rounding
-// is 1e-6 to 1e-5 of full scale (against the same code in 64 bits), so 1e-4
-// (-80 dB) passes rounding on any compiler and fails any difference in the
-// algorithm.
-constexpr double kTolerance = 1.0e-4;
-// The wide fixture is quieter inside: 2e-6 as committed.
-constexpr double kWideTolerance = 3.0e-5;
+// is 2e-6 of full scale here, so 3e-5 (-90 dB) passes rounding on any compiler
+// and fails any difference in the algorithm.
+constexpr double kTolerance = 3.0e-5;
 
 void testParity()
 {
+    // From 215-2820 to 100-6000 Hz half way.
     const Parity p = compareWithReference(fixture("small.bin"), fixture("small.ref"));
     report("the fixture loads and runs", p.ran);
-    report("8 kHz signal equals the prototype's, sample for sample",
+    report("16 kHz signal equals the prototype's, through a passband change",
            p.ran && p.base.worst < kTolerance, fmt("worst %.2e rms %.2e", p.base.worst, p.base.rms()));
     report("48 kHz output equals the prototype's, at the reported delay",
            p.ran && p.output.worst < kTolerance,
            fmt("worst %.2e rms %.2e", p.output.worst, p.output.rms()));
-
-    // From 215-2820 to 100-6000 Hz half way.
-    const Parity w = compareWithReference(fixture("wide.bin"), fixture("wide.ref"));
-    report("the wide fixture loads and runs", w.ran);
-    report("wide: 16 kHz signal equals the prototype's, through a passband change",
-           w.ran && w.base.worst < kWideTolerance, fmt("worst %.2e rms %.2e", w.base.worst, w.base.rms()));
-    report("wide: 48 kHz output equals the prototype's, at the reported delay",
-           w.ran && w.output.worst < kWideTolerance,
-           fmt("worst %.2e rms %.2e", w.output.worst, w.output.rms()));
 }
 
 void testBlockSizes()
@@ -470,9 +429,7 @@ void testBlockSizes()
 
 void testLatency()
 {
-    report("the delays are the documented ones",
-           makeStage(makeWeights({}))->latencyFrames() == 2712
-               && makeStage(makeWeights(kWideShape))->latencyFrames() == 2682);
+    report("the delay is the documented one", makeStage(makeWeights({}))->latencyFrames() == 2682);
     // Amount 0 and no rotator: only linear-phase filters are left, so the
     // output is the input, delayed.
     std::vector<float> input(24000, 0.0f);
@@ -481,10 +438,11 @@ void testLatency()
         const double phase = 2.0 * kPi * (600.0 * t * 0.25 + 0.5 * 1500.0 * t * t * 0.25);
         input[i] = static_cast<float>(0.1 * std::pow(std::sin(kPi * t), 2.0) * std::sin(phase));
     }
-    const Shape shapes[] = {{192, 64, 24, 32, 1, 3, 0}, {192, 64, 24, 32, 0, 1, 0},
-                            {128, 64, 16, 8, 2, 4, 0},  {256, 64, 32, 48, 1, 2, 0},
-                            {240, 80, 20, 24, 3, 3, 0}, kWideShape,
-                            {512, 128, 40, 16, 0, 1, 0, 10.0f, 20.0f, 0.0, 0.0, true}};
+    const Shape shapes[] = {kNoRotator,
+                            {384, 128, 24, 32, 0, 1, 0},
+                            {256, 128, 16, 8, 2, 4, 0},
+                            {480, 160, 20, 24, 3, 3, 0},
+                            {512, 128, 40, 16, 0, 2, 0}};
     for (const Shape& s : shapes) {
         auto stage = makeStage(makeWeights(s), 0.0f);
         const int reported = stage->latencyFrames();
@@ -770,15 +728,15 @@ double spillDb(ClientClarity& stage, double secondHz, int from)
 
 void testSpectrum()
 {
-    // The images of the 8 kHz signal start at 5.1 kHz, of the 16 kHz one at 9.8.
-    const auto narrow = makeStage(makeWeights({}, 0.0f));
-    double dbc = spillDb(*narrow, 1900.0, 0);
+    const auto stage = makeStage(makeWeights(kNoRotator, 0.0f));
+    double dbc = spillDb(*stage, 1900.0, 0);
     report("two tones leave nothing above -70 dBc outside the sent band", dbc < -70.0,
            fmt("%.1f dBc", dbc));
-    const auto wide = makeStage(makeWeights(kWideShape, 0.0f));
-    wide->setPassband(100, 6000);
-    dbc = spillDb(*wide, 5300.0, 6200);
-    report("wide, to 6 kHz: nothing above -60 dBc from 6.2 kHz on", dbc < -60.0, fmt("%.1f dBc", dbc));
+    // The images of the 16 kHz signal start at 9.8 kHz.
+    stage->setPassband(100, 6000);
+    dbc = spillDb(*stage, 5300.0, 6200);
+    report("sending to 6 kHz: nothing above -70 dBc from 6.2 kHz on", dbc < -70.0,
+           fmt("%.1f dBc", dbc));
 }
 
 void testReset()
@@ -810,7 +768,7 @@ double largestStep(const std::vector<float>& x, std::size_t from, std::size_t to
 // a tone passes at its own level, so what the switches do to it stands out.
 std::vector<float> runSwitches(ClientClarity& s, std::vector<float> x)
 {
-    s.loadWeights(makeWeights({192, 64, 24, 32, 1, 3, 0}), QStringLiteral("a"));
+    s.loadWeights(makeWeights(kNoRotator), QStringLiteral("a"));
     s.setAmount(0.0f);
     s.setOutputDb(0.0f);
     s.prepare(kRate);
@@ -818,7 +776,7 @@ std::vector<float> runSwitches(ClientClarity& s, std::vector<float> x)
         if (at == 24000) {
             s.setEnabled(true);
         } else if (at == 48000) {
-            s.loadWeights(makeWeights({256, 64, 32, 16, 1, 2, 0}), QStringLiteral("b"));
+            s.loadWeights(makeWeights({512, 128, 40, 16, 1, 2, 0}), QStringLiteral("b"));
         } else if (at == 72000) {
             s.setEnabled(false);
         }
@@ -831,10 +789,10 @@ void testSwitching()
 {
     const int before = ClientClarity::liveEngineCount();
     {
-        // 1000 Hz crests at every switch and comes out of the stage inverted
-        // (56.5 cycles late), so a cut between the two is as large as it gets.
+        // Comes out of either stage inverted (55.5 and 58.5 cycles late), so a
+        // cut between the two is as large as it gets.
         ClientClarity s;
-        const std::vector<float> tone = steadyTone(1000.0);
+        const std::vector<float> tone = steadyTone(55.5 * kRate / 2682.0);
         const std::vector<float> x = runSwitches(s, tone);
         const double natural = largestStep(tone, 0, tone.size());
         report("off, it returns the audio untouched and undelayed",
@@ -848,16 +806,16 @@ void testSwitching()
         quiet("new weights do not click", 48000);
         quiet("disabling does not click", 72000);
         report("the reported delay follows the new weights",
-               s.latencyFrames() == makeStage(makeWeights({256, 64, 32, 16, 1, 2, 0}))->latencyFrames());
+               s.latencyFrames() == makeStage(makeWeights({512, 128, 40, 16, 1, 2, 0}))->latencyFrames());
         s.collectRetiredEngines();
         report("the replaced engine is freed", ClientClarity::liveEngineCount() == before + 1);
     }
     report("no engine outlives its stage", ClientClarity::liveEngineCount() == before);
 
-    // 57 cycles in the first delay and 60 in the second: the crossfades add in
+    // 56 cycles in the first delay and 59 in the second: the crossfades add in
     // phase, so any dip is a gap.
     ClientClarity s;
-    const std::vector<float> x = runSwitches(s, steadyTone(57.0 * kRate / 2712.0));
+    const std::vector<float> x = runSwitches(s, steadyTone(56.0 * kRate / 2682.0));
     double quietest = 1.0;
     for (std::size_t at = 0; at + 48 <= x.size(); at += 48) {
         quietest = std::min(quietest, peakOf({x.begin() + static_cast<std::ptrdiff_t>(at),
@@ -868,7 +826,7 @@ void testSwitching()
 
     // A caller that skips the stage while it is off must not hear the audio it
     // held from before.
-    auto skipped = makeStage(makeWeights({192, 64, 24, 32, 1, 3, 0}), 0.0f);
+    auto skipped = makeStage(makeWeights(kNoRotator), 0.0f);
     std::vector<float> held = steadyTone(1000.0);
     held.resize(24000);
     run(*skipped, held);
@@ -878,7 +836,7 @@ void testSwitching()
     const std::vector<float> dry = after;
     run(*skipped, after);
     report("re-enabled after skipped blocks, it starts from the live audio",
-           std::equal(after.begin(), after.begin() + 2712, dry.begin())
+           std::equal(after.begin(), after.begin() + 2682, dry.begin())
                && largestStep(after, 1, 24000) < 1.1 * largestStep(dry, 1, 24000));
 }
 
@@ -897,12 +855,12 @@ void testAllocations()
     s->setEnabled(false);
     s->process(x.data() + 42000, 6000, 1);
     inCallback = false;
-    auto wide = makeStage(fixture("wide.bin"));
+    auto moving = makeStage(fixture("small.bin"));
     x = voice(48000);
     for (std::size_t at = 0; at < x.size(); at += 480) {
-        wide->setRadioFilter(100, 3000 + static_cast<int>(at / 20));
+        moving->setRadioFilter(100, 3000 + static_cast<int>(at / 20));
         inCallback = true;
-        wide->process(x.data() + at, 480, 1);
+        moving->process(x.data() + at, 480, 1);
         inCallback = false;
     }
     report("the audio path does not allocate", callbackAllocations == 0,
@@ -989,64 +947,39 @@ void testLiveReadingAcrossThreads()
 void testPassband()
 {
     auto s = makeStage(fixture("small.bin"));
-    const int top = s->outputBand().highHz;
-    const auto covers = [&](int low, int high) {
-        s->setRadioFilter(low, high);
-        return s->coversRadioFilter() && s->radioFilter() == ClientClarity::Band{low, high};
-    };
-    report("passband: unknown or narrower than the stage's is covered",
-           covers(0, 0) && covers(300, 2400) && covers(100, top)
-               && covers(100, top + ClientClarity::kPassbandMarginHz));
-    report("passband: a wider one is not",
-           !covers(100, top + ClientClarity::kPassbandMarginHz + 1) && !covers(50, 6000));
-    bool edges = true;
-    std::string found;
-    for (const auto& [low, high] : {std::pair{200, 2850}, std::pair{215, 2820},
-                                    std::pair{300, 2400}}) {
-        Shape shape;
-        shape.lowHz = low;
-        shape.highHz = high;
-        const auto b = makeStage(makeWeights(shape))->outputBand();
-        edges = edges && b.lowHz == low && b.highHz == high;
-        found += std::to_string(b.lowHz) + "-" + std::to_string(b.highHz) + " ";
-    }
-    report("passband: the sent band is the weight file's", edges, found);
     // Radio filter in, band sent.
     using Band = ClientClarity::Band;
     const std::pair<Band, Band> mapped[] = {
         {{0, 0}, {215, 2820}},       {{100, 2900}, {215, 2820}},  {{300, 2700}, {215, 2820}},
         {{50, 3300}, {165, 3220}},   {{100, 4000}, {215, 3920}},  {{0, 5000}, {115, 4920}},
         {{50, 6000}, {165, 5920}},   {{50, 6080}, {165, 6000}},   {{50, 6500}, {165, 6000}}};
-    auto wide = makeStage(fixture("wide.bin"));
     bool follows = true;
     for (const auto& [filter, sent] : mapped) {
-        wide->setRadioFilter(filter.lowHz, filter.highHz);
-        follows = follows && wide->outputBand() == sent && wide->coversRadioFilter();
+        s->setRadioFilter(filter.lowHz, filter.highHz);
+        follows = follows && s->outputBand() == sent && s->coversRadioFilter()
+            && s->radioFilter() == (filter.highHz > 0 ? filter : Band{});
     }
-    report("wide passband: inside the radio's filter, from the reference to 6 kHz", follows);
-    wide->setRadioFilter(50, 6501);
-    report("wide passband: a filter past 6.5 kHz is not covered", !wide->coversRadioFilter());
-    wide->setRadioFilter(100, 6000);
-    wide->setPassband(215, 2820);
-    report("wide passband: a band set directly does not make the filter too wide",
-           wide->outputBand() == Band{215, 2820} && wide->coversRadioFilter());
-    wide->setPassband(100, 9000);
-    report("wide passband: never above 6 kHz", wide->outputBand() == Band{100, 6000});
-    s->setRadioFilter(100, 3000);
-    report("a narrow file sends its one band whatever the filter", s->outputBand().highHz == top);
-    // The filter is known before the weights are.
-    s->setRadioFilter(100, 5000);
-    s->loadWeights(fixture("wide.bin"), QStringLiteral("wide"));
-    report("wide weights take up the filter set before them",
-           s->outputBand() == Band{215, 4920});
+    report("passband: inside the radio's filter, from the reference to 6 kHz", follows);
+    s->setRadioFilter(50, 6501);
+    report("passband: a filter past 6.5 kHz is not covered", !s->coversRadioFilter());
+    s->setRadioFilter(100, 6000);
+    s->setPassband(215, 2820);
+    report("passband: a band set directly does not make the filter too wide",
+           s->outputBand() == Band{215, 2820} && s->coversRadioFilter());
+    s->setPassband(100, 9000);
+    report("passband: never above 6 kHz", s->outputBand() == Band{100, 6000});
     ClientClarity empty;
+    empty.setRadioFilter(100, 5000);
     report("passband: no weights, no band", empty.outputBand().highHz == 0);
+    empty.loadWeights(fixture("small.bin"), QStringLiteral("small"));
+    report("passband: weights take up the filter set before them",
+           empty.outputBand() == Band{215, 4920});
 }
 
 // Changing the passband under a tone, as an operator dragging the filter does.
 void testPassbandChanges()
 {
-    auto s = makeStage(makeWeights(kWideShape), 0.0f);
+    auto s = makeStage(makeWeights(kNoRotator), 0.0f);
     const std::vector<float> tone = steadyTone(1000.0);
     std::vector<float> x = tone;
     int step = 0;
@@ -1067,28 +1000,28 @@ void testPassbandChanges()
            worst < 1.02 * natural && quietest > 0.49,
            fmt("step %.4f of the tone's, quietest %.3f", worst / natural, quietest));
 
-    // The other architecture, loaded while the narrow one plays.
-    auto swapped = makeStage(makeWeights({}), 0.0f);
+    // Other weights, loaded while the first ones play.
+    auto swapped = makeStage(makeWeights({512, 128, 40, 16, 1, 2, 0}), 0.0f);
     swapped->setRadioFilter(100, 5000);
     x = tone;
     callbackAllocations = 0;
     for (std::size_t at = 0; at < x.size(); at += 480) {
         if (at == 48000) {
-            swapped->loadWeights(makeWeights(kWideShape), QStringLiteral("wide"));
+            swapped->loadWeights(makeWeights(kNoRotator), QStringLiteral("other"));
         }
         inCallback = true;
         swapped->process(x.data() + at, 480, 1);
         inCallback = false;
     }
-    report("wide weights take over from narrow ones mid-stream, at the filter that is set",
+    report("weights loaded mid-stream take over at the filter that is set",
            swapped->outputBand() == ClientClarity::Band{215, 4920} && swapped->latencyFrames() == 2682
                && callbackAllocations == 0 && largestStep(x, 6000, x.size()) < 1.1 * natural,
            fmt("step %.4f of the tone's, delay %.0f", largestStep(x, 6000, x.size()) / natural,
                static_cast<double>(swapped->latencyFrames())));
 
     // The network goes on: nothing starts again from silence.
-    auto steady = makeStage(fixture("wide.bin"));
-    auto moved = makeStage(fixture("wide.bin"));
+    auto steady = makeStage(fixture("small.bin"));
+    auto moved = makeStage(fixture("small.bin"));
     std::vector<float> a = voice(96000);
     std::vector<float> b = a;
     run(*steady, a);
@@ -1118,7 +1051,7 @@ void testPassbandChanges()
     // Hostile audio while the filters move: still under the ceiling.
     double peak = 0.0;
     for (int kind = 0; kind < 3; ++kind) {
-        auto h = makeStage(fixture("wide.bin"));
+        auto h = makeStage(fixture("small.bin"));
         std::vector<float> y = hostile(kind);
         step = 0;
         runBlocks(*h, y, [&]() -> std::size_t {
@@ -1131,7 +1064,7 @@ void testPassbandChanges()
     report("the ceiling holds while the passband changes", peak <= 1.0 + 1e-6, fmt("peak %.6f", peak));
 
     // From another thread, with the last one set the one that stays.
-    auto t = makeStage(fixture("wide.bin"));
+    auto t = makeStage(fixture("small.bin"));
     std::atomic<bool> done{false};
     std::thread audio([&]() {
         std::vector<float> y = voice(48000);
@@ -1159,13 +1092,13 @@ void testPassbandChanges()
         t->readLive(live);
         return live.bands;
     };
-    const int narrow = bandsAt(215, 2820);
-    const float narrowTop = live.hz[static_cast<std::size_t>(narrow - 1)];
+    const int fewer = bandsAt(215, 2820);
+    const float fewerTop = live.hz[static_cast<std::size_t>(fewer - 1)];
     const int full = bandsAt(100, 6000);
     report("live reading: the active bands, following the passband",
-           narrow == 23 && full == 34 && narrowTop < 2910.0f
+           fewer == 23 && full == 34 && fewerTop < 2910.0f
                && live.hz[static_cast<std::size_t>(full - 1)] > 5000.0f,
-           fmt("%.0f and %.0f bands", narrow, full));
+           fmt("%.0f and %.0f bands", fewer, full));
 }
 
 void testWeightFiles()
@@ -1189,25 +1122,21 @@ void testWeightFiles()
         qToLittleEndian(version, bad.data() + 8);
         report("format version " + std::to_string(version) + " is refused", refused(bad));
     }
-    const QByteArray wide = fixture("wide.bin");
-    for (const QByteArray& file : {good, wide}) {
-        bad = file;
-        qToLittleEndian<quint32>(file == good ? 180 : 128, bad.data() + 12);
-        report("the other architecture's header size is refused", refused(bad));
-    }
-    for (std::size_t field = 0; field < kWideConstants.size(); ++field) {
-        bad = wide;
-        putU32(bad, kWideFieldsAt + static_cast<int>(field), 0xC3FA0000u);  // -500
+    bad = good;
+    qToLittleEndian<quint32>(128, bad.data() + 12);
+    report("another header size is refused", refused(bad));
+    for (std::size_t field = 0; field < kConstants.size(); ++field) {
+        bad = good;
+        putU32(bad, kConstantsAt + static_cast<int>(field), 0xC3FA0000u);  // -500
         seal(bad);
-        report("wide constant " + std::to_string(field) + " out of range is refused", refused(bad));
+        report("passband constant " + std::to_string(field) + " out of range is refused", refused(bad));
     }
-    bad = wide;
-    putU32(bad, 0, 1);
-    seal(bad);
-    report("a wide file that calls itself narrow is refused", refused(bad));
-    putU32(bad, 0, 3);
-    seal(bad);
-    report("an unknown architecture is refused", refused(bad));
+    for (quint32 architecture : {1u, 3u}) {
+        bad = good;
+        putU32(bad, 0, architecture);
+        seal(bad);
+        report("architecture " + std::to_string(architecture) + " is refused", refused(bad));
+    }
     for (int constant = 0; constant < 7; ++constant) {
         bad = good;
         putU32(bad, 13 + constant, 0xC3FA0000u);  // -500
@@ -1216,7 +1145,7 @@ void testWeightFiles()
                refused(bad));
     }
     for (const auto& [field, value] :
-         {std::pair{0, 2u}, std::pair{1, 16000u}, std::pair{2, 100u}, std::pair{3, 0u},
+         {std::pair{1, 8000u}, std::pair{2, 100u}, std::pair{3, 0u},
           std::pair{4, 0xFFFFFFFFu}, std::pair{5, 13u}, std::pair{6, 99u}, std::pair{7, 0u},
           std::pair{9, 0u}}) {
         bad = good;
@@ -1226,8 +1155,7 @@ void testWeightFiles()
                refused(bad));
     }
     bad = good;
-    putU32(bad, 9, 80);  // 80 + 82 taps fill the same space as 81 + 81
-    putU32(bad, 10, 82);
+    putU32(bad, 9, 160);
     seal(bad);
     report("filters without a center tap are refused", refused(bad));
     bad = good;
