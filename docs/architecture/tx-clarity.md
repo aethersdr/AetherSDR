@@ -76,8 +76,10 @@ Without the margins, the filter cuts components the clip loop balanced and
 peaks grow back. Measured on 16 voices at 100 %, through a filter with the
 radio's edges: with these margins 0.01 dB on average and 0.03 dB at most; with
 the edges on top of each other 0.1 to 0.2 dB. A filter narrower than the band
-costs far more, 1.7 dB on average and up to 2.9 dB for 300–2700 Hz, so the page
-warns.
+costs more, 1.7 dB on average and up to 2.9 dB for 300–2700 Hz, and the page
+mentions it. Do not narrow the band to match: through that filter, words measured
+1.9 dB (1.3 to 3.0) worse with 300–2620 Hz than with 215–2820 Hz, and 5.6 dB worse
+with 380–2620 Hz, so losing the low bands costs more than the peaks do.
 
 A filter top more than 500 Hz (`kPassbandMarginHz`) above that 6000 Hz keeps the
 stage out, as outside a voice mode, so it never narrows a wider signal. The page
