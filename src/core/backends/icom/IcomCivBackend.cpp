@@ -7396,16 +7396,15 @@ ReceiveDispatch IcomCivBackend::requestCwTextControl(const CwTextRequest& reques
         if (slot < kKeyerMemoryMinSlot || slot > cwProfile->memoryKeyerSlots) {
             return ReceiveDispatch::Unsupported;
         }
-        QString bounded = request.text;
-        if (cwProfile->maxMessageChars > 0 && bounded.size() > cwProfile->maxMessageChars) {
-            bounded.truncate(cwProfile->maxMessageChars);
+        if (cwProfile->maxMessageChars > 0 && request.text.size() > cwProfile->maxMessageChars) {
+            return ReceiveDispatch::Unsupported;
         }
-        for (qsizetype i = 0; i < bounded.size(); ++i) {
-            if (bounded.at(i).unicode() > 0x7e) {
+        for (const QChar ch : request.text) {
+            if (ch.unicode() > 0x7e) {
                 return ReceiveDispatch::Unsupported;
             }
         }
-        const QByteArray latin1 = bounded.toLatin1();
+        const QByteArray latin1 = request.text.toLatin1();
         const auto wire = cmdWriteKeyerMemory(
             addr, slot, std::string_view(latin1.constData(), static_cast<std::size_t>(latin1.size())));
         if (!wire) {
@@ -7430,14 +7429,10 @@ void IcomCivBackend::handleKeyerMemoryFrame(const CivFrame& frame)
     if (!decoded || decoded->slot > cwProfile->memoryKeyerSlots) {
         return;
     }
-    QString text = QString::fromLatin1(decoded->text.data(),
-                                       static_cast<qsizetype>(decoded->text.size()));
-    if (cwProfile->maxMessageChars > 0 && text.size() > cwProfile->maxMessageChars) {
-        text.truncate(cwProfile->maxMessageChars);
-        while (!text.isEmpty() && text.endsWith(QLatin1Char(' '))) {
-            text.chop(1);
-        }
-    }
+    // Storage can exceed a single CW message. The client must see the entire
+    // memory to distinguish a long, read-only slot from an editable one.
+    const QString text = QString::fromLatin1(decoded->text.data(),
+                                             static_cast<qsizetype>(decoded->text.size()));
     CwxStatusDelta delta;
     delta.macros.insert(QStringLiteral("macro%1").arg(decoded->slot),
                         {decoded->slot - 1, text});

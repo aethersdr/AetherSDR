@@ -5,6 +5,8 @@
 #include "core/AppSettings.h"
 #include "gui/CwxPanel.h"
 #include "models/CwxModel.h"
+#include "models/RadioModel.h"
+#include "core/backends/IRadioBackend.h"
 #include "CwxControlTestFixture.h"
 
 #include <QApplication>
@@ -30,6 +32,7 @@
 #include <QTimer>
 #include <cstdio>
 #include <algorithm>
+#include <memory>
 #include <string>
 
 using namespace AetherSDR;
@@ -146,76 +149,163 @@ void testLiveButtonTogglesOff()
 
 void testDisplayNameCanFollowTheRadioFamily()
 {
-    Fixture f;
+    RadioModel radio;
+    CwxPanel panel(radio);
     report("shared keyer panel defaults to the Flex CWX name",
-           f.panel.displayName() == QLatin1String("CWX"));
-    f.panel.setDisplayName(QStringLiteral("CWK"));
+           panel.displayName() == QLatin1String("CWX"));
+    panel.setDisplayName(QStringLiteral("CWK"));
     report("Icom can relabel the shared keyer panel as CWK",
-           f.panel.displayName() == QLatin1String("CWK"));
-
-    QPushButton* live = buttonByText(f.panel, "Live");
-    QPushButton* setup = buttonByText(f.panel, "Setup");
-    QSpinBox* speed = f.panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedSpin"));
-    f.panel.configureTextKeyer(QStringLiteral("CWK"), 6, 48, false, false);
-    report("Icom CWK hides unsupported Live and stored-macro setup",
-           live && setup && live->isHidden() && setup->isHidden());
-    report("Icom CWK exposes the radio's honest 6..48 WPM range",
-           speed && speed->minimum() == 6 && speed->maximum() == 48);
-
-    f.panel.configureTextKeyer(QStringLiteral("CWX"), 5, 100, true, true);
-    report("Flex CWX restores Live, Setup and the 5..100 WPM range",
-           live && setup && !live->isHidden() && !setup->isHidden()
-               && speed && speed->minimum() == 5 && speed->maximum() == 100);
-}
-
-void testIcomEightSlotStoredMacrosAndCap()
-{
-    CwxModel model;
-    QList<CwTextRequest> requests;
-    model.setRequestSender([&requests](const CwTextRequest& req, int, int, CwxModel::TransmissionPermit) {
-        requests.push_back(req);
-        return ReceiveDispatch::Dispatched;
-    });
-    model.setSpeedModifiersEnabled(false);
-    model.setStoredMacroCount(8);
-    model.setMaxMacroChars(30);
-    model.setLazyMacroLoad(true);
-
-    CwxPanel panel(&model);
-    panel.configureTextKeyer(QStringLiteral("CWK"), 6, 48, false, true, 8, 30, false, false, false);
+           panel.displayName() == QLatin1String("CWK"));
 
     QPushButton* live = buttonByText(panel, "Live");
     QPushButton* setup = buttonByText(panel, "Setup");
-    QPushButton* qsk = buttonByText(panel, "QSK");
-    QSpinBox* step = panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedStepSpin"));
-    report("Icom CWK with memory keyer keeps Setup visible and hides Live/QSK/Step",
-           live && live->isHidden() && setup && !setup->isHidden()
-               && qsk && qsk->isHidden() && step && step->isHidden());
+    QSpinBox* speed = panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedSpin"));
+    panel.configureTextKeyer(QStringLiteral("CWK"), 6, 48, false, false);
+    RadioCapabilities simple;
+    simple.cwTextSupportsLive = false;
+    simple.cwTextHasStoredMacros = false;
+    emit radio.capabilitiesChanged(true, simple);
+    report("unsupported Live and Setup stay visible with reasons",
+           live && setup && !live->isHidden() && !setup->isHidden()
+               && !live->isEnabled() && !setup->isEnabled()
+               && !live->accessibleDescription().isEmpty() && !setup->accessibleDescription().isEmpty());
+    report("Icom CWK exposes the radio's honest 6..48 WPM range",
+           speed && speed->minimum() == 6 && speed->maximum() == 48);
 
+    emit radio.capabilitiesChanged(true, RadioCapabilities{});
+    panel.configureTextKeyer(QStringLiteral("CWX"), 5, 100, true, true);
+    report("Flex CWX restores Live, Setup and the 5..100 WPM range",
+           live && setup && !live->isHidden() && !setup->isHidden()
+               && live->isEnabled() && setup->isEnabled()
+               && speed && speed->minimum() == 5 && speed->maximum() == 100);
+}
+
+// Supply normalized capabilities to the actual registry without a transport.
+class MemoryKeyerBackend final : public IRadioBackend {
+public:
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps;
+        caps.cwTextSupportsLive = false;
+        caps.cwTextSupportsSpeedModifiers = false;
+        caps.cwStoredMacrosControl = CwStoredMacrosControl{8, 30, true, false, false, false};
+        return caps;
+    }
+    bool isConnected() const override { return true; }
+    void connectRadio(const RadioConnectRequest&) override {}
+    void disconnectRadio() override {}
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override {}
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+};
+
+void testIcomEightSlotStoredMacrosAndCap()
+{
+    QList<CwTextRequest> requests;
+    QString rejected;
+    QString saved;
+    int admissions = 0;
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<MemoryKeyerBackend>(), QStringLiteral("test"));
+    CwxModel& model = radio.cwxModel();
+    model.setSendAvailability([] { return true; });
+    model.setTransmissionAdmission([&admissions] {
+        ++admissions;
+        return [] { return false; };
+    });
+    model.setMacroTemplateStore({[&saved](int) { return saved; },
+                                 [&saved](int, const QString& text) { saved = text; }});
+    model.setRequestSender([&requests](const CwTextRequest& req, int, int, CwxModel::TransmissionPermit) {
+        requests.push_back(req);
+        return req.text.contains(QLatin1Char('+')) ? ReceiveDispatch::Unsupported : ReceiveDispatch::Dispatched;
+    });
+    QObject::connect(&model, &CwxModel::requestRejected,
+                     [&rejected](const QString& reason) { rejected = reason; });
+    const auto receive = [&model](int idx, const QString& text) {
+        CwxStatusDelta delta;
+        delta.macros.insert(QStringLiteral("macro%1").arg(idx + 1), {idx, text});
+        model.applyStatusDelta(delta);
+    };
+
+    CwxPanel panel(radio);
+    const auto configure = [&panel] {
+        panel.configureTextKeyer(QStringLiteral("CWK"), 6, 48, false, true, 8, 30, false);
+    };
+    configure();
+    panel.show();
+    panel.activateWindow();
+    QPushButton* setup = buttonByText(panel, "Setup");
+    QTextEdit* f1 = macroEdit(panel, 1);
     QTextEdit* f8 = macroEdit(panel, 8);
-    QTextEdit* f9 = macroEdit(panel, 9);
-    report("Icom CWK Setup shows F1..F8 and hides F9..F12",
-           f8 && !f8->isHidden() && f9 && f9->isHidden());
-
-    requests.clear();
+    if (!setup || !f1 || !f8) { report("CWK memory controls present", false); return; }
     setup->click();
+    QCoreApplication::processEvents();
     report("opening Setup on a lazy-load keyer dispatches RefreshMacros",
            requests.size() == 1 && requests.front().field == CwTextRequest::Field::RefreshMacros);
-
-    requests.clear();
-    QTextEdit* f1 = macroEdit(panel, 1);
-    if (f1) {
-        f1->setPlainText(QStringLiteral("CQ CQ CQ DE K3SF K3SF K3SF PSE K EXTRA"));
+    const auto dimmed = [](QWidget* control) {
+        return control && control->isVisible() && !control->isEnabled()
+            && !control->toolTip().isEmpty() && control->accessibleDescription() == control->toolTip();
+    };
+    QSpinBox* delay = nullptr;
+    for (QSpinBox* spin : panel.findChildren<QSpinBox*>()) {
+        if (spin->maximum() == 2000) { delay = spin; }
     }
-    report("Icom CWK macro editor drops characters past 30",
-           f1 && f1->toPlainText().size() == 30
-               && model.macro(0).size() == 30
-               && !requests.isEmpty()
-               && requests.last().field == CwTextRequest::Field::SaveMacro
-               && requests.last().text.size() == 30);
+    report("unsupported keyer settings and F9 to F12 are dimmed with accessible reasons",
+           dimmed(buttonByText(panel, "Live")) && dimmed(delay) && dimmed(buttonByText(panel, "QSK"))
+               && dimmed(panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedStepSpin")))
+               && dimmed(macroEdit(panel, 9)) && dimmed(buttonByText(panel, "F12")));
+    requests.clear();
+    receive(0, QString());
+    report("an empty slot is editable while unread slots stay disabled",
+           f1->isEnabled() && dimmed(f8) && requests.isEmpty());
+    const QString longText(70, QLatin1Char('E'));
+    receive(7, longText);
+    report("a long slot can be read in full but cannot be edited",
+           f8->isEnabled() && f8->isReadOnly() && f8->toPlainText() == longText
+               && !f8->accessibleDescription().isEmpty());
+    buttonByText(panel, "F8")->click();
+    report("an overlong memory cannot reach TX admission", !rejected.isEmpty() && admissions == 0);
+    rejected.clear();
+    f1->setPlainText(longText);
+    report("an oversized paste does not dispatch a shortened save",
+           !rejected.isEmpty() && requests.isEmpty() && model.macro(0).isEmpty());
 
+    const QString typed = QStringLiteral("{CALL} TU");
+    f1->setPlainText(typed);
+    report("a template is held until readback", saved.isEmpty() && model.macro(0).isEmpty()
+               && requests.size() == 1 && requests.last().text == QStringLiteral("TU"));
+    rejected.clear();
+    model.sendMacro(1);
+    report("unconfirmed text cannot reach TX admission", !rejected.isEmpty() && admissions == 0);
+    receive(0, QStringLiteral("TU"));
+    rejected.clear();
+    f1->setPlainText(QStringLiteral("TU +"));
+    report("a refused save keeps both the last confirmed macro and its template",
+           !rejected.isEmpty() && model.macro(0) == typed && saved == typed);
+    model.setDxCall(QStringLiteral("K3ABC"));
+    const QString suffix(27, QLatin1Char('E'));
+    model.saveMacro(0, QStringLiteral("{CALL} ") + suffix);
+    receive(0, suffix);
+    rejected.clear();
+    buttonByText(panel, "F1")->click();
+    report("an expanded call over the limit is explained before TX admission",
+           rejected.contains(QStringLiteral("30")) && admissions == 0);
+
+    f1->setFocus();
+    QCoreApplication::processEvents();
+    const bool hadFocus = f1->hasFocus();
+    requests.clear();
+    model.clearMacros();
+    configure();
+    report("reconnect clears a focused editor and reloads a visible panel without saving",
+           hadFocus && f1->toPlainText().isEmpty() && dimmed(f1) && requests.size() == 1
+               && requests.front().field == CwTextRequest::Field::RefreshMacros);
     const TxController::Input input;
-    report("Icom CWK fireMacro accepts F8 (index 7) and refuses F9 (index 8)",
+    report("the final supported F-key is recognized and F9 refused",
            panel.fireMacro(7, input) && !panel.fireMacro(8, input));
 }
 

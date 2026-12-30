@@ -1,8 +1,10 @@
 #include "CwxPanel.h"
+#include "ControlAvailabilityRegistry.h"
 #include "core/AppSettings.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "core/TxKeyingMarker.h"
 #include "models/CwxModel.h"
+#include "models/RadioModel.h"
 
 #include <QContextMenuEvent>
 #include <QDateTime>
@@ -26,7 +28,6 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
-#include <QTextCursor>
 #include <QTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -423,6 +424,49 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     if (m_model) setModel(m_model);
 }
 
+CwxPanel::CwxPanel(RadioModel& radio, QWidget* parent)
+    : CwxPanel(&radio.cwxModel(), parent)
+{
+    m_availability = new ControlAvailabilityRegistry(radio, this);
+    m_availability->registerRestriction(m_liveBtn, tr("This radio does not support live CW typing."),
+        [](bool, const RadioCapabilities& caps) { return caps.cwTextSupportsLive; });
+    m_availability->registerRestriction(m_setupBtn, tr("This radio has no stored CW memories."),
+        [](bool, const RadioCapabilities& caps) { return caps.cwTextHasStoredMacros; });
+
+    const auto delay = [](bool, const RadioCapabilities& caps) {
+        return !caps.cwStoredMacrosControl || caps.cwStoredMacrosControl->supportsDelay;
+    };
+    const auto step = [](bool, const RadioCapabilities& caps) {
+        return !caps.cwStoredMacrosControl || caps.cwStoredMacrosControl->supportsSpeedStep;
+    };
+    const QString noDelay = tr("This radio does not offer break-in delay in the text keyer.");
+    const QString noStep = tr("This radio does not support speed changes within a CW message.");
+    m_availability->registerRestriction(m_delayLabel, noDelay, delay);
+    m_availability->registerRestriction(m_delaySpin, noDelay, delay);
+    m_availability->registerRestriction(m_stepLabel, noStep, step);
+    m_availability->registerRestriction(m_speedStepSpin, noStep, step);
+    m_availability->registerRestriction(m_qskBtn, tr("This radio does not offer QSK in the text keyer."),
+        [](bool, const RadioCapabilities& caps) {
+            return !caps.cwStoredMacrosControl || caps.cwStoredMacrosControl->supportsQsk;
+        });
+
+    for (int i = 0; i < 12; ++i) {
+        const QString missing = tr("This radio has no CW memory for F%1.").arg(i + 1);
+        const auto supported = [i](bool, const RadioCapabilities& caps) {
+            return caps.cwTextHasStoredMacros
+                && (!caps.cwStoredMacrosControl || i < caps.cwStoredMacrosControl->slotCount);
+        };
+        m_availability->registerRestriction(m_macroButtons[i], missing, supported);
+        m_availability->registerRestriction(m_macroEdits[i], missing,
+            [this, i, supported](bool connected, const RadioCapabilities& caps) {
+                return supported(connected, caps) && m_model
+                    && (!m_model->lazyMacroLoad() || m_model->macroLoaded(i));
+            }, [this, i](const RadioCapabilities&) {
+                return m_model ? m_model->macroReadOnlyReason(i) : QString();
+            });
+    }
+}
+
 void CwxPanel::setDisplayName(const QString& name)
 {
     if (m_titleLabel)
@@ -437,12 +481,10 @@ QString CwxPanel::displayName() const
 void CwxPanel::configureTextKeyer(const QString& name, int minWpm, int maxWpm,
                                   bool supportsLive, bool supportsStoredMacros,
                                   int macroSlotCount, int maxMacroChars,
-                                  bool supportsDelay, bool supportsQsk,
                                   bool supportsSpeedStep)
 {
     setDisplayName(name);
     m_macroSlotCount = supportsStoredMacros ? qBound(0, macroSlotCount, 12) : 0;
-    m_maxMacroChars = qMax(0, maxMacroChars);
     m_supportsSpeedStep = supportsSpeedStep;
     if (m_speedSpin) {
         const QSignalBlocker blocker(m_speedSpin);
@@ -450,40 +492,18 @@ void CwxPanel::configureTextKeyer(const QString& name, int minWpm, int maxWpm,
         m_speedSpin->setValue(qBound(minWpm, m_model ? m_model->speed() : 20,
                                      maxWpm));
     }
-    if (m_liveBtn) {
-        m_liveBtn->setVisible(supportsLive);
-        if (!supportsLive) {
-            m_liveBtn->setChecked(false);
-            if (m_model) {
-                m_model->setLive(false);
-            }
+    if (m_liveBtn && !supportsLive) {
+        m_liveBtn->setChecked(false);
+        if (m_model) {
+            m_model->setLive(false);
         }
     }
-    if (m_setupBtn) {
-        m_setupBtn->setVisible(supportsStoredMacros && m_macroSlotCount > 0);
-        if (!supportsStoredMacros || m_macroSlotCount == 0) {
-            m_setupBtn->setChecked(false);
-            // Capability updates are radio-driven and may arrive while the
-            // operator is editing an unrelated control. Select the only
-            // supported page without showSendView()'s user-action focus grab.
-            if (m_stack->currentWidget() != m_sendPage) {
-                m_stack->setCurrentWidget(m_sendPage);
-            }
+    if (m_setupBtn && m_macroSlotCount == 0) {
+        m_setupBtn->setChecked(false);
+        // A radio-driven change must not grab focus from another control.
+        if (m_stack->currentWidget() != m_sendPage) {
+            m_stack->setCurrentWidget(m_sendPage);
         }
-    }
-    if (m_delayLabel) { m_delayLabel->setVisible(supportsDelay); }
-    if (m_delaySpin) { m_delaySpin->setVisible(supportsDelay); }
-    if (m_qskBtn) { m_qskBtn->setVisible(supportsQsk); }
-    if (m_stepLabel) { m_stepLabel->setVisible(supportsSpeedStep); }
-    if (m_speedStepSpin) { m_speedStepSpin->setVisible(supportsSpeedStep); }
-    if (m_setupTopRowWidget) {
-        m_setupTopRowWidget->setVisible(supportsDelay || supportsQsk || supportsSpeedStep);
-    }
-    for (int i = 0; i < 12; ++i) {
-        const bool visible = i < m_macroSlotCount;
-        if (m_macroButtons[i]) { m_macroButtons[i]->setVisible(visible); }
-        if (m_macroEdits[i]) { m_macroEdits[i]->setVisible(visible); }
-        if (m_macroGrid) { m_macroGrid->setRowStretch(i, visible ? 1 : 0); }
     }
     if (m_setupLegend) {
         if (supportsSpeedStep) {
@@ -494,15 +514,22 @@ void CwxPanel::configureTextKeyer(const QString& name, int minWpm, int maxWpm,
                 "{CALL}: the DX call from the box at the top");
         } else {
             QString legend = QStringLiteral("Prosigns: ^BT (no inter-character space)\n");
-            if (m_maxMacroChars > 0) {
-                legend += tr("Up to %1 characters per memory (M1\u2013M%2)\n")
-                    .arg(m_maxMacroChars).arg(m_macroSlotCount);
+            if (maxMacroChars > 0) {
+                legend += tr("M1\u2013M%2 allow %1 characters. Longer memories are read-only.\n")
+                    .arg(maxMacroChars).arg(m_macroSlotCount);
             }
             legend += tr("{CALL}: the DX call from the box at the top");
             m_setupLegend->setText(legend);
         }
     }
     setShortcutsEnabled(m_shortcutsEnabled);
+    // A panel may remain open across a reconnect without another toggle.
+    if (m_reloadOnConnect && m_model && m_model->lazyMacroLoad() && isVisible()) {
+        m_reloadOnConnect = false;
+        if (!m_model->macrosLoaded()) {
+            m_model->refreshMacros();
+        }
+    }
 }
 
 void CwxPanel::setModel(CwxModel* model)
@@ -539,12 +566,30 @@ void CwxPanel::setModel(CwxModel* model)
     // path went radio-side rather than client-side. (#3146)
     connect(m_model, &CwxModel::erased, this,
             [this](int, int) { onTransmissionCancelled(); });
-    connect(m_model, &CwxModel::macroChanged, this, [this](int idx, const QString& text) {
-        if (idx >= 0 && idx < 12 && m_macroEdits[idx]) {
-            if (!m_macroEdits[idx]->hasFocus() && m_macroEdits[idx]->toPlainText() != text) {
-                QSignalBlocker b(m_macroEdits[idx]);
-                m_macroEdits[idx]->setPlainText(text);
+    connect(m_model, &CwxModel::macrosCleared, this, [this] {
+        m_reloadOnConnect = true;
+        for (QTextEdit* edit : m_macroEdits) {
+            const QSignalBlocker blocker(edit);
+            edit->clear();
+            if (edit->isReadOnly()) {
+                edit->setReadOnly(false);
+                edit->setToolTip({});
+                edit->setAccessibleDescription({});
             }
+        }
+        if (m_availability) { m_availability->refreshEngaged(); }
+    });
+    connect(m_model, &CwxModel::macroChanged, this, [this](int idx, const QString& text) {
+        if (idx < 0 || idx >= 12) { return; }
+        if (m_availability) { m_availability->refreshEngaged(); }
+        QTextEdit* edit = m_macroEdits[idx];
+        const QString reason = m_model->macroReadOnlyReason(idx);
+        edit->setReadOnly(!reason.isEmpty());
+        edit->setToolTip(reason);
+        edit->setAccessibleDescription(reason);
+        if ((!edit->hasFocus() || edit->isReadOnly()) && edit->toPlainText() != text) {
+            const QSignalBlocker blocker(edit);
+            edit->setPlainText(text);
         }
     });
     connect(m_model, &CwxModel::dxCallChanged, this, [this](const QString&) { syncDxCallEdit(); });
@@ -641,9 +686,7 @@ void CwxPanel::buildSetupView()
     vbox->setSpacing(4);
 
     // Delay + QSK + Speed Step
-    m_setupTopRowWidget = new QWidget;
-    auto* topRow = new QHBoxLayout(m_setupTopRowWidget);
-    topRow->setContentsMargins(0, 0, 0, 0);
+    auto* topRow = new QHBoxLayout;
     m_delayLabel = new QLabel("Delay:");
     topRow->addWidget(m_delayLabel);
     m_delaySpin = new QSpinBox;
@@ -672,7 +715,7 @@ void CwxPanel::buildSetupView()
         "border-radius: 2px; font-size: 11px; }");
     topRow->addWidget(m_speedStepSpin);
     topRow->addStretch(1);
-    vbox->addWidget(m_setupTopRowWidget);
+    vbox->addLayout(topRow);
 
     connect(m_delaySpin, QOverload<int>::of(&QSpinBox::valueChanged),
             this, [this](int v) { if (m_model) m_model->setDelay(v); });
@@ -695,9 +738,9 @@ void CwxPanel::buildSetupView()
 
     // F1-F12 macro slots — each stretches to fill available height
     auto* macroWidget = new QWidget;
-    m_macroGrid = new QGridLayout(macroWidget);
-    m_macroGrid->setContentsMargins(0, 0, 0, 0);
-    m_macroGrid->setSpacing(2);
+    auto* macroGrid = new QGridLayout(macroWidget);
+    macroGrid->setContentsMargins(0, 0, 0, 0);
+    macroGrid->setSpacing(2);
 
     for (int i = 0; i < 12; ++i) {
         auto* label = new QPushButton(QString("F%1").arg(i + 1));
@@ -708,7 +751,7 @@ void CwxPanel::buildSetupView()
             "border-radius: 2px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; "
             "padding: 2px; }"
             "QPushButton:hover { background: {{color.background.1}}; }");
-        m_macroGrid->addWidget(label, i, 0);
+        macroGrid->addWidget(label, i, 0);
 
         m_macroEdits[i] = new QTextEdit;
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_macroEdits[i], "QTextEdit { background: {{color.text.primary}}; color: {{color.background.spectrum}}; border: 1px solid {{color.background.2}}; "
@@ -721,9 +764,9 @@ void CwxPanel::buildSetupView()
         m_macroEdits[i]->setAcceptRichText(false);
         m_macroEdits[i]->setLineWrapMode(QTextEdit::WidgetWidth);
         m_macroEdits[i]->installEventFilter(this);
-        m_macroGrid->addWidget(m_macroEdits[i], i, 1);
+        macroGrid->addWidget(m_macroEdits[i], i, 1);
 
-        m_macroGrid->setRowStretch(i, 1);
+        macroGrid->setRowStretch(i, 1);
 
         // Click F-key label → log macro text to history, then send. (#3146)
         connect(label, &QPushButton::clicked, this, [this, i]() {
@@ -736,37 +779,14 @@ void CwxPanel::buildSetupView()
             if (!input.belongsTo(m_model)) { return {}; }
             const QString macro = m_model->macro(i);
             return [this, input, macro, i] {
-                if (!input.belongsTo(m_model) || i >= m_macroSlotCount) { return; }
-                const std::optional<QString> resolved = m_model->resolveForSend(macro);
-                if (!resolved) { return; }
-                const QString text = *resolved;
-                if (text.isEmpty() && m_model->lazyMacroLoad()) {
-                    if (!m_model->macrosLoaded()) {
-                        m_model->sendMacro(i + 1);
-                    }
-                    return;
-                }
-                const QPointer<CwxPanel> guard(this);
-                const auto admitted = [guard, text] { if (guard) { guard->appendHistoryBubble(text); } };
-                if (!text.isEmpty()) { (void)input.send(text, admitted); }
-                else { (void)input.sendMacro(i + 1, admitted); }
+                if (!input.belongsTo(m_model) || m_model->macro(i) != macro) { return; }
+                sendMacro(i, &input);
             };
         });
 
         connect(m_macroEdits[i], &QTextEdit::textChanged, this, [this, i]() {
             if (m_model && m_macroEdits[i]) {
-                QString text = m_macroEdits[i]->toPlainText();
-                if (m_maxMacroChars > 0 && !CwxModel::hasCallPlaceholder(text)
-                    && text.size() > m_maxMacroChars) {
-                    const QSignalBlocker b(m_macroEdits[i]);
-                    QTextCursor cursor = m_macroEdits[i]->textCursor();
-                    const int pos = qMin(cursor.position(), m_maxMacroChars);
-                    text.truncate(m_maxMacroChars);
-                    m_macroEdits[i]->setPlainText(text);
-                    cursor.setPosition(pos);
-                    m_macroEdits[i]->setTextCursor(cursor);
-                }
-                m_model->saveMacro(i, text.trimmed());
+                m_model->saveMacro(i, m_macroEdits[i]->toPlainText().trimmed());
             }
         });
     }
@@ -900,15 +920,9 @@ void CwxPanel::sendMacro(int index, const TxController::Input* input)
         return;
     }
     if (!m_model || index < 0 || index >= m_macroSlotCount || !m_model->canSend()) { return; }
-    const std::optional<QString> resolved = m_model->resolveForSend(m_model->macro(index));
+    const std::optional<QString> resolved = m_model->resolveMacroForSend(index);
     if (!resolved) { return; }
     const QString text = *resolved;
-    if (text.isEmpty() && m_model->lazyMacroLoad()) {
-        if (!m_model->macrosLoaded()) {
-            m_model->sendMacro(index + 1);
-        }
-        return;
-    }
     if (!input) {
         appendHistoryBubble(text);
         m_model->sendMacro(index + 1);

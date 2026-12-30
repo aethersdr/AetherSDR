@@ -9351,6 +9351,7 @@ target_link_libraries(host_cw_text_engine_test PRIVATE
 add_test(NAME host_cw_text_engine_test COMMAND host_cw_text_engine_test)
 
 add_executable(cwx_panel_test
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     tests/cwx_panel_test.cpp
     src/gui/CwxPanel.cpp
     src/gui/CwxPanel.h

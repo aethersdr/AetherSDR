@@ -1225,6 +1225,11 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     }
     const RadioCapabilities caps = backendCapabilities();
     if (!caps.cwTextControl) {
+        // Host keyers play local macros without a radio memory store.
+        if (!caps.hasRadioSideCwKeyer && caps.hostCwKeyingControl
+            && request.field == CwTextRequest::Field::SaveMacro) {
+            return ReceiveDispatch::LocalOnly;
+        }
         // Existing native text adapters dispatch once through TextSender. Their
         // speed setting retains TransmitModel's typed hold-delay policy.
         if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }

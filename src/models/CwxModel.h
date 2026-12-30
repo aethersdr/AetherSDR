@@ -4,6 +4,7 @@
 #include <QString>
 #include <QVector>
 #include <QList>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -136,7 +137,14 @@ public:
     int storedMacroCount() const { return m_macroCount; }
     int maxMacroChars() const { return m_maxMacroChars; }
     bool lazyMacroLoad() const { return m_lazyMacroLoad; }
-    bool macrosLoaded() const { return m_macrosLoaded; }
+    bool macroLoaded(int idx) const;
+    bool macrosLoaded() const;
+    QString macroReadOnlyReason(int idx) const;
+    std::optional<QString> resolveMacroForSend(int idx); // 0-based
+    void setMacroValidator(std::function<QString(const QString&)> validator)
+    {
+        m_macroValidator = std::move(validator);
+    }
     void setStoredMacroCount(int count);
     void setMaxMacroChars(int maxChars) { m_maxMacroChars = qMax(0, maxChars); }
     void setLazyMacroLoad(bool lazy) { m_lazyMacroLoad = lazy; }
@@ -194,6 +202,7 @@ signals:
     void qskChanged(bool on);
     void charSent(int index);           // character at index was keyed
     void erased(int start, int stop);
+    void macrosCleared();
     void macroChanged(int idx, const QString& text);  // 0-based
     void dxCallChanged(const QString& call);
     void liveChanged(bool on);
@@ -251,13 +260,19 @@ private:
     int     m_macroCount{12};
     int     m_maxMacroChars{0};
     bool    m_lazyMacroLoad{false};
-    bool    m_macrosLoaded{false};
     int     m_sentIndex{-1};
     quint64 m_nextBlock{1};
     int     m_cwxEndIndex{-1};   // radio_index to watch for; -1 = not tracking
     int     m_drainEpoch{0};     // bumped on ESC/clear/disconnect (#3949)
     const std::shared_ptr<std::atomic<quint64>> m_clearCount{std::make_shared<std::atomic<quint64>>(0)};
-    QString m_macros[12];
+    struct MacroSlot {
+        QString text;
+        bool loaded{false};
+        bool overLimit{false};
+        std::optional<QString> pendingSave;
+    };
+    std::array<MacroSlot, 12> m_macros;
+    std::function<QString(const QString&)> m_macroValidator;
     QString m_dxCall;
     MacroTemplateStore m_macroTemplates;
 };

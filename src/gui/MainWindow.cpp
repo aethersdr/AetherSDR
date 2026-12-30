@@ -5859,7 +5859,7 @@ void MainWindow::buildUI()
     m_connPanel->hide();
 
     // CWX panel — left of spectrum, hidden by default
-    m_cwxPanel = new CwxPanel(&m_radioModel.cwxModel(), splitter);
+    m_cwxPanel = new CwxPanel(m_radioModel, splitter);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -8629,8 +8629,6 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             !connected || caps.cwTextHasStoredMacros,
             macroCaps.slotCount,
             connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
-            macroCaps.supportsDelay,
-            macroCaps.supportsQsk,
             macroCaps.supportsSpeedStep);
     }
     if (!cwx) {

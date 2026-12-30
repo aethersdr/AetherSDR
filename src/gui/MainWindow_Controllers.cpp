@@ -630,8 +630,11 @@ void MainWindow::handleFlexControlButton(int button, int action,
         } else {
             bool ok = false;
             const int idx = actionName.mid(4).toInt(&ok);
-            if (ok && idx >= 1 && idx <= 12)
+            if (ok && idx > m_radioModel.cwTextStoredMacroCount()) {
+                showUnsupportedControlNotice();
+            } else if (ok && idx >= 1) {
                 m_radioModel.cwxModel().sendMacro(idx);
+            }
         }
     }
 

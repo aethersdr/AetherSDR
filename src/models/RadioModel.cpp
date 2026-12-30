@@ -2791,6 +2791,7 @@ RadioModel::RadioModel(QObject* parent)
         if (m_backend && isConnected())
             m_backend->setNotchesEnabled(on);
     });
+    m_cwxModel.setMacroValidator([this](const QString& text) { return cwTextValidationError(text); });
     // No CWX text while TUNE is active (#5422): the radio keys it at TUNE power.
     m_cwxModel.setSendAvailability([this] { return m_transmitModel.admitsCwxSend(); });
     m_cwxModel.setTransmissionAdmission([this]() -> CwxModel::TransmissionPermit {
@@ -5389,10 +5390,9 @@ void RadioModel::requestCwStoredMacros(bool force)
     if (!caps.cwStoredMacrosControl || !caps.cwStoredMacrosControl->lazyLoad) {
         return;
     }
-    if (!force && m_cwxMacrosRequested) {
+    if (!force && m_cwxModel.macrosLoaded()) {
         return;
     }
-    m_cwxMacrosRequested = true;
     m_cwxModel.refreshMacros();
 }
 
@@ -5505,12 +5505,12 @@ void RadioModel::publishCapabilities(bool connected)
     const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
         ? *caps.cwStoredMacrosControl
         : CwStoredMacrosControl{};
-    m_cwxModel.setStoredMacroCount(connected && caps.cwStoredMacrosControl ? macroCaps.slotCount : 12);
+    if (m_cwxModel.lazyMacroLoad() && !macroCaps.lazyLoad) {
+        m_cwxModel.clearMacros();
+    }
+    m_cwxModel.setStoredMacroCount(macroCaps.slotCount);
     m_cwxModel.setMaxMacroChars(connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0);
     m_cwxModel.setLazyMacroLoad(connected && caps.cwStoredMacrosControl && macroCaps.lazyLoad);
-    if (!connected || !caps.cwStoredMacrosControl || !caps.cwStoredMacrosControl->lazyLoad) {
-        m_cwxMacrosRequested = false;
-    }
     m_txPowerBands = connected ? caps.txPowerBands : QVector<TxPowerBand>{};
     m_activeTxPowerBandLowHz = 0.0;
     m_activeTxPowerBandHighHz = 0.0;
@@ -7900,7 +7900,6 @@ void RadioModel::onConnected()
     m_cwInputSession.fetch_add(1, std::memory_order_release);
     m_cwInputNotBefore = std::chrono::steady_clock::now();
     m_cwxModel.clearMacros();
-    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
     createHostCwTextEngine();
     qCDebug(lcProtocol) << "RadioModel: connected (family=" << m_family << ")";
@@ -9186,7 +9185,6 @@ void RadioModel::onDisconnected()
     m_cwxActive = false;
     m_cwxDrainArmed = false;
     m_cwxUntrackedMacroQueued = false;
-    m_cwxMacrosRequested = false;
     m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)
@@ -11553,7 +11551,6 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
     m_cwxModel.clearMacros();
-    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
     publishCapabilities(isConnected());
     createHostCwTextEngine();
@@ -11583,7 +11580,6 @@ bool RadioModel::rebuildBackendForTest(const QString& family)
     // edge follows a test-injected backend to reopen it. Without this a test
     // taking this path sees every TX intent silently refused.
     m_cwxModel.clearMacros();
-    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
     return m_backend != nullptr;
 }

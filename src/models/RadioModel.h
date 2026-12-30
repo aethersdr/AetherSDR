@@ -2843,7 +2843,6 @@ private:
     qint64      m_cwMessageLastUpMs{-1};
     bool        cwMessageRunning();
     bool        m_cwxActive{false};   // true while CWX send is in flight (#2047, #2097)
-    bool        m_cwxMacrosRequested{false};
     bool        m_cwPaddleHeld{false}; // true while a paddle is physically held (#5422)
     std::vector<TxCoordinator::Request> m_producerCwPaddleInputs;
     bool        m_cwxDrainArmed{false}; // CWX drain-release latch, immune to interlock flicker (#3949)

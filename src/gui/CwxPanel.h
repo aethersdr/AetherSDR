@@ -14,7 +14,6 @@ class QLabel;
 class QLineEdit;
 class QStackedWidget;
 class QScrollArea;
-class QGridLayout;
 class QVBoxLayout;
 class QShortcut;
 class QResizeEvent;
@@ -24,6 +23,8 @@ class QFont;
 namespace AetherSDR {
 
 class CwxModel;
+class RadioModel;
+class ControlAvailabilityRegistry;
 
 // Painted history bubble for one outgoing CW message.  Both manual sends
 // and F-key macro fires produce one; the panel tracks the most recent
@@ -64,6 +65,7 @@ private:
 class CwxPanel : public QWidget {
     Q_OBJECT
 public:
+    explicit CwxPanel(RadioModel& radio, QWidget* parent = nullptr);
     explicit CwxPanel(CwxModel* model, QWidget* parent = nullptr);
 
     // The Setup page's F1-F12 macro row floor (#4945/#5121 review) — ~2
@@ -85,7 +87,6 @@ public:
     void configureTextKeyer(const QString& name, int minWpm, int maxWpm,
                             bool supportsLive, bool supportsStoredMacros,
                             int macroSlotCount = 12, int maxMacroChars = 0,
-                            bool supportsDelay = true, bool supportsQsk = true,
                             bool supportsSpeedStep = true);
 
     // Optional providers used to guard the global F1-F12 / ESC shortcuts
@@ -171,10 +172,10 @@ private:
 
     // Setup view
     QWidget*        m_setupPage{nullptr};
-    QWidget*        m_setupTopRowWidget{nullptr};
+    ControlAvailabilityRegistry* m_availability{nullptr};
+    bool            m_reloadOnConnect{true};
     QLabel*         m_delayLabel{nullptr};
     QLabel*         m_stepLabel{nullptr};
-    QGridLayout*    m_macroGrid{nullptr};
     QPushButton*    m_macroButtons[12]{};
     QTextEdit*      m_macroEdits[12]{};
     QLabel*         m_setupLegend{nullptr};
@@ -183,7 +184,6 @@ private:
     DeferredSettingsWrites m_pendingSpeedStepWrite;
     QPushButton*    m_qskBtn{nullptr};
     int             m_macroSlotCount{12};
-    int             m_maxMacroChars{0};
     bool            m_supportsSpeedStep{true};
     bool            m_shortcutsEnabled{false};
 

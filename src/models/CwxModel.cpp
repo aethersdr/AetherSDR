@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -39,7 +40,7 @@ CwxModel::TransmissionPermit CwxModel::queuedTransmissionPermit() const
 QString CwxModel::macro(int idx) const
 {
     if (idx < 0 || idx >= 12) return {};
-    return m_macros[idx];
+    return m_macros[idx].text;
 }
 
 void CwxModel::setDxCall(const QString& call)
@@ -407,7 +408,7 @@ bool CwxModel::practiceSendMacro(int idx)
     if (idx < 1 || idx > 12) {
         return false;
     }
-    const std::optional<QString> resolved = resolveForSend(m_macros[idx - 1]);
+    const std::optional<QString> resolved = resolveForSend(m_macros[idx - 1].text);
     if (!resolved) {
         return false;
     }
@@ -491,37 +492,89 @@ void CwxModel::refreshMacros()
     dispatchRequest({CwTextRequest::Field::RefreshMacros}, m_drainEpoch, -1);
 }
 
+bool CwxModel::macroLoaded(int idx) const
+{
+    return idx >= 0 && idx < m_macroCount && m_macros[idx].loaded;
+}
+
+bool CwxModel::macrosLoaded() const
+{
+    return std::all_of(m_macros.begin(), m_macros.begin() + m_macroCount,
+                       [](const MacroSlot& slot) { return slot.loaded; });
+}
+
+QString CwxModel::macroReadOnlyReason(int idx) const
+{
+    if (idx < 0 || idx >= m_macroCount) {
+        return tr("This radio has no memory for F%1.").arg(idx + 1);
+    }
+    if (m_lazyMacroLoad && !macroLoaded(idx)) {
+        return tr("Waiting for F%1 from the radio. Reopen Setup to retry.").arg(idx + 1);
+    }
+    if (m_macros[idx].overLimit) {
+        return tr("F%1 exceeds %2 characters. It is read-only and cannot be sent here.")
+            .arg(idx + 1).arg(m_maxMacroChars);
+    }
+    return {};
+}
+
 void CwxModel::clearMacros()
 {
-    m_macrosLoaded = false;
-    for (int i = 0; i < 12; ++i) {
-        if (!m_macros[i].isEmpty()) {
-            m_macros[i].clear();
-            emit macroChanged(i, QString());
+    // Clear the whole session before notifying any editor, including one
+    // with focus and a draft in a slot whose last reported value was empty.
+    m_macros = {};
+    emit macrosCleared();
+}
+
+std::optional<QString> CwxModel::resolveMacroForSend(int idx)
+{
+    const QString reason = macroReadOnlyReason(idx);
+    if (!reason.isEmpty()) {
+        const QPointer<CwxModel> self(this);
+        if (m_lazyMacroLoad && idx >= 0 && idx < m_macroCount && !macroLoaded(idx)) {
+            refreshMacros();
         }
+        if (self) { emit requestRejected(reason); }
+        return std::nullopt;
     }
+    if (m_macros[idx].pendingSave) {
+        const QPointer<CwxModel> self(this);
+        refreshMacros();
+        if (self) {
+            emit requestRejected(tr("Waiting for the radio to confirm F%1. Try again after readback.")
+                                     .arg(idx + 1));
+        }
+        return std::nullopt;
+    }
+    const std::optional<QString> text = resolveForSend(m_macros[idx].text);
+    if (!text || !m_lazyMacroLoad) {
+        return text;
+    }
+    QString error;
+    if (text->isEmpty()) {
+        error = tr("the memory is empty");
+    } else if (m_maxMacroChars > 0 && text->size() > m_maxMacroChars) {
+        error = tr("the expanded message exceeds %1 characters").arg(m_maxMacroChars);
+    } else if (m_macroValidator) {
+        error = m_macroValidator(*text);
+    }
+    if (!error.isEmpty()) {
+        emit requestRejected(tr("F%1 was not sent (%2).").arg(idx + 1).arg(error));
+        return std::nullopt;
+    }
+    return text;
 }
 
 void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 {
-    if (idx < 1 || idx > m_macroCount) return;
+    if (idx < 1 || idx > m_macroCount) { return; }
     if (m_practice) { practiceSendMacro(idx); return; }
-    // Resolve before admission: a macro whose placeholder cannot be filled
-    // must not acquire TX.
-    const std::optional<QString> resolved = resolveForSend(m_macros[idx - 1]);
+    // Refuse an unread, unconfirmed or invalid macro before TX admission.
+    const std::optional<QString> resolved = resolveMacroForSend(idx - 1);
     if (!resolved) {
         return;
     }
     const QString text = *resolved;
-    if (text.isEmpty() && m_lazyMacroLoad) {
-        if (!m_macrosLoaded) {
-            refreshMacros();
-            const QString reason = tr("Reading CW memories from the radio — press F%1 again once loaded.").arg(idx);
-            qCWarning(lcCw) << reason;
-            emit requestRejected(reason);
-        }
-        return;
-    }
     const TransmissionPermit permit = admitTransmission(route);
     if (!permit) {
         return;
@@ -563,24 +616,44 @@ void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 
 void CwxModel::saveMacro(int idx, const QString& text)
 {
-    if (idx < 0 || idx >= m_macroCount) return;
-    QString stored = text;
-    if (m_maxMacroChars > 0 && !hasCallPlaceholder(stored) && stored.size() > m_maxMacroChars) {
-        stored.truncate(m_maxMacroChars);
+    const QString reason = macroReadOnlyReason(idx);
+    if (!reason.isEmpty()) {
+        emit requestRejected(reason);
+        return;
     }
-    QString portable = portableMacroText(stored);
+    const QString portable = portableMacroText(text);
     if (m_maxMacroChars > 0 && portable.size() > m_maxMacroChars) {
-        portable.truncate(m_maxMacroChars);
-        while (!portable.isEmpty() && portable.endsWith(QLatin1Char(' '))) {
-            portable.chop(1);
+        emit requestRejected(tr("F%1 was not saved. The limit is %2 characters.")
+                                 .arg(idx + 1).arg(m_maxMacroChars));
+        return;
+    }
+    const CwTextRequest request{CwTextRequest::Field::SaveMacro, idx, portable};
+    const QPointer<CwxModel> self(this);
+    const bool needsReadback = m_lazyMacroLoad;
+    const std::optional<QString> previous = m_macros[idx].pendingSave;
+    if (needsReadback) {
+        // Register before dispatch in case the sender reports synchronously.
+        // The last confirmed macro and its local template remain untouched.
+        m_macros[idx].pendingSave = text;
+    }
+    const ReceiveDispatch result = dispatchRequest(request, m_drainEpoch, -1);
+    if (!self) { return; }
+    if (result == ReceiveDispatch::Unsupported || (needsReadback && result != ReceiveDispatch::Dispatched)) {
+        if (needsReadback && m_macros[idx].pendingSave == text) {
+            m_macros[idx].pendingSave = previous;
+        }
+        if (request.valid()) {
+            emit requestRejected(tr("F%1 was not saved. The radio refused the memory text. "
+                                    "Check the supported characters.").arg(idx + 1));
+        }
+        return;
+    }
+    if (!needsReadback) {
+        m_macros[idx].text = text;
+        if (m_macroTemplates.save) {
+            m_macroTemplates.save(idx, hasCallPlaceholder(text) ? text : QString());
         }
     }
-    m_macros[idx] = stored;   // keep the raw +/- and {CALL} text for our own client-side expansion
-    const CwTextRequest request{CwTextRequest::Field::SaveMacro, idx, portable};
-    if (m_macroTemplates.save && request.valid()) {
-        m_macroTemplates.save(idx, hasCallPlaceholder(stored) ? stored : QString());
-    }
-    dispatchRequest(request, m_drainEpoch, -1);
 }
 
 QString CwxModel::portableMacroText(const QString& typed) const
@@ -610,12 +683,8 @@ QString CwxModel::macroTextFor(int idx, const QString& reported)
     // A reported slot arrives with '*' read as '=' (the radio's BT alias), so
     // the typed text is compared the same way.
     QString expected = portableMacroText(typed);
-    expected.replace(QLatin1Char('*'), QLatin1Char('='));
-    if (m_maxMacroChars > 0 && expected.size() > m_maxMacroChars) {
-        expected.truncate(m_maxMacroChars);
-        while (!expected.isEmpty() && expected.endsWith(QLatin1Char(' '))) {
-            expected.chop(1);
-        }
+    if (m_speedModifiersEnabled) {
+        expected.replace(QLatin1Char('*'), QLatin1Char('='));
     }
     // A slot that differs was changed elsewhere, or belongs to another client
     // identity (the radio keeps a set of slots per GUI client): the radio's
@@ -811,10 +880,26 @@ void CwxModel::applyStatusDelta(const CwxStatusDelta& d)
         if (!self) { return; }
     }
     for (const auto& [index, text] : d.macros) {
-        if (index < 0 || index >= 12) { continue; }
-        m_macrosLoaded = true;
-        m_macros[index] = macroTextFor(index, text);
-        emit macroChanged(index, m_macros[index]);
+        if (index < 0 || index >= m_macroCount) { continue; }
+        MacroSlot& slot = m_macros[index];
+        slot.loaded = true;
+        slot.overLimit = m_maxMacroChars > 0 && text.size() > m_maxMacroChars;
+        const std::optional<QString> pending = std::exchange(slot.pendingSave, std::nullopt);
+        const bool confirmed = pending && portableMacroText(*pending).compare(text, Qt::CaseInsensitive) == 0;
+        if (confirmed) {
+            const QString saved = hasCallPlaceholder(*pending) ? *pending : QString();
+            slot.text = saved.isEmpty() ? text : saved;
+            if (m_macroTemplates.save) {
+                m_macroTemplates.save(index, saved);
+                if (!self) { return; }
+            }
+        } else {
+            slot.text = slot.overLimit ? text : macroTextFor(index, text);
+        }
+        emit macroChanged(index, slot.text);
+        if (self && pending && !confirmed) {
+            emit requestRejected(tr("F%1 did not match the edit. Using the radio memory.").arg(index + 1));
+        }
         if (!self) { return; }
     }
     if (d.qsk && *d.qsk != m_qsk) {
