@@ -18,6 +18,7 @@
 #include "AgcGainText.h"
 #include "FmTonePresentation.h"
 #include "gui/CtcssToneLabel.h"
+#include "ModeFamily.h"
 #include "PhaseKnob.h"
 #include "TuningIndicatorBar.h"
 #include "ModeFilterPresets.h"
@@ -939,6 +940,9 @@ void VfoWidget::buildUI()
     m_duplexBadge->setFixedHeight(20);
     m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    // A filled badge with light text needs the darker warning color that the
+    // rest of the flag, text on a dark ground, must not use (#6765).
+    AetherSDR::theme::setContainer(m_duplexBadge, QStringLiteral("spectrum/vfo/duplexBadge"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
         "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
         "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
@@ -1176,14 +1180,31 @@ void VfoWidget::buildUI()
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
         freqRow->setSpacing(4);
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
+        auto* radeBadgeRow = new QHBoxLayout;
+        radeBadgeRow->setContentsMargins(0, 0, 0, 0);
+        radeBadgeRow->setSpacing(1);
+
         m_radeStatusLabel = new QLabel;
         m_radeStatusLabel->setFixedHeight(16);
         m_radeStatusLabel->setTextFormat(Qt::RichText);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeStatusLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeStatusLabel->hide();
-        freqRow->addWidget(m_radeStatusLabel);
+        radeBadgeRow->addWidget(m_radeStatusLabel);
+
+        m_radeTuneHintLabel = new QLabel;
+        m_radeTuneHintLabel->setObjectName(QStringLiteral("radeTuneHint"));
+        // Fixed width keeps the frequency row from shifting as the hint appears and clears.
+        m_radeTuneHintLabel->setFixedSize(12, 16);
+        m_radeTuneHintLabel->setAlignment(Qt::AlignCenter);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeTuneHintLabel,
+            "QLabel { color: {{color.accent.warning}}; font-size: 11px; font-weight: bold;"
+            " background: transparent; border: none; padding: 0; margin: 0; }");
+        m_radeTuneHintLabel->hide();
+        radeBadgeRow->addWidget(m_radeTuneHintLabel);
+
+        freqRow->addLayout(radeBadgeRow);
 #endif
         // Left of the readout it describes, in space the row leaves empty;
         // in the header it squeezed the antenna and filter labels (#7702).
@@ -1215,8 +1236,8 @@ void VfoWidget::buildUI()
     m_captureStatusLabel->hide();
     root->addWidget(m_captureStatusLabel);
 
-#ifdef HAVE_RADE
-    // ── RADE info row: [callsign] [SNR] [offset] [stretch] ──────────────
+#ifdef HAVE_RADE_V2
+    // ── RADE info row: [SNR] [offset] [stretch] ──────────────
     // Hidden when RADE inactive; appears below frequency, above S-meter.
     {
         m_radeInfoRow = new QWidget;
@@ -1231,12 +1252,6 @@ void VfoWidget::buildUI()
         const QString infoStyle =
             "QLabel { color: #8090a0; font-size: 10px;"
             " background: transparent; border: none; padding: 0; margin: 0; }";
-
-        m_radeCallsignLabel = new QLabel;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeCallsignLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
-            " background: transparent; border: none; padding: 0; margin: 0; }");
-        m_radeCallsignLabel->hide();
-        infoLayout->addWidget(m_radeCallsignLabel);
 
         m_radeSnrLabel = new QLabel("---");
         m_radeSnrLabel->setStyleSheet(infoStyle);
@@ -2997,38 +3012,30 @@ void VfoWidget::buildTabContent()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int) {
             if (m_modeCombo->signalsBlocked()) return;
             QString mode = m_modeCombo->currentText();
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // Only deactivate RADE if it was active on THIS slice's widget —
-            // same guard used by the quick-mode buttons below (line ~1514).
-            // Without this, any slice switching away from a non-RADE mode
-            // would fire radeActivated(false) and kill RADE on a different pan.
-            if (m_radeActive)
-                emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
-            if (!m_updatingFromModel && m_slice)
+            if (!m_updatingFromModel && m_slice) {
                 m_slice->setMode(mode);
+                // Refused (RAD2 while another program provides it): show what it is in.
+                const int actual = m_modeCombo->findText(m_slice->mode());
+                if (m_slice->mode() != mode && actual >= 0) {
+                    QSignalBlocker sb(m_modeCombo);
+                    m_modeCombo->setCurrentIndex(actual);
+                }
+            }
         });
 
         // Top row: dropdown + 3 configurable quick-mode buttons
         // Right-click any button to reassign its mode.
         // SSB toggles USB↔LSB; DIG toggles DIGU↔DIGL.
         auto& settings = AppSettings::instance();
-        m_quickModeAssign[0] = settings.value("ModeButton0", "USB").toString();
-        m_quickModeAssign[1] = settings.value("ModeButton1", "CW").toString();
-        m_quickModeAssign[2] = settings.value("ModeButton2", "AM").toString();
+        m_quickModeAssign[0] = quickModeAssignment(settings.value("ModeButton0", "USB").toString());
+        m_quickModeAssign[1] = quickModeAssignment(settings.value("ModeButton1", "CW").toString());
+        m_quickModeAssign[2] = quickModeAssignment(settings.value("ModeButton2", "AM").toString());
 
         auto* modeRow = new QHBoxLayout;
         modeRow->setSpacing(2);
@@ -3049,19 +3056,17 @@ void VfoWidget::buildTabContent()
                 }
                 if (!m_slice) return;
                 const QString& assign = m_quickModeAssign[i];
-#ifdef HAVE_RADE
-                if (assign == "RADE") {
-                    emit radeActivated(true, m_slice->sliceId());
-                    return;
-                }
-                // Deactivate RADE if switching away from it
-                if (m_radeActive)
-                    emit radeActivated(false, m_slice->sliceId());
-#endif
                 if (assign == "SSB") {
                     m_slice->setMode(m_slice->mode() == "USB" ? "LSB" : "USB");
                 } else if (assign == "DIG") {
                     m_slice->setMode(m_slice->mode() == "DIGU" ? "DIGL" : "DIGU");
+                } else if (!digitalVoiceModeSelectable(assign)) {
+                    // The slice refuses it; do not leave the button lit. Asked all the
+                    // same for a mode of our own, because the refusal says why.
+                    if (DigitalVoiceModeRegistry::modeForRadioMode(assign)) {
+                        m_slice->setMode(assign);
+                    }
+                    updateQuickModeButtons();
                 } else {
                     m_slice->setMode(assign);
                 }
@@ -3071,9 +3076,7 @@ void VfoWidget::buildTabContent()
             btn->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(btn, &QPushButton::customContextMenuRequested, this, [this, i, btn](const QPoint& pos) {
                 QMenu menu;
-                const QStringList modes = filterUnavailableDigitalVoiceModes(
-                    {"USB", "LSB", "SSB", "CW", "AM", "SAM",
-                     "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+                const QStringList modes = quickModeChoices();
                 for (const QString& m : modes) {
                     menu.addAction(m, [this, i, m] {
                         m_quickModeAssign[i] = m;
@@ -3083,15 +3086,6 @@ void VfoWidget::buildTabContent()
                         updateQuickModeButtons();
                     });
                 }
-#ifdef HAVE_RADE
-                menu.addAction("RADE", [this, i] {
-                    m_quickModeAssign[i] = "RADE";
-                    AppSettings::instance().setValue(
-                        QString("ModeButton%1").arg(i), "RADE");
-                    AppSettings::instance().save();
-                    updateQuickModeButtons();
-                });
-#endif
                 menu.exec(btn->mapToGlobal(pos));
             });
 
@@ -4104,15 +4098,27 @@ void VfoWidget::updateFrequencyGeometry()
     const int editWidth =
         m_freqEdit->fontMetrics().horizontalAdvance(mhz + QStringLiteral(".000000")) + 8;
     const int digitsWidth = std::max(labelWidth, editWidth);
+    int baseWidth = m_freqStackBaseWidth;
+#ifdef HAVE_RADE_V2
+    if (m_radeActive && m_radeLabel == QLatin1String("RAD2")
+        && m_radeStatusLabel && m_radeTuneHintLabel) {
+        // Leave room for the RAD2 badge and reserved tune-hint slot without
+        // pushing the frequency readout off the flag on wide desktop fonts.
+        const int leftNeed = m_radeStatusLabel->sizeHint().width() + 1
+                           + m_radeTuneHintLabel->width() + 16;
+        baseWidth = std::min(baseWidth, std::max(1, WIDGET_W - leftNeed));
+    }
+#endif
     const QSize readout(
-        digitsWidth > m_freqStackBaseWidth ? digitsWidth + 2 : m_freqStackBaseWidth,
+        digitsWidth > baseWidth ? digitsWidth + 2 : baseWidth,
         std::max({qRound(30 * scale), m_freqLabel->sizeHint().height(),
                   m_freqEdit->minimumSizeHint().height()}));
-    if (m_freqStack->minimumSize() == readout) {
+    const int expandedWidth = WIDGET_W + std::max(0, readout.width() - baseWidth);
+    if (m_freqStack->minimumSize() == readout && m_expandedWidth == expandedWidth) {
         return;
     }
     m_freqStack->setFixedSize(readout);
-    m_expandedWidth = WIDGET_W + readout.width() - m_freqStackBaseWidth;
+    m_expandedWidth = expandedWidth;
     if (!m_collapsed) {
         setMinimumWidth(m_expandedWidth);
         setMaximumWidth(m_expandedWidth);
@@ -5311,10 +5317,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -5324,10 +5326,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(m_slice->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
@@ -5368,7 +5366,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         // Categorize by mode family (supports future/unknown modes)
         bool isRtty = (mode == "RTTY");
         bool isCw   = isCwMode(mode);
-        bool isDig  = (mode == "DIGL" || mode == "DIGU" || mode == "NT");
+        bool isDig  = ModeFamily::isDigital(mode);
         bool isFm   = isFmRfMode(mode);
         bool hasToneControls = hasFmToneControls(mode);
         bool isFdv  = mode.startsWith("FDV");  // FDVU, FDVM, etc.
@@ -5756,7 +5754,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_digOffsetLabel->setText(QString::number(hz));
     });
     connect(m_slice, &SliceModel::diguOffsetChanged, this, [this](int hz) {
-        if (m_slice && m_slice->mode() == "DIGU")
+        if (m_slice && ModeFamily::usesDiguOffsetPresets(m_slice->mode()))
             m_digOffsetLabel->setText(QString::number(hz));
     });
     // RTTY Mark/Shift
@@ -6060,7 +6058,7 @@ void VfoWidget::syncFromSlice()
     m_shiftLabel->setText(QString::number(m_slice->rttyShift()));
     m_rttyContainer->setVisible(isRtty);
     bool isCw = isCwMode(m_slice->mode());
-    bool isDig = (m_slice->mode() == "DIGL" || m_slice->mode() == "DIGU" || m_slice->mode() == "NT");
+    bool isDig = ModeFamily::isDigital(m_slice->mode());
     bool isFm = isFmRfMode(m_slice->mode());
     bool hasToneControls = hasFmToneControls(m_slice->mode());
     m_tabBtns[1]->setText(isFm ? "OPT" : "DSP");
@@ -6419,7 +6417,8 @@ void VfoWidget::refreshDspLevelTarget()
 //
 // The ladders and the width -> edges rule live in ModeFilterPresets now: the EQ
 // offers the same widths, and two copies of a rule this fiddly would have
-// drifted the first time one of them was corrected.
+// drifted the first time one of them was corrected. widthsForMode() there
+// already covers RAD2 via ModeFamily::isDigital().
 
 void VfoWidget::updateModeTab()
 {
@@ -7518,6 +7517,12 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+        m_filterAvailability->registerRestriction(m_panSlider,
+            tr("Left/right balance is unavailable because this receiver supplies mono audio."),
+            [this](bool, const RadioCapabilities& caps) {
+                return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
             txAntennaFieldAvailable);
@@ -8107,16 +8112,23 @@ bool VfoWidget::eventFilter(QObject* obj, QEvent* event)
 
 // ── RADE status indicator ─────────────────────────────────────────────────
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 void VfoWidget::setRadeActive(bool on, const QString& label)
 {
     m_radeLabel = label;
     m_radeActive = on;
+    setRadeTuneHint(0);
     if (m_radeStatusLabel) {
         m_radeStatusLabel->setVisible(on);
         if (!on) {
             m_radeStatusLabel->setText("");
+        } else {
+            setRadeSynced(false);
         }
+    }
+    if (m_radeTuneHintLabel) {
+        // Reserve arrow width only for RAD2; FreeDV (FDVU/FDVL) never emits a hint.
+        m_radeTuneHintLabel->setVisible(on && m_radeLabel == QLatin1String("RAD2"));
     }
     if (m_radeInfoRow) {
         m_radeInfoRow->setVisible(on);
@@ -8125,15 +8137,18 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeSnrLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px;"
                 " background: transparent; border: none; padding: 0; margin: 0; }");
             m_radeOffsetLabel->hide();
-            m_radeCallsignLabel->hide();
         }
     }
+    updateFrequencyGeometry();
     relayoutToCurrentContent();
 }
 
 void VfoWidget::setRadeSynced(bool synced)
 {
     if (!m_radeActive) return;
+    if (synced) {
+        setRadeTuneHint(0);
+    }
     const QString led = synced ? "<font color='#00ff88'>\u25CF</font>"
                                : "<font color='#505050'>\u25CB</font>";
     m_radeStatusLabel->setText(m_radeLabel + " " + led);
@@ -8142,10 +8157,6 @@ void VfoWidget::setRadeSynced(bool synced)
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeSnrLabel->setText("---");
         m_radeOffsetLabel->hide();
-    } else {
-        // New sync acquired \u2014 clear callsign from previous transmission
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
     }
 }
 
@@ -8168,15 +8179,33 @@ void VfoWidget::setRadeFreqOffset(float hz)
     m_radeOffsetLabel->show();
 }
 
-void VfoWidget::setRadeCallsign(const QString& callsign)
+void VfoWidget::setRadeTuneHint(int direction)
 {
-    if (!m_radeCallsignLabel) return;
-    if (callsign.isEmpty()) {
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
+    if (!m_radeTuneHintLabel) {
+        return;
+    }
+    const bool allowed = m_radeActive && m_radeLabel == QLatin1String("RAD2");
+    const int clamped = allowed ? std::clamp(direction, -1, 1) : 0;
+    if (clamped == m_radeTuneHint) {
+        return;
+    }
+    m_radeTuneHint = clamped;
+    if (clamped > 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2192"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune up — received signal is slightly high"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune up"));
+    } else if (clamped < 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2190"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune down — received signal is slightly low"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune down"));
     } else {
-        m_radeCallsignLabel->setText(callsign);
-        m_radeCallsignLabel->show();
+        m_radeTuneHintLabel->clear();
+        m_radeTuneHintLabel->setToolTip(QString());
+        m_radeTuneHintLabel->setAccessibleName(QString());
+    }
+    if (QAccessible::isActive()) {
+        QAccessibleEvent event(m_radeTuneHintLabel, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
     }
 }
 #endif

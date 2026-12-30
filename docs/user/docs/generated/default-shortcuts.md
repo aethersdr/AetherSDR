@@ -73,6 +73,7 @@ These are the actions you can bind in **Settings → Configure Shortcuts...**, w
 | RTTY | `mode_rtty` |   |   |
 | FDVU | `mode_fdvu` |   |   |
 | FDVL | `mode_fdvl` |   |   |
+| RAD2 | `mode_rad2` |   |   |
 | Mode Up | `mode_up` |   |   |
 | Mode Down | `mode_down` |   |   |
 | RTTY Decoder | `rtty_decode_toggle` |   |   |

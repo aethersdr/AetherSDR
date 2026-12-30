@@ -4,6 +4,7 @@
 
 #include "core/TxVoiceModeGate.h"
 #include "core/backends/hl2/Hl2ModeVocabulary.h"
+#include "models/ModeVocabulary.h"
 
 #include <QMap>
 

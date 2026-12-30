@@ -47,20 +47,20 @@ int main(int argc, char** argv)
           "an HL2 backend has no PanadapterStream");
 
     // Each of these dereferenced null before the fix.
-    check(!model.acquireDaxChannel(1, PanadapterStream::DaxConsumer::Rade),
-          "acquire declines (RADE) instead of crashing");
+    check(!model.acquireDaxChannel(1, PanadapterStream::DaxConsumer::Tci),
+          "acquire declines (TCI) instead of crashing");
     check(!model.acquireDaxChannel(3, PanadapterStream::DaxConsumer::Bridge),
           "acquire declines (DAX bridge) instead of crashing");
 
     // Release is a no-op rather than a decline: nothing was ever held, and a
     // teardown path must not care whether the acquire succeeded.
-    model.releaseDaxChannel(1, PanadapterStream::DaxConsumer::Rade);
+    model.releaseDaxChannel(1, PanadapterStream::DaxConsumer::Tci);
     model.releaseDaxChannel(3, PanadapterStream::DaxConsumer::Bridge);
     model.releaseAllDaxChannels(PanadapterStream::DaxConsumer::Bridge);
 
-    // Range is the caller's business (the RADE path gates on 1..4); the seam's
-    // one job is that a missing stream is not a crash.
-    check(!model.acquireDaxChannel(0, PanadapterStream::DaxConsumer::Rade),
+    // Range is the caller's business; the seam's one job is that a missing
+    // stream is not a crash.
+    check(!model.acquireDaxChannel(0, PanadapterStream::DaxConsumer::Tci),
           "channel 0 declines with no stream");
 
     if (g_failures == 0)

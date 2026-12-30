@@ -2894,6 +2894,13 @@ if(AETHER_BACKEND_RTL)
     target_link_libraries(rtl_usb_controls_test PRIVATE Qt6::Core)
     add_test(NAME rtl_usb_controls_test COMMAND rtl_usb_controls_test)
 
+    # rtl_tcp framing, control and read loop over an injected link; no sockets.
+    add_executable(rtl_tcp_device_test tests/rtl_tcp_device_test.cpp)
+    target_include_directories(rtl_tcp_device_test PRIVATE src)
+    target_link_libraries(rtl_tcp_device_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME rtl_tcp_device_test COMMAND rtl_tcp_device_test)
+    set_tests_properties(rtl_tcp_device_test PROPERTIES TIMEOUT 30)
+
     add_executable(rtl_runtime_settings_test tests/rtl_runtime_settings_test.cpp)
     target_include_directories(rtl_runtime_settings_test PRIVATE src tests)
     target_link_libraries(rtl_runtime_settings_test PRIVATE aethercore Qt6::Core)
@@ -3234,9 +3241,14 @@ add_test(NAME midi_toggle_target_test COMMAND midi_toggle_target_test)
 add_executable(mode_filter_presets_test
     tests/mode_filter_presets_test.cpp
     src/gui/ModeFilterPresets.cpp
+    src/core/DigitalVoiceModeRegistry.cpp
 )
 target_include_directories(mode_filter_presets_test PRIVATE src)
 target_link_libraries(mode_filter_presets_test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+if(ENABLE_RADE_V2)
+    # The registry lists RAD2 only with this, and the RAD2 presets need it.
+    target_compile_definitions(mode_filter_presets_test PRIVATE AETHER_ENABLE_RADE_V2)
+endif()
 add_test(NAME mode_filter_presets_test COMMAND mode_filter_presets_test)
 
 add_executable(aether_tx_profiles_test
@@ -4146,6 +4158,22 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
         $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
     add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Display > Scrollback on a real SpectrumWidget (#8077): the toggle restarts
+    # every stream, Off maps 16-bit rows, 3D keeps no history.
+    add_executable(waterfall_scrollback_widget_test
+        tests/waterfall_scrollback_widget_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+    add_test(NAME waterfall_scrollback_widget_test COMMAND waterfall_scrollback_widget_test)
+    set_tests_properties(waterfall_scrollback_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 
     # Real widget without sockets. Reads QRhi-only layer flags.
@@ -5473,6 +5501,24 @@ add_executable(tx_audio_path_policy_test tests/tx_audio_path_policy_test.cpp)
 target_include_directories(tx_audio_path_policy_test PRIVATE src)
 target_link_libraries(tx_audio_path_policy_test PRIVATE Qt6::Core)
 add_test(NAME tx_audio_path_policy_test COMMAND tx_audio_path_policy_test)
+
+# Socket-free status clock, menu, and isolated client preferences (#5010).
+add_executable(status_bar_clock_test
+    tests/status_bar_clock_test.cpp
+    src/gui/StatusBarDateTimeWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(status_bar_clock_test PRIVATE src)
+target_link_libraries(status_bar_clock_test PRIVATE Qt6::Widgets Qt6::Test)
+set_target_properties(status_bar_clock_test PROPERTIES AUTOMOC ON)
+add_test(NAME status_bar_clock_test COMMAND status_bar_clock_test)
+set_tests_properties(status_bar_clock_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # #6331: socket-free status row sizing and notices; no radio peer.
 add_executable(status_bar_message_test
@@ -6934,6 +6980,20 @@ add_executable(waterfall_history_buffer_test
 target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
+
+# 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
+add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
+target_include_directories(waterfall_value_test PRIVATE src)
+target_compile_definitions(waterfall_value_test PRIVATE
+    WATERFALL_VALUE_SHADER_PATH="${CMAKE_SOURCE_DIR}/resources/shaders/texturedquad_rowvalues.frag")
+target_link_libraries(waterfall_value_test PRIVATE Qt6::Core Qt6::Gui)
+add_test(NAME waterfall_value_test COMMAND waterfall_value_test)
+
+# Scrollback length to kept rows, ring chunk occupancy, settings document.
+add_executable(waterfall_scrollback_test tests/waterfall_scrollback_test.cpp)
+target_include_directories(waterfall_scrollback_test PRIVATE src)
+target_link_libraries(waterfall_scrollback_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_scrollback_test COMMAND waterfall_scrollback_test)
 
 add_executable(kiwi_sdr_redirect_policy_test
     tests/kiwi_sdr_redirect_policy_test.cpp
@@ -8427,7 +8487,7 @@ add_executable(tgxl_applet_ports_test
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_settings>
 )
-target_include_directories(tgxl_applet_ports_test PRIVATE src)
+target_include_directories(tgxl_applet_ports_test PRIVATE src tests)
 target_link_libraries(tgxl_applet_ports_test PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
 )
@@ -9590,6 +9650,7 @@ target_link_libraries(host_cw_text_engine_test PRIVATE
 add_test(NAME host_cw_text_engine_test COMMAND host_cw_text_engine_test)
 
 add_executable(cwx_panel_test
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     tests/cwx_panel_test.cpp
     src/gui/CwxPanel.cpp
     src/gui/CwxPanel.h
@@ -11787,6 +11848,14 @@ if(Qt6WebSockets_FOUND)
              COMMAND freedv_reporter_message_test)
     set_tests_properties(freedv_reporter_message_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Which of the reporter server's bundled events make a spot. No network.
+    add_executable(freedv_bulk_update_test tests/freedv_bulk_update_test.cpp)
+    target_include_directories(freedv_bulk_update_test PRIVATE src)
+    target_link_libraries(freedv_bulk_update_test PRIVATE
+        aethercore Qt6::Core Qt6::Test
+    )
+    add_test(NAME freedv_bulk_update_test COMMAND freedv_bulk_update_test)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a
@@ -11930,6 +11999,27 @@ set_target_properties(connection_panel_source_pick_test PROPERTIES AUTOMOC ON)
 add_test(NAME connection_panel_source_pick_test COMMAND connection_panel_source_pick_test)
 set_tests_properties(connection_panel_source_pick_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The rtl_tcp server choice: its port row, endpoint identity and saved port.
+# Stops at the connect request; socket-free.
+if(AETHER_BACKEND_RTL)
+    add_executable(connection_panel_rtl_server_test
+        tests/connection_panel_rtl_server_test.cpp
+        $<TARGET_OBJECTS:aether_test_connection_panel>
+        $<TARGET_OBJECTS:aether_test_canon_window>
+        $<TARGET_OBJECTS:aether_test_persistent_dialog>
+        $<TARGET_OBJECTS:aether_test_frameless_resizer>
+        $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    )
+    target_include_directories(connection_panel_rtl_server_test PRIVATE src tests)
+    target_link_libraries(connection_panel_rtl_server_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::Widgets
+    )
+    set_target_properties(connection_panel_rtl_server_test PROPERTIES AUTOMOC ON)
+    add_test(NAME connection_panel_rtl_server_test COMMAND connection_panel_rtl_server_test)
+    set_tests_properties(connection_panel_rtl_server_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 # Leaving minimal mode after a launch in it must not draw the spectrum's first
 # QRhi frame inside the exit's resize cascade (#5915; #4363, #4990). Plain
@@ -13256,6 +13346,42 @@ add_test(NAME spectrum_overlay_fft_fps_bounds_test
 set_tests_properties(spectrum_overlay_fft_fps_bounds_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The Display panel's Scrollback row: layout, apply on release, dimmed state.
+# Same link set as spectrum_overlay_fft_fps_bounds_test.
+add_executable(spectrum_overlay_scrollback_test
+    tests/spectrum_overlay_scrollback_test.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
+    src/gui/FrontEndOverloadIndicator.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
+)
+target_include_directories(spectrum_overlay_scrollback_test PRIVATE src tests)
+if(DEBIAN_GPU_FIX_REQUIRED)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${DEBIAN_PRIVATE_INC}"
+        "${DEBIAN_PRIVATE_INC}/QtGui"
+    )
+endif()
+if(QT_FRAMEWORK_PRIVATE_INC)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${QT_FRAMEWORK_PRIVATE_INC}"
+        "${QT_FRAMEWORK_PRIVATE_INC}/QtGui"
+    )
+endif()
+target_link_libraries(spectrum_overlay_scrollback_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test
+)
+if(TARGET Qt6::GuiPrivate)
+    target_link_libraries(spectrum_overlay_scrollback_test PRIVATE Qt6::GuiPrivate)
+endif()
+set_target_properties(spectrum_overlay_scrollback_test PROPERTIES AUTOMOC ON)
+add_test(NAME spectrum_overlay_scrollback_test
+         COMMAND spectrum_overlay_scrollback_test)
+set_tests_properties(spectrum_overlay_scrollback_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Memory drawer containment and scrolling through the actual overlay menu.
 # Widget-only regression coverage, no backend or sockets.
 add_executable(spectrum_overlay_memory_layout_test
@@ -13841,6 +13967,13 @@ target_link_libraries(kat500_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt
 add_test(NAME kat500_tx_controls_test COMMAND kat500_tx_controls_test)
 set_tests_properties(kat500_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Direct-only TGXL carrier-first tune coordinator (socket-free, injected transport).
+add_executable(tgxl_tx_controller_test tests/tgxl_tx_controller_test.cpp)
+target_include_directories(tgxl_tx_controller_test PRIVATE src tests)
+target_link_libraries(tgxl_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(tgxl_tx_controller_test PROPERTIES AUTOMOC ON)
+add_test(NAME tgxl_tx_controller_test COMMAND tgxl_tx_controller_test)
+
 add_executable(band_applet_test
     tests/band_applet_test.cpp
     src/gui/BandApplet.cpp
@@ -14223,6 +14356,112 @@ add_executable(CAT_Flex_test EXCLUDE_FROM_ALL
 target_include_directories(CAT_Flex_test PRIVATE src)
 target_link_libraries(CAT_Flex_test PRIVATE Qt6::Core Qt6::Network)
 
+# RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
+# inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
+# with no error, no level change and no rate change — it just never decodes.
+# Socket-free: outbound packets go to a sink.
+add_executable(flex_waveform_stream_test tests/flex_waveform_stream_test.cpp)
+target_include_directories(flex_waveform_stream_test PRIVATE src)
+target_link_libraries(flex_waveform_stream_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_stream_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_stream_test COMMAND flex_waveform_stream_test)
+
+# RADE V2 transport + TX pump (RFC §7.1 T1/T2/T3/T8). T3 is why this exists:
+# there is no free-running transmit clock, so the ~120 ms EOO tail cannot go
+# out on the normal path — it needs synthesized ticks. A test that keys,
+# waits, and unkeys passes with the whole mechanism deleted, so the guards
+# assert ticks continue with INBOUND STOPPED. Socket-free: packets are injected.
+add_executable(flex_waveform_transport_test tests/flex_waveform_transport_test.cpp)
+target_include_directories(flex_waveform_transport_test PRIVATE src)
+target_link_libraries(flex_waveform_transport_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_transport_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_transport_test COMMAND flex_waveform_transport_test)
+set_tests_properties(flex_waveform_transport_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# FlexBackend owns the hosted waveform: the wire sequence through the seam, the
+# refusals that keep a malformed spec off the wire, a reply landing after close,
+# and a backend destroyed with a waveform open. Socket: the backend binds its own
+# UDP port, picked by the OS; no test sends to it.
+add_executable(flex_waveform_session_test tests/flex_waveform_session_test.cpp)
+target_include_directories(flex_waveform_session_test PRIVATE src)
+target_link_libraries(flex_waveform_session_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_session_test COMMAND flex_waveform_session_test)
+set_tests_properties(flex_waveform_session_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+if(RADE_V2_FOUND)
+    # RADEV2Engine — the codec core (RFC §7.1 T9). Three silent failures live
+    # here: the TX upsampler's transition band (default = 297 ms of filter
+    # memory against a 120 ms EOO), the missing flush() that strands the last
+    # 8.6 ms of it, and flush()'s terminality — skip the reset() in beginTx()
+    # and the FIRST over is perfect while every one after it is silent.
+    add_executable(rade_v2_engine_test tests/rade_v2_engine_test.cpp)
+    target_include_directories(rade_v2_engine_test PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_engine_test PRIVATE aethercore Qt6::Core Qt6::Test)
+    set_target_properties(rade_v2_engine_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_engine_test COMMAND rade_v2_engine_test)
+
+    # RAD2's mode identity and the four §10.4 GUI classifications. Found OTA
+    # against a stock client before any RAD2 code existed: squelch auto-arms and
+    # gates decode, the adaptive notch chews OFDM carriers, and a width preset
+    # clips half the modem. All three present as "the codec doesn't work", and a
+    # code reviewer reading a list of mode strings cannot see what is missing
+    # from it. Does not link the GUI — the classifiers are header-only.
+    add_executable(rade_v2_mode_identity_test tests/rade_v2_mode_identity_test.cpp)
+    target_include_directories(rade_v2_mode_identity_test PRIVATE src)
+    target_link_libraries(rade_v2_mode_identity_test PRIVATE
+        aethercore Qt6::Core Qt6::Test)
+    set_target_properties(rade_v2_mode_identity_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_mode_identity_test COMMAND rade_v2_mode_identity_test)
+
+    # The codec↔transport seam, wired as RadeV2Controller wires it, with the engine
+    # on a REAL worker thread. The seam carries std::vector<float> across a
+    # queued connection: if the metatype is unresolvable, Qt drops the call at
+    # runtime with a warning and the slot is never invoked — no audio, no
+    # error. A same-thread test uses direct connections and cannot see that.
+    # Socket-free: packets are injected.
+    add_executable(rade_v2_seam_test tests/rade_v2_seam_test.cpp)
+    target_include_directories(rade_v2_seam_test PRIVATE src ${RADE_V2_DIR}/src)
+    target_link_libraries(rade_v2_seam_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::Test)
+    set_target_properties(rade_v2_seam_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_seam_test COMMAND rade_v2_seam_test)
+    set_tests_properties(rade_v2_seam_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The controller between the codec, the backend and the operator's PTT: the
+    # unkey is held only for a RAD2 over, and always let go. Socket-free.
+    add_executable(rade_v2_controller_test tests/rade_v2_controller_test.cpp)
+    target_include_directories(rade_v2_controller_test PRIVATE src tests)
+    target_link_libraries(rade_v2_controller_test PRIVATE
+        aethercore Qt6::Widgets Qt6::Test)
+    set_target_properties(rade_v2_controller_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_controller_test COMMAND rade_v2_controller_test)
+    set_tests_properties(rade_v2_controller_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Offline decoder for RADE V2 recordings, the only way to check a transmission that was
+    # received somewhere else (a websdr, a second station, an old recording).
+    # Not a test: it takes a file and reports, so it is built but never run by
+    # ctest.
+    add_executable(rade_v2_decode_wav tools/rade_v2_decode_wav.cpp)
+    target_include_directories(rade_v2_decode_wav PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_decode_wav PRIVATE aethercore Qt6::Core)
+
+    # Bench counterpart to the decoder: real speech through our own chain with
+    # no radio in it. Answers "is our chain healthy?" independently of any link,
+    # which is the question an OTA failure cannot distinguish on its own.
+    # Also not a test — it takes a file and reports.
+    add_executable(rade_v2_loopback tools/rade_v2_loopback.cpp)
+    target_include_directories(rade_v2_loopback PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_loopback PRIVATE aethercore Qt6::Core)
+endif()
+
 # ── Settings store (RFC #4603) ───────────────────────────────────────────────
 # Every standalone test/tool target that takes $<TARGET_OBJECTS:aether_test_settings>
 # (rather than linking aethercore) needs the vendored SQLite engine.
@@ -14286,6 +14525,8 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    status_bar_clock_test
+    connection_panel_rtl_server_test
     spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
@@ -14439,6 +14680,7 @@ set(AETHER_SETTINGS_CONSUMERS
     client_display_settings_test
     client_display_pan_settings_test
     spectrum_overlay_fft_fps_bounds_test
+    spectrum_overlay_scrollback_test
     spectrum_overlay_memory_layout_test
     gui_nested_lifetime_test
     net_scheduler_modes_test
@@ -14832,15 +15074,15 @@ if (NOT _aether_ggml_baseline_str STREQUAL "")
 endif()
 add_test(NAME system_inventory_test COMMAND system_inventory_test)
 
-# RADE V1 receive phase accumulators (#6398): the BPF mixer phase and the
+# RADE V2 receive phase accumulators (#6398): the BPF mixer phase and the
 # frequency-offset phase must be renormalized or float32 rounding shrinks them
 # without bound. Socket-free DSP assertions on the vendored C directly, seeding
 # the drift rather than waiting hours for it. Needs the vendored RADE tree, so
-# it is declared only where aethercore carries it (ENABLE_RADE, default ON);
+# it is declared only where aethercore carries it (RADE_V2_FOUND);
 # it links aethercore for the RADE objects and Opus include paths.
-if(RADE_FOUND)
+if(RADE_V2_FOUND)
     add_executable(rade_phase_renorm_test tests/rade_phase_renorm_test.cpp)
-    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_DIR}/src)
+    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_V2_DIR}/src)
     target_link_libraries(rade_phase_renorm_test PRIVATE aethercore Qt6::Core)
     if(NOT MSVC)
         # Opus nnet.h #warns about the baseline SSE level for any includer.

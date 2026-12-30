@@ -14,7 +14,6 @@
 
 #include <QFileInfo>
 #include <QKeyEvent>
-#include <QLabel>
 #include <QLocale>
 #include <QMap>
 #include <QPainter>
@@ -647,26 +646,6 @@ QString clientConnectionStatusMessage(quint32 handle,
         return QObject::tr("New client connection from %1 (%2)").arg(from, detail);
 
     return QObject::tr("New client connection from %1").arg(from);
-}
-
-// ─── Status-bar compact labels ──────────────────────────────────────────────
-
-QString statusBarCompactLabelStyle(const QString& color, bool bold)
-{
-    return QStringLiteral(
-        "QLabel#statusBarCompactLabel { color: %1; font-size: 12px; font-weight: %2; "
-        "background: transparent; }")
-        .arg(color, bold ? QStringLiteral("bold") : QStringLiteral("normal"));
-}
-
-void applyStatusBarCompactLabelStyle(QLabel* label, const QString& color, bool bold)
-{
-    if (!label) {
-        return;
-    }
-
-    label->setObjectName(QStringLiteral("statusBarCompactLabel"));
-    ThemeManager::instance().applyStyleSheet(label, statusBarCompactLabelStyle(color, bold));
 }
 
 } // namespace AetherSDR

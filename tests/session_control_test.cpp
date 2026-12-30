@@ -54,6 +54,7 @@ public:
                                    const SessionControlCompletion& completion = {})
     { return model.requestSessionControl(request, completion); }
     static void retire(RadioModel& model) { model.resetSessionControls(); }
+    static void requestInfo(RadioModel& model) { model.requestRadioInfo(); }
     static void registerClient(RadioModel& model, const QString& id) { model.registerAsGuiClient(id); }
     static void setup(RadioModel& model, const RadioSetupRequest& request) { model.requestStartupSetup(request); }
     static void subscribeDvk(RadioModel& model) { model.subscribeDvk(); }
@@ -71,6 +72,7 @@ public:
         return false;
     }
     static bool pingActive(const RadioModel& model) { return model.m_pingTimer.isActive(); }
+    static void ntpListState(RadioModel& model, RadioModel::NtpListState state) { model.m_ntpListState = state; }
     static void startMonitor(RadioModel& model) { model.startNetworkMonitor(); }
     static bool pingTick(RadioModel& model, bool poor)
     {
@@ -329,6 +331,35 @@ private slots:
         guard.retireSession();
         QCOMPARE(connection.sendSessionCommand("ping", connection.commandSessionGeneration(), guard), quint32(0));
     }
+    void lateRadioIdentityPublishesIqRatesOnce()
+    {
+        QList<QList<int>> announced;
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        backend->setModelProvider([&model] { return model.model(); });
+        QVERIFY(model.backendCapabilities().daxIqSampleRates.isEmpty());
+        connect(&model, &RadioModel::capabilitiesChanged, &model,
+                [&announced](bool connected, const RadioCapabilities& caps) {
+            if (connected) { announced.append(caps.daxIqSampleRates); }
+        });
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            SessionControlTestAccess::requestInfo(model);
+            QCOMPARE(backend->commands.size(), size_t(attempt + 1));
+            const auto reply = backend->commands.back().reply;
+            reply({RadioControlReply::Kind::Accepted, 0, "model=FLEX-6700"});
+            QCOMPARE(model.model(), QStringLiteral("FLEX-6700"));
+            QCOMPARE(model.backendCapabilities().daxIqSampleRates, QList<int>({24000, 48000, 96000, 192000}));
+            QCOMPARE(announced.size(), 1);
+            QCOMPARE(announced.first(), model.backendCapabilities().daxIqSampleRates);
+        }
+        SessionControlTestAccess::requestInfo(model);
+        QCOMPARE(backend->commands.size(), size_t(3));
+        const auto staleReply = backend->commands.back().reply;
+        SessionControlTestAccess::changeTransport(model);
+        staleReply({RadioControlReply::Kind::Accepted, 0, "model=FLEX-6400"});
+        QCOMPARE(model.model(), QStringLiteral("FLEX-6700"));
+        QCOMPARE(announced.size(), 1);
+    }
     void repliesCompleteOnceAndCannotCrossReconnect()
     {
         RadioModel model;
@@ -452,6 +483,23 @@ private slots:
         QCOMPARE(SessionControlTestAccess::graceUntil(model), grace);
         QVERIFY(SessionControlTestAccess::pingActive(model));
         QCOMPARE(backend->count("ping"), 6);
+    }
+    // A radio on 4.3.16 can answer nothing for 40 s after the NTP list request
+    // (#8174). Only that wait holds the disconnect off.
+    void ntpListWaitHoldsPingDisconnect()
+    {
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        SessionControlTestAccess::startMonitor(model);
+        SessionControlTestAccess::ntpListState(model, RadioModel::NtpListState::Waiting);
+        for (int tick = 0; tick < 45; ++tick) {
+            QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        }
+        QVERIFY(SessionControlTestAccess::pingActive(model));
+        QCOMPARE(backend->count("ping"), 45);
+        SessionControlTestAccess::ntpListState(model, RadioModel::NtpListState::Failed);
+        QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        QVERIFY(!SessionControlTestAccess::pingActive(model));
     }
     void reentrantMonitorCannotStartOldTimer()
     {

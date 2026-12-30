@@ -20,7 +20,7 @@ FlexLanSession::FlexLanSession(RadioConnection* connection, PanadapterStream* st
     connect(connection, &RadioConnection::connected, this, [this, connection] {
         const ConnectionSession state{connection->lineEpoch(), connection->clientHandle(),
             connection->radioAddress(), connection->localAddress(), connection->localTcpPort()};
-        const bool synthetic = connection->isSyntheticDemo();
+        const bool synthetic = connection->usesTestTransport();
         QMetaObject::invokeMethod(this, [this, state, synthetic] {
             if (!current(state.epoch) || m_connected) { return; }
             m_snapshot = state;

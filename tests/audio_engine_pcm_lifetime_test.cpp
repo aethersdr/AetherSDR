@@ -154,7 +154,7 @@ public:
         second->rxBuffer = queued(24000, 31);
         second->rxPackets = {queued(24000, 37)};
         second->outputBuffer = queued(deviceRate, 41);
-        engine.m_radeRxBuffer = queued(deviceRate, 43);
+        engine.m_decodedRxBuffer = queued(deviceRate, 43);
         engine.updateRxBufferStats();
     }
 

@@ -90,7 +90,7 @@ The slice's filter width sets the audio bandwidth. One slice at a time can use *
 
 Where the stereo comes from depends on the slice's receiver:
 
-- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. The stereo audio plays through AetherSDR, so it needs **PC Audio** on; with PC Audio off you keep hearing the radio's mono. The stereo audio is silent while you transmit, and returns a moment after you unkey; in full duplex it keeps playing. Turning **Stereo** on or retuning may recenter the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
+- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. The stereo audio plays through AetherSDR, so it needs **PC Audio** on; with PC Audio off you keep hearing the radio's mono. The stereo audio is silent while you transmit, and returns a moment after you unkey; in full duplex it keeps playing. Turning **Stereo** on or retuning may recenter the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI).
 - **KiwiSDR or Web-888:** when the slice uses one as its RX antenna, AetherSDR asks the receiver for IQ and decodes it. See [KiwiSDR and Web-888](./kiwisdr-and-web-888.md).
 
 ### Filter widen and narrow shortcuts
@@ -110,7 +110,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 *The VFO flag audio tab with radio Auto AGC-T enabled.*
 
 - **AF** slider with mute
-- **Pan** (left/right) with a center marker
+- **Pan** (left/right) with a center marker. This slider is dimmed when the Icom receiver supplies a single mono feed.
 - **SQL** — squelch on/off and level. When the receiver reports the gate, the slider dims while the gate is closed. Its tooltip shows the gate state for this slice.
 - **Stereo** — AM and SAM only: decode C-QUAM AM stereo. See [AM stereo (C-QUAM)](#am-stereo-c-quam).
 - **AGC-T** — AGC mode (Off / Slow / Med / Fast) and threshold
@@ -228,7 +228,6 @@ No stereo pilot is being received, so the audio stays mono.
 The FlexRadio path couldn't start. The message says why:
 
 - **C-QUAM stereo needs DAX IQ channel 1 to be free** (or **…which WFM is using**) — stop WFM, or set the DAX IQ applet or TCI to another channel.
-- **C-QUAM stereo cannot run while RADE is active** — turn RADE off first.
 - **C-QUAM stereo needs DAX IQ, which this radio does not provide** — use a KiwiSDR as the slice's RX antenna instead.
 
 ### The flag is a small label with no controls

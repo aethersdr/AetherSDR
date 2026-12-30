@@ -1308,6 +1308,9 @@ void MainWindow::toggleCwKeyerPanel()
     }
 
     m_cwxPanel->setVisible(show);
+    if (show) {
+        m_radioModel.requestCwStoredMacros(false);
+    }
     updateKeyerAvailability();
     if (show && m_splitter) {
         auto sizes = m_splitter->sizes();

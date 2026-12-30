@@ -54,7 +54,11 @@ jobs:
             label: intel
             arch: x86_64
             deploy_target: '14.4'
-    runs-on: ${{ matrix.runner }}
+    # When GitHub has no arm64 Mac to give, a maintainer can re-run the cancelled
+    # jobs on a maintainer-owned Mac: MACOS_RELEASE_RUNNER then holds the one-use
+    # label of a throwaway VM's runner. The label names the run it is for, so a
+    # leftover value never moves another run off the hosted images.
+    runs-on: ${{ matrix.label == 'apple-silicon' && startsWith(vars.MACOS_RELEASE_RUNNER, format('aether-release-{0}-', github.run_id)) && vars.MACOS_RELEASE_RUNNER || matrix.runner }}
 
     # One place each for the versions this workflow pins. ci.yml's check-macos
     # pins the same values and shares the qtkeychain cache key built from them.
@@ -474,7 +478,14 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ matrix.deploy_target }}"
           cmake --build driver-build -j$(sysctl -n hw.ncpu)
-          DESTDIR="$PWD/driver-root" cmake --install driver-build
+          DESTDIR="$PWD/driver-root" cmake --install driver-build --component dax_driver
+          # The PKG ships all of driver-root: libASPL's headers and archive
+          # must not reach /usr/local.
+          if [ -e driver-root/usr ]; then
+            echo "::error::Unexpected usr/ directory in the DAX package staging root."
+            find driver-root/usr
+            exit 1
+          fi
 
       - name: Verify binaries
         run: |
@@ -616,7 +627,8 @@ jobs:
         label: [apple-silicon, intel]
     # codesign, productbuild, hdiutil and notarytool are architecture
     # independent, so both legs sign on the Apple Silicon image.
-    runs-on: macos-15
+    # MACOS_RELEASE_RUNNER: see build-dmg.
+    runs-on: ${{ startsWith(vars.MACOS_RELEASE_RUNNER, format('aether-release-{0}-', github.run_id)) && vars.MACOS_RELEASE_RUNNER || 'macos-15' }}
     environment: release
     permissions:
       contents: write
@@ -987,7 +999,8 @@ jobs:
       fail-fast: false
       matrix:
         label: [apple-silicon, intel]
-    runs-on: macos-15
+    # MACOS_RELEASE_RUNNER: see build-dmg.
+    runs-on: ${{ startsWith(vars.MACOS_RELEASE_RUNNER, format('aether-release-{0}-', github.run_id)) && vars.MACOS_RELEASE_RUNNER || 'macos-15' }}
     permissions:
       contents: write
     steps:
