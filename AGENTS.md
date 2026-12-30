@@ -395,10 +395,14 @@ Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
 `macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
 never gave it a runner (cancelled with no steps); any other result fails it.
 `macos-runner-retry.yml` re-runs starved jobs, at most twice per run. For `main`
-and PRs by people with write access, the maintainers' own Macs build the commit too
-(`macos-backup.yml`), usually first. If they pass a PR (`macOS backup` status),
-`check-macos` ends early and succeeds; if they fail it, `check-macos` decides. Signed
-commits required, CODEOWNERS review required, conversations must be resolved,
+and PRs by people with write access, the maintainers' Macs can start building
+without waiting for a runner shortage (`macos-backup.yml`). On PRs, `check-macos`
+checks the `macOS backup` status once at startup. If it verifies a successful
+backup run, it exits early with success. Otherwise it runs the full build and
+tests. If GitHub never assigns a runner, `macos-gate` can pass even when the
+backup build failed.
+
+Signed commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
 `find_package(...)` needs its `-dev` package in `.github/docker/Dockerfile`.
