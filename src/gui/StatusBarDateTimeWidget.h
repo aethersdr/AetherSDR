@@ -9,6 +9,7 @@ class QAction;
 class QLabel;
 class QLocale;
 class QMenu;
+class QTimer;
 class QTimeZone;
 
 namespace AetherSDR {
@@ -46,11 +47,15 @@ private:
     void updateDescription();
     void saveOptions();
 
+    class TimeLabel;
     QLabel* m_date;
-    QLabel* m_time;
+    TimeLabel* m_time;
+    QTimer* m_timer;
     QMenu* m_menu;
     QAction* m_local;
     QAction* m_twelveHour;
+    QAction* m_flashing;
+    QAction* m_alternating;
     QAction* m_showSeconds;
     QString m_reportDate;
     QString m_reportTime;

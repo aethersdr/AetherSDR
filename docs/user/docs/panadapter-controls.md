@@ -270,6 +270,7 @@ Right-click the date or time at the right end of the status bar. From the keyboa
 
 - Under **Time zone**, choose **UTC** (default) or **Local** for your computer’s time zone. The date follows that zone and keeps your regional date order.
 - Under **Format**, choose **24-hour** (default) or **12-hour (AM/PM)**. UTC appears as `19:42:08Z` or `7:42:08 PM UTC`. Local time has no suffix.
+- Under **Separator**, choose **Steady (:)** (default), **Flashing (:)** or **Alternating (: / ·)**. Both animated modes change once per second. **Flashing (:)** shows the colon for one second and hides it for the next. **Alternating (: / ·)** shows a middle dot instead of a blank. When seconds are visible, both separators change together. The digits stay in place.
 - Clear **Show seconds** to display hours and minutes only. Seconds are on by default.
 
 Changes take effect immediately. AetherSDR remembers these choices on this computer across radios. They affect only the status bar clock.
