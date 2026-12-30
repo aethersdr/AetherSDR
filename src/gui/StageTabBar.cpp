@@ -276,9 +276,7 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
             m_host.setStageEnabled(id, on);
         });
         entry.check = box;
-        // Aligned, so the box's own height does not cap the row's: a tab with a
-        // second line needs a taller one.
-        rowBox->addWidget(box, 0, Qt::AlignVCenter);
+        rowBox->addWidget(box);
     } else {
         // Nothing to bypass here, so no box — but the row still ends where
         // the others end rather than running past them.
@@ -460,6 +458,9 @@ void StageTabBar::setStageValue(int id, const QString& value)
     for (Row& r : m_stages) {
         if (r.id != id || r.value == value) continue;
         r.value = value;
+        // The box's own height caps the row's unless it is aligned, and a row
+        // that always has a second line needs a taller one.
+        if (r.check) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
         auto* tab = m_group->button(id);
         if (tab && r.note.isEmpty()) {
             tab->setText(value.isEmpty() ? r.label : r.label + QLatin1Char('\n') + value);
