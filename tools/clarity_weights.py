@@ -108,11 +108,13 @@ def export(args):
     body = packed_dimensions(args, proto, sd)
     body += b"".join(np.ascontiguousarray(p, dtype="<f4").tobytes() for p in payload)
     digest = hashlib.sha256(body).digest()
+    data = b"AECLARTY" + struct.pack("<2I", FORMAT_VERSION, HEADER_BYTES) + digest + body
     with open(args.output, "wb") as f:
-        f.write(b"AECLARTY" + struct.pack("<2I", FORMAT_VERSION, HEADER_BYTES) + digest + body)
+        f.write(data)
     print(f"{args.output}: W={window} H={proto.H} NB={bands} hid={hidden} look={args.look} "
-          f"passes={args.passes} drive={args.drive} dB, {48 + len(body)} bytes, "
-          f"sha256 {digest.hex()[:16]}")
+          f"passes={args.passes} drive={args.drive} dB, {len(data)} bytes\n"
+          f"  body sha256 {digest.hex()} (stored in the file)\n"
+          f"  file sha256 {hashlib.sha256(data).hexdigest()} (what sha256sum prints)")
 
 
 def load_checkpoint(path):
