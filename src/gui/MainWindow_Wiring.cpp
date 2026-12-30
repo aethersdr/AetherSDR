@@ -5670,6 +5670,15 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         s.setValue(sw->settingsKey("BackgroundImage"), defaultBg);
         s.save();
     });
+    connect(menu, &SpectrumOverlayMenu::silkWaveBackgroundRequested,
+            this, [sw] {
+        // An operator's pick, so it stays through theme changes.
+        const QString path = QStringLiteral(":/bg-silk-wave.jpg");
+        sw->setBackgroundImage(path);
+        auto& s = AppSettings::instance();
+        s.setValue(sw->settingsKey("BackgroundImage"), path);
+        s.save();
+    });
     // Right-click "Clear": turn the background off entirely (no image, just the
     // fill colour) and persist as "none" so it stays off across restarts.
     connect(menu, &SpectrumOverlayMenu::backgroundImageDisabled,

@@ -10065,6 +10065,27 @@ target_include_directories(vu_meter_settings_test PRIVATE src)
 target_link_libraries(vu_meter_settings_test PRIVATE Qt6::Core)
 add_test(NAME vu_meter_settings_test COMMAND vu_meter_settings_test)
 
+# Socket-free: what a new install starts with, and the PWR meter's face
+# following the app theme (#8251).
+add_executable(new_install_defaults_test
+    tests/new_install_defaults_test.cpp
+    src/gui/NewInstallDefaults.cpp
+    src/gui/VuMeterSettings.cpp
+    src/gui/CrossNeedleMeterApplet.cpp
+    src/gui/CrossNeedleMeterSettings.cpp
+    src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleMeterGeometry.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
+    src/gui/AnalogMeterFaceTheme.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(new_install_defaults_test PRIVATE src tests)
+target_link_libraries(new_install_defaults_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(new_install_defaults_test PROPERTIES AUTOMOC ON)
+add_test(NAME new_install_defaults_test COMMAND new_install_defaults_test)
+set_tests_properties(new_install_defaults_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # LAN source-family selection, without binding sockets or contacting a radio.
 add_executable(flex_lan_bind_address_test tests/flex_lan_bind_address_test.cpp)
 target_include_directories(flex_lan_bind_address_test PRIVATE src)

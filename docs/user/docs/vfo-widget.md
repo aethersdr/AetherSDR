@@ -47,7 +47,7 @@ In both modes:
 
 ### Meter
 
-Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). The choice applies to every flag. Full details are on [Meters](./meters.md).
+Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). New installs start with SmartMTR; upgrading keeps the meter you had. The choice applies to every flag. Full details are on [Meters](./meters.md).
 
 <img src="/img/screens/vfo-meter-selector.png" width="316" alt="VFO flag with the meter selector open below the tab row: S-Meter (selected) and SmartMTR buttons, a Show extremes checkbox, Extremes speed Medium, Show values None, TX meter None and a Show meter type checkbox." />
 

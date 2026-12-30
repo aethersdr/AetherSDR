@@ -1946,6 +1946,7 @@ set(GUI_SOURCES
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp
+    src/gui/NewInstallDefaults.cpp
     src/gui/TunerApplet.cpp
     src/gui/AccessoryPanelWidgets.cpp
     src/gui/TxApplet.cpp

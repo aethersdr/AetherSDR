@@ -13,8 +13,8 @@ class QPainterPath;
 namespace AetherSDR {
 
 // Shared physical face materials used by both analog meter widgets. The
-// standard S-meter adds AetherDefault; the independent PWR meter uses the
-// three physical treatments only.
+// standard S-meter paints AetherDefault itself; the independent PWR meter uses
+// the physical treatments only.
 enum class AnalogMeterFaceTheme {
     AetherDefault,
     ClassicWarm,

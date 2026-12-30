@@ -37,8 +37,8 @@ Every choice has a preview of the meter with that choice made and your other set
 
 | Section | Choices |
 |---------|---------|
-| **Face theme** | Aether default (default), Classic warm, Dark-room uplight, Graphite dark |
-| **Scales** | Standard (default), Multi-scale, Multi-scale, all needles. Works with every face theme |
+| **Face theme** | Aether default (default), Classic warm, Dark-room uplight, Graphite dark, Canon light. On the **AetherSDR 2027** theme, Aether default shows the Canon light face |
+| **Scales** | Standard, Multi-scale, Multi-scale, all needles. New installs start with Multi-scale; upgrading keeps the scales you had. Works with every face theme |
 | **TX Select** | Power (default), SWR, Level, Compression, ALC, Id (PA current), Vd (PA voltage) |
 | **RX Select** | S-Meter (default), S-Meter Peak |
 | **Peak Hold** | Off (default), Enabled |
@@ -102,7 +102,7 @@ Right-click the meter:
 
 | Section | Choices |
 |---------|---------|
-| **Face theme** | Classic warm, Dark-room uplight (default), Graphite dark |
+| **Face theme** | Aether default (default), Classic warm, Dark-room uplight, Graphite dark, Canon light. Aether default is Canon light on the **AetherSDR 2027** theme and Dark-room uplight on the others |
 | **Display** | **Show Range** (on by default) |
 
 The geometry behind the curves is documented in [docs/cross-needle-meter-math.md](https://github.com/aethersdr/AetherSDR/blob/main/docs/cross-needle-meter-math.md).

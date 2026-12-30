@@ -152,6 +152,8 @@ QString CrossNeedleMeterWidget::faceThemeId() const {
         return QStringLiteral("dark-room-uplight");
     case FaceTheme::GraphiteDark:
         return QStringLiteral("graphite-dark");
+    case FaceTheme::CanonLight:
+        return QStringLiteral("canon-light");
     case FaceTheme::ClassicWarm:
         return QStringLiteral("classic-warm");
     }
@@ -166,6 +168,8 @@ AnalogMeterFaceTheme CrossNeedleMeterWidget::analogFaceTheme() const {
         return AnalogMeterFaceTheme::DarkRoomUplight;
     case FaceTheme::GraphiteDark:
         return AnalogMeterFaceTheme::GraphiteDark;
+    case FaceTheme::CanonLight:
+        return AnalogMeterFaceTheme::CanonLight;
     }
     return AnalogMeterFaceTheme::ClassicWarm;
 }
