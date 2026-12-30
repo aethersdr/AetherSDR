@@ -70,6 +70,9 @@
 #include "models/Kxpa100RadioAssociation.h"
 #include "AtuPreTuneDialog.h"
 #include "models/Kat500TxController.h"
+#include "models/TgxlTxController.h"
+#include "core/TxKeyingMarker.h"
+#include <QPushButton>
 #include "HealthApplet.h"
 #include "ImageFileDialog.h"
 #include "MeterApplet.h"
@@ -7426,6 +7429,61 @@ void MainWindow::wireMeters()
     // fresh, since the socket is polled at 1 Hz (#625).
     m_appletPanel->tunerApplet()->setTunerModel(&m_radioModel.tunerModel());
     m_appletPanel->tunerApplet()->setMeterModel(&m_radioModel.meterModel());
+
+    m_tgxlTxController = new TgxlTxController(&m_radioModel, &m_radioModel.tunerModel(), this);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneRequested, this, [this]() {
+        if (!m_tgxlTxController) {
+            return;
+        }
+        const std::shared_ptr<TxController> controller = m_radioModel.localTxController();
+        const TxController::Input input = controller
+            ? controller->captureProgram(TxController::Activity::Tune)
+            : TxController::Input{};
+        (void)m_tgxlTxController->start(input);
+    });
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneCancelRequested, this, [this]() {
+        if (m_tgxlTxController) {
+            m_tgxlTxController->cancel();
+        }
+    });
+    connect(m_tgxlTxController, &TgxlTxController::busyChanged,
+            m_appletPanel->tunerApplet(), &TunerApplet::setCarrierTuneActive);
+    connect(m_tgxlTxController, &TgxlTxController::cancelStarted,
+            m_appletPanel->tunerApplet(), &TunerApplet::notifyCarrierTuneCanceled);
+    connect(m_tgxlTxController, &TgxlTxController::noticeRaised,
+            m_appletPanel->tunerApplet(), &TunerApplet::showCarrierTuneNotice);
+    for (QPushButton* tuneBtn : m_appletPanel->tunerApplet()->tuneButtons()) {
+        registerTxKeyingAction(tuneBtn, [this](const std::shared_ptr<TxController>& controller,
+            const QString& action, const QString&) -> TxKeyingAction::Prepared {
+            auto* tuner = m_appletPanel ? m_appletPanel->tunerApplet() : nullptr;
+            if (!tuner || !controller || !controller->belongsTo(&m_radioModel)
+                || (action != QLatin1String("click") && action != QLatin1String("toggle"))) {
+                return {};
+            }
+            if (tuner->isTuneBusy()) {
+                // Fix STOP intent at preparation: if the tune finishes before
+                // the deferred action runs, this must never start a new tune.
+                const QPointer<TunerApplet> guardedTuner(tuner);
+                return [guardedTuner]() {
+                    if (guardedTuner && guardedTuner->isTuneBusy()) {
+                        guardedTuner->activateTuneControl();
+                    }
+                };
+            }
+            if (!tuner->usesCarrierTune()) {
+                // Legacy TGXL autotune (radio-relayed or TGXL-interlock PTT)
+                // has no TxController-scoped admission/revocation yet; refuse
+                // bridge starts on that path until it has an owner.
+                return {};
+            }
+            const TxController::Input input = controller->captureProgram(TxController::Activity::Tune);
+            return [this, input]() {
+                if (m_tgxlTxController) {
+                    (void)m_tgxlTxController->start(input);
+                }
+            };
+        });
+    }
 
     // ── Tuner: what is feeding port A ───────────────────────────────────
     // The TGXL's status says nothing about each port's source, so the

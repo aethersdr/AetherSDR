@@ -31,24 +31,8 @@ public:
     // False when it could not be saved; nothing changes then.
     static bool setFixed(bool fixed)
     {
-        AppSettings& settings = AppSettings::instance();
-        if (!settings.storeWritable()) {
-            qWarning() << "TunerApplet: cannot save power range; settings store is not writable";
-            return false;
-        }
-        QJsonObject values = document();
-        values.insert(QStringLiteral("powerRange"),
-                      fixed ? QStringLiteral("fixed600") : QStringLiteral("auto"));
-        settings.setValue(QLatin1String(kKey),
-                          QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact)));
-        settings.save();
-        const QList<Observer> observers = s_observers;
-        for (const Observer& observer : observers) {
-            if (observer.context) {
-                observer.changed(fixed);
-            }
-        }
-        return true;
+        return store(QStringLiteral("powerRange"),
+                     fixed ? QStringLiteral("fixed600") : QStringLiteral("auto"), fixed, s_observers);
     }
 
     // Called on each change until `context` is destroyed. GUI thread only.
@@ -59,11 +43,35 @@ public:
     }
 
 private:
+    friend class TunerTuneCarrier; // same document, same rules
+
     static constexpr const char* kKey = "TunerApplet";
     struct Observer {
         QPointer<QObject> context;
         std::function<void(bool)> changed;
     };
+
+    static bool store(const QString& name, const QJsonValue& value, bool state,
+                      const QList<Observer>& registered)
+    {
+        AppSettings& settings = AppSettings::instance();
+        if (!settings.storeWritable()) {
+            qWarning() << "TunerApplet: cannot save" << name << "; settings store is not writable";
+            return false;
+        }
+        QJsonObject values = document();
+        values.insert(name, value);
+        settings.setValue(QLatin1String(kKey),
+                          QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact)));
+        settings.save();
+        const QList<Observer> observers = registered;
+        for (const Observer& observer : observers) {
+            if (observer.context) {
+                observer.changed(state);
+            }
+        }
+        return true;
+    }
 
     static QJsonObject document()
     {
@@ -81,6 +89,36 @@ private:
     }
 
     inline static QList<Observer> s_observers;
+};
+
+// Whether TUNE starts the radio's own tune carrier before the tuner's autotune,
+// for a radio the tuner cannot key itself. Off by default. Chosen in TGXL Setup.
+class TunerTuneCarrier {
+public:
+    static bool isSupplied()
+    {
+        const QJsonValue supply = TunerPowerRange::document().value(QStringLiteral("supplyTuneCarrier"));
+        if (!supply.isUndefined() && !supply.isBool()) {
+            qWarning() << "TunerApplet: invalid supplyTuneCarrier setting" << supply;
+        }
+        return supply.toBool(false);
+    }
+
+    // False when it could not be saved; nothing changes then.
+    static bool setSupplied(bool on)
+    {
+        return TunerPowerRange::store(QStringLiteral("supplyTuneCarrier"), on, on, s_observers);
+    }
+
+    // Called on each change until `context` is destroyed. GUI thread only.
+    static void observe(QObject* context, std::function<void(bool)> changed)
+    {
+        s_observers.removeIf([](const auto& observer) { return !observer.context; });
+        s_observers.append({context, std::move(changed)});
+    }
+
+private:
+    inline static QList<TunerPowerRange::Observer> s_observers;
 };
 
 } // namespace AetherSDR
