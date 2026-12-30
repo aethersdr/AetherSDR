@@ -1067,6 +1067,25 @@ void testPassbandChanges()
            worst < 1.02 * natural && quietest > 0.49,
            fmt("step %.4f of the tone's, quietest %.3f", worst / natural, quietest));
 
+    // The other architecture, loaded while the narrow one plays.
+    auto swapped = makeStage(makeWeights({}), 0.0f);
+    swapped->setRadioFilter(100, 5000);
+    x = tone;
+    callbackAllocations = 0;
+    for (std::size_t at = 0; at < x.size(); at += 480) {
+        if (at == 48000) {
+            swapped->loadWeights(makeWeights(kWideShape), QStringLiteral("wide"));
+        }
+        inCallback = true;
+        swapped->process(x.data() + at, 480, 1);
+        inCallback = false;
+    }
+    report("wide weights take over from narrow ones mid-stream, at the filter that is set",
+           swapped->outputBand() == ClientClarity::Band{215, 4920} && swapped->latencyFrames() == 2682
+               && callbackAllocations == 0 && largestStep(x, 6000, x.size()) < 1.1 * natural,
+           fmt("step %.4f of the tone's, delay %.0f", largestStep(x, 6000, x.size()) / natural,
+               static_cast<double>(swapped->latencyFrames())));
+
     // The network goes on: nothing starts again from silence.
     auto steady = makeStage(fixture("wide.bin"));
     auto moved = makeStage(fixture("wide.bin"));
