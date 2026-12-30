@@ -48,6 +48,9 @@ std::unique_ptr<ClientCfc> makeCfc(int fftSize, const std::vector<ClientCfc::Ban
     auto cfc = std::make_unique<ClientCfc>();
     cfc->setFftSize(fftSize);
     cfc->setBands(bands);
+    cfc->setPrecompDb(0.0f);  // the bands alone, not the first-enable profile
+    cfc->setPostEqEnabled(false);
+    cfc->setPostGainDb(0.0f);
     cfc->prepare(kRate);
     cfc->setEnabled(true);
     return cfc;
@@ -80,10 +83,87 @@ void testDefaults()
 {
     ClientCfc cfc;
     report("ships off", !cfc.isEnabled());
-    report("first-enable profile is create_txa's", cfc.bands() == ClientCfc::defaultBands());
-    report("post-EQ off, pre-comp and post gain 0",
-           !cfc.postEqEnabled() && cfc.precompDb() == 0.0f && cfc.postGainDb() == 0.0f);
+    const std::vector<ClientCfc::Band> tuned{{200.0f, 8.0f, -5.5f}, {600.0f, 8.0f, -5.5f},
+                                             {1200.0f, 13.0f, -11.0f}, {2200.0f, 15.0f, -13.5f},
+                                             {3500.0f, 16.0f, -14.5f}};
+    report("first-enable profile is the tuned one",
+           cfc.bands() == tuned && ClientCfc::defaultBands() == tuned);
+    report("post-EQ on, pre-comp 20 dB, post gain -20 dB",
+           cfc.postEqEnabled() && cfc.precompDb() == 20.0f && cfc.postGainDb() == -20.0f);
     report("FFT size defaults to 2048 (43 ms)", cfc.fftSize() == 2048);
+}
+
+// Voiced syllables, four a second and unlike in loudness, with a pause after
+// every sixth: 120 Hz harmonics through three formants, peaking at -9 dBFS. The
+// harmonics' phases spread a little, so that the average lies 19 dB under the
+// peak, as in recorded speech (20 dB); in phase it would be 23.
+std::vector<float> speechLike(double seconds)
+{
+    constexpr std::array<double, 6> kSyllable{1.0, 0.5, 0.8, 0.35, 0.65, 0.25};
+    std::vector<float> x(static_cast<std::size_t>(seconds * kRate));
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const int syllable = static_cast<int>(t * 4.0);
+        if (syllable % 7 == 6) {
+            continue;
+        }
+        double v = 0.0;
+        for (int h = 1; h * 120.0 < 4000.0; ++h) {
+            const double hz = h * 120.0;
+            const auto formant = [hz](double at, double width, double level) {
+                return level / (1.0 + (hz - at) * (hz - at) / (width * width));
+            };
+            v += (formant(500.0, 120.0, 1.0) + formant(1500.0, 150.0, 0.35)
+                  + formant(2500.0, 200.0, 0.18) + 0.02)
+                 * std::cos(2.0 * kPi * hz * t + 0.02 * h * h);
+        }
+        const double rise = std::sin(kPi * (t * 4.0 - syllable));
+        x[i] = static_cast<float>(v * rise * rise * kSyllable[static_cast<std::size_t>(syllable % 7)]);
+        peak = std::max(peak, std::fabs(x[i]));
+    }
+    const float scale = std::pow(10.0f, -9.0f / 20.0f) / peak;
+    for (float& v : x) {
+        v *= scale;
+    }
+    return x;
+}
+
+// The first-enable profile works on ordinary speech and does not make it louder.
+void testDefaultsOnSpeech()
+{
+    ClientCfc cfc;
+    cfc.prepare(kRate);
+    cfc.setEnabled(true);
+    cfc.setCompressionDisplayEnabled(true);
+    const std::vector<float> in = speechLike(7.0);
+    std::vector<float> out = in;
+    double most = 0.0;
+    double sum = 0.0;
+    int blocks = 0;
+    for (std::size_t at = 0; at < out.size(); at += 480) {
+        cfc.process(out.data() + at, 480, 1);
+        AetherSDR::CfcLive live;
+        if (cfc.readLive(live)) {
+            const double held = -*std::min_element(live.gainDb.begin(), live.gainDb.end());
+            most = std::max(most, held);
+            sum += held;
+            ++blocks;
+        }
+    }
+    const auto power = [](const std::vector<float>& x) {
+        double p = 0.0;
+        for (float v : x) {
+            p += static_cast<double>(v) * v;
+        }
+        return p;
+    };
+    const double louder = 10.0 * std::log10(power(out) / power(in));
+    report("the defaults hold something back on speech at -9 dBFS",
+           most > 3.0 && blocks > 0 && sum / blocks > 1.0,
+           fmt("up to %.1f dB, %.1f dB on average", most, sum / std::max(blocks, 1)));
+    report("and keep its average loudness within 1 dB", std::fabs(louder) < 1.0,
+           fmt("%+.2f dB", louder));
 }
 
 void testUnityAndDelay()
@@ -184,8 +264,8 @@ void testRangeLimits()
     cfc.setPrecompDb(-5.0f);
     const float preLow = cfc.precompDb();
     cfc.setPrecompDb(std::numeric_limits<float>::quiet_NaN());
-    report("pre-comp clamps to 0..20 dB and refuses NaN",
-           preHigh == 20.0f && preLow == 0.0f && cfc.precompDb() == 0.0f);
+    report("pre-comp clamps to 0..20 dB; NaN becomes the default",
+           preHigh == 20.0f && preLow == 0.0f && cfc.precompDb() == ClientCfc::kDefaultPrecompDb);
 
     cfc.setPostGainDb(30.0f);
     const float gainHigh = cfc.postGainDb();
@@ -315,6 +395,7 @@ void testCompressionDisplay()
 int main()
 {
     testDefaults();
+    testDefaultsOnSpeech();
     testUnityAndDelay();
     testPerBandGain();
     testPostEq();

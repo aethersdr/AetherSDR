@@ -29,20 +29,22 @@ ClientCfcApplet::ClientCfcApplet(QWidget* parent)
 
     auto* row = new QHBoxLayout;
     row->setSpacing(8);
-    const auto makeKnob = [](const QString& label, float lo, float hi) {
+    const auto makeKnob = [](const QString& label, float lo, float hi, float reset) {
         auto* k = new ClientCompKnob;
         k->setLabel(label);
         k->setCenterLabelMode(true);
         k->setFixedSize(56, 56);
         k->setRange(lo, hi);
-        k->setDefault(0.0f);
+        k->setDefault(reset);
         k->setValueFromNorm([lo, hi](float n) { return lo + n * (hi - lo); });
         k->setNormFromValue([lo, hi](float v) { return (v - lo) / (hi - lo); });
         k->setLabelFormat([](float v) { return QString::number(v, 'f', 1) + " dB"; });
         return k;
     };
-    m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb);
-    m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb);
+    m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb,
+                         ClientCfc::kDefaultPrecompDb);
+    m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb,
+                          ClientCfc::kDefaultPostGainDb);
     row->addStretch();
     row->addWidget(m_precomp);
     row->addWidget(m_postGain);

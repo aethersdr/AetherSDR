@@ -774,6 +774,10 @@ void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
     engine.setTxVoiceMode(true);
     engine.clientCfcTx()->setEnabled(fftSize > 0);
     engine.clientCfcTx()->setFftSize(std::max(fftSize, 2048));
+    // The whole delay, without gains: the defaults hold back a steady tone.
+    engine.clientCfcTx()->setBands({{200.0f, 0.0f, 0.0f}, {4000.0f, 0.0f, 0.0f}});
+    engine.clientCfcTx()->setPrecompDb(0.0f);
+    engine.clientCfcTx()->setPostEqEnabled(false);
     engine.clientCfcTx()->reset();
     engine.setClientClarityTxEnabled(aetherVoice);
     engine.setClientClarityTxPercent(0);  // the whole delay, without the test network's gains

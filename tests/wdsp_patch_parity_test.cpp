@@ -131,6 +131,7 @@ void cfcParity()
     }
     cfc.setBands(bands);
     cfc.setPrecompDb(static_cast<float>(kCfcPrecompDb));
+    cfc.setPostEqEnabled(false);
     cfc.setCompressionDisplayEnabled(true);
     cfc.setEnabled(true);
 

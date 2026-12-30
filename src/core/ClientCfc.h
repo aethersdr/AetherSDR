@@ -57,6 +57,12 @@ public:
     static constexpr float kMaxEqDb = 20.0f;
     static constexpr float kMaxPrecompDb = 20.0f;
     static constexpr float kMaxPostGainDb = 20.0f;
+    // The first-enable profile, with defaultBands(). Pre-comp lifts ordinary
+    // speech to the ceiling, where the compression works; the post-EQ and Post
+    // take the lift back out, so Post-EQ is on.
+    static constexpr float kDefaultPrecompDb = 20.0f;
+    static constexpr bool kDefaultPostEq = true;
+    static constexpr float kDefaultPostGainDb = -20.0f;
 
     struct Band {
         float hz{1000.0f};
@@ -65,8 +71,8 @@ public:
         bool operator==(const Band&) const = default;
     };
 
-    // create_txa()'s profile: 200/1k/2k/3k/4k Hz, compression 0/5/10/10/5 dB,
-    // post-EQ +7 dB (with post-EQ itself off).
+    // Tuned on speech. create_txa()'s profile (compression 0/5/10/10/5 dB)
+    // never reached the ceiling at speech levels: it was a treble boost.
     [[nodiscard]] static std::vector<Band> defaultBands();
     // The nearest power of two in [kMinFftSize, kMaxFftSize], so a size saved
     // before the minimum rose (1024) loads as 2048.
@@ -146,9 +152,9 @@ private:
 
     std::atomic<bool> m_enabled{false};
     std::atomic<int> m_fftSize{kDefaultFftSize};
-    std::atomic<float> m_precompDb{0.0f};
-    std::atomic<bool> m_postEq{false};
-    std::atomic<float> m_postGainDb{0.0f};
+    std::atomic<float> m_precompDb{kDefaultPrecompDb};
+    std::atomic<bool> m_postEq{kDefaultPostEq};
+    std::atomic<float> m_postGainDb{kDefaultPostGainDb};
     std::atomic<int> m_bandCount{0};
     std::array<std::atomic<float>, kMaxBands * 3> m_bandValues{};
     std::atomic<uint64_t> m_version{1};

@@ -639,6 +639,8 @@ private slots:
         QVERIFY(knob);
         emit knob->valueChanged(4.5f);
         QCOMPARE(engine.clientCfcTx()->precompDb(), 4.5f);
+        QTest::mouseDClick(knob, Qt::LeftButton);  // back to the default
+        QCOMPARE(engine.clientCfcTx()->precompDb(), ClientCfc::kDefaultPrecompDb);
     }
 
     void multibandAmountAndBands()

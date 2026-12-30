@@ -79,6 +79,16 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
      Opus remote_audio_tx / VITA encode → UDP → radio
 ```
 
+The CFC starts from its own profile, not WDSP's `create_txa()` one. That one
+never reached the ceiling at any microphone level tried, so it did not compress:
+it was a treble boost of up to 9.6 dB with peaks 6 dB higher. The default
+Pre-comp of 20 dB brings ordinary speech to the ceiling, and the post-EQ with a
+Post gain of -20 dB takes the lift back out. On 24 development voices it brought
+loud and soft in the lows and mids about 2 dB closer at a normal level, with
+loudness -0.2 dB and peaks -0.5 dB on average. It hardly acts on a very quiet
+microphone and holds back more on a hot one, and it lifts quiet sounds and room
+noise by 1 to 2.5 dB.
+
 The chain is bypassed entirely on the DAX/TCI TX path so digital-mode
 tones (WSJT-X, fldigi) reach the radio unshaped. PC mic voice TX runs
 through the full chain.

@@ -26,11 +26,11 @@ float finiteOr(float v, float fallback) noexcept
 
 std::vector<ClientCfc::Band> ClientCfc::defaultBands()
 {
-    return {{200.0f, 0.0f, 7.0f},
-            {1000.0f, 5.0f, 7.0f},
-            {2000.0f, 10.0f, 7.0f},
-            {3000.0f, 10.0f, 7.0f},
-            {4000.0f, 5.0f, 7.0f}};
+    return {{200.0f, 8.0f, -5.5f},
+            {600.0f, 8.0f, -5.5f},
+            {1200.0f, 13.0f, -11.0f},
+            {2200.0f, 15.0f, -13.5f},
+            {3500.0f, 16.0f, -14.5f}};
 }
 
 int ClientCfc::snapFftSize(int size) noexcept
@@ -174,7 +174,7 @@ void ClientCfc::bumpVersion() noexcept
 
 void ClientCfc::setPrecompDb(float db) noexcept
 {
-    m_precompDb.store(std::clamp(finiteOr(db, 0.0f), 0.0f, kMaxPrecompDb),
+    m_precompDb.store(std::clamp(finiteOr(db, kDefaultPrecompDb), 0.0f, kMaxPrecompDb),
                       std::memory_order_relaxed);
     bumpVersion();
 }
@@ -197,7 +197,7 @@ bool ClientCfc::postEqEnabled() const noexcept
 
 void ClientCfc::setPostGainDb(float db) noexcept
 {
-    m_postGainDb.store(std::clamp(finiteOr(db, 0.0f), -kMaxPostGainDb, kMaxPostGainDb),
+    m_postGainDb.store(std::clamp(finiteOr(db, kDefaultPostGainDb), -kMaxPostGainDb, kMaxPostGainDb),
                        std::memory_order_relaxed);
     bumpVersion();
 }

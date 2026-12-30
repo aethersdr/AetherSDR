@@ -436,7 +436,7 @@ the curves are straight lines in frequency.
 | **EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
 | **Freq** (per band) | 10 to 9990 Hz | Where the band sits |
 | **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
-| **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default off |
+| **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default on |
 | **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
 | **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
@@ -457,17 +457,28 @@ AetherVoice's 60 ms adds to it). 2048 resolves voice bands well;
 go larger only for very narrow, low-frequency shaping. Changing the size while
 you talk crossfades to the new size with no gap.
 
-The first time you turn CFC on, it starts from WDSP's own transmit profile:
-compression 0, 5, 10, 10 and 5 dB at 200 Hz, 1 kHz, 2 kHz, 3 kHz and 4 kHz, with
-a +7 dB post-EQ (Post-EQ itself off). Below the ceiling that lifts 2 to 3 kHz by
-about 10 dB, a bright sound. For a milder start, halve the four points.
+The first time you turn CFC on, it starts from settings tuned on speech:
 
-**Example: a little presence without boom.** Pre-comp 0. Compression 0 dB at 200 Hz,
-2 dB at 1 kHz, 5 dB at 2 kHz and 3 kHz, 3 dB at 4 kHz. Leave Post-EQ off. Record
-a phrase with **REC** and compare against **BYPASS**. If the voice gets gritty,
-lower the 2–3 kHz points before touching anything else.
+| | 200 Hz | 600 Hz | 1200 Hz | 2200 Hz | 3500 Hz |
+|---|---|---|---|---|---|
+| **Comp** | 8 dB | 8 dB | 13 dB | 15 dB | 16 dB |
+| **EQ** | −5.5 dB | −5.5 dB | −11 dB | −13.5 dB | −14.5 dB |
 
-**Pitfall:** CFC raises quiet sound, so room noise between words rises with it.
+with **Pre-comp** 20 dB, **Post-EQ** on and **Post** −20 dB. They bring loud and
+soft in the lows and mids about 2 dB closer together at a normal microphone level,
+at about the same average loudness. On a very quiet microphone they hardly act, and
+on a hot one they hold back more.
+
+These settings belong together: Pre-comp lifts your voice to the ceiling, where the
+compression works, and the post-EQ and **Post** take the lift back out. Double-click
+**Pre-comp** or **Post** to return it to its starting value.
+
+**Pitfall:** switching **Post-EQ** off removes that −20 dB and the post-EQ cuts, so
+with the starting settings your voice comes out about 25 dB louder. Turn
+**Pre-comp** and the **Comp** points down first.
+
+**Pitfall:** CFC raises quiet sound, so room noise between words rises with it, by
+1 to 2.5 dB with the starting settings and by 3 to 4 dB together with Multiband's.
 Switch RN2 on ahead of it, and keep the Compressor after it gentle.
 
 ### Compressor
