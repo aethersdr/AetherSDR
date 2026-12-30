@@ -921,6 +921,9 @@ void VfoWidget::buildUI()
     m_duplexBadge->setFixedHeight(20);
     m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    // A filled badge with light text needs the darker warning color that the
+    // rest of the flag, text on a dark ground, must not use (#6765).
+    AetherSDR::theme::setContainer(m_duplexBadge, QStringLiteral("spectrum/vfo/duplexBadge"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
         "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
         "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
