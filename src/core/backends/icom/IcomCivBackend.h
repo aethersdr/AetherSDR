@@ -673,7 +673,14 @@ private:
 
     struct ModInputWrite {
         enum class Kind { Setup, Manual, Restore };
-        struct Permit {};
+        struct Permit {
+            enum class State { Waiting, Sent, Revoked };
+            std::atomic<State> state{State::Waiting};
+            qint64 deadline = 0;
+
+            [[nodiscard]] bool admit() noexcept;
+            [[nodiscard]] State revoke() noexcept;
+        };
 
         Kind kind;
         int value;
@@ -693,10 +700,11 @@ private:
     bool m_autoModInputEnabled = true;
     std::optional<qint64> m_modIdleConfirmedAtMs;
     bool m_modRestoring = false;
+    std::optional<int> m_modRestoreReadingSlot;
+    std::optional<int> m_modRestoreCheckedSlot;
     std::array<ModInputSlot, 4> m_modSlots{};
     std::array<std::optional<int>, 4> m_modRestoreExpected{};
-    QSet<int> m_modRestoreRefusedSlots;
-    QSet<int> m_modRestoreMismatchSlots;
+    QSet<int> m_modRestoreFailedSlots;
     static constexpr qint64 kModRestoreTimeoutMs = 4000;
     static constexpr qint64 kModRestorePttRepollMs = 100;
     static constexpr qint64 kModIdleFreshMs = 2000;
@@ -710,6 +718,7 @@ private:
     std::optional<bool> m_pcAudioEnabled;
     QString m_lastModInputWarning;
     [[nodiscard]] bool transmitterConfirmedIdle(qint64 now) const noexcept;
+    [[nodiscard]] qint64 modIdleFreshMs() const noexcept;
     [[nodiscard]] bool autoModInputEligible(int slotIndex) const noexcept;
     [[nodiscard]] int modInputItemForSlot(const ModulationProfile& mod, int slotIndex) const noexcept;
     [[nodiscard]] QString modInputSlotName(int slotIndex) const;
@@ -718,13 +727,13 @@ private:
     [[nodiscard]] bool hasOwnedModInputsToRestore() const noexcept;
     void resetModInputSessionState();
     void queueModInputWrite(ModInputSlot& slot, ModInputWrite::Kind kind, int item, int value);
-    void refreshModInputWrites(qint64 now);
+    void refreshModInputWrites(qint64 now, bool cancelAll = false);
     [[nodiscard]] std::function<bool()> dispatchModInputWrite(const std::string& key, qint64 now);
     void maybeRunAutoModInputSetup();
     void handleModInputReply(int slotIndex, std::uint8_t reported,
                              IcomCivScheduler::Observation observation);
     void handleModInputAckOrRefusal(const std::string& completedKey, bool accepted);
-    void queuePendingModRestoreReads();
+    void queueNextModRestoreRead(qint64 now);
     void warnUnrestoredModInputs(const QString& reason, const QStringList& slotNames = {});
     bool restoreModInputsConfirmed();
     void checkModInput();

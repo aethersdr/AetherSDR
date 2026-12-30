@@ -2038,12 +2038,17 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
         emit connectionError(reason);
 }
 
+qint64 IcomCivBackend::modIdleFreshMs() const noexcept
+{
+    return m_modRestoring ? kPttPollMs : kModIdleFreshMs;
+}
+
 bool IcomCivBackend::transmitterConfirmedIdle(qint64 now) const noexcept
 {
     return m_connected && m_session && m_session->isConnected() && m_session->isLinkHealthy()
         && m_civReported && !m_civAmbiguous
         && m_session->civAddress() == m_civReported
-        && m_modIdleConfirmedAtMs && now - *m_modIdleConfirmedAtMs < kModIdleFreshMs
+        && m_modIdleConfirmedAtMs && now - *m_modIdleConfirmedAtMs < modIdleFreshMs()
         && !m_keyed && (m_modRestoring || (!m_tuning && !m_pendingPttIntent));
 }
 
@@ -2115,10 +2120,11 @@ void IcomCivBackend::resetModInputSessionState()
 {
     m_modIdleConfirmedAtMs.reset();
     m_modRestoring = false;
+    m_modRestoreReadingSlot.reset();
+    m_modRestoreCheckedSlot.reset();
     m_modSlots = {};
     m_modRestoreExpected = {};
-    m_modRestoreRefusedSlots.clear();
-    m_modRestoreMismatchSlots.clear();
+    m_modRestoreFailedSlots.clear();
     m_dataOffModInput = -1;
     m_dataModInput = -1;
     m_dualModInputs.fill(-1);
@@ -2158,25 +2164,49 @@ void IcomCivBackend::queueModInputWrite(ModInputSlot& slot, ModInputWrite::Kind 
     queueRead(cmdReadSetting(addr, item), key, priority);
 }
 
-void IcomCivBackend::refreshModInputWrites(qint64 now)
+// The session worker checks the same permit for its initial handoff and replay.
+// Revocation must distinguish a queued packet from one the worker already admitted.
+bool IcomCivBackend::ModInputWrite::Permit::admit() noexcept
+{
+    if (TxCoordinator::monotonicMs() >= deadline) {
+        return false;
+    }
+    State expected = State::Waiting;
+    return state.compare_exchange_strong(expected, State::Sent) || expected == State::Sent;
+}
+
+IcomCivBackend::ModInputWrite::Permit::State IcomCivBackend::ModInputWrite::Permit::revoke() noexcept
+{
+    return state.exchange(State::Revoked);
+}
+
+void IcomCivBackend::refreshModInputWrites(qint64 now, bool cancelAll)
 {
     for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
-        auto& pending = m_modSlots[i].pending;
+        ModInputSlot& slot = m_modSlots[i];
+        auto& pending = slot.pending;
         if (!pending || pending->kind == ModInputWrite::Kind::Manual) {
             continue;
         }
         const bool eligible = pending->kind == ModInputWrite::Kind::Restore
             ? m_modRestoring && m_modRestoreExpected[i].has_value() : autoModInputEligible(i);
-        if (eligible && transmitterConfirmedIdle(now)) {
+        if (!cancelAll && eligible && transmitterConfirmedIdle(now)
+            && (!pending->permit || TxCoordinator::monotonicMs() < pending->permit->deadline)) {
             continue;
         }
-        if (pending->dispatched) {
+        if (pending->dispatched && (!pending->permit
+                || pending->permit->revoke() == ModInputWrite::Permit::State::Sent)) {
             // Retain the confirmation read and responsibility for a change already sent.
             pending->permit.reset();
-        } else {
-            m_civScheduler.cancelQueued(pending->key);
-            pending.reset();
+            continue;
         }
+        if (pending->kind == ModInputWrite::Kind::Setup && pending->dispatched) {
+            slot.autoAttempted = false;
+            slot.owned = false;
+            slot.latchOriginalValue.reset();
+        }
+        m_civScheduler.cancelQueued(pending->key);
+        pending.reset();
     }
 }
 
@@ -2204,12 +2234,13 @@ std::function<bool()> IcomCivBackend::dispatchModInputWrite(const std::string& k
         // A worker handoff or RS-BA1 replay can outlive this scheduler transaction.
         // Only the backend owns the permit. A later idle report cannot revive it.
         write.permit = std::make_shared<ModInputWrite::Permit>();
-        const qint64 remaining = m_modIdleConfirmedAtMs.value_or(now - kModIdleFreshMs)
-            + kModIdleFreshMs - now;
-        const qint64 deadline = TxCoordinator::monotonicMs()
+        const qint64 remaining = m_modIdleConfirmedAtMs.value_or(now - modIdleFreshMs())
+            + modIdleFreshMs() - now;
+        write.permit->deadline = TxCoordinator::monotonicMs()
             + std::min<qint64>(remaining, m_civScheduler.readTimeoutMs());
-        return [permit = std::weak_ptr(write.permit), deadline] {
-            return !permit.expired() && TxCoordinator::monotonicMs() < deadline;
+        return [permit = std::weak_ptr(write.permit)] {
+            const auto active = permit.lock();
+            return active && active->admit();
         };
     }
     return {};
@@ -2253,6 +2284,7 @@ void IcomCivBackend::handleModInputReply(int slotIndex, std::uint8_t reported,
     if (!mod || slotIndex < 0 || slotIndex >= static_cast<int>(m_modSlots.size())) {
         return;
     }
+    refreshModInputWrites(nowMs());
     ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(slotIndex)];
     const int previous = slot.currentValue;
     slot.currentValue = reported;
@@ -2286,10 +2318,13 @@ void IcomCivBackend::handleModInputReply(int slotIndex, std::uint8_t reported,
         const std::string key = semanticKey(cmdReadSetting(m_session->civAddress(), item));
         const bool matched = observation == IcomCivScheduler::Observation::Accepted
             && m_civScheduler.stats().lastCompletedKey == key;
+        if (matched && m_modRestoreReadingSlot == slotIndex) {
+            m_modRestoreReadingSlot.reset();
+        }
         if (slot.pending && slot.pending->dispatched) {
             if (matched) {
                 if (reported != *target) {
-                    m_modRestoreMismatchSlots.insert(slotIndex);
+                    m_modRestoreFailedSlots.insert(slotIndex);
                 }
                 target.reset();
                 relinquish();
@@ -2303,8 +2338,13 @@ void IcomCivBackend::handleModInputReply(int slotIndex, std::uint8_t reported,
             m_civScheduler.cancelQueued(key);
             target.reset();
             relinquish();
-        } else if (matched && !slot.pending && transmitterConfirmedIdle(nowMs())) {
-            queueModInputWrite(slot, ModInputWrite::Kind::Restore, item, *target);
+        } else if (matched && !slot.pending && !m_keyed) {
+            // The source read can outlive the initial idle report. Require a
+            // separate, solicited PTT reply immediately before this setter.
+            m_modRestoreCheckedSlot = slotIndex;
+            m_modIdleConfirmedAtMs.reset();
+            queueRead(buildFrameSub(m_session->civAddress(), cmd::kControl, control::kPtt),
+                      "ptt", IcomCivScheduler::Priority::Operator);
         }
         return;
     }
@@ -2361,7 +2401,7 @@ void IcomCivBackend::handleModInputAckOrRefusal(const std::string& completedKey,
         const int expected = slot.pending->value;
         slot.pending.reset();
         if (m_modRestoring) {
-            m_modRestoreRefusedSlots.insert(i);
+            m_modRestoreFailedSlots.insert(i);
             m_modRestoreExpected[i].reset();
             m_civScheduler.cancelQueued(completedKey);
             return;
@@ -2379,8 +2419,21 @@ void IcomCivBackend::handleModInputAckOrRefusal(const std::string& completedKey,
     }
 }
 
-void IcomCivBackend::queuePendingModRestoreReads()
+void IcomCivBackend::queueNextModRestoreRead(qint64 now)
 {
+    if (!m_civScheduler.idle()) {
+        return;
+    }
+    // A refused or timed-out source read cannot authorize a write. Continue
+    // with the other inputs instead of retrying the same read until timeout.
+    const auto unanswered = std::exchange(m_modRestoreReadingSlot, std::nullopt);
+    if (unanswered && m_modRestoreExpected[*unanswered]) {
+        m_modRestoreFailedSlots.insert(*unanswered);
+        m_modRestoreExpected[*unanswered].reset();
+    }
+    if (!transmitterConfirmedIdle(now)) {
+        return;
+    }
     const auto mod = currentModulationProfile();
     if (!mod || !m_session) {
         return;
@@ -2391,8 +2444,10 @@ void IcomCivBackend::queuePendingModRestoreReads()
         }
         const int item = modInputItemForSlot(*mod, i);
         if (item >= 0) {
+            m_modRestoreReadingSlot = i;
             queueRead(cmdReadSetting(m_session->civAddress(), item), {},
                       IcomCivScheduler::Priority::Operator);
+            return;
         }
     }
 }
@@ -2424,6 +2479,7 @@ void IcomCivBackend::warnUnrestoredModInputs(const QString& reason, const QStrin
 
 bool IcomCivBackend::restoreModInputsConfirmed()
 {
+    refreshModInputWrites(nowMs(), true);
     const auto mod = currentModulationProfile();
     if (!mod) {
         return true;
@@ -2454,9 +2510,10 @@ bool IcomCivBackend::restoreModInputsConfirmed()
     const auto generation = m_sessionGeneration;
     m_modRestoring = true;
     m_modIdleConfirmedAtMs.reset();
+    m_modRestoreReadingSlot.reset();
+    m_modRestoreCheckedSlot.reset();
     m_modRestoreExpected = targets;
-    m_modRestoreRefusedSlots.clear();
-    m_modRestoreMismatchSlots.clear();
+    m_modRestoreFailedSlots.clear();
 
     retirePcmStreams();
     m_tuneTimer->stop();
@@ -2497,7 +2554,7 @@ bool IcomCivBackend::restoreModInputsConfirmed()
             }
             const qint64 now = alive->nowMs();
             if (!alive->transmitterConfirmedIdle(now)
-                && !alive->m_civScheduler.hasQueuedOrInFlight("ptt")
+                && alive->m_civScheduler.idle()
                 && now - lastPttPollMs >= kModRestorePttRepollMs) {
                 lastPttPollMs = now;
                 alive->queueRead(buildFrameSub(addr, cmd::kControl, control::kPtt), "ptt",
@@ -2516,6 +2573,8 @@ bool IcomCivBackend::restoreModInputsConfirmed()
                            SchedulerWaiterOutcome::Cancelled);
     }
     m_modRestoring = false;
+    m_modRestoreReadingSlot.reset();
+    m_modRestoreCheckedSlot.reset();
 
     QStringList unconfirmed;
     for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
@@ -2523,16 +2582,13 @@ bool IcomCivBackend::restoreModInputsConfirmed()
             continue;
         }
         const bool pending = m_modRestoreExpected[static_cast<std::size_t>(i)].has_value();
-        const bool refused = m_modRestoreRefusedSlots.contains(i);
-        const bool mismatched = m_modRestoreMismatchSlots.contains(i);
-        if (pending || refused || mismatched) {
+        if (pending || m_modRestoreFailedSlots.contains(i)) {
             unconfirmed << modInputSlotName(i);
         }
         m_modSlots[static_cast<std::size_t>(i)].owned = false;
     }
     m_modRestoreExpected = {};
-    m_modRestoreRefusedSlots.clear();
-    m_modRestoreMismatchSlots.clear();
+    m_modRestoreFailedSlots.clear();
 
     if (!unconfirmed.isEmpty() || m_sessionGeneration != generation) {
         warnUnrestoredModInputs(
@@ -4968,6 +5024,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             const bool wellFormed = frame.data.size() == 1 && frame.data[0] <= 1;
             if (keyed || !wellFormed) {
                 m_modIdleConfirmedAtMs.reset();
+                m_modRestoreCheckedSlot.reset();
                 refreshModInputWrites(frameAtMs);
             }
             if (m_modRestoring) {
@@ -4978,7 +5035,13 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                     m_civScheduler.setTxActive(keyed);
                     if (!keyed && observation == IcomCivScheduler::Observation::Accepted) {
                         m_modIdleConfirmedAtMs = frameAtMs;
-                        queuePendingModRestoreReads();
+                        const auto slotIndex = std::exchange(m_modRestoreCheckedSlot, std::nullopt);
+                        const auto mod = currentModulationProfile();
+                        if (slotIndex && mod && m_modRestoreExpected[*slotIndex]) {
+                            queueModInputWrite(m_modSlots[*slotIndex], ModInputWrite::Kind::Restore,
+                                               modInputItemForSlot(*mod, *slotIndex),
+                                               *m_modRestoreExpected[*slotIndex]);
+                        }
                     }
                 }
                 return;
@@ -5672,6 +5735,9 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
     constexpr int kMaxDispatchBurst = 8;
     for (int count = 0; count < kMaxDispatchBurst; ++count) {
         refreshModInputWrites(nowMs);
+        if (m_modRestoring) {
+            queueNextModRestoreRead(nowMs);
+        }
         auto dispatch = m_civScheduler.takeNext(nowMs);
         if (!dispatch && m_memoryRefreshActive) {
             // takeNext may just have retired a timed-out slot. A newly
@@ -6014,6 +6080,7 @@ void IcomCivBackend::terminateScheduler(
 {
     m_dualCwRoute.reset();
     QVariantMap diagnostics = schedulerDiagnostics();
+    refreshModInputWrites(nowMs(), true);
     const IcomCivScheduler::ResetResult terminal =
         m_civScheduler.reset(requestOutcome);
     for (ModInputSlot& slot : m_modSlots) {
@@ -7948,6 +8015,9 @@ QString IcomCivBackend::sendCwText(const QString& text, const TxCoordinator::Ope
     }
 
     const std::uint8_t addr = m_session->civAddress();
+    // Buffered CW can key the radio before its next PTT report.
+    m_modIdleConfirmedAtMs.reset();
+    refreshModInputWrites(nowMs());
     queueWrite(cmdSendCwMessage(
                    addr,
                    std::string_view(ascii.constData(),

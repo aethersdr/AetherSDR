@@ -284,29 +284,31 @@ model's fixed network source and confirms each write by readback (#7658):
   actively used by the transmitting receiver is switched, when first used.
 - Each input has one session-only latch shared between **PC Audio** off and
   orderly disconnect restore. The backend captures it when it dispatches the
-  setter. A queued setter alone gives the session no ownership. Inputs already
-  on `WLAN`/`LAN` are untouched.
-- Automatic setup and restore require an idle PTT report less than two seconds
-  old. The backend rechecks before dispatch, and the session checks a revocable
-  permit before sending or replaying a packet. A keyed report cancels unsent
-  setters and revokes outstanding permits.
+  setter. If the session worker drops an automatic setter before sending it,
+  AetherSDR releases the latch and can retry on fresh idle. Inputs already on
+  `WLAN`/`LAN` are untouched.
+- Automatic setup requires an idle PTT report less than two seconds old.
+  The backend rechecks before dispatch. The session checks a revocable permit
+  before sending or replaying a packet. A keyed report, PTT request or
+  admitted CW text cancels unsent automatic setters and revokes replay.
 - If the radio reports an external change during the session, AetherSDR
   relinquishes ownership of that input and clears its latch. Only an explicit
   **PC Audio** click can take voice ownership again, using the latest source.
 - Orderly disconnect (including app shutdown and pre-standby disconnect) waits
   for an idle transmitter after aborting buffered CW and sending unkey. It
-  rereads each owned input, restores only those still on the network source,
-  and confirms each write by readback. Refused writes, unconfirmed restores, and
-  unplanned link drops warn with the affected input(s) and the front-panel
+  rereads each owned input and restores only those still on the network source.
+  Each restore setter needs its own idle PTT reply less than 250 ms old and
+  a matching readback. All CI-V `1A 05` menu reads match the menu item number.
+  Refused writes, unconfirmed restores, and unplanned link drops warn with
+  the affected input(s) and the front-panel
   recovery path (`MENU > SET > Connectors > MOD Input`).
 - A per-radio opt-out (`ModulationRouting.autoSelectNetworkInput`, default on,
   stored under the radio's `RadioSettingsScope`) disables automatic writes for
   stations using physical inputs during network sessions. Disabling automatic
   setup cancels queued changes but preserves restoration for inputs already
-  switched. Clicking **PC Audio**
-  still explicitly switches `DATA OFF MOD` on or restores the latched voice
-  input, and never writes `DATA MOD`. Models without a modulation profile are
-  refused.
+  switched. Clicking **PC Audio** still explicitly switches `DATA OFF MOD`
+  on or restores the latched voice input, and never writes `DATA MOD`.
+  Models without a modulation profile are refused.
 
 The networked Icom session owns control, CI-V and audio sockets on
 `IcomSessionThread`. Single-receiver input and the TX resampler use the

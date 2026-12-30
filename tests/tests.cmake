@@ -14242,6 +14242,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_adc_age_gate_test
     icom_identity_test
     icom_control_profile_test
+    icom_modulation_routing_test
     control_resource_service_test
     flex_display_observation_test
     pan_rf_gain_seed_test
@@ -14385,7 +14386,6 @@ set(AETHER_SETTINGS_CONSUMERS
     automation_sensitive_grab_command_test
     mqtt_applet_lazy_keychain_test
     mqtt_client_no_tls_test
-    icom_modulation_routing_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})

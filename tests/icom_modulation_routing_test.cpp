@@ -19,8 +19,10 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QMetaObject>
 #include <QPointer>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
@@ -76,6 +78,7 @@ struct IcomCivBackendTestAccess {
         b.m_session->setCivAddress(civ);
         b.m_session->m_connected = true;
         b.m_session->m_linkHealthy = true;
+        b.m_session->m_serial = IcomStreamTestAccess::serial(b.m_session.get());
         b.m_connected = true;
         b.m_civReported = civ;
         b.m_civModelId = b.m_model->civAddress;
@@ -103,9 +106,8 @@ struct IcomCivBackendTestAccess {
         b.onCivFrame(f, b.m_sessionGeneration);
     }
 
-    static IcomStream& attachSerial(IcomCivBackend& b)
+    static IcomStream& serial(IcomCivBackend& b)
     {
-        b.m_session->m_serial = IcomStreamTestAccess::serial(b.m_session.get());
         return *b.m_session->m_serial;
     }
 
@@ -122,6 +124,19 @@ struct IcomCivBackendTestAccess {
     static bool awaitingIdle(const IcomCivBackend& b)
     {
         return b.m_civScheduler.awaitingRead("ptt");
+    }
+
+    static bool queuedSetter(const IcomCivBackend& b, int item)
+    {
+        const std::string key = settingKey(b, item);
+        return std::ranges::any_of(b.m_civScheduler.m_queue, [&](const auto& entry) {
+            return entry.request.isWrite && entry.request.key == key;
+        });
+    }
+
+    static void expireTransaction(IcomCivBackend& b)
+    {
+        b.pumpCiv(b.m_civScheduler.stats().lastDispatchMs + b.m_civScheduler.readTimeoutMs() + 1);
     }
 
     static bool ignoredLateTuning(IcomCivBackend& b)
@@ -360,15 +375,33 @@ void answerRestoreInterlock(IcomCivBackend& backend, bool keyed = false)
     Access::pumpNext(backend);
 }
 
-void answerSourceChecks(IcomCivBackend& backend,
-                        const std::vector<std::pair<int, std::uint8_t>>& sources)
+void answerSourceCheck(IcomCivBackend& backend, int item, std::uint8_t source)
 {
-    for (const auto& [item, source] : sources) {
-        check(Access::awaitingRead(backend, item),
-              "the radio is asked for the current source before restoration");
-        Access::deliver(backend, settingReply(item, source));
-        Access::pumpNext(backend);
+    check(Access::awaitingRead(backend, item),
+          "the radio is asked for the current source before restoration");
+    Access::deliver(backend, settingReply(item, source));
+    Access::pumpNext(backend);
+}
+
+void answerRestorePtt(IcomCivBackend& backend, int item, bool keyed = false)
+{
+    check(Access::awaitingIdle(backend), "restore polls PTT again after reading the source");
+    check(!Access::queuedSetter(backend, item),
+          "the previous idle reply cannot authorize this restore");
+    Access::deliver(backend, pttReply(keyed));
+    Access::pumpNext(backend);
+    if (!keyed) {
+        check(Access::inFlightKey(backend) == Access::settingKey(backend, item)
+                  && !Access::awaitingRead(backend, item),
+              "a confirmed idle reply is followed immediately by the expected setter");
     }
+}
+
+void restoreInput(IcomCivBackend& backend, int item, std::uint8_t network, std::uint8_t original)
+{
+    answerSourceCheck(backend, item, network);
+    answerRestorePtt(backend, item);
+    acknowledgeAndConfirmWrites(backend, {{item, original}});
 }
 
 // Respond when the backend actually polls again. The bounded restore loop
@@ -446,10 +479,8 @@ void testIdleConnectSwitchesAndRestoresSingleReceiver()
         // Simulate radio replying keyed once, then idle, then confirming both restores.
         QTimer::singleShot(0, &backend, [&backend] { answerRestoreInterlock(backend, true); });
         onIdleRepoll(backend, [&backend, tc] {
-            answerSourceChecks(backend, {{tc.dataOffItem, tc.netValue}, {tc.dataItem, tc.netValue}});
-            acknowledgeAndConfirmWrites(backend,
-                                        {{tc.dataOffItem, tc.origOff},
-                                         {tc.dataItem, tc.origData}});
+            restoreInput(backend, tc.dataOffItem, tc.netValue, tc.origOff);
+            restoreInput(backend, tc.dataItem, tc.netValue, tc.origData);
         });
         const bool restored = Access::restoreConfirmed(backend);
         const auto restoreFrames = Access::issued(backend);
@@ -499,7 +530,7 @@ void testQueuedSetupAndReplay()
 {
     IcomCivBackend backend;
     Access::prepare(backend, "IC-9700");
-    IcomStream& serial = Access::attachSerial(backend);
+    IcomStream& serial = Access::serial(backend);
     check(Access::rejectedAtWorker(backend), "revoked worker handoff consumes no serial sequence");
     queueIc9700Inputs(backend);
     const quint16 voice = IcomStreamTestAccess::lastSequence(serial);
@@ -551,6 +582,7 @@ void testIdleEvidenceAtDispatch()
         IcomCivBackend backend;
         Access::prepare(backend, "IC-9700");
         queueIc9700Inputs(backend);
+        check(Access::queuedSetter(backend, 116), "DATA setter is queued before loss of idle");
         if (pendingIntent) {
             Access::deferWithPttIntent(backend);
         } else {
@@ -560,6 +592,72 @@ void testIdleEvidenceAtDispatch()
         check(settingWritesTo(Access::issued(backend), 116).empty(),
               "pending PTT intent or expired idle evidence blocks the DATA setter");
     }
+}
+
+void testCwTextRevokesIdle()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-9700");
+    queueIc9700Inputs(backend);
+    IcomStream& serial = Access::serial(backend);
+    const quint16 voice = IcomStreamTestAccess::lastSequence(serial);
+    check(Access::queuedSetter(backend, 116), "DATA setter waits behind the voice setup");
+    TxTestAuthority authority;
+    check(backend.sendCwText(QStringLiteral("E"), authority.operation).isEmpty(),
+          "CW text enters the socket-free scheduler before keyed readback");
+    check(!Access::queuedSetter(backend, 116), "CW text cancels the queued automatic DATA setter");
+    check(!IcomStreamTestAccess::replayed(serial, voice), "CW text also revokes setup replay");
+    Access::deliverOk(backend);
+    check(Access::inFlightKey(backend) == "cw.message", "the CW request takes the next slot");
+    Access::deliverOk(backend);
+    Access::deliver(backend, settingReply(115, 0x05));
+    Access::pumpNext(backend);
+    check(settingWritesTo(Access::issued(backend), 116).empty(),
+          "the old idle report cannot admit setup after CW text");
+    Access::deliver(backend, pttReply(false));
+    acknowledgeAndConfirmWrites(backend, {{116, 0x05}});
+    check(settingWritesTo(Access::issued(backend), 116) == std::vector<int>{0x05},
+          "setup waits for a new idle report after CW text");
+}
+
+void testWorkerDropsSetup()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-9700");
+    IcomStream& serial = Access::serial(backend);
+    const quint16 before = IcomStreamTestAccess::lastSequence(serial);
+    const QPointer<IcomSession> session = Access::session(backend);
+    QSignalSpy warnings(&backend, &IRadioBackend::configurationWarning);
+    // Delay the worker event loop until the keyed report has revoked the handoff.
+    QThread worker;
+    session->moveToThread(&worker);
+    Access::deliver(backend, settingReply(116, 0x03));
+    Access::deliver(backend, pttReply(false));
+    Access::pumpNext(backend);
+    check(Access::inFlightKey(backend) == Access::settingKey(backend, 116),
+          "DATA setup left the scheduler before the worker was ready");
+    Access::deliver(backend, pttReply(true));
+    worker.start();
+    QMetaObject::invokeMethod(session, [session, owner = backend.thread()] {
+        session->moveToThread(owner);
+    }, Qt::BlockingQueuedConnection);
+    worker.quit();
+    worker.wait();
+    check(IcomStreamTestAccess::lastSequence(serial) == before, "the revoked setter never left the worker");
+    check(!Access::hasOwnedRestore(backend), "an unsent worker handoff owns no input");
+    Access::expireTransaction(backend);
+    Access::deliver(backend, pttReply(false));
+    Access::pumpNext(backend);
+    // A keyed report can also queue a read of the transmit frequency.
+    if (Access::inFlightKey(backend) != Access::settingKey(backend, 116)) {
+        Access::deliverOk(backend);
+    }
+    Access::deliver(backend, settingReply(116, 0x03));
+    check(warnings.isEmpty(), "the unchanged source after a dropped setter is not a mismatch");
+    acknowledgeAndConfirmWrites(backend, {{116, 0x05}});
+    check(settingWritesTo(Access::issued(backend), 116) == std::vector<int>({0x05, 0x05})
+              && Access::hasOwnedRestore(backend),
+          "a cancelled worker handoff can be retried and confirmed on fresh idle");
 }
 
 void testOnlyIdentifiedRadioSuppliesEvidence()
@@ -609,8 +707,7 @@ void testEarlyDisconnectOnlyRestoresDispatchedSetup()
     Access::forget(backend);
     QTimer::singleShot(0, &backend, [&backend] {
         answerRestoreInterlock(backend);
-        answerSourceChecks(backend, {{115, 0x05}});
-        acknowledgeAndConfirmWrites(backend, {{115, 0x00}});
+        restoreInput(backend, 115, 0x05, 0x00);
     });
     check(Access::restoreConfirmed(backend), "early disconnect confirms the actual voice change");
     const auto frames = Access::issued(backend);
@@ -645,14 +742,15 @@ void testOperatorChangeDuringRestore()
                 Access::deliver(backend, settingReply(116, 0x05));
                 check(Access::awaitingRead(backend, 115), "a DATA reply cannot complete a voice read");
             }
-            answerSourceChecks(backend, {{115, 0x05}});
+            restoreInput(backend, 115, 0x05, 0x00);
             if (phase == Change::OnSourceRead) {
-                answerSourceChecks(backend, {{116, 0x01}});
+                answerSourceCheck(backend, 116, 0x01);
             } else if (phase == Change::BeforeSetter) {
-                answerSourceChecks(backend, {{116, 0x05}});
+                answerSourceCheck(backend, 116, 0x05);
                 Access::deliver(backend, settingReply(116, 0x01));
+                Access::deliver(backend, pttReply(false));
+                Access::pumpNext(backend);
             }
-            acknowledgeAndConfirmWrites(backend, {{115, 0x00}});
         });
         check(Access::restoreConfirmed(backend), "restore releases externally changed sources");
         const auto frames = Access::issued(backend);
@@ -668,13 +766,14 @@ void testRestoreLosesIdle()
 {
     IcomCivBackend backend;
     Access::prepare(backend, "IC-9700");
-    IcomStream& serial = Access::attachSerial(backend);
+    IcomStream& serial = Access::serial(backend);
     queueIc9700Inputs(backend);
     acknowledgeAndConfirmWrites(backend, {{115, 0x05}, {116, 0x05}});
     Access::forget(backend);
     QTimer::singleShot(0, &backend, [&backend, &serial] {
         answerRestoreInterlock(backend);
-        answerSourceChecks(backend, {{115, 0x05}, {116, 0x05}});
+        answerSourceCheck(backend, 115, 0x05);
+        answerRestorePtt(backend, 115);
         const quint16 voice = IcomStreamTestAccess::lastSequence(serial);
         check(IcomStreamTestAccess::replayed(serial, voice), "an idle in-flight restore can replay");
         Access::deliver(backend, pttReply(true));
@@ -687,14 +786,64 @@ void testRestoreLosesIdle()
         check(Access::schedulerIdle(backend), "an unsolicited idle frame cannot authorize restore");
     });
     onIdleRepoll(backend, [&backend] {
-        answerSourceChecks(backend, {{116, 0x05}});
-        acknowledgeAndConfirmWrites(backend, {{116, 0x03}});
+        restoreInput(backend, 116, 0x05, 0x03);
     });
     check(Access::restoreConfirmed(backend), "an idle poll and source recheck permit a deferred restore");
     const auto frames = Access::issued(backend);
     check(settingWritesTo(frames, 115) == std::vector<int>{0x00}
               && settingWritesTo(frames, 116) == std::vector<int>{0x03}
               && !hasKeyOnWrite(frames), "each owned input is restored once without keying");
+}
+
+void testFrontPanelKeysBeforeSecondRestore()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-9700");
+    queueIc9700Inputs(backend);
+    acknowledgeAndConfirmWrites(backend, {{115, 0x05}, {116, 0x05}});
+    Access::forget(backend);
+    QTimer::singleShot(0, &backend, [&backend] {
+        answerRestoreInterlock(backend);
+        restoreInput(backend, 115, 0x05, 0x00);
+        answerSourceCheck(backend, 116, 0x05);
+        answerRestorePtt(backend, 116, true);
+        check(settingWritesTo(Access::issued(backend), 116).empty(),
+              "the second input is not restored under front-panel PTT");
+    });
+    onIdleRepoll(backend, [&backend] {
+        restoreInput(backend, 116, 0x05, 0x03);
+    });
+    check(Access::restoreConfirmed(backend), "after PTT drops the backend rechecks the source and idle");
+    check(settingWritesTo(Access::issued(backend), 116) == std::vector<int>{0x03},
+          "DATA is restored once after the fresh check");
+}
+
+void testUnconfirmedSourceSkipsOnlyThatRestore()
+{
+    for (bool timeout : {false, true}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-9700");
+        queueIc9700Inputs(backend);
+        acknowledgeAndConfirmWrites(backend, {{115, 0x05}, {116, 0x05}});
+        Access::forget(backend);
+        QSignalSpy warnings(&backend, &IRadioBackend::configurationWarning);
+        QTimer::singleShot(0, &backend, [&backend, timeout] {
+            answerRestoreInterlock(backend);
+            check(Access::awaitingRead(backend, 115), "the first restore is checking the voice input");
+            if (timeout) {
+                Access::expireTransaction(backend);
+                Access::pumpNext(backend);
+            } else {
+                Access::deliverNg(backend);
+            }
+            restoreInput(backend, 116, 0x05, 0x03);
+        });
+        check(!Access::restoreConfirmed(backend) && !warnings.isEmpty(),
+              "a refused or unanswered source check warns of incomplete restoration");
+        const auto frames = Access::issued(backend);
+        check(settingWritesTo(frames, 115).empty() && settingWritesTo(frames, 116) == std::vector<int>{0x03},
+              "an unverified voice source stays untouched while DATA is restored");
+    }
 }
 
 void testPerRadioOptOutAndManualPcAudioClick()
@@ -763,8 +912,7 @@ void testOperatorExternalChangeRelinquishesOwnership()
     Access::forget(backend);
     QTimer::singleShot(0, &backend, [&backend] {
         answerRestoreInterlock(backend);
-        answerSourceChecks(backend, {{119, 0x03}});
-        acknowledgeAndConfirmWrites(backend, {{119, 0x00}});
+        restoreInput(backend, 119, 0x03, 0x00);
     });
     check(Access::restoreConfirmed(backend),
           "disconnect restores remaining owned DATA MOD input");
@@ -842,8 +990,8 @@ void testReconnectStartsFreshSession()
         Access::forget(backend);
         QTimer::singleShot(0, &backend, [&backend] {
             answerRestoreInterlock(backend);
-            answerSourceChecks(backend, {{118, 0x03}, {119, 0x03}});
-            acknowledgeAndConfirmWrites(backend, {{118, 0x01}, {119, 0x00}});
+            restoreInput(backend, 118, 0x03, 0x01);
+            restoreInput(backend, 119, 0x03, 0x00);
         });
         check(Access::restoreConfirmed(backend), "each session restores on disconnect");
         backend.disconnectRadio();
@@ -905,8 +1053,7 @@ void testPcAudioOffAtConnectAndSharedLatch()
     Access::forget(backend);
     QTimer::singleShot(0, &backend, [&backend] {
         answerRestoreInterlock(backend);
-        answerSourceChecks(backend, {{119, 0x03}});
-        acknowledgeAndConfirmWrites(backend, {{119, 0x00}});
+        restoreInput(backend, 119, 0x03, 0x00);
     });
     check(Access::restoreConfirmed(backend), "disconnect restores DATA MOD only");
     const auto atDisconnect = Access::issued(backend);
@@ -1005,10 +1152,8 @@ void testDualReceiverActiveDataVariantOnly()
             check(Access::ignoredLateTuning(backend),
                   "a frequency broadcast and trailing read leave restoration undisturbed");
             answerRestoreInterlock(backend);
-            answerSourceChecks(backend, {{tc.dataOffItem, tc.lanValue}, {tc.dataItems[1], tc.lanValue}});
-            acknowledgeAndConfirmWrites(backend,
-                                        {{tc.dataOffItem, 0x00},
-                                         {tc.dataItems[1], 0x03}});
+            restoreInput(backend, tc.dataOffItem, tc.lanValue, 0x00);
+            restoreInput(backend, tc.dataItems[1], tc.lanValue, 0x03);
         });
         check(Access::restoreConfirmed(backend),
               "dual-receiver disconnect restores owned DATA OFF MOD and DATA2 MOD");
@@ -1082,9 +1227,10 @@ QPointer<IcomSession> testLinkDropAndUnconfirmedRestoreWarn()
         QSignalSpy warnings(&backend, &IRadioBackend::configurationWarning);
         QTimer::singleShot(0, &backend, [&backend] {
             answerRestoreInterlock(backend);
-            answerSourceChecks(backend, {{84, 0x05}, {85, 0x05}});
+            answerSourceCheck(backend, 84, 0x05);
+            answerRestorePtt(backend, 84);
             Access::deliverNg(backend); // refuse DATA OFF MOD restore
-            acknowledgeAndConfirmWrites(backend, {{85, 0x02}}); // confirm DATA MOD restore
+            restoreInput(backend, 85, 0x05, 0x02);
         });
         check(!Access::restoreConfirmed(backend),
               "partial restore refusal reports unconfirmed");
@@ -1114,11 +1260,15 @@ int main(int argc, char** argv)
     testQueuedSetupAndReplay();
     testQueuedSetupOptOutAndOperatorChange();
     testIdleEvidenceAtDispatch();
+    testCwTextRevokesIdle();
+    testWorkerDropsSetup();
     testOnlyIdentifiedRadioSuppliesEvidence();
     testPcAudioRelatchesOperatorChoice();
     testEarlyDisconnectOnlyRestoresDispatchedSetup();
     testOperatorChangeDuringRestore();
     testRestoreLosesIdle();
+    testFrontPanelKeysBeforeSecondRestore();
+    testUnconfirmedSourceSkipsOnlyThatRestore();
     testPerRadioOptOutAndManualPcAudioClick();
     testOperatorExternalChangeRelinquishesOwnership();
     testRefusedWriteWarnsAndClearsOwnership();
