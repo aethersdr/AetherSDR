@@ -627,6 +627,12 @@ void TxChainSettingsTest::aTxProfileCarriesAetherVoice()
     QVERIFY(engine.clientClarityTxEnabled());
     QCOMPARE(engine.clientClarityTxPercent(), 60);
 
+    // On stays on, and off stays off.
+    engine.setClientClarityTxEnabled(false);
+    ChannelStripPresets::applyTxJson(&engine, old);
+    QVERIFY(!engine.clientClarityTxEnabled());
+    engine.setClientClarityTxEnabled(true);
+
     // So do values of the wrong type in an imported one.
     old["clarity"] = QJsonObject{{"enabled", "no"}, {"amount", "loud"}};
     ChannelStripPresets::applyTxJson(&engine, old);
