@@ -3,6 +3,8 @@
 #include <QPointer>
 #include <QWidget>
 
+#include <array>
+
 class QComboBox;
 class QLabel;
 class QPushButton;
@@ -19,7 +21,8 @@ class TxPowerBar;
 
 // The linearity check: AetherTX's Linearity tab and the applet each hold one,
 // over the same TxLinearityModel. The live picture is what opens; the two-tone
-// button transmits at one press and shows its own. Everything else there is to
+// button transmits at one press and shows its own. Run A and Run B record what
+// is transmitted, for the report to compare; they never transmit. Everything else there is to
 // read is in the report. Telling the model whether it is visible is what starts
 // and stops the measurement.
 class TxLinearityPanel : public QWidget
@@ -46,6 +49,7 @@ private:
     void updateTest();
     void updatePower();
     void updateReport();
+    void updateRuns();
     void openReport();
     void startTest();
     void showPage(int page);
@@ -60,6 +64,7 @@ private:
     QStackedWidget* m_pages{nullptr};
     QLabel* m_status{nullptr};
     QPushButton* m_back{nullptr};
+    std::array<QPushButton*, 2> m_runs{};   // Run A, Run B
     QPushButton* m_correction{nullptr};
     QPushButton* m_run{nullptr};
     QPushButton* m_report{nullptr};

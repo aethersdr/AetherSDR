@@ -1447,6 +1447,7 @@ set(MODEL_SOURCES
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
     src/models/TxLinearityModel.cpp
+    src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
@@ -1482,6 +1483,7 @@ set(GUI_SOURCES
     src/gui/ControlAvailabilityRegistry.cpp
     src/gui/TxLinearityPanel.cpp
     src/gui/TxLinearityReport.cpp
+    src/gui/TxLinearityReportView.cpp
     src/gui/TxPowerBar.cpp
     src/gui/TxLinearityLiveView.cpp
     src/gui/TxLinearitySpectrumView.cpp

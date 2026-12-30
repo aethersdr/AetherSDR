@@ -106,6 +106,11 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
                     none->reason = blocked.toStdString();
                     m_live = std::move(none);
                 }
+                if (m_recordingSlot && m_live->keyed && m_live->state == txlin::LiveState::Valid
+                    && !m_controller.running()) {
+                    noteRunSetup();
+                    m_recording.addVoice(*m_live);
+                }
                 emit liveChanged();
                 noteAntennas();
                 // Frequency, mode, filter and panadapter all move underneath.
@@ -142,6 +147,9 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     });
     connect(&m_controller, &txlin::TxLinearityController::resultReady, this,
             &TxLinearityModel::onResult);
+    m_runTimer = new QTimer(this);
+    m_runTimer->setInterval(100);
+    connect(m_runTimer, &QTimer::timeout, this, &TxLinearityModel::sampleRun);
     m_countdown = new QTimer(this);
     m_countdown->setInterval(kCountdownMs);
     connect(m_countdown, &QTimer::timeout, this, [this] {
@@ -208,6 +216,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         // While the radio can still be told to unkey and to forget two tones.
         const bool settled = m_tuneModeGivenBack && !m_controller.running();
         m_controller.stopRun(txlin::AbortReason::OperatorStop);
+        finishRun();
         if (settled) {
             setOwedTuneMode(QString());
         }
@@ -320,6 +329,9 @@ void TxLinearityModel::step(double elapsedSec)
     }
     checkTestContext();
     updateLiveConfig();
+    if (m_recordingSlot) {
+        sampleRun();
+    }
     m_monitor.step(epochMs(), elapsedSec);
 }
 
@@ -339,6 +351,9 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
         if (!active() || view == m_runView) {
             // The Stop button is gone with the view.
             m_controller.stopRun(txlin::AbortReason::OperatorStop);
+        }
+        if (!active()) {
+            finishRun();
         }
     }
     updateActivity();
@@ -477,7 +492,7 @@ void TxLinearityModel::updateLiveConfig()
         if (const auto pass = passband()) {
             config.source = txlin::LiveSource::RadioOutput;
             config.passband = *pass;
-            config.conditions = conditions().toStdString();
+            config.conditions = conditions().toStdString() + '|' + std::to_string(m_runNumber);
         }
     }
     if (config != m_liveConfig) {
@@ -1497,8 +1512,122 @@ void TxLinearityModel::onResult(const txlin::LinearityResult& result)
             m_diagnostic.correctionOn = entry;
         }
     }
+    if (m_recordingSlot && result.valid && !result.clipped) {
+        noteRunSetup();
+        m_recording.tones = result;
+        m_recording.limits = entry.limits;
+        m_recording.tonesAtMs = entry.measuredAtMs;
+        emit runsChanged();
+    }
     updateComparison();
     updateDiagnostic();
+}
+
+// ── Runs to compare ────────────────────────────────────────────────────────
+
+TxLinearityRun::Setup TxLinearityModel::setup() const
+{
+    TxLinearityRun::Setup out;
+    const TransmitModel& tx = m_radio.transmitModel();
+    if (const SliceModel* slice = m_radio.txSlice()) {
+        out.carrierHz = carrierHz(*slice);
+        out.mode = slice->mode();
+        out.output = slice->txAntenna();
+    }
+    out.input = feedbackInput();
+    out.rfPower = tx.rfPower();
+    out.tunePower = tx.tunePower();
+    if (const CorrectionState correction = correctionState(); correction.available) {
+        out.correction = correction.enabled;
+    }
+    if (m_chain) {
+        out.chain = m_chain();
+    }
+    return out;
+}
+
+void TxLinearityModel::recordRun(RunSlot slot)
+{
+    finishRun();
+    if (!active()) {
+        return;
+    }
+    m_recording = {};
+    m_recording.startedAtMs = epochMs();
+    m_recordingSlot = slot;
+    m_runKeyedAtMs = 0;
+    m_runSampledAtMs = 0;
+    ++m_runNumber;   // nothing said before counts
+    updateLiveConfig();
+    if (!m_clock) {
+        m_runTimer->start();
+    }
+    emit runsChanged();
+}
+
+void TxLinearityModel::finishRun()
+{
+    if (!m_recordingSlot) {
+        return;
+    }
+    m_runTimer->stop();
+    if (!m_recording.empty()) {
+        m_runs[std::size_t(*m_recordingSlot)] = std::move(m_recording);
+    }
+    m_recording = {};
+    m_recordingSlot.reset();
+    emit runsChanged();
+}
+
+const TxLinearityRun* TxLinearityModel::run(RunSlot slot) const
+{
+    if (m_recordingSlot == slot && !m_recording.empty()) {
+        return &m_recording;
+    }
+    const auto& stored = m_runs[std::size_t(slot)];
+    return stored ? &*stored : nullptr;
+}
+
+void TxLinearityModel::noteRunSetup()
+{
+    TxLinearityRun::Setup now = setup();
+    if (!m_recording.setup) {
+        m_recording.setup = std::move(now);
+    } else if (*m_recording.setup != now) {
+        m_recording.setupChanged = true;
+    }
+}
+
+// The power that goes out, ten times a second while it does.
+void TxLinearityModel::sampleRun()
+{
+    // The meters need this long to follow the key.
+    constexpr qint64 kMeterSettleMs = 400;
+    const qint64 now = epochMs();
+    if (!transmitting()) {
+        m_runKeyedAtMs = 0;
+        m_runSampledAtMs = 0;
+        return;
+    }
+    if (m_runKeyedAtMs == 0) {
+        m_runKeyedAtMs = now;
+    }
+    const bool tones = m_controller.running();
+    if (m_runSampledAtMs > 0 && !tones) {
+        m_recording.voiceSeconds += 0.001 * static_cast<double>(std::clamp<qint64>(now - m_runSampledAtMs, 0, 1000));
+    }
+    m_runSampledAtMs = now;
+    if (now - m_runKeyedAtMs < kMeterSettleMs) {
+        return;
+    }
+    TxLinearityRun::Powers& powers = tones ? m_recording.tonePower : m_recording.voicePower;
+    for (const PowerSource source : {PowerSource::Radio, PowerSource::Amplifier, PowerSource::Lp100a}) {
+        if (const PowerReading reading = power(source); reading.watts) {
+            TxLinearityRun::Power& p = powers[std::size_t(source)];
+            p.watts.add(*reading.watts);
+            p.peakWatts = std::max(p.peakWatts, reading.peakWatts);
+        }
+    }
 }
 
 void TxLinearityModel::updateComparison()

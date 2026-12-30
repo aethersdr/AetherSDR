@@ -295,8 +295,8 @@ void TxLinearityPictureTest::theFiguresBesideItAgree()
         }
         r.play(x);
         if (view->said().figuresValid) {
-            const QString width = QStringLiteral("%1 Hz (99 % of the power)").arg(qRound(view->said().occupiedHz()));
-            QVERIFY(txLinearityReport(r.model, view->said()).contains(width));
+            const QString width = QStringLiteral("Occupied bandwidth\t%1 Hz").arg(qRound(view->said().occupiedHz()));
+            QVERIFY(txLinearityReport(r.model, view->said()).text().contains(width));
             QVERIFY(view->spokenState().contains(
                 QStringLiteral("%1 Hz").arg(qRound(view->said().occupiedHz()))));
             seen << width;
@@ -316,7 +316,7 @@ void TxLinearityPictureTest::burstsGoWithTheFigures()
     r.play(Replay::noise(2.5));
     r.key(true);
     const auto* view = page.findChild<TxLinearityLiveView*>();
-    const auto report = [&] { return txLinearityReport(r.model, view->said()); };
+    const auto report = [&] { return txLinearityReport(r.model, view->said()).text(); };
     QVERIFY(!report().contains(QStringLiteral("Splatter bursts")));
     // Speech, and 100 ms of wide noise over the filter near its end.
     auto x = txlin_test::voiceLike(std::size_t(6.0 * Replay::kRate), Replay::kRate,
@@ -329,7 +329,7 @@ void TxLinearityPictureTest::burstsGoWithTheFigures()
         x[std::size_t(5.3 * Replay::kRate) + i] += fade * wide[std::size_t(0.2 * Replay::kRate) + i];
     }
     r.play(x);
-    QVERIFY2(report().contains(QStringLiteral("1 in 10 s, newest")), qPrintable(report()));
+    QVERIFY2(report().contains(QStringLiteral("1 in 10 s")), qPrintable(report()));
 
     // The feedback goes silent: no figures, so no bursts either, though they
     // are a second old.

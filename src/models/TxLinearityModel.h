@@ -4,6 +4,7 @@
 #include "core/txlinearity/LiveMonitor.h"
 #include "core/txlinearity/ReferenceLimits.h"
 #include "core/txlinearity/TxLinearityController.h"
+#include "models/TxLinearityRun.h"
 
 #include <QHash>
 #include <QMetaObject>
@@ -12,6 +13,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -139,6 +141,21 @@ public:
     void clearTestResults();
     bool setCorrectionEnabled(bool on);
 
+    // ── Runs to compare ────────────────────────────────────────────────────
+    // Recording a run keys nothing. It takes in whatever is transmitted until it
+    // is finished: here, by recording the other one, by closing the last view or
+    // by leaving the radio. A run without a measurement replaces nothing.
+    enum class RunSlot { A, B };
+    void recordRun(RunSlot slot);
+    void finishRun();
+    [[nodiscard]] std::optional<RunSlot> recordingRun() const { return m_recordingSlot; }
+    // As recorded, or as far as it has come; null without a measurement.
+    [[nodiscard]] const TxLinearityRun* run(RunSlot slot) const;
+    [[nodiscard]] double recordedSeconds() const { return m_recording.voiceSeconds; }
+    // The settings as they are now.
+    [[nodiscard]] TxLinearityRun::Setup setup() const;
+    void setChainProvider(std::function<QStringList()> provider) { m_chain = std::move(provider); }
+
     // ── Output power ───────────────────────────────────────────────────────
     enum class PowerSource { Radio, Amplifier, Lp100a };
     struct PowerReading {
@@ -165,6 +182,7 @@ signals:
     void liveChanged();         // up to 30 times a second while active
     void feedbackChanged();
     void diagnosticChanged();
+    void runsChanged();
 
 private:
     struct FeedbackTarget {
@@ -324,6 +342,18 @@ private:
         double fullScaleWatts{0.0};
         qint64 atMs{0};
     };
+    void sampleRun();
+    void noteRunSetup();
+
+    std::function<QStringList()> m_chain;
+    std::array<std::optional<TxLinearityRun>, 2> m_runs;
+    TxLinearityRun m_recording;
+    std::optional<RunSlot> m_recordingSlot;
+    int m_runNumber{0};               // each starts a new measurement
+    qint64 m_runKeyedAtMs{0};         // 0: not transmitting
+    qint64 m_runSampledAtMs{0};
+    QTimer* m_runTimer{nullptr};
+
     PowerSource m_powerSource{PowerSource::Radio};
     QHash<QString, PowerFeed> m_powerFeeds;   // by device
     qint64 m_ampRelayAtMs{0};

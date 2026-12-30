@@ -24,7 +24,8 @@ The picture has two views:
 The other controls on the tab:
 
 - **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
-- **Report** opens every figure and the test result as text that you can select and copy. The window stays open and follows the measurement.
+- **Run A** and **Run B** record what you transmit, so that you can compare two settings. See [Compare two runs](#compare-two-runs).
+- **Report** opens every figure, and the two runs side by side. The window stays open and follows the measurement.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
 ## Requirements
@@ -93,7 +94,7 @@ The spill **relative to your signal** should stay the same. If it improves, the 
 
 Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay.
 
-The line above the picture says why when nothing can be measured. The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
+A line above the picture says why when nothing can be measured. The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
 - **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves. White is only a label. It does not mean good or bad, at any level.
@@ -108,15 +109,30 @@ Press **Report** for these figures:
 
 | Figure | Meaning |
 |---|---|
-| **Occupied bandwidth** | The width that holds 99 % of your power |
-| **Below your filter**, **Above your filter** | The strongest spill just outside your transmit filter, and the total in the next 3 kHz, both compared with your signal |
+| **Average** and **peak** | The power that each connected meter saw |
 | **Peak over average** | How far your peaks stand above your average power |
-| **Noise floor** | Weaker spill than this cannot be seen. "Below the noise" does not mean that there is none |
-| **Splatter bursts** | Short jumps of the spill, kept for 10 seconds. An overload of the feedback receiver clears them, and none are counted until it is over |
+| **Occupied bandwidth** | The width that holds 99 % of your power |
+| **Spill below your filter**, **Spill above your filter** | The strongest spill just outside your transmit filter, compared with your signal |
+| **Next channel below**, **Next channel above** | The total in the 3 kHz beside your filter, compared with your signal |
+| **Splatter bursts** | Short jumps of the spill |
+| **Noise floor** | Weaker spill than this cannot be seen. A figure with **<** is at most that high |
 
 Other stations don't count. The check listens on the port before you transmit and leaves out what was already there.
 
 The live view gives no pass or fail. No published limit fits a voice signal, so use it to compare: change one thing, talk the same way, and see which way the figures move.
+
+### Compare two runs
+
+1. Press **Run A** and transmit: talk, run the two-tone test, or both. The button shows the length of the recording. Recording itself never transmits.
+2. Press **Run A** again to finish, and change the setting that you want to compare.
+3. Press **Run B** and transmit the same way. Press it again to finish.
+4. Press **Report**.
+
+The report shows both runs with their settings, what changed from A to B, both spectra on top of each other, the two-tone products against their limits, and every figure in columns. **Text** shows the same as text, and **Copy** copies it.
+
+Pressing the other run's button also finishes a run. So do closing the last linearity view and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you close AetherSDR.
+
+Talk for about the same time, and say the same words, in both runs. Average power includes the pauses between words.
 
 ### Output power
 
@@ -176,15 +192,15 @@ While it transmits, a large red **Stop** button lies across the top of the tab a
 
 In the picture the two tall mint bars are the tones. The white bars beside them are the distortion products, each at its own frequency, with its level on top. The cyan mark on each is the limit for that product. The dashed line is the noise. The line above the picture gives the verdict, and **Report** has the rest:
 
-- **IMD3**, **IMD5** and **IMD7** are the distortion products. Each is given twice, compared with **one tone** and with **PEP** (peak envelope power). The second is always 6 dB lower. Check which one a published figure uses before you compare.
-- A product below the noise floor is never given a number.
+- **IMD3**, **IMD5** and **IMD7** are the distortion products, compared with **one tone**. Compared with **PEP** (peak envelope power) they are 6 dB lower. Check which one a published figure uses before you compare.
+- A product below the noise floor has a **<** before it: it is weaker than that, by an unknown amount.
 - If the feedback receiver was overloaded, no figures are given and the test is not used in a comparison. Add attenuation and test again.
 - **Gain at the peaks** shows how much the transmitter compresses, and its phase shift. It holds for these two tones only.
 - **The verdict** compares the products with the limits the ARRL uses for its Clean Signal Initiative: -36, -42 and -48 dB from one tone for IMD3, IMD5 and IMD7. It covers one measurement on one frequency. Only the ARRL Lab certifies equipment.
 
 ### Compare predistortion off and on
 
-On a FlexRadio with SmartSignal, run the test once with **APD** off and once with it on, at the same frequency and power. The report then gives the difference for each product; a negative number is an improvement. In the picture, the wider gray bars behind the white ones are the test with it off. If the radio was not correcting during the second test, no difference is given.
+On a FlexRadio with SmartSignal, record a two-tone test as **Run A** with **APD** off, and another as **Run B** with it on, at the same frequency and power. In the report, a negative difference for a product is an improvement. In the picture on the tab, the wider gray bars behind the white ones are the last test with APD off.
 
 ## Troubleshooting
 
@@ -208,7 +224,7 @@ Its tooltip says what is missing. A sampler input must be in use, the slice must
 
 ## Accessibility
 
-Every figure shown in the plot is also given as text in the report, which can be read with the keyboard. The picture and the power bar describe themselves to screen readers. A change of status, a refusal and a verdict are announced to screen readers. The dimmed controls carry the reason in their description.
+Every figure shown in the plot is also given as text in the report, which can be read with the keyboard: press **Text** in the report. The picture and the power bar describe themselves to screen readers. A change of status, a refusal and a verdict are announced to screen readers. The dimmed controls carry the reason in their description.
 
 ## See also
 

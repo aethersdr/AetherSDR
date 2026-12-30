@@ -44,10 +44,14 @@
 #include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
+#include "core/ClientMultiband.h"
+#include "core/ClientPudu.h"
+#include "core/ClientReverb.h"
+#include "core/ClientTube.h"
 #include "core/HostVoiceChainPolicy.h"
-#include "core/TxProcessingOwnerView.h"
 #include "core/LogManager.h"
 #include "core/OsInputVolume.h"
+#include "core/TxProcessingOwnerView.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/VoiceKeyer.h"
@@ -221,6 +225,27 @@ void MainWindow::wireTxLinearity()
         m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
         m_txLinearity->setBandPlan(m_bandPlanMgr);
         wireTxLinearityPower();
+        // What a run was recorded with, in the order of the chain's defaults.
+        m_txLinearity->setChainProvider([this] {
+            QStringList on;
+            if (!m_audio) {
+                return on;
+            }
+            const auto add = [&on](auto* stage, const QString& name) {
+                if (stage && stage->isEnabled()) { on << name; }
+            };
+            add(m_audio->clientTubeTx(), tr("Tube"));
+            add(m_audio->clientEqTx(), tr("EQ"));
+            add(m_audio->clientMultibandTx(), tr("Multiband"));
+            add(m_audio->clientCfcTx(), tr("CFC"));
+            add(m_audio->clientCompTx(), tr("Compressor"));
+            add(m_audio->clientPuduTx(), tr("Exciter"));
+            add(m_audio->clientReverbTx(), tr("Reverb"));
+            if (m_audio->clientClarityTxRuns()) {
+                on << tr("AetherVoice %1 %").arg(m_audio->clientClarityTxPercent());
+            }
+            return on;
+        });
     }
     if (m_appletPanel) {
         m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());

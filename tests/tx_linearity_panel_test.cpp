@@ -14,6 +14,8 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTextBrowser>
 
 #include <cstdio>
@@ -99,15 +101,15 @@ int main(int argc, char** argv)
     };
     check(reports().size() == 1, "one press opens the report");
     auto* text = find<QTextBrowser>(*reports().first(), "txLinearityReportText");
-    for (const char* line : {"Your voice", "Below your filter", "Above your filter", "Occupied bandwidth", "Peak over average",
-                             "Noise floor", "Splatter bursts", "Two-tone test", "Predistortion (APD)", "TX output"}) {
+    for (const char* line : {"Voice", "Spill below your filter", "Spill above your filter", "Occupied bandwidth",
+                             "Peak over average", "Noise floor", "Splatter bursts", "Setup", "TX output", "APD"}) {
         check(text->toPlainText().contains(QLatin1String(line)), line);
     }
     save(*reports().first(), "report-live");
     find<QPushButton>(page, "txLinearityReportButton")->click();
     check(reports().size() == 1, "a second press opens no second one");
     find<QPushButton>(*reports().first(), "txLinearityReportCopy")->click();
-    check(QGuiApplication::clipboard()->text() == text->toPlainText(), "it can be copied");
+    check(QGuiApplication::clipboard()->text().contains(QLatin1String("Occupied bandwidth\t")), "it can be copied");
     int labels = 0;
     for (const QLabel* l : page.findChildren<QLabel*>()) {
         labels += l->window() == &page && l->isVisible() && !l->text().isEmpty();
@@ -136,6 +138,75 @@ int main(int argc, char** argv)
     source->setCurrentIndex(0);
     emit source->activated(0);
 
+    // Two runs, each with a voice of its own.
+    auto* runA = find<QPushButton>(page, "txLinearityRunA");
+    auto* runB = find<QPushButton>(page, "txLinearityRunB");
+    QStringList chain{QStringLiteral("EQ")};
+    r.model.setChainProvider([&chain] { return chain; });
+    r.txCommands.clear();
+    const auto over = [&](unsigned seed, double drive, double watts) {
+        r.key(false);
+        r.play(TxLinearityReplay::noise(2.5));
+        r.key(true);
+        auto x = txlin_test::voiceLike(std::size_t(6 * TxLinearityReplay::kRate), TxLinearityReplay::kRate,
+            TxLinearityReplay::kCarrierHz + 300.0, TxLinearityReplay::kCarrierHz + 2700.0, 0.2, seed);
+        x = txlin_test::MemoryPolynomialPa(1.0, drive, 0.0).apply(x);
+        txlin_test::addNoise(x, 2e-5, seed + 1);
+        for (int part = 0; part < 6; ++part) {
+            r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), watts, 100.0);
+            const auto from = x.begin() + part * TxLinearityReplay::kRate;
+            r.play(TxLinearityReplay::Samples(from, from + TxLinearityReplay::kRate));
+        }
+    };
+    runA->click();
+    check(runA->isChecked() && !runB->isChecked() && !r.model.run(TxLinearityModel::RunSlot::A), "Run A records, with nothing yet");
+    over(11, -0.35, 40.0);
+    refresh();
+    check(runA->text().startsWith(QStringLiteral("\u25cf 0:0")) && find<QPushButton>(applet, "txLinearityRunA")->isChecked(),
+          "both views show how long");
+    chain << QStringLiteral("AetherVoice 75 %");
+    runB->click();
+    check(!runA->isChecked() && runB->isChecked() && runA->text() == QStringLiteral("Run A \u2713"), "Run B finishes Run A");
+    over(11, -0.10, 80.0);
+    runB->click();
+    const TxLinearityRun* a = r.model.run(TxLinearityModel::RunSlot::A);
+    const TxLinearityRun* b = r.model.run(TxLinearityModel::RunSlot::B);
+    check(a && b && a->hasVoice() && b->hasVoice() && !r.model.recordingRun(), "two runs");
+    check(r.txCommands.isEmpty(), "and neither ever keyed");
+    if (a && b) {
+        check(a->voiceSeconds > 5.0 && a->voiceSeconds < 6.5, "as long as the transmission");
+        check(std::abs(a->voicePower[2].watts.mean() - 40.0) < 0.1 && std::abs(b->voicePower[2].watts.mean() - 80.0) < 0.1,
+              "each with its own power");
+        check(a->spillDb[1].mean() > b->spillDb[1].mean() + 5.0, "the cleaner one spills less");
+        check(!a->setupChanged && a->setup && a->setup->chain.size() == 1 && b->setup && b->setup->chain.size() == 2,
+              "and its own settings");
+    }
+    refresh();
+    find<QPushButton>(page, "txLinearityReportButton")->click();
+    check(text->toPlainText().contains(QLatin1String("+3.0 dB")) && text->toPlainText().contains(QLatin1String("changed")),
+          "the report has what changed from A to B");
+    save(*reports().first(), "report-runs");
+    find<QPushButton>(*reports().first(), "txLinearityReportAsText")->click();
+    check(text->isVisible(), "and shows it as text on request");
+    find<QPushButton>(*reports().first(), "txLinearityReportAsText")->click();
+    save(page, "runs-page");
+    page.resize(380, 400);   // in AetherTX's smallest window
+    QCoreApplication::processEvents();
+    const QPushButton* before = nullptr;
+    for (const char* name : {"txLinearityRunA", "txLinearityRunB", "txLinearityCorrection", "txLinearityRun", "txLinearityReportButton"}) {
+        const auto* b = find<QPushButton>(page, name);
+        check(b->width() >= b->sizeHint().width() && (!before || b->x() > before->geometry().right())
+                  && b->geometry().right() < page.width(), "the buttons fit beside each other");
+        before = b;
+    }
+    page.resize(760, 560);
+    save(applet, "runs-applet");
+    r.key(false);
+    runA->click();
+    runA->click();
+    check(r.model.run(TxLinearityModel::RunSlot::A) == a && a && a->hasVoice(), "a run without a transmission replaces nothing");
+    r.key(true);
+
     // The radio's predistortion.
     auto* apd = find<QPushButton>(page, "txLinearityCorrection");
     check(!apd->isEnabled() && !apd->toolTip().isEmpty(), "no predistortion: dimmed, with the reason");
@@ -154,11 +225,13 @@ int main(int argc, char** argv)
     for (int i = 0; i < 5; ++i) { r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples); r.frame(); }
 
     check(transmitControlMatch(run) == TransmitControlMatch::Marker, "the automation bridge knows this button keys");
-    for (const char* name : {"txLinearityStop", "txLinearityBack", "txLinearityReportButton", "txLinearityCorrection"}) {
+    for (const char* name : {"txLinearityStop", "txLinearityBack", "txLinearityReportButton", "txLinearityCorrection",
+                             "txLinearityRunA", "txLinearityRunB"}) {
         check(transmitControlMatch(find<QAbstractButton>(page, name)) == TransmitControlMatch::None, "and that this one does not");
     }
     check(run->isEnabled() && run->toolTip().contains(QLatin1String("dummy load")) && run->toolTip().contains(QLatin1String("ANT1")),
           "it says that it transmits, and where");
+    runB->click();   // this run is a two-tone test
     run->click();
     check(r.txCommands == QStringList({"transmit tune 1"}) && back->isVisible(), "one press transmits");
     check(!run->isEnabled() && !apd->isEnabled() && find<QPushButton>(applet, "txLinearityStop")->isEnabled(), "either view can stop it");
@@ -170,12 +243,16 @@ int main(int argc, char** argv)
     save(page, "test-page");
     save(applet, "test-applet");
     find<QPushButton>(page, "txLinearityReportButton")->click();
-    check(text->toPlainText().contains(QLatin1String("IMD3 upper")) && text->toPlainText().contains(QLatin1String("From PEP")),
+    check(text->toPlainText().contains(QLatin1String("IMD3 upper")) && text->toPlainText().contains(QLatin1String("from PEP")),
           "the report has the products");
+    check(runB->isChecked() && r.model.run(TxLinearityModel::RunSlot::B) && r.model.run(TxLinearityModel::RunSlot::B)->hasTones()
+              && !r.model.run(TxLinearityModel::RunSlot::B)->hasVoice(), "a run takes in the two-tone test");
+    if (auto* bar = find<QScrollArea>(*reports().first(), "txLinearityReportScroll")->verticalScrollBar()) { bar->setValue(230); }
     save(*reports().first(), "report-test");
+    runB->click();
     reports().first()->close();
     check(!statusText(page).isEmpty() && !statusText(page).contains(QLatin1String("compliant"), Qt::CaseInsensitive), "the verdict claims no certification");
-    check(!run->isEnabled() && run->text().startsWith(QLatin1String("Next test in")), "the button counts the rest period down");
+    check(!run->isEnabled() && run->text().startsWith(QLatin1String("Next in")), "the button counts the rest period down");
 
     for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
@@ -191,11 +268,12 @@ int main(int argc, char** argv)
     r.txCommands.clear();
     refresh();
     run->click();
+    find<QPushButton>(page, "txLinearityRunB")->click();
     page.hide();
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "closing the view that was clicked stops it too");
     check(r.model.active(), "one view left");
     applet.hide();
-    check(!r.model.active(), "none left: nothing runs");
+    check(!r.model.active() && !r.model.recordingRun(), "none left: nothing runs, and nothing records");
     std::printf("%s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
 }

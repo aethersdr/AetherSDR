@@ -2,6 +2,7 @@
 
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
+#include "TxLinearityReportView.h"
 #include "core/ThemeManager.h"
 #include "models/TxLinearityModel.h"
 
@@ -11,21 +12,36 @@
 #include <QHBoxLayout>
 #include <QLocale>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
+#include <QStackedWidget>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 namespace AetherSDR {
 
 namespace {
 
+using Run = TxLinearityRun;
+using Level = TxLinearityRun::Level;
+using Report = TxLinearityReport;
+
 QString tr(const char* text) { return TxLinearityReportDialog::tr(text); }
 
-QString db(double value)
+QString number(double value, int decimals)
 {
-    const QString text = QString::number(value, 'f', 1);
-    return text == QLatin1String("-0.0") ? QStringLiteral("0.0") : text;
+    const QString text = QString::number(value, 'f', decimals);
+    return text.startsWith(QLatin1Char('-')) && text.toDouble() == 0.0 ? text.mid(1) : text;
+}
+
+QString signedNumber(double value, int decimals)
+{
+    const QString text = number(value, decimals);
+    return text.toDouble() > 0.0 ? QLatin1Char('+') + text : text;
 }
 
 QString clock(qint64 ms)
@@ -33,157 +49,413 @@ QString clock(qint64 ms)
     return QLocale().toString(QDateTime::fromMSecsSinceEpoch(ms).time(), QLocale::ShortFormat);
 }
 
-QString heading(const QString& text) { return QStringLiteral("<h3>%1</h3>").arg(text.toHtmlEscaped()); }
-QString paragraph(const QString& text)
+// One figure of one side. A bound says "no more than this".
+struct Figure {
+    double value{0.0};
+    bool bound{false};
+};
+using Maybe = std::optional<Figure>;
+
+Maybe from(const Level& level)
 {
-    return text.isEmpty() ? QString() : QStringLiteral("<p>%1</p>").arg(text.toHtmlEscaped());
+    return level.valid() ? Maybe({level.mean(), level.bound()}) : std::nullopt;
 }
 
-class Table
-{
-public:
-    void row(const QStringList& cells, const char* tag = "td")
-    {
-        m_rows += QStringLiteral("<tr>");
-        for (const QString& cell : cells) {
-            m_rows += QStringLiteral("<%1 align=\"left\">%2</%1>").arg(QLatin1String(tag), cell.toHtmlEscaped());
-        }
-        m_rows += QStringLiteral("</tr>");
-    }
-    [[nodiscard]] QString html() const
-    {
-        return QStringLiteral("<table cellspacing=\"0\" cellpadding=\"3\">%1</table>").arg(m_rows);
-    }
-
-private:
-    QString m_rows;
+struct Unit {
+    QString name;
+    int decimals{1};
 };
 
-QString sideText(const txlin::SpillSide& side)
+QString shown(const Maybe& f, const Unit& unit)
 {
-    if (!side.valid) {
-        return tr("not measured");
-    }
-    QString text = side.limitedByFloor
-        ? tr("below the noise (%1 dB)").arg(db(side.shoulderDb))
-        : tr("%1 dB at %2 Hz").arg(db(side.shoulderDb)).arg(qRound(side.shoulderHz));
-    if (side.adjacentValid) {
-        text += tr(", next channel %1 dB").arg(db(side.adjacentDb));
-    }
-    if (side.otherSignals) {
-        text += tr(" (other signal left out)");
-    }
-    return text;
+    return !f ? QStringLiteral("--")
+              : (f->bound ? QStringLiteral("< ") : QString()) + number(f->value, unit.decimals)
+                    + QLatin1Char(' ') + unit.name;
 }
 
-QString voice(const txlin::LiveSnapshot& s)
+// B less A. With one of them a bound, so is the difference; with both there is
+// none to give.
+QString difference(const Maybe& a, const Maybe& b, int decimals)
 {
-    QString out = heading(tr("Your voice"));
-    if (!s.figuresValid) {
-        return out + paragraph(s.reason.empty() ? tr("Nothing measured yet")
-                                                : QString::fromStdString(s.reason));
+    if (!a || !b || (a->bound && b->bound)) {
+        return {};
     }
-    Table t;
-    t.row({tr("Below your filter"), sideText(s.lower)});
-    t.row({tr("Above your filter"), sideText(s.upper)});
-    t.row({tr("Occupied bandwidth"), tr("%1 Hz (99 % of the power)").arg(qRound(s.occupiedHz()))});
-    t.row({tr("Peak over average"), s.powerValid ? tr("%1 dB").arg(db(s.peakToAverageDb))
-                                                : tr("not in this mode")});
-    t.row({tr("Noise floor"), tr("%1 dB").arg(db(s.noiseFloorDb))});
-    if (s.events.empty()) {
-        t.row({tr("Splatter bursts"), tr("none in 10 s")});
-    } else {
-        const txlin::SplatterEvent& e = s.events.back();
-        t.row({tr("Splatter bursts"), tr("%1 in 10 s, newest %2 dB %3")
-                                          .arg(s.events.size())
-                                          .arg(db(e.levelDb), e.upper ? tr("above") : tr("below"))});
-    }
-    return out + t.html() + paragraph(QString::fromStdString(s.reason));
+    const QString by = signedNumber(b->value - a->value, decimals);
+    return b->bound ? QStringLiteral("< ") + by : a->bound ? QStringLiteral("> ") + by : by;
 }
 
-QString twoTone(const TxLinearityModel::Diagnostic& d)
+QString inWatts(double watts) { return tr("%1 W").arg(number(watts, watts < 9.95 ? 1 : 0)); }
+
+QString powerRatio(double a, double b)
 {
-    QString out = heading(tr("Two-tone test"));
-    if (!d.latest) {
-        return out + paragraph(d.reason.isEmpty() ? tr("No test yet") : d.reason);
-    }
-    const txlin::LinearityResult& r = d.latest->measurement;
-    out += paragraph(tr("At %1. %2").arg(clock(d.latest->measuredAtMs), QString::fromStdString(d.latest->limits.text)));
-    if (r.valid) {
-        Table products;
-        products.row({tr("Product"), tr("From one tone"), tr("From PEP"), tr("Limit")}, "th");
-        for (const txlin::ImdProduct& p : r.products) {
-            const QString name = tr("IMD%1 %2").arg(p.order).arg(p.upper ? tr("upper") : tr("lower"));
-            const QString limit = tr("%1 dB").arg(db(txlin::csiLimitDbcPerTone(p.order)));
-            products.row(p.limitedByNoiseFloor
-                ? QStringList{name, tr("below the noise"), QString(), limit}
-                : QStringList{name, tr("%1 dB").arg(db(p.dbcPerTone)), tr("%1 dB").arg(db(p.dbcPep)), limit});
+    return a > 0.0 && b > 0.0 ? tr("%1 dB").arg(signedNumber(10.0 * std::log10(b / a), 1)) : QString();
+}
+
+Maybe stronger(const std::array<Level, 2>& sides)
+{
+    const Maybe low = from(sides[0]);
+    const Maybe high = from(sides[1]);
+    return !low ? high : !high ? low : low->value > high->value ? low : high;
+}
+
+const txlin::ImdProduct* product(const Run& run, int order, bool upper)
+{
+    const auto it = std::find_if(run.tones.products.begin(), run.tones.products.end(),
+                                 [=](const txlin::ImdProduct& p) { return p.order == order && p.upper == upper; });
+    return it == run.tones.products.end() ? nullptr : &*it;
+}
+
+Maybe productLevel(const Run& run, int order, bool upper)
+{
+    const txlin::ImdProduct* p = run.hasTones() ? product(run, order, upper) : nullptr;
+    return p ? Maybe({p->dbcPerTone, p->limitedByNoiseFloor}) : std::nullopt;
+}
+
+Maybe worstProduct(const Run& run, int order)
+{
+    const Maybe low = productLevel(run, order, false);
+    const Maybe high = productLevel(run, order, true);
+    return !low ? high : !high ? low : low->value > high->value ? low : high;
+}
+
+// The two sides of a row; the second is null while there is one.
+struct Pair {
+    const Run* a{nullptr};
+    const Run* b{nullptr};
+    bool two{false};
+
+    template <class Of> void add(Report::Section& into, const QString& label, const Unit& unit, Of of) const
+    {
+        const Maybe left = a ? of(*a) : std::nullopt;
+        const Maybe right = b ? of(*b) : std::nullopt;
+        if (left || right) {
+            const QString by = difference(left, right, unit.decimals);
+            into.rows << Report::Row{label, shown(left, unit), two ? shown(right, unit) : QString(),
+                                     by.isEmpty() ? by : by + QLatin1Char(' ') + unit.name};
         }
-        out += products.html();
-        Table rest;
-        const auto band = [&](const QString& name, const std::optional<txlin::BandPower>& low,
-                              const std::optional<txlin::BandPower>& high) {
-            if (low && high) {
-                const auto one = [](const txlin::BandPower& b) {
-                    return (b.limitedByNoiseFloor ? QStringLiteral("< %1") : QStringLiteral("%1")).arg(db(b.dbcPerTone));
-                };
-                rest.row({name, tr("%1 dB below, %2 dB above").arg(one(*low), one(*high))});
-            }
+    }
+    template <class Of> void words(Report::Section& into, const QString& label, Of of) const
+    {
+        const QString left = a ? of(*a) : QString();
+        const QString right = b ? of(*b) : QString();
+        if (!left.isEmpty() || !right.isEmpty()) {
+            const auto said = [](const QString& s) { return s.isEmpty() ? QStringLiteral("--") : s; };
+            into.rows << Report::Row{label, said(left), two ? said(right) : QString(),
+                                     a && b && left != right ? tr("changed") : QString()};
+        }
+    }
+};
+
+const QStringList& meterNames()
+{
+    static const QStringList names{tr("Radio"), tr("Amp"), tr("LP-100A")};
+    return names;
+}
+
+void addPower(Report::Section& into, const Pair& pair, Run::Powers Run::*which)
+{
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto of = [&](const Run* run) { return run ? &(run->*which)[i] : nullptr; };
+        const Run::Power* a = of(pair.a);
+        const Run::Power* b = of(pair.b);
+        const bool left = a && a->watts.valid();
+        const bool right = b && b->watts.valid();
+        if (!left && !right) {
+            continue;
+        }
+        const auto row = [&](const QString& label, double first, double second) {
+            const auto cell = [](bool there, double watts) { return there ? inWatts(watts) : QStringLiteral("--"); };
+            into.rows << Report::Row{label.arg(meterNames().at(qsizetype(i))), cell(left, first),
+                                     pair.two ? cell(right, second) : QString(),
+                                     left && right ? powerRatio(first, second) : QString()};
         };
-        band(tr("Shoulder"), r.shoulderLow, r.shoulderHigh);
-        band(tr("Adjacent channel"), r.acprLow, r.acprHigh);
-        rest.row({tr("Noise floor"), tr("%1 dB")
-                                         .arg(db(r.noiseFloorDb - 0.5 * (r.tone1.powerDb + r.tone2.powerDb)))});
-        rest.row({tr("Gain at the peaks"), r.envelope.valid
-            ? tr("%1 dB, phase shift %2 degrees")
-                  .arg(db(r.envelope.compressionDb), db(r.envelope.phaseShiftDeg))
-            : QString::fromStdString(r.envelope.invalidReason)});
-        out += rest.html();
-        out += paragraph(tr("Limits: %1")
-                             .arg(QString::fromLatin1(txlin::csiSource())));
+        row(tr("%1, average"), left ? a->watts.mean() : 0.0, right ? b->watts.mean() : 0.0);
+        row(tr("%1, peak"), left ? a->peakWatts : 0.0, right ? b->peakWatts : 0.0);
+    }
+}
+
+Report::Section voiceSection(const Pair& pair)
+{
+    const Unit dB{tr("dB")};
+    Report::Section s{tr("Voice"), {}};
+    addPower(s, pair, &Run::voicePower);
+    pair.add(s, tr("Peak over average"), dB, [](const Run& r) { return from(r.peakToAverageDb); });
+    pair.add(s, tr("Occupied bandwidth"), {tr("Hz"), 0}, [](const Run& r) { return from(r.occupiedHz); });
+    pair.add(s, tr("Spill below your filter"), dB, [](const Run& r) { return from(r.spillDb[0]); });
+    pair.add(s, tr("Spill above your filter"), dB, [](const Run& r) { return from(r.spillDb[1]); });
+    pair.add(s, tr("Next channel below"), dB, [](const Run& r) { return from(r.adjacentDb[0]); });
+    pair.add(s, tr("Next channel above"), dB, [](const Run& r) { return from(r.adjacentDb[1]); });
+    pair.words(s, tr("Splatter bursts"), [](const Run& r) {
+        return r.hasVoice() ? tr("%1 in %2 s").arg(r.bursts).arg(qRound(r.voiceSeconds)) : QString();
+    });
+    for (Report::Row& row : s.rows) {
+        if (row.label == tr("Splatter bursts")) {
+            row.change.clear();   // of different lengths
+        }
+    }
+    pair.add(s, tr("Noise floor"), dB, [](const Run& r) { return from(r.noiseFloorDb); });
+    return s;
+}
+
+Report::Section toneSection(const Pair& pair)
+{
+    const Unit dB{tr("dB")};
+    Report::Section s{tr("Two-tone test"), {}};
+    pair.words(s, tr("Verdict"), [](const Run& r) {
+        return r.hasTones() ? QString::fromStdString(r.limits.text) : QString();
+    });
+    if (!s.rows.isEmpty()) {
+        s.rows.first().change.clear();
+    }
+    addPower(s, pair, &Run::tonePower);
+    for (const int order : {3, 5, 7}) {
+        for (const bool upper : {false, true}) {
+            pair.add(s, tr("IMD%1 %2, limit %3").arg(order).arg(upper ? tr("upper") : tr("lower"))
+                            .arg(qRound(txlin::csiLimitDbcPerTone(order))),
+                     dB, [=](const Run& r) { return productLevel(r, order, upper); });
+        }
+    }
+    const auto band = [&](const QString& label, std::optional<txlin::BandPower> txlin::LinearityResult::*which) {
+        pair.add(s, label, dB, [=](const Run& r) -> Maybe {
+            const std::optional<txlin::BandPower>& b = r.tones.*which;
+            return r.hasTones() && b ? Maybe({b->dbcPerTone, b->limitedByNoiseFloor}) : std::nullopt;
+        });
+    };
+    band(tr("Shoulder below"), &txlin::LinearityResult::shoulderLow);
+    band(tr("Shoulder above"), &txlin::LinearityResult::shoulderHigh);
+    band(tr("Next channel below"), &txlin::LinearityResult::acprLow);
+    band(tr("Next channel above"), &txlin::LinearityResult::acprHigh);
+    const auto envelope = [&](const QString& label, const Unit& unit, double txlin::EnvelopeResult::*which) {
+        pair.add(s, label, unit, [=](const Run& r) -> Maybe {
+            return r.hasTones() && r.tones.envelope.valid ? Maybe({r.tones.envelope.*which, false}) : std::nullopt;
+        });
+    };
+    envelope(tr("Gain at the peaks"), dB, &txlin::EnvelopeResult::compressionDb);
+    envelope(tr("Phase at the peaks"), {tr("deg")}, &txlin::EnvelopeResult::phaseShiftDeg);
+    pair.add(s, tr("Noise floor"), dB, [](const Run& r) -> Maybe {
+        return r.hasTones() ? Maybe({r.tones.noiseFloorDb - 0.5 * (r.tones.tone1.powerDb + r.tones.tone2.powerDb), false})
+                            : std::nullopt;
+    });
+    return s;
+}
+
+QString inMegahertz(double hz) { return tr("%1 MHz").arg(number(hz * 1e-6, 4)); }
+QString correctionText(const Run::Setup& s)
+{
+    return !s.correction ? tr("not available") : *s.correction ? tr("on") : tr("off");
+}
+QString chainText(const Run::Setup& s) { return s.chain.isEmpty() ? tr("none") : s.chain.join(QStringLiteral(", ")); }
+
+Report::Section setupSection(const Pair& pair)
+{
+    Report::Section s{tr("Setup"), {}};
+    const auto line = [&](const QString& label, auto of) {
+        pair.words(s, label, [&](const Run& r) { return r.setup ? of(*r.setup) : QString(); });
+    };
+    line(tr("Frequency"), [](const Run::Setup& x) { return inMegahertz(x.carrierHz); });
+    line(tr("Mode"), [](const Run::Setup& x) { return x.mode; });
+    line(tr("TX output"), [](const Run::Setup& x) { return x.output; });
+    line(tr("Sampler input"), [](const Run::Setup& x) { return x.input.isEmpty() ? tr("None") : x.input; });
+    line(tr("RF power"), [](const Run::Setup& x) { return QString::number(x.rfPower); });
+    line(tr("Tune power"), [](const Run::Setup& x) { return QString::number(x.tunePower); });
+    line(tr("APD"), correctionText);
+    line(tr("AetherTX stages"), chainText);
+    return s;
+}
+
+QList<Report::Tile> tiles(const Pair& pair, int meter)
+{
+    QList<Report::Tile> out;
+    const auto detail = [&](const QString& a, const QString& b) {
+        return pair.two ? QStringLiteral("%1 \u2192 %2").arg(a, b) : QString();
+    };
+    const auto tile = [&](const QString& caption, const Unit& unit, auto of) {
+        const Maybe a = pair.a ? of(*pair.a) : std::nullopt;
+        const Maybe b = pair.b ? of(*pair.b) : std::nullopt;
+        if (!pair.two && a) {
+            out << Report::Tile{caption, (a->bound ? QStringLiteral("< ") : QString()) + number(a->value, unit.decimals),
+                                unit.name, {}};
+        } else if (const QString by = difference(a, b, unit.decimals); !by.isEmpty()) {
+            out << Report::Tile{caption, by, unit.name, detail(shown(a, unit), shown(b, unit))};
+        }
+    };
+    // The meter chosen beside the power bar, or one that both runs have.
+    for (const int i : {meter, 2, 1, 0}) {
+        const auto watts = [&](const Run* run) -> const Level* {
+            const Level* level = run ? &run->voicePower[std::size_t(i)].watts : nullptr;
+            return level && level->valid() && level->mean() > 0.0 ? level : nullptr;
+        };
+        const Level* a = watts(pair.a);
+        const Level* b = watts(pair.b);
+        if (a && !pair.two) {
+            out << Report::Tile{tr("Average power"), number(a->mean(), a->mean() < 9.95 ? 1 : 0), tr("W"),
+                                meterNames().at(i)};
+            break;
+        }
+        if (a && b) {
+            out << Report::Tile{tr("Average power"), signedNumber(10.0 * std::log10(b->mean() / a->mean()), 1),
+                                tr("dB"), detail(inWatts(a->mean()), inWatts(b->mean()))};
+            break;
+        }
+    }
+    const Unit dB{tr("dB")};
+    tile(tr("Peak over average"), dB, [](const Run& r) { return from(r.peakToAverageDb); });
+    tile(tr("Strongest spill"), dB, [](const Run& r) { return stronger(r.spillDb); });
+    tile(tr("IMD3"), dB, [](const Run& r) { return worstProduct(r, 3); });
+    if (out.size() < 4) {
+        tile(tr("Occupied bandwidth"), {tr("Hz"), 0}, [](const Run& r) { return from(r.occupiedHz); });
     }
     return out;
 }
 
-QString predistortion(const TxLinearityModel::Diagnostic& d)
+Report::Side side(const QString& badge, const QString& name, const Run* run, bool recording)
 {
-    QString out = heading(tr("Predistortion (APD)")) + paragraph(d.correction.text);
-    if (!d.correction.available) {
+    Report::Side out{badge, name, {}, {}, {}, {}, recording, {}};
+    if (!run) {
+        out.when = recording ? tr("Recording: transmit now") : tr("Not recorded");
         return out;
     }
-    if (!d.comparison.valid) {
-        return out + paragraph(d.comparison.reason);
+    out.run = *run;
+    QStringList made;
+    if (recording) {
+        made << tr("Recording");
+    } else {
+        made << clock(run->startedAtMs);
     }
-    Table t;
-    t.row({tr("Product"), tr("On minus off")}, "th");
-    for (const auto& [order, change] : {std::pair{3, d.comparison.imd3Db}, {5, d.comparison.imd5Db}, {7, d.comparison.imd7Db}}) {
-        t.row({tr("IMD%1").arg(order), change
-            ? tr("%1%2 dB").arg(*change > 0.0 ? QStringLiteral("+") : QString(), db(*change))
-            : tr("below the noise")});
+    if (run->hasVoice()) {
+        made << tr("%1 s of voice").arg(qRound(run->voiceSeconds));
     }
-    return out + t.html();
+    if (run->hasTones()) {
+        made << tr("two-tone test");
+    }
+    const QString dot = QStringLiteral("  \u00b7  ");
+    out.when = made.join(dot);
+    if (const auto& s = run->setup) {
+        out.path = QStringList{inMegahertz(s->carrierHz), s->mode,
+                               s->input.isEmpty() ? s->output : QStringLiteral("%1 \u2192 %2").arg(s->output, s->input)}
+                       .join(dot);
+        out.settings = QStringList{tr("RF %1").arg(s->rfPower), tr("Tune %1").arg(s->tunePower),
+                                   tr("APD %1").arg(correctionText(*s))}.join(dot);
+        out.chain = s->chain.isEmpty() ? tr("No AetherTX stage on") : s->chain.join(dot);
+    }
+    return out;
 }
 
 } // namespace
 
-QString txLinearityReport(const TxLinearityModel& model, const txlin::LiveSnapshot& figures)
+TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::LiveSnapshot& figures)
 {
+    using Slot = TxLinearityModel::RunSlot;
+    TxLinearityReport out;
     const TxLinearityModel::Diagnostic& d = model.diagnostic();
-    const TxLinearityModel::Feedback& f = model.feedback();
-
-    QString setup = heading(tr("Setup"));
-    Table t;
-    t.row({tr("TX output"), model.transmitOutput().isEmpty() ? tr("none") : model.transmitOutput()});
-    t.row({tr("Sampler input"), model.feedbackInput().isEmpty() ? tr("None") : model.feedbackInput()});
-    t.row({tr("Feedback"), f.text});
-    t.row({tr("Tune power"), QString::number(d.tunePower)});
-    setup += t.html();
-
-    QString notes;
-    for (const QString& warning : d.warnings) {
-        notes += paragraph(warning);
+    const Run* a = model.run(Slot::A);
+    const Run* b = model.run(Slot::B);
+    const auto recording = model.recordingRun();
+    Pair pair{a, b, true};
+    Run now;
+    if (a || b || recording) {
+        out.sides << side(tr("A"), tr("Run A"), a, recording == Slot::A)
+                  << side(tr("B"), tr("Run B"), b, recording == Slot::B);
+    } else {
+        now.setup = model.setup();
+        now.startedAtMs = figures.measuredAtMs;
+        now.addVoice(figures);
+        now.bursts = int(figures.events.size());
+        now.voiceSeconds = 10.0;   // how long bursts are kept
+        for (std::size_t i = 0; i < 3 && model.transmitting(); ++i) {
+            const auto reading = model.power(TxLinearityModel::PowerSource(i));
+            if (reading.watts && !d.latest) {
+                now.voicePower[i].watts.add(*reading.watts);
+                now.voicePower[i].peakWatts = reading.peakWatts;
+            }
+        }
+        if (d.latest && d.latest->measurement.valid) {
+            now.tones = d.latest->measurement;
+            now.limits = d.latest->limits;
+        }
+        out.sides << side(QString(), tr("Now"), &now, false);
+        out.sides.first().when = now.empty() ? tr("Nothing measured yet") : tr("The last measurement");
+        pair = {&now, nullptr, false};
     }
-    return voice(figures) + twoTone(d) + predistortion(d) + setup + notes;
+    out.tiles = tiles(pair, int(model.powerSource()));
+    for (const Report::Section& s : {voiceSection(pair), toneSection(pair), setupSection(pair)}) {
+        if (!s.rows.isEmpty()) {
+            out.sections << s;
+        }
+    }
+    for (const auto& [run, name] : {std::pair{a, tr("Run A")}, {b, tr("Run B")}}) {
+        if (run && run->setupChanged) {
+            out.notes << tr("%1: settings changed while it was recorded").arg(name);
+        }
+    }
+    if ((a && a->hasTones()) || (b && b->hasTones()) || now.hasTones()) {
+        out.notes << tr("IMD from one tone; from PEP it is 6 dB lower. Limits: %1").arg(QString::fromLatin1(txlin::csiSource()));
+    }
+    if (d.latest && !d.latest->measurement.valid) {
+        out.notes << tr("Last two-tone test: %1").arg(QString::fromStdString(d.latest->measurement.invalidReason));
+    } else if (d.latest && out.compares() && !(a && a->tonesAtMs == d.latest->measuredAtMs)
+               && !(b && b->tonesAtMs == d.latest->measuredAtMs)) {
+        out.notes << tr("Two-tone test at %1, in neither run: %2")
+                         .arg(clock(d.latest->measuredAtMs), QString::fromStdString(d.latest->limits.text));
+    }
+    if (!d.reason.isEmpty()) {
+        out.notes << d.reason;
+    }
+    if (!figures.reason.empty()) {
+        out.notes << QString::fromStdString(figures.reason);
+    }
+    out.notes += d.warnings;
+    out.notes.removeDuplicates();
+    return out;
+}
+
+QString TxLinearityReport::text() const
+{
+    const QString tab = QStringLiteral("\t");
+    QStringList lines;
+    for (const Side& s : sides) {
+        lines << s.name + QStringLiteral(": ") + s.when;
+    }
+    for (const Section& s : sections) {
+        lines << QString() << (compares() ? QStringList{s.title, sides[0].name, sides[1].name, tr("B - A")}.join(tab)
+                                          : s.title);
+        for (const Row& r : s.rows) {
+            lines << (compares() ? QStringList{r.label, r.a, r.b, r.change} : QStringList{r.label, r.a}).join(tab);
+        }
+    }
+    if (!notes.isEmpty()) {
+        lines << QString() << notes;
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString TxLinearityReport::html() const
+{
+    QString out;
+    for (const Side& s : sides) {
+        out += QStringLiteral("<p><b>%1</b> %2</p>").arg(s.name.toHtmlEscaped(), s.when.toHtmlEscaped());
+    }
+    const auto line = [this](const QStringList& cells, const char* tag) {
+        QString row = QStringLiteral("<tr>");
+        for (qsizetype i = 0; i < (compares() ? 4 : 2); ++i) {
+            row += QStringLiteral("<%1 align=\"left\">%2</%1>").arg(QLatin1String(tag), cells.value(i).toHtmlEscaped());
+        }
+        return row + QStringLiteral("</tr>");
+    };
+    for (const Section& s : sections) {
+        out += QStringLiteral("<h3>%1</h3><table cellspacing=\"0\" cellpadding=\"3\">").arg(s.title.toHtmlEscaped());
+        if (compares()) {
+            out += line({QString(), sides[0].name, sides[1].name, tr("B \u2212 A")}, "th");
+        }
+        for (const Row& r : s.rows) {
+            out += line({r.label, r.a, r.b, r.change}, "td");
+        }
+        out += QStringLiteral("</table>");
+    }
+    for (const QString& note : notes) {
+        out += QStringLiteral("<p>%1</p>").arg(note.toHtmlEscaped());
+    }
+    return out;
 }
 
 TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
@@ -192,6 +464,7 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
     setObjectName(QStringLiteral("txLinearityReport"));
     applyCanonSheet(this, [] { return QStringLiteral(
         "QDialog { background: {{color.canon.ground}}; }"
+        "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }"
         "QTextBrowser { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.line}}; border-radius: 8px; padding: 6px; font-size: 12px;"
         " selection-background-color: {{color.canon.control}}; selection-color: {{color.canon.ink}}; }"
@@ -199,36 +472,67 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 12px;"
         " font-size: 11px; font-weight: 600; }"
         "QPushButton:hover { border-color: {{color.canon.cyan}}; }"
+        "QPushButton:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}};"
+        " border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 3px 11px; }")
         + canonScrollBarRules(); });
     auto* col = new QVBoxLayout(bodyWidget());
-    m_text = new QTextBrowser(bodyWidget());
+    m_pages = new QStackedWidget(bodyWidget());
+    auto* scroll = new QScrollArea(m_pages);
+    scroll->setObjectName(QStringLiteral("txLinearityReportScroll"));
+    scroll->setAccessibleName(tr("Linearity report"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_view = new TxLinearityReportView(scroll);
+    scroll->setWidget(m_view);
+    m_text = new QTextBrowser(m_pages);
     m_text->setObjectName(QStringLiteral("txLinearityReportText"));
     m_text->setAccessibleName(tr("Linearity report"));
     m_text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    col->addWidget(m_text, 1);
+    m_pages->addWidget(scroll);
+    m_pages->addWidget(m_text);
+    col->addWidget(m_pages, 1);
     auto* row = new QHBoxLayout;
     auto* copy = new QPushButton(tr("Copy"), bodyWidget());
     copy->setObjectName(QStringLiteral("txLinearityReportCopy"));
     copy->setAccessibleDescription(tr("Copies the whole report as text"));
+    m_asText = new QPushButton(tr("Text"), bodyWidget());
+    m_asText->setObjectName(QStringLiteral("txLinearityReportAsText"));
+    m_asText->setCheckable(true);
+    m_asText->setAccessibleName(tr("Show as text"));
     auto* close = new QPushButton(tr("Close"), bodyWidget());
-    for (QPushButton* button : {copy, close}) {
+    for (QPushButton* button : {copy, m_asText, close}) {
         button->setAutoDefault(false);
     }
     row->addWidget(copy);
+    row->addWidget(m_asText);
     row->addStretch(1);
     row->addWidget(close);
     col->addLayout(row);
     connect(copy, &QPushButton::clicked, this, [this] {
-        QGuiApplication::clipboard()->setText(m_text->toPlainText());
+        QGuiApplication::clipboard()->setText(m_report.text());
+    });
+    connect(m_asText, &QPushButton::toggled, this, [this](bool on) {
+        updateText();
+        m_pages->setCurrentIndex(on ? 1 : 0);
+        m_pages->currentWidget()->setFocus();
     });
     connect(close, &QPushButton::clicked, this, &QWidget::close);
-    setMinimumSize(360, 300);
-    resize(520, 620);
+    setMinimumSize(440, 320);
+    resize(760, 860);
 }
 
-void TxLinearityReportDialog::setReport(const QString& html)
+void TxLinearityReportDialog::setReport(const TxLinearityReport& report)
 {
+    m_report = report;
+    m_view->setReport(m_report);
+    updateText();
+}
+
+void TxLinearityReportDialog::updateText()
+{
+    const QString html = m_report.html();
     if (html == m_shown || m_text->textCursor().hasSelection()) {
         return;
     }

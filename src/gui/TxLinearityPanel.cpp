@@ -78,15 +78,19 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     applyCanonSheet(this, [] { return QStringLiteral(
         "QPushButton, QComboBox { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
-        "QPushButton { font-weight: 600; }"
+        "QPushButton { font-weight: 600; padding: 3px 6px; }"
         "QPushButton:hover, QComboBox:hover { border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus, QComboBox:focus { border: 2px solid {{color.canon.ink}}; padding: 2px 8px; }"
+        "QPushButton:focus { padding: 2px 5px; }"
         "QCheckBox { color: {{color.canon.ink}}; font-size: 11px; }"
         "QCheckBox:focus { text-decoration: underline; }"
         "QPushButton:disabled, QComboBox:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
         " border-color: {{color.canon.line}}; }"
         "QPushButton#txLinearityCorrection:checked { color: {{color.canon.onAccent}};"
         " background: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
+        // Recording: as on a recorder.
+        "QPushButton#txLinearityRunA:checked, QPushButton#txLinearityRunB:checked {"
+        " border-color: {{color.canon.danger}}; background: {{color.canon.control}}; }"
         "QPushButton#txLinearityRun:enabled { border-color: {{color.canon.danger}}; }"
         // While the test transmits, nothing on the page is as loud as this.
         "QPushButton#txLinearityStop { color: {{color.canon.onAccent}}; background: {{color.canon.danger}};"
@@ -152,6 +156,7 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
         return b;
     };
     m_back = button(tr("Back to live"), "txLinearityBack");
+    m_runs = {button(tr("Run A"), "txLinearityRunA"), button(tr("Run B"), "txLinearityRunB")};
     m_correction = button(tr("APD off"), "txLinearityCorrection");
     m_correction->setCheckable(true);
     m_correction->setAccessibleName(tr("Radio's predistortion (APD)"));
@@ -159,7 +164,7 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     m_run->setAccessibleName(tr("Transmit the two-tone test"));
     markTxKeying(m_run);
     m_report = button(tr("Report"), "txLinearityReportButton");
-    m_report->setAccessibleDescription(tr("Every figure as text"));
+    m_report->setAccessibleDescription(tr("Every figure, and Run A against Run B"));
     // Room for the longest caption, so that nothing moves as it changes.
     const auto widest = [](QPushButton* b, const QStringList& captions) {
         const QString shown = b->text();
@@ -172,36 +177,52 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
         b->setMinimumWidth(width);
     };
     widest(m_correction, {tr("APD off"), tr("APD on"), tr("APD active")});
-    widest(m_run, {tr("Two-tone test"), tr("Next test in %1 s").arg(30)});
+    widest(m_run, {tr("Two-tone test"), tr("Next in %1 s").arg(30)});
+    for (QPushButton* b : m_runs) {
+        b->setCheckable(true);
+        widest(b, {tr("Run B"), tr("Run B \u2713"), QStringLiteral("\u25cf 00:00")});
+    }
     // Empty while all is well: the picture speaks for itself.
     m_status = label(head, tr("Status"));
     m_status->setObjectName(QStringLiteral("txLinearityStatus"));
-    const int lines = 2 * m_status->fontMetrics().lineSpacing();
-    m_status->setMaximumHeight(lines);
-    if (!compact) {
-        m_status->setMinimumHeight(lines);   // the buttons stay where they are
-    }
 
     auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(6);
+    buttons->setSpacing(compact ? 6 : 4);
     if (compact) {
-        auto* top = new QHBoxLayout;
-        top->addWidget(m_status, 1);
-        top->addWidget(m_back);
-        col->addLayout(top);
+        auto* runs = new QHBoxLayout;
+        runs->setSpacing(6);
+        runs->addWidget(m_runs[0], 1);
+        runs->addWidget(m_runs[1], 1);
+        col->addLayout(runs);
+        col->addWidget(m_run);
         buttons->addWidget(m_correction, 1);
         buttons->addWidget(m_report, 1);
-        col->addWidget(m_run);
-        col->addLayout(buttons);
     } else {
-        buttons->addWidget(m_back);
-        buttons->addWidget(m_status, 1);
+        buttons->addWidget(m_runs[0]);
+        buttons->addWidget(m_runs[1]);
+        buttons->addStretch(1);
         buttons->addWidget(m_correction);
         buttons->addWidget(m_run);
         buttons->addWidget(m_report);
-        col->addLayout(buttons);
     }
+    col->addLayout(buttons);
+    auto* said = new QHBoxLayout;
+    said->setSpacing(6);
+    said->addWidget(m_back);
+    said->addWidget(m_status, 1);
+    col->addLayout(said);
 
+    for (std::size_t i = 0; i < m_runs.size(); ++i) {
+        connect(m_runs[i], &QPushButton::clicked, this, [this, i] {
+            const auto slot = TxLinearityModel::RunSlot(i);
+            if (m_model && m_model->recordingRun() == slot) {
+                m_model->finishRun();
+            } else if (m_model) {
+                m_model->recordRun(slot);
+            }
+            updateRuns();   // the click has flipped the button
+        });
+    }
     connect(m_back, &QPushButton::clicked, this, [this] {
         if (m_model) {
             m_model->stopTwoToneTest();   // its picture goes away
@@ -341,6 +362,7 @@ void TxLinearityPanel::setModel(TxLinearityModel* model)
     connect(m_model, &TxLinearityModel::liveChanged, this, &TxLinearityPanel::updateLive);
     connect(m_model, &TxLinearityModel::feedbackChanged, this, &TxLinearityPanel::updateFeedback);
     connect(m_model, &TxLinearityModel::diagnosticChanged, this, &TxLinearityPanel::updateTest);
+    connect(m_model, &TxLinearityModel::runsChanged, this, &TxLinearityPanel::updateRuns);
     reportVisible(isVisible());
     updateLive();
     updateFeedback();
@@ -362,6 +384,7 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
     updateFeedback();
     updateTest();
     updatePower();
+    updateRuns();
     m_powerTimer->start();
 }
 
@@ -423,8 +446,36 @@ void TxLinearityPanel::updateStatus()
         text = QString::fromStdString(s.reason);
     }
     setSpoken(m_status, text, /*announce=*/true);
-    if (m_compact) {
-        m_status->setVisible(!text.isEmpty());
+    m_status->setVisible(!text.isEmpty());
+}
+
+// "Run A", how long it has been recorded, or a check mark once there is one.
+void TxLinearityPanel::updateRuns()
+{
+    if (!m_model) {
+        return;
+    }
+    for (std::size_t i = 0; i < m_runs.size(); ++i) {
+        const auto slot = TxLinearityModel::RunSlot(i);
+        const QString letter = i == 0 ? tr("A") : tr("B");
+        const bool recording = m_model->recordingRun() == slot;
+        const bool there = m_model->run(slot) != nullptr;
+        const int seconds = int(m_model->recordedSeconds());
+        QPushButton* b = m_runs[i];
+        b->setChecked(recording);
+        const QString text = recording ? QStringLiteral("\u25cf %1:%2").arg(seconds / 60)
+                                             .arg(seconds % 60, 2, 10, QLatin1Char('0'))
+            : there ? tr("Run %1 \u2713").arg(letter) : tr("Run %1").arg(letter);
+        if (b->text() != text) {
+            b->setText(text);
+        }
+        const QString about = recording ? tr("Recording. Transmit, then press again to finish")
+            : there ? tr("Recorded. Press to record again") : tr("Records what you transmit next");
+        if (b->toolTip() != about) {
+            b->setAccessibleName(tr("Run %1").arg(letter));
+            b->setAccessibleDescription(about);
+            b->setToolTip(about);
+        }
     }
 }
 
@@ -444,6 +495,9 @@ void TxLinearityPanel::updatePower()
         : source == Source::Radio   ? tr("No radio")
         : source == Source::Lp100a  ? tr("No LP-100A")
                                     : tr("No amp"));
+    if (m_model->recordingRun()) {
+        updateRuns();   // the clock
+    }
 }
 
 void TxLinearityPanel::openReport()
@@ -545,7 +599,7 @@ void TxLinearityPanel::updateTest()
     }
     const bool resting = d.state == State::CoolingDown;
     const qint64 rest = (d.cooldownMs + 999) / 1000;
-    m_run->setText(resting ? tr("Next test in %1 s").arg(rest) : tr("Two-tone test"));
+    m_run->setText(resting ? tr("Next in %1 s").arg(rest) : tr("Two-tone test"));
     QString about = tr("Transmits at Tune power %1 on %2. Use a dummy load.")
                         .arg(d.tunePower).arg(m_model->transmitOutput());
     for (const QString& warning : d.warnings) {
