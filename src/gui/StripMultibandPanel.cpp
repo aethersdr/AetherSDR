@@ -58,6 +58,10 @@ void setProportional(ClientCompKnob& k, float lo, float hi)
 }
 
 constexpr int kGap = 6;      // between the parts of the page, as on the Compressor's
+// How the picture and the air around the band buttons share the height.
+constexpr int kPictureShare = 92;
+constexpr int kOverButtonsShare = 5;
+constexpr int kUnderButtonsShare = 3;
 // The Compressor page has its limiter's switch and ceiling at the top. The
 // picture starts there on this page; the meter keeps its place.
 constexpr int kMeterDrop = 22 + kGap;
@@ -127,15 +131,14 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     auto* body = new QHBoxLayout;
     body->setSpacing(8);
     auto* left = new QVBoxLayout;
-    left->setSpacing(kGap);
-    auto* picture = new QVBoxLayout;
-    picture->setSpacing(0);
+    left->setSpacing(0);
     m_view = new MultibandView;
     m_view->setAccessibleName(tr("The four parts of your voice"));
     m_crossovers = new CrossoverStrip;
-    picture->addWidget(m_view, 1);
-    picture->addWidget(m_crossovers);
-    left->addLayout(picture, 1);
+    left->addWidget(m_view, kPictureShare);
+    left->addWidget(m_crossovers);
+    left->addSpacing(kGap);
+    left->addStretch(kOverButtonsShare);
 
     auto* right = new QVBoxLayout;
     right->setContentsMargins(0, kMeterDrop, 0, 0);
@@ -254,6 +257,7 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     choice->addWidget(m_switches, 2);
     m_switches->setFixedHeight(22);
     left->addLayout(choice);
+    left->addStretch(kUnderButtonsShare);
     body->addLayout(left, 1);
     body->addLayout(right);
     root->addLayout(body, 1);

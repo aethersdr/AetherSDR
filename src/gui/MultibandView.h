@@ -50,7 +50,7 @@ public:
     [[nodiscard]] double yForHeld(double db) const;
 
     [[nodiscard]] QString spokenState() const override;
-    QSize sizeHint() const override { return {420, 200}; }
+    QSize sizeHint() const override { return {420, 110}; }
     QSize minimumSizeHint() const override { return {160, 110}; }
 
 signals:
