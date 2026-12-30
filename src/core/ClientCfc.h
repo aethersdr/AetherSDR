@@ -117,6 +117,9 @@ public:
 
     // The delay process() adds, in samples at the prepared rate.
     int latencyFrames() const noexcept;
+    // How long audio already taken in can still take to come out. While a new FFT
+    // size is on its way that is the longer of the two delays.
+    int tailFrames() const noexcept;
 
     float inputPeakDb() const noexcept;
     float outputPeakDb() const noexcept;

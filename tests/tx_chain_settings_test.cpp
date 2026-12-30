@@ -111,6 +111,7 @@ private slots:
     void theLastWordAirsInsideTheHoldAndNothingAfterIt_data();
     void theLastWordAirsInsideTheHoldAndNothingAfterIt();
     void aStageSwitchedAroundTheKeyBringsNothingBack();
+    void nothingFromBeforeTheKeyGoesOut_data();
     void nothingFromBeforeTheKeyGoesOut();
     void aPressInsideTheHoldKeepsTheLastWord();
     void theKeyChangesNothingWithoutADelayOrWithVox();
@@ -747,6 +748,15 @@ void TxChainSettingsTest::theTailCoversTheCfcWhileItRuns()
     }
     engine.setClientClarityTxEnabled(false);
     QCOMPARE(engine.txVoiceTailMs(), 350);
+    // While the next size fills, the longer delay counts, whichever it is.
+    for (const int size : {2048, 16384}) {
+        cfc->setFftSize(size);
+        QCOMPARE(engine.txVoiceTailMs(), 350);
+        capture(5);
+        QCOMPARE(engine.txVoiceTailMs(), 350);
+        capture(100);
+        QCOMPARE(engine.txVoiceTailMs(), size == 2048 ? 50 : 350);
+    }
     // The same scope as AetherVoice's.
     engine.setTxVoiceMode(false);
     QCOMPARE(engine.txVoiceTailMs(), 0);
@@ -865,14 +875,15 @@ public:
             AudioEngineRatesTestAccess::capture(engine, block);
         }
     }
-    void stages(bool aetherVoice)
+    void stages(bool aetherVoice, int cfcFftSize)
     {
         QCOMPARE(engine.loadClientClarityData(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
                  AudioEngine::ClarityData::Ready);
         engine.setTxVoiceMode(true);
         engine.setTxAudioPassband(100, 2900);
         engine.setClientClarityTxEnabled(aetherVoice);
-        engine.clientCfcTx()->setEnabled(false);
+        engine.clientCfcTx()->setFftSize(std::max(cfcFftSize, 2048));
+        engine.clientCfcTx()->setEnabled(cfcFftSize > 0);
     }
     void clear()
     {
@@ -910,16 +921,28 @@ private:
     TxCoordinator m_coordinator{[](const auto&, auto) {}};
 };
 
+void TxChainSettingsTest::nothingFromBeforeTheKeyGoesOut_data()
+{
+    QTest::addColumn<bool>("aetherVoice");
+    QTest::addColumn<int>("fftSize");
+    QTest::newRow("AetherVoice") << true << 0;
+    QTest::newRow("CFC") << false << 2048;
+    QTest::newRow("CFC, 16384") << false << 16384;
+    QTest::newRow("both") << true << 2048;
+}
+
 void TxChainSettingsTest::nothingFromBeforeTheKeyGoesOut()
 {
+    QFETCH(bool, aetherVoice);
+    QFETCH(int, fftSize);
     // The same over after a silence, for comparison.
     KeyDownRig quiet;
-    quiet.stages(true);
+    quiet.stages(aetherVoice, fftSize);
     quiet.say(1000.0, 1000, 0.0f);
     quiet.clear();
     quiet.engine.setTransmitting(true);
     KeyDownRig rig;
-    rig.stages(true);
+    rig.stages(aetherVoice, fftSize);
     rig.say(1000.0, 1000);
     const double before = KeyDownRig::level(rig.sent, 1000.0, 950, 40);
     QVERIFY(before > 0.01);
@@ -947,26 +970,48 @@ void TxChainSettingsTest::nothingFromBeforeTheKeyGoesOut()
     QVERIFY(KeyDownRig::level(rig.sent, 1000.0, 0, delayMs + 40) < 0.01 * before);
 }
 
-// AetherVoice fades in once it is full, and could then bring back audio from
-// before the key.
+// A new FFT size takes over only later, and AetherVoice fades in once it is full:
+// both could then bring back audio from before the key.
 void TxChainSettingsTest::aStageSwitchedAroundTheKeyBringsNothingBack()
 {
-    for (const int beforeKeyMs : {100, 60, 40, 10}) {
-        KeyDownRig rig;
-        rig.stages(false);
-        rig.say(1000.0, 1000);
-        const double before = KeyDownRig::level(rig.sent, 1000.0, 950, 40);
-        rig.engine.setClientClarityTxEnabled(true);
-        rig.say(1000.0, beforeKeyMs);
-        rig.clear();
-        rig.engine.setTransmitting(true);
-        rig.say(0.0, 500);
-        // Without a delay yet, the filters after it ring as they always did.
-        for (int at = 10; at < 450; at += 20) {
-            QVERIFY2(KeyDownRig::level(rig.sent, 1000.0, at, 40) < 0.01 * before,
-                     qPrintable(QStringLiteral("%1 ms after the key, switched %2 ms before it")
-                                    .arg(at).arg(beforeKeyMs)));
+    for (const int beforeKeyMs : {600, 400, 100, 20}) {
+        for (const bool voice : {false, true}) {
+            KeyDownRig rig;
+            rig.stages(false, voice ? 0 : 2048);
+            rig.say(1000.0, 1000);
+            const double before = KeyDownRig::level(rig.sent, 1000.0, 950, 40);
+            if (voice) {
+                rig.engine.setClientClarityTxEnabled(true);
+            } else {
+                rig.engine.clientCfcTx()->setFftSize(16384);
+            }
+            rig.say(1000.0, voice ? beforeKeyMs / 10 : beforeKeyMs);
+            rig.clear();
+            rig.engine.setTransmitting(true);
+            rig.say(0.0, 1500);
+            // Without a delay yet, the filters after it ring as they always did.
+            for (int at = 10; at < 1400; at += 20) {
+                QVERIFY2(KeyDownRig::level(rig.sent, 1000.0, at, 40) < 0.01 * before,
+                         qPrintable(QStringLiteral("%1 ms after the key, switched %2 ms before it")
+                                        .arg(at).arg(beforeKeyMs)));
+            }
         }
+    }
+    // Switched while on the air: the CFC off, on, longer and shorter.
+    KeyDownRig rig;
+    rig.stages(true, 16384);
+    rig.say(1000.0, 1000);
+    rig.clear();
+    rig.engine.setTransmitting(true);
+    rig.say(0.0, 30);
+    rig.engine.clientCfcTx()->setFftSize(2048);
+    rig.say(0.0, 30);
+    rig.engine.clientCfcTx()->setEnabled(false);
+    rig.say(0.0, 30);
+    rig.engine.clientCfcTx()->setEnabled(true);
+    rig.say(0.0, 800);
+    for (int at = 0; at < 850; at += 20) {
+        QVERIFY(KeyDownRig::level(rig.sent, 1000.0, at, 40) < 1e-4);
     }
 }
 
@@ -975,7 +1020,7 @@ void TxChainSettingsTest::aStageSwitchedAroundTheKeyBringsNothingBack()
 void TxChainSettingsTest::aPressInsideTheHoldKeepsTheLastWord()
 {
     KeyDownRig rig;
-    rig.stages(true);
+    rig.stages(true, 0);
     rig.engine.setTransmitting(true);
     rig.say(1000.0, 1000);
     const double voice = KeyDownRig::level(rig.sent, 1000.0, 950, 40);
@@ -995,7 +1040,7 @@ void TxChainSettingsTest::theKeyChangesNothingWithoutADelayOrWithVox()
 {
     for (const bool vox : {false, true}) {
         KeyDownRig rig;
-        rig.stages(vox);
+        rig.stages(vox, 0);
         rig.say(1000.0, 300);
         rig.clear();
         rig.engine.setTransmitting(true, vox);
@@ -1010,7 +1055,7 @@ void TxChainSettingsTest::theKeyChangesNothingWithoutADelayOrWithVox()
 void TxChainSettingsTest::theQuindarToneIsNotMuted()
 {
     KeyDownRig rig;
-    rig.stages(true);
+    rig.stages(true, 0);
     ClientQuindarTone* quindar = rig.engine.clientQuindarTone();
     quindar->setEnabled(true);
     rig.say(1000.0, 500);

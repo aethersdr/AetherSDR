@@ -260,6 +260,7 @@ private:
     // How old the output of the last block is, all stages and filters together;
     // 0 without a stage that holds audio back.
     int m_contentDelay{0};
+    bool m_cfcRan{false};         // in the last block
     // The last Quindar tone, on the timeline of what goes out.
     std::int64_t m_toneFrom{0};
     std::int64_t m_toneTo{0};

@@ -120,6 +120,9 @@ scope) it silences everything captured earlier in what goes to the radio
 the strip's other input it works in blocks, so the block that the press falls
 into counts as after it. Quindar tones are not muted.
 
+- The CFC is cleared at the key-down as well (`ClientCfc::reset()`): its frames
+  smear what they hold past the moment the mute opens. The operator's own taps are
+  silent for its delay, too.
 - Without a stage that holds audio back, nothing is changed.
 - When the radio's VOX keyed (`RadioModel::txKeyedByVox()`), nothing is muted: the
   words before the key-down are what keyed it.

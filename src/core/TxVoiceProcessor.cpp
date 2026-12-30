@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -342,7 +343,7 @@ int TxVoiceProcessor::voiceStageDelayFrames() const noexcept
     if (!voiceMode()) {
         return 0;
     }
-    return (cfcRuns() ? m_processors.cfc->latencyFrames() : 0)
+    return (cfcRuns() ? m_processors.cfc->tailFrames() : 0)
         + (clarityRuns() ? m_processors.clarity->latencyFrames() : 0);
 }
 
@@ -467,13 +468,19 @@ void TxVoiceProcessor::noteContentDelay(int frames48) noexcept
         m_toneTo = start + downstream + m_processors.quindar->toneFrames();
     }
 
-    const int stages = m_processors.clarity ? m_processors.clarity->contentDelayFrames() : 0;
+    const int stages = (m_processors.clarity ? m_processors.clarity->contentDelayFrames() : 0)
+        + (m_cfcRan ? m_processors.cfc->latencyFrames() : 0);
     m_contentDelay = stages > 0 ? stages + fixedLatencyFrames() : 0;
 }
 
 void TxVoiceProcessor::noteKeyDown() noexcept
 {
     m_keyDownFrame = m_framesIn;
+    if (m_processors.cfc) {
+        // Its frames smear what they hold over a whole FFT length, past the
+        // moment that muteBeforeKeyDown() opens. So it forgets the audio.
+        m_processors.cfc->reset();
+    }
 }
 
 bool TxVoiceProcessor::holdsAudioFromBeforeKeyDown() const noexcept
@@ -544,6 +551,7 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
     const int frames = float48Stereo.size()
         / (kChannels * static_cast<int>(sizeof(float)));
     m_lastStripFacts = TxStripFacts{true, 0, 0};
+    const bool cfcRanBefore = std::exchange(m_cfcRan, false);
     const std::uint8_t held = m_radioHeld.load(std::memory_order_relaxed);
     const auto radioHolds = [held](TxVoiceFunction f) {
         return (held >> txIndex(f) & 1u) != 0;
@@ -621,7 +629,12 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     if (radioHolds(TxVoiceFunction::Cfc)) {
                         m_lastStripFacts.markSuppressed(TxVoiceFunction::Cfc);
                     } else {
+                        if (!cfcRanBefore) {
+                            // Whatever it still holds is from before it stood by.
+                            m_processors.cfc->reset();
+                        }
                         m_processors.cfc->process(samples, frames, kChannels);
+                        m_cfcRan = true;
                         m_lastStripFacts.markRan(TxVoiceFunction::Cfc);
                     }
                 }

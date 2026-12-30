@@ -453,7 +453,9 @@ delay. The slider shows the delay it adds:
 That delay sits between your voice and your RF. So that the end of your last
 word still goes out, transmit stays on that much longer when you release PTT
 with the PC mic in a voice mode (50 ms at 2048, 90 ms at 4096, 350 ms at 16384;
-AetherVoice's 60 ms adds to it). 2048 resolves voice bands well;
+AetherVoice's 60 ms adds to it). When you press PTT, the first moment is silent
+for the same time, and then come your words from the press on: nothing you said
+before it is sent. 2048 resolves voice bands well;
 go larger only for very narrow, low-frequency shaping. Changing the size while
 you talk crossfades to the new size with no gap.
 
