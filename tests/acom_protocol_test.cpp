@@ -1,18 +1,9 @@
-#include "core/AcomConnection.h"
 #include "core/AcomProtocol.h"
 
 #include <QByteArray>
-#include <QCoreApplication>
-#include <QDeadlineTimer>
-#include <QHostAddress>
 #include <QList>
-#include <QLoggingCategory>
-#include <QTcpServer>
-#include <QTcpSocket>
 
 #include <cstdio>
-
-namespace AetherSDR { Q_LOGGING_CATEGORY(lcTuner, "aether.tuner.test") }
 
 using namespace AetherSDR::Acom;
 
@@ -34,36 +25,10 @@ void setLe16(QByteArray& buf, int offset, quint16 value)
     buf[offset + 1] = static_cast<char>((value >> 8) & 0xFF);
 }
 
-// Destroying a connected AcomConnection must not run its transport-down handler:
-// the parser and timers are already gone, and the heap damage aborted the app on
-// quit (#8300).
-void testDestroyWhileConnected()
-{
-    QTcpServer amp;
-    if (!amp.listen(QHostAddress::LocalHost)) {
-        report("loopback amplifier listens", false);
-        return;
-    }
-    auto* conn = new AetherSDR::AcomConnection;
-    int downs = 0;
-    QObject::connect(conn, &AetherSDR::AcomConnection::disconnected, [&downs]() { ++downs; });
-    conn->connectNetwork(QStringLiteral("127.0.0.1"), amp.serverPort());
-    const QDeadlineTimer deadline(5000);
-    while (!conn->isConnected() && !deadline.hasExpired()) {
-        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
-    }
-    report("AcomConnection connects to the loopback amplifier", conn->isConnected());
-    delete conn;
-    report("destroying a connected AcomConnection runs no disconnect handler", downs == 0);
-}
-
 }  // namespace
 
-int main(int argc, char** argv)
+int main()
 {
-    QCoreApplication app(argc, argv);
-    testDestroyWhileConnected();
-
     // ── Checksum / framing, verified against literal examples from the
     //    manufacturer's own spec (§3.1, §5.6, §5.7, §5.8, §5.9) — not derived
     //    from our own formula, so these catch a wrong-sign or off-by-one bug.

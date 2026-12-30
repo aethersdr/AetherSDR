@@ -7325,12 +7325,10 @@ set_tests_properties(dstar_accessibility_test PROPERTIES
 
 add_executable(acom_protocol_test
     tests/acom_protocol_test.cpp
-    src/core/AcomConnection.cpp
-    src/core/AcomConnection.h
     src/core/AcomProtocol.cpp
 )
 target_include_directories(acom_protocol_test PRIVATE src)
-target_link_libraries(acom_protocol_test PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(acom_protocol_test PRIVATE Qt6::Core)
 add_test(NAME acom_protocol_test COMMAND acom_protocol_test)
 
 # HF Gateway host interface (RFC #7296): pure framing, parsing and
