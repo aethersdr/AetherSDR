@@ -109,8 +109,10 @@ is active:
   has reported a frequency outside the transverter's IF range. Until then,
   power requests stay held to the old Max Power. An edit in Radio Setup
   (rename, disable or remove the row, or clear its Max Power) leaves the radio
-  on the IF, so the edit itself never raises the power. Tune off the IF to get
-  the earlier power back.
+  on the IF, so the edit itself never raises the power. Until you tune off the
+  IF, AetherSDR also refuses to key (MOX, TUNE, CW) while the radio reports an
+  RF power above the held Max Power, for example after a raise at the front
+  panel. Tune off the IF to get the earlier power back.
 - If you change RF power while on the transverter, in AetherSDR or on the
   radio's front panel, that value is kept when you leave. The earlier power is
   not written back over it.

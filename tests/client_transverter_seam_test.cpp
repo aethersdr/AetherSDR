@@ -683,6 +683,59 @@ static void editingTheActiveRowRestoresOnlyOffTheIf(int edit)
                                            "cancelled the restore")));
 }
 
+// Review of #7872 (29-12), blocker 3: after a Radio Setup edit leaves no
+// active transverter, the radio is still on the IF and the key-on gate must
+// apply the held Max Power. A raise at the front panel (40% here) would
+// otherwise go out into a transverter input set for 5%.
+static void anEditOnTheIfStillGatesKeyOnAtTheHeldCap(int edit)
+{
+    static const char* names[] = {"renaming", "disabling", "removing"};
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
+    f.reportRfPower(5);
+    f.reportRfPower(40);   // raised at the front panel, still on the IF
+    QVector<ClientTransverter> list = cappedList();
+    if (edit == 0) {
+        list[0].name = QStringLiteral("QO-100 NB");
+    } else if (edit == 1) {
+        list[0].enabled = false;
+    } else {
+        list.clear();
+    }
+    f.radio.setClientTransverters(list);
+    f.settle();
+    f.interlocks.clear();
+    const QString what = QString::fromLatin1(names[edit]);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-power:held")),
+          qPrintable(what + QStringLiteral(" the row on the IF: MOX above the held cap is "
+                                           "refused with xvtr-power:held")));
+    check(!f.radio.transmitModel().isTransmitting(),
+          qPrintable(what + QStringLiteral(" the row on the IF: the refused MOX leaves "
+                                           "nothing latched")));
+
+    // Lowered at the radio to the held cap: the key goes out.
+    f.reportRfPower(5);
+    f.interlocks.clear();
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1 && f.interlocks.isEmpty(),
+          qPrintable(what + QStringLiteral(" the row on the IF: MOX at the held cap keys")));
+    f.radio.transmitModel().setMox(false);
+    f.settle();
+
+    // Off the IF the hold ends, and so does the gate.
+    f.backend->reportFrequency(14.074);
+    f.reportRfPower(40);
+    f.interlocks.clear();
+    const int keysBefore = f.backend->keys;
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys > keysBefore && f.interlocks.isEmpty(),
+          qPrintable(what + QStringLiteral(" the row, then off the IF: MOX keys at any power")));
+}
+
 static void editingTheActiveRowThenLeavingTheIfRestores()
 {
     Fixture f;
@@ -1697,6 +1750,9 @@ int main(int argc, char** argv)
     clearingMaxPowerDuringTuneHoldsTheTunePower();
     for (int edit = 0; edit < 4; ++edit) {
         editingTheActiveRowRestoresOnlyOffTheIf(edit);
+    }
+    for (int edit = 0; edit < 3; ++edit) {
+        anEditOnTheIfStillGatesKeyOnAtTheHeldCap(edit);
     }
     editingTheActiveRowThenLeavingTheIfRestores();
     aChangeAtTheRadioCancelsTheRestore();

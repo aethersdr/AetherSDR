@@ -6089,6 +6089,20 @@ bool RadioModel::refuseKeyInReceiveOnlyMode()
                     .arg(t->name).arg(t->maxPowerPercent),
                 QStringLiteral("xvtr-power:%1").arg(t->name));
         }
+    } else if (const int held = clientTransverterHeldPowerCap();
+               held > 0
+               && (!m_transmitModel.rfPowerIsFromRadio() || m_transmitModel.rfPower() > held)) {
+        // A Radio Setup edit (rename, disable, remove) leaves no active
+        // transverter while the radio is still on its IF: the held cap from
+        // before the edit still applies until the radio leaves the IF.
+        qCInfo(lcProtocol) << "RadioModel: transverter Max Power: key-on refused while power is"
+                           << "held at" << held << "on the IF; radio RF power"
+                           << m_transmitModel.rfPower();
+        return refuseKeyWithInterlock(
+            tr("The radio is still on a transverter IF and has not confirmed an RF power at "
+               "or below the %1% Max Power held there. Lower RF power or tune off the IF.")
+                .arg(held),
+            QStringLiteral("xvtr-power:held"));
     }
 
     SliceModel* s = txSlice();
