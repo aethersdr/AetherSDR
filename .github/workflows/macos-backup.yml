@@ -15,6 +15,7 @@ name: macOS Backup
 # one maintainer's Mac, which share a user account, its Qt and its compiler
 # cache. Only the same commits may be sent there. Their account can't use sudo,
 # so that Mac's owner installs the tools; the first step checks them.
+# AETHER_BUILD_JOBS in a runner's .env limits its compile jobs.
 #
 # The controller dispatches on the `macos-backup` branch, which it resets to
 # main whenever this file differs there. Actions caches are scoped by ref: running PR code on main's
@@ -60,6 +61,7 @@ jobs:
           for f in ninja ccache fftw portaudio hidapi librtlsdr autoconf automake libtool; do
             grep -qx "$f" <<<"$have" || { echo "::error::Homebrew formula missing: $f"; bad=1; }
           done
+          command -v pkg-config || { echo "::error::pkg-config missing"; bad=1; }
           if grep -qE '^(qt|qt@[0-9]+|qtbase)$' <<<"$have"; then
             echo "::error::Homebrew's Qt is installed; only the pinned Qt may be found"; bad=1
           fi
@@ -133,10 +135,10 @@ jobs:
           grep "GPU spectrum rendering enabled" configure.log
 
       - name: Build Opus (RADE dependency)
-        run: cmake --build build --target build_opus -j"$(sysctl -n hw.ncpu)"
+        run: cmake --build build --target build_opus -j"${AETHER_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
 
       - name: Build
-        run: cmake --build build -j"$(sysctl -n hw.ncpu)" --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
+        run: cmake --build build -j"${AETHER_BUILD_JOBS:-$(sysctl -n hw.ncpu)}" --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
 
       - name: Run macOS MNR regression test
         run: ctest --test-dir build -R '^mac_nr_filter_test$' --no-tests=error --output-on-failure
