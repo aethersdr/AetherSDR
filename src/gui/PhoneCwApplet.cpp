@@ -73,10 +73,10 @@ static const QString kStepBtnStyle =
     "font-weight: bold; padding: 0px; }";
 
 static constexpr const char* kLabelStyle =
-    "QLabel { color: #c8d8e8; font-size: 10px; }";
+    "QLabel { color: {{color.text.primary}}; font-size: 10px; }";
 
 static constexpr const char* kDimLabelStyle =
-    "QLabel { color: #8090a0; font-size: 10px; }";
+    "QLabel { color: {{color.text.secondary}}; font-size: 10px; }";
 
 static constexpr const char* kInsetEditStyle =
     "QLineEdit { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
@@ -396,7 +396,7 @@ void PhoneCwApplet::buildPhonePanel()
         row->addWidget(m_micLevelSlider, 1);
 
         m_micLevelLabel = new QLabel("50");
-        m_micLevelLabel->setStyleSheet(kLabelStyle);
+        ThemeManager::instance().applyStyleSheet(m_micLevelLabel, kLabelStyle);
         m_micLevelLabel->setFixedWidth(22);
         m_micLevelLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         row->addWidget(m_micLevelLabel);
@@ -466,9 +466,10 @@ void PhoneCwApplet::buildPhonePanel()
         m_procLowLabel->setObjectName("procTickLow");
         m_procMidLabel->setObjectName("procTickMid");
         m_procHighLabel->setObjectName("procTickHigh");
-        const QString tickLabelStyle = "QLabel { color: #c8d8e8; font-size: 8px; }";
+        const QString tickLabelStyle =
+            QStringLiteral("QLabel { color: {{color.text.primary}}; font-size: 8px; }");
         for (QLabel* tick : {m_procLowLabel, m_procMidLabel, m_procHighLabel}) {
-            tick->setStyleSheet(tickLabelStyle);
+            ThemeManager::instance().applyStyleSheet(tick, tickLabelStyle);
         }
         m_procLowLabel->setAlignment(Qt::AlignLeft | Qt::AlignBottom);
         m_procMidLabel->setAlignment(Qt::AlignCenter | Qt::AlignBottom);
@@ -566,10 +567,9 @@ void PhoneCwApplet::buildPhonePanel()
         m_procSourceReason = new QLabel;
         m_procSourceReason->setObjectName(QStringLiteral("procSourceReason"));
         m_procSourceReason->setWordWrap(true);
-        // One setStyleSheet() site for the kLabelStyle labels of the PROC row
-        // and this one, since tools/audit_colours.py ratchets on call sites.
-        for (QLabel* label : {m_procValueLabel, name, m_procSourceReason})
-            label->setStyleSheet(kLabelStyle);
+        for (QLabel* label : {m_procValueLabel, name, m_procSourceReason}) {
+            ThemeManager::instance().applyStyleSheet(label, kLabelStyle);
+        }
         col->addWidget(m_procSourceReason);
         m_procSourceRow->setVisible(false);
         vbox->addWidget(m_procSourceRow);
@@ -599,7 +599,7 @@ void PhoneCwApplet::buildPhonePanel()
         row->addWidget(m_monSlider, 1);
 
         m_monLabel = new QLabel("50");
-        m_monLabel->setStyleSheet(kLabelStyle);
+        ThemeManager::instance().applyStyleSheet(m_monLabel, kLabelStyle);
         m_monLabel->setFixedWidth(22);
         m_monLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         row->addWidget(m_monLabel);
@@ -1024,7 +1024,7 @@ void PhoneCwApplet::buildCwPanel()
 
         // L/R labels sit close to the slider ends, not in the wide left column
         auto* lLbl = new QLabel("L");
-        lLbl->setStyleSheet(kDimLabelStyle);
+        ThemeManager::instance().applyStyleSheet(lLbl, kDimLabelStyle);
         row->addWidget(lLbl);
 
         // The same centre-out pan as the RX applet and the VFO audio tab:
@@ -1040,7 +1040,7 @@ void PhoneCwApplet::buildCwPanel()
         row->addWidget(m_cwPanSlider, 1);
 
         auto* rLbl = new QLabel("R");
-        rLbl->setStyleSheet(kDimLabelStyle);
+        ThemeManager::instance().applyStyleSheet(rLbl, kDimLabelStyle);
         row->addWidget(rLbl);
 
         connect(m_cwPanSlider, &QSlider::valueChanged, this, [this](int v) {

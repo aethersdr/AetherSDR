@@ -409,7 +409,9 @@ protected:
 
     void changeEvent(QEvent* ev) override {
         QWidget::changeEvent(ev);
-        if (ev->type() == QEvent::EnabledChange) {
+        if (ev->type() == QEvent::EnabledChange
+            || ev->type() == QEvent::PaletteChange
+            || ev->type() == QEvent::StyleChange) {
             update();
         }
     }
@@ -562,13 +564,15 @@ protected:
         }
         const int lastLeft = lastLabel >= 0 ? labelLeft(m_ticks[lastLabel]) : w;
         int previousRight = -2;
+        const QColor normalTickColor =
+            palette().color(QPalette::Active, QPalette::WindowText);
         for (int i = 0; i < m_ticks.size(); ++i) {
             const auto& tick = m_ticks[i];
             float tf = (tick.value - m_min) / (m_max - m_min);
             int tx = barX + static_cast<int>(tf * barW);
             QColor tickColor = (tick.value >= m_redStart) ? QColor(0xcc, 0x33, 0x33)
                              : (tick.value >= m_yellowStart) ? m_cautionColor
-                             : QColor(0xc8, 0xd8, 0xe8);
+                             : normalTickColor;
             p.setPen(tickColor);
             const int tw = fm.horizontalAdvance(tick.label);
             const int lx = labelLeft(tick);

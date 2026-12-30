@@ -190,6 +190,7 @@ void applyStatusBarCompactLabelStyle(QLabel* label, const QString& color, bool b
 // ─── Misc UI ─────────────────────────────────────────────────────────────────
 
 QPixmap buildBandStackIndicatorPixmap(bool active);
+QPixmap buildAddPanadapterPixmap(const QColor& stroke);
 
 // ─── Client connection parsing (discovery / multiFLEX) ──────────────────────
 
