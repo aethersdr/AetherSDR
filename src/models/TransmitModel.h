@@ -371,10 +371,20 @@ public:
     // release directly); hardware PTT wired to the radio unkeys at the radio.
     void setTxOffDelayMs(int ms);
     [[nodiscard]] int txOffDelayMs() const { return m_txOffDelayMs; }
+    // How far behind the microphone the transmit audio runs, in ms, when a stage
+    // delays it; 0 when none does. Asked at each release of the operator's own
+    // PTT with a PC mic in a voice mode; the hold grows by it, so that the last
+    // word airs, and the mic is silent for it.
+    void setVoiceTailGetter(std::function<int()> tailMs) { m_voiceTailMs = std::move(tailMs); }
+    // What the held transmission is on (slice, mode, band, inhibit). A hold ends
+    // as soon as this reads differently; txTargetMayHaveChanged() asks.
+    void setTxTargetGetter(std::function<QString()> target) { m_txTarget = std::move(target); }
+    void txTargetMayHaveChanged();
     [[nodiscard]] bool txOffDelayPending() const { return m_txOffDelayTimer != nullptr; }
     // PC mic only: true once the audio window has passed in a longer hold.
     [[nodiscard]] bool txOffDelayMicMuted() const { return m_txOffDelayMicMuted; }
-    // The radio reported it is no longer transmitting: end a pending hold now.
+    // The radio reported it is no longer transmitting, or the hold lost its
+    // target: end a pending hold now, without a Quindar outro.
     void expireTxOffDelayNow();
     // TUNE admission (#5422). RadioModel returns a non-empty message while a
     // client CW source is keying (key edge down, paddle held, CWX in flight);
@@ -697,6 +707,7 @@ private:
     void cancelPendingQuindarOff();
     void cancelPendingTxOffDelay();
     bool txOffDelayApplies() const;
+    int voiceTailMs() const;
     void cancelTxOffDelayMicTimer();
     void setTxOffDelayMicMuted(bool muted);
     void continuePttOff(const PttRelease& release);
@@ -718,6 +729,9 @@ private:
     QTimer*                  m_pendingMoxOffTimer{nullptr};
     bool                     m_quindarOutroInFlight{false};
     int                      m_txOffDelayMs{0};
+    std::function<int()>     m_voiceTailMs;
+    std::function<QString()> m_txTarget;
+    QString                  m_heldTxTarget;
     // Non-null exactly while a held release is waiting; invalidatePttRelease()
     // clears it, so a re-key, reset or stop always drops the pending unkey.
     QTimer*                  m_txOffDelayTimer{nullptr};

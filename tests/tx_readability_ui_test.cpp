@@ -507,6 +507,10 @@ void TxReadabilityUiTest::mainWindowFeedsIt()
     };
     const QString main = source("/src/gui/MainWindow.cpp");
     QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txReadabilityAllowed( txMode,")));
+    QVERIFY(main.contains(QStringLiteral(
+        "setVoiceTailGetter( [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; })")));
+    const QString session = source("/src/gui/MainWindow_Session.cpp");
+    QVERIFY(session.contains(QStringLiteral("m_audio->setTxMicHeld(muted)")));
     const QString dsp = source("/src/gui/MainWindow_DspApplets.cpp");
     QVERIFY(dsp.contains(QStringLiteral("m_audio->clientClarityTxRuns() ? kTxClarityMask")));
     QVERIFY(dsp.contains(QStringLiteral("m_aetherialStrip->setRadioVoiceStages(")));

@@ -21,6 +21,7 @@
 #include "core/TxChainLayout.h"
 #include "core/TxVoiceProcessor.h"
 
+#include <QBuffer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -28,8 +29,10 @@
 #include <QStringList>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 using namespace AetherSDR;
 using Stage = AudioEngine::TxChainStage;
@@ -41,6 +44,22 @@ public:
     static TxVoiceProcessor& voiceProcessor(AudioEngine& engine)
     {
         return *engine.m_txVoiceProcessor;
+    }
+    // Microphone audio through the real capture handler, no device involved.
+    static void capture(AudioEngine& engine, QByteArray stereoFloat48k)
+    {
+        QBuffer device(&stereoFloat48k);
+        device.open(QIODevice::ReadOnly);
+        engine.m_hostModulation = true;
+        engine.m_txInputRate = 48000;
+        engine.m_txInputChannels = 2;
+        engine.m_txInputFormat = QAudioFormat::Float;
+        if (engine.m_txVoiceProcessor->inputRate() != 48000) {
+            engine.m_txVoiceProcessor->prepare(48000, 480);  // as opening a device does
+        }
+        engine.m_micDevice = &device;
+        engine.onTxAudioReady();
+        engine.m_micDevice = nullptr;
     }
     static RNNoiseFilter* rn2Tx(AudioEngine& engine) { return engine.m_rn2Tx.get(); }
 };
@@ -75,6 +94,12 @@ class TxChainSettingsTest : public QObject {
 
 private slots:
     void initTestCase();
+#ifndef Q_OS_MACOS  // its capture is pushed into a buffer, not read
+    void theTailIsOnlyWhatTheStageHoldsNow();
+    void theLastWordAirsInsideTheHoldAndNothingAfterIt();
+#endif
+    void theCeilingHoldsInTheRealAudio_data();
+    void theCeilingHoldsInTheRealAudio();
     void theAudioThreadGetsTheNibbleLayout();
     void publishesVoiceControlsBeforeCapture();
     void rn2ReenableLeavesTheFilterToTheAudioThread();
@@ -608,6 +633,162 @@ void TxChainSettingsTest::aTxProfileCarriesReadability()
     QVERIFY(engine.clientClarityTxEnabled());
     QCOMPARE(engine.clientClarityTxPercent(), 60);
     AppSettings::instance().remove(kClarityKey);
+}
+
+#ifndef Q_OS_MACOS
+void TxChainSettingsTest::theTailIsOnlyWhatTheStageHoldsNow()
+{
+    AudioEngine engine;
+    QCOMPARE(engine.loadClientClarityData(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
+             AudioEngine::ClarityData::Ready);
+    engine.setTxVoiceMode(true);
+    engine.setTxAudioPassband(100, 2900);
+    const auto capture = [&engine] {
+        AudioEngineRatesTestAccess::capture(engine, stereoTone48k(480, 1000.0));
+    };
+    capture();
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);  // off
+    engine.setClientClarityTxEnabled(true);
+    capture();
+    QCOMPARE(engine.clientClarityTxTailMs(), 60);  // 56.5 ms
+    // Standing by: the mode, the filter, or the radio has the function.
+    engine.setTxVoiceMode(false);
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    engine.setTxVoiceMode(true);
+    engine.setTxAudioPassband(100, 6000);
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    engine.setTxAudioPassband(100, 2900);
+    TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    processor.setRadioHeldFunctions(0xFF);
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    processor.setRadioHeldFunctions(0);
+    QCOMPARE(engine.clientClarityTxTailMs(), 60);
+    // The microphone is not what transmits.
+    engine.setDaxTxMode(true);
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    engine.setDaxTxMode(false);
+    engine.setRadeMode(true);
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    engine.setRadeMode(false);
+    capture();
+    QCOMPARE(engine.clientClarityTxTailMs(), 60);
+    QTest::qWait(260);  // no capture any more
+    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+}
+
+void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
+{
+    AudioEngine engine;
+    QCOMPARE(engine.loadClientClarityData(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
+             AudioEngine::ClarityData::Ready);
+    engine.setTxVoiceMode(true);
+    engine.setClientClarityTxEnabled(true);
+    engine.setClientClarityTxPercent(0);  // the whole delay, without the test network's gains
+    engine.setTransmitting(true);
+    std::vector<float> sent;  // 24 kHz, what goes to the radio
+    connect(&engine, &AudioEngine::txFinalMonitorPcmReady, &engine,
+            [&sent](const QByteArray& pcm, TxAudioSource) {
+        const auto* s = reinterpret_cast<const int16_t*>(pcm.constData());
+        for (qsizetype i = 0; i < pcm.size() / 4; ++i) {
+            sent.push_back(s[2 * i] / 32768.0f);
+        }
+    });
+    const auto say = [&engine](double hz, int ms) {
+        for (int i = 0; i < ms / 10; ++i) {
+            AudioEngineRatesTestAccess::capture(engine, stereoTone48k(480, hz));
+        }
+    };
+    // How much of a tone is in the last `ms` that were sent.
+    const auto level = [&sent](double hz, int ms) {
+        const std::size_t n = std::min(sent.size(), static_cast<std::size_t>(24 * ms));
+        double re = 0.0;
+        double im = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double w = 2.0 * 3.14159265358979 * hz * static_cast<double>(i) / 24000.0;
+            re += sent[sent.size() - n + i] * std::cos(w);
+            im += sent[sent.size() - n + i] * std::sin(w);
+        }
+        return 2.0 * std::hypot(re, im) / static_cast<double>(n);
+    };
+    say(1000.0, 1000);
+    const double voice = level(1000.0, 40);
+    QVERIFY(voice > 0.1);
+    // Released: the operator goes on talking, on another note.
+    const int tail = engine.clientClarityTxTailMs();
+    engine.setTxMicHeld(true);
+    say(1900.0, tail - 20);
+    QVERIFY(level(1000.0, 30) > 0.8 * voice);  // the last word is still coming out
+    say(1900.0, 20);
+    QVERIFY(level(1900.0, tail) < 0.001 * voice);
+    // Pressed again: live at once, after the pause that was in the audio.
+    engine.setTxMicHeld(false);
+    say(1900.0, 200);
+    QVERIFY(level(1900.0, 40) > 0.1);
+    // And a hold that runs on is silence.
+    engine.setTxMicHeld(true);
+    say(1000.0, 200);
+    QVERIFY(level(1900.0, 40) < 0.001 * voice);
+    QVERIFY(level(1000.0, 40) < 0.001 * voice);
+}
+#endif
+
+// AM and FM modulate with the real waveform, not with SSB's envelope. The real
+// audio is one part of the bounded envelope, so it cannot pass the ceiling
+// either; the final limiter is off, so nothing else holds it.
+void TxChainSettingsTest::theCeilingHoldsInTheRealAudio_data()
+{
+    QTest::addColumn<QString>("weights");
+    QTest::addColumn<int>("filterHigh");
+    QTest::newRow("narrow") << QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin") << 2900;
+    QTest::newRow("wide, AM filter") << QStringLiteral(CLARITY_FIXTURE_DIR "/wide.bin") << 5000;
+}
+
+void TxChainSettingsTest::theCeilingHoldsInTheRealAudio()
+{
+    QFETCH(QString, weights);
+    QFETCH(int, filterHigh);
+    AudioEngine engine;
+    QCOMPARE(engine.loadClientClarityData(weights), AudioEngine::ClarityData::Ready);
+    engine.clientFinalLimiterTx()->setEnabled(false);
+    engine.setTxVoiceMode(true);
+    engine.setTxAudioPassband(50, filterHigh);
+    engine.setClientClarityTxEnabled(true);
+    engine.setClientClarityTxPercent(100);
+    TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    QVERIFY(processor.prepare(48000, 480));
+    // Speech-like: a 120 Hz buzz with a syllable rhythm, all harmonics in phase.
+    float peak = 0.0f;
+    float low = 0.0f;
+    double energy = 0.0;
+    std::size_t count = 0;
+    for (int block = 0; block < 300; ++block) {
+        QByteArray pcm(480 * 2 * static_cast<int>(sizeof(float)), Qt::Uninitialized);
+        auto* s = reinterpret_cast<float*>(pcm.data());
+        for (int i = 0; i < 480; ++i) {
+            const double t = (block * 480 + i) / 48000.0;
+            double v = 0.0;
+            for (int h = 1; h <= 40; ++h) {
+                v += std::cos(2.0 * 3.14159265358979 * 120.0 * h * t) / h;
+            }
+            const double syllable = 0.55 - 0.45 * std::cos(2.0 * 3.14159265358979 * 4.0 * t);
+            s[2 * i] = s[2 * i + 1] = static_cast<float>(0.22 * v * syllable);
+        }
+        QVERIFY(processor.processCapturedFloat32(pcm));
+        const auto* out = reinterpret_cast<const int16_t*>(pcm.constData());
+        for (qsizetype i = 0; i < pcm.size() / 4; ++i) {
+            const float x = out[2 * i] / 32768.0f;
+            peak = std::max(peak, x);
+            low = std::min(low, x);
+            energy += static_cast<double>(x) * x;
+            ++count;
+        }
+    }
+    QVERIFY(processor.lastStripFacts().ran(TxVoiceFunction::Cessb));
+    const double ceiling = std::pow(10.0, ClientClarity::kDefaultOutputDb / 20.0);
+    qInfo("ceiling %.4f, peaks %.4f %.4f, rms %.1f dB", ceiling, peak, low,
+          10.0 * std::log10(energy / static_cast<double>(count)));
+    QVERIFY(peak > 0.7 * ceiling);
+    QVERIFY(peak < 1.012 * ceiling && -low < 1.012 * ceiling);  // 0.1 dB, the rate converter's
 }
 
 int main(int argc, char** argv)

@@ -2236,9 +2236,24 @@ RadioModel::RadioModel(QObject* parent)
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateTuneAvailability);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
+        // A held release must not air on another band, slice or mode.
+        const auto target = [this] { m_transmitModel.txTargetMayHaveChanged(); };
+        connect(slice, &SliceModel::frequencyChanged, this, target);
+        connect(slice, &SliceModel::modeChanged, this, target);
+        connect(slice, &SliceModel::txSliceChanged, this, target);
         updateTuneAvailability();
         updateAtuAvailability();
     });
+    m_transmitModel.setTxTargetGetter([this]() -> QString {
+        const SliceModel* s = txSlice();
+        return s ? QStringLiteral("%1 %2 %3 %4").arg(s->sliceId()).arg(s->mode(),
+                       BandSettings::bandForFrequency(s->frequency()))
+                       .arg(m_panTransmitInhibitReasons.contains(s->panId()))
+                 : QString();
+    });
+    connect(this, &RadioModel::sliceRemoved, &m_transmitModel, &TransmitModel::txTargetMayHaveChanged);
+    connect(this, &RadioModel::panTransmitInhibitChanged,
+            &m_transmitModel, &TransmitModel::txTargetMayHaveChanged);
     connect(this, &RadioModel::sliceRemoved, this, &RadioModel::updateTuneAvailability);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::updateTuneAvailability);
     qRegisterMetaType<DisplayObservation>();

@@ -3115,6 +3115,250 @@ void txOffDelayMicWindow()
     }
 }
 
+// A stage that runs 200 ms behind the microphone (the most a hold takes on),
+// so that "at once" and "after the hold" cannot be confused.
+struct TailFixture : Fixture {
+    int tailMs{200};
+    QList<bool> mutes;
+    QList<QStringList> commandsAtMute;
+    TransmitModel& tx{radio.transmitModel()};
+    TailFixture()
+    {
+        backend->connected = false;  // fixture slices install only then
+        if (!radio.automationApplySliceFixture(1, QStringLiteral("B")) || !radio.slice(1)) {
+            qFatal("Could not install the second slice");
+        }
+        backend->connected = true;
+        useTxOffDelayMic(*this, QStringLiteral("PC"));
+        tx.setTxOffDelayMs(0);
+        tx.setVoiceTailGetter([this] { return tailMs; });
+        QObject::connect(&tx, &TransmitModel::txOffDelayMicMuteChanged, &radio, [this](bool on) {
+            mutes.append(on);
+            commandsAtMute.append(commands);
+        });
+    }
+    void over(TransmitModel::PttSource source = TransmitModel::PttSource::Mox)
+    {
+        tx.requestPttOn(source);
+        tx.requestPttOff(source);
+    }
+    bool released() const { return commands == QStringList({"mox:on", "mox:off"}); }
+    bool held() const { return commands == QStringList({"mox:on"}) && tx.txOffDelayPending(); }
+};
+
+void voiceTailHoldsTheRelease()
+{
+    {
+        TailFixture f;
+        f.over();
+        check(f.held() && f.mutes == QList<bool>({true}),
+              "voice tail: the release is held and the mic silent from its first moment");
+        f.tx.requestPttOff(TransmitModel::PttSource::Mox);
+        waitMs(120);
+        check(f.held(), "voice tail: a duplicate release does not cut it short");
+        waitMs(140);
+        check(f.released() && !f.tx.isTransmitting() && f.mutes == QList<bool>({true, false}),
+              "voice tail: one unkey, and the mic is given back");
+        waitMs(250);
+        check(f.released(), "voice tail: nothing follows the unkey");
+    }
+    {
+        // Pressed again inside the hold: the same over, with a live mic.
+        TailFixture f;
+        ClientQuindarTone tone;
+        tone.prepare(24000.0);
+        tone.setEnabled(true);
+        tone.setDurationMs(100);
+        f.tx.setQuindarTone(&tone, [] { return true; });
+        f.tx.requestPttOn(TransmitModel::PttSource::Mox);
+        waitMs(130);  // the intro is over
+        f.tx.requestPttOff(TransmitModel::PttSource::Mox);
+        waitMs(50);
+        check(f.tx.txOffDelayPending() && !f.tx.isQuindarActive(),
+              "voice tail: the last word goes out before the Quindar outro");
+        f.tx.requestPttOn(TransmitModel::PttSource::Mox);
+        check(!f.tx.txOffDelayMicMuted() && !f.tx.txOffDelayPending() && !f.tx.isQuindarActive(),
+              "voice tail: a second press gives the mic back at once, with no new intro");
+        waitMs(300);
+        check(!f.commands.contains("mox:off") && f.tx.isTransmitting(),
+              "voice tail: the dropped hold never unkeys the continued over");
+        f.tx.requestPttOff(TransmitModel::PttSource::Mox);
+        waitMs(230);
+        check(f.tx.isQuindarActive() && !f.commands.contains("mox:off"),
+              "voice tail: then the outro");
+        waitMs(140);
+        check(f.commands.last() == "mox:off" && f.commands.count("mox:off") == 1,
+              "voice tail: then one unkey");
+        f.tx.setQuindarTone(nullptr);
+    }
+    {
+        // With the operator's own delay: live for that long, then the tail.
+        TailFixture f;
+        f.tx.setTxOffDelayMs(150);
+        f.over();
+        check(!f.tx.txOffDelayMicMuted(), "voice tail: the operator's own delay keeps its live mic");
+        waitMs(220);
+        check(f.held() && f.tx.txOffDelayMicMuted(), "voice tail: silence follows it");
+        waitMs(190);
+        check(f.released(), "voice tail: the hold is the delay and the tail");
+        // Past the audio window, that delay's own silence covers the tail.
+        f.commands.clear();
+        f.tx.setTxOffDelayMs(600);
+        f.over();
+        waitMs(540);
+        check(f.held(), "voice tail: a longer delay is not cut");
+        waitMs(120);
+        check(f.released(), "voice tail: nor extended when it has room for the tail");
+    }
+    {
+        TailFixture f;
+        f.tailMs = 5000;
+        f.over();
+        waitMs(260);
+        check(f.released(), "voice tail: an absurd report is capped at 200 ms");
+    }
+}
+
+void voiceTailScope()
+{
+    using Source = TransmitModel::PttSource;
+    {
+        TailFixture f;
+        f.tailMs = 0;
+        f.over();
+        check(f.released() && f.mutes.isEmpty(), "voice tail: stage off or standing by, no hold");
+    }
+    for (const Source source : {Source::Dax, Source::Cat, Source::Wspr, Source::TciHardware}) {
+        TailFixture f;
+        f.over(source);
+        check(f.released() && f.mutes.isEmpty(), "voice tail: DAX, CAT, WSPR and TCI are not held");
+    }
+    for (const char* mode : {"CW", "CWL", "DIGU", "DIGL", "RTTY", "DFM", "FDV", "RADE", "DSTR", ""}) {
+        TailFixture f;
+        f.tx.setTxModeGetter([mode] { return QString::fromLatin1(mode); });
+        f.over();
+        check(f.released() && f.mutes.isEmpty(), "voice tail: only voice modes are held");
+    }
+    for (const char* mode : {"USB", "LSB", "AM", "SAM", "FM", "NFM"}) {
+        TailFixture f;
+        f.tx.setTxModeGetter([mode] { return QString::fromLatin1(mode); });
+        f.over();
+        check(f.held(), "voice tail: every voice mode is held");
+    }
+    for (const char* mic : {"MIC", "BAL", "LINE", "ACC"}) {
+        TailFixture f;
+        useTxOffDelayMic(f, QString::fromLatin1(mic));
+        f.over();
+        check(f.released() && f.mutes.isEmpty(),
+              "voice tail: a radio-side mic never passed through the stage");
+    }
+}
+
+// Whatever ends the over ends the hold with it, on this turn of the event loop
+// or the next, 200 ms early.
+void voiceTailYieldsToEveryStop()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    qint64 now = 1000000;
+    const auto stops = [&now](const char* name, const std::function<void(TailFixture&)>& stop) {
+        TailFixture f;
+        ClientQuindarTone tone;
+        tone.prepare(24000.0);
+        tone.setDurationMs(500);
+        tone.setEnabled(true);  // its outro must not hold the key either
+        f.tx.setQuindarTone(&tone, [] { return true; });
+        Access::txTimeoutClock(f.radio, &now);
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        const bool on = f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox);
+        Access::radioKeyedEdge(f.radio, true);
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        const bool held = on && f.held();
+        stop(f);
+        waitMs(5);
+        check(held && !f.tx.txOffDelayPending() && !f.tx.isTransmitting()
+                  && !f.tx.isQuindarActive() && !f.tx.txOffDelayMicMuted()
+                  && f.commands.contains("mox:off"),
+              (std::string("voice tail: unkeyed at once by ") + name).c_str());
+        const auto edges = [&f] { return f.commands.count("mox:on") + f.commands.count("mox:off"); };
+        const qsizetype sent = edges();
+        waitMs(260);
+        check(f.commands.count("mox:on") == 1 && edges() == sent,
+              (std::string("voice tail: nothing late after ") + name).c_str());
+        f.tx.setQuindarTone(nullptr);
+    };
+    stops("an emergency stop", [](TailFixture& f) { f.radio.emergencyTransmitStop(); });
+    stops("the transmit indicator's stop", [](TailFixture& f) { f.radio.cancelLocalTransmit(); });
+    stops("a radio that reports receive", [](TailFixture& f) {
+        TransmitDelta delta;
+        delta.mox = false;
+        Access::transmitDelta(f.radio, delta);
+    });
+    stops("a radio interlock", [](TailFixture& f) {
+        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+            QStringLiteral("state=NOT_READY reason=CLIENT_TX_INHIBIT tx_allowed=0")));
+    });
+    stops("a transmit inhibit", [](TailFixture& f) {
+        f.radio.setPanTransmitInhibited(QStringLiteral("0x40000000"), true, QStringLiteral("test"));
+    });
+    stops("a mode change", [](TailFixture& f) {
+        SliceDelta delta;
+        delta.mode = QStringLiteral("CW");
+        f.radio.slice(0)->applyChanges(delta);
+    });
+    stops("a band change", [](TailFixture& f) {
+        SliceDelta delta;
+        delta.frequency = 7.150;
+        f.radio.slice(0)->applyChanges(delta);
+    });
+    stops("moving transmit to another slice", [](TailFixture& f) {
+        SliceDelta off;
+        off.txSlice = false;
+        f.radio.slice(0)->applyChanges(off);
+        SliceDelta on;
+        on.txSlice = true;
+        f.radio.slice(1)->applyChanges(on);
+    });
+    stops("the transmit time-out", [&now](TailFixture& f) {
+        now += 180000;
+        Access::txTimeoutTick(f.radio);
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    });
+    {
+        // Fine tuning on the same band is no reason to clip the last word.
+        TailFixture f;
+        SliceDelta delta;
+        delta.frequency = 14.200;
+        f.radio.slice(0)->applyChanges(delta);
+        f.over();
+        delta.frequency = 14.201;
+        f.radio.slice(0)->applyChanges(delta);
+        waitMs(30);
+        check(f.held(), "voice tail: tuning within the band leaves it");
+    }
+    {
+        TailFixture f;
+        f.over();
+        f.radio.forceDisconnect();
+        check(!f.tx.txOffDelayPending() && !f.tx.isTransmitting() && !f.tx.txOffDelayMicMuted(),
+              "voice tail: a disconnect ends it at once");
+        const QStringList sent = f.commands;
+        waitMs(260);
+        check(f.commands == sent, "voice tail: nothing late after a disconnect");
+    }
+    {
+        // The app exits while the release is held.
+        TailFixture f;
+        f.over();
+        check(f.held(), "voice tail: held as the app exits");
+        f.radio.disconnectFromRadio();
+        check(!f.tx.txOffDelayPending() && !f.tx.isTransmitting(),
+              "voice tail: leaving the radio on exit ends it at once");
+    }
+}
+
 void txOffDelayRadioReportedStop()
 {
     Fixture f;
@@ -7199,6 +7443,9 @@ int main(int argc, char** argv)
     serialFootswitchGetsTxOffDelay();
     txOffDelayProducerCancellation();
     txOffDelayRadioReportedStop();
+    voiceTailHoldsTheRelease();
+    voiceTailScope();
+    voiceTailYieldsToEveryStop();
     txOffDelayMicWindow();
     testInjectionReopensAdmission();
     grantedModelBindingAndHandoff();

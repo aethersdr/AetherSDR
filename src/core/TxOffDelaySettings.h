@@ -15,6 +15,8 @@ public:
     // How long after release a PC mic may still reach the air. The tail in
     // flight clears within this; past it, speech would go out unintended.
     static constexpr int kAudioWindowMs = 300;
+    // The most a stage's own delay may add to a hold, whatever it reports.
+    static constexpr int kMaxVoiceTailMs = 200;
 
     // Milliseconds to keep transmitting after a phone-mode PTT release.
     // A missing, malformed or out-of-range stored value reads as 0 (off).

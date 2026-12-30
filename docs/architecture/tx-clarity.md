@@ -102,6 +102,29 @@ audio thread through three preallocated slots, one of them swapped atomically: n
 lock, no wait, nothing freed. The next hop fades every filter from the old taps
 to the new; the network, the level and all filter histories go on.
 
+## Releasing PTT
+
+The last word is still inside the stage when the operator releases PTT. The phone
+TX off delay in `TransmitModel::requestPttOff()` holds the unkey for it; there is
+no second mechanism. `AudioEngine::clientClarityTxTailMs()` gives the stage's own
+delay in whole 10 ms (60), and 0 unless microphone audio is going through it
+right now. At each release of the operator's PTT (`Mox`, `Footswitch`; not TCI,
+DAX, CAT or WSPR) with the PC mic in a voice mode, the hold becomes
+
+`max(off delay, min(off delay, 300 ms) + tail)`
+
+capped at 200 ms of tail. The mic is silent once the operator's own part is over,
+at once when there is none: `AudioEngine::setTxMicHeld()` zeroes the captured
+audio ahead of the chain, which flushes the stage. A Quindar outro follows the
+hold. A second press drops the hold and gives the mic back; the radio never
+unkeyed.
+
+Every local stop cancels the hold and unkeys in the same call
+(`cancelPttRelease()`). A radio that reports receive, a transmit inhibit, or a
+change of transmit slice, mode or band ends it on the next turn of the event loop
+(`expireTxOffDelayNow()`), without an outro. This holds for the operator's own
+delay too. The timer can only complete a release; it cannot key.
+
 ## Live view
 
 `process()` ends by storing the newest hop's band centers, gains and levels

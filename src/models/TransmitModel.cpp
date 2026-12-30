@@ -6,6 +6,7 @@
 #include <QDebug>
 #include <QTimer>
 #include <QThread>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -1585,8 +1586,30 @@ void TransmitModel::expireTxOffDelayNow()
     // nothing left to protect, so finish the release on the next loop turn
     // through the same path instead of waiting out the timer.
     if (m_txOffDelayTimer) {
+        if (m_quindarTone) {
+            m_quindarTone->forceIdle();  // an outro would hold the key again
+        }
         m_txOffDelayTimer->start(0);
     }
+}
+
+void TransmitModel::txTargetMayHaveChanged()
+{
+    if (m_txOffDelayTimer && m_txTarget && m_txTarget() != m_heldTxTarget) {
+        expireTxOffDelayNow();
+    }
+}
+
+int TransmitModel::voiceTailMs() const
+{
+    const bool operatorPtt = m_activePttSource == PttSource::Mox
+        || m_activePttSource == PttSource::Footswitch;
+    // A radio-side mic does not pass through this client's stages.
+    if (!m_voiceTailMs || !operatorPtt || m_micSelection != QLatin1String("PC")
+        || !m_txModeGetter || !isVoiceMode(m_txModeGetter())) {
+        return 0;
+    }
+    return std::clamp(m_voiceTailMs(), 0, TxOffDelaySettings::kMaxVoiceTailMs);
 }
 
 void TransmitModel::setTxOffDelayMs(int ms)
@@ -1764,16 +1787,29 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
         return; // a duplicate release must not truncate an in-flight normal tail
     }
     const PttRelease release = capturePttRelease(std::move(scopedRelease));
-    if (!txOffDelayApplies()) {
+    const int operatorMs = txOffDelayApplies() ? m_txOffDelayMs : 0;
+    const int tailMs = voiceTailMs();
+    if (operatorMs == 0 && tailMs == 0) {
         continuePttOff(release);
         return;
+    }
+    // What the mic hears in the operator's own delay still has to come out of
+    // the stage, so the tail follows it.
+    const int micMs = std::min(operatorMs, TxOffDelaySettings::kAudioWindowMs);
+    const int holdMs = tailMs > 0 ? std::max(operatorMs, micMs + tailMs) : operatorMs;
+    if (m_txTarget) {
+        m_heldTxTarget = m_txTarget();
     }
 
     // A PC mic is muted when the audio window passes. A radio-side mic (MIC, BAL,
     // LINE, ACC) never passes through this client, so it stays live for the whole
     // hold; the operator chooses that length, and the setting's tooltip says so.
-    if (m_micSelection == QLatin1String("PC")
-        && m_txOffDelayMs > TxOffDelaySettings::kAudioWindowMs) {
+    if (micMs == 0) {
+        setTxOffDelayMicMuted(true);
+        if (!release.current()) {
+            return;
+        }
+    } else if (m_micSelection == QLatin1String("PC") && holdMs > micMs) {
         m_txOffDelayMicTimer = new QTimer(this);
         m_txOffDelayMicTimer->setSingleShot(true);
         m_txOffDelayMicTimer->setTimerType(Qt::PreciseTimer);
@@ -1781,7 +1817,7 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
             cancelTxOffDelayMicTimer();
             setTxOffDelayMicMuted(true);
         });
-        m_txOffDelayMicTimer->start(TxOffDelaySettings::kAudioWindowMs);
+        m_txOffDelayMicTimer->start(micMs);
     }
 
     // The timer only ever completes a release; it cannot key. A stale release
@@ -1800,7 +1836,7 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
             continuePttOff(release);
         }
     });
-    m_txOffDelayTimer->start(m_txOffDelayMs);
+    m_txOffDelayTimer->start(holdMs);
 }
 
 void TransmitModel::continuePttOff(const PttRelease& release)

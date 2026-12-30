@@ -7555,6 +7555,14 @@ double AudioEngine::clientClarityTxDelayMs() const
     return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;
 }
 
+int AudioEngine::clientClarityTxTailMs() const
+{
+    if (!voiceProcessorRunning() || !m_txVoiceProcessor->clarityRuns()) {
+        return 0;
+    }
+    return 10 * static_cast<int>(std::ceil(clientClarityTxDelayMs() / 10.0));
+}
+
 AudioEngine::AudioBand AudioEngine::clientClarityTxBand() const
 {
     const auto band = m_clientClarityTx->outputBand();

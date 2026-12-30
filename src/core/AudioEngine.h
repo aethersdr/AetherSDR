@@ -545,6 +545,10 @@ public:
     bool clientClarityTxCoversPassband() const;
     // Its delay while it runs, in ms; 0 while it cannot.
     double clientClarityTxDelayMs() const;
+    // What is still inside it when the operator stops talking: its delay in
+    // whole 10 ms while microphone audio is going through it, otherwise 0 (off,
+    // standing by, RADE, DAX, no capture).
+    int clientClarityTxTailMs() const;
     // Whether the transmit slice is in a voice mode
     // (TxVoiceProcessor::setVoiceMode). Any thread.
     void setTxVoiceMode(bool voice);

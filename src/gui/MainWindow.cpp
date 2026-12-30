@@ -1360,6 +1360,8 @@ MainWindow::MainWindow(QWidget* parent)
         return QString();
     });
     m_radioModel.transmitModel().setTxOffDelayMs(TxOffDelaySettings::delayMs());
+    m_radioModel.transmitModel().setVoiceTailGetter(
+        [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; });
     // QUIN chip flash via signal hop — see TransmitModel::quindarActiveChanged.
     // Strip is created lazily; the lambda checks for existence each fire so
     // we don't need to re-connect when the strip pops up.
@@ -2697,6 +2699,7 @@ MainWindow::~MainWindow()
 {
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
+    m_radioModel.transmitModel().setVoiceTailGetter({});
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif

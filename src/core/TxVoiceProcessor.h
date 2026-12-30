@@ -163,6 +163,11 @@ public:
     void setVoiceMode(bool voice) noexcept { m_voiceMode.store(voice, std::memory_order_relaxed); }
     bool voiceMode() const noexcept { return m_voiceMode.load(std::memory_order_relaxed); }
 
+    // Does the clarity stage run now: switched on, ready, a voice mode, a
+    // transmit filter it would not narrow, and none of its functions held by
+    // the radio? Any thread.
+    bool clarityRuns() const noexcept;
+
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
 
@@ -186,10 +191,6 @@ private:
     bool processCapturedMono(int inputFrames, QByteArray& transportInt16Output);
     void processChannelStrip(QByteArray& float48Stereo, uint64_t packedStages,
                              bool clarityRuns) noexcept;
-    // Does the clarity stage run now: switched on, ready, a voice mode, a
-    // transmit filter it would not narrow, and none of its functions held by
-    // the radio?
-    bool clarityRuns() const noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
     void prepareProcessors();
     uint32_t nextDitherRandom24() noexcept;

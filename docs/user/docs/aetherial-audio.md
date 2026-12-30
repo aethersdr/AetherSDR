@@ -495,8 +495,11 @@ While it is on:
   too: a narrower filter brings back peaks that this stage removed. AetherSDR
   does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
-  of a second. Keep the key down that much longer after your last word, or its
-  end is cut off.
+  of a second. So that your last word is not cut off, AetherSDR keeps the radio
+  keyed about 60 ms longer when you release PTT. It sends nothing you say after
+  the release. This needs the **PC** mic and PTT handled by AetherSDR
+  (see [TX off delay](./tx-controls.md#tx-off-delay)). With a PTT switch wired to
+  the radio, or TCI PTT, hold the key a moment longer yourself.
 - It does the job of the Compressor's **Phase** knob, so Phase stands by and
   keeps its setting. The Compressor itself still runs if you switch it on.
   Start with it off, or with **Drive** at 0, and add it only if you hear a need.
