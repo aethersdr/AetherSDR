@@ -5497,6 +5497,17 @@ set_tests_properties(atu_fault_announcement_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+# A Radio Setup field showing a radio-owned value sends only what the operator typed.
+add_executable(radio_echo_field_test
+    tests/radio_echo_field_test.cpp
+    src/gui/RadioEchoField.h
+)
+target_include_directories(radio_echo_field_test PRIVATE src tests)
+target_link_libraries(radio_echo_field_test PRIVATE Qt6::Widgets Qt6::Test)
+set_target_properties(radio_echo_field_test PROPERTIES AUTOMOC ON)
+add_test(NAME radio_echo_field_test COMMAND radio_echo_field_test)
+set_tests_properties(radio_echo_field_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(radio_message_presenter_test
     tests/radio_message_presenter_test.cpp
     src/gui/RadioMessagePresenter.cpp
