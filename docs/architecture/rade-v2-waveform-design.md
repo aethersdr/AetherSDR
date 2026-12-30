@@ -554,12 +554,20 @@ transport stayed open and still owed its 80 ms reserve, which could go into a la
 released at once. If the operator is still holding PTT, the radio stays keyed in the new mode. When another client takes
 `RAD2`, we unkey.
 
-**On leaving, the codec gets 750 ms to stop.** If it has not stopped by then and an over was active, the
-controller unkeys and goes on waiting. That wait has no limit and blocks the main thread, on purpose:
+**On leaving, the codec gets 750 ms to stop.** If it has not stopped by then, the
+controller stops our own transmit, whichever slice it is on, and goes on waiting. That covers a USB over on
+another slice, `TUNE`, CW and the voice keyer too, because the window is about to freeze with no other way to
+unkey. It leaves the transmitter alone only when the radio reports another client transmitting. Until
+`4df69a0dd` it unkeyed only for a `RAD2` over. That wait has no limit and blocks the main thread, on purpose:
 destroying a running thread would crash the app. The unkey does not need the main thread to be free. The
 command is queued to the radio connection's own thread, and the transport stops answering the radio before
 the wait starts. The app learns that transmit ended only once the codec lets go. This is traced in the
-code and tested as far as the backend (`leavingRad2WithAStalledCodecUnkeys`).
+code and tested as far as the backend (`leavingRad2WithAStalledCodecUnkeys`), for a `RAD2` over and with
+transmit moved to another slice. Only the first has been tried on a radio.
+
+**The microphone context belongs to the audio thread.** The controller revokes it only through a call queued
+to that thread, when an over ends. Between `2b90d14a2` and `2be578767`, leaving `RAD2` also cleared it directly from
+the main thread, which raced the audio thread. ON8ST found it in review.
 
 **On the radio, 2026-12-29** (FLEX-8400, firmware 4.3.19, 1 W on 50.200 MHz, build of `22dd095ad`), one run of each,
 timed from the mode change:
