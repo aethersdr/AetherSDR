@@ -1595,6 +1595,11 @@ void MainWindow::wireRadioModel()
                 tr("RAD2 could not start, so the slice left it. Restart AetherSDR if this happens "
                    "again."), 15000);
         });
+        connect(m_radeV2.get(), &RadeV2Controller::transmissionStopped, this, [this] {
+            statusBar()->showMessage(
+                tr("Transmit stopped: RAD2 can't take over a transmission that is already on. "
+                   "Key again to transmit."), 15000);
+        });
         connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
             statusBar()->showMessage(
                 tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "

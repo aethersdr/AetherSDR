@@ -78,6 +78,7 @@ public:
         caps.family = QStringLiteral("flex");
         caps.canTransmit = true;
         caps.waveformHost = RadioCapabilities::WaveformHost{};
+        caps.hasRadioPttReadback = true;  // as on a Flex, only its report says it transmits
         return caps;
     }
     bool isConnected() const override { return connected; }
@@ -89,8 +90,9 @@ public:
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
     std::atomic<int> unkeys{0};
+    std::atomic<int> keys{0};
     void setKeying(bool on, const TxCoordinator::Operation&,
-                   const TxCoordinator::Completion&) override { if (!on) { ++unkeys; } }
+                   const TxCoordinator::Completion&) override { ++(on ? keys : unkeys); }
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
 
     ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
@@ -825,40 +827,115 @@ private slots:
         QCOMPARE(b.count(Action::CancelTx), cancels);
     }
 
-    // No keying report follows a TX slice or a mode that changes while transmitting.
-    // Without an over the carrier was up with nothing on it, and nothing to end it.
-    void transmitAlreadyOnStartsAnOver_data()
+    // Keyed at once, the radio took the over's audio but never left the last over, and the
+    // over was cut off.
+    void keyingWhileTheRadioUnkeysWaits_data()
     {
-        QTest::addColumn<bool>("modeChange");
-        QTest::addColumn<bool>("clocked");
-        for (const bool mode : {false, true}) {
-            for (const bool clocked : {true, false}) {
-                QTest::addRow("%s, %s", mode ? "RAD2 selected" : "TX slice moved",
-                              clocked ? "clocked" : "not clocked") << mode << clocked;
-            }
+        QTest::addColumn<QString>("meanwhile");
+        QTest::addColumn<bool>("keyed");
+        QTest::newRow("held") << QString() << true;
+        QTest::newRow("a relay takes its time") << QStringLiteral("delay") << true;
+        for (const char* what : {"released", "stopped", "inhibited", "inhibited last", "receive-only mode"}) {
+            QTest::newRow(what) << QString::fromLatin1(what) << false;
         }
     }
-    void transmitAlreadyOnStartsAnOver()
+    void keyingWhileTheRadioUnkeysWaits()
     {
-        QFETCH(bool, modeChange);
-        QFETCH(bool, clocked);
-        Bench b(modeChange ? Bench::Start::Unregistered : Bench::Start::InRad2);
-        if (modeChange) { b.backend->answerOpen(); } else { b.setTxSlice(1); }
+        QFETCH(QString, meanwhile);
+        QFETCH(bool, keyed);
+        Bench b;
+        SliceDelta pan;
+        pan.panId = QStringLiteral("0x40000000");
+        b.radio.slice(0)->applyChanges(pan);
         b.key();
         b.interlock("TRANSMITTING", "SW");
-        QCOMPARE(b.count(Action::BeginTx), 0);
-        if (modeChange) { b.reportMode(0, "RAD2", 800, 2200); } else { b.setTxSlice(0); }
+        b.unkey();
+        QTRY_COMPARE(b.count(Action::EndTx), 1);
+        b.backend->timeOutTail();
+        b.interlock("UNKEY_REQUESTED");
+        const int keys = b.backend->keys;
+        b.key();
+        b.interlock("UNKEY_REQUESTED");  // the radio repeats it
         QVERIFY(b.keyed());
-        QCOMPARE(b.count(Action::BeginTx), 1);
-        if (!clocked) {
-            QTRY_VERIFY_WITH_TIMEOUT(!b.keyed(), 3000);
-            return;
+        if (meanwhile == QLatin1String("delay")) {
+            b.interlock("UNKEY_DELAY");
+        } else if (meanwhile == QLatin1String("released")) {
+            b.unkey();
+            QVERIFY(!b.keyed());
+        } else if (meanwhile == QLatin1String("stopped")) {
+            b.radio.cancelLocalTransmit();
+        } else if (meanwhile == QLatin1String("inhibited")) {
+            b.radio.setPanTransmitInhibited(*pan.panId, true, QStringLiteral("receive only"));
+        } else if (meanwhile == QLatin1String("inhibited last")) {
+            // By a listener to the READY itself, after the over has begun.
+            QObject::connect(&b.radio, &RadioModel::ownInterlockStateReported, &b.radio, [&b, &pan] {
+                b.radio.setPanTransmitInhibited(*pan.panId, true, QStringLiteral("receive only"));
+            });
+        } else if (meanwhile == QLatin1String("receive-only mode")) {
+            b.reportMode(0, "WFM", 100, 2800);
         }
+        QCOMPARE(b.backend->keys, keys);
+        QCOMPARE(b.count(Action::BeginTx), 1);
+        const int cancels = b.count(Action::CancelTx);
+        b.interlock("READY");
+        QCOMPARE(b.keyed(), keyed);
+        QCOMPARE(b.backend->keys, keyed ? keys + 1 : keys);
+        const bool begun = meanwhile == QLatin1String("inhibited last");
+        QCOMPARE(b.count(Action::BeginTx), keyed || begun ? 2 : 1);
+        QCOMPARE(b.count(Action::CancelTx), begun ? cancels + 1 : cancels);
+        if (!keyed) { return; }
+        b.interlock("TRANSMITTING", "SW");
+        QVERIFY(b.keyed());
+        QCOMPARE(b.backend->keys, keys + 1);
         QTRY_VERIFY((emit b.backend->waveformTxClock(b.backend->opened, 128, false),
                      b.backend->transmitBlocks > 0));
+    }
+
+    void aRadioThatNeverUnkeysEndsTheWait()
+    {
+        Bench b;
+        b.key();
+        b.interlock("TRANSMITTING", "SW");
         b.unkey();
-        QVERIFY2(b.keyed(), "the operator's release was not held for the tail");
         QTRY_COMPARE(b.count(Action::EndTx), 1);
+        b.backend->timeOutTail();
+        b.interlock("UNKEY_REQUESTED");
+        const int keys = b.backend->keys;
+        b.key();
+        QTRY_VERIFY_WITH_TIMEOUT(!b.keyed(), 3000);
+        b.interlock("READY");
+        QCOMPARE(b.backend->keys, keys);
+        QVERIFY(!b.keyed());
+    }
+
+    // The radio puts out no power for RAD2 when it takes over a transmission. PTT pressed
+    // just after RAD2 was asked for is another matter: the radio has them in that order.
+    void transmitAlreadyOnIsStopped_data()
+    {
+        QTest::addColumn<bool>("modeChange");
+        QTest::addColumn<bool>("onTheAir");
+        QTest::newRow("TX slice moved") << false << true;
+        QTest::newRow("RAD2 selected") << true << true;
+        QTest::newRow("TX slice moved, then keyed") << false << false;
+        QTest::newRow("RAD2 selected, then keyed") << true << false;
+    }
+    void transmitAlreadyOnIsStopped()
+    {
+        QFETCH(bool, modeChange);
+        QFETCH(bool, onTheAir);
+        Bench b(modeChange ? Bench::Start::Unregistered : Bench::Start::InRad2);
+        QSignalSpy told(b.controller.get(), &RadeV2Controller::transmissionStopped);
+        if (modeChange) { b.backend->answerOpen(); } else { b.setTxSlice(1); }
+        b.key();
+        if (onTheAir) { b.interlock("TRANSMITTING", "SW"); }
+        if (modeChange) { b.reportMode(0, "RAD2", 800, 2200); } else { b.setTxSlice(0); }
+        QCOMPARE(b.keyed(), !onTheAir);
+        QCOMPARE(told.count(), onTheAir ? 1 : 0);
+        QCOMPARE(b.count(Action::BeginTx), onTheAir ? 0 : 1);
+        if (!onTheAir) { return; }
+        b.interlock("READY");
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 1);
     }
 
     // Playback, packet and WSPR key the radio for audio of their own. RAD2 would send the

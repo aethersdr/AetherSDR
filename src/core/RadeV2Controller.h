@@ -75,6 +75,9 @@ signals:
     // An over was stopped because the radio did not ask for its audio.
     void overNotClocked();
 
+    // The radio was already transmitting when RAD2 took it, and was stopped.
+    void transmissionStopped();
+
     // The codec could not start on a slice in RAD2, which goes back to the mode it had.
     void codecFailed();
 
@@ -135,6 +138,7 @@ private:
     bool m_elsewhere{false};  // another client provides RAD2; the session waits
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_txActive{false};
+    bool m_overWaiting{false};  // keyed while the radio still ends the last over
     // Overs are numbered, because a stalled codec can still be in an earlier one when
     // the operator keys again. m_codecOver is the last one it has begun.
     quint64 m_over{0};

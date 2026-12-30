@@ -2686,6 +2686,14 @@ private:
     bool m_txInputsStopping{false};
     const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
+    // A key-on held until the radio has finished the over before it; see setTransmitImpl().
+    struct DeferredKeyOn {
+        TxCoordinator::Operation operation;
+        quint64 commandEpoch;
+        TransmitModel::PttSource source;
+    };
+    std::optional<DeferredKeyOn> m_deferredKeyOn;
+    bool deferredKeyOnStands() const;
     quint64 m_tuneCommandEpoch{0};
     quint64 m_tuneStopAwaitingIdle{0};
     quint64 m_tuneStopIdle{0};

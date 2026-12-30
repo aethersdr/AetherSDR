@@ -4063,6 +4063,7 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             m_lastInterlockSource = *d.source;
         }
 
+        bool keyNow = false;
         if (d.state) {
             const QString state = *d.state;
 
@@ -4083,6 +4084,10 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                 ? m_tuneStopAwaitingIdle : 0;
             emit radioTransmittingChanged(radioTx);
 
+            // If a held key-on goes out now, this READY ends the over before it.
+            const bool settled = state == QLatin1String("READY") || state == QLatin1String("RECEIVE");
+            keyNow = (settled || radioTx) && deferredKeyOnStands();
+
             // Hardware PTT (mic, ACC, RCA TXREQ) and VOX key the radio without
             // setTransmit(), so they count as owned-TX paths alongside CW key, CWX and tune
             // (#3861). SW source still requires m_txRequested, so a stale TRANSMITTING after
@@ -4091,8 +4096,10 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             const bool keepLocalTx = RadioStatusOwnership::interlockKeepsLocalTxOn(
                 m_txOwnedByUs, m_txRequested, m_cwKeyActive, m_cwxActive,
                 m_transmitModel.isTuning(), m_lastInterlockSource, m_transmitModel.voxEnable());
-            reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
-                                 [this](bool on) { emit txAudioGateChanged(on); });
+            if (!keyNow || !settled) {
+                reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
+                                     [this](bool on) { emit txAudioGateChanged(on); });
+            }
             if (m_txOwnedByUs) { emit ownInterlockStateReported(state); }
 
             // Clear persisted PTT source once interlock confirms we're fully
@@ -4126,6 +4133,19 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                     }
                 }
             }
+        }
+        // After the READY above has cleared the notification state of the last over.
+        if (keyNow && deferredKeyOnStands()) {
+            const DeferredKeyOn key = *std::exchange(m_deferredKeyOn, std::nullopt);
+            armInterlockNotification(key.source);
+            m_backend->setKeying(true, key.operation, trackTxQueue(key.operation));
+        } else if (keyNow && m_deferredKeyOn && m_transmitModel.isTransmitting()) {
+            // A listener to the report above ended the wait. Transmit was left on for it.
+            m_deferredKeyOn.reset();
+            cancelLocalTransmit();
+        } else if (d.state && (m_radioTransmitting || radioReceivingForTransmitDax()
+                               || !m_transmitModel.isTransmitting())) {
+            m_deferredKeyOn.reset();
         }
         // A switch wired to the radio takes over from RTTY as any other transmit
         // control does. The radio itself transmits until it is released.
@@ -6052,7 +6072,12 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         || (tx ? !operation.permitsDispatch(txMonotonicMs()) : !cleanup.permitsCleanup())) {
         return false;
     }
-    if (m_backend) {
+    m_deferredKeyOn.reset();
+    if (m_backend && tx && m_txOwnedByUs && isRadioUnkeying() && !micOnlyModeRefusal().isEmpty()) {
+        // Keyed now, a FLEX-8400 takes the audio but stays in UNKEY_REQUESTED, so nothing
+        // could tell this over from the last. It is READY within about 80 ms.
+        m_deferredKeyOn = DeferredKeyOn{operation, commandEpoch, source};
+    } else if (m_backend) {
         if (request && !tx) {
             // A short queued on/off retains this producer's authority until
             // its own unkey has been consumed, even while another activity
@@ -6072,6 +6097,17 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         publishCommandedBackendTransmitEdge(tx);
     }
     return true;
+}
+
+// A release, a stop or a newer command ends the wait. So does what would refuse the key now.
+bool RadioModel::deferredKeyOnStands() const
+{
+    return m_deferredKeyOn && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
+        && m_backend && m_txOwnedByUs && m_transmitModel.isTransmitting()
+        && m_deferredKeyOn->operation.permitsDispatch(txMonotonicMs())
+        && !micOnlyModeRefusal().isEmpty()
+        && localPttInterlockMessage(m_deferredKeyOn->source).isEmpty()
+        && firstKeyObjection().isEmpty();
 }
 
 void RadioModel::publishCommandedBackendTransmitEdge(bool tx)
@@ -13449,6 +13485,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxRestorePending = false;
     m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
+    m_deferredKeyOn.reset();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
 }

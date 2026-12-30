@@ -400,8 +400,9 @@ void RadeV2Controller::activate(int sliceId)
             // PTT still starts one, through localTransmitEngaged. Nor for CW text or
             // another keyer, which must not open the microphone.
             if (!tuning() && m_radio.pttForMicrophone()) { beginOver(); }
-        } else if (m_txActive) {
-            cancelOver(QStringLiteral("transmit was ended"));
+        } else {
+            m_overWaiting = false;
+            if (m_txActive) { cancelOver(QStringLiteral("transmit was ended")); }
         }
     });
     // An unkey from the radio's side: PTT released at the radio, or another client.
@@ -468,6 +469,13 @@ bool RadeV2Controller::carrierUp() const
 
 void RadeV2Controller::onInterlock(const QString& state)
 {
+    // First, so that a TRANSMITTING counts for the over begun here. The model sends the held
+    // key-on for the same reports, or has already ended transmit instead.
+    if ((state == QLatin1String("READY") || state == QLatin1String("RECEIVE")
+         || state == QLatin1String("TRANSMITTING"))
+        && std::exchange(m_overWaiting, false) && m_radio.transmitModel().isTransmitting()) {
+        beginOver();
+    }
     // Only UNKEY_REQUESTED itself holds RF up while it is answered. PTT_REQUESTED can last
     // as long as an amplifier needs.
     if (state != QLatin1String("UNKEY_REQUESTED")) { m_unkeySwallowed = false; }
@@ -504,6 +512,15 @@ void RadeV2Controller::onInterlock(const QString& state)
 // provider. Without them the carrier is up with nothing on it.
 void RadeV2Controller::checkTxClock()
 {
+    if (m_overWaiting) {
+        if (++m_txClockMisses < kTxClockMisses) { return; }
+        m_txClockWatch.stop();
+        m_overWaiting = false;
+        qCWarning(lcRade) << "RAD2 was keyed but the radio has not finished the last over in"
+                          << kTxClockCheckMs * kTxClockMisses << "ms; unkeying";
+        m_radio.cancelLocalTransmit();
+        return;
+    }
     if (m_unkeyPending || (!m_txActive && !carrierUp())) {
         m_txClockWatch.stop();
         return;
@@ -521,7 +538,8 @@ void RadeV2Controller::checkTxClock()
     }
     if (++m_txClockMisses < kTxClockMisses) { return; }
     m_txClockWatch.stop();
-    qCWarning(lcRade) << (m_txActive ? "RAD2 is keyed but the radio has asked for no audio in"
+    qCWarning(lcRade) << (m_unkeySwallowed ? "the radio has not left the last over in"
+                          : m_txActive ? "RAD2 is keyed but the radio has asked for no audio in"
                                      : "the radio transmits on the RAD2 slice with no over open for")
                       << kTxClockCheckMs * kTxClockMisses << "ms; unkeying";
     const bool over = m_txActive && !m_unkeySwallowed;
@@ -542,6 +560,7 @@ void RadeV2Controller::updateTxRouting()
     m_ownsTx = owns;
 
     if (!owns) {
+        m_overWaiting = false;
         m_radio.transmitModel().clearPttOffHook();
         if (m_txActive) {
             // Transmit moved away mid-over. The far end loses the end-of-over;
@@ -591,7 +610,7 @@ bool RadeV2Controller::tuning() const
 }
 
 // Transmit was already on when RAD2 took it: the TX slice moved here, or this slice
-// entered the mode. No keying report follows, so nothing else would start the over.
+// entered the mode.
 void RadeV2Controller::adoptTransmission()
 {
     if (!m_engine || !m_ownsTx || m_txActive) { return; }
@@ -600,24 +619,29 @@ void RadeV2Controller::adoptTransmission()
         if (carrierUp()) { watchTxClock(); }
         return;
     }
-    if (!m_radio.pttForMicrophone()) {
-        // A recording, packet, CW or a program's own audio. RAD2 sends only the
-        // microphone, which nobody asked for here.
-        qCWarning(lcRade) << "RAD2 cannot carry the transmission it was given; unkeying";
-        m_radio.cancelLocalTransmit();
+    if (m_radio.pttForMicrophone() && !m_radio.isRadioTransmitting()) {
+        // Keyed right after the change was asked for. The radio had that first.
+        beginOver();
         return;
     }
-    beginOver();
-    if (m_txActive && carrierUp()) {
-        m_radioKeyed = true;
-        watchTxClock();
-    }
+    // A recording, packet, CW or a program's own audio, none of which RAD2 sends. Or the
+    // radio was on the air in another mode: a FLEX-8400 then asks for RAD2's audio and
+    // puts out no power, so an over would be lost without a sign.
+    qCWarning(lcRade) << "the radio was transmitting when RAD2 took it; unkeying";
+    m_radio.cancelLocalTransmit();
+    emit transmissionStopped();
 }
 
 void RadeV2Controller::beginOver()
 {
     if (!m_engine || !m_ownsTx) { return; }
     if (m_txActive && !m_unkeyPending) { return; }
+    if (!m_txActive && m_radio.isRadioUnkeying() && m_radio.txOwnedByUs()) {
+        // Answering the radio now would keep it in the last over. The model holds the
+        // key-on as well; onInterlock() goes on from here.
+        if (!std::exchange(m_overWaiting, true)) { watchTxClock(); }
+        return;
+    }
     // Keyed again during the tail, the radio never left TRANSMITTING, so it will not
     // report it again.
     if (!m_txActive) {
@@ -749,6 +773,7 @@ void RadeV2Controller::deactivate()
     disconnect(m_moxConn);
     disconnect(m_interlockConn);
     disconnect(m_txInhibitConn);
+    m_overWaiting = false;
     if (m_txActive || m_unkeyPending) {
         // Leaving RAD2 mid-over (a mode change, a disconnect) would otherwise leave
         // the host answering the radio, and a held unkey with nothing to release it.
