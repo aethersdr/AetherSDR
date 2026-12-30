@@ -17,6 +17,7 @@ inline QString encode(const CwTextRequest& request)
     case Field::Send: return QStringLiteral("cwx send \"%1\" %2").arg(text, QString::number(request.block));
     case Field::SendMacro: return QStringLiteral("cwx macro send %1").arg(request.value);
     case Field::SaveMacro: return QStringLiteral("cwx macro save %1 \"%2\"").arg(request.value + 1).arg(text);
+    case Field::RefreshMacros: return {};
     case Field::Speed: return QStringLiteral("cwx wpm %1").arg(request.value);
     case Field::Delay: return QStringLiteral("cwx delay %1").arg(request.value);
     case Field::Qsk: return QStringLiteral("cwx qsk_enabled %1").arg(request.value);

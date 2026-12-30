@@ -208,13 +208,8 @@ public:
               "Flex still refuses IQ rates beyond the identified model limit");
         f.server.clientStateFor(client)->iqReceivers.insert(0);
         f.server.m_iqPanChannel.insert(*delta.panId, 1);
-        QByteArray payload(16, Qt::Uninitialized);
-        const float input[] = {0.25f, -0.5f, -0.75f, 1.0f};
-        for (int n = 0; n < 4; ++n) {
-            quint32 bits;
-            std::memcpy(&bits, &input[n], sizeof(bits));
-            qToLittleEndian(bits, payload.data() + n * sizeof(bits));
-        }
+        const QVector<float> payload{0.25f, -0.5f, -0.75f, 1.0f};
+        const auto& input = payload;
         f.server.onIqDataReady(1, payload, 96000);
         check(f.binaryFrames == 1 && f.frames[client].isEmpty(),
               "Flex DAX IQ keeps the fatal binary path, never the droppable host path");
@@ -225,7 +220,8 @@ public:
                       && sample(packet, 2) == input[2] && sample(packet, 3) == input[3],
                   "Flex DAX frame rate and I/Q values are unchanged");
         }
-        f.server.onSliceIqReady(3, payload, 96000);
+        f.server.onSliceIqReady(3, QByteArray(reinterpret_cast<const char*>(payload.constData()),
+                                             payload.size() * sizeof(float)), 96000);
         check(f.binaryFrames == 1 && f.frames[client].isEmpty()
                   && f.server.m_hostIqSlices.isEmpty(),
               "an unsolicited host frame cannot enter the Flex IQ path");

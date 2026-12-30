@@ -149,7 +149,8 @@ void TunerGeniusSetupDialog::updateOpener(QPushButton* button, bool direct, bool
 {
     const QString why = direct
         ? tr("Radio, band, linked device, display and network settings")
-        : relayed ? tr("The applet's power scale. The tuner's own settings need a direct connection.")
+        : relayed ? tr("Applet power scale and Supply radio tune carrier, which is saved for direct use. "
+                       "The tuner's own settings need a direct connection.")
                   : tr("Connect to the Tuner Genius XL to change its settings.");
     button->setEnabled(direct || relayed);
     button->setToolTip(why);
@@ -166,8 +167,8 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     setReturnClicksDefault(false);
     setGeometryKey(QStringLiteral("TunerGeniusSetupGeometry"));
     theme::setContainer(this, QStringLiteral("canon/tunerGeniusSetup"));
-    setMinimumSize(720, 600); // the Device page
-    resize(820, 620);
+    setMinimumSize(720, 624); // the Device page
+    resize(820, 644);
     FramelessResizer::install(this);
     applyCanonSheet(bodyWidget(), [] {
         return GeniusSetup::styleSheet() + canonSpinArrowRules() + comboArrowRule()
@@ -312,8 +313,9 @@ void TunerGeniusSetupDialog::reload(const QString& doneMessage)
     m_probe.stop();
     if (!m_tuner || !m_tuner->isConnected()) {
         m_loaded = false;
-        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings. Without that, only the "
-                     "applet's power scale can be changed."), true);
+        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings. Without that, only "
+                     "Applet power scale and Supply radio tune carrier can be changed. The carrier "
+                     "choice is saved for direct use."), true);
         updateState();
         return;
     }
@@ -760,6 +762,26 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
         }
     });
     generalForm->addRow(tr("Applet power scale:"), scale);
+    // Also AetherSDR's own, and at once. TUNE ignores it while a radio relays the tuner.
+    auto* carrier = new QCheckBox(tr("Supply radio tune carrier"));
+    carrier->setObjectName(QStringLiteral("tgSetupSupplyTuneCarrier"));
+    carrier->setAccessibleName(carrier->text());
+    carrier->setToolTip(tr("TUNE starts the radio's tune carrier before the tuner's autotune. For a radio "
+                           "that is not a FlexRadio; not used while a FlexRadio relays the tuner. "
+                           "It changes at once, without Apply."));
+    carrier->setAccessibleDescription(carrier->toolTip());
+    const auto showCarrier = [carrier](bool on) {
+        const QSignalBlocker blocker(carrier);
+        carrier->setChecked(on);
+    };
+    showCarrier(TunerTuneCarrier::isSupplied());
+    TunerTuneCarrier::observe(carrier, showCarrier);
+    connect(carrier, &QCheckBox::toggled, this, [showCarrier](bool on) {
+        if (!TunerTuneCarrier::setSupplied(on)) {
+            showCarrier(!on); // it could not be saved
+        }
+    });
+    generalForm->addRow(carrier);
     left->addWidget(general);
 
     auto* ports = new QGroupBox(tr("Ports"));
@@ -1195,7 +1217,7 @@ void TunerGeniusSetupDialog::updateState()
         return;
     }
     const bool ready = m_loaded && !m_busy;
-    // All but the applet's power scale, which is AetherSDR's own.
+    // All but the applet power scale and the tune carrier, which are AetherSDR's own.
     for (QWidget* part : std::as_const(m_tunerParts)) {
         part->setEnabled(ready);
     }

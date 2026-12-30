@@ -111,6 +111,18 @@ bool wroteStoredPassword(const QString& password)
         && QKeychain::TestControl::pendingWrite->textData() == password;
 }
 
+// The fake job deletes itself only when it completes, so a write a case
+// leaves pending leaks under LeakSanitizer.
+void finishPendingWrite()
+{
+    QKeychain::WritePasswordJob* job = QKeychain::TestControl::pendingWrite;
+    QKeychain::TestControl::pendingWrite = nullptr;
+    if (job != nullptr) {
+        job->finish();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+}
+
 bool showsStatus(MqttApplet& applet, const QString& text)
 {
     for (QLabel* label : applet.findChildren<QLabel*>()) {
@@ -427,6 +439,7 @@ int main(int argc, char** argv)
             check(wroteStoredPassword(QStringLiteral("stored")) && passwordSpy.count() == 1
                       && passwordSpy.first().at(0).toString() == QStringLiteral("stored"),
                   "MQTT Settings did not save the password its keychain read loaded");
+            finishPendingWrite();
             check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("stored"),
                   "Apply must retain the current password for this session");
         }
@@ -449,6 +462,7 @@ int main(int argc, char** argv)
             check(wroteStoredPassword(QStringLiteral("typed")) && passwordSpy.count() == 1
                       && passwordSpy.first().at(0).toString() == QStringLiteral("typed"),
                   "MQTT Settings did not save the password the operator typed");
+            finishPendingWrite();
             check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("typed"),
                   "Apply must retain the current password for this session");
         }
@@ -465,6 +479,7 @@ int main(int argc, char** argv)
             clickApply(dialog);
             check(wroteStoredPassword(QStringLiteral("replacement")),
                   "a late read replaced a password set without a key event");
+            finishPendingWrite();
             check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("replacement"),
                   "Apply must retain the current password for this session");
         } else {

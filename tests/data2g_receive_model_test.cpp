@@ -7,6 +7,7 @@
 #include "data2g_test_signal.h"
 
 #include "models/Data2gReceiveModel.h"
+#include "TestSanitizerBuild.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -34,7 +35,15 @@ void check(bool ok, const char* what)
     std::fprintf(stderr, "FAIL: %s\n", what);
 }
 
-bool waitFor(const std::function<bool()>& done, int ms = 20000)
+// The sanitized worker decodes near real time, so a wait that spans a few
+// bursts of audio overruns 20 s on a busy runner. Only a failure waits longer.
+#ifdef AETHER_TEST_SANITIZED
+constexpr int kWaitMs = 60000;
+#else
+constexpr int kWaitMs = 20000;
+#endif
+
+bool waitFor(const std::function<bool()>& done, int ms = kWaitMs)
 {
     QDeadlineTimer deadline(ms);
     while (!done() && !deadline.hasExpired())

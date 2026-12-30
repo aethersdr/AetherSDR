@@ -4,6 +4,9 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
@@ -39,6 +42,7 @@
 #include "PanViewLockPolicy.h"
 #include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
+#include "WaterfallScrollback.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
@@ -72,6 +76,9 @@
 #include "models/Kxpa100RadioAssociation.h"
 #include "AtuPreTuneDialog.h"
 #include "models/Kat500TxController.h"
+#include "models/TgxlTxController.h"
+#include "core/TxKeyingMarker.h"
+#include <QPushButton>
 #include "HealthApplet.h"
 #include "ImageFileDialog.h"
 #include "MeterApplet.h"
@@ -103,9 +110,6 @@
 #include "core/SpotModeResolver.h"
 #include "core/LogManager.h"
 #include "core/ThemeManager.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "models/ProfileLoadPolicy.h"
 #include "models/RadioModel.h"
 #include "models/SliceLinkPolicy.h"
@@ -2012,12 +2016,15 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
             wireVfoTelemetry(targetVfo, s);
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
             // Parity with onSliceAdded: a deferred-attach slice can already
             // be in FDVU/FDVL when its pan finally lands (#4037 review).
             if (s->mode().startsWith("FDV")) {
                 activateFdvDisplay(sliceId);
             }
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+            if (m_radeV2 && m_radeV2->sliceId() == sliceId) { showRadeV2OnVfo(targetVfo); }
 #endif
         }
     }
@@ -2255,10 +2262,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
     auto updateDaxTxMode = [this]() {
         if (!m_radioModel.backendCapabilities().canTransmit) { return; }
         bool isDigital = false;
-        int txSliceId = -1;
         for (auto* sl : m_radioModel.slices()) {
             if (sl->isTxSlice()) {
-                txSliceId = sl->sliceId();
                 const QString& m = sl->mode();
                 isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
                           || m == "DFM"  || m == "NFM"  || m == "NT");
@@ -2287,18 +2292,6 @@ void MainWindow::onSliceAdded(SliceModel* s)
         }
 #else
         Q_UNUSED(isDigital);
-#endif
-
-#ifdef HAVE_RADE
-        // RADE mode should only route mic→RADEEngine when the TX slice IS
-        // the RADE slice.  Otherwise a RADE slice running on a non-TX slice
-        // would hijack voice TX on the actual TX slice.
-        if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()) {
-            m_audio->setRadeMode(txSliceId == m_radeSliceId);
-            syncRadeTransmitDax(txSliceId == m_radeSliceId);
-        }
-#else
-        Q_UNUSED(txSliceId);
 #endif
     };
     connect(s, &SliceModel::modeChanged, this, updateDaxTxMode);
@@ -2655,11 +2648,20 @@ void MainWindow::onSliceAdded(SliceModel* s)
         // (it falls back to the first isActive() slice).
         if (s->isTxSlice() || activeSlice() == s)
             updateKeyerAvailability();
-#ifdef HAVE_RADE
-        if (mode.startsWith("FDV"))
-            activateFdvDisplay(s->sliceId());
-        else if (m_fdvDisplaySliceId == s->sliceId())
+        // The FreeDV display and RAD2 share the VFO's status row, so whichever
+        // the slice leaves clears it before the one it enters writes to it.
+#ifdef HAVE_RADE_V2
+        if (!mode.startsWith("FDV") && m_fdvDisplaySliceId == s->sliceId()) {
             deactivateFdvDisplay();
+        }
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+        followRadeV2Mode(s);
+#endif
+#ifdef HAVE_RADE_V2
+        if (mode.startsWith("FDV")) {
+            activateFdvDisplay(s->sliceId());
+        }
 #endif
     });
 
@@ -2744,7 +2746,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
 
         wireVfoWidget(vfo, s);
 
-        // NR2/RN2/RADE are now wired permanently in wireVfoWidget — no
+        // NR2/RN2 are now wired permanently in wireVfoWidget — no
         // special handling needed here for active slice timing.
 
         // Show DIV button on dual-SCU radios (ModelCapabilities table, Principle I)
@@ -2753,16 +2755,19 @@ void MainWindow::onSliceAdded(SliceModel* s)
         wireVfoTelemetry(vfo, s);
     }
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     // Reconnect scenario: slice may already be in FDVU/FDVL when AetherSDR
     // connects. Pan-independent — runs even when the VFO is deferred.
     if (s->mode().startsWith("FDV"))
         activateFdvDisplay(s->sliceId());
 #endif
+#ifdef AETHER_ENABLE_RADE_V2
+    // The last session's mode is restored with the slice, so RAD2 arrives as it is.
+    followRadeV2Mode(s);
+#endif
 
-    // Refresh the split-pair visualization whenever this slice's TX role changes,
-    // so an externally-initiated split (rigctld / CAT / TCI / front panel) is
-    // reflected on the panadapter, not just GUI-initiated split. (#3726)
+    // The radio decides which slice holds TX, and a requested split shows only
+    // while its TX slice does (#3726).
     connect(s, &SliceModel::txSliceChanged, this, [this](bool) { updateSplitState(); });
 
     // Slice Link bookkeeping: the eligible-peer roster follows diversity and
@@ -2976,10 +2981,12 @@ void MainWindow::onSliceRemoved(int id)
         m_cquam->deactivate();
     }
 
-#ifdef HAVE_RADE
-    // If the RADE slice was closed, deactivate RADE
-    if (id == m_radeSliceId)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // The RAD2 slice was closed out from under us.
+    if (m_radeV2 && id == m_radeV2->sliceId())
+        m_radeV2->deactivate();
+#endif
+#ifdef HAVE_RADE_V2
     // If the FreeDV display slice was closed, deactivate the FDV display
     if (id == m_fdvDisplaySliceId)
         deactivateFdvDisplay();
@@ -3523,7 +3530,6 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     if (m_daxBridge && m_radioModel.backendCapabilities().hasDaxStreams) {
-        auto* panStream = m_radioModel.panStream();
         bool txSliceIsDigital = false;
 
         // Post-profile-load reconcile (#3305): reseed the slice→channel shadow
@@ -3551,10 +3557,7 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             if (channel < 1 || channel > 8) {
                 continue;
             }
-            if (panStream) {
-                panStream->acquireDaxChannel(
-                    channel, PanadapterStream::DaxConsumer::Bridge);
-            }
+            m_radioModel.acquireDaxChannel(channel, DaxConsumer::Bridge);
         }
 
         m_audio->setDaxTxMode(txSliceIsDigital);
@@ -3576,14 +3579,8 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             if (rate == 0) {
                 continue;
             }
-            const DaxIqModel::IqStream stream = iq.stream(channel);
-            if (stream.exists && stream.streamId != 0) {
-                if (m_radioModel.panStream()) {
-                    m_radioModel.panStream()->unregisterIqStream(stream.streamId);
-                }
-                m_radioModel.daxIqModel().removeStream(channel);
-                m_radioModel.daxIqModel().handleStreamRemoved(stream.streamId);
-            }
+            // A saved preference cannot displace a current IQ owner.
+            if (iq.stream(channel).exists || iq.createPending(channel)) { continue; }
             iq.setSampleRate(channel, rate);
             iq.createStream(channel);
         }
@@ -3981,6 +3978,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
         dst->setWfBlankerEnabled(src->wfBlankerEnabled());
         dst->setWfBlankerThreshold(src->wfBlankerThreshold());
         dst->setWfBlankerMode(src->wfBlankerMode());
+        dst->setWfScrollbackMinutes(src->wfScrollbackMinutes());
+        dst->setWfScrollbackEnabled(src->wfScrollbackEnabled());
 
         // ── BACKGROUND ────────────────────────────────────────────────────
         // "none" is the persisted spelling for background-off; an empty path is
@@ -4102,6 +4101,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
                 dst->backgroundOpacity(), dst->freqGridSpacing(),
                 dst->backgroundFillColor(), dst->freqScaleFontPt(),
                 dst->fftSmoothing(), dst->fftDecombHz());
+            dstMenu->syncWaterfallScrollback(dst->wfScrollbackEnabled(),
+                                             dst->wfScrollbackMinutes());
         }
         ++result.cloned;
         result.held += hold ? 1 : 0;
@@ -5646,6 +5647,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     connect(menu, &SpectrumOverlayMenu::wfBlankerThresholdChanged,
             sw, &SpectrumWidget::setWfBlankerThreshold,
             Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackEnabledChanged,
+            sw, &SpectrumWidget::setWfScrollbackEnabled,
+            Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackMinutesChanged,
+            sw, &SpectrumWidget::setWfScrollbackMinutes,
+            Qt::UniqueConnection);
     connect(menu, &SpectrumOverlayMenu::backgroundImageRequested,
             sw, [sw] {
         const QPointer<SpectrumWidget> spectrum(sw);
@@ -5723,6 +5730,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);
+        sw->setWfScrollbackMinutes(WaterfallScrollback::kDefaultMinutes);
+        sw->setWfScrollbackEnabled(true);
         sw->setShowCursorFreq(false);
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
@@ -5807,6 +5816,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                                   QColor(0x00, 0xe5, 0xff), 100);
         menu->syncExtraDisplaySettings(false, 1.15f, 80, 0,
                                        QColor(0x0a, 0x0a, 0x14), 8, 0, 0);
+        menu->syncWaterfallScrollback(sw->wfScrollbackEnabled(),
+                                      sw->wfScrollbackMinutes());
     });
     connect(menu, &SpectrumOverlayMenu::displaySettingsCloneRequested,
             this, [this, applet, sw] {
@@ -6121,13 +6132,11 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             return;
         if (!s) return;
 
-        // FreeDV spots imply RADE — activate the RADE engine on this slice
-        // (sets DIGU/DIGL by band convention + starts the OFDM modem) rather
-        // than landing on a plain digital mode. Without HAVE_RADE the build
-        // can't run the modem, so fall through to the regular mode-set. (#1846)
-#ifdef HAVE_RADE
-        if (it->source == "FreeDV") {
-            activateRADE(s->sliceId());
+        // FreeDV spots imply RADE: select RAD2 rather than landing on a plain
+        // digital mode. Where RAD2 is not offered, fall through to the regular
+        // mode-set. (#1846)
+#ifdef AETHER_ENABLE_RADE_V2
+        if (it->source == "FreeDV" && selectRad2(s)) {
             return;
         }
 #endif
@@ -6932,11 +6941,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
 
     // SWAP — swap RX and TX frequencies (keep TX/RX assignments)
-    connect(w, &VfoWidget::swapRequested, this, [this]() {
-        if (!m_splitActive || m_splitRxSliceId < 0 || m_splitTxSliceId < 0) return;
-        auto* rx = m_radioModel.slice(m_splitRxSliceId);
-        auto* tx = m_radioModel.slice(m_splitTxSliceId);
-        if (!rx || !tx) return;
+    connect(w, &VfoWidget::swapRequested, this, [this, sliceId]() {
+        SliceModel* rx = nullptr;
+        SliceModel* tx = nullptr;
+        if (!splitPairForSlice(sliceId, rx, tx)) return;
         const double rxFreq = rx->frequency();
         const double txFreq = tx->frequency();
         applyTuneRequest(rx, txFreq, TuneIntent::IncrementalTune,
@@ -6955,25 +6963,13 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // Split toggle — per-widget, slice-aware (#328)
     connect(w, &VfoWidget::splitToggled, this, [this, sliceId]() {
-        if (!m_splitActive) {
-            enterSplit(sliceId);
-        } else if (sliceId == m_splitRxSliceId) {
-            // Clicking SPLIT on the RX VFO again → disable split, destroy TX slice
-            disableSplit();
-        }
+        toggleSplit(sliceId, /*fromBadge=*/true);
     });
 
     // Client-side DSP toggles (NR2 / NR4 / MNR / BNR / DFNR / RN2) used
     // to live on the VFO DSP grid; they were removed from there in
     // favour of the spectrum overlay menu and the AetherDSP applet, so
     // the per-VFO connect block that handled them is gone.
-
-#ifdef HAVE_RADE
-    connect(w, &VfoWidget::radeActivated, this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
 
     connect(w, &VfoWidget::cquamToggled, this, [this](bool on, int sliceId) {
         m_cquam->setForSlice(sliceId, on);
@@ -7138,7 +7134,7 @@ void MainWindow::applyZeroBeatAvailability()
     target->setZeroBeatUnavailableReason(reason);
 }
 
-// wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
+// wireActiveVfoSignals removed — NR2/RN2 are now wired permanently
 // in wireVfoWidget() so connections survive focus switches (#227).
 
 
@@ -7476,6 +7472,61 @@ void MainWindow::wireMeters()
     // fresh, since the socket is polled at 1 Hz (#625).
     m_appletPanel->tunerApplet()->setTunerModel(&m_radioModel.tunerModel());
     m_appletPanel->tunerApplet()->setMeterModel(&m_radioModel.meterModel());
+
+    m_tgxlTxController = new TgxlTxController(&m_radioModel, &m_radioModel.tunerModel(), this);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneRequested, this, [this]() {
+        if (!m_tgxlTxController) {
+            return;
+        }
+        const std::shared_ptr<TxController> controller = m_radioModel.localTxController();
+        const TxController::Input input = controller
+            ? controller->captureProgram(TxController::Activity::Tune)
+            : TxController::Input{};
+        (void)m_tgxlTxController->start(input);
+    });
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneCancelRequested, this, [this]() {
+        if (m_tgxlTxController) {
+            m_tgxlTxController->cancel();
+        }
+    });
+    connect(m_tgxlTxController, &TgxlTxController::busyChanged,
+            m_appletPanel->tunerApplet(), &TunerApplet::setCarrierTuneActive);
+    connect(m_tgxlTxController, &TgxlTxController::cancelStarted,
+            m_appletPanel->tunerApplet(), &TunerApplet::notifyCarrierTuneCanceled);
+    connect(m_tgxlTxController, &TgxlTxController::noticeRaised,
+            m_appletPanel->tunerApplet(), &TunerApplet::showCarrierTuneNotice);
+    for (QPushButton* tuneBtn : m_appletPanel->tunerApplet()->tuneButtons()) {
+        registerTxKeyingAction(tuneBtn, [this](const std::shared_ptr<TxController>& controller,
+            const QString& action, const QString&) -> TxKeyingAction::Prepared {
+            auto* tuner = m_appletPanel ? m_appletPanel->tunerApplet() : nullptr;
+            if (!tuner || !controller || !controller->belongsTo(&m_radioModel)
+                || (action != QLatin1String("click") && action != QLatin1String("toggle"))) {
+                return {};
+            }
+            if (tuner->isTuneBusy()) {
+                // Fix STOP intent at preparation: if the tune finishes before
+                // the deferred action runs, this must never start a new tune.
+                const QPointer<TunerApplet> guardedTuner(tuner);
+                return [guardedTuner]() {
+                    if (guardedTuner && guardedTuner->isTuneBusy()) {
+                        guardedTuner->activateTuneControl();
+                    }
+                };
+            }
+            if (!tuner->usesCarrierTune()) {
+                // Legacy TGXL autotune (radio-relayed or TGXL-interlock PTT)
+                // has no TxController-scoped admission/revocation yet; refuse
+                // bridge starts on that path until it has an owner.
+                return {};
+            }
+            const TxController::Input input = controller->captureProgram(TxController::Activity::Tune);
+            return [this, input]() {
+                if (m_tgxlTxController) {
+                    (void)m_tgxlTxController->start(input);
+                }
+            };
+        });
+    }
 
     // ── Tuner: what is feeding port A ───────────────────────────────────
     // The TGXL's status says nothing about each port's source, so the
@@ -9277,6 +9328,36 @@ AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model
 }
 
 } // namespace
+
+void MainWindow::toggleSplit(int sliceId, bool fromBadge)
+{
+    using Kind = AetherSDR::SplitPairs::ToggleAction::Kind;
+    const auto action = AetherSDR::SplitPairs::toggle(splitPairSlices(), liveSplitPairs(),
+        {sliceId, fromBadge, m_splitActive, m_splitRxSliceId, m_radioModel.isRadioTransmitting()});
+    switch (action.kind) {
+    case Kind::Nothing:
+        return;
+    case Kind::Enter:
+        enterSplit(sliceId);
+        return;
+    case Kind::EndGui:
+        disableSplit();
+        return;
+    case Kind::RefusedKeyed:
+        showPanadapterInterlockNotification(tr("Split can't end while transmitting."),
+                                            QStringLiteral("split-keyed"));
+        return;
+    case Kind::EndClient:
+        m_radioModel.endClientSplit(m_radioModel.slice(action.rxId), m_radioModel.slice(action.txId),
+            [self = QPointer<MainWindow>(this)] {
+                if (!self) { return; }
+                self->showPanadapterInterlockNotification(
+                    tr("Split not ended: the radio kept transmit on the split slice."),
+                    QStringLiteral("split-end-refused"));
+            });
+        return;
+    }
+}
 
 void MainWindow::enterSplit(int rxSliceId, std::optional<double> offsetMhz)
 {

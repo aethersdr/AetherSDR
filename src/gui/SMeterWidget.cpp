@@ -487,6 +487,7 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
     m_paCurrent = live.m_paCurrent;
     m_paVoltage = live.m_paVoltage;
     m_transmitting = transmitting;
+    setTxPowerQualifier(live.m_txQualifier);  // an estimate is marked, its SWR hidden
 
     const bool sourceChanged = m_relativeLevel != live.m_relativeLevel
         || m_relativeReceiver != live.m_relativeReceiver;

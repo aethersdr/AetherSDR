@@ -457,12 +457,17 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         });
         connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
-        // it was this client that asked for the tune.
+        // it was this client that asked for the tune. Emit alertReceived for
+        // every non-empty frame so rapid identical completions are not dropped.
         connect(m_directConn, &TgxlConnection::alertChanged, this,
                 [this](const QString& text) {
-            if (m_alert == text) return;
-            m_alert = text;
-            emit alertChanged(m_alert);
+            if (m_alert != text) {
+                m_alert = text;
+                emit alertChanged(m_alert);
+            }
+            if (!text.isEmpty()) {
+                emit alertReceived(text);
+            }
         });
         connect(m_directConn, &TgxlConnection::antennaNamesChanged,
                 this, &TunerModel::antennaNamesChanged);
@@ -488,6 +493,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 m_havePortInfo = false;
                 m_portA = {};
                 m_portB = {};
+                m_activePort = 1;
                 emit portsChanged();
             }
         });
@@ -505,22 +511,56 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 [this](const QMap<QString, QString>& kvs) {
             applyDirectState(kvs);
             if (kvs.contains(QStringLiteral("modeA"))
-                || kvs.contains(QStringLiteral("modeB"))) {
+                || kvs.contains(QStringLiteral("modeB"))
+                || kvs.contains(QStringLiteral("freqA"))
+                || kvs.contains(QStringLiteral("freqB"))) {
                 auto readPort = [&kvs](QChar side) {
                     TunerPortInfo p;
-                    p.live = kvs.value(QStringLiteral("mode%1").arg(side)) == QLatin1String("1");
+                    bool modeOk = false;
+                    const int mode = kvs.value(QStringLiteral("mode%1").arg(side)).toInt(&modeOk);
+                    p.mode = (modeOk && mode >= 0) ? mode : 0;
                     p.source = kvs.value(QStringLiteral("flex%1").arg(side));
-                    p.freqKhz = kvs.value(QStringLiteral("freq%1").arg(side)).toDouble();
+                    bool freqOk = false;
+                    const double freqKhz = kvs.value(QStringLiteral("freq%1").arg(side)).toDouble(&freqOk);
+                    p.freqKhz = (freqOk && std::isfinite(freqKhz) && freqKhz > 0.0) ? freqKhz : 0.0;
+                    // modeX==1 is Flex LAN integration. Non-Flex band sources
+                    // (e.g. CAT/CI-V) report a different modeX while still
+                    // supplying a live freqX in kHz.
+                    p.live = (p.mode == 1) || p.freqKhz > 0.0;
                     p.ptt = kvs.value(QStringLiteral("ptt%1").arg(side)) == QLatin1String("1");
+                    p.bypassed = kvs.value(QStringLiteral("bypass%1").arg(side)) == QLatin1String("1");
                     return p;
                 };
                 const TunerPortInfo a = readPort(QLatin1Char('A'));
                 const TunerPortInfo b = readPort(QLatin1Char('B'));
+                int activePort = m_activePort;
+                if (const auto it = kvs.constFind(QStringLiteral("active")); it != kvs.cend()) {
+                    bool ok = false;
+                    const int parsed = it->toInt(&ok);
+                    if (ok && (parsed == 1 || parsed == 2)) {
+                        activePort = parsed;
+                    }
+                }
                 const bool first = !m_havePortInfo;
-                if (first || a != m_portA || b != m_portB) {
+                if (first || a != m_portA || b != m_portB || activePort != m_activePort) {
                     m_portA = a;
                     m_portB = b;
+                    m_activePort = activePort;
                     m_havePortInfo = true;
+                    qCDebug(lcTuner) << "TunerModel: direct ports"
+                                     << "active=" << m_activePort
+                                     << "A(mode=" << a.mode
+                                     << "band=" << kvs.value(QStringLiteral("bandA"))
+                                     << "freqKhz=" << a.freqKhz
+                                     << "byp=" << a.bypassed
+                                     << "flex=" << (a.source.trimmed().isEmpty() ? "empty" : "set")
+                                     << "ptt=" << a.ptt << ")"
+                                     << "B(mode=" << b.mode
+                                     << "band=" << kvs.value(QStringLiteral("bandB"))
+                                     << "freqKhz=" << b.freqKhz
+                                     << "byp=" << b.bypassed
+                                     << "flex=" << (b.source.trimmed().isEmpty() ? "empty" : "set")
+                                     << "ptt=" << b.ptt << ")";
                     emit portsChanged();
                 }
                 // The direct status carries keying for both ports too, so the

@@ -882,6 +882,38 @@ void meters()
                relative.accessibleDescription().toStdString());
     }
 
+    // The S-Meter Settings previews mirror the live meter: they carry its qualifier too.
+    {
+        SMeterWidget live;
+        live.setTransmitting(true);
+        live.setTxMeters(100.0f, 2.5f);
+        live.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        SMeterWidget preview;
+        preview.setTxMode(QStringLiteral("SWR"));
+        preview.mirrorReadings(live, true);
+        report("preview: the mirrored meter carries the live meter's qualifier",
+               preview.txPowerQualifier() == TxPowerQualifier::Estimated);
+        report("preview: no SWR is shown under the mirrored qualifier",
+               preview.accessibleValueText()
+                   == QStringLiteral("Transmit SWR not shown: the radio measures it at the amplifier input"),
+               preview.accessibleValueText().toStdString());
+        preview.setTxMode(QStringLiteral("Power"));
+        preview.resize(300, 120);
+        preview.grab();
+        report("preview: Power marks the mirrored estimate",
+               preview.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
+               && preview.toolTip().contains(QStringLiteral("not measured"))
+               && !preview.estLabelBoxForTest().isEmpty(),
+               preview.accessibleValueText().toStdString());
+        live.setTxPowerQualifier(TxPowerQualifier::None);
+        preview.mirrorReadings(live, true);
+        report("preview: clearing the live qualifier clears the preview's (control)",
+               preview.txPowerQualifier() == TxPowerQualifier::None
+               && preview.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
+               && preview.toolTip().isEmpty(),
+               preview.accessibleValueText().toStdString());
+    }
+
     CrossNeedleMeterWidget cross;
     cross.setTransmitting(true);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);

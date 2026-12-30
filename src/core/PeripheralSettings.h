@@ -157,6 +157,9 @@ public:
     static bool setDeviceObject(const QString& device, const QJsonObject& value)
     {
         migrateLegacy();
+        // The update edits the file's value: a change still held for a save
+        // retry goes to the file first, or the update would drop it.
+        AppSettings::instance().save();
         return AppSettings::instance().updateAppRow(
             QString::fromLatin1(kRootKey), [&device, &value](const QString& stored) {
                 QJsonObject root = QJsonDocument::fromJson(stored.toUtf8()).object();

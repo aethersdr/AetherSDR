@@ -2064,6 +2064,7 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000},
         {QStringLiteral("RTTY"), -6000, -10, 10, 6000, 20, 12000}}, kRttyToneMarginHz};
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
+    c.sliceAudioControl = std::nullopt;
     {
         using Feature = ReceiveDspControl::Feature;
         ReceiveDspControl dsp;

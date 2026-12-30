@@ -47,6 +47,7 @@ public:
         engine.m_rxSinkProducerRate = 24000;
         ++engine.m_rxSinkGeneration;
     }
+    static void markSinkOpen(AudioEngine& engine) { engine.m_rxOutputOpen = true; }
     static void dispatchRateChange(AudioEngine& engine)
     {
         QCoreApplication::sendPostedEvents(&engine, QEvent::MetaCall);
@@ -144,9 +145,9 @@ public:
     {
         return engine.m_cwRecordSidetone->sampleRateHz();
     }
-    static double radeSourceRate(const AudioEngine& engine)
+    static double decodedSourceRate(const AudioEngine& engine)
     {
-        return engine.m_radeRxResampler ? engine.m_radeRxResampler->srcRate() : 24000.0;
+        return engine.m_decodedRxResampler ? engine.m_decodedRxResampler->srcRate() : 24000.0;
     }
 };
 } // namespace AetherSDR
@@ -607,7 +608,14 @@ void negotiationOpenFailure()
         producer.start(PcmPurpose::Speaker, -1, {48000, PcmLayout::Stereo});
         feed(fixture.engine, producer, tone(48000, 480));
         const qsizetype queued = AudioEngineRatesTestAccess::rawBytes(fixture.engine);
+        AudioEngineRatesTestAccess::markSinkOpen(fixture.engine);
+        QList<bool> openReports;
+        QObject::connect(&fixture.engine, &AudioEngine::rxOutputOpenChanged, &fixture.engine,
+                         [&openReports](bool open) { openReports.append(open); });
         fixture.dispatch();
+        check(openReports == (recoverable ? QList<bool>{} : QList<bool>{false}),
+              "a speaker reopen reports a close only when it fails");
+        QObject::disconnect(&fixture.engine, &AudioEngine::rxOutputOpenChanged, nullptr, nullptr);
         check(fixture.requestedRates == QList<int>({48000, 24000}),
               "failed speaker renegotiation retries the previous policy exactly once");
         check(AudioEngineRatesTestAccess::hasSink(fixture.engine) == recoverable
@@ -903,8 +911,56 @@ void transitionsAndRejection()
           "replacement producer is accepted after prior lease revocation");
 }
 
+void speakerBurstRecovery(int capMs, int expectedPrefillMs)
+{
+    constexpr int kRate = 24000;
+    constexpr int kBlock = 128;
+    constexpr qsizetype kPeriod = kRate / 50 * kFrameBytes;
+    Fixture fixture(kRate);
+    fixture.engine.setRxBufferCapMs(100);
+    fixture.engine.setReceiveJitterBuffer(90, 0);
+    fixture.engine.setRxBufferCapMs(capMs);
+    PcmProducer producer;
+    producer.start(PcmPurpose::Speaker, -1, {kRate, PcmLayout::Stereo});
+    for (int tick = 0; tick < 220; ++tick) {
+        fixture.tick();
+    }
+    check(fixture.engine.rxBufferUnderrunCount() == 0,
+          "waiting for the first packet is not speaker starvation");
+
+    // Release one device period at a time, through 80 ms at the default cap.
+    const int blocks = (expectedPrefillMs * kRate / 1000 + kBlock - 1) / kBlock;
+    const qsizetype burst = blocks * kBlock * kFrameBytes;
+    const auto drain = [&](qsizetype queued) {
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine, burst - queued, queued);
+    };
+    for (int block = 0; block < blocks; ++block) {
+        feed(fixture.engine, producer, tone(kRate, kBlock, block * kBlock));
+        drain(0);
+        check(fixture.output.size() == (block + 1 == blocks ? burst : 0),
+              "start only when enough complete stereo blocks are queued");
+    }
+    for (int elapsed = 20; elapsed < expectedPrefillMs; elapsed += 20) {
+        drain(burst - elapsed / 20 * kPeriod);
+    }
+    check(fixture.engine.rxBufferUnderrunCount() == 0,
+          "device audio covers a burst gap without restarting prefill");
+    drain(0);
+    drain(0);
+    feed(fixture.engine, producer, tone(kRate, kBlock));
+    drain(0);
+    check(fixture.engine.rxBufferUnderrunCount() == 1 && fixture.output.size() == burst,
+          "count starvation once and hold a lone 5 ms block during recovery");
+    feed(fixture.engine, producer, tone(kRate, (blocks - 1) * kBlock, kBlock));
+    drain(0);
+    check(fixture.output.size() == 2 * burst, "resume with all samples after refill");
+}
+
 void queueBudgetsAndDeviceTransitions()
 {
+    speakerBurstRecovery(50, 40);
+    speakerBurstRecovery(100, 90);
+    speakerBurstRecovery(400, 90);
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         fixture.engine.setReceiveJitterBuffer(200, 400);
@@ -934,6 +990,9 @@ void queueBudgetsAndDeviceTransitions()
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         const quint64 before = fixture.engine.rxBufferUnderrunCount();
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before,
+              "an open speaker awaiting its first write cannot underrun");
         AudioEngineRatesTestAccess::drainWithPlayback(
             fixture.engine, rate / 100 * kFrameBytes, rate / 10 * kFrameBytes);
         check(fixture.engine.rxBufferUnderrunCount() == before,
@@ -942,6 +1001,24 @@ void queueBudgetsAndDeviceTransitions()
             fixture.engine, rate / 100 * kFrameBytes, 0);
         check(fixture.engine.rxBufferUnderrunCount() == before + 1,
               "empty software and empty playback sink still increments underrun count");
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 1,
+              "empty polls during the same interruption count only once");
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {rate, PcmLayout::Stereo});
+        feed(fixture.engine, producer, tone(rate, rate / 100));
+        fixture.tick();
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 2,
+              "a successful write re-arms underrun reporting");
+        feed(fixture.engine, producer, tone(rate, rate / 100));
+        fixture.tick();
+        producer.invalidate();
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, rate / 100 * kFrameBytes);
+        fixture.tick();
+        check(fixture.engine.rxBufferUnderrunCount() == before + 2,
+              "retiring a speaker stream is not an interruption");
     }
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
@@ -1949,27 +2026,27 @@ void fixedProcessingDomains()
         check(AudioEngineRatesTestAccess::recordedCwRate(fixture.engine) == 24000,
               "CW recorder generator retains its fixed 24 kHz contract");
         const qsizetype before = fixture.output.data().size();
-        // Different tones in L and R (C-QUAM stereo shares this path), so a
+        // Different tones in L and R (C-QUAM stereo uses this path), so a
         // downmix or a crossed channel would show.
         for (int tick = 0; tick < 100; ++tick) {
             fixture.engine.feedDecodedSpeech(bytes(tone(24000, 240, tick * 240, 1000, 2300)));
             fixture.tick();
         }
         fixture.finish();
-        const QByteArray rade = fixture.output.data().mid(before);
-        const double leftWanted = amplitude(rade, deviceRate, 0, 1000);
-        const double rightWanted = amplitude(rade, deviceRate, 1, 2300);
-        const double leftLeak = amplitude(rade, deviceRate, 0, 2300);
-        const double rightLeak = amplitude(rade, deviceRate, 1, 1000);
+        const QByteArray decoded = fixture.output.data().mid(before);
+        const double leftWanted = amplitude(decoded, deviceRate, 0, 1000);
+        const double rightWanted = amplitude(decoded, deviceRate, 1, 2300);
+        const double leftLeak = amplitude(decoded, deviceRate, 0, 2300);
+        const double rightLeak = amplitude(decoded, deviceRate, 1, 1000);
         std::printf("decoded overlay device=%d frames=%lld L1000=%f R2300=%f L2300=%f R1000=%f\n",
-                    deviceRate, static_cast<long long>(rade.size() / kFrameBytes),
+                    deviceRate, static_cast<long long>(decoded.size() / kFrameBytes),
                     leftWanted, rightWanted, leftLeak, rightLeak);
-        check(std::abs(rade.size() / kFrameBytes - deviceRate) <= 512 && leftWanted > 0.20,
-              "RADE speech remains 24 kHz and resamples directly to the device");
+        check(std::abs(decoded.size() / kFrameBytes - deviceRate) <= 512 && leftWanted > 0.20,
+              "decoded overlay remains 24 kHz and resamples directly to the device");
         check(rightWanted > 0.11 && leftLeak < 0.01 && rightLeak < 0.01,
               "decoded overlay keeps L and R separate through the device resampler");
-        check(AudioEngineRatesTestAccess::radeSourceRate(fixture.engine) == 24000.0,
-              "RADE resampler never adopts main producer's 48 kHz rate");
+        check(AudioEngineRatesTestAccess::decodedSourceRate(fixture.engine) == 24000.0,
+              "decoded overlay resampler never adopts main producer's 48 kHz rate");
     }
 }
 

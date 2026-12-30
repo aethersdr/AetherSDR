@@ -152,6 +152,15 @@ struct IcomCivBackendTestAccess {
         }
         return out;
     }
+    static void setRestoring(IcomCivBackend& b, bool restoring)
+    {
+        b.m_dualRestoring = restoring;
+    }
+    static void setStandby(IcomCivBackend& b, bool standby)
+    {
+        b.m_standbyPhase = standby ? IcomCivBackend::StandbyPhase::ReadSetting
+                                   : IcomCivBackend::StandbyPhase::Idle;
+    }
     static void forget(IcomCivBackend& b)
     {
         b.m_civTrace.clear();
@@ -2937,8 +2946,19 @@ void testCwProfileQualification()
         const RadioCapabilities caps = backend.capabilities();
         const bool enabled = model.civAddress != 0xBA;
         check(caps.hasRadioSideCwKeyer == enabled && caps.cwTextMaxMessageChars == 30
-                  && caps.cwTextMinWpm == 6 && caps.cwTextMaxWpm == 48,
-              (name + " CWK availability and limits").c_str());
+                  && caps.cwTextMinWpm == 6 && caps.cwTextMaxWpm == 48
+                  && caps.cwTextHasStoredMacros == enabled
+                  && caps.cwStoredMacrosControl.has_value() == enabled
+                  && (!enabled || (caps.cwStoredMacrosControl->slotCount == 8
+                                   && caps.cwStoredMacrosControl->maxMacroChars == 30
+                                   && caps.cwStoredMacrosControl->memoryPrefix == QStringLiteral("M")
+                                   && caps.cwStoredMacrosControl->allowedCharacters.contains(QLatin1Char('*'))
+                                   && !caps.cwStoredMacrosControl->allowedCharacters.contains(QLatin1Char('+'))
+                                   && caps.cwStoredMacrosControl->lazyLoad
+                                   && !caps.cwStoredMacrosControl->supportsDelay
+                                   && !caps.cwStoredMacrosControl->supportsQsk
+                                   && !caps.cwStoredMacrosControl->supportsSpeedStep)),
+              (name + " CWK availability, stored-macro shape, and limits").c_str());
         const auto expected = enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
         check(backend.requestTransmitControl({Field::CwSpeed, 28}) == expected
                   && backend.requestTransmitControl({Field::CwBreakIn, true}) == expected,
@@ -2990,6 +3010,181 @@ void testCwTextLimits()
     const auto sent = writes(Access::issued(backend), cmd::kCwMessage, std::nullopt);
     check(sent.size() == 1 && sent.front().data.size() == 30,
           "as exactly one bounded command 17 frame");
+}
+
+void testCwMemoryKeyerLazyPollingAndWrites()
+{
+    using Field = CwTextRequest::Field;
+    for (const IcomModel& model : knownModels()) {
+        IcomCivBackend backend;
+        const std::string name(model.name);
+        Access::prepare(backend, name.c_str());
+        const bool enabled = model.civAddress != 0xBA;
+
+        // Lazy polling: connecting never emits 1A 02 frames on its own.
+        check(writes(Access::issued(backend), cmd::kSetting, settingSub::kKeyerMemory).empty(),
+              (name + " emits no 1A 02 frames before lazy refresh").c_str());
+
+        const ReceiveDispatch refresh = backend.requestCwTextControl(
+            {Field::RefreshMacros}, {{}, false}, [] { return true; });
+        check(refresh == (enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported),
+              (name + " RefreshMacros follows CWK availability").c_str());
+        if (!enabled) {
+            check(Access::issued(backend).empty(),
+                  "receive-only IC-7110 emits no 1A 02 frames on RefreshMacros");
+            continue;
+        }
+        const auto issued = Access::issued(backend);
+        const auto memReads = writes(issued, cmd::kSetting, settingSub::kKeyerMemory);
+        check(memReads.size() == 8, (name + " RefreshMacros queues 8 1A 02 reads").c_str());
+        bool slotsMatch = memReads.size() == 8;
+        for (std::size_t i = 0; i < memReads.size(); ++i) {
+            slotsMatch = slotsMatch && memReads[i].to == model.civAddress
+                && memReads[i].data == std::vector<std::uint8_t>{static_cast<std::uint8_t>(i + 1)};
+        }
+        check(slotsMatch, (name + " 1A 02 reads address M1..M8 in order").c_str());
+    }
+
+    // The storage format is wider than a single outbound CW message.
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7610");
+    QVector<CwxStatusDelta> observed;
+    QObject::connect(&backend, &IRadioBackend::cwxStatusObserved,
+                     [&observed](const CwxStatusDelta& delta) { observed.push_back(delta); });
+
+    std::vector<std::uint8_t> longPayload{0x01};
+    const std::string longMsg = "CQ CQ CQ DE K3SF K3SF K3SF PSE K EXTRA TEXT";
+    longPayload.insert(longPayload.end(), longMsg.begin(), longMsg.end());
+    Access::deliver(backend, frame(cmd::kSetting, settingSub::kKeyerMemory, longPayload));
+    check(observed.size() == 1
+              && observed.back().macros.value(QStringLiteral("macro1"))
+                     == std::pair<int, QString>{0, QString::fromStdString(longMsg)},
+          "1A 02 readback preserves the entire memory beyond the 30-character send limit");
+
+    Access::deliver(backend, frame(cmd::kSetting, settingSub::kKeyerMemory, {0x08, ' '}));
+    check(observed.size() == 2
+              && observed.back().macros.value(QStringLiteral("macro8"))
+                     == std::pair<int, QString>{7, QString()},
+          "1A 02 space-only readback clears slot M8");
+
+    Access::forget(backend);
+    const QString oversized = QStringLiteral("cq de k3sf k3sf k3sf pse k 1234567890");
+    check(backend.requestCwTextControl({Field::SaveMacro, 0, oversized}, {{}, false},
+                                       [] { return true; }) == ReceiveDispatch::Unsupported
+              && Access::issued(backend).empty(),
+          "a long save is refused without emitting a shortened write");
+    const ReceiveDispatch saveOk = backend.requestCwTextControl(
+        {Field::SaveMacro, 0, oversized.left(30)}, {{}, false}, [] { return true; });
+    check(saveOk == ReceiveDispatch::Dispatched,
+          "SaveMacro on M1 dispatches via 1A 02");
+    const auto saveFrames = writes(Access::issued(backend), cmd::kSetting, settingSub::kKeyerMemory);
+    std::vector<std::uint8_t> expectedWrite{0x01};
+    const std::string expectedText = "CQ DE K3SF K3SF K3SF PSE K 123";
+    expectedWrite.insert(expectedWrite.end(), expectedText.begin(), expectedText.end());
+    check(saveFrames.size() == 2 && saveFrames[0].data == expectedWrite
+              && saveFrames[1].data == std::vector<std::uint8_t>{0x01},
+          "a 30-character SaveMacro uppercases and schedules 1A 02 readback");
+
+    Access::forget(backend);
+    check(backend.requestCwTextControl({Field::SaveMacro, 8, QStringLiteral("CQ")}, {{}, false},
+                                       [] { return true; }) == ReceiveDispatch::Unsupported
+              && backend.requestCwTextControl({Field::SaveMacro, 0, QStringLiteral("CQ!")}, {{}, false},
+                                              [] { return true; }) == ReceiveDispatch::Unsupported
+              && backend.requestCwTextControl({Field::SaveMacro, 0, QStringLiteral("CQ")}, {{}, true},
+                                              [] { return true; }) == ReceiveDispatch::Unsupported
+              && Access::issued(backend).empty(),
+          "SaveMacro rejects slot >= 8, unsupported characters, and keying commands");
+
+    const auto cannotSave = [&backend] {
+        return backend.requestCwTextControl({Field::SaveMacro, 0, QStringLiteral("CQ")}, {{}, false},
+                                            [] { return true; }) == ReceiveDispatch::Unsupported
+            && Access::issued(backend).empty();
+    };
+    Access::setRestoring(backend, true);
+    check(cannotSave(), "a restore cannot report a dropped memory write as dispatched");
+    Access::setRestoring(backend, false);
+    Access::setStandby(backend, true);
+    check(cannotSave(), "standby cannot report a dropped memory write as dispatched");
+    Access::setStandby(backend, false);
+
+    // End-to-end lazy reads and refusals through the real model and CI-V scheduler.
+    RadioModel radio;
+    auto owned = std::make_unique<IcomCivBackend>();
+    IcomCivBackend* raw = owned.get();
+    Access::prepare(*raw, "IC-7610");
+    radio.setBackendForTest(std::move(owned), QStringLiteral("icom"));
+    SliceDelta cwSlice;
+    cwSlice.frequency = 7.020;
+    cwSlice.mode = QStringLiteral("CW");
+    cwSlice.panId = QStringLiteral("0");
+    cwSlice.txSlice = true;
+    radio.emitBackendSliceChangedForTest(0, cwSlice);
+    emit raw->capabilitiesChanged();
+    Access::forget(*raw);
+
+    // Pressing F1 before lazy load triggers RefreshMacros and emits rejection without keying.
+    QString rejected;
+    QObject::connect(&radio.cwxModel(), &CwxModel::requestRejected,
+                     [&rejected](const QString& reason) { rejected = reason; });
+    radio.cwxModel().sendMacro(1);
+    check(!rejected.isEmpty()
+              && writes(Access::issued(*raw), cmd::kSetting, settingSub::kKeyerMemory).size() == 8
+              && writes(Access::issued(*raw), cmd::kCwMessage, std::nullopt).empty(),
+          "F1 before lazy load triggers 1A 02 refresh without keying TX");
+
+    Access::forget(*raw);
+    const std::vector<std::uint8_t> m1Reply{0x01, 'C', 'Q', ' ', 'D', 'E', ' ', 'K', '3', 'S', 'F'};
+    Access::deliver(*raw, frame(cmd::kSetting, settingSub::kKeyerMemory, m1Reply));
+    CwxModel& keyer = radio.cwxModel();
+    check(keyer.macro(0) == QLatin1String("CQ DE K3SF") && keyer.macroLoaded(0)
+              && !keyer.macroLoaded(7) && !keyer.macrosLoaded(),
+          "M1 reaches the model without declaring missing slots loaded");
+    rejected.clear();
+    keyer.saveMacro(7, QStringLiteral("E"));
+    check(!rejected.isEmpty() && Access::issued(*raw).empty(),
+          "an unread slot cannot be overwritten");
+    rejected.clear();
+    keyer.sendMacro(8);
+    check(!rejected.isEmpty()
+              && writes(Access::issued(*raw), cmd::kSetting, settingSub::kKeyerMemory).size() == 8
+              && writes(Access::issued(*raw), cmd::kCwMessage, std::nullopt).empty(),
+          "F8 retries an unread memory without transmitting after M1 arrived");
+    Access::forget(*raw);
+    radio.requestCwStoredMacros();
+    check(writes(Access::issued(*raw), cmd::kSetting, settingSub::kKeyerMemory).size() == 8,
+          "reopening the panel retries an incomplete read");
+    for (std::uint8_t slot = 2; slot <= 8; ++slot) {
+        Access::deliver(*raw, frame(cmd::kSetting, settingSub::kKeyerMemory, {slot, ' '}));
+    }
+    Access::forget(*raw);
+    radio.requestCwStoredMacros();
+    check(keyer.macrosLoaded() && Access::issued(*raw).empty(),
+          "an explicitly empty reply counts as loaded and a complete set is reused");
+    radio.requestCwStoredMacros(true);
+    check(writes(Access::issued(*raw), cmd::kSetting, settingSub::kKeyerMemory).size() == 8,
+          "Setup can still force a refresh of all memories");
+    Access::forget(*raw);
+    rejected.clear();
+    keyer.saveMacro(0, QStringLiteral("CQ = K"));
+    check(!rejected.isEmpty() && keyer.macro(0) == QLatin1String("CQ DE K3SF")
+              && Access::issued(*raw).empty(),
+          "a rejected save reports failure and leaves the prior memory intact");
+
+    rejected.clear();
+    Access::deliver(*raw, frame(cmd::kSetting, settingSub::kKeyerMemory, longPayload));
+    keyer.sendMacro(1);
+    check(!rejected.isEmpty() && keyer.macro(0) == QString::fromStdString(longMsg)
+              && Access::issued(*raw).empty(),
+          "a long memory is retained but cannot be keyed in part");
+    rejected.clear();
+    keyer.saveMacro(0, QStringLiteral("E"));
+    check(!rejected.isEmpty() && Access::issued(*raw).empty(),
+          "a long memory cannot be overwritten by an edit");
+    rejected.clear();
+    Access::deliver(*raw, frame(cmd::kSetting, settingSub::kKeyerMemory, {0x02, 'C', 'Q', '*'}));
+    keyer.sendMacro(2);
+    check(rejected.contains(QStringLiteral("unsupported character")) && Access::issued(*raw).empty(),
+          "a stored contest marker gives a playback error before TX admission");
 }
 
 // 48 kHz mono in becomes ~24 kHz interleaved stereo out, on both feeds.
@@ -4585,6 +4780,7 @@ int main(int argc, char** argv)
     testStaleSlotReadDoesNotOverrideOurSelect();
     testCwProfileQualification();
     testCwTextLimits();
+    testCwMemoryKeyerLazyPollingAndWrites();
     testReceiveAudioRatio();
     testTraceTags();
     testLeaseKeys();

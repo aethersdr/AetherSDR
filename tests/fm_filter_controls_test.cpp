@@ -10,13 +10,17 @@
 #include "gui/RxApplet.h"
 #include "gui/FilterPassbandWidget.h"
 #include "gui/ReceiveCaptureAction.h"
+#include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFontDatabase>
 #include <QImage>
+#include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -87,6 +91,42 @@ QPushButton* button(QWidget& widget, const QString& text)
 class FmFilterControlsTest : public QObject {
     Q_OBJECT
 private slots:
+    // The badge and the tuning bar share the frequency row: one shows at a time.
+    void duplexBadgeReplacesTheTuningBarInCw()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        source->caps.vfoWideRepeaterDuplex =
+            RadioCapabilities::VfoWideRepeaterDuplex{QStringLiteral("test")};
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta delta;
+        delta.mode = QStringLiteral("CW");
+        delta.repeaterOffsetDir = QStringLiteral("up");
+        emit source->sliceChanged(3, delta);
+        QVERIFY(model.slice(3));
+        VfoWidget vfo;
+        vfo.setRadioModel(&model);
+        vfo.setSlice(model.slice(3));
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        TuningIndicatorModel::Reading reading;
+        reading.state = TuningIndicatorModel::State::Centered;
+        bar->setReading(reading);
+        QPushButton* badge = button(vfo, QStringLiteral("DUP+"));
+        QVERIFY(badge && !badge->isHidden());
+        QVERIFY(!bar->isShown());
+        vfo.show();
+        vfo.layout()->activate();
+        const QWidget* readout = vfo.freqLabel()->parentWidget();
+        QVERIFY(vfo.rect().contains(
+            QRect(readout->mapTo(&vfo, QPoint(0, 0)), readout->size())));
+
+        badge->click();
+        QCOMPARE(model.slice(3)->repeaterOffsetDir(), QStringLiteral("simplex"));
+        QVERIFY(badge->isHidden());
+        QVERIFY(bar->isShown());
+    }
+
     void receiveOnlyAntennaControlsUsePublishedPorts()
     {
         RadioModel model;
@@ -863,6 +903,14 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    // Text widths must not depend on the host having a font installed.
+    for (const char* face : {"Regular", "Bold"}) {
+        if (QFontDatabase::addApplicationFont(QStringLiteral(
+                AETHER_SOURCE_DIR "/third_party/inter/Inter-%1.ttf").arg(QLatin1String(face))) < 0) {
+            return 1;
+        }
+    }
+    app.setFont(QFont(QStringLiteral("Inter")));
     AppSettings::instance().load();
     FmFilterControlsTest test;
     return QTest::qExec(&test, argc, argv);

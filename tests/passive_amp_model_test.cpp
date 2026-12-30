@@ -1134,6 +1134,31 @@ void refusedWrite()
     PeripheralSettings::removeDevice(group);
 }
 
+// A Peripherals change still held in memory (as after a failed save) survives
+// the passive amplifier's write, in the cache and in the file.
+void pendingPeripheralsChange()
+{
+    const QString group = QLatin1String(PassiveAmpModel::kSettingsGroup);
+    PeripheralSettings::removeDevice(group);
+    QJsonObject root = QJsonDocument::fromJson(
+        AppSettings::instance().value(QStringLiteral("Peripherals")).toString().toUtf8()).object();
+    root[QStringLiteral("PendingDevice")] = QJsonObject{{QStringLiteral("Field"), 7}};
+    AppSettings::instance().setValue(QStringLiteral("Peripherals"),
+                                     QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+    const bool took = PeripheralSettings::setDeviceObject(group, referenceConfig().toJson());
+    QString onDisk;
+    AppSettings::instance().readAppRowFromDisk(QStringLiteral("Peripherals"), onDisk);
+    const QJsonObject disk = QJsonDocument::fromJson(onDisk.toUtf8()).object();
+    report("pending change: the passive amplifier write goes through", took);
+    report("pending change: the held Peripherals change survives in the cache",
+           PeripheralSettings::deviceInt(QStringLiteral("PendingDevice"), QStringLiteral("Field")) == 7);
+    report("pending change: and in the file",
+           disk.value(QStringLiteral("PendingDevice")).toObject().value(QStringLiteral("Field")).toInt() == 7
+           && disk.contains(group), onDisk.toStdString());
+    PeripheralSettings::removeDevice(QStringLiteral("PendingDevice"));
+    PeripheralSettings::removeDevice(group);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -1172,6 +1197,7 @@ int main(int argc, char** argv)
     rawDriveOutput();
     radioBinding();
     refusedWrite();
+    pendingPeripheralsChange();
     radioBindingMigration();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
