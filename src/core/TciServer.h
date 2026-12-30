@@ -310,6 +310,11 @@ private:
     void broadcastSliceFrequencies(SliceModel* slice);
     // Announce split_enable:0 when trx 0 enters or leaves split.
     void publishMainSplit();
+    // Record a client's split request on the model so the GUI shows it. Queued
+    // and coalesced: a request and its TX route settle in several steps.
+    void scheduleClientSplitSync();
+    void syncClientSplit();
+    bool m_clientSplitSyncQueued{false};
     // The TX slice when it is trx 0's VFO B, else nullptr. A Flex has one TX
     // slice for the whole radio, so TX on another slice is not by itself a
     // split: it may be an independent receiver transmitting (#8213).

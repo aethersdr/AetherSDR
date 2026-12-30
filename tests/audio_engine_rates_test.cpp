@@ -47,6 +47,7 @@ public:
         engine.m_rxSinkProducerRate = 24000;
         ++engine.m_rxSinkGeneration;
     }
+    static void markSinkOpen(AudioEngine& engine) { engine.m_rxOutputOpen = true; }
     static void dispatchRateChange(AudioEngine& engine)
     {
         QCoreApplication::sendPostedEvents(&engine, QEvent::MetaCall);
@@ -607,7 +608,14 @@ void negotiationOpenFailure()
         producer.start(PcmPurpose::Speaker, -1, {48000, PcmLayout::Stereo});
         feed(fixture.engine, producer, tone(48000, 480));
         const qsizetype queued = AudioEngineRatesTestAccess::rawBytes(fixture.engine);
+        AudioEngineRatesTestAccess::markSinkOpen(fixture.engine);
+        QList<bool> openReports;
+        QObject::connect(&fixture.engine, &AudioEngine::rxOutputOpenChanged, &fixture.engine,
+                         [&openReports](bool open) { openReports.append(open); });
         fixture.dispatch();
+        check(openReports == (recoverable ? QList<bool>{} : QList<bool>{false}),
+              "a speaker reopen reports a close only when it fails");
+        QObject::disconnect(&fixture.engine, &AudioEngine::rxOutputOpenChanged, nullptr, nullptr);
         check(fixture.requestedRates == QList<int>({48000, 24000}),
               "failed speaker renegotiation retries the previous policy exactly once");
         check(AudioEngineRatesTestAccess::hasSink(fixture.engine) == recoverable

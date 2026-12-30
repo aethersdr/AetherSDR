@@ -37,6 +37,11 @@ public:
     void setReading(const TuningIndicatorModel::Reading& reading);
     const TuningIndicatorModel::Reading& reading() const { return m_reading; }
 
+    // A suppressed bar keeps its reading but behaves as State::Hidden: the
+    // frequency row has no room for it beside the duplex badge (#7702).
+    void setSuppressed(bool suppressed);
+    bool isShown() const { return !m_suppressed && m_reading.state != TuningIndicatorModel::State::Hidden; }
+
     QString accessibleValueText() const;
 
     QSize sizeHint() const override;
@@ -47,8 +52,10 @@ protected:
 
 private:
     QString stateText(TuningIndicatorModel::State state, int offsetHz) const;
+    QString describedText() const;
 
     TuningIndicatorModel::Reading m_reading;
+    bool m_suppressed{false};
     QTimer m_descriptionUpdate;
 };
 

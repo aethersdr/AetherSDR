@@ -252,6 +252,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // Unkey requested but not yet settled: RF can still be up, although
+    // isRadioTransmitting() is already false.
+    bool  isRadioUnkeying() const { return m_interlockState == QLatin1String("UNKEY_REQUESTED"); }
     // Only a fresh radio idle report after this stop leaves the queue confirms it.
     quint64 stopTuneForRestore();
     bool tuneStopConfirmed(quint64 receipt) const;
@@ -326,6 +329,11 @@ public:
     bool licenseFeatureEnabled(const QString& name) const;
     QString licenseFeatureReason(const QString& name) const;
     QString autoAgcThresholdUnavailableReason(const SliceModel* slice) const;
+    // Empty when the radio has this noise filter and has not reported it
+    // unlicensed. A license the radio has not reported leaves it available.
+    QString radioNoiseFilterUnavailableReason(
+        RadioCapabilities::RadioNoiseFilterControl::Filter filter,
+        const RadioCapabilities* snapshot = nullptr) const;
     // Empty when the radio can take a noise floor range for its panadapters.
     QString panNoiseFloorRangeUnavailableReason() const;
 
@@ -942,6 +950,27 @@ public:
     // FlexLib's TX-slice scan (CWX::getTXFrequency, CWX.cs:186) — keyer/CWX
     // targeting follows this slice, not the selected RX slice.
     SliceModel* txSlice() const;
+    // Splits asked for by a rigctld, CAT or TCI client. The radio reports no
+    // split state, so the server that took the request records it here and the
+    // GUI shows it. One per owner; a repeated call replaces it, a null or equal
+    // slice clears it. Any thread.
+    struct ClientSplit {
+        const void* owner{nullptr};
+        QPointer<SliceModel> rx;
+        QPointer<SliceModel> tx;
+        std::function<void()> ended;   // the operator ended it: drop the request
+    };
+    void setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
+                        std::function<void()> ended = {});
+    // The operator ends a client's split: TX returns to rx and, once the radio
+    // has accepted that, the TX slice is removed. Until then, and when the radio
+    // refuses, the split stands. refused is not called for a superseded request.
+    void endClientSplit(SliceModel* rx, SliceModel* tx, std::function<void()> refused = {});
+    // tx is being removed: tell every client transmitting on it that its split
+    // ended, whichever receive slice it uses.
+    void dropClientSplitsOn(SliceModel* tx);
+    void clearClientSplit(const void* owner) { setClientSplit(owner, nullptr, nullptr); }
+    QList<ClientSplit> clientSplits() const { return m_clientSplits; }   // in the order asked
     QMap<int, QString> rawSliceModeLists() const { return m_rawSliceModeLists; }
     int rawModeOccurrenceCount(const QString& mode) const;
     int activeTxSliceNum() const;
@@ -1589,6 +1618,7 @@ signals:
     // A default create reused a staged model. Its UI is already wired.
     void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
+    void clientSplitsChanged();
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
@@ -3135,6 +3165,7 @@ private:
     void noticeTransmitChangeRefused(int sliceId, const QString& message);
     // The TX slice on panId when its keyed close is refused; nullptr otherwise.
     SliceModel* txSliceRefusingKeyedPanClose(const QString& panId) const;
+    QList<ClientSplit> m_clientSplits;
     void emitInterlockNotification(const QString& message,
                                    const QString& key,
                                    const QString& panId = QString());

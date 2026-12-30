@@ -230,13 +230,15 @@ void MainWindow::registerControlActions()
     // Radio-side noise-reduction filters beyond base NR (Flex LMS / extended DSP).
     struct RadioNrToggle {
         const char* key; const char* midiId; const char* name; RadioNoiseReduction filter;
+        RadioCapabilities::RadioNoiseFilterControl::Filter control;
         void (SliceModel::*set)(bool); bool (SliceModel::*get)() const;
     };
+    using NoiseFilter = RadioCapabilities::RadioNoiseFilterControl::Filter;
     static const RadioNrToggle kRadioNrToggles[] = {
-        {"nrl_toggle", "rx.nrlEnable", "NRL (Leaky LMS)",    RadioNoiseReduction::Nrl, &SliceModel::setNrl, &SliceModel::nrlOn},
-        {"nrs_toggle", "rx.nrsEnable", "NRS (Speech)",       RadioNoiseReduction::Nrs, &SliceModel::setNrs, &SliceModel::nrsOn},
-        {"rnn_toggle", "rx.rnnEnable", "RNN (Radio Neural)", RadioNoiseReduction::Rnn, &SliceModel::setRnn, &SliceModel::rnnOn},
-        {"nrf_toggle", "rx.nrfEnable", "NRF (Spectral)",     RadioNoiseReduction::Nrf, &SliceModel::setNrf, &SliceModel::nrfOn},
+        {"nrl_toggle", "rx.nrlEnable", "NRL (Leaky LMS)",    RadioNoiseReduction::Nrl, NoiseFilter::Nrl, &SliceModel::setNrl, &SliceModel::nrlOn},
+        {"nrs_toggle", "rx.nrsEnable", "NRS (Speech)",       RadioNoiseReduction::Nrs, NoiseFilter::Nrs, &SliceModel::setNrs, &SliceModel::nrsOn},
+        {"rnn_toggle", "rx.rnnEnable", "RNN (Radio Neural)", RadioNoiseReduction::Rnn, NoiseFilter::Rnn, &SliceModel::setRnn, &SliceModel::rnnOn},
+        {"nrf_toggle", "rx.nrfEnable", "NRF (Spectral)",     RadioNoiseReduction::Nrf, NoiseFilter::Nrf, &SliceModel::setNrf, &SliceModel::nrfOn},
     };
     for (const auto& nr : kRadioNrToggles) {
         const auto filter = nr.filter;
@@ -246,9 +248,10 @@ void MainWindow::registerControlActions()
             [this, set](float v) { if (auto* s = controlSlice()) (s->*set)(v > 0.5f); },
             [this, get]() -> float { auto* s = controlSlice(); return s && (s->*get)() ? 1 : 0; })
             .inMidiCategory("RX")
-            .when([this, filter] {
+            .when([this, filter, get, control = nr.control] {
                 auto* s = controlSlice();
                 return m_radioModel.isConnected() && s
+                    && ((s->*get)() || m_radioModel.radioNoiseFilterUnavailableReason(control).isEmpty())
                     && radioNoiseReductionActionAvailable(m_radioModel.backendCapabilities(),
                                                           filter, s->mode());
             }));

@@ -1248,6 +1248,7 @@ private:
     std::atomic<int> m_rxDeviceChannels{2};
     std::atomic<bool> m_rxOutputOpen{false};
     void setRxOutputOpen(bool open);
+    bool m_rxSinkReopening{false};
     // RX was asked for and not deliberately stopped, so a device change
     // retries an open that failed (#7616).
     bool m_rxStreamWanted{false};

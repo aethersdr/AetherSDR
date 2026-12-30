@@ -3588,6 +3588,75 @@ QStringList RadioModel::rxAntennaMenuTokens() const
     return tokens;
 }
 
+void RadioModel::setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
+                                std::function<void()> ended)
+{
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this, owner, rx = QPointer<SliceModel>(rx),
+                                         tx = QPointer<SliceModel>(tx),
+                                         ended = std::move(ended)] {
+            setClientSplit(owner, rx, tx, ended);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    const auto known = std::find_if(m_clientSplits.begin(), m_clientSplits.end(),
+                                    [owner](const ClientSplit& s) { return s.owner == owner; });
+    if (!rx || !tx || rx == tx) {
+        if (known != m_clientSplits.end()) {
+            m_clientSplits.erase(known);
+            emit clientSplitsChanged();
+        }
+        return;
+    }
+    if (known == m_clientSplits.end()) {
+        m_clientSplits.append({owner, rx, tx, std::move(ended)});
+    } else if (known->rx == rx && known->tx == tx) {
+        return;
+    } else {
+        *known = {owner, rx, tx, std::move(ended)};
+    }
+    emit clientSplitsChanged();
+}
+
+void RadioModel::dropClientSplitsOn(SliceModel* tx)
+{
+    if (!tx) { return; }
+    QList<std::function<void()>> ended;
+    const auto dropped = m_clientSplits.removeIf([tx, &ended](const ClientSplit& split) {
+        if (split.tx != tx) { return false; }
+        if (split.ended) { ended.append(split.ended); }
+        return true;
+    });
+    for (const auto& notify : ended) { notify(); }
+    if (dropped > 0) { emit clientSplitsChanged(); }
+}
+
+void RadioModel::endClientSplit(SliceModel* rx, SliceModel* tx, std::function<void()> refused)
+{
+    if (!rx || !tx || rx == tx) { return; }
+    const RadioControlSession session = controlSession();
+    const int rxId = rx->sliceId();
+    const int txId = tx->sliceId();
+    // The context is this model, so the completion never outlives it.
+    (void)requestTxSlice(rx, true, this,
+        [this, session, rxId, txId, rx = QPointer<SliceModel>(rx), tx = QPointer<SliceModel>(tx),
+         refused = std::move(refused)](const RadioControlReply& reply) {
+            if (reply.kind == RadioControlReply::Kind::Cancelled
+                || !controlSessionCurrent(session)) { return; }
+            if (reply.kind != RadioControlReply::Kind::Accepted) {
+                qCWarning(lcCat) << "Client split on slices" << rxId << txId
+                                 << "not ended: TX stays on" << txId << reply.message;
+                if (refused) { refused(); }
+                return;
+            }
+            if (!rx || !tx || slice(rxId) != rx || slice(txId) != tx) { return; }
+            qCInfo(lcCat) << "Operator ended the client split on slices" << rxId << txId
+                          << "- removing slice" << txId;
+            dropClientSplitsOn(tx);
+            removeSlice(txId);
+        }, session);
+}
+
 SliceModel* RadioModel::txSlice() const
 {
     for (auto* s : m_slices) {
@@ -11079,6 +11148,27 @@ QString RadioModel::autoAgcThresholdUnavailableReason(const SliceModel* source) 
     }
     if (!source->agcThresholdMode()) {
         return tr("Waiting for the radio to report the AGC-T mode.");
+    }
+    return {};
+}
+
+QString RadioModel::radioNoiseFilterUnavailableReason(
+    RadioCapabilities::RadioNoiseFilterControl::Filter filter, const RadioCapabilities* snapshot) const
+{
+    const auto control = snapshot
+        ? snapshot->radioNoiseFilterControl : backendCapabilities().radioNoiseFilterControl;
+    if (!isConnected() || !control) {
+        return {};
+    }
+    const auto required = control->requiredLicenseFeature.constFind(filter);
+    if (required == control->requiredLicenseFeature.cend()) {
+        return tr("not supported on this radio");
+    }
+    if (!required->isEmpty()) {
+        const LicenseFeatureState feature = licenseFeature(*required);
+        if (feature.seen && !feature.enabled) {
+            return tr("not licensed on this radio");
+        }
     }
     return {};
 }
