@@ -12,6 +12,7 @@
 #include "StripEqPanel.h"
 #include "StripPuduPanel.h"
 #include "StripReverbPanel.h"
+#include "StripReadabilityPanel.h"
 #include "StripTubePanel.h"
 #include "StripWaveformPanel.h"
 #include "StripFinalOutputPanel.h"
@@ -135,7 +136,10 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_tabs = new StageTabBar(QStringLiteral("aetherTx"), content);
     StageTabBar::Host host;
     host.isChainStage = [](int id) {
-        return static_cast<Stage>(id) != Output;
+        // Readability is fixed last before Final Output: it bounds the peaks
+        // of everything ahead of it, so it cannot move.
+        const auto stage = static_cast<Stage>(id);
+        return stage != Output && stage != Readability;
     };
     host.stageEnabled = [this](int id) { return stageEnabled(static_cast<Stage>(id)); };
     host.setStageEnabled = [this](int id, bool on) {
@@ -199,6 +203,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_comp        = new StripCompPanel        (m_audio, this);
     m_pudu        = new StripPuduPanel        (m_audio, this);
     m_reverb      = new StripReverbPanel      (m_audio, this);
+    m_readability = new StripReadabilityPanel (m_audio, this);
     m_waveform    = new StripWaveformPanel    (m_audio, this);
     m_finalOutput = new StripFinalOutputPanel (m_audio, this);
 
@@ -208,6 +213,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     addStage(Comp,    QStringLiteral("Compressor"), makeStagePage(m_comp));
     addStage(Enh,     QStringLiteral("Exciter"),    makeStagePage(m_pudu));
     addStage(Reverb,  QStringLiteral("Reverb"),     makeStagePage(m_reverb));
+    addStage(Readability, QStringLiteral("Readability"), m_readability);
 
     // Output and waveform share the last tab: the meter is what you read and
     // the waveform is what you read it against, so splitting them would mean
@@ -362,8 +368,15 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_checkTimer->setInterval(200);
     connect(m_checkTimer, &QTimer::timeout, this, [this]() {
         if (m_tabs) m_tabs->refreshFromHost();
+        refreshStageOwnerNotice();  // the Compressor's Phase has no signal
     });
-
+    if (m_audio) {
+        connect(m_audio, &AudioEngine::clientClarityStateChanged, this, [this]() {
+            refreshReadabilityRow();
+            refreshStageOwnerNotice();
+        });
+    }
+    refreshReadabilityRow();
 
     // Wire each panel to its TX-side engine.  The panels' showForTx() /
     // showForPath() methods do this — they also call show() / raise() /
@@ -407,6 +420,9 @@ bool AetherialAudioStrip::stageEnabled(Stage stage) const
         case Tube:   return m_audio->clientTubeTx()  && m_audio->clientTubeTx()->isEnabled();
         case Enh:    return m_audio->clientPuduTx()  && m_audio->clientPuduTx()->isEnabled();
         case Reverb: return m_audio->clientReverbTx() && m_audio->clientReverbTx()->isEnabled();
+        case Readability:
+            return m_audio->clientClarityTxEnabled()
+                && m_audio->clientClarityTxData() == AudioEngine::ClarityData::Ready;
         default:     return false;
     }
 }
@@ -439,6 +455,9 @@ void AetherialAudioStrip::setStageEnabled(Stage stage, bool on)
             if (auto* r = m_audio->clientReverbTx()) {
                 r->setEnabled(on); m_audio->saveClientReverbSettings();
             }
+            break;
+        case Readability:
+            m_audio->setClientClarityTxEnabled(on);
             break;
         default:
             break;
@@ -496,7 +515,20 @@ void AetherialAudioStrip::setStageInUseByRadio(Stage stage, const QString& reaso
                                  : tr("Switching this on hands the function to AetherTX "
                                       "from the next over"));
     }
+    if (stage == Readability) refreshReadabilityRow();
     refreshStageOwnerNotice();
+}
+
+void AetherialAudioStrip::refreshReadabilityRow()
+{
+    if (!m_tabs || !m_readability) return;
+    // Not available outranks "In use by the radio" on this row.
+    const QString reason = m_readability->unavailableReason();
+    m_tabs->setStageAvailable(Readability, reason.isEmpty());
+    if (!reason.isEmpty()) {
+        m_tabs->setStageNote(Readability, tr("Not available"), reason, reason);
+    }
+    m_tabs->refreshFromHost();
 }
 
 QString AetherialAudioStrip::stageOwnerNotice() const
@@ -509,12 +541,18 @@ void AetherialAudioStrip::refreshStageOwnerNotice()
 {
     if (!m_stageOwnerNotice || !m_tabs) return;
     const int current = m_tabs->currentStage();
-    const QString reason = current >= 0 && current < StageCount ? m_radioReasons[current]
-                                                                 : QString();
+    QString reason = current >= 0 && current < StageCount ? m_radioReasons[current] : QString();
+    QString heading = tr("In use by the radio.");
+    // One phase rotator at a time (TxVoiceProcessor).
+    if (reason.isEmpty() && current == Comp && m_audio && m_audio->clientClarityTxRuns()
+        && m_audio->clientCompTx()->phaseRotatorStages() > 0) {
+        heading = tr("Phase is standing by.");
+        reason = tr("Readability is on and does the same job, so the Compressor's Phase does "
+                    "not run. Its setting is kept.");
+    }
     if (m_stageOwnerNotice->accessibleDescription() != reason) {
         m_stageOwnerNotice->setText(reason.isEmpty() ? QString()
-            : QStringLiteral("<b>%1</b> %2").arg(tr("In use by the radio."),
-                                                 reason.toHtmlEscaped()));
+            : QStringLiteral("<b>%1</b> %2").arg(heading, reason.toHtmlEscaped()));
         m_stageOwnerNotice->setAccessibleDescription(reason);
         QAccessibleEvent event(m_stageOwnerNotice, QAccessible::DescriptionChanged);
         QAccessible::updateAccessibility(&event);
@@ -525,6 +563,12 @@ void AetherialAudioStrip::refreshStageOwnerNotice()
 void AetherialAudioStrip::setTxFilterCutoffs(int lowHz, int highHz)
 {
     if (m_eq) m_eq->setTxFilterCutoffs(lowHz, highHz);
+    if (m_readability) m_readability->setTxFilterCutoffs(lowHz, highHz);
+}
+
+void AetherialAudioStrip::setRadioVoiceStages(const QString& stages, const QString& applet)
+{
+    if (m_readability) m_readability->setRadioVoiceStages(stages, applet);
 }
 
 void AetherialAudioStrip::setMonitorRecording(bool on)
@@ -642,6 +686,7 @@ void AetherialAudioStrip::refreshAllPanelsFromEngine()
     if (m_comp)   m_comp->syncControlsFromEngine();
     if (m_pudu)   m_pudu->syncControlsFromEngine();
     if (m_reverb) m_reverb->syncControlsFromEngine();
+    if (m_readability) m_readability->syncControlsFromEngine();
     if (m_waveform)    m_waveform->syncControlsFromEngine();
     if (m_finalOutput) m_finalOutput->syncControlsFromEngine();
     if (m_tabs)   m_tabs->refreshFromHost();

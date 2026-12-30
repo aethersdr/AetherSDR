@@ -440,6 +440,13 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
     }
 }
 
+void StageTabBar::setStageAvailable(int id, bool available)
+{
+    for (const Row& r : m_stages) {
+        if (r.id == id && r.check) r.check->setEnabled(available);
+    }
+}
+
 QString StageTabBar::stageNote(int id) const
 {
     for (const Row& r : m_stages) {

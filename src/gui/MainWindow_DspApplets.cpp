@@ -1281,6 +1281,11 @@ void MainWindow::wireHostModulatedVoiceChain()
             [this] { applySpeechProcessorToClientComp(true); });
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
             this, [this] { applySpeechProcessorToClientComp(false); });
+    // PROC state for AetherTX's Readability page, and a radio that comes or goes.
+    connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
+            this, &MainWindow::syncTxProcOwners);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged,
+            this, &MainWindow::syncTxProcOwners);
 
     // ── Connection edges ────────────────────────────────────────────────────
     connect(&m_radioModel, &RadioModel::connectionStateChanged,
@@ -1410,9 +1415,11 @@ void MainWindow::wireHostModulatedVoiceChain()
         // (TxProcessingOwnerView.h). ClientComp has no change signal either.
         if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
             const ClientEq* eqTx = m_audio->clientEqTx();
-            txp->setAetherTxRunning(aetherTxRunningMask(
+            const quint8 chain = aetherTxRunningMask(
                 eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
-                comp->driveDb(), comp->limiterEnabled()));
+                comp->driveDb(), comp->limiterEnabled());
+            txp->setAetherTxRunning(static_cast<quint8>(
+                chain | (m_audio->clientClarityTxRuns() ? kTxClarityMask : 0u)));
         }
 
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
@@ -1484,6 +1491,34 @@ void MainWindow::syncTxProcOwners()
                  "so this stage is off. Switch it on here to hand the function to AetherTX "
                  "from the next over.")
             : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Readability, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "so this stage is off. Switch it on here to hand compression to AetherTX from "
+                 "the next over.")
+            : QString());
+
+        // Voice stages the radio runs itself come after AetherTX. On a
+        // host-modulating radio PROC is the strip's Compressor, ahead of
+        // Readability, and TX proc's stages are the radio's.
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        QStringList stages;
+        if (hl2) {
+            if (eqRadio) {
+                stages << QStringLiteral("EQ");
+            }
+            if (owners.mic(TxVoiceFunction::Leveler) == TxFunctionOwner::Radio) {
+                stages << QStringLiteral("LVLR");
+            }
+            if (owners.mic(TxVoiceFunction::Cfc) == TxFunctionOwner::Radio) {
+                stages << QStringLiteral("CFC");
+            }
+        } else if (m_radioModel.isConnected() && caps.speechProcessorControl
+                   && !hostModulatesTxAudio()
+                   && m_radioModel.transmitModel().speechProcessorEnable()) {
+            stages << caps.speechProcessorControl->label;
+        }
+        m_aetherialStrip->setRadioVoiceStages(stages.join(QStringLiteral(", ")),
+                                              hl2 ? tr("TX proc") : tr("Phone/CW"));
     }
 }
 

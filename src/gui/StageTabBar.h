@@ -103,6 +103,8 @@ public:
     void setStageNote(int id, const QString& note, const QString& reason,
                       const QString& boxHint);
     [[nodiscard]] QString stageNote(int id) const;
+    // Dim and lock a stage's enable box. Its reason goes in setStageNote().
+    void setStageAvailable(int id, bool available);
 
     void setCurrentStage(int id);
     int  currentStage() const;

@@ -14113,6 +14113,53 @@ add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
 set_tests_properties(tx_proc_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# AetherTX's Readability control, through the real window. Socket-free.
+add_executable(tx_readability_ui_test
+    tests/tx_readability_ui_test.cpp
+    src/gui/AetherTxSettingsDialog.cpp
+    src/gui/AetherialAudioStrip.cpp
+    src/gui/ClientCompEditorCanvas.cpp
+    src/gui/ClientCompCurveWidget.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientEqApplet.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqEditorCanvas.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
+    src/gui/ClientEqIconRow.cpp
+    src/gui/ClientEqOutputFader.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/ClientTubeCurveWidget.cpp
+    src/gui/CompactMetrics.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    src/gui/PooDooLogo.cpp
+    src/gui/StagePage.cpp
+    src/gui/StageTabBar.cpp
+    src/gui/StripCompPanel.cpp
+    src/gui/StripEqPanel.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    src/gui/StripPuduPanel.cpp
+    src/gui/StripReadabilityPanel.cpp
+    src/gui/StripReverbPanel.cpp
+    src/gui/StripTubePanel.cpp
+    src/gui/StripWaveformPanel.cpp
+    src/gui/WaveformScopeModel.cpp
+    src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tx_readability_ui_test PRIVATE src tests)
+target_link_libraries(tx_readability_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME tx_readability_ui_test COMMAND tx_readability_ui_test)
+set_tests_properties(tx_readability_ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.

@@ -21,6 +21,7 @@ class StripEqPanel;
 class StripCompPanel;
 class StripPuduPanel;
 class StripReverbPanel;
+class StripReadabilityPanel;
 class StripWaveformPanel;
 class StripFinalOutputPanel;
 
@@ -36,7 +37,7 @@ public:
     // The tabs, in the order they appear and in the order the signal meets
     // them. Used as a stack index, so entries are appended, never inserted.
     // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
-    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Output,
+    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Readability, Output,
                  StageCount };
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
@@ -58,6 +59,10 @@ public:
     // calls this from its txFilterCutoffChanged subscription, the same
     // way it does for the floating ClientEqEditor.
     void setTxFilterCutoffs(int lowHz, int highHz);
+    // Voice stages that are on in the radio itself, after AetherTX, and the
+    // applet that switches them: the Readability page warns, nothing is
+    // switched. Empty for none.
+    void setRadioVoiceStages(const QString& stages, const QString& applet);
 
     // Mirrored from ClientChainApplet so the strip's own record / play
     // buttons share the PUDU monitor in MainWindow.
@@ -124,6 +129,7 @@ private:
     QLabel* m_stageOwnerNotice{nullptr};
     QString m_radioReasons[StageCount];
     void refreshStageOwnerNotice();
+    void refreshReadabilityRow();
     QLabel* m_micLabel{nullptr};
     QLabel* m_txDot{nullptr};
     QLabel* m_txLabel{nullptr};
@@ -164,6 +170,7 @@ private:
     StripCompPanel*    m_comp{nullptr};
     StripPuduPanel*    m_pudu{nullptr};
     StripReverbPanel*  m_reverb{nullptr};
+    StripReadabilityPanel* m_readability{nullptr};
     StripWaveformPanel*    m_waveform{nullptr};
     StripFinalOutputPanel* m_finalOutput{nullptr};
 };

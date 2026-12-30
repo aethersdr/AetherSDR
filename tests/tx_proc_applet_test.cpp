@@ -494,7 +494,7 @@ void otherSurfaces()
     phone.setCompressorSource(O::AetherTx, true);
     check(!row->isHidden() && source->accessibleName() == QStringLiteral("Speech processor source")
               && source->accessibleDescription().startsWith(QStringLiteral("AetherTX"))
-              && reason->text() == QStringLiteral("In use by AetherTX: its Compressor is on.")
+              && reason->text() == QStringLiteral("In use by AetherTX: its Compressor or Readability is on.")
               && !reason->isHidden(),
           "T-UI-9: AetherTX owns it: the Source line says so in words, with the reason line");
     phone.setCompressorSource(O::Radio, true);
