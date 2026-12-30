@@ -120,119 +120,17 @@ void RadioConnection::resetSocket()
 
 void RadioConnection::connectToRadio(const RadioInfo& info)
 {
-    if (isDemoTarget(info)) {
-        // Demo radio: no socket — play the radio's part locally (RFC #4288).
-        startSyntheticDemoConnect();
+    // A stale selection must never turn the reserved simulator identity
+    // into an actual TCP dial, even if it carries a routable address.
+    if (info.serial == DemoRadio::serial()) {
+        emit errorOccurred(tr("Select the Demo backend for this radio."));
         return;
     }
+    if (m_connectForTest && m_connectForTest(info)) { return; }
     connectToHost(info.address, info.port,
                   info.bindSettings.mode,
                   info.bindSettings.bindAddress,
                   info.sessionBindAddress);
-}
-
-bool RadioConnection::isDemoTarget(const RadioInfo& info)
-{
-    return info.serial == DemoRadio::serial();
-}
-
-void RadioConnection::startSyntheticDemoConnect()
-{
-    resetSessionState();
-    // Pin this session. m_syntheticDemo alone cannot distinguish "still the
-    // demo session I queued from" from "a NEW demo session started after mine
-    // was torn down" -- a fast disconnect/reconnect sets the flag back to true
-    // and the old timers then replay a stale version/connected/status burst
-    // into the new session. (#5653 review)
-    const quint64 generation = m_sessionGeneration;
-    m_syntheticDemo = true;
-    setState(ConnectionState::Connecting);
-    // Drive the connect sequence asynchronously (like a real socket connect),
-    // so callers that expect connectToRadio() to return before `connected`
-    // fires behave identically. Mirrors the real V-line then H-line order:
-    // versionReceived, then a nonzero handle + connected().
-    QTimer::singleShot(0, this, [this, generation]() {
-        if (!m_syntheticDemo || generation != m_sessionGeneration)
-            return;   // disconnected, or a newer demo session took over
-        emit versionReceived(QStringLiteral("1.4.0.0"));
-        m_handle = 0xDE30'0001u;        // stable, nonzero synthetic client handle
-        setState(ConnectionState::Connected);
-        if (m_heartbeat) m_heartbeat->start();
-
-        // Radio-global status BEFORE connected(): it carries the nickname the
-        // status bar reads, and MainWindow sets that label synchronously in its
-        // connected() handler — so nickname() must already be populated by then
-        // (there is no later nickname-change signal to refresh it). (RFC #4288)
-        emitSyntheticStatus(QStringLiteral(
-            "SDE300001|radio slices=1 panadapters=1 nickname=Demo "
-            "callsign=DEMO model=AetherSDR-Demo"));
-
-        emit connected();
-
-        // Then the pan/waterfall/slice status that builds the panadapter — the
-        // same lines a real Flex sends after `sub pan all`. Delayed slightly so
-        // RadioModel's onConnected() handshake (which subscribes) has run first.
-        // client_handle matches our handle so ownership is Claimed. Format/ids
-        // per flex-sim/PROTOCOL.md. Kept short (50ms): the slice-list query is now
-        // answered "0" (see writeCommand), sending RadioModel into a 500ms defer
-        // waiting for this slice status — so it must land inside that window with
-        // margin. 50ms lets connected()/onConnected() run first without racing the
-        // defer. (RFC #4288 — the VFO=0 fix.)
-        QTimer::singleShot(50, this, [this, generation]() {
-            if (!m_syntheticDemo || generation != m_sessionGeneration)
-                return;   // disconnected, or a newer demo session took over
-            emitSyntheticStatus(QStringLiteral(
-                // The 8 kHz span is kPanBandwidthMhz — the same constant
-                // SimBackend and SimSignalSource publish, so the pan width and
-                // the spectrum row cannot drift apart. 'g'/6 renders 0.008 as
-                // "0.008" and keeps a future 0.0125 intact; 'f'/3 would round it
-                // to "0.013". (RFC #4288 — birdie fix.)
-                "SDE300001|display pan 0x40000000 client_handle=0xDE300001 "
-                "waterfall=0x42000000 center=14.100 bandwidth=%1 "
-                "min_dbm=-140 max_dbm=-20 x_pixels=1024 y_pixels=700 fps=25 "
-                "ant_list=ANT1")
-                .arg(QString::number(DemoRadio::kPanBandwidthMhz, 'g', 6)));
-            // line_duration carries the 1..100 waterfall RATE, not ms (core/WaterfallRate.h).
-            // The renderer interpolates scroll over one row interval, so the declared rate
-            // must match the real cadence: the demo emits a row every 9th audio frame
-            // (9 × 128/24000 s = 48 ms), so ask for the top of the range (RFC #4288).
-            emitSyntheticStatus(QStringLiteral(
-                "SDE300001|display waterfall 0x42000000 client_handle=0xDE300001 "
-                "panadapter=0x40000000 line_duration=%1 auto_black=1 "
-                "black_level=15 color_gain=50")
-                .arg(DemoRadio::kWaterfallRate));
-            emitSyntheticStatus(QStringLiteral(
-                "SDE300001|slice 0 client_handle=0xDE300001 pan=0x40000000 "
-                "RF_frequency=14.100000 mode=USB filter_lo=100 filter_hi=2900 "
-                "in_use=1 active=1"));
-            // Oscillator/reference status. RadioModel parses "radio oscillator"
-            // directly (backend-agnostic, not m_flexBackend-gated), driving the
-            // status-bar Ref label; without it the demo shows "Ref: -- [Waiting]".
-            // A demo has a perfect notional reference: TCXO, locked, present.
-            // (RFC #4288 — the Ref [Waiting] fix.)
-            emitSyntheticStatus(QStringLiteral(
-                "SDE300001|radio oscillator state=tcxo setting=tcxo locked=1 "
-                "tcxo_present=1 ext_present=0 gpsdo_present=0"));
-        });
-    });
-}
-
-void RadioConnection::injectFaultStatus(const QString& line)
-{
-    // Demo fault harness only — never touch a real socket connection.
-    if (m_syntheticDemo)
-        emitSyntheticStatus(line);
-}
-
-void RadioConnection::emitSyntheticStatus(const QString& line)
-{
-    // Parse the raw status line into (object, kvs) exactly as the real receive
-    // path does, then emit it — so RadioModel sees an identical payload to a
-    // live radio's. (RFC #4288 Stage 3)
-    const ParsedMessage msg = CommandParser::parseLine(line);
-    if (msg.type == MessageType::Status) {
-        emit lineReceived(msg, m_lineEpoch.load());
-    }
 }
 
 void RadioConnection::connectToHost(const QHostAddress& address,
@@ -333,28 +231,15 @@ void RadioConnection::resetSessionState()
     m_handle = 0;
     m_lastPingSeq = 0;
     m_pingStopwatch.invalidate();
-    // Every session edge invalidates work queued by the previous session --
-    // see the synthetic-demo handshake timers. (#5653 review)
     ++m_sessionGeneration;
 }
 
 void RadioConnection::disconnectFromRadio()
 {
-    // Reset twice, deliberately. Here, so the synthetic-demo branch below --
-    // which returns early -- is covered; and again at the end, because
-    // waitForDisconnected(2000) pumps the event loop and can deliver readyRead,
-    // refilling m_readBuffer and m_handle after this first pass. Neither call
-    // is redundant; do not collapse them. (#5653 review)
+    // Invalidate queued work now. Reset again after waitForDisconnected(),
+    // which can pump events and repopulate the read buffer or handle.
     resetSessionState();
-    if (m_heartbeat) m_heartbeat->stop();
-    if (m_syntheticDemo) {
-        // Demo teardown: no socket to close — just drop state and notify.
-        // (m_handle was already zeroed by resetSessionState() above.)
-        m_syntheticDemo = false;
-        setState(ConnectionState::Disconnected);
-        emit disconnected();
-        return;
-    }
+    if (m_heartbeat) { m_heartbeat->stop(); }
     if (m_socket && m_socket->state() != QAbstractSocket::UnconnectedState) {
         writeDisconnectMarker();
         m_socket->disconnectFromHost();
@@ -381,7 +266,7 @@ void RadioConnection::gracefulDisconnect(quint32 handle,
     // The keepalive disable command is outside FlexLib. On FLEX-6700 firmware
     // 4.3.16.42034, its sequenced acknowledgement before TCP close prevents
     // the radio from rejecting the next connection after idle.
-    const bool keepaliveStopped = m_syntheticDemo ||
+    const bool keepaliveStopped =
         sendCommandAndWait(keepaliveStopSeq, QStringLiteral("keepalive disable"), 2000);
     if (!keepaliveStopped) {
         qCWarning(lcConnection) << "RadioConnection: keepalive shutdown was not acknowledged before close";
@@ -444,7 +329,7 @@ bool RadioConnection::writeAdministrationCommand(quint32 seq, const QString& com
 FlexCommandSession::WriteResult RadioConnection::dispatchCommand(quint32 seq, const QString& command)
 {
     if (!isConnected()) { return FlexCommandSession::WriteResult::NotWritten; }
-    if (m_commandSinkForTest || m_syntheticDemo) {
+    if (m_commandSinkForTest) {
         writeCommand(seq, command);
         return FlexCommandSession::WriteResult::Written;
     }
@@ -460,134 +345,6 @@ void RadioConnection::writeCommand(quint32 seq, const QString& command)
         m_commandSinkForTest(seq, command);
         return;
     }
-    if (m_syntheticDemo) {
-        if (!isConnected()) return;
-        // Keepalive: RadioModel pings the radio and force-disconnects after 5
-        // unanswered pings. A ping is answered via pingRttMeasured (which resets
-        // the miss counter), NOT a generic command response — so answer it that
-        // way with a plausible tiny RTT. (RFC #4288)
-        if (command.startsWith(QStringLiteral("ping"))) {
-            emit pingRttMeasured(1);
-            return;
-        }
-        // Slice tune: a real radio retunes and echoes the new RF_frequency in
-        // slice status. Model that so demo tuning works — parse the freq, echo it
-        // back (updates the VFO/display), and notify the audio side so the birdie
-        // demodulates against the new VFO. Format: "slice tune <id> <mhz> [kv…]".
-        if (command.startsWith(QStringLiteral("slice tune"))) {
-            const QStringList parts = command.split(QLatin1Char(' '),
-                                                    Qt::SkipEmptyParts);
-            if (parts.size() >= 4) {
-                bool ok = false;
-                const double mhz = parts.at(3).toDouble(&ok);
-                if (ok) {
-                    // Async echo (see the mode/filter note below) — avoids any
-                    // synchronous re-entrancy into SliceModel from writeCommand.
-                    const QString line =
-                        QStringLiteral("SDE300001|slice 0 client_handle=0xDE300001 "
-                                       "RF_frequency=%1").arg(mhz, 0, 'f', 6);
-                    QTimer::singleShot(0, this, [this, line, generation = m_sessionGeneration.load()] {
-                        if (m_syntheticDemo && generation == m_sessionGeneration) {
-                            emitSyntheticStatus(line);
-                        }
-                    });
-                    emit demoVfoChanged(mhz);
-                }
-            }
-            emit commandResponse(seq, 0, QString());
-            return;
-        }
-        // Slice set mode/filter: a real radio applies these and echoes them in
-        // slice status; without the echo AE's SliceModel (radio-authoritative,
-        // Principle II) never updates, so LSB "won't turn on" and filter drags do
-        // nothing. Model the ones we support — echo them back, and tell the audio
-        // side so the birdie demod follows the sideband. "slice set <id> k=v …".
-        if (command.startsWith(QStringLiteral("slice set"))) {
-            const QStringList parts = command.split(QLatin1Char(' '),
-                                                    Qt::SkipEmptyParts);
-            QStringList echo;
-            for (const QString& tok : parts) {
-                const int eq = tok.indexOf(QLatin1Char('='));
-                if (eq <= 0) continue;
-                const QString k = tok.left(eq);
-                const QString v = tok.mid(eq + 1);
-                if (k == QLatin1String("mode")) {
-                    echo << QStringLiteral("mode=%1").arg(v);
-                    emit demoModeChanged(v);
-                } else if (k == QLatin1String("filter_lo")
-                           || k == QLatin1String("filter_hi")) {
-                    echo << QStringLiteral("%1=%2").arg(k, v);   // echo the filter
-                } else if (k == QLatin1String("anf")) {
-                    echo << QStringLiteral("anf=%1").arg(v);
-                    emit demoAnfChanged(v == QLatin1String("1"));
-                } else if (k == QLatin1String("nb")) {
-                    echo << QStringLiteral("nb=%1").arg(v);
-                    emit demoNbChanged(v == QLatin1String("1"));
-                }
-            }
-            if (!echo.isEmpty()) {
-                // Defer the echo to the next event-loop cycle, as a real radio's
-                // arrives over the socket. A synchronous echo once re-entered
-                // SliceModel (mode intent → writeCommand → recursion); the status
-                // ingress hop is queued now, and the deferral keeps it that way.
-                const QString line =
-                    QStringLiteral("SDE300001|slice 0 client_handle=0xDE300001 %1")
-                        .arg(echo.join(QLatin1Char(' ')));
-                QTimer::singleShot(0, this, [this, line, generation = m_sessionGeneration.load()] {
-                    if (m_syntheticDemo && generation == m_sessionGeneration) {
-                        emitSyntheticStatus(line);
-                    }
-                });
-            }
-            emit commandResponse(seq, 0, QString());
-            return;
-        }
-        // Slice list query: a real radio answers with the space-separated ids of
-        // its live slices. RadioModel's connect handshake queries this to decide
-        // whether to adopt existing slices or create a default one. We MUST report
-        // slice 0 here — otherwise RadioModel sees "(empty)", creates its own
-        // default slice at freq 0 (the VFO=0 bug), and never adopts the synthetic
-        // slice status pushed below. Reporting "0" sends RadioModel down the
-        // "radio has slices, defer to let status arrive" path (#3212), which the
-        // pushed slice status (RF_frequency=14.100000) then satisfies. (RFC #4288)
-        if (command == QLatin1String("slice list")) {
-            emit commandResponse(seq, 0, QStringLiteral("0"));
-            return;
-        }
-        // Panadapter create: a real radio replies with the new pan's id in the
-        // body (parsePanafallCreatePanId reads pan=/id=/bare-hex). If we returned
-        // an empty body, RadioModel logs "returned empty pan_id" and the pan is
-        // never claimed. We only reach here if RadioModel decided to create one;
-        // hand back our synthetic pan id so it claims 0x40000000 cleanly. (#4288)
-        if (command.startsWith(QLatin1String("display panafall create"))
-            || command.startsWith(QLatin1String("panadapter create"))) {
-            emit commandResponse(seq, 0, QStringLiteral("pan=0x40000000"));
-            return;
-        }
-        // Stream create: a real radio replies with the new stream's hex id in the
-        // body (parseCreateResponseStreamId). The demo has no real streams — its RX
-        // audio and spectrum flow over the IRadioBackend seam, not a stream — but
-        // RadioModel still issues "stream create type=remote_audio_rx …" on connect
-        // and logs "returned unparseable body" on an empty reply. Hand back a
-        // distinct synthetic stream id per type so the create parses cleanly and the
-        // log stays quiet; nothing downstream depends on the id for the demo. (#4288)
-        if (command.startsWith(QLatin1String("stream create"))) {
-            quint32 streamId = 0x0B00'0001u;                       // default synthetic id
-            if (command.contains(QLatin1String("remote_audio_rx"))) streamId = 0x0B00'0001u;
-            else if (command.contains(QLatin1String("remote_audio_tx"))) streamId = 0x0B00'0002u;
-            else if (command.contains(QLatin1String("netcw")))          streamId = 0x0B00'0003u;
-            else if (command.contains(QLatin1String("dax_rx")))         streamId = 0x0B00'0004u;
-            emit commandResponse(seq, 0,
-                                 QStringLiteral("0x%1").arg(streamId, 8, 16, QLatin1Char('0')));
-            return;
-        }
-        // Every other command: acknowledge OK (code 0) so the GUI-client
-        // handshake (sub pan all, client gui, …) completes. The demo doesn't
-        // model command effects; panadapter/slice state is pushed via synthetic
-        // status lines, not command replies.
-        emit commandResponse(seq, 0, QString());
-        return;
-    }
     if (m_independentPtt) {
         m_independentPtt->otherCommand(command, TxCoordinator::monotonicMs());
     }
@@ -596,7 +353,7 @@ void RadioConnection::writeCommand(quint32 seq, const QString& command)
 
 bool RadioConnection::independentPttSupported() const
 {
-    return isConnected() && !isSyntheticDemo()
+    return isConnected()
         && m_pttProtocol.load() == PttProtocol::Supported;
 }
 
@@ -618,7 +375,7 @@ void RadioConnection::writeIndependentPtt(quint32 seq, const TxCoordinator::Comm
 void RadioConnection::stopIndependentPtt(quint32 seq, const TxCoordinator::Operation& operation,
                                          const TxCoordinator::StopRequest& request)
 {
-    if (isConnected() && !isSyntheticDemo() && m_independentPtt) {
+    if (isConnected() && m_independentPtt) {
         m_independentPtt->stop(seq, operation, request, TxCoordinator::monotonicMs());
         updateIndependentPttTimer();
     }
@@ -643,7 +400,7 @@ bool RadioConnection::writeSocketCommand(quint32 seq, const QString& command)
 
 FlexCommandSession::WriteResult RadioConnection::writeSocketCommandResult(quint32 seq, const QString& command)
 {
-    if (!isConnected() || !m_socket || isSyntheticDemo()) {
+    if (!isConnected() || !m_socket) {
         return FlexCommandSession::WriteResult::NotWritten;
     }
 
@@ -728,7 +485,7 @@ void RadioConnection::onHeartbeat()
 
 void RadioConnection::processLine(const QString& line)
 {
-    if (m_independentPtt && !isSyntheticDemo()) {
+    if (m_independentPtt) {
         m_independentPtt->observe(line, TxCoordinator::monotonicMs());
         updateIndependentPttTimer();
     }
@@ -781,7 +538,7 @@ void RadioConnection::processLine(const QString& line)
     case MessageType::Handle: {
         const bool firstHandle = clientHandle() == 0;
         m_handle = msg.handle;
-        if (m_independentPtt && !isSyntheticDemo()) {
+        if (m_independentPtt) {
             // The evidence parser must not accept the presentation parser's
             // default-zero or partially parsed identity.
             bool ok = false;

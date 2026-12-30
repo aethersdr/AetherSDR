@@ -18,10 +18,7 @@
 //       health watchdog asks "did UDP arrive on the pan stream?", which is
 //       meaningless for a backend whose spectrum comes over the seam — it fired on
 //       every demo connect and put the UI into an error state.
-//   R3  the lifecycle must be reported exactly ONCE. SimBackend is a Route A
-//       hybrid: it vends a synthetic RadioConnection AND re-emits that
-//       connection's lifecycle as its own seam signals, so a model that listens to
-//       both hears every connect twice.
+//   R3  the model observes exactly one lifecycle per session.
 
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
@@ -51,9 +48,7 @@ static void spin(int ms)
     loop.exec();
 }
 
-// The demo entry exactly as ConnectionPanel::addDemoRadio() builds it: the family
-// is what selects the backend, the serial is what makes the vended RadioConnection
-// run its synthetic connect instead of dialing a socket.
+// Match the selected Demo descriptor from the connection panel.
 static RadioInfo demoInfo()
 {
     RadioInfo i;
@@ -121,13 +116,7 @@ int main(int argc, char** argv)
           "R2: no connection error within the UDP-health window on the demo");
     check(model.isConnected(), "still connected after the watchdog window");
 
-    // ---- R4: exactly one pan, and it is the wire-claimed one (#4671) ----
-    // SimBackend claims its pan from its own synthetic wire status AND emits the
-    // seam's panCenterBandwidthChanged. The Gap B materialise path treated every
-    // non-Flex backend as wire-less, so the seam edge minted a SECOND, ownerless
-    // pan in the neutral 0xE1000000 space — a ghost "Slice A" the user could
-    // neither use nor delete. Both edges have long arrived by this point in the
-    // test, so a duplicate would be visible here.
+    // R4: typed display ownership and geometry must resolve to the same pane.
     {
         const auto pans = model.panadapters();
         for (const PanadapterModel* p : pans)
@@ -141,11 +130,7 @@ int main(int argc, char** argv)
         check(!neutralGhost,
               "R4: no pan lives in the neutral 0xE1000000 space on the demo");
 
-        // …and the slice the demo announced points AT that pan. SimBackend sends
-        // slice.panId = "0x40000000", already a model key, so the sliceChanged
-        // handler must not rewrite it into the neutral space either. Killing the
-        // ghost without this turns "binds to the wrong pan" into "binds to
-        // nothing" — every slice-to-pane lookup is an exact panId match. (#4671)
+        // Slice 0 must reference that same display ID.
         for (const SliceModel* s : model.slices())
             std::fprintf(stderr, "  slice %d panId=%s\n",
                          s->sliceId(), qPrintable(s->panId()));

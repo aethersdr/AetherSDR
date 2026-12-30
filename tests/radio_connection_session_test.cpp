@@ -82,11 +82,6 @@ public:
     }
     static void connectedState(RadioConnection& connection)
     { connection.m_state.store(ConnectionState::Connected); }
-    static void beginDemo(RadioConnection& connection) { connection.startSyntheticDemoConnect(); }
-    static quint64 sessionGeneration(const RadioConnection& connection)
-    {
-        return connection.m_sessionGeneration;
-    }
     static void pendingPing(RadioConnection& connection)
     {
         connection.m_lastPingSeq = 42;
@@ -265,7 +260,7 @@ private slots:
         QVERIFY(retired.isNull());
     }
 
-    void demoIdentitySelectsSyntheticConnection()
+    void demoIdentityRefusedBeforeDial()
     {
         RadioConnection connection;
         MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
@@ -276,37 +271,15 @@ private slots:
         // the production constant, which would hide an accidental serial change.
         info.serial = QStringLiteral("DEMO-0001");
         info.address = QHostAddress(QHostAddress::LocalHost);
+        QSignalSpy errors(&connection, &RadioConnection::errorOccurred);
         connection.connectToRadio(info);
-        QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 1000);
-        QTRY_VERIFY_WITH_TIMEOUT(statusLines(statuses) >= 4, 1000);
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(connected.size(), 0);
+        QCOMPARE(statuses.size(), 0);
         QCOMPARE(socket->connectAttempts, 0);
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
-        QVERIFY(connection.isSyntheticDemo());
-
-        int waterfalls = 0;
-        int pans = 0;
-        for (const QList<QVariant>& status : statuses) {
-            const ParsedMessage message = status.at(0).value<ParsedMessage>();
-            const QString line = message.object;
-            const QMap<QString, QString> fields = message.kvs;
-            if (line.startsWith(QStringLiteral("display waterfall "))) {
-                // 100 is a rate; replacing it with Demo's 48 ms cadence must fail.
-                QCOMPARE(fields.value(QStringLiteral("line_duration")), QStringLiteral("100"));
-                ++waterfalls;
-            } else if (line.startsWith(QStringLiteral("display pan "))) {
-                // The pan span reaches the wire as TEXT, so the constant alone
-                // is not the contract — the rendered form is, and this pins it.
-                // Independent literal on purpose: widening the span back to the
-                // old 40 kHz fails here. It does NOT pin the 'g'/6 format choice,
-                // which only diverges from 'f'/3 at a value the demo does not use
-                // yet; that reasoning lives at the call site.
-                QCOMPARE(fields.value(QStringLiteral("bandwidth")), QStringLiteral("0.008"));
-                ++pans;
-            }
-        }
-        QCOMPARE(waterfalls, 1);
-        QCOMPARE(pans, 1);
-        connection.disconnectFromRadio();
+        QCOMPARE(connection.state(), ConnectionState::Disconnected);
     }
 
     void nonDemoIdentityUsesInjectedTransport_data()
@@ -329,7 +302,6 @@ private slots:
         connection.connectToRadio(info);
         QCOMPARE(socket->connectAttempts, 1);
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
-        QVERIFY(!connection.isSyntheticDemo());
         connection.disconnectFromRadio();
     }
 
@@ -432,7 +404,8 @@ private slots:
         connection.connectToHost(QHostAddress(QHostAddress::LocalHost));
         RadioConnectionSessionTestAccess::feed(connection, *socket, "V1.4.0.0\nH12345678\n");
         QVERIFY(connection.independentPttSupported());
-        RadioConnectionSessionTestAccess::beginDemo(connection);
+        RadioConnectionSessionTestAccess::remoteDisconnect(connection);
+        connection.connectToHost(QHostAddress(QHostAddress::LocalHost));
         QVERIFY(!connection.independentPttSupported());
         connection.disconnectFromRadio();
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
@@ -566,60 +539,14 @@ private slots:
         QCOMPARE(pings.size(), 0);
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
     }
-    void staleDemoTimersCannotReplayIntoANewSession()
-    {
-        // The queued synthetic handshake used to test only m_syntheticDemo, which
-        // a fast reconnect sets straight back to true — so the old session's
-        // timers replayed version/connected/status into the NEW session.
-        RadioConnection connection;
-        RadioConnectionSessionTestAccess::attach(connection);
-        QSignalSpy versions(&connection, &RadioConnection::versionReceived);
-        QSignalSpy connected(&connection, &RadioConnection::connected);
-
-        RadioConnectionSessionTestAccess::beginDemo(connection);
-        const quint64 first = RadioConnectionSessionTestAccess::sessionGeneration(connection);
-        connection.disconnectFromRadio();          // tears the first session down
-        RadioConnectionSessionTestAccess::beginDemo(connection);   // ...and a new one starts
-        const quint64 second = RadioConnectionSessionTestAccess::sessionGeneration(connection);
-        QVERIFY(second != first);                  // the sessions are distinguishable
-
-        // Let every queued handshake timer from BOTH sessions run.
-        QTest::qWait(150);
-
-        // Exactly one handshake, the live session's — not two.
-        QCOMPARE(versions.size(), 1);
-        QCOMPARE(connected.size(), 1);
-        connection.disconnectFromRadio();
-    }
-    void deferredDemoCommandsKeepTheirOriginalSession()
-    {
-        RadioConnection connection;
-        RadioConnectionSessionTestAccess::attach(connection);
-        RadioConnectionSessionTestAccess::beginDemo(connection);
-        QTRY_VERIFY(connection.isConnected());
-        QSignalSpy statuses(&connection, &RadioConnection::lineReceived);
-        connection.writeCommand(1, QStringLiteral("slice tune 0 7.244"));
-        connection.writeCommand(2, QStringLiteral("slice set 0 mode=LSB filter_lo=-2800"));
-        connection.disconnectFromRadio();
-        RadioConnectionSessionTestAccess::beginDemo(connection);
-        QTRY_VERIFY(connection.isConnected());
-        QTest::qWait(100); // drain command echoes and both sessions' initial bursts
-        for (const QList<QVariant>& status : statuses) {
-            const ParsedMessage message = status.at(0).value<ParsedMessage>();
-            QVERIFY(message.kvs.value(QStringLiteral("RF_frequency")) != QLatin1String("7.244000"));
-            QVERIFY(message.kvs.value(QStringLiteral("mode")) != QLatin1String("LSB"));
-            QVERIFY(message.kvs.value(QStringLiteral("filter_lo")) != QLatin1String("-2800"));
-        }
-        connection.disconnectFromRadio();
-    }
-
-    void newDemoSessionResetsOldBytes()
+    void newTransportResetsPendingPingAndOldBytes()
     {
         RadioConnection connection;
         MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
         RadioConnectionSessionTestAccess::feed(connection, *socket, "R42|");
         RadioConnectionSessionTestAccess::pendingPing(connection);
-        RadioConnectionSessionTestAccess::beginDemo(connection);
+        RadioConnectionSessionTestAccess::remoteDisconnect(connection);
+        connection.connectToHost(QHostAddress(QHostAddress::LocalHost));
         QSignalSpy versions(&connection, &RadioConnection::versionReceived);
         QSignalSpy responses(&connection, &RadioConnection::commandResponse);
         QSignalSpy pings(&connection, &RadioConnection::pingRttMeasured);
@@ -627,7 +554,7 @@ private slots:
         QCOMPARE(versions.size(), 1);
         QCOMPARE(responses.size(), 1);
         QCOMPARE(pings.size(), 0);
-        connection.disconnectFromRadio(); // cancel the queued synthetic handshake
+        connection.disconnectFromRadio();
     }
 };
 

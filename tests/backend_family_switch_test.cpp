@@ -9,22 +9,12 @@
 // BlockingQueuedConnection in a destructor turns into a wait cycle. A watchdog
 // converts a hang into a failure instead of a CI timeout.
 //
-// THE LOAD-BEARING CHECK IS THE INJECTED ONE (step 6). Racing the simulator's
-// own trailing status line caught the original defect, but only ~1 run in 6 —
-// nothing forces the stale event to be queued-but-undrained at the moment of
-// the switch. Step 6 forces it: it emits the status from the harvested
-// RadioConnection's own thread under a BlockingQueuedConnection, so the
-// QMetaCallEvent is provably in the main queue before the switch runs.
-// Measured against a build with the setupBackend() generation guards reverted:
-// step 5b's race fails 9 runs in 30, step 6 fails 10 in 10.
-//
-// No socket, no device, no radio: construction, teardown, and the in-process
-// synthetic wire only.
+// A joined emitter thread queues the old backend's typed events without
+// draining the main loop until after the replacement is installed.
 
 #include "TestSanitizerBuild.h"
 #include "TestSettingsProfile.h"
-#include "core/backends/flex/CommandParser.h"
-#include "core/backends/flex/RadioConnection.h"
+#include "core/backends/SliceObservation.h"
 #include "core/RadioDiscovery.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"
@@ -282,38 +272,25 @@ int main(int argc, char** argv)
                   QStringLiteral("race: one seam sliceChanged -> one sliceAdded (%1)").arg(added.count()));
         }
 
-        // 6. THE DETERMINISTIC PIN. Post a trailing "slice 0 client_handle=…"
-        //    from the harvested RadioConnection's OWN thread under a blocking
-        //    invoke, so the QMetaCallEvent is guaranteed to be sitting in the
-        //    main queue when the switch tears that connection down. Without the
-        //    generation guard in setupBackend() the next session's handler runs
-        //    it, reads a foreign client's slice, and deletes the slice that
-        //    session just created.
-        //
-        //    Placement is load-bearing: the simulator must be LIVE (so the
-        //    harvested connection exists and is synthetic), and there must be no
-        //    spin() or disconnectFromRadio() between the injection and the
-        //    switch — either one drains the event into the old session, where it
-        //    is harmless and proves nothing.
+        // Queue retirement under the old session and replace the backend
+        // before the main thread can consume it.
         std::printf("-- deterministic stale-status injection\n");
         g_phase.store("inject");
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "inject: simulator connected");
         spin(300);
         {
-            auto* sim = dynamic_cast<SimBackend*>(model.backend());
-            check(sim != nullptr, "inject: backend is the simulator");
-            RadioConnection* conn = sim ? sim->connection() : nullptr;
-            check(conn != nullptr, "inject: the simulator vends a RadioConnection");
-            check(conn && conn->thread() != QThread::currentThread(),
-                  "inject: that connection lives on its own thread");
-            if (conn) {
-                // A current-session line, so only the family switch can stop it.
-                QMetaObject::invokeMethod(conn, [conn] {
-                    emit conn->lineReceived(CommandParser::parseLine(QStringLiteral(
-                        "SDE300001|slice 0 client_handle=0xDE300001 RF_frequency=14.100000")),
-                        conn->lineEpoch());
-                }, Qt::BlockingQueuedConnection);
+            IRadioBackend* outgoing = model.backend();
+            const auto session = outgoing->connectionSession();
+            check(session && model.slice(0), "inject: the simulator has a live session and slice");
+            if (session) {
+                SliceObservation removed;
+                removed.sliceId = 0;
+                removed.ownerHandle = session->clientHandle;
+                removed.statusEpoch = session->epoch;
+                removed.values.inUse = false;
+                std::thread enqueue([outgoing, removed] { emit outgoing->sliceObserved(removed); });
+                enqueue.join();
             }
         }
         switchTo(model, QStringLiteral("hl2"), rebuilt);   // no spin in between

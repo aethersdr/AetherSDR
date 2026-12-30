@@ -534,8 +534,7 @@ private:
     quint16      m_radioPort{0};
     QHostAddress m_localAddress;
     // Written on the network thread (first datagram), read from the GUI thread via
-    // hasReceivedPackets() (the connect health watchdog). Atomic for the same
-    // reason RadioConnection::m_syntheticDemo is.
+    // hasReceivedPackets() (the connect health watchdog).
     std::atomic<bool> m_hasReceivedPacket{false};
 
     // Inject only the terminal WAN bind/write in socket-free lifecycle tests.

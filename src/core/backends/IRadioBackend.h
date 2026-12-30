@@ -143,8 +143,8 @@ struct MemoryRecallDetails {
 //     exception: FlexBackend::panStream() and SimBackend::panStream(), which
 //     RadioModel drives directly until #5262 M4 / #5554 §2.6. No new call site may
 //     join them, and every handler bound to them is generation-guarded per rule 5.
-//     Those backends' statusIngress() is not a worker: it lives on this thread
-//     and is the one way their wire lines reach the model (docs/agents/backends.md).
+//     FlexBackend::statusIngress() lives on this thread and is the only route
+//     from Flex wire status to the model (docs/agents/backends.md).
 //  4. SEAM PAYLOADS ARE DECLARED AND REGISTERED IN ONE PLACE. Every type crossing
 //     the seam (*Delta structs, MeterDef, LinkStats) has Q_DECLARE_METATYPE in
 //     its header AND qRegisterMetaType in RadioModel's constructor. Qt 6 queued
@@ -428,7 +428,7 @@ public:
     virtual bool connectionClosing() const { return false; }
     virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
-    // A command transport can be selected before it has a session snapshot.
+    // A logical command plane can exist without a socket or live session.
     virtual bool hasCommandPlane() const { return false; }
     virtual bool acceptsClosedRegistration(quint64) const { return false; }
     virtual void setRadioReportedCapacity(int, int) {}
