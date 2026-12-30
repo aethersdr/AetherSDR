@@ -324,9 +324,7 @@ private slots:
     void speakerPlayoutFollowsSession()
     {
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex");
-        model.connectToRadio(selected);
+        model.connectToRadio(memoryInfo(model));
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         const auto lan = model.backend()->capabilities().receiveAudioPlayout;
         QVERIFY(lan.has_value());
