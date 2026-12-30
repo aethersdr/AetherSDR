@@ -603,10 +603,13 @@ void MainWindow::showRadeV2OnVfo(VfoWidget* vfo)
 {
     vfo->setRadeActive(true, QStringLiteral("RAD2"));
     vfo->setRadeSynced(false);
+    vfo->setRadeTuneHint(m_radeV2->tuneHint());
     connect(m_radeV2.get(), &RadeV2Controller::syncChanged, vfo, &VfoWidget::setRadeSynced);
     connect(m_radeV2.get(), &RadeV2Controller::snrChanged, vfo, &VfoWidget::setRadeSnr);
     connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
             vfo, &VfoWidget::setRadeFreqOffset);
+    connect(m_radeV2.get(), &RadeV2Controller::tuneHintChanged,
+            vfo, &VfoWidget::setRadeTuneHint);
     // Received text goes to the applet only. The VFO flag is a glanceable
     // status beside the slice marker, and up to 32 characters of decoded
     // text there would compete with the frequency readout.
@@ -627,10 +630,13 @@ void MainWindow::onRadeV2Engaged(int sliceId)
         applet->setRadeActive(true, QStringLiteral("RAD2"));
         applet->setRadeTextCaption(tr("Received Text:"));
         applet->setRadeSynced(false);
+        applet->setRadeTuneHint(m_radeV2->tuneHint());
         connect(m_radeV2.get(), &RadeV2Controller::syncChanged, applet, &RadeApplet::setRadeSynced);
         connect(m_radeV2.get(), &RadeV2Controller::snrChanged, applet, &RadeApplet::setRadeSnr);
         connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
                 applet, &RadeApplet::setRadeFreqOffset);
+        connect(m_radeV2.get(), &RadeV2Controller::tuneHintChanged,
+                applet, &RadeApplet::setRadeTuneHint);
         // textDecoded(QString, float) into setRadeCallsign(QString): Qt drops the
         // confidence.
         connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
