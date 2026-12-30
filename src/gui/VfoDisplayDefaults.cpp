@@ -60,7 +60,7 @@ bool filterEdgesHidden()
     return load().value(QString::fromLatin1(kFilterEdges)).toBool(false);
 }
 
-FrequencySize frequencySize()
+FrequencySize frequencySize(FrequencySize unset)
 {
     const QString stored =
         load().value(QString::fromLatin1(kFrequencySize)).toString();
@@ -70,7 +70,7 @@ FrequencySize frequencySize()
     if (stored == QLatin1String("medium")) {
         return FrequencySize::Medium;
     }
-    return FrequencySize::Small;
+    return stored.isEmpty() ? unset : FrequencySize::Small;
 }
 
 double frequencyScale(FrequencySize size)

@@ -506,6 +506,8 @@ private:
     // The glass flag (VfoFlagGlass.h): what only the size, the theme, the slice
     // or its side changes is drawn once, below and above the moving light.
     void applyGlass();
+    // Styles a control of the flag, flat or as glass, and again when that changes.
+    void skin(QWidget* control, const QString& flat);
     void applyGlassMeter();
     void paintGlassGround(QPainter& p);
     bool    m_glass{false};
@@ -711,6 +713,7 @@ public:
     int  markerWidth() const { return m_markerWidth; }
     bool filterEdgesHidden() const { return m_filterEdgesHidden; }
     static int defaultMarkerWidth();
+    static VfoDisplayDefaults::FrequencySize defaultFrequencySize();
     static bool defaultFilterEdgesHidden();
     static void setDefaultMarkerWidth(int widthPx);
     static void setDefaultFilterEdgesHidden(bool hide);

@@ -560,6 +560,30 @@
         }
       },
       "scopes": {
+        "spectrum": {
+          "tokens": {},
+          "scopes": {
+            "vfo": {
+              "tokens": {
+                "color.background.1":      "#16294a",
+                "color.background.2":      "#3d5a7d",
+                "color.accent":            "#3d9cff",
+                "color.accent.bright":     "#8cc4ff",
+                "color.text.primary":      "#eaf4ff",
+                "color.text.secondary":    "#a3b8d1",
+                "color.slider.background": "#0a1730",
+                "color.slider.foreground": "#2b88ff",
+                "color.slider.handle":     "#e4f1ff",
+                "color.canon.control":     "#16294a",
+                "color.canon.nested":      "#20406e",
+                "color.canon.cyan":        "#a9d2ff",
+                "color.canon.aqua":        "#eaf4ff",
+                "color.canon.muted":       "#a3b8d1",
+                "color.canon.lineHi":      "#5f9db6d2"
+              }
+            }
+          }
+        },
         "canon": {
           "tokens": {
             "color.background.0":      "#0a121e",

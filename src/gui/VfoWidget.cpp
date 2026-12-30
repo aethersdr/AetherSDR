@@ -495,6 +495,58 @@ static const QString kTabLblDspActive =
     "color: #20a040; font-size: 13px; font-weight: bold; padding: 3px 0; }"
     "QPushButton:focus { outline: none; }";
 
+// The flag's own controls keep their flat sheets; on glass, each flat color is
+// exchanged for its lit one, so a state keeps its hue.
+static QString glassSheet(QString sheet)
+{
+    static const std::pair<const char*, const char*> kExchange[] = {
+        {"border-radius: 2px", "border-radius: 5px"},
+        {"border-radius: 3px", "border-radius: 5px"},
+        {"background-color: #604000", "background: #604000"},
+        // resting
+        {"background: #1a2a3a", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 rgba(150,190,235,62), stop:0.49 rgba(90,130,180,34),"
+            "stop:0.5 rgba(20,40,72,60), stop:1 rgba(60,110,175,62))"},
+        {"background: {{color.background.1}}", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 rgba(150,190,235,62), stop:0.49 rgba(90,130,180,34),"
+            "stop:0.5 rgba(20,40,72,60), stop:1 rgba(60,110,175,62))"},
+        {"1px solid #304050", "1px solid rgba(157,182,210,95)"},
+        {"1px solid {{color.background.2}}", "1px solid rgba(157,182,210,95)"},
+        {"color: #c8d8e8", "color: #d8ecff"},
+        {"1px solid #0090e0", "1px solid #cce6ff"},
+        {"background: #203040", "background: rgba(150,190,235,70)"},
+        // on: green, blue, amber, red
+        {"background: #1a6030", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #2f9a58, stop:0.49 #1b7440, stop:0.5 #125c30, stop:1 #1f8048)"},
+        {"1px solid #20a040", "1px solid #8ff0b4"},
+        {"background: #006040", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #2f9a58, stop:0.49 #1b7440, stop:0.5 #125c30, stop:1 #1f8048)"},
+        {"color: #00ff88", "color: #ffffff"},
+        {"1px solid #00a060", "1px solid #8ff0b4"},
+        {"background: #007050", "background: #2f9a58"},
+        {"background: #0070c0", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #3f8cf0, stop:0.49 #1f66cc, stop:0.5 #1552ac, stop:1 #2470d8)"},
+        {"background: #604000", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #8a5e10, stop:0.49 #684400, stop:0.5 #533500, stop:1 #744c00)"},
+        {"color: #ffb800", "color: #ffd970"},
+        {"1px solid #906000", "1px solid #ffc850"},
+        {"background: #6a2020", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #a83434, stop:0.49 #7c1c1c, stop:0.5 #641212, stop:1 #8a2020)"},
+        {"1px solid #a04040", "1px solid #ff9a8a"},
+        {"color: {{color.accent.danger}}", "color: #ffffff"},
+        // off limits
+        {"background-color: #1a1a2a", "background: rgba(20,36,60,90)"},
+        {"1px solid #2a3040", "1px solid rgba(157,182,210,40)"},
+        // readouts
+        {"background: #0a0a18", "background: {{color.vfoFlag.wellTop}}"},
+        {"1px solid #1e2e3e", "1px solid rgba(157,182,210,80)"},
+    };
+    for (const auto& [flat, lit] : kExchange) {
+        sheet.replace(QLatin1String(flat), QLatin1String(lit));
+    }
+    return sheet;
+}
+
 enum class TabLook { Normal, Active, DspActive };
 
 static QString tabSheet(TabLook look, bool glass)
@@ -693,7 +745,7 @@ VfoWidget::VfoWidget(QWidget* parent)
     applyGlass();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &VfoWidget::applyGlass);
-    m_frequencySize = VfoDisplayDefaults::frequencySize();
+    m_frequencySize = defaultFrequencySize();
     applyFrequencySize();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &VfoWidget::applyFrequencySize);
@@ -1487,7 +1539,7 @@ void VfoWidget::buildUI()
     m_sMeterOptBtn = new QPushButton(tr("S-Meter"));
     m_sMeterOptBtn->setCheckable(true);
     m_sMeterOptBtn->setFixedHeight(26);
-    m_sMeterOptBtn->setStyleSheet(kMeterOptBtn);
+    skin(m_sMeterOptBtn, kMeterOptBtn);
     m_sMeterOptBtn->setAccessibleName(tr("Standard S-Meter view"));
     m_sMeterOptBtn->setCursor(Qt::PointingHandCursor);
     meterMenuLayout->addWidget(m_sMeterOptBtn, 1);
@@ -1495,7 +1547,7 @@ void VfoWidget::buildUI()
     m_smartMtrOptBtn = new QPushButton(tr("SmartMTR"));
     m_smartMtrOptBtn->setCheckable(true);
     m_smartMtrOptBtn->setFixedHeight(26);
-    m_smartMtrOptBtn->setStyleSheet(kMeterOptBtn);
+    skin(m_smartMtrOptBtn, kMeterOptBtn);
     m_smartMtrOptBtn->setAccessibleName(tr("SmartMTR view"));
     m_smartMtrOptBtn->setCursor(Qt::PointingHandCursor);
     meterMenuLayout->addWidget(m_smartMtrOptBtn, 1);
@@ -1820,7 +1872,7 @@ void VfoWidget::buildTabContent()
         m_muteBtn->setCheckable(true);
         m_muteBtn->setFixedHeight(20);
         m_muteBtn->setFixedWidth(60);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_muteBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}};"
+        skin(m_muteBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}};"
             " border-radius: 2px; color: {{color.text.primary}}; font-size: 13px;"
             " font-weight: bold; padding: 1px 4px; }"
             "QPushButton:checked { background: #6a2020; color: {{color.accent.danger}};"
@@ -1846,7 +1898,7 @@ void VfoWidget::buildTabContent()
         m_sqlBtn->setAccessibleName("Squelch");
         m_sqlBtn->setCheckable(true);
         m_sqlBtn->setFixedHeight(20);
-        m_sqlBtn->setStyleSheet(kDspToggle + kDisabledBtn);
+        skin(m_sqlBtn, kDspToggle + kDisabledBtn);
         sqlRow->addWidget(m_sqlBtn);
         m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setAccessibleName("Squelch threshold");
@@ -1863,7 +1915,7 @@ void VfoWidget::buildTabContent()
         m_cquamBtn->setToolTip(tr("Decode C-QUAM AM stereo (AM and SAM modes)"));
         m_cquamBtn->setCheckable(true);
         m_cquamBtn->setFixedHeight(20);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamBtn, kDspToggle + kDisabledBtn);
+        skin(m_cquamBtn, kDspToggle + kDisabledBtn);
         m_cquamBtn->hide();
         connect(m_cquamBtn, &QPushButton::toggled, this, [this](bool on) {
             if (!m_slice) {
@@ -1936,7 +1988,7 @@ void VfoWidget::buildTabContent()
         m_divBtn->setCheckable(true);
         m_divBtn->setFixedHeight(20);
         m_divBtn->setFixedWidth(60);
-        m_divBtn->setStyleSheet(kDspToggle);
+        skin(m_divBtn, kDspToggle);
         m_divBtn->setVisible(false);  // shown only on dual-SCU radios
         panRow->addWidget(m_divBtn);
         auto* panL = new QLabel("L");
@@ -1983,7 +2035,7 @@ void VfoWidget::buildTabContent()
         m_escBtn->setCheckable(true);
         m_escBtn->setFixedHeight(20);
         m_escBtn->setFixedWidth(60);
-        m_escBtn->setStyleSheet(kDspToggle);
+        skin(m_escBtn, kDspToggle);
         escTopRow->addWidget(m_escBtn);
         auto* phaseLbl = new QLabel("P");
         phaseLbl->setStyleSheet(kLabelStyle);
@@ -2004,7 +2056,7 @@ void VfoWidget::buildTabContent()
         m_escPlus180Btn->setToolTip("Shift ESC phase by 180\u00B0 to check the out-of-phase null. Click again to return.");
         m_escPlus180Btn->setFixedHeight(20);
         m_escPlus180Btn->setFixedWidth(40);
-        m_escPlus180Btn->setStyleSheet(kDspToggle);
+        skin(m_escPlus180Btn, kDspToggle);
         escTopRow->addWidget(m_escPlus180Btn);
         escVbox->addLayout(escTopRow);
 
@@ -2224,7 +2276,7 @@ void VfoWidget::buildTabContent()
             auto* b = new QPushButton(text);
             b->setCheckable(true);
             b->setFixedHeight(26);
-            b->setStyleSheet(kDspToggle);
+            skin(b, kDspToggle);
             // A STABLE id, not just an accessible name. These already carry
             // accessible names, which is what a screen reader needs — but the
             // automation bridge addresses controls by objectName first, and a
@@ -2269,7 +2321,7 @@ void VfoWidget::buildTabContent()
         m_aetherDspBtn->setObjectName("aetherDspBtn");
         m_aetherDspBtn->setCheckable(false);
         m_aetherDspBtn->setFixedHeight(26);
-        m_aetherDspBtn->setStyleSheet(kDspToggle);
+        skin(m_aetherDspBtn, kDspToggle);
         m_aetherDspBtn->setAccessibleName("AetherRX");
         m_aetherDspBtn->setToolTip("Open AetherRX — the receive chain: noise reduction, gate, EQ, compressor, tube, voice processor, output");
         connect(m_aetherDspBtn, &QPushButton::clicked, this,
@@ -2281,7 +2333,7 @@ void VfoWidget::buildTabContent()
         m_aetherVoiceBtn->setObjectName("aetherVoiceBtn");
         m_aetherVoiceBtn->setCheckable(false);
         m_aetherVoiceBtn->setFixedHeight(26);
-        m_aetherVoiceBtn->setStyleSheet(kDspToggle);
+        skin(m_aetherVoiceBtn, kDspToggle);
         m_aetherVoiceBtn->setAccessibleName("AetherTX");
         m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
         connect(m_aetherVoiceBtn, &QPushButton::clicked, this,
@@ -2618,7 +2670,7 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(markMinus);
                 m_markLabel = new ScrollableLabel("2125");
                 m_markLabel->setAlignment(Qt::AlignCenter);
-                m_markLabel->setStyleSheet(kStepLabelStyle);
+                skin(m_markLabel, kStepLabelStyle);
                 selRow->addWidget(m_markLabel, 1);
                 auto* markPlus = new TriBtn(TriBtn::Right);
                 selRow->addWidget(markPlus);
@@ -2643,7 +2695,7 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(shiftMinus);
                 m_shiftLabel = new ScrollableLabel("170");
                 m_shiftLabel->setAlignment(Qt::AlignCenter);
-                m_shiftLabel->setStyleSheet(kStepLabelStyle);
+                skin(m_shiftLabel, kStepLabelStyle);
                 selRow->addWidget(m_shiftLabel, 1);
                 auto* shiftPlus = new TriBtn(TriBtn::Right);
                 selRow->addWidget(shiftPlus);
@@ -2703,7 +2755,7 @@ void VfoWidget::buildTabContent()
 
             m_digOffsetLabel = new ScrollableLabel("2210");
             m_digOffsetLabel->setAlignment(Qt::AlignCenter);
-            m_digOffsetLabel->setStyleSheet(kStepLabelStyle2);
+            skin(m_digOffsetLabel, kStepLabelStyle2);
             m_digOffsetLabel->setCursor(Qt::PointingHandCursor);
             m_digOffsetLabel->setToolTip("Double-click to enter offset directly");
             m_digOffsetStack->addWidget(m_digOffsetLabel);  // index 0
@@ -2951,8 +3003,7 @@ void VfoWidget::buildTabContent()
             m_fmOffsetDown = new QPushButton(QString::fromUtf8("\xe2\x88\x92"));
             m_fmOffsetDown->setAccessibleName("Repeater offset down");
             m_fmOffsetDown->setCheckable(true);
-            m_fmOffsetDown->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmOffsetDown, m_fmOffsetDown->styleSheet()
+                        skin(m_fmOffsetDown, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmOffsetDown, &QPushButton::clicked, this, [applyDir] { applyDir("down"); });
@@ -2962,8 +3013,7 @@ void VfoWidget::buildTabContent()
             m_fmSimplexBtn->setAccessibleName("Repeater simplex");
             m_fmSimplexBtn->setCheckable(true);
             m_fmSimplexBtn->setChecked(true);
-            m_fmSimplexBtn->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmSimplexBtn, m_fmSimplexBtn->styleSheet()
+                        skin(m_fmSimplexBtn, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmSimplexBtn, &QPushButton::clicked, this, [applyDir] { applyDir("simplex"); });
@@ -2972,8 +3022,7 @@ void VfoWidget::buildTabContent()
             m_fmOffsetUp = new QPushButton("+");
             m_fmOffsetUp->setAccessibleName("Repeater offset up");
             m_fmOffsetUp->setCheckable(true);
-            m_fmOffsetUp->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmOffsetUp, m_fmOffsetUp->styleSheet()
+                        skin(m_fmOffsetUp, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmOffsetUp, &QPushButton::clicked, this, [applyDir] { applyDir("up"); });
@@ -2983,11 +3032,10 @@ void VfoWidget::buildTabContent()
             m_fmRevBtn->setObjectName("vfoFmReverseButton");
             m_fmRevBtn->setAccessibleName("Reverse repeater offset");
             m_fmRevBtn->setCheckable(true);
-            m_fmRevBtn->setStyleSheet(kRevBtn);
-            // The same :disabled rule its three neighbours carry. Without it a
+                        // The same :disabled rule its three neighbours carry. Without it a
             // gated-off REV is indistinguishable from a live one, which is the
             // "dead control that looks live" failure the gate exists to remove.
-            ThemeManager::instance().applyStyleSheet(m_fmRevBtn, m_fmRevBtn->styleSheet()
+            skin(m_fmRevBtn, kRevBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmRevBtn, &QPushButton::toggled, this, [this](bool on) {
@@ -3167,7 +3215,7 @@ void VfoWidget::buildTabContent()
             auto* btn = new QPushButton(m_quickModeAssign[i]);
             btn->setCheckable(true);
             btn->setFixedHeight(26);
-            btn->setStyleSheet(kModeBtn);
+            skin(btn, kModeBtn);
             m_quickModeBtns[i] = btn;
 
             connect(btn, &QPushButton::clicked, this, [this, i](bool checked) {
@@ -3267,13 +3315,13 @@ void VfoWidget::buildTabContent()
             m_ritBtn = new QPushButton("RIT");
             m_ritBtn->setCheckable(true);
             m_ritBtn->setFixedHeight(22);
-            m_ritBtn->setStyleSheet(kRitBtnStyle);
+            skin(m_ritBtn, kRitBtnStyle);
             m_ritBtn->setToolTip("Receive Incremental Tuning \u2014 offsets the receive frequency without moving transmit.");
             row->addWidget(m_ritBtn);
 
             auto* zero = new QPushButton("0");
             zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
+            skin(zero, kZeroBtnStyle);
             connect(zero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setRit(m_ritBtn->isChecked(), 0);
             });
@@ -3286,7 +3334,7 @@ void VfoWidget::buildTabContent()
 
             m_ritLabel = new ScrollableLabel("+0 Hz");
             m_ritLabel->setAlignment(Qt::AlignCenter);
-            m_ritLabel->setStyleSheet(kHzLabelStyle);
+            skin(m_ritLabel, kHzLabelStyle);
             row->addWidget(m_ritLabel, 1);
 
             auto* plus = new TriBtn(TriBtn::Right);
@@ -3325,13 +3373,13 @@ void VfoWidget::buildTabContent()
             m_xitBtn = new QPushButton("XIT");
             m_xitBtn->setCheckable(true);
             m_xitBtn->setFixedHeight(22);
-            m_xitBtn->setStyleSheet(kRitBtnStyle);
+            skin(m_xitBtn, kRitBtnStyle);
             m_xitBtn->setToolTip("Transmit Incremental Tuning \u2014 offsets the transmit frequency without moving receive.");
             row->addWidget(m_xitBtn);
 
             auto* zero = new QPushButton("0");
             zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
+            skin(zero, kZeroBtnStyle);
             connect(zero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setXit(m_xitBtn->isChecked(), 0);
             });
@@ -3344,7 +3392,7 @@ void VfoWidget::buildTabContent()
 
             m_xitLabel = new ScrollableLabel("+0 Hz");
             m_xitLabel->setAlignment(Qt::AlignCenter);
-            m_xitLabel->setStyleSheet(kHzLabelStyle);
+            skin(m_xitLabel, kHzLabelStyle);
             row->addWidget(m_xitLabel, 1);
 
             auto* plus = new TriBtn(TriBtn::Right);
@@ -4098,7 +4146,7 @@ void VfoWidget::setAetherDspActive(bool active)
     m_aetherDspActive = active;
     if (!m_aetherDspBtn)
         return;
-    m_aetherDspBtn->setStyleSheet(active ? kDspToggleActive : kDspToggle);
+    skin(m_aetherDspBtn, active ? kDspToggleActive : kDspToggle);
     m_aetherDspBtn->setAccessibleName(active ? QStringLiteral("AetherRX (NR active)")
                                              : QStringLiteral("AetherRX"));
     updateDspTabAccent();
@@ -4431,9 +4479,31 @@ void VfoWidget::hideEvent(QHideEvent* event)
 
 // ── The glass flag ──────────────────────────────────────────────────────────
 
+VfoDisplayDefaults::FrequencySize VfoWidget::defaultFrequencySize()
+{
+    // The frequency is the glass flag's centerpiece, so it starts one size up.
+    using Size = VfoDisplayDefaults::FrequencySize;
+    return VfoDisplayDefaults::frequencySize(vfoglass::isEnabled(nullptr) ? Size::Medium : Size::Small);
+}
+
+void VfoWidget::skin(QWidget* control, const QString& flat)
+{
+    control->setProperty("flagSheet", flat);
+    ThemeManager::instance().applyStyleSheet(control, m_glass ? glassSheet(flat) : flat);
+}
+
 void VfoWidget::applyGlass()
 {
-    m_glass = vfoglass::isEnabled(this);
+    const bool wasGlass = std::exchange(m_glass, vfoglass::isEnabled(this));
+    if (wasGlass != m_glass) {
+        for (QWidget* control : findChildren<QWidget*>()) {
+            const QVariant flat = control->property("flagSheet");
+            if (flat.isValid()) {
+                skin(control, flat.toString());
+            }
+        }
+        m_frequencySize = defaultFrequencySize();
+    }
     m_glassBelow = {};
     static_cast<FlagReadout*>(m_freqLabel)->setGlass(m_glass);
 
@@ -6089,7 +6159,7 @@ void VfoWidget::updateTxBadgeStyle(bool isTx)
             ? QStringLiteral("QPushButton { background: transparent; color: #ffffff; border: none;"
                              " font-size: 12px; font-weight: 800; padding: 0; }")
             : QStringLiteral("QPushButton { background: rgba(140,180,225,22); color: #a3b8d1;"
-                             " border: 1px solid rgba(157,182,210,90); border-radius: 5px;"
+                             " border: 1px solid rgba(157,182,210,90); border-radius: 5px; margin: 1px 0;"
                              " font-size: 11px; font-weight: 700; padding: 0; }"
                              "QPushButton:hover { color: #ffffff; border-color: #cce6ff; }"));
         m_glassBelow = {};
@@ -6880,7 +6950,7 @@ void VfoWidget::rebuildFilterButtons()
     const auto createFilterButton = [this](const QString& label) {
         auto* button = new QPushButton(label, this);
         button->setFixedHeight(26);
-        button->setStyleSheet(kModeBtn);
+        skin(button, kModeBtn);
         return button;
     };
     for (auto* btn : m_filterBtns) delete btn;
@@ -7054,7 +7124,7 @@ void VfoWidget::rebuildFilterButtons()
             : QStringLiteral("Marker: %1px").arg(m_markerWidth);
         m_markerThicknessBtn = new QPushButton(markerLabel);
         m_markerThicknessBtn->setFixedHeight(26);
-        m_markerThicknessBtn->setStyleSheet(kModeBtn);
+        skin(m_markerThicknessBtn, kModeBtn);
         m_markerThicknessBtn->setToolTip("Cycle VFO marker: Off → 1 px → 3 px");
         connect(m_markerThicknessBtn, &QPushButton::clicked, this, [this]() {
             int next = (m_markerWidth == 0) ? 1 : (m_markerWidth == 1) ? 3 : 0;
@@ -7067,7 +7137,7 @@ void VfoWidget::rebuildFilterButtons()
         m_edgesBtn->setCheckable(true);
         m_edgesBtn->setChecked(!m_filterEdgesHidden);
         m_edgesBtn->setFixedHeight(26);
-        m_edgesBtn->setStyleSheet(kModeBtn);
+        skin(m_edgesBtn, kModeBtn);
         m_edgesBtn->setToolTip("Show filter edge lines");
         connect(m_edgesBtn, &QPushButton::toggled, this, [this](bool on) {
             setFilterEdgesHidden(!on);
@@ -7493,12 +7563,12 @@ void VfoWidget::syncSqlVisuals()
             switch (standaloneSqlMode()) {
             case LocalSqlMode::Off:
                 m_sqlBtn->setText("SQL");
-                m_sqlBtn->setStyleSheet(QString(kDspToggle) + kDisabledBtn);
+                skin(m_sqlBtn, QString(kDspToggle) + kDisabledBtn);
                 m_sqlSlider->setEnabled(false);
                 break;
             case LocalSqlMode::Manual:
                 m_sqlBtn->setText("SQL");
-                m_sqlBtn->setStyleSheet(
+                skin(m_sqlBtn,
                     "QPushButton { background: #006040; color: #00ff88; "
                     "border: 1px solid #00a060; border-radius: 3px; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
@@ -7511,7 +7581,7 @@ void VfoWidget::syncSqlVisuals()
                 break;
             case LocalSqlMode::Auto:
                 m_sqlBtn->setText("AUTO");
-                m_sqlBtn->setStyleSheet(
+                skin(m_sqlBtn,
                     "QPushButton { background: #604000; color: #ffb800; "
                     "border: 1px solid #906000; border-radius: 3px; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
@@ -7547,7 +7617,7 @@ void VfoWidget::syncSqlVisuals()
         const int level = m_slice ? m_slice->receiveSquelchLevel() : 0;
         m_sqlBtn->setText("SQL");
         m_sqlBtn->setChecked(on);
-        m_sqlBtn->setStyleSheet(on
+        skin(m_sqlBtn, on
             ? QStringLiteral("QPushButton { background: #006040; color: #00ff88; "
                              "border: 1px solid #00a060; border-radius: 3px; "
                              "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
@@ -7591,11 +7661,11 @@ void VfoWidget::syncSqlVisuals()
     switch (mode) {
     case RxApplet::SqlMode::Off:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(QString(kDspToggle) + kDisabledBtn);
+        skin(m_sqlBtn, QString(kDspToggle) + kDisabledBtn);
         break;
     case RxApplet::SqlMode::Manual:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(
+        skin(m_sqlBtn,
             "QPushButton { background: #006040; color: #00ff88; "
             "border: 1px solid #00a060; border-radius: 3px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
@@ -7604,7 +7674,7 @@ void VfoWidget::syncSqlVisuals()
         break;
     case RxApplet::SqlMode::Auto:
         m_sqlBtn->setText("AUTO");
-        m_sqlBtn->setStyleSheet(
+        skin(m_sqlBtn,
             "QPushButton { background: #604000; color: #ffb800; "
             "border: 1px solid #906000; border-radius: 3px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"

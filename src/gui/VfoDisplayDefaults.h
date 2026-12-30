@@ -16,7 +16,8 @@ int  normalizeMarkerWidth(int widthPx);
 
 int  markerWidth();
 bool filterEdgesHidden();
-FrequencySize frequencySize();
+// `unset` is what an operator who never picked a size gets.
+FrequencySize frequencySize(FrequencySize unset = FrequencySize::Small);
 double frequencyScale(FrequencySize size);
 
 void setMarkerWidth(int widthPx);

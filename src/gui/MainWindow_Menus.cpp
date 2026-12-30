@@ -1337,7 +1337,7 @@ void MainWindow::buildMenuBar()
     auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
     vfoFontGroup->setExclusive(true);
     connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
-        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        const int size = static_cast<int>(VfoWidget::defaultFrequencySize());
         for (auto* action : vfoFontGroup->actions()) {
             action->setChecked(action->data().toInt() == size);
         }
@@ -1351,7 +1351,7 @@ void MainWindow::buildMenuBar()
         action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
         action->setCheckable(true);
         action->setData(static_cast<int>(option.second));
-        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        action->setChecked(option.second == VfoWidget::defaultFrequencySize());
         vfoFontGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, size = option.second] {
             VfoDisplayDefaults::setFrequencySize(size);
