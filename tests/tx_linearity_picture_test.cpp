@@ -17,7 +17,11 @@
 #include <QPalette>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QTest>
+
+#include <numbers>
+#include <random>
 
 using namespace AetherSDR;
 using Replay = TxLinearityReplay;
@@ -90,6 +94,7 @@ private slots:
     void anUntrustedSpectrumIsGray();
     void onlyTheOperatorsSignalMovesThePicture();
     void whatIsPrintedIsWhatWasMeasured();
+    void theFiguresBesideItAgree();
     void productsStandAtTheirLevels();
     void aProductUnderTheNoiseGetsNoLevel();
     void stopOutranksEverything_data();
@@ -124,7 +129,10 @@ void TxLinearityPictureTest::spillHasOneColorAtAnyLevel()
     view.resize(480, 260);
     QList<QColor> lines;
     for (const double spill : {-55.0, -30.0, -8.0}) {
-        view.setSnapshot(signal(spill));
+        auto next = signal(spill);
+        next.sequence = 100 * (lines.size() + 1);   // its figures are printed too
+        view.setSnapshot(next);
+        QVERIFY(view.spokenState().contains(QString::number(std::abs(spill))));
         const QImage shot = view.grab().toImage();
         // The line's own pixel: the brightest within its width.
         QColor best = Qt::black;
@@ -208,6 +216,43 @@ void TxLinearityPictureTest::whatIsPrintedIsWhatWasMeasured()
     next.sequence = 9;
     view.setSnapshot(next);
     QVERIFY(view.spokenState().endsWith(QStringLiteral("\u221220 dB")));
+}
+
+void TxLinearityPictureTest::theFiguresBesideItAgree()
+{
+    Replay r;
+    TxLinearityPanel page(TxLinearityPanel::Layout::Page);
+    page.setModel(&r.model);
+    page.resize(480, 400);
+    page.show();
+    r.connectFeedback();
+    r.play(Replay::noise(1.0));
+    r.key(true);
+    const auto* view = page.findChild<TxLinearityLiveView*>();
+    const auto* bandwidth = named<QLabel>(page, "txLinearityBandwidth");
+    std::mt19937 random(3);
+    std::normal_distribution<double> normal(0.0, 0.05);
+    QSet<QString> seen;
+    // A band whose width changes, in short pieces.
+    for (int piece = 0; piece < 150; ++piece) {
+        Replay::Samples x(std::size_t(0.05 * Replay::kRate));
+        const double tone = 400.0 + 15.0 * piece;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const double t = 2.0 * std::numbers::pi * (piece * 0.05 + double(i) / Replay::kRate);
+            x[i] = 0.2 * (std::polar(1.0, t * (Replay::kCarrierHz + 300.0))
+                          + std::polar(1.0, t * (Replay::kCarrierHz + tone)))
+                + 1e-3 * std::complex<double>(normal(random), normal(random));
+        }
+        r.play(x);
+        if (view->said().figuresValid) {
+            QCOMPARE(bandwidth->text(), QStringLiteral("%1 Hz hold 99 % of the power")
+                                            .arg(qRound(view->said().occupiedHz())));
+            QVERIFY(view->spokenState().contains(
+                QStringLiteral("%1 Hz").arg(qRound(view->said().occupiedHz()))));
+            seen << bandwidth->text();
+        }
+    }
+    QVERIFY2(seen.size() > 3, qPrintable(QStringLiteral("%1 widths; %2").arg(seen.size()).arg(view->headline())));
 }
 
 void TxLinearityPictureTest::productsStandAtTheirLevels()

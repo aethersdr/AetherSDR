@@ -30,7 +30,6 @@ namespace AetherSDR {
 
 namespace {
 
-constexpr qint64 kFigureIntervalMs = 250;   // numbers a person can read
 constexpr int kStopHeight = 46;
 
 QLabel* label(QWidget* parent, const QString& name, bool strong = false)
@@ -167,7 +166,7 @@ QWidget* TxLinearityPanel::buildLivePage(bool compact)
     }
     col->addLayout(head);
     m_liveView = new TxLinearityLiveView(page);
-    col->addWidget(m_liveView, 1);
+    col->addWidget(m_liveView, 2);
 
     // The picture's numbers in full. A page has room for two columns, with
     // each name over its value.
@@ -215,7 +214,7 @@ QWidget* TxLinearityPanel::buildLivePage(bool compact)
         auto* scroll = scrolled(figures, page);
         scroll->setMinimumHeight(44);
         scroll->setMaximumHeight(place);
-        col->addWidget(scroll, 0);
+        col->addWidget(scroll, 3);
         m_liveView->setMinimumHeight(144);
         m_liveView->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     } else {
@@ -416,14 +415,12 @@ void TxLinearityPanel::updateLive()
         return;
     }
     const txlin::LiveSnapshot& s = m_model->live();
-    m_liveView->setSnapshot(s);
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (int(s.state) == m_shownState && now - m_figuresAtMs < kFigureIntervalMs) {
+    const bool renewed = m_liveView->setSnapshot(s);
+    if (int(s.state) == m_shownState && !renewed) {
         return;
     }
     const bool stateChanged = int(s.state) != m_shownState;
     m_shownState = int(s.state);
-    m_figuresAtMs = now;
     updateFigures();
     if (stateChanged) {
         QAccessibleEvent event(m_status, QAccessible::DescriptionChanged);
@@ -433,7 +430,8 @@ void TxLinearityPanel::updateLive()
 
 void TxLinearityPanel::updateFigures()
 {
-    const txlin::LiveSnapshot& s = m_model->live();
+    // The same moment as the numbers on top of the picture.
+    const txlin::LiveSnapshot& s = m_liveView->said();
     setSpoken(m_source,
               s.source == txlin::LiveSource::RadioOutput ? tr("Radio's output")
                   : s.source == txlin::LiveSource::AetherTxOutput

@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 333 touchpoint headers (264 core, 69 models) — 332/333 tagged, 0/333 converted.
+**Totals:** 333 touchpoint headers (264 core, 69 models) — 333/333 tagged, 0/333 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -269,7 +269,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/tnc/KissTncServer.h` | 1 | ui-support — KISS-over-TCP server exposing the TNC to external apps; external integration, needs a home (cf CatPort/TciServer). | unconverted |
 | `core/tnc/TncTerminal.h` | 2 | universal — Packet terminal session model (command/monitor); radio-agnostic operating feature. | unconverted |
 | `core/txlinearity/LiveSnapshot.h` | 1 | universal — One picture of the live transmit measurement as plain data; no radio type | unconverted |
-| `core/txlinearity/ReferenceLimits.h` | 1 | — | unconverted |
+| `core/txlinearity/ReferenceLimits.h` | 1 | universal — The published two-tone limits a result is compared with, as plain data; no radio type | unconverted |
 | `core/txlinearity/TxLinearityTypes.h` | 1 | universal — Two-tone result types as plain data; no radio type | unconverted |
 | `core/weather/OperaRadarImage.h` | 2 | ui-support — Bounded OPERA CIRRUS byte decoder placed in aethercore with existing zlib under RFC #5630 condition B; no radio state or widget dependency. | unconverted |
 | `models/AetherClockModel.h` | 2 | universal — Thin first-class AetherClock model with full Q_PROPERTY coverage (protocol-serializable, QML-ready), mirroring engine state over queued connections. Owns no DSP and has no vendor ties — one of only three models already shaped the way the protocol will want them. | unconverted |

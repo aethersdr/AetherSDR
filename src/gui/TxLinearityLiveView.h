@@ -20,7 +20,10 @@ class TxLinearityLiveView : public StageView
     Q_OBJECT
 public:
     explicit TxLinearityLiveView(QWidget* parent = nullptr);
-    void setSnapshot(const txlin::LiveSnapshot& snapshot);
+    // True when the printed figures were renewed: everything that is read,
+    // here and beside the picture, comes from said().
+    bool setSnapshot(const txlin::LiveSnapshot& snapshot);
+    const txlin::LiveSnapshot& said() const { return m_said; }
 
     [[nodiscard]] QString spokenState() const override;
 

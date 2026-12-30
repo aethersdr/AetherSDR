@@ -2099,6 +2099,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/txlinearity/ReferenceLimits.h": {
+  "tag": "universal",
+  "note": "The published two-tone limits a result is compared with, as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "core/txlinearity/TxLinearityTypes.h": {
   "tag": "universal",
   "note": "Two-tone result types as plain data; no radio type",

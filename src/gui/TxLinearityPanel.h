@@ -46,7 +46,6 @@ private:
     void reportVisible(bool visible);
 
     QPointer<TxLinearityModel> m_model;
-    qint64 m_figuresAtMs{0};
     int m_shownState{-1};
     bool m_compact{false};
 

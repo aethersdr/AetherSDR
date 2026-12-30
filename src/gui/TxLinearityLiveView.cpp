@@ -52,18 +52,21 @@ bool TxLinearityLiveView::isTrusted() const
         || m_now.state == LiveState::Collecting || m_now.state == LiveState::NoBaseline;
 }
 
-void TxLinearityLiveView::setSnapshot(const txlin::LiveSnapshot& snapshot)
+bool TxLinearityLiveView::setSnapshot(const txlin::LiveSnapshot& snapshot)
 {
     const bool turned = snapshot.state != m_now.state || snapshot.source != m_now.source
         || snapshot.keyed != m_now.keyed;
     m_now = snapshot;
-    if (turned || m_now.sequence < m_said.sequence || m_now.sequence - m_said.sequence >= kSaidEvery) {
+    const bool renewed = turned || m_now.reason != m_said.reason || m_now.sequence < m_said.sequence
+        || m_now.sequence - m_said.sequence >= kSaidEvery;
+    if (renewed) {
         m_said = m_now;
     }
     setRunning(m_now.state != LiveState::Unavailable);
     if (turned) {
         update();   // the rest is the timer's
     }
+    return renewed;
 }
 
 bool TxLinearityLiveView::advance(qint64)
