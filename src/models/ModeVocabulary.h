@@ -43,6 +43,14 @@ inline bool isVoiceTransmitMode(const QString& mode, const QStringList& receiveO
     return isVoiceMode(mode) && !receiveOnlyModes.contains(mode, Qt::CaseInsensitive);
 }
 
+// Modes whose transmit audio comes from the DAX stream rather than the mic.
+// NFM is analog voice and stays out; DFM is FM data.
+inline bool isDaxTxMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL" || mode == u"RTTY"
+        || mode == u"DFM"  || mode == u"NT";
+}
+
 // CW/CWU use the upper sideband; CWL/CWR explicitly use the reverse sideband.
 inline bool isReverseCwMode(const QString& mode)
 {

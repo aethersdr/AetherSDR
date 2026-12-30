@@ -15,6 +15,7 @@
 #include "StatusIndicator.h"
 #include "StatusBarMessageOverlay.h"
 #include "models/CwDecodeSettings.h"
+#include "models/ModeVocabulary.h"
 #include "PeripheralAuthStore.h"
 #include "core/backends/AutoRfGainControl.h"
 #include "core/ClientDisplaySettings.h"
@@ -2260,9 +2261,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         bool isDigital = false;
         for (auto* sl : m_radioModel.slices()) {
             if (sl->isTxSlice()) {
-                const QString& m = sl->mode();
-                isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
-                          || m == "DFM"  || m == "NFM"  || m == "NT");
+                isDigital = isDaxTxMode(sl->mode());
                 break;
             }
         }
@@ -3543,9 +3542,7 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             }
 
             if (slice->isTxSlice()) {
-                const QString mode = slice->mode();
-                txSliceIsDigital = (mode == "DIGU" || mode == "DIGL" || mode == "RTTY"
-                                  || mode == "DFM"  || mode == "NFM"  || mode == "NT");
+                txSliceIsDigital = isDaxTxMode(slice->mode());
             }
 
             const int channel = slice->daxChannel();
