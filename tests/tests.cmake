@@ -9944,6 +9944,18 @@ target_link_libraries(receiver_slot_count_test PRIVATE
     aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME receiver_slot_count_test COMMAND receiver_slot_count_test)
 
+# Satellite passes and Doppler (RFC #8282): SGP4 against the published check
+# values, element files, the shipped list and the element cache. No socket: the
+# cache is exercised on a temporary folder and never fetches.
+add_executable(satellite_local_test
+    tests/satellite_local_test.cpp
+)
+target_include_directories(satellite_local_test PRIVATE src)
+target_compile_definitions(satellite_local_test PRIVATE
+    SATELLITES_JSON="${CMAKE_SOURCE_DIR}/resources/satellites.json")
+target_link_libraries(satellite_local_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME satellite_local_test COMMAND satellite_local_test)
+
 add_executable(health_applet_test
     tests/health_applet_test.cpp
     src/gui/HealthApplet.cpp

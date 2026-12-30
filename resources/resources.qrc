@@ -9,6 +9,7 @@
              to preserve and ASR (Copy Assist) has real words. No copyright. ~457 KB. -->
         <file alias="demo_voice.wav">demo_voice.wav</file>
         <file alias="dist.dx_community.json">dist.dx_community.json</file>
+        <file>satellites.json</file>
     </qresource>
     <!-- The radio agents installed from the Waveforms window: radio health
          (tools/radio-health, ~63 KB, pinned by RadioHealthPackage) and the

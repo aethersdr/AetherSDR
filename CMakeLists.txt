@@ -1440,6 +1440,9 @@ set(CORE_SOURCES
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
     src/core/PropForecastClient.cpp
+    src/core/SatelliteLocal.cpp           # satellite passes and Doppler (RFC #8282)
+    src/core/SatelliteElementsStore.cpp   # public orbit-element cache
+    src/core/satcore/satcore.cpp          # SGP4, plain C++17
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
     src/core/MqttAntennaAlias.cpp
