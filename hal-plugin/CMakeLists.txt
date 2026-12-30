@@ -45,7 +45,9 @@ set_target_properties(AetherSDRDAX PROPERTIES
     PREFIX ""
 )
 
-# Install to the HAL plug-in directory (requires sudo)
+# Install to the HAL plug-in directory (requires sudo). The component keeps
+# libASPL's own install rules out: package with `--component dax_driver`.
 install(TARGETS AetherSDRDAX
     DESTINATION "/Library/Audio/Plug-Ins/HAL"
+    COMPONENT dax_driver
 )
