@@ -28,7 +28,7 @@ class RadioModel;
 class TransmitModel;
 class WsprSpotFeed;
 class PathForecastFeature;
-class PathReportCollector;
+class PathForecastLayerModel;
 struct PskReporterSpot;
 
 // AetherMap, the PSK Reporter reception map (Tools menu): a CanonWindow
@@ -44,15 +44,13 @@ public:
     // propForecast may be null; the band-conditions row is simply hidden
     // when no propagation client is available.
     // wsprFeed may be null: the WSPR receiver's decodes are then not shown.
-    explicit PskReporterMapDialog(AudioEngine* audioEngine,
-                                  RadioModel* radioModel,
-                                  PropForecastClient* propForecast = nullptr,
-                                  WsprSpotFeed* wsprFeed = nullptr,
-                                  QWidget* parent = nullptr);
+    // `pathForecast` must not be null.
+    PskReporterMapDialog(AudioEngine* audioEngine, RadioModel* radioModel,
+                         PropForecastClient* propForecast, WsprSpotFeed* wsprFeed,
+                         PathForecastLayerModel* pathForecast, QWidget* parent = nullptr);
     ~PskReporterMapDialog() override;
 
     // Shows the opt-in for the path forecast's report history.
-    void setPathReportCollector(PathReportCollector* collector);
 
     // Every way the window closes ends here: the close button and the window
     // manager (through QDialog::closeEvent()), Escape and Ctrl+W (through
@@ -64,7 +62,8 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
-    void confirmDeleteHistory(PathReportCollector* collector);
+    void showHistoryStatus();
+    void confirmDeleteHistory();
     void rebuildMarkers();
     void updateHomeFromRadio();
     void onLookbackChanged(int index);
@@ -125,7 +124,9 @@ private:
     QPointer<WsprSpotFeed> m_wsprFeed;
     QCheckBox* m_collectReportsCheck{nullptr};
     QPushButton* m_deleteHistoryButton{nullptr};
+    QLabel* m_historyProblem{nullptr};
     PathForecastFeature* m_pathForecast{nullptr};
+    QPointer<PathForecastLayerModel> m_forecastModel;
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};
     MapDisplayWidget*   m_mapView{nullptr};

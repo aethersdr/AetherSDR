@@ -169,12 +169,9 @@ PathForecastText::Headline PathForecastText::headline(const PathForecastTable& t
 QString PathForecastText::problem(PathForecastState state)
 {
     switch (state) {
-    case PathForecastState::NoWeights:
-        return tr("This version of AetherSDR comes without the trained forecast, so there is no "
-                  "forecast yet. Your report history can still be kept.");
     case PathForecastState::WrongWeights:
-        return tr("The trained forecast in this copy of AetherSDR is damaged or from another "
-                  "version, so it is not used. Reinstalling AetherSDR replaces it.");
+        return tr("The trained forecast of this copy of AetherSDR is missing, damaged or from "
+                  "another version, so there is no forecast. Reinstalling AetherSDR replaces it.");
     case PathForecastState::NoStation:
         return tr("The map does not know where your station is. Enter your grid under WSPR beacon, "
                   "or connect a radio with GPS.");
@@ -222,12 +219,12 @@ QString PathForecastText::learning(const PathForecastLearning& learning, qint64 
     if (!learning.read) {
         return {};
     }
-    const QString file = PathForecastText::file(learning.file);
+    // What is wrong with the file is said beside "Keep my report history".
     if (learning.days == 0) {
-        return file.isEmpty()
+        return PathForecastText::file(learning.file).isEmpty()
             ? tr("General forecast, not yet learned from your station: no reports of your signal "
                  "are saved yet.")
-            : tr("General forecast, not learned from your station.") + QLatin1Char(' ') + file;
+            : tr("General forecast, not learned from your station.");
     }
     const qint64 age = issueHour - learning.newestHour;
     const QString latest = age <= 1 ? tr("in the last hour")
@@ -239,9 +236,6 @@ QString PathForecastText::learning(const PathForecastLearning& learning, qint64 
              learning.days == 1 ? tr("1 day") : tr("%1 days").arg(learning.days), latest);
     if (!learning.collecting) {
         text += QLatin1Char(' ') + tr("\"Keep my report history\" is off, so nothing new is added.");
-    }
-    if (!file.isEmpty()) {
-        text += QLatin1Char(' ') + file;
     }
     return text;
 }

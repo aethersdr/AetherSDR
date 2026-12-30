@@ -264,6 +264,73 @@ private slots:
         QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("2"));
     }
 
+    void aDeletionReachesOtherCopiesOfTheApp()
+    {
+        const QString path = m_dir.filePath("generation.db");
+        const auto heard = [](qint64 when, int snr) {
+            PathReport made = report(when);
+            made.snrDb = snr;
+            return made;
+        };
+        const auto connected = [](qint64 when) {
+            return PathCoverage{QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {}, when};
+        };
+        PathReportStore first(path);
+        first.addReport(heard(kNow, -10), kNow);
+        QVERIFY(first.save());
+        PathReportStore second(path);
+        QVERIFY(second.load(kNow));
+        second.addReport(report(kNow, QStringLiteral("Q9PEND")), kNow);
+        second.addCoverage(connected(kNow), kNow);
+        PathReportStore reader(path);
+        QVERIFY(reader.load(kNow));
+
+        QVERIFY(first.clear(kNow));
+        second.addReport(heard(kNow + 60, -23), kNow + 60);
+        second.addCoverage(connected(kNow + 60), kNow + 60);
+        QVERIFY(second.save());
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("1"));
+        QCOMPARE(sql(path, "SELECT snr FROM reports"), QStringLiteral("-23"));
+        QCOMPARE(sql(path, "SELECT minutes & (minutes - 1) FROM reports"), QStringLiteral("0"));
+        QCOMPARE(sql(path, "SELECT minutes & (minutes - 1) FROM coverage"), QStringLiteral("0"));
+        QCOMPARE(second.size(), 1);
+
+        QCOMPARE(reader.size(), 1);
+        QVERIFY(first.clear(kNow + 120));
+        reader.refresh();
+        QCOMPARE(reader.size(), 0);
+    }
+
+    void twoCopiesRepairOneDamagedFile()
+    {
+        const QString path = m_dir.filePath("repair.db");
+        writeFile(path, "no database at all");
+        PathReportStore first(path);
+        PathReportStore second(path);
+        QVERIFY(!first.load(kNow));
+        QVERIFY(!second.load(kNow));
+        first.addReport(report(kNow, QStringLiteral("Q1AAA")), kNow);
+        second.addReport(report(kNow, QStringLiteral("Q2AAA")), kNow);
+        QVERIFY(first.save());
+        QVERIFY(second.save());
+        QCOMPARE(sql(path, "SELECT group_concat(far_call) FROM"
+                           " (SELECT far_call FROM reports ORDER BY far_call)"),
+                 QStringLiteral("Q1AAA,Q2AAA"));
+        QCOMPARE(QDir(m_dir.path()).entryList({"repair.db.damaged-*"}).size(), 1);
+        QCOMPARE(second.size(), 2);
+
+        // A newer version may have replaced it instead: that one stays.
+        writeFile(path, "no database at all");
+        PathReportStore third(path);
+        QVERIFY(!third.load(kNow));
+        QVERIFY(QFile::remove(path));
+        sql(path, "PRAGMA user_version=99");
+        third.addReport(report(kNow), kNow);
+        QVERIFY(!third.save());
+        QCOMPARE(third.file().state, PathReportFile::State::Newer);
+        QCOMPARE(sql(path, "PRAGMA user_version"), QStringLiteral("99"));
+    }
+
     void oldReportsLeaveTheDiskWithoutASave()
     {
         const QString path = m_dir.filePath("prune.db");
@@ -309,7 +376,7 @@ private slots:
         QVERIFY(store.save());
         QVERIFY(contents(path).contains("Q9SECRET"));
         store.addReport(report(kNow), kNow);
-        QVERIFY(store.clear());
+        QVERIFY(store.clear(kNow));
         QCOMPARE(store.size(), 0);
         QVERIFY(!store.hasUnsaved());
         QVERIFY(!contents(path).contains("Q9SECRET") && !contents(path).contains("Q0AAA"));
@@ -323,8 +390,9 @@ private slots:
 
         writeFile(path, "no database at all");
         QVERIFY(!store.load(kNow));
-        QVERIFY(store.clear());
-        QVERIFY(!QFile::exists(path));
+        QVERIFY(store.clear(kNow));
+        QVERIFY(!contents(path).contains("no database"));
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("0"));
         QCOMPARE(store.file(), PathReportFile{});
     }
 

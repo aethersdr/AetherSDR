@@ -55,9 +55,9 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
     connect(&m_saveTimer, &QTimer::timeout, this, &PathReportCollector::save);
     m_minuteTimer.setInterval(kMinuteCheck);
     connect(&m_minuteTimer, &QTimer::timeout, this, &PathReportCollector::noteMinute);
-    connect(&m_pruneTimer, &QTimer::timeout, this, [this] { m_history.pruneFiles(); });
+    connect(&m_pruneTimer, &QTimer::timeout, this, [this] { checkFile(); });
     m_pruneTimer.start(kPruneInterval);
-    m_history.pruneFiles();
+    checkFile();
 }
 
 PathReportCollector::~PathReportCollector()
@@ -175,14 +175,22 @@ void PathReportCollector::onSpot(const PskReporterSpot& spot)
         });
 }
 
+void PathReportCollector::checkFile()
+{
+    m_history.check().then(this, [this](const PathReportFile& file) { setFile(file); });
+}
+
+void PathReportCollector::setFile(const PathReportFile& file)
+{
+    if (m_file != file) {
+        m_file = file;
+        emit fileChanged();
+    }
+}
+
 void PathReportCollector::save()
 {
-    m_history.save().then(this, [this](const PathReportFile& file) {
-        if (m_file != file) {
-            m_file = file;
-            emit fileChanged();
-        }
-    });
+    m_history.save().then(this, [this](const PathReportFile& file) { setFile(file); });
 }
 
 QFuture<PathReportHistory::Known> PathReportCollector::forecastHistory(double ownLat,

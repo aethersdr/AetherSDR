@@ -15754,7 +15754,6 @@ add_test(NAME path_report_history_test COMMAND path_report_history_test)
 # the weights file, shared settings, heat placement, and the table by keyboard.
 add_executable(path_forecast_view_test
     tests/path_forecast_view_test.cpp
-    src/gui/PathForecastController.cpp
     src/gui/PathForecastTable.cpp
     src/gui/map/PathForecastHeat.cpp)
 target_include_directories(path_forecast_view_test PRIVATE src src/gui tests)

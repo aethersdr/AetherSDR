@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/PathForecastSettings.h"
+#include "models/PathForecastLayerModel.h"
 
 #include <QPointF>
 #include <QString>

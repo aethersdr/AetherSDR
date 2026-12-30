@@ -359,12 +359,6 @@
   "split": "Generic MessageType/MessageSeverity enums extracted to core/RadioMessageTypes.h (vendor-free) so above-seam enum-only consumers decouple (EB3, #4087); the parser + ParsedMessage stay vendor(flex).",
   "confidence": "high"
  },
- "core/CtyDatParser.h": {
-  "tag": "ui-support",
-  "note": "Reads the bundled cty.dat country list; names a forecast destination, no radio state",
-  "split": "",
-  "confidence": "high"
- },
  "core/CwCallsignSpotter.h": {
   "tag": "universal",
   "note": "Spots callsigns from the client-side CW decoder stream; radio-agnostic engine feature.",
@@ -707,36 +701,6 @@
   "split": "",
   "confidence": "high"
  },
- "core/PathForecastHistory.h": {
-  "tag": "ui-support",
-  "note": "Plain data and distance limit of the path forecast; no radio state",
-  "split": "",
-  "confidence": "high"
- },
- "core/PathForecastSettings.h": {
-  "tag": "ui-support",
-  "note": "Reads and writes the path forecast settings object; no radio state",
-  "split": "",
-  "confidence": "high"
- },
- "core/PathForecastView.h": {
-  "tag": "ui-support",
-  "note": "Words, solar inputs, and table of the path forecast map layer; computes only, no radio state",
-  "split": "",
-  "confidence": "high"
- },
- "core/PathForecastWeights.h": {
-  "tag": "ui-support",
-  "note": "Loads the trained path forecast from a local file; no radio state",
-  "split": "",
-  "confidence": "high"
- },
- "core/PathReportCollector.h": {
-  "tag": "ui-support",
-  "note": "Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state",
-  "split": "",
-  "confidence": "high"
- },
  "core/PerfTelemetry.h": {
   "tag": "ui-support",
   "note": "Singleton perf-instrumentation logger for client render/UDP/input timing; diagnostics, not radio state.",
@@ -896,6 +860,12 @@
  "core/SignalClassifier.h": {
   "tag": "universal",
   "note": "ONNX CNN voice/carrier classifier over spectrogram patches; radio-agnostic engine DSP/analysis feature",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
   "split": "",
   "confidence": "high"
  },

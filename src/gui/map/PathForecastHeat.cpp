@@ -1,7 +1,6 @@
 #include "PathForecastHeat.h"
 
 #include "WeatherRadarWorldWrap.h"
-#include "core/PathForecastHistory.h"
 
 #include <algorithm>
 #include <array>

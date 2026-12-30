@@ -28,8 +28,9 @@ public:
     // Does nothing unless something was added since the last save, so only
     // reading the history never changes the file.
     QFuture<PathReportFile> save();
-    // Deletes what is past its time from disk, whether or not anything is collected.
-    void pruneFiles();
+    // Deletes what is past its time from disk, whether or not anything is
+    // collected, and says what is wrong with the file, if anything.
+    QFuture<PathReportFile> check();
     // Deletes everything saved so far; false if a file could not be removed.
     QFuture<bool> clear();
     // See PathReportStore::forecastHistory(). An empty callsign means the one in

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/PathForecastView.h"
 #include "map/PathForecastHeat.h"
 
 #include <QAbstractTableModel>

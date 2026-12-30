@@ -42,6 +42,8 @@ public:
     void setTransmitting(bool transmitting, qint64 frequencyHz = 0, const QString& mode = {});
 
     bool isCollecting() const;
+    // What is wrong with the saved history, known also while collection is off.
+    const PathReportFile& file() const { return m_file; }
     // Deletes the saved history; collection goes on if it is on.
     QFuture<bool> deleteHistory();
     // What the forecast may learn from the saved history, also while collection
@@ -65,10 +67,12 @@ private:
     void onSpot(const PskReporterSpot& spot);
     void restart();
     void save();
+    void checkFile();
+    void setFile(const PathReportFile& file);
     void noteMinute();
 
     PathReportHistory m_history;
-    PathReportFile m_file;  // after the last save
+    PathReportFile m_file;  // when it was last checked or saved
     PskReporterClient* m_client;
     QTimer m_saveTimer;
     QTimer m_minuteTimer;

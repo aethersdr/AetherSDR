@@ -1,10 +1,12 @@
 #pragma once
 
-#include "PathForecastController.h"
-#include "core/CtyDatParser.h"
+#include "map/PathForecastHeat.h"
 
 #include <QObject>
 #include <QPointer>
+
+#include <atomic>
+#include <memory>
 
 class QCheckBox;
 class QComboBox;
@@ -24,14 +26,15 @@ class PathForecastLegend;
 class PathForecastTableView;
 
 // AetherMap's path forecast: the sidebar section, the table under the map, and
-// what is drawn on the map. PathForecastController does the work and
-// PathForecastText has the words; this connects them to widgets.
+// what is drawn on the map. PathForecastLayerModel does the work
+// and has the words; this connects it to widgets and gives the chances colors.
 class PathForecastFeature : public QObject {
     Q_OBJECT
 
 public:
     // Both parts get parents when the dialog adds them to its layouts.
-    explicit PathForecastFeature(QWidget* dialog);
+    PathForecastFeature(PathForecastLayerModel* model, QWidget* dialog);
+    ~PathForecastFeature() override;
 
     QGroupBox* controls() const { return m_controls; }
     QWidget* tablePanel() const { return m_tablePanel; }
@@ -44,7 +47,6 @@ public:
     void setBeaconPower(int dbm);
 
     void attach(MapDisplayWidget* map, PropForecastClient* client);
-    void setCollector(PathReportCollector* collector);
     // Calculates only while the window is open.
     void setWindowOpen(bool open);
 
@@ -53,24 +55,23 @@ private:
     void buildTablePanel(QWidget* dialog);
     void applyShown();
     void enterDestination();
-    void enterPower(int dbm);
     void chooseDestination(const std::optional<PathForecastPosition>& place, bool showBest);
-    void readPower();
+    void startHeat();
+    void cancelHeat();
     void readColors();
     void readStation();
     void refresh();
     void refreshHours();
     void announce(const QString& text);
 
-    PathForecastController* m_controller;
+    QPointer<PathForecastLayerModel> m_model;
     QPointer<MapDisplayWidget> m_map;
-    QList<DxccEntity> m_countries;  // read when the first place needs a name
-    QString m_placeName;
+    QVector<PathForecastHeat::Stop> m_stops;
+    std::shared_ptr<std::atomic_bool> m_heatJob;
     QString m_tableName;  // of the place the table is for
     QString m_homeLabel;
     QString m_entryProblem;
     QString m_announced;
-    int m_beaconPowerDbm{0};
     bool m_windowOpen{false};
 
     QGroupBox* m_controls{nullptr};

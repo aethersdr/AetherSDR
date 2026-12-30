@@ -85,7 +85,6 @@ struct PathForecastTable {
 
 enum class PathForecastState {
     Off,
-    NoWeights,
     WrongWeights,
     NoStation,
     Calculating,

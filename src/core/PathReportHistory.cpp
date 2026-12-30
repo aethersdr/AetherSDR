@@ -57,13 +57,15 @@ void PathReportHistory::addCoverage(const PathCoverage& coverage, qint64 nowEpoc
     });
 }
 
-void PathReportHistory::pruneFiles()
+QFuture<PathReportFile> PathReportHistory::check()
 {
-    m_thread.start([this] {
+    return post([this] {
         QString error;
         if (!m_store.pruneFiles(QDateTime::currentSecsSinceEpoch(), &error)) {
             qCWarning(lcPathReportFile) << "could not delete old reports:" << error;
         }
+        load();
+        return m_store.file();
     });
 }
 
@@ -71,8 +73,7 @@ QFuture<bool> PathReportHistory::clear()
 {
     return post([this] {
         QString error;
-        const bool cleared = m_store.clear(&error);
-        m_loaded = cleared;  // then there is nothing left to read
+        const bool cleared = m_store.clear(QDateTime::currentSecsSinceEpoch(), &error);
         if (!cleared) {
             qCWarning(lcPathReportFile) << "could not delete the report history:" << error;
         }
@@ -95,6 +96,7 @@ QFuture<PathReportHistory::Known> PathReportHistory::forecastHistory(const QStri
 {
     return post([this, ownCall, ownLat, ownLon, issueHour] {
         load();
+        m_store.refresh();
         return Known{m_store.forecastHistory(
                          ownCall.isEmpty() ? m_store.latestOwnCall() : ownCall, ownLat, ownLon,
                          issueHour),

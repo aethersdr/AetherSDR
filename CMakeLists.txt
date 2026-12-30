@@ -1727,6 +1727,7 @@ set(MODEL_SOURCES
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
+    src/models/PathForecastLayerModel.cpp
     src/models/CwxModel.cpp
     src/models/DvkModel.cpp
     src/models/VoiceKeyer.cpp
@@ -1801,7 +1802,6 @@ set(GUI_SOURCES
     src/gui/map/WeatherRadarSource.cpp
     src/gui/map/WeatherRadarTileLayer.cpp
     src/gui/PathForecastCaption.cpp
-    src/gui/PathForecastController.cpp
     src/gui/PathForecastFeature.cpp
     src/gui/PathForecastTable.cpp
     src/gui/PskReporterMapDialog.cpp

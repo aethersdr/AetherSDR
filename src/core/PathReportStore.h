@@ -8,7 +8,6 @@
 
 #include <map>
 #include <optional>
-#include <set>
 
 struct sqlite3;
 
@@ -80,8 +79,9 @@ struct PathReportFile {
 // Bounded local history of the operator's own reports, for the path forecast.
 // Not thread-safe: use it on one thread. The clock is always passed in.
 // The reports are kept in memory, and saved in an SQLite file of their own. The
-// file is open only during a call, and a save adds to what is there, so two
-// running copies of the app can share it.
+// file is open only during a call, and a save adds only what was newly observed,
+// so two running copies of the app can share it. Each deletion gets a number in
+// the file: a copy that finds a new one drops what it knew from before.
 class PathReportStore {
 public:
     enum class AddResult { Rejected, Duplicate, Merged, Added };
@@ -104,18 +104,23 @@ public:
     bool addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds);
     void prune(qint64 nowEpochSeconds);
     // Deletes the history from memory and from disk, damaged copies included.
-    bool clear(QString* error = nullptr);
+    bool clear(qint64 nowEpochSeconds, QString* error = nullptr);
     int size() const { return static_cast<int>(m_records.size()); }
 
     // Adds what is saved. A missing file is an empty history. A file that returns
     // false is never overwritten: the next save() first renames a damaged one,
     // and fails if it cannot be read or is from a newer version.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
+    // Notices that another copy of the app deleted the history.
+    void refresh();
     // Deletes what is past its time from disk, reports and damaged files alike.
     // Needs no load(), and leaves a file without old rows as it is.
     bool pruneFiles(qint64 nowEpochSeconds, QString* error = nullptr);
     bool save(QString* error = nullptr);
-    bool hasUnsaved() const { return !m_unsavedRecords.empty() || !m_unsavedCoverage.empty(); }
+    bool hasUnsaved() const
+    {
+        return m_rewrite || !m_unsavedReports.empty() || !m_unsavedCoverage.empty();
+    }
     const PathReportFile& file() const { return m_file; }
 
     // The operator's callsign in the newest record; empty without records.
@@ -151,6 +156,12 @@ private:
         std::optional<int> bestSnrDb;
     };
 
+    // One minute of a record: a deletion may fall within its hour.
+    struct ReportKey {
+        Key key;
+        int minute{0};
+        bool operator<(const ReportKey& other) const;
+    };
     struct CoverageKey {
         qint64 hour{0};
         int kind{0};
@@ -166,7 +177,11 @@ private:
     AddResult merge(const Key& key, const Value& value);
     bool inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const;
     PathReportFile::State read(QString* error);
+    bool readRows(sqlite3* db);
+    // False if the file cannot say. Drops what a deletion covers.
+    bool reconcile(sqlite3* db, bool* deleted);
     bool write(QString* error);
+    bool recover(QString* error);
     bool writeRows(sqlite3* db) const;
     QStringList damagedFiles() const;
     bool keepAside(QString* error);
@@ -178,9 +193,11 @@ private:
     int m_retentionDays;
     int m_maxRecords;
     std::map<Key, Value> m_records;
-    std::set<Key> m_unsavedRecords;
+    std::map<ReportKey, Value> m_unsavedReports;  // only what was newly observed
     std::map<CoverageKey, quint64> m_unsavedCoverage;  // minutes, as in Value
-    qint64 m_firstHour{0};  // older ones go; set by prune()
+    bool m_rewrite{false};   // the file was damaged: save every record again
+    qint64 m_deletion{0};    // the last one this copy knows; 0: none
+    qint64 m_firstHour{0};   // older ones go; set by prune()
     QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
     QHash<QString, QString> m_modes;  // likewise
     PathReportFile m_file;

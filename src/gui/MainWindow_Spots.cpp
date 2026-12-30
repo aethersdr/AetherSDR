@@ -4,6 +4,7 @@
 // Runs once at construction.
 
 #include "MainWindow.h"
+#include "models/PathForecastLayerModel.h"
 
 #include "AppletPanel.h"
 #include "MainWindowHelpers.h"
@@ -15,7 +16,6 @@
 #include "core/WsprAgentClient.h"
 #include "models/TransmitModel.h"
 #include "core/N1MMSpotParser.h"
-#include "core/PathReportCollector.h"
 #include "core/SpotCommandPolicy.h"
 #ifdef HAVE_MQTT
 #include "MqttApplet.h"
@@ -78,25 +78,8 @@ void MainWindow::wireSpotSubsystem()
     m_eibiClient = new EibiClient;
     m_n1mmSpotClient = new N1MMSpotClient;
     m_wsprFeed = new WsprSpotFeed(this);
-    m_pathReports = new PathReportCollector(PathReportStore::defaultFilePath(), this);
-    connect(&m_radioModel, &RadioModel::callsignChanged,
-            m_pathReports, &PathReportCollector::setCallsign);
-    // Discovery can fill the callsign in before connecting, and then no
-    // callsignChanged follows, so read it on every connect too.
-    connect(&m_radioModel, &RadioModel::connectionStateChanged, m_pathReports,
-            [this] { m_pathReports->setCallsign(m_radioModel.callsign()); });
-    m_pathReports->setCallsign(m_radioModel.callsign());
-    const auto noteTransmit = [this] {
-        // A tuning carrier has no message that anyone could report. When another
-        // client transmits, its band is not known here.
-        const SliceModel* slice = m_radioModel.txOwnedByUs() ? m_radioModel.txSlice() : nullptr;
-        m_pathReports->setTransmitting(
-            m_radioModel.isRadioTransmitting() && !m_radioModel.transmitModel().isTuning(),
-            slice ? std::llround(m_radioModel.transmitFrequencyMhz(slice) * 1e6) : 0,
-            slice ? slice->mode() : QString());
-    };
-    connect(&m_radioModel, &RadioModel::radioTransmittingChanged, m_pathReports, noteTransmit);
-    connect(&m_radioModel, &RadioModel::connectionStateChanged, m_pathReports, noteTransmit);
+    // Keeps the operator's report history also while AetherMap is closed.
+    m_pathForecast = new PathForecastLayerModel(&m_radioModel, this);
     m_ft8Feed = new Ft8SpotFeed(this);
 #ifdef HAVE_WEBSOCKETS
     m_freedvClient = new FreeDvClient;

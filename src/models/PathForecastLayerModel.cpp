@@ -1,6 +1,9 @@
-#include "PathForecastController.h"
+#include "PathForecastLayerModel.h"
 
+#include "core/PathForecastSettings.h"
 #include "core/PathReportCollector.h"
+#include "RadioModel.h"
+#include "SliceModel.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -10,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <type_traits>
 #include <utility>
 
@@ -38,9 +42,49 @@ struct Prepared {
 
 } // namespace
 
-PathForecastController::PathForecastController(QObject* parent)
-    : QObject(parent)
+PathForecastLayerModel::PathForecastLayerModel(RadioModel* radio, QObject* parent)
+    : PathForecastLayerModel(radio, PathReportStore::defaultFilePath(), parent)
 {
+}
+
+PathForecastLayerModel::PathForecastLayerModel(RadioModel* radio, const QString& historyPath,
+                                               QObject* parent)
+    : QObject(parent)
+    , m_radio(radio)
+    , m_collector(new PathReportCollector(historyPath, this))
+    , m_destination(PathForecastSettings::destination())
+    , m_band(PathForecast::bandIndex(PathForecastSettings::bandMeters()))
+{
+    nameDestination();
+    applyPower();
+    if (radio != nullptr) {
+        connect(radio, &RadioModel::callsignChanged, m_collector,
+                &PathReportCollector::setCallsign);
+        // Discovery can fill the callsign in before connecting, and then no
+        // callsignChanged follows, so read it on every connect too.
+        connect(radio, &RadioModel::connectionStateChanged, m_collector,
+                [this] { m_collector->setCallsign(m_radio->callsign()); });
+        m_collector->setCallsign(radio->callsign());
+        connect(radio, &RadioModel::radioTransmittingChanged, this,
+                &PathForecastLayerModel::noteTransmit);
+        connect(radio, &RadioModel::connectionStateChanged, this,
+                &PathForecastLayerModel::noteTransmit);
+    }
+    connect(m_collector, &PathReportCollector::historyChanged, this, [this](qint64 hour) {
+        if (hour == 0) {
+            startForecast();  // another callsign, or the history was deleted
+        } else if (m_active && hour < m_issueHour && !m_historyTimer.isActive()) {
+            m_historyTimer.start();
+        }
+    });
+    connect(m_collector, &PathReportCollector::fileChanged, this,
+            &PathForecastLayerModel::historyStatusChanged);
+    connect(m_collector, &PathReportCollector::fileChanged, this,
+            &PathForecastLayerModel::checkInputs);
+    connect(m_collector, &PathReportCollector::enabledChanged, this,
+            &PathForecastLayerModel::historyStatusChanged);
+    connect(m_collector, &PathReportCollector::enabledChanged, this,
+            &PathForecastLayerModel::checkInputs);
     m_hourTimer.setInterval(kHourCheck);
     connect(&m_hourTimer, &QTimer::timeout, this, [this] {
         if (currentHour() != m_issueHour) {
@@ -49,16 +93,16 @@ PathForecastController::PathForecastController(QObject* parent)
     });
     m_historyTimer.setSingleShot(true);
     m_historyTimer.setInterval(kHistorySettle);
-    connect(&m_historyTimer, &QTimer::timeout, this, &PathForecastController::startForecast);
+    connect(&m_historyTimer, &QTimer::timeout, this, &PathForecastLayerModel::startForecast);
 }
 
-PathForecastController::~PathForecastController()
+PathForecastLayerModel::~PathForecastLayerModel()
 {
     clearResults();
 }
 
 template <typename Work, typename Done>
-void PathForecastController::run(Cancel& stage, Work work, Done done)
+void PathForecastLayerModel::run(Cancel& stage, Work work, Done done)
 {
     cancel(stage);
     stage = std::make_shared<std::atomic_bool>(false);
@@ -71,7 +115,7 @@ void PathForecastController::run(Cancel& stage, Work work, Done done)
         });
 }
 
-void PathForecastController::cancel(Cancel& stage)
+void PathForecastLayerModel::cancel(Cancel& stage)
 {
     if (stage) {
         stage->store(true);
@@ -79,38 +123,60 @@ void PathForecastController::cancel(Cancel& stage)
     }
 }
 
-void PathForecastController::setCollector(PathReportCollector* collector)
+bool PathForecastLayerModel::isAvailable()
 {
-    m_collector = collector;
-    if (collector != nullptr) {
-        connect(collector, &PathReportCollector::historyChanged, this, [this](qint64 hour) {
-            if (hour == 0) {
-                startForecast();  // another callsign, or the history was deleted
-            } else if (m_active && hour < m_issueHour && !m_historyTimer.isActive()) {
-                m_historyTimer.start();
-            }
-        });
-        connect(collector, &PathReportCollector::enabledChanged, this,
-                &PathForecastController::checkInputs);
-        connect(collector, &PathReportCollector::fileChanged, this,
-                &PathForecastController::checkInputs);
-    }
-    checkInputs();
+    return !PathForecastWeights::installedPath().isEmpty();
 }
 
-void PathForecastController::setPropForecast(PropForecastClient* client)
+bool PathForecastLayerModel::canKeepHistory()
+{
+    return PathReportCollector::isSupported();
+}
+
+bool PathForecastLayerModel::keepsHistory() const
+{
+    return m_collector->isEnabled();
+}
+
+void PathForecastLayerModel::setKeepsHistory(bool on)
+{
+    m_collector->setEnabled(on);
+}
+
+QFuture<bool> PathForecastLayerModel::deleteHistory()
+{
+    return m_collector->deleteHistory();
+}
+
+QString PathForecastLayerModel::historyProblem() const
+{
+    return PathForecastText::file(m_collector->file());
+}
+
+void PathForecastLayerModel::noteTransmit()
+{
+    // A tuning carrier has no message that anyone could report. When another
+    // client transmits, its band is not known here.
+    const SliceModel* slice = m_radio->txOwnedByUs() ? m_radio->txSlice() : nullptr;
+    m_collector->setTransmitting(
+        m_radio->isRadioTransmitting() && !m_radio->transmitModel().isTuning(),
+        slice ? std::llround(m_radio->transmitFrequencyMhz(slice) * 1e6) : 0,
+        slice ? slice->mode() : QString());
+}
+
+void PathForecastLayerModel::setPropForecast(PropForecastClient* client)
 {
     m_client = client;
     if (client != nullptr) {
         connect(client, &PropForecastClient::forecastUpdated, this,
-                &PathForecastController::checkInputs);
+                &PathForecastLayerModel::checkInputs);
         connect(client, &PropForecastClient::detailUpdated, this,
-                &PathForecastController::checkInputs);
+                &PathForecastLayerModel::checkInputs);
     }
     checkInputs();
 }
 
-void PathForecastController::setActive(bool active)
+void PathForecastLayerModel::setActive(bool active)
 {
     if (m_active == active) {
         return;
@@ -125,12 +191,12 @@ void PathForecastController::setActive(bool active)
         m_hourTimer.stop();
         m_historyTimer.stop();
         clearResults();
-        emit heatChanged();
+        emit chancesChanged();
         emit changed();
     }
 }
 
-void PathForecastController::setStation(const std::optional<PathForecastPosition>& station)
+void PathForecastLayerModel::setStation(const std::optional<PathForecastPosition>& station)
 {
     // GPS readings wander by meters and arrive every second.
     if (m_station && station
@@ -141,68 +207,104 @@ void PathForecastController::setStation(const std::optional<PathForecastPosition
     if (m_station != station) {
         m_station = station;
         clearResults();
-        emit heatChanged();
+        emit chancesChanged();
         startForecast();
     }
 }
 
-void PathForecastController::setDestination(const std::optional<PathForecastPosition>& destination,
-                                            bool showBest)
+bool PathForecastLayerModel::isShown() const
+{
+    return PathForecastSettings::layerShown();
+}
+
+void PathForecastLayerModel::setShown(bool shown)
+{
+    PathForecastSettings::setLayerShown(shown);
+}
+
+void PathForecastLayerModel::setDestination(
+    const std::optional<PathForecastPosition>& destination, bool showBest)
 {
     if (m_destination != destination) {
         m_destination = destination;
+        PathForecastSettings::setDestination(destination);
+        nameDestination();
         m_showBest = showBest;
         startTable();
         emit changed();
     }
 }
 
-void PathForecastController::setPower(double dbm)
+void PathForecastLayerModel::nameDestination()
 {
+    m_destinationName.clear();
+    if (m_destination) {
+        if (m_countries.isEmpty()) {
+            CtyDatParser parser;
+            parser.loadFromResource(QStringLiteral(":/cty.dat"));
+            m_countries = parser.entities();
+        }
+        m_destinationName = PathForecastPlaces::name(*m_destination, m_countries);
+    }
+}
+
+void PathForecastLayerModel::setPower(int dbm)
+{
+    PathForecastSettings::setPowerDbm(dbm == m_beaconPowerDbm ? std::nullopt : std::optional(dbm));
+    applyPower();
+}
+
+void PathForecastLayerModel::setBeaconPower(int dbm)
+{
+    m_beaconPowerDbm = dbm;
+    applyPower();
+}
+
+bool PathForecastLayerModel::powerFollowsBeacon() const
+{
+    return !PathForecastSettings::powerDbm();
+}
+
+void PathForecastLayerModel::applyPower()
+{
+    const int dbm = PathForecastSettings::powerDbm().value_or(m_beaconPowerDbm);
     if (m_powerDbm != dbm) {
         m_powerDbm = dbm;
         startForecast();
     }
+    emit changed();
 }
 
-void PathForecastController::setBand(int row)
+void PathForecastLayerModel::setBand(int row)
 {
     m_showBest = false;
     const int band = std::clamp(row, 0, PathForecast::kBandCount - 1);
     if (m_band != band) {
         m_band = band;
-        startHeat();
+        PathForecastSettings::setBandMeters(PathForecast::kBandMeters[static_cast<size_t>(band)]);
+        startChances();
         emit changed();
     }
 }
 
-void PathForecastController::setHour(qint64 hour)
+void PathForecastLayerModel::setHour(qint64 hour)
 {
     m_showBest = false;
     const qint64 kept =
         std::clamp(hour, firstHour(), firstHour() + PathForecastTable::kHours - 1);
     if (m_hour != kept) {
         m_hour = kept;
-        startHeat();
+        startChances();
         emit changed();
     }
 }
 
-void PathForecastController::setColors(const QVector<PathForecastHeat::Stop>& stops)
-{
-    m_stops = stops;
-    startHeat();
-}
-
-PathForecastState PathForecastController::state() const
+PathForecastState PathForecastLayerModel::state() const
 {
     if (!m_active) {
         return PathForecastState::Off;
     }
-    if (m_weightsRead && m_weights.status == PathForecastWeights::Status::Missing) {
-        return PathForecastState::NoWeights;
-    }
-    if (m_weightsRead && m_weights.status == PathForecastWeights::Status::Rejected) {
+    if (m_weightsRead && m_weights.status != PathForecastWeights::Status::Loaded) {
         return PathForecastState::WrongWeights;
     }
     if (!m_station) {
@@ -224,7 +326,7 @@ PathForecastState PathForecastController::state() const
 }
 
 template <typename Done>
-void PathForecastController::readHistory(Cancel& stage, Done done)
+void PathForecastLayerModel::readHistory(Cancel& stage, Done done)
 {
     cancel(stage);
     stage = std::make_shared<std::atomic_bool>(false);
@@ -233,13 +335,13 @@ void PathForecastController::readHistory(Cancel& stage, Done done)
                      done = std::move(done)](PathReportHistory::Known known) {
             if (!job->load()) {
                 const auto learning = PathForecastLearning::from(
-                    known.history, known.file, issueHour, m_collector && m_collector->isEnabled());
+                    known.history, known.file, issueHour, m_collector->isEnabled());
                 done(std::move(known.history), learning);
             }
         });
 }
 
-void PathForecastController::checkInputs()
+void PathForecastLayerModel::checkInputs()
 {
     if (!m_active) {
         return;
@@ -248,12 +350,12 @@ void PathForecastController::checkInputs()
         ? PathForecastConditions::from(m_client->lastForecast(), m_client->isEnabled(),
                                        m_client->lastDetail())
         : PathForecastConditions{};
-    m_learning.collecting = m_collector && m_collector->isEnabled();
+    m_learning.collecting = m_collector->isEnabled();
     if (conditions != m_conditions) {
         startForecast();
         return;
     }
-    if (m_collector && m_station) {
+    if (m_station) {
         // A forecast that is still reading its own history answers first.
         readHistory(m_checkJob, [this](const PathForecastHistory&,
                                        const PathForecastLearning& learning) {
@@ -265,7 +367,7 @@ void PathForecastController::checkInputs()
     emit changed();
 }
 
-void PathForecastController::startForecast()
+void PathForecastLayerModel::startForecast()
 {
     if (!m_active) {
         return;
@@ -274,7 +376,7 @@ void PathForecastController::startForecast()
     cancel(m_forecastJob);
     cancel(m_tableJob);
     cancel(m_gridJob);
-    cancel(m_heatJob);
+    cancel(m_chancesJob);
     const qint64 issueHour = currentHour();
     if (m_issueHour != issueHour) {
         m_issueHour = issueHour;
@@ -285,7 +387,7 @@ void PathForecastController::startForecast()
                                        m_client->lastDetail())
         : PathForecastConditions{};
     // Results of the last forecast stay up until the new ones replace them.
-    if (m_collector && m_station) {
+    if (m_station) {
         readHistory(m_forecastJob, [this](PathForecastHistory past,
                                           const PathForecastLearning& learning) {
             m_learning = learning;
@@ -294,17 +396,17 @@ void PathForecastController::startForecast()
         });
     } else {
         m_learning = {};
-        m_learning.collecting = m_collector && m_collector->isEnabled();
+        m_learning.collecting = m_collector->isEnabled();
         prepareForecast({});
     }
     emit changed();
 }
 
-void PathForecastController::prepareForecast(PathForecastHistory past)
+void PathForecastLayerModel::prepareForecast(PathForecastHistory past)
 {
     run(m_forecastJob,
         [weights = m_weights, path = PathForecastWeights::installedPath(),
-         station = m_station, power = m_powerDbm, past = std::move(past),
+         station = m_station, power = double(m_powerDbm), past = std::move(past),
          issueHour = m_issueHour,
          solar = m_conditions.solar](const std::atomic_bool* canceled) {
             QElapsedTimer timer;
@@ -335,7 +437,7 @@ void PathForecastController::prepareForecast(PathForecastHistory past)
         });
 }
 
-void PathForecastController::startTable()
+void PathForecastLayerModel::startTable()
 {
     cancel(m_tableJob);
     if (!m_forecast || !m_destination || state() == PathForecastState::TooClose) {
@@ -358,7 +460,7 @@ void PathForecastController::startTable()
         });
 }
 
-void PathForecastController::showBest()
+void PathForecastLayerModel::showBest()
 {
     if (!m_table || !m_showBest) {
         return;
@@ -367,16 +469,15 @@ void PathForecastController::showBest()
     if (best.chance >= PathForecastTable::kLowestOpening) {
         setBand(best.band);
         setHour(m_table->firstHour + best.peakHour);
-        emit bestShown(best.band);
     }
     m_showBest = false;
 }
 
-void PathForecastController::startGrid()
+void PathForecastLayerModel::startGrid()
 {
     m_grid.reset();
     if (!m_forecast) {
-        clearHeat();
+        clearChances();
         return;
     }
     run(m_gridJob,
@@ -389,55 +490,51 @@ void PathForecastController::startGrid()
         },
         [this](std::shared_ptr<const PathForecastGrid> grid) {
             m_grid = std::move(grid);
-            startHeat();
+            startChances();
         });
 }
 
-void PathForecastController::startHeat()
+void PathForecastLayerModel::startChances()
 {
-    cancel(m_heatJob);
-    if (!m_grid || !m_station || m_stops.isEmpty()) {
+    cancel(m_chancesJob);
+    if (!m_grid || !m_station) {
         return;
     }
-    QElapsedTimer sinceAsked;
-    sinceAsked.start();
-    run(m_heatJob,
+    run(m_chancesJob,
         [grid = m_grid, band = PathForecast::kBandMeters[static_cast<size_t>(m_band)],
-         hour = m_hour, station = *m_station, stops = m_stops](const std::atomic_bool* canceled) {
+         hour = m_hour, station = *m_station](const std::atomic_bool* canceled) {
             const QVector<PathForecastValue> values = grid->values(band, hour, canceled);
-            QVector<float> chances(values.size());
-            std::ranges::transform(values, chances.begin(), &PathForecastValue::chance);
-            return PathForecastHeat::render(chances, grid->columns(), grid->rows(), station,
-                                            stops, canceled);
+            PathForecastChances chances{QVector<float>(values.size()), grid->columns(),
+                                        grid->rows(), station};
+            std::ranges::transform(values, chances.values.begin(), &PathForecastValue::chance);
+            return chances;
         },
-        [this, sinceAsked](QImage heat) {
-            m_heat = std::move(heat);
-            emit heatChanged();
-            qCDebug(lcPathForecast) << "heat for a band and hour shown after"
-                                    << sinceAsked.elapsed() << "ms";
+        [this](PathForecastChances chances) {
+            m_chances = std::move(chances);
+            emit chancesChanged();
         });
 }
 
-void PathForecastController::clearHeat()
+void PathForecastLayerModel::clearChances()
 {
-    cancel(m_heatJob);
-    if (!m_heat.isNull()) {
-        m_heat = QImage();
-        emit heatChanged();
+    cancel(m_chancesJob);
+    if (!m_chances.values.isEmpty()) {
+        m_chances = {};
+        emit chancesChanged();
     }
 }
 
-void PathForecastController::clearResults()
+void PathForecastLayerModel::clearResults()
 {
     cancel(m_checkJob);
     cancel(m_forecastJob);
     cancel(m_tableJob);
     cancel(m_gridJob);
-    cancel(m_heatJob);
+    cancel(m_chancesJob);
     m_forecast.reset();
     m_grid.reset();
     m_table.reset();
-    m_heat = QImage();
+    m_chances = {};
 }
 
 } // namespace AetherSDR

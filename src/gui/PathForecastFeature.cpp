@@ -4,12 +4,11 @@
 #include "GuardedSlider.h"
 #include "PathForecastCaption.h"
 #include "PathForecastTable.h"
-#include "core/PathForecastSettings.h"
-#include "core/PathReportCollector.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 
 #include <QAccessible>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QCheckBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -23,55 +22,53 @@
 
 namespace AetherSDR {
 
-PathForecastFeature::PathForecastFeature(QWidget* dialog)
+PathForecastFeature::PathForecastFeature(PathForecastLayerModel* model, QWidget* dialog)
     : QObject(dialog)
-    , m_controller(new PathForecastController(this))
+    , m_model(model)
 {
     buildControls(dialog);
     buildTablePanel(dialog);
     m_caption = new PathForecastCaption(dialog);
 
-    m_controller->setBand(PathForecast::bandIndex(PathForecastSettings::bandMeters()));
-    m_band->setCurrentIndex(m_controller->band());
-    m_show->setChecked(PathForecastSettings::layerShown());
-    chooseDestination(PathForecastSettings::destination(), false);
-    readPower();
+    m_band->setCurrentIndex(m_model->band());
+    m_show->setChecked(m_model->isShown());
+    m_place->setText(m_model->destination() ? PathForecastPlaces::locator(*m_model->destination())
+                                            : QString());
 
     connect(m_show, &QCheckBox::toggled, this, [this](bool on) {
-        PathForecastSettings::setLayerShown(on);
+        m_model->setShown(on);
         applyShown();
     });
-    connect(m_band, &QComboBox::currentIndexChanged, m_controller,
-            &PathForecastController::setBand);
-    connect(m_band, &QComboBox::activated, this, [](int row) {
-        PathForecastSettings::setBandMeters(PathForecast::kBandMeters[static_cast<size_t>(row)]);
-    });
+    connect(m_band, &QComboBox::currentIndexChanged, m_model,
+            &PathForecastLayerModel::setBand);
     connect(m_hour, &QComboBox::currentIndexChanged, this,
-            [this](int column) { m_controller->setHour(m_controller->firstHour() + column); });
+            [this](int column) { m_model->setHour(m_model->firstHour() + column); });
     connect(m_table, &PathForecastTableView::cellChosen, this, [this](int row, int column) {
-        if (row != m_controller->band()) {
-            PathForecastSettings::setBandMeters(
-                PathForecast::kBandMeters[static_cast<size_t>(row)]);
-        }
-        m_controller->setBand(row);
-        const auto& table = m_controller->table();
-        m_controller->setHour((table ? table->firstHour : m_controller->firstHour()) + column);
+        m_model->setBand(row);
+        const auto& table = m_model->table();
+        m_model->setHour((table ? table->firstHour : m_model->firstHour()) + column);
     });
-    connect(m_controller, &PathForecastController::bestShown, this, [](int row) {
-        PathForecastSettings::setBandMeters(PathForecast::kBandMeters[static_cast<size_t>(row)]);
-    });
-    connect(m_power, &QSpinBox::valueChanged, this, &PathForecastFeature::enterPower);
+    connect(m_power, &QSpinBox::valueChanged, m_model, &PathForecastLayerModel::setPower);
     connect(m_fold, &PathForecastFold::openChanged, this, &PathForecastFeature::refresh);
     connect(m_place, &QLineEdit::editingFinished, this, &PathForecastFeature::enterDestination);
     connect(m_clear, &QPushButton::clicked, this, [this] {
-        PathForecastSettings::setDestination(std::nullopt);
         chooseDestination(std::nullopt, false);
     });
-    connect(m_controller, &PathForecastController::changed, this, &PathForecastFeature::refresh);
+    connect(m_model, &PathForecastLayerModel::changed, this, &PathForecastFeature::refresh);
+    connect(m_model, &PathForecastLayerModel::chancesChanged, this,
+            &PathForecastFeature::startHeat);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             &PathForecastFeature::readColors);
     readColors();
     refresh();
+}
+
+PathForecastFeature::~PathForecastFeature()
+{
+    cancelHeat();
+    if (m_model) {
+        m_model->setActive(false);
+    }
 }
 
 QList<QWidget*> PathForecastFeature::tabOrder() const
@@ -198,23 +195,14 @@ void PathForecastFeature::attach(MapDisplayWidget* map, PropForecastClient* clie
     m_map = map;
     m_fold->setRoom(m_tablePanel->parentWidget());
     map->setCaption(m_caption);
-    m_controller->setPropForecast(client);
+    m_model->setPropForecast(client);
     connect(map, &MapDisplayWidget::homePositionChanged, this, &PathForecastFeature::readStation);
     connect(map, &MapDisplayWidget::mapClicked, this, [this](double lat, double lon) {
-        if (m_controller->state() != PathForecastState::Off) {
-            PathForecastSettings::setDestination(PathForecastPosition{lat, lon});
+        if (m_model->state() != PathForecastState::Off) {
             chooseDestination(PathForecastPosition{lat, lon}, true);
         }
     });
-    connect(m_controller, &PathForecastController::heatChanged, map, [this] {
-        m_map->setForecastHeat(m_controller->heat(), PathForecastHeat::bounds());
-    });
     readStation();
-}
-
-void PathForecastFeature::setCollector(PathReportCollector* collector)
-{
-    m_controller->setCollector(collector);
 }
 
 QWidget* PathForecastFeature::historyOffer() const
@@ -229,35 +217,21 @@ QWidget* PathForecastFeature::powerField() const
 
 void PathForecastFeature::setBeaconPower(int dbm)
 {
-    m_beaconPowerDbm = dbm;
-    readPower();
-}
-
-void PathForecastFeature::enterPower(int dbm)
-{
-    // The beacon's own value means: follow the beacon again.
-    PathForecastSettings::setPowerDbm(dbm == m_beaconPowerDbm ? std::nullopt : std::optional(dbm));
-    readPower();
-}
-
-void PathForecastFeature::readPower()
-{
-    const int dbm = PathForecastSettings::powerDbm().value_or(m_beaconPowerDbm);
-    const QSignalBlocker blocker(m_power);
-    m_power->setValue(dbm);
-    m_controller->setPower(dbm);
-    refresh();
+    m_model->setBeaconPower(dbm);
 }
 
 void PathForecastFeature::setWindowOpen(bool open)
 {
     m_windowOpen = open;
+    // Without the trained forecast there is no such section at all.
+    m_controls->setVisible(PathForecastLayerModel::isAvailable());
     applyShown();
 }
 
 void PathForecastFeature::applyShown()
 {
-    m_controller->setActive(m_windowOpen && m_show->isChecked());
+    m_model->setActive(m_windowOpen && m_show->isChecked()
+                       && PathForecastLayerModel::isAvailable());
 }
 
 void PathForecastFeature::enterDestination()
@@ -275,7 +249,6 @@ void PathForecastFeature::enterDestination()
         refresh();
         return;
     }
-    PathForecastSettings::setDestination(place);
     chooseDestination(place, true);
 }
 
@@ -283,18 +256,38 @@ void PathForecastFeature::chooseDestination(const std::optional<PathForecastPosi
                                             bool showBest)
 {
     m_entryProblem.clear();
-    m_placeName.clear();
-    if (place) {
-        if (m_countries.isEmpty()) {
-            CtyDatParser parser;
-            parser.loadFromResource(QStringLiteral(":/cty.dat"));
-            m_countries = parser.entities();
-        }
-        m_placeName = PathForecastPlaces::name(*place, m_countries);
-    }
     m_place->setText(place ? PathForecastPlaces::locator(*place) : QString());
-    m_controller->setDestination(place, showBest);
+    m_model->setDestination(place, showBest);
     refresh();
+}
+
+void PathForecastFeature::cancelHeat()
+{
+    if (m_heatJob) {
+        m_heatJob->store(true);
+        m_heatJob.reset();
+    }
+}
+
+void PathForecastFeature::startHeat()
+{
+    cancelHeat();
+    if (!m_map) {
+        return;
+    }
+    if (m_model->chances().values.isEmpty()) {
+        m_map->setForecastHeat({}, PathForecastHeat::bounds());
+        return;
+    }
+    m_heatJob = std::make_shared<std::atomic_bool>(false);
+    QtConcurrent::run([job = m_heatJob, chances = m_model->chances(), stops = m_stops] {
+        return PathForecastHeat::render(chances.values, chances.columns, chances.rows,
+                                        chances.station, stops, job.get());
+    }).then(this, [this, job = m_heatJob](const QImage& heat) {
+        if (!job->load() && m_map) {
+            m_map->setForecastHeat(heat, PathForecastHeat::bounds());
+        }
+    });
 }
 
 void PathForecastFeature::readColors()
@@ -306,18 +299,19 @@ void PathForecastFeature::readColors()
     }
     m_legend->setStops(stops);
     m_table->setStops(stops);
-    m_controller->setColors(stops);
+    m_stops = stops;
+    startHeat();
     m_caption->update();
 }
 
 void PathForecastFeature::readStation()
 {
-    const std::optional<PathForecastPosition> before = m_controller->station();
-    m_controller->setStation(
+    const std::optional<PathForecastPosition> before = m_model->station();
+    m_model->setStation(
         m_map->hasHomePosition()
             ? std::optional(PathForecastPosition{m_map->homeLat(), m_map->homeLon()})
             : std::nullopt);
-    if (m_controller->station() != before || m_homeLabel != m_map->homeLabel()) {
+    if (m_model->station() != before || m_homeLabel != m_map->homeLabel()) {
         m_homeLabel = m_map->homeLabel();
         refresh();
     }
@@ -325,7 +319,7 @@ void PathForecastFeature::readStation()
 
 void PathForecastFeature::refreshHours()
 {
-    const qint64 first = m_controller->firstHour();
+    const qint64 first = m_model->firstHour();
     const QSignalBlocker blocker(m_hour);
     if (m_hour->count() == 0 || m_hour->itemData(0).toLongLong() != first) {
         m_hour->clear();
@@ -333,46 +327,51 @@ void PathForecastFeature::refreshHours()
             m_hour->addItem(PathForecastText::hour(first + column), first + column);
         }
     }
-    m_hour->setCurrentIndex(static_cast<int>(m_controller->hour() - first));
+    m_hour->setCurrentIndex(static_cast<int>(m_model->hour() - first));
 }
 
 void PathForecastFeature::refresh()
 {
-    const PathForecastState state = m_controller->state();
+    const PathForecastState state = m_model->state();
     const bool on = state != PathForecastState::Off;
-    const bool usable = on && state != PathForecastState::NoWeights
-        && state != PathForecastState::WrongWeights && state != PathForecastState::NoStation;
+    const bool usable = on && state != PathForecastState::WrongWeights
+        && state != PathForecastState::NoStation;
     for (int row = 1; row < m_form->rowCount(); ++row) {
         m_form->setRowVisible(row, on);
     }
-    const PathForecastLearning& learning = m_controller->learning();
+    const PathForecastLearning& learning = m_model->learning();
     QStringList sentences{
-        PathForecastText::power(m_power->value(), !PathForecastSettings::powerDbm()),
-        PathForecastText::learning(learning, m_controller->firstHour() - 1),
-        PathForecastText::conditions(m_controller->conditions())};
+        PathForecastText::power(m_model->power(), m_model->powerFollowsBeacon()),
+        PathForecastText::learning(learning, m_model->firstHour() - 1),
+        PathForecastText::conditions(m_model->conditions())};
     sentences.removeAll(QString());
     const QString notes = sentences.join(QLatin1Char(' '));
     m_notes->setText(PathForecastText::colors() + QStringLiteral("\n\n") + notes);
-    m_historyOffer->setVisible(on && !learning.collecting && PathReportCollector::isSupported());
+    m_historyOffer->setVisible(on && !m_model->keepsHistory()
+                               && PathForecastLayerModel::canKeepHistory());
     m_notes->setVisible(usable);
     // Without a forecast these do nothing; the text below the map says why.
     for (QWidget* control : {static_cast<QWidget*>(m_band), static_cast<QWidget*>(m_hour),
                              static_cast<QWidget*>(m_place), static_cast<QWidget*>(m_power)}) {
         control->setEnabled(usable);
     }
-    m_clear->setEnabled(usable && m_controller->destination().has_value());
+    m_clear->setEnabled(usable && m_model->destination().has_value());
 
+    {
+        const QSignalBlocker blocker(m_power);
+        m_power->setValue(m_model->power());
+    }
     if (on) {
         refreshHours();
         const QSignalBlocker blocker(m_band);
-        m_band->setCurrentIndex(m_controller->band());
+        m_band->setCurrentIndex(m_model->band());
     }
 
     const bool ready = state == PathForecastState::Ready;
-    const auto& destination = m_controller->destination();
-    const auto& table = m_controller->table();
+    const auto& destination = m_model->destination();
+    const auto& table = m_model->table();
     if (ready) {
-        m_tableName = m_placeName;
+        m_tableName = m_model->destinationName();
     }
     m_table->setTable(table);
     // The colors on the map need their legend whether or not there is a table.
@@ -381,7 +380,7 @@ void PathForecastFeature::refresh()
     QString problem = m_entryProblem;
     if (problem.isEmpty()) {
         problem = state == PathForecastState::Calculating && destination
-            ? tr("Calculating the forecast to %1…").arg(m_placeName)
+            ? tr("Calculating the forecast to %1…").arg(m_model->destinationName())
             : PathForecastText::problem(state);
     }
     m_tablePanel->setVisible(on);
@@ -402,11 +401,11 @@ void PathForecastFeature::refresh()
         m_title->setToolTip(tr("To %1").arg(place));
         m_table->setAccessibleName(tr("Chance to %1 by band and hour").arg(place));
         m_table->setAccessibleDescription(PathForecastText::area(*table) + QLatin1Char(' ') + notes);
-        m_table->showCell(m_controller->band(),
-                          static_cast<int>(m_controller->hour() - table->firstHour));
+        m_table->showCell(m_model->band(),
+                          static_cast<int>(m_model->hour() - table->firstHour));
     }
     if (ready) {
-        headline = PathForecastText::headline(*table, m_placeName);
+        headline = PathForecastText::headline(*table, m_model->destinationName());
     }
     m_caption->setHeadline(headline);
     announce(on ? (ready && m_entryProblem.isEmpty() ? headline.plain() : problem) : QString());
@@ -414,10 +413,10 @@ void PathForecastFeature::refresh()
     if (m_map) {
         PathForecastRoute route;
         if (usable && destination) {
-            route.station = *m_controller->station();
+            route.station = *m_model->station();
             route.destination = destination;
             route.stationLabel = m_map->homeLabel().isEmpty() ? tr("Your station") : QString();
-            route.destinationLabel = m_placeName;
+            route.destinationLabel = m_model->destinationName();
         }
         m_map->setForecastRoute(route);
     }

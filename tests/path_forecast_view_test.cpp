@@ -5,9 +5,9 @@
 #include "core/PathForecastSettings.h"
 #include "core/PathForecastView.h"
 #include "core/PathForecastWeights.h"
-#include "gui/PathForecastController.h"
 #include "gui/PathForecastTable.h"
 #include "gui/map/PathForecastHeat.h"
+#include "models/PathForecastLayerModel.h"
 
 #include <QApplication>
 #include <QFile>
@@ -21,12 +21,12 @@
 namespace AetherSDR {
 
 // Hands over a table, which the real weights would be needed for.
-class PathForecastControllerTestAccess {
+class PathForecastLayerModelTestAccess {
 public:
-    static void deliver(PathForecastController& controller, const PathForecastTable& table)
+    static void deliver(PathForecastLayerModel& model, const PathForecastTable& table)
     {
-        controller.m_table = table;
-        controller.showBest();
+        model.m_table = table;
+        model.showBest();
     }
 };
 
@@ -150,57 +150,54 @@ private slots:
     void historyTextSaysWhenTheFileIsNotUsed()
     {
         using State = PathReportFile::State;
-        const auto text = [](const PathReportFile& file, int days) {
-            return PathForecastText::learning({true, days, days, kNoonUtc - 1, true, file},
-                                              kNoonUtc);
-        };
         for (const auto& [state, word] : {std::pair{State::Damaged, "damaged"},
                                           {State::Unreadable, "could not be read"},
                                           {State::Newer, "newer version"}}) {
-            const QString none = text({state, {}, false}, 0);
-            QVERIFY2(none.contains(QLatin1String(word)), qPrintable(none));
-            QVERIFY2(!none.contains(QStringLiteral("no reports")), qPrintable(none));
-            QVERIFY(text({state, {}, false}, 1).contains(QLatin1String(word)));
+            const PathReportFile file{state, {}, false};
+            QVERIFY(PathForecastText::file(file).contains(QLatin1String(word)));
+            const QString learned =
+                PathForecastText::learning({true, 0, 0, 0, true, file}, kNoonUtc);
+            QVERIFY(!learned.isEmpty() && !learned.contains(QStringLiteral("no reports")));
         }
-        QVERIFY(text({State::Damaged, QStringLiteral("old.json"), false}, 1)
-                    .contains(QStringLiteral("old.json")));
-        QVERIFY(text({State::Good, {}, true}, 1).contains(QStringLiteral("could not be saved")));
+        QVERIFY(PathForecastText::file({State::Damaged, QStringLiteral("old.db"), false})
+                    .contains(QStringLiteral("old.db")));
+        QVERIFY(PathForecastText::file({State::Good, {}, true})
+                    .contains(QStringLiteral("could not be saved")));
+        QVERIFY(PathForecastText::file({}).isEmpty());
         // Nothing is claimed before the file was read.
         QVERIFY(PathForecastText::learning({}, kNoonUtc).isEmpty());
     }
 
     void aNewDestinationShowsItsBestOpeningOnce()
     {
-        PathForecastController controller;
-        QSignalSpy shown(&controller, &PathForecastController::bestShown);
+        QTemporaryDir dir;
+        PathForecastLayerModel model(nullptr, dir.filePath(QStringLiteral("history.db")));
         PathForecastTable table = flat(0.0f);
-        table.firstHour = controller.firstHour();
+        table.firstHour = model.firstHour();
         const auto deliver = [&](int band, int hour, float chance) {
             table.chance = flat(0.0f).chance;
             table.chance[band][hour] = chance;
-            PathForecastControllerTestAccess::deliver(controller, table);
+            PathForecastLayerModelTestAccess::deliver(model, table);
         };
-        controller.setDestination(PathForecastPosition{35.0, 139.0}, true);
+        model.setDestination(PathForecastPosition{35.0, 139.0}, true);
         deliver(kRow20m, 7, 0.4f);
-        QCOMPARE(controller.band(), kRow20m);
-        QCOMPARE(controller.hour(), controller.firstHour() + 7);
-        QCOMPARE(shown.size(), 1);
+        QCOMPARE(model.band(), kRow20m);
+        QCOMPARE(model.hour(), model.firstHour() + 7);
         deliver(1, 2, 0.5f);  // the next hour's forecast for the same place
-        QCOMPARE(controller.band(), kRow20m);
+        QCOMPARE(model.band(), kRow20m);
 
-        controller.setDestination(PathForecastPosition{-30.0, 20.0}, true);
+        model.setDestination(PathForecastPosition{-30.0, 20.0}, true);
         deliver(1, 2, 0.02f);  // not worth moving for
-        QCOMPARE(controller.band(), kRow20m);
+        QCOMPARE(model.band(), kRow20m);
 
-        controller.setDestination(PathForecastPosition{50.0, 10.0}, true);
-        controller.setBand(3);  // the operator was faster
+        model.setDestination(PathForecastPosition{50.0, 10.0}, true);
+        model.setBand(3);  // the operator was faster
         deliver(1, 2, 0.5f);
-        QCOMPARE(controller.band(), 3);
+        QCOMPARE(model.band(), 3);
 
-        controller.setDestination(PathForecastPosition{40.0, -4.0}, false);  // the saved one
+        model.setDestination(PathForecastPosition{40.0, -4.0}, false);  // the saved one
         deliver(1, 2, 0.5f);
-        QCOMPARE(controller.band(), 3);
-        QCOMPARE(shown.size(), 1);
+        QCOMPARE(model.band(), 3);
     }
 
     void theTableFoldsForLackOfRoomUntilTheOperatorChooses()

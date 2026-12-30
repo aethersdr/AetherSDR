@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QLockFile>
+#include <QRandomGenerator>
 
 #include <sqlite3.h>
 
@@ -35,15 +37,18 @@ constexpr int kMaxModeLength = 20;
 constexpr int kBusyTimeoutMs = 5000;
 
 constexpr const char* kSchema =
-    "CREATE TABLE reports("
+    "CREATE TABLE IF NOT EXISTS reports("
     " hour INTEGER NOT NULL, band INTEGER NOT NULL, direction INTEGER NOT NULL,"
     " own_call TEXT NOT NULL, far_call TEXT NOT NULL, mode TEXT NOT NULL,"
     " minutes INTEGER NOT NULL, snr INTEGER, locator TEXT NOT NULL,"
     " PRIMARY KEY(hour, band, direction, own_call, far_call, mode));"
-    "CREATE TABLE coverage("
+    "CREATE TABLE IF NOT EXISTS coverage("
     " hour INTEGER NOT NULL, kind INTEGER NOT NULL, band INTEGER NOT NULL,"
     " own_call TEXT NOT NULL, mode TEXT NOT NULL, minutes INTEGER NOT NULL,"
-    " PRIMARY KEY(hour, kind, band, own_call, mode));";
+    " PRIMARY KEY(hour, kind, band, own_call, mode));"
+    // The last deletion of the history: its number, and the minute it covers.
+    "CREATE TABLE IF NOT EXISTS deletion(number INTEGER NOT NULL, minute INTEGER NOT NULL);";
+constexpr qint64 kUnknownDeletion = -1;  // differs from every number in a file
 
 // Another running copy may have saved the same hour, so rows are merged.
 constexpr const char* kSaveReport =
@@ -203,6 +208,49 @@ void setError(QString* error, const QString& text)
     }
 }
 
+QString lockOf(const QString& path)
+{
+    return path + QStringLiteral(".lock");
+}
+
+void protect(const QString& path)
+{
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+bool createSchema(Database& db)
+{
+    const QByteArray stamp = "PRAGMA user_version=" + QByteArray::number(kSchemaVersion);
+    return db.exec(kSchema) && (db.version() == kSchemaVersion || db.exec(stamp.constData()));
+}
+
+// Reads all of the file, so only for one that is in doubt. A missing one is good.
+PathReportFile::State inspect(const QString& path, QString* error)
+{
+    using State = PathReportFile::State;
+    if (!QFile::exists(path) || QFileInfo(path).size() == 0) {
+        return State::Good;
+    }
+    Database db(path, SQLITE_OPEN_READWRITE);
+    const int version = db.isOpen() ? db.version() : -1;
+    if (version > kSchemaVersion) {
+        setError(error, QStringLiteral("report history is from a newer version"));
+        return State::Newer;
+    }
+    if (version == 0) {
+        return State::Damaged;
+    }
+    if (version > 0) {
+        Statement check(db.get(), "PRAGMA quick_check(1)");
+        const int result = check.step();
+        if (result == SQLITE_ROW) {
+            return check.text(0) == QLatin1String("ok") ? State::Good : State::Damaged;
+        }
+    }
+    setError(error, db.error());
+    return db.state();
+}
+
 } // namespace
 
 bool PathReportStore::Key::operator<(const Key& other) const
@@ -210,6 +258,11 @@ bool PathReportStore::Key::operator<(const Key& other) const
     return std::tie(hour, bandMeters, direction, ownCall, farCall, mode)
         < std::tie(other.hour, other.bandMeters, other.direction, other.ownCall,
                    other.farCall, other.mode);
+}
+
+bool PathReportStore::ReportKey::operator<(const ReportKey& other) const
+{
+    return std::tie(key, minute) < std::tie(other.key, other.minute);
 }
 
 bool PathReportStore::CoverageKey::operator<(const CoverageKey& other) const
@@ -287,7 +340,6 @@ PathReportStore::AddResult PathReportStore::merge(const Key& key, const Value& v
     const auto [it, inserted] = m_records.try_emplace(key, value);
     if (inserted) {
         while (size() > m_maxRecords) {
-            m_unsavedRecords.erase(m_records.begin()->first);
             m_records.erase(m_records.begin());
         }
         return AddResult::Added;
@@ -331,8 +383,20 @@ PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
     }
     prune(nowEpochSeconds);
     const AddResult result = merge(key, value);
-    if (result != AddResult::Duplicate && m_records.contains(key)) {
-        m_unsavedRecords.insert(key);
+    if (result != AddResult::Duplicate) {
+        // Only this report, not the record it went into: that may hold what
+        // another copy of the app has deleted since.
+        const int minute = static_cast<int>(report.epochSeconds % kSecondsPerHour / 60);
+        const auto [it, inserted] = m_unsavedReports.try_emplace({key, minute}, value);
+        if (!inserted) {
+            it->second.bestSnrDb = std::max(it->second.bestSnrDb, value.bestSnrDb);
+            if (value.locator.size() > it->second.locator.size()) {
+                it->second.locator = value.locator;
+            }
+        }
+        if (static_cast<int>(m_unsavedReports.size()) > m_maxRecords) {
+            m_unsavedReports.erase(m_unsavedReports.begin());
+        }
     }
     return result;
 }
@@ -360,7 +424,7 @@ void PathReportStore::prune(qint64 nowEpochSeconds)
         }
     };
     drop(m_records, [](const auto& entry) { return entry.first.hour; });
-    drop(m_unsavedRecords, [](const Key& key) { return key.hour; });
+    drop(m_unsavedReports, [](const auto& entry) { return entry.first.key.hour; });
     drop(m_unsavedCoverage, [](const auto& entry) { return entry.first.hour; });
 }
 
@@ -412,41 +476,56 @@ bool PathReportStore::pruneFiles(qint64 nowEpochSeconds, QString* error)
     return pruned;
 }
 
-bool PathReportStore::clear(QString* error)
+bool PathReportStore::clear(qint64 nowEpochSeconds, QString* error)
 {
-    m_records.clear();
-    m_unsavedRecords.clear();
-    m_unsavedCoverage.clear();
-
-    const QFileInfo info(m_filePath);
-    QStringList doomed;
-    if (info.exists()) {
-        // Another running copy may be saving, so the rows go in a transaction
-        // and the file stays. A file that is no history of this version goes.
-        Database db(m_filePath, SQLITE_OPEN_READWRITE);
-        const int version = db.isOpen() ? db.version() : -1;
-        const bool emptied = version == kSchemaVersion && db.exec("PRAGMA secure_delete=ON")
-            && db.exec("BEGIN IMMEDIATE; DELETE FROM reports; DELETE FROM coverage; COMMIT")
-            && db.exec("VACUUM");
-        const bool foreign = version == 0 || version > kSchemaVersion
-            || db.state() == PathReportFile::State::Damaged;
-        if (!emptied && !foreign) {
-            setError(error, db.error());
-            return false;
-        }
-        if (!emptied) {
-            doomed << m_filePath << journalOf(m_filePath);
-        }
+    if (!QDir().mkpath(QFileInfo(m_filePath).absolutePath())) {
+        setError(error, QStringLiteral("cannot create the settings folder"));
+        return false;
     }
-    doomed << damagedFiles();
+    QLockFile lock(lockOf(m_filePath));
+    if (!lock.tryLock(kBusyTimeoutMs)) {
+        setError(error, QStringLiteral("the report history is busy"));
+        return false;
+    }
+    // The file stays, or is made, because it tells other running copies of the
+    // app about the deletion. One that is no history of this version goes first.
+    const PathReportFile::State state = inspect(m_filePath, error);
+    if (state == PathReportFile::State::Unreadable) {
+        return false;
+    }
+    QStringList doomed = damagedFiles();
+    if (state != PathReportFile::State::Good) {
+        doomed << journalOf(m_filePath) << m_filePath;
+    }
     bool gone = true;
-    for (const QString& path : doomed) {
+    for (const QString& path : std::as_const(doomed)) {
         QFile file(path);
         if (file.exists() && !file.remove()) {
             gone = false;
             setError(error, file.errorString());
         }
     }
+    const bool isNew = !QFile::exists(m_filePath);
+    Database db(m_filePath, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    const qint64 number =
+        1 + static_cast<qint64>(QRandomGenerator::global()->generate64() >> 2);
+    const QByteArray mark = "INSERT INTO deletion VALUES(" + QByteArray::number(number) + ','
+        + QByteArray::number(nowEpochSeconds / 60) + ')';
+    if (!db.isOpen() || !db.exec("PRAGMA secure_delete=ON") || !db.exec("BEGIN IMMEDIATE")
+        || !createSchema(db)
+        || !db.exec("DELETE FROM reports; DELETE FROM coverage; DELETE FROM deletion")
+        || !db.exec(mark.constData()) || !db.exec("COMMIT") || !db.exec("VACUUM")) {
+        setError(error, db.error());
+        return false;
+    }
+    if (isNew) {
+        protect(m_filePath);
+    }
+    m_records.clear();
+    m_unsavedReports.clear();
+    m_unsavedCoverage.clear();
+    m_rewrite = false;
+    m_deletion = number;
     if (gone) {
         m_file = {};
     }
@@ -486,13 +565,80 @@ PathReportFile::State PathReportStore::read(QString* error)
             : fail(State::Damaged, QStringLiteral("not a report history"));
     }
 
+    bool deleted = false;
+    if (!reconcile(db.get(), &deleted) || !readRows(db.get())) {
+        const State state = db.state();
+        m_deletion = kUnknownDeletion;
+        return fail(state, db.error());
+    }
+    return State::Good;
+}
+
+bool PathReportStore::reconcile(sqlite3* db, bool* deleted)
+{
+    *deleted = false;
+    qint64 number = 0;
+    qint64 minute = 0;
+    {
+        // Files of the first builds have no such table.
+        Statement table(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'deletion'");
+        if (table.step() != SQLITE_ROW) {
+            return false;
+        }
+        if (table.number(0) > 0) {
+            Statement last(db, "SELECT number, minute FROM deletion");
+            const int result = last.step();
+            if (result == SQLITE_ROW) {
+                number = last.number(0);
+                minute = last.number(1);
+            } else if (result != SQLITE_DONE) {
+                return false;
+            }
+        }
+    }
+    if (number == m_deletion) {
+        return true;
+    }
+    *deleted = true;
+    m_deletion = number;
+    m_records.clear();
+    m_rewrite = false;
+    std::erase_if(m_unsavedReports, [minute](const auto& entry) {
+        return entry.first.key.hour * 60 + entry.first.minute <= minute;
+    });
+    for (auto& [key, minutes] : m_unsavedCoverage) {
+        const qint64 covered = std::clamp<qint64>(minute - key.hour * 60 + 1, 0, 60);
+        minutes &= ~((quint64{1} << covered) - 1);
+    }
+    std::erase_if(m_unsavedCoverage, [](const auto& entry) { return entry.second == 0; });
+    for (const auto& [pending, value] : m_unsavedReports) {
+        merge(pending.key, value);
+    }
+    return true;
+}
+
+void PathReportStore::refresh()
+{
+    if (m_file.state != PathReportFile::State::Good || !QFile::exists(m_filePath)) {
+        return;
+    }
+    Database db(m_filePath, SQLITE_OPEN_READWRITE);
+    bool deleted = false;
+    if (db.isOpen() && db.version() == kSchemaVersion && reconcile(db.get(), &deleted) && deleted
+        && !readRows(db.get())) {
+        m_deletion = kUnknownDeletion;  // so the next look reads it again
+    }
+}
+
+bool PathReportStore::readRows(sqlite3* db)
+{
     // Rows in the future are kept: a computer without a clock battery can load
     // this before its time is set. Newest first, so the oldest are left out if
     // there are too many.
     QVector<std::pair<Key, Value>> rows;
     int result = SQLITE_ERROR;
     {
-        Statement select(db.get(),
+        Statement select(db,
                          "SELECT hour, band, direction, own_call, far_call, mode, minutes, snr,"
                          " locator FROM reports ORDER BY hour DESC LIMIT ?1");
         select.bind(1, m_maxRecords);
@@ -510,12 +656,25 @@ PathReportFile::State PathReportStore::read(QString* error)
         }
     }
     if (result != SQLITE_DONE) {
-        return fail(db.state(), db.error());
+        return false;
     }
     for (const auto& [key, value] : std::as_const(rows)) {
         merge(key, value);
     }
-    return State::Good;
+    return true;
+}
+
+bool PathReportStore::recover(QString* error)
+{
+    // Another copy of the app may have put the file right since this one looked.
+    const PathReportFile::State state = inspect(m_filePath, error);
+    m_rewrite = !m_records.empty();
+    if (state == PathReportFile::State::Damaged) {
+        m_deletion = 0;  // the new file knows of none
+        return keepAside(error);
+    }
+    m_file.state = state;
+    return state == PathReportFile::State::Good;
 }
 
 bool PathReportStore::keepAside(QString* error)
@@ -535,9 +694,6 @@ bool PathReportStore::keepAside(QString* error)
         QFile::rename(journalOf(m_filePath), journalOf(name));
     }
     m_file.keptAs = QFileInfo(name).fileName();
-    for (const auto& [key, value] : m_records) {
-        m_unsavedRecords.insert(m_unsavedRecords.end(), key);
-    }
     return true;
 }
 
@@ -549,14 +705,23 @@ bool PathReportStore::save(QString* error)
 
 bool PathReportStore::write(QString* error)
 {
+    QLockFile lock(lockOf(m_filePath));  // held only while a damaged file is replaced
+    bool recovered = false;
     switch (m_file.state) {
     case PathReportFile::State::Unreadable:
     case PathReportFile::State::Newer:
         setError(error, QStringLiteral("the existing report history must not be changed"));
         return false;
     case PathReportFile::State::Damaged:
-        if (m_file.keptAs.isEmpty() && QFile::exists(m_filePath) && !keepAside(error)) {
-            return false;
+        if (m_file.keptAs.isEmpty()) {
+            if (!lock.tryLock(kBusyTimeoutMs)) {
+                setError(error, QStringLiteral("the report history is busy"));
+                return false;
+            }
+            if (!recover(error)) {
+                return false;
+            }
+            recovered = true;
         }
         break;
     case PathReportFile::State::Good:
@@ -582,7 +747,7 @@ bool PathReportStore::write(QString* error)
         return fail();
     }
     if (isNew) {
-        QFile::setPermissions(m_filePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        protect(m_filePath);
     }
     // Looked at again: another copy of the app may have written since the load.
     const int version = db.version();
@@ -591,25 +756,28 @@ bool PathReportStore::write(QString* error)
         setError(error, QStringLiteral("report history is from a newer version"));
         return false;
     }
-    const QByteArray stamp = "PRAGMA user_version=" + QByteArray::number(kSchemaVersion);
-    if (version < 0 || (version == 0 && !(db.exec(kSchema) && db.exec(stamp.constData())))
+    bool deleted = false;
+    if (version < 0 || !createSchema(db) || !reconcile(db.get(), &deleted)
         || !writeRows(db.get()) || !db.exec("COMMIT")) {
-        return fail();
+        const bool failed = fail();
+        if (deleted) {
+            m_deletion = kUnknownDeletion;  // so the next save reads the file again
+        }
+        return failed;
     }
-    m_unsavedRecords.clear();
+    m_unsavedReports.clear();
     m_unsavedCoverage.clear();
+    m_rewrite = false;
+    if ((deleted || recovered) && !readRows(db.get())) {
+        m_deletion = kUnknownDeletion;
+    }
     return true;
 }
 
 bool PathReportStore::writeRows(sqlite3* db) const
 {
     Statement report(db, kSaveReport);
-    for (const Key& key : m_unsavedRecords) {
-        const auto it = m_records.find(key);
-        if (it == m_records.end()) {
-            continue;
-        }
-        const Value& value = it->second;
+    const auto save = [&report](const Key& key, const Value& value) {
         report.bind(1, key.hour);
         report.bind(2, key.bandMeters);
         report.bind(3, static_cast<int>(key.direction));
@@ -621,9 +789,18 @@ bool PathReportStore::writeRows(sqlite3* db) const
             report.bind(8, *value.bestSnrDb);
         }
         report.bind(9, value.locator);
-        if (!report.run()) {
-            return false;
-        }
+        return report.run();
+    };
+    if (m_rewrite
+        && !std::ranges::all_of(m_records, [&save](const auto& entry) {
+               return save(entry.first, entry.second);
+           })) {
+        return false;
+    }
+    if (!std::ranges::all_of(m_unsavedReports, [&save](const auto& entry) {
+            return save(entry.first.key, entry.second);
+        })) {
+        return false;
     }
     Statement coverage(db, kSaveCoverage);
     for (const auto& [key, minutes] : m_unsavedCoverage) {
