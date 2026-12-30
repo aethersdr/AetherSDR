@@ -49,7 +49,7 @@
           "accent":         "{color.blue.500}",
           "accent.bright":  "{color.blue.300}",
           "accent.dim":     "{color.blue.700}",
-          "accent.warning": "{color.amber.500}",
+          "accent.warning": "#8a5200",
           "accent.danger":  "{color.red.500}",
           "accent.offline": "{color.orange.500}",
           "accent.success": "{color.green.500}",
