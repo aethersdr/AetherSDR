@@ -98,7 +98,7 @@ bool StageView::isAnimating() const
 
 void StageView::updateTimer()
 {
-    if (!isVisible() || !m_running) {
+    if (!isVisible() || (!m_running && !listensWhenOff())) {
         m_timer->stop();
     } else if (!m_timer->isActive()) {
         m_timer->start(m_hearing ? kFrameMs : kWatchMs);
@@ -107,7 +107,7 @@ void StageView::updateTimer()
 
 void StageView::frame(qint64 nowMs)
 {
-    if (!m_running) {
+    if (!m_running && !listensWhenOff()) {
         return;
     }
     // Qt sends no hideEvent for a minimized or covered window.

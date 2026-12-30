@@ -519,6 +519,9 @@ void StripEqPanel::tickLight()
     }
     m_sameTaps = samples == m_lastTap ? m_sameTaps + 1 : 0;
     m_lastTap = std::move(samples);
+    if (m_sameTaps == 0) {
+        m_view->offerVoice(m_lastTap);
+    }
     float peak = 0.0f;
     if (m_sameTaps < kStaleTaps) {
         for (const float s : m_lastTap) {

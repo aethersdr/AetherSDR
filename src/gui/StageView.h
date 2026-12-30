@@ -18,7 +18,7 @@ namespace AetherSDR {
 // of. A subclass reads its stage in advance() and draws in paintStill() and
 // paintLive().
 //
-// It repaints only while visible, running and hearing audio, at most every
+// It repaints only while visible, running (see listensWhenOff()) and hearing audio, at most every
 // kFrameMs; it looks for audio unpainted every kWatchMs, and otherwise has no
 // timer.
 //
@@ -59,6 +59,8 @@ protected:
     // Takes a reading. True while there is something to show: audio, or a
     // picture on its way back to rest.
     virtual bool advance(qint64 nowMs) = 0;
+    // Whether the picture still shows the voice while the stage is off.
+    [[nodiscard]] virtual bool listensWhenOff() const { return false; }
     // Back to the resting picture.
     virtual void settle() = 0;
     // True, once, when a setting that shows in the picture changed.

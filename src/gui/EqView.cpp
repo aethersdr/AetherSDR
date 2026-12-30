@@ -103,7 +103,7 @@ EqView::EqView(QWidget* parent)
 {
     setAccessibleName(tr("What the EQ does to your voice"));
     setToolTip(tr("The bright curve is what the EQ boosts and cuts at each frequency. Behind it, "
-                  "your voice before and after. Drag a dot to change a band; right-click it for "
+                  "your voice before and after; while the EQ is off, your voice as it is. Drag a dot to change a band; right-click it for "
                   "its type."));
 }
 
@@ -160,8 +160,44 @@ float EqView::voiceOutDb(float hz) const
 
 // ── Readings ────────────────────────────────────────────────────────────
 
+void EqView::offerVoice(const std::vector<float>& samples)
+{
+    if (!isRunning() && samples.size() == m_ordered.size()) {
+        m_ordered = samples;
+        m_offered = true;
+    }
+}
+
+bool EqView::advanceWhileOff(qint64 nowMs)
+{
+    if (m_offered) {
+        m_offered = false;
+        m_flowMs = nowMs;
+    } else if (!isHearing() || nowMs - m_flowMs > kFlowHoldMs) {
+        return false;
+    }
+    m_rate = m_eq ? m_eq->sampleRate() : m_rate;
+    m_inDb = m_outDb = meanDb(m_ordered);
+    m_out.update(m_ordered.data(), static_cast<int>(m_ordered.size()));
+    m_canvas->setFftBinsDb(m_out.magnitudesDb(), m_rate);
+    return showsVoice();
+}
+
+// Something still stands above the foot of the picture.
+bool EqView::showsVoice() const
+{
+    const auto shows = [](const std::vector<float>& bins) {
+        return std::any_of(bins.begin(), bins.end(), [](float db) { return db > kFloorDb; });
+    };
+    return shows(m_inBins) || shows(m_canvas->outBins())
+        || (isRunning() && !m_canvas->holdsPeaks() && shows(m_canvas->peakBins()));
+}
+
 bool EqView::advance(qint64 nowMs)
 {
+    if (!isRunning()) {
+        return advanceWhileOff(nowMs);
+    }
     EqLive live;
     if (!m_eq || !m_eq->readLive(live)) {
         return isHearing();
@@ -186,12 +222,7 @@ bool EqView::advance(qint64 nowMs)
         m_in.magnitudesDb(), m_rate, m_canvas->smoothingOctaveFraction());
     m_canvas->setFftBinsDb(m_out.magnitudesDb(), m_rate);
 
-    // Something still stands above the foot of the picture.
-    const auto shows = [](const std::vector<float>& bins) {
-        return std::any_of(bins.begin(), bins.end(), [](float db) { return db > kFloorDb; });
-    };
-    return shows(m_inBins) || shows(m_canvas->outBins())
-        || (!m_canvas->holdsPeaks() && shows(m_canvas->peakBins()));
+    return showsVoice();
 }
 
 void EqView::settle()
@@ -199,6 +230,7 @@ void EqView::settle()
     m_in.reset();
     m_out.reset();
     m_inBins.clear();
+    m_offered = false;
     m_inDb = m_outDb = -120.0f;
     // Peaks that are held stay until they are released or the page is left.
     if (isVisible() && m_canvas->holdsPeaks() && !m_canvas->peakBins().empty()) {
@@ -223,8 +255,10 @@ bool EqView::takeSettingsChange()
     now.filterLowHz = m_canvas->filterLowCutHz();
     now.filterHighHz = m_canvas->filterHighCutHz();
     now.reference = m_canvas->referenceCurvePreset();
+    now.holdsPeaks = m_canvas->holdsPeaks();
     const auto key = [](const Settings& s) {
-        return std::tie(s.count, s.family, s.selected, s.filterLowHz, s.filterHighHz, s.reference);
+        return std::tie(s.count, s.family, s.selected, s.filterLowHz, s.filterHighHz, s.reference,
+                        s.holdsPeaks);
     };
     const bool same = key(now) == key(m_set)
         && std::equal(now.bands.begin(), now.bands.end(), m_set.bands.begin(),
@@ -243,7 +277,7 @@ bool EqView::takeSettingsChange()
 QString EqView::spokenState() const
 {
     if (!isRunning()) {
-        return tr("EQ off");
+        return isHearing() ? tr("EQ off. Voice at %1 dB").arg(qRound(m_inDb)) : tr("EQ off");
     }
     // Where the voice is, from 100 Hz to 6 kHz.
     float high = 0.0f;
@@ -554,12 +588,22 @@ void EqView::paintStill(QPainter& p, const Palette& c)
     }
     drawField(p, c, field, {field.center().x(), field.bottom()});
     paintFrequencies(p, c);
-    // The key's strokes are the lines' own: thin before, bold after.
-    drawKeys(p, c, {0.0, 0.0, static_cast<double>(width()), kTopInset - 3.0},
-             {{tr("EQ curve"), tr("EQ"), c.ink, 3.0},
-              {tr("Voice in"), tr("In"), c.accent, 1.0},
-              {tr("Voice out"), tr("Out"), c.bright, 2.4},
-              {tr("Peaks"), tr("Peaks"), c.peak, 1.0}});
+    const QRectF keys(0.0, 0.0, static_cast<double>(width()), kTopInset - 3.0);
+    if (!isRunning()) {
+        const Key voice{tr("Voice"), tr("Voice"), c.muted, 1.0};
+        if (m_set.holdsPeaks) {
+            drawKeys(p, c, keys, {voice, {tr("Peaks"), tr("Peaks"), c.muted, 1.0}});
+        } else {
+            drawKeys(p, c, keys, {voice});
+        }
+    } else {
+        // The key's strokes are the lines' own: thin before, bold after.
+        drawKeys(p, c, keys,
+                 {{tr("EQ curve"), tr("EQ"), c.ink, 3.0},
+                  {tr("Voice in"), tr("In"), c.accent, 1.0},
+                  {tr("Voice out"), tr("Out"), c.bright, 2.4},
+                  {tr("Peaks"), tr("Peaks"), c.peak, 1.0}});
+    }
 
     const qreal dpr = devicePixelRatioF();
     m_front = QPixmap((QSizeF(size()) * dpr).toSize());
@@ -629,13 +673,16 @@ void EqView::paintLive(QPainter& p, const Palette& c)
     };
     const QPolygonF in = spectrum(m_inBins);
     const QPolygonF out = spectrum(m_canvas->outBins());
-    body(out, c.bright, 0.42);
+    const QColor after = isRunning() ? c.bright : c.muted;
+    body(out, after, 0.42);
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(isRunning() ? c.peak : c.muted, 0.0));
-    p.drawPolyline(spectrum(m_canvas->peakBins()));
+    if (isRunning() || m_set.holdsPeaks) {
+        p.setPen(QPen(isRunning() ? c.peak : c.muted, 0.0));
+        p.drawPolyline(spectrum(m_canvas->peakBins()));
+    }
     p.setPen(QPen(c.accent, 0.0));
     p.drawPolyline(in);
-    p.setPen(QPen(c.bright, 1.4));
+    p.setPen(QPen(after, isRunning() ? 1.4 : 1.0));
     p.drawPolyline(out);
     p.drawPixmap(0, 0, m_front);
 }

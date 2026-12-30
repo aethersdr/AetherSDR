@@ -317,7 +317,9 @@ In AetherTX the picture shows what the EQ does to your voice right now:
   darker areas outside is not sent. Drag an edge to change the filter.
 
 A hollow dot is a band that is off; grab it to turn it on. The spectrum rests
-when no audio comes, and the picture turns gray while the EQ is off.
+when no audio comes, and the picture turns
+gray while the EQ is off. It still shows your voice then, as it is, so that you
+can look at it before you switch the EQ on.
 
 In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
 with its numeric readout at the end of the strip. In AetherTX it also sets the

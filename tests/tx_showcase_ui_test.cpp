@@ -13,6 +13,7 @@
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
 #include "core/ClientQuindarTone.h"
+#include "core/TxVoiceProcessor.h"
 #include "gui/ClientCompEditorCanvas.h"
 #include "gui/ClientTubeCurveWidget.h"
 #include "gui/CompView.h"
@@ -45,6 +46,13 @@
 #include <cmath>
 #include <numbers>
 #include <vector>
+
+namespace AetherSDR {
+class AudioEngineRatesTestAccess {
+public:
+    static TxVoiceProcessor& chain(AudioEngine& engine) { return *engine.m_txVoiceProcessor; }
+};
+}  // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -340,6 +348,7 @@ private slots:
     void theEqsControlsAreTheSame();
     void heldPeaksStay();
     void theEqRestsAndCountsItsPaints();
+    void theVoiceStillShowsWhileTheEqIsOff();
     void whatRisesIsWhatTheExciterAdds();
     void theExcitersControlsAreTheSame();
     void bodyAndClarityCanBeTunedInThePicture();
@@ -1048,12 +1057,72 @@ void TxShowcaseUiTest::theEqRestsAndCountsItsPaints()
     QTest::qWait(300);
     QCOMPARE(e.canvas->eqstatsSnapshot(false).value(QStringLiteral("paintCount")).toInt(), 0);
     e.dsp.setEnabled(false);
-    QTRY_VERIFY(!e.view->isPolling());
+    QTRY_VERIFY(!e.view->isRunning());
+    QTest::qWait(300);
+    QVERIFY(!e.view->isAnimating());
     QCOMPARE(e.view->spokenState(), QStringLiteral("EQ off"));
     e.dsp.setEnabled(true);
-    QTRY_VERIFY(e.view->isPolling());
+    QTRY_VERIFY(e.view->isRunning());
     e.page.hide();
     QVERIFY(!e.view->isPolling());
+}
+
+void TxShowcaseUiTest::theVoiceStillShowsWhileTheEqIsOff()
+{
+    // Through the whole transmit chain, which skips an EQ that is off.
+    Eq e;
+    TxVoiceProcessor& chain = AudioEngineRatesTestAccess::chain(e.audio);
+    chain.prepare(kRate, 4096);
+    e.band(4, 1000.0f, 12.0f);
+    e.dsp.setEnabled(false);
+    QTRY_VERIFY(!e.view->isRunning());
+    const QImage resting = e.view->grab().toImage();
+    double phase = 0.0;
+    const auto speak = [&] {
+        QByteArray block(1584 * 4, 0);
+        auto* samples = reinterpret_cast<qint16*>(block.data());
+        for (int i = 0; i < 1584; ++i) {
+            samples[2 * i] = samples[2 * i + 1] = static_cast<qint16>(6000.0 * std::sin(phase));
+            // Not in step with the blocks: a repeating one reads as stalled.
+            phase += 2.0 * std::numbers::pi * 1013.0 / kRate;
+        }
+        chain.processCapturedInt16(block);
+    };
+    QTRY_VERIFY((speak(), QTest::qWait(20), e.view->isAnimating() && e.view->voiceOutDb(1000.0f) > -25.0f));
+    // The voice as it is: 6000 of 32768 is -14.7 dB, without the EQ's 12.
+    for (int i = 0; i < 20; ++i) {
+        speak();
+        QTest::qWait(33);
+    }
+    const float shown = e.view->voiceOutDb(1000.0f) + ClientEqFftAnalyzer().coherentGainCorrectionDb();
+    QVERIFY2(std::abs(shown + 14.7f) < 1.5f, qPrintable(QString::number(shown)));
+    QVERIFY(e.view->voiceOutDb(4000.0f) < -60.0f);
+    QCOMPARE(e.view->spokenState(), QStringLiteral("EQ off. Voice at -18 dB"));
+    // In the resting colors: nothing in the picture is lit.
+    const QImage talking = e.view->grab().toImage();
+    QVERIFY(talking != resting);
+    const auto vivid = [](const QImage& image) {
+        int most = 0;
+        for (int y = 0; y < image.height() - ClientEqCurveWidget::kAudioBandStripPx; ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor color = image.pixelColor(x, y);
+                most = std::max(most, std::max({color.red(), color.green(), color.blue()})
+                                          - std::min({color.red(), color.green(), color.blue()}));
+            }
+        }
+        return most;
+    };
+    QVERIFY2(vivid(talking) <= vivid(resting) + 8,
+             qPrintable(QStringLiteral("%1 %2").arg(vivid(talking)).arg(vivid(resting))));
+
+    // It rests in silence, sleeps when hidden, and gives way to the EQ's own.
+    QTRY_VERIFY(!e.view->isAnimating());
+    QCOMPARE(e.view->spokenState(), QStringLiteral("EQ off"));
+    e.page.hide();
+    QVERIFY(!e.view->isPolling());
+    e.page.show();
+    e.dsp.setEnabled(true);
+    QTRY_VERIFY((speak(), QTest::qWait(20), e.view->voiceOutDb(1000.0f) > e.view->voiceInDb(1000.0f) + 9.0f));
 }
 
 void TxShowcaseUiTest::whatRisesIsWhatTheExciterAdds()
