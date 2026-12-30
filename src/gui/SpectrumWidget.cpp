@@ -2691,20 +2691,8 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         recolorWaterfallViewport();
         if (isBundledDefaultBackground(m_bgImagePath)) {
             const QString wanted = activeBundledDefaultBackground(this);
-            const bool is2027 = (wanted == QLatin1String(":/bg-2027.jpg"));
             if (wanted != m_bgImagePath) {
                 setBackgroundImage(wanted);
-                if (is2027 && m_bgOpacity == 80) {
-                    setBackgroundOpacity(20);
-                } else if (!is2027 && m_bgOpacity == 20) {
-                    setBackgroundOpacity(80);
-                }
-                if (m_overlayMenu) {
-                    m_overlayMenu->syncExtraDisplaySettings(
-                        m_wfBlankerEnabled, m_wfBlankerThreshold, m_bgOpacity,
-                        m_freqGridSpacingKhz, m_bgFillColor, m_freqScaleFontPt,
-                        m_fftSmoothing, m_fftDecombHz);
-                }
             }
         }
         markOverlayDirty("theme");
@@ -2969,23 +2957,11 @@ void SpectrumWidget::loadSettings()
     // Background image — bundled default follows the active theme (2027 Silk Wave
     // on AetherSDR 2027, legacy logo on AetherSDR 2026); "none" = explicitly cleared.
     // Custom user paths and explicit overrides are always preserved untouched.
-    const bool is2027Chrome = ThemeManager::instance().value(
-        this, QStringLiteral("style.chrome")) == QLatin1String("2027");
     const QString defaultBgPath = activeBundledDefaultBackground(this);
-    const QString defaultBgOpacity = is2027Chrome
-        ? QStringLiteral("20")
-        : QStringLiteral("80");
     QString bgPath = s.value(settingsKey("BackgroundImage"), defaultBgPath).toString();
     if (bgPath != "none" && !bgPath.isEmpty())
         setBackgroundImage(bgPath);
-    m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), defaultBgOpacity).toInt();
-    if (isBundledDefaultBackground(m_bgImagePath)) {
-        if (is2027Chrome && m_bgOpacity == 80) {
-            m_bgOpacity = 20;
-        } else if (!is2027Chrome && m_bgOpacity == 20) {
-            m_bgOpacity = 80;
-        }
-    }
+    m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), "80").toInt();
     {
         const QString hex = s.value(settingsKey("BackgroundFillColor"), "#0a0a14").toString();
         QColor c(hex);
