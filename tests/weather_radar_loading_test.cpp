@@ -673,16 +673,6 @@ private slots:
             QSKIP("Opt in with AETHERSDR_TEST_RADAR_GL=1 and a native GUI platform");
         }
         InstalledRadarNetwork network;
-        GlobeMapView globe;
-        globe.resize(600, 400);
-        globe.show();
-        QTRY_VERIFY(globe.isValid());
-        globe.cancelTileRequests();
-        globe.setDayNightTerminatorVisible(false);
-        globe.m_cameraDistance = 2.0F;
-        globe.m_atlas.fill(Qt::black);
-        globe.m_atlasDirty = true;
-
         // North west red, north east green, south west blue, south east clear;
         // white north of 66.5 degrees.
         QImage heat(256, 256, QImage::Format_ARGB32_Premultiplied);
@@ -694,8 +684,21 @@ private slots:
             painter.fillRect(0, 128, 128, 128, Qt::blue);
             painter.fillRect(0, 0, 256, 64, Qt::white);
         }
-        globe.setForecastHeat(heat, QRectF(-kRadarMercatorExtent, -kRadarMercatorExtent,
-                                           kRadarWorldWidth, kRadarWorldWidth));
+        // Heat from the flat map must be there when the globe opens.
+        MapDisplayWidget map;
+        map.resize(600, 400);
+        map.setForecastHeat(heat, QRectF(-kRadarMercatorExtent, -kRadarMercatorExtent,
+                                         kRadarWorldWidth, kRadarWorldWidth));
+        map.setProjectionMode(MapDisplayWidget::ProjectionMode::Globe);
+        map.show();
+        QVERIFY(map.m_globeView != nullptr);
+        GlobeMapView& globe = *map.m_globeView;
+        QTRY_VERIFY(globe.isValid());
+        globe.cancelTileRequests();
+        globe.setDayNightTerminatorVisible(false);
+        globe.m_cameraDistance = 2.0F;
+        globe.m_atlas.fill(Qt::black);
+        globe.m_atlasDirty = true;
         const auto colorAt = [&globe](double lat, double lon, int dx, int dy) {
             globe.m_navigation.reset(lat, lon);
             globe.m_visibleDetailKeys.clear();
@@ -711,7 +714,7 @@ private slots:
         QCOMPARE(colorAt(65, -60, 0, 0), QColor(Qt::red));
         QCOMPARE(colorAt(68, -60, 0, 0), QColor(Qt::white));
 
-        globe.setForecastHeat({}, {});
+        map.setForecastHeat({}, {});
         QCOMPARE(colorAt(0, 0, -30, -30), QColor(Qt::black));
     }
 
