@@ -2107,7 +2107,7 @@ QString TciProtocol::cmdRxBalance(const QStringList& args, bool isSet)
     QMetaObject::invokeMethod(s, [s, flexPan]() { s->setAudioPan(flexPan); },
                               Qt::QueuedConnection);
     m_pendingNotification = QStringLiteral("rx_balance:%1,%2;")
-                                .arg(trx).arg(tciBalance);
+                                .arg(trx).arg(flexPan - 50);
     return {};
 }
 
@@ -2154,6 +2154,7 @@ QString TciProtocol::cmdMonVolume(const QStringList& args, bool /*isSet*/)
     }
     int vol = 0;
     if (!argToInt(args, args.size() == 1 ? 0 : 1, vol)) return {};
+    vol = qBound(0, vol, 100);  // echo what setMonGainSb() will accept
     if (!m_model->transmitMonitorAvailable()) {
         m_pendingNotification = QStringLiteral("mon_volume:%1;")
             .arg(m_model->transmitModel().monGainSb());
@@ -2185,6 +2186,7 @@ QString TciProtocol::cmdRxNbParam(const QStringList& args, bool isSet)
     if (args.size() < 3) return {};
     int level = 0;
     if (!argToInt(args, 2, level)) return {};
+    level = qBound(0, level, 100);  // echo what setNbLevel() will accept
     QMetaObject::invokeMethod(s, [s, level]() { s->setNbLevel(level); },
                               Qt::QueuedConnection);
     m_pendingNotification = QStringLiteral("rx_nb_param:%1,0,%2;")

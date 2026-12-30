@@ -4289,7 +4289,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     }
 
     // DSP / squelch / RIT / XIT *_enable flags → per-slice broadcasts (#4161),
-    // including to the client that sent the SET (command echo skips the sender).
+    // so a change from the GUI or the radio reaches every client.
     // Each relay de-dups against a shared `last` baseline, because SliceModel
     // re-emits nb/nr/anf/squelch/rit/xit on every status refresh and
     // squelch/rit/xitChanged carry (flag, value); the value arg is dropped.

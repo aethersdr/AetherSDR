@@ -98,7 +98,7 @@ previous radio. Radios that expose monitor control keep their normal behavior.
 
 `rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
 filter for the slice. Anywhere else it leaves the slice unchanged and notifies
-other clients of the slice's current APF state. `rx_apf_enable` OFF is always
+every client, including the sender, of the slice's current APF state. `rx_apf_enable` OFF is always
 accepted.
 
 ### WSJT-X
