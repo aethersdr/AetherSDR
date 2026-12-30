@@ -7,6 +7,7 @@
 
 #include <QAccessible>
 #include <QLabel>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -22,6 +23,13 @@ constexpr const char* kWarningStyle =
     "QLabel { background: {{color.background.warning}}; color: {{color.accent.warning}}; "
     "border: 1px solid {{color.accent.warning}}; border-radius: 4px; padding: 7px; "
     "font-size: 11px; }";
+
+constexpr const char* kButtonStyle =
+    "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}}; "
+    "border: 1px solid {{color.accent.warning}}; border-radius: 4px; padding: 5px 14px; "
+    "font-size: 12px; }"
+    "QPushButton:hover { background: {{color.background.2}}; }"
+    "QPushButton:focus { border: 2px solid {{color.accent}}; padding: 4px 13px; }";
 
 QString kiloHertz(int hz)
 {
@@ -78,6 +86,20 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     m_warning->hide();
     root->addWidget(m_warning);
 
+    m_processorOff = new QPushButton;
+    m_processorOff->setObjectName(QStringLiteral("readabilityProcessorOff"));
+    m_processorOff->setAutoDefault(false);
+    ThemeManager::instance().applyStyleSheet(m_processorOff, kButtonStyle);
+    m_processorOff->hide();
+    root->addWidget(m_processorOff, 0, Qt::AlignHCenter);
+    connect(m_processorOff, &QPushButton::clicked, this, [this] {
+        // It goes away with the warning; the keyboard stays on this page.
+        if (focusWidget() == m_processorOff) {
+            m_amount->setFocus();
+        }
+        emit radioProcessorOffRequested();
+    });
+
     m_status = new QLabel;
     m_status->setObjectName(QStringLiteral("readabilityStatus"));
     m_status->setAccessibleName(tr("Readability status"));
@@ -110,8 +132,10 @@ void StripReadabilityPanel::syncControlsFromEngine()
     refreshStatus();
 }
 
-void StripReadabilityPanel::setRadioVoiceStages(const QString& stages, const QString& applet)
+void StripReadabilityPanel::setRadioVoiceStages(const QString& stages, const QString& applet,
+                                                const QString& processor)
 {
+    m_radioProcessor = processor;
     m_radioStages = stages;
     m_radioStagesApplet = applet;
     refreshStatus();
@@ -211,11 +235,22 @@ void StripReadabilityPanel::refreshStatus()
                 + tr("Your transmit filter goes to %1.").arg(kiloHertz(filter.highHz));
         }
     }
+    const bool offerOff = m_audio->clientClarityTxRuns() && !m_radioProcessor.isEmpty();
+    if (offerOff) {
+        m_processorOff->setText(tr("Turn %1 off").arg(m_radioProcessor));
+        m_processorOff->setAccessibleDescription(
+            tr("Switches off the radio's own speech processor. The %1 applet switches it on again.")
+                .arg(m_radioStagesApplet));
+        m_processorOff->setToolTip(m_processorOff->accessibleDescription());
+    }
+    m_processorOff->setVisible(offerOff);
     if (m_audio->clientClarityTxRuns()) {
         if (!m_radioStages.isEmpty()) {
-            warnings << tr("On in the radio: %1. It processes your voice again after "
-                           "Readability. Switch it off in the %2 applet.")
-                            .arg(m_radioStages, m_radioStagesApplet);
+            warnings << (offerOff
+                ? tr("%1 is on in the radio. It processes your voice again after Readability.")
+                      .arg(m_radioStages)
+                : tr("On in the radio: %1. It processes your voice again after Readability. "
+                     "Switch it off in the %2 applet.").arg(m_radioStages, m_radioStagesApplet));
         }
         if (filter.highHz > filter.lowHz
             && (filter.lowHz > sent.lowHz || filter.highHz < sent.highHz)) {

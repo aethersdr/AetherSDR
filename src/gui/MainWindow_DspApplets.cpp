@@ -1504,6 +1504,7 @@ void MainWindow::syncTxProcOwners()
         // Readability, and TX proc's stages are the radio's.
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
         QStringList stages;
+        QString processor;
         if (hl2) {
             if (eqRadio) {
                 stages << QStringLiteral("EQ");
@@ -1517,10 +1518,11 @@ void MainWindow::syncTxProcOwners()
         } else if (m_radioModel.isConnected() && caps.speechProcessorControl
                    && !hostModulatesTxAudio()
                    && m_radioModel.transmitModel().speechProcessorEnable()) {
-            stages << caps.speechProcessorControl->label;
+            processor = caps.speechProcessorControl->label;
+            stages << processor;
         }
         m_aetherialStrip->setRadioVoiceStages(stages.join(QStringLiteral(", ")),
-                                              hl2 ? tr("TX proc") : tr("Phone/CW"));
+                                              hl2 ? tr("TX proc") : tr("Phone/CW"), processor);
     }
 }
 

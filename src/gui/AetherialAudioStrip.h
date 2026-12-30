@@ -60,9 +60,10 @@ public:
     // way it does for the floating ClientEqEditor.
     void setTxFilterCutoffs(int lowHz, int highHz);
     // Voice stages that are on in the radio itself, after AetherTX, and the
-    // applet that switches them: the Readability page warns, nothing is
-    // switched. Empty for none.
-    void setRadioVoiceStages(const QString& stages, const QString& applet);
+    // applet that switches them, for the Readability page's warning; see
+    // StripReadabilityPanel::setRadioVoiceStages(). Empty for none.
+    void setRadioVoiceStages(const QString& stages, const QString& applet,
+                             const QString& processor = {});
 
     // Mirrored from ClientChainApplet so the strip's own record / play
     // buttons share the PUDU monitor in MainWindow.
@@ -89,6 +90,9 @@ public:
     StripFinalOutputPanel* finalOutputPanel() const { return m_finalOutput; }
 
 signals:
+    // The Readability page's "Turn PROC off" was pressed. MainWindow sends the
+    // command the Phone/CW applet's button sends.
+    void radioProcessorOffRequested();
     // Re-emitted from the embedded StripEqPanel when the user drags one
     // of the dashed cutoff lines.  MainWindow connects this to the same
     // handler as ClientEqEditor::cutoffsDragRequested so dragging in the

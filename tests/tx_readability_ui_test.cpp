@@ -12,6 +12,7 @@
 #include "gui/ReadabilityDial.h"
 #include "gui/StageTabBar.h"
 #include "gui/StripReadabilityPanel.h"
+#include "models/TransmitModel.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -90,6 +91,7 @@ private slots:
     void theSliderSetsTheAmount();
     void theRowIsNotPartOfTheChainOrder();
     void warnsAboutWhatTheRadioDoesAfterIt();
+    void turnsTheRadiosProcessorOffOnlyWhenAsked();
     void saysWhenTheModeKeepsItOut();
     void missingDataLocksTheControlAndSaysWhy();
     void theCompressorSaysItsPhaseStandsBy();
@@ -199,6 +201,68 @@ void TxReadabilityUiTest::warnsAboutWhatTheRadioDoesAfterIt()
     QVERIFY(!w.warning->isHidden());
     w.audio.setTxAudioPassband(0, 0);  // unknown
     QVERIFY(w.warning->isHidden());
+}
+
+void TxReadabilityUiTest::turnsTheRadiosProcessorOffOnlyWhenAsked()
+{
+    Window w;
+    QVERIFY(w.complete());
+    auto* off = w.strip.findChild<QPushButton*>(QStringLiteral("readabilityProcessorOff"));
+    QVERIFY(off);
+    // What MainWindow does with the request, on a model of its own.
+    TransmitModel tx;
+    tx.setSpeechProcessorEnable(true);
+    const auto sync = [&w, &tx] {
+        const QString on = tx.speechProcessorEnable() ? QStringLiteral("PROC") : QString();
+        w.strip.setRadioVoiceStages(on, QStringLiteral("Phone/CW"), on);
+    };
+    connect(&tx, &TransmitModel::micStateChanged, &w.strip, sync);
+    connect(&w.strip, &AetherialAudioStrip::radioProcessorOffRequested, &w.strip,
+            [&tx] { tx.setSpeechProcessorEnable(false); });
+    QSignalSpy asked(&w.strip, &AetherialAudioStrip::radioProcessorOffRequested);
+    QSignalSpy commands(&tx, &TransmitModel::speechProcessorCommandIssued);
+    w.tab->click();
+    w.strip.show();
+    sync();
+    QVERIFY(off->isHidden());  // the stage is off: nothing is processed twice
+    w.box->click();
+    QVERIFY(!off->isHidden());
+    QCOMPARE(off->text(), QStringLiteral("Turn PROC off"));
+    QVERIFY(w.warning->text().contains(QStringLiteral("PROC is on")));
+    // Switching the stage, its amount, the filter: none of it asks.
+    w.box->click();
+    w.box->click();
+    w.amount->setValue(30);
+    w.audio.setTxAudioPassband(100, 3000);
+    QCOMPARE(asked.count(), 0);
+    QCOMPARE(commands.count(), 0);
+    QVERIFY(tx.speechProcessorEnable());
+
+    // By keyboard, and with something to say to a screen reader.
+    QVERIFY(off->focusPolicy() & Qt::TabFocus);
+    QAccessibleInterface* a11y = QAccessible::queryAccessibleInterface(off);
+    QVERIFY(a11y && a11y->role() == QAccessible::Button);
+    QCOMPARE(a11y->text(QAccessible::Name), off->text());
+    QVERIFY(a11y->text(QAccessible::Description).contains(QStringLiteral("Phone/CW")));
+    w.strip.activateWindow();
+    off->setFocus();
+    QCOMPARE(w.strip.focusWidget(), off);
+    QTest::keyClick(off, Qt::Key_Space);
+    QCOMPARE(w.strip.focusWidget(), w.amount);  // it went, the keyboard stays here
+    QCOMPARE(asked.count(), 1);
+    QCOMPARE(commands.count(), 1);
+    QCOMPARE(commands.first().at(0).toBool(), false);
+    QVERIFY(off->isHidden());
+    QVERIFY(w.warning->isHidden());
+    // Off again: PROC stays as the operator left it.
+    w.box->click();
+    QCOMPARE(commands.count(), 1);
+
+    // The HL2's stages have no such command; the page names the applet.
+    w.box->click();
+    w.strip.setRadioVoiceStages(QStringLiteral("LVLR"), QStringLiteral("TX proc"));
+    QVERIFY(off->isHidden());
+    QVERIFY(w.warning->text().contains(QStringLiteral("TX proc applet")));
 }
 
 void TxReadabilityUiTest::saysWhenTheModeKeepsItOut()
@@ -509,6 +573,10 @@ void TxReadabilityUiTest::mainWindowFeedsIt()
     QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txReadabilityAllowed( txMode,")));
     QVERIFY(main.contains(QStringLiteral(
         "setVoiceTailGetter( [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; })")));
+    QVERIFY(main.contains(QStringLiteral(
+        "&AetherialAudioStrip::radioProcessorOffRequested, this, [this] { "
+        "if (m_radioModel.isConnected()) { "
+        "m_radioModel.transmitModel().setSpeechProcessorEnable(false); }")));
     const QString session = source("/src/gui/MainWindow_Session.cpp");
     QVERIFY(session.contains(QStringLiteral("m_audio->setTxMicHeld(muted)")));
     const QString dsp = source("/src/gui/MainWindow_DspApplets.cpp");

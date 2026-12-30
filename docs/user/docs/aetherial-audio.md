@@ -505,7 +505,9 @@ While it is on:
   Start with it off, or with **Drive** at 0, and add it only if you hear a need.
 - Leave the radio's own speech processor (**PROC**, or **COMP** on some radios)
   off. It would process your voice a second time, so the page warns you while it
-  is on. On a Hermes-Lite 2 the same goes for the radio's EQ, LVLR and CFC.
+  is on, with a **Turn PROC off** button. AetherSDR never switches PROC by
+  itself, and it stays off when you switch the stage off again. On a Hermes-Lite
+  2 the page warns about the radio's EQ, LVLR and CFC; switch those in TX proc.
 - **AM and FM:** it was designed and tested for SSB. It also runs in AM and FM,
   where its peak limit still holds in the audio sent to the radio, but nobody
   has tuned it for them. In FM the radio raises the high pitches afterwards,

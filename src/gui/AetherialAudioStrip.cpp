@@ -204,6 +204,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_pudu        = new StripPuduPanel        (m_audio, this);
     m_reverb      = new StripReverbPanel      (m_audio, this);
     m_readability = new StripReadabilityPanel (m_audio, this);
+    connect(m_readability, &StripReadabilityPanel::radioProcessorOffRequested,
+            this, &AetherialAudioStrip::radioProcessorOffRequested);
     m_waveform    = new StripWaveformPanel    (m_audio, this);
     m_finalOutput = new StripFinalOutputPanel (m_audio, this);
 
@@ -566,9 +568,10 @@ void AetherialAudioStrip::setTxFilterCutoffs(int lowHz, int highHz)
     if (m_eq) m_eq->setTxFilterCutoffs(lowHz, highHz);
 }
 
-void AetherialAudioStrip::setRadioVoiceStages(const QString& stages, const QString& applet)
+void AetherialAudioStrip::setRadioVoiceStages(const QString& stages, const QString& applet,
+                                              const QString& processor)
 {
-    if (m_readability) m_readability->setRadioVoiceStages(stages, applet);
+    if (m_readability) m_readability->setRadioVoiceStages(stages, applet, processor);
 }
 
 void AetherialAudioStrip::setMonitorRecording(bool on)

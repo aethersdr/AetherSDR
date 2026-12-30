@@ -10707,6 +10707,11 @@ void MainWindow::toggleAetherialStrip()
                 this, &MainWindow::onEqCutoffsDragRequested);
         // A stage the HL2's own modulator runs shows as "In use by the radio".
         syncTxProcOwners();
+        connect(m_aetherialStrip, &AetherialAudioStrip::radioProcessorOffRequested, this, [this] {
+            if (m_radioModel.isConnected()) {
+                m_radioModel.transmitModel().setSpeechProcessorEnable(false);
+            }
+        });
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.
