@@ -19,6 +19,7 @@ namespace AetherSDR {
 // a page tab and an enable checkbox. Audio-agnostic; the host declares stages
 // and answers enabled/order queries. Non-chain rows (NR ahead, output meter
 // after) have no grip, optionally no checkbox, and keep their declared position.
+// Neighboring ones share a pair of bars where the grips would be.
 class StageTabBar : public QFrame {
     Q_OBJECT
 
@@ -130,6 +131,8 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    bool event(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void beginFooter();

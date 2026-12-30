@@ -57,6 +57,9 @@ public:
     }
 
     static constexpr int kGripWidth = 12;
+    static constexpr int kDotRows = 4;
+    static constexpr qreal kDotStep = 4.0;
+    static constexpr qreal kDotRadius = 1.1;
 
 protected:
     bool event(QEvent* event) override
@@ -85,15 +88,12 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(ModemChrome::colour(ModemChrome::Colour::TextDim, this));
-        constexpr int kRows = 4;
-        constexpr qreal kStep = 4.0;
-        constexpr qreal kDot = 1.1;
-        const qreal spanY = (kRows - 1) * kStep;
-        const qreal x0 = width() / 2.0 - kStep / 2.0;
+        const qreal spanY = (kDotRows - 1) * kDotStep;
+        const qreal x0 = width() / 2.0 - kDotStep / 2.0;
         const qreal y0 = height() / 2.0 - spanY / 2.0;
-        for (int r = 0; r < kRows; ++r) {
+        for (int r = 0; r < kDotRows; ++r) {
             for (int c = 0; c < 2; ++c) {
-                p.drawEllipse(QPointF(x0 + c * kStep, y0 + r * kStep), kDot, kDot);
+                p.drawEllipse(QPointF(x0 + c * kDotStep, y0 + r * kDotStep), kDotRadius, kDotRadius);
             }
         }
         if (hasFocus()) {
@@ -292,6 +292,51 @@ void StageTabBar::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
     refitRows();
+    update();
+}
+
+bool StageTabBar::event(QEvent* event)
+{
+    if (event->type() == QEvent::LayoutRequest) {
+        update();   // the bars follow the rows
+    }
+    return QFrame::event(event);
+}
+
+// Two bars in the columns of the grips' dots, joined at both ends, along each
+// run of rows that cannot be moved. A single such row has none.
+void StageTabBar::paintEvent(QPaintEvent* event)
+{
+    QFrame::paintEvent(event);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(ModemChrome::colour(ModemChrome::Colour::TextDim, this), 1.5));
+    const QWidget* first = nullptr;
+    const QWidget* last = nullptr;
+    const auto draw = [&] {
+        if (first != last) {
+            const qreal reach = (StageGrip::kDotRows - 1) * StageGrip::kDotStep / 2.0;
+            const auto middle = [this](const QWidget* pad) {
+                return QRectF(QPointF(pad->mapTo(this, QPoint())), QSizeF(pad->size())).center();
+            };
+            const QPointF top = middle(first) - QPointF(StageGrip::kDotStep / 2.0, reach);
+            const QPointF foot = middle(last) + QPointF(StageGrip::kDotStep / 2.0, reach);
+            p.drawRoundedRect(QRectF(top, foot), 1.5, 1.5);
+        }
+        first = last = nullptr;
+    };
+    for (int i = 0; i < m_rows->count(); ++i) {
+        const QWidget* row = m_rows->itemAt(i)->widget();
+        const auto stage = std::find_if(m_stages.cbegin(), m_stages.cend(),
+                                        [row](const Row& r) { return row && r.row == row; });
+        if (stage == m_stages.cend() || !stage->indent) {
+            draw();
+            continue;
+        }
+        first = first ? first : stage->indent;
+        last = stage->indent;
+    }
+    draw();
 }
 
 void StageTabBar::setHost(Host host)
