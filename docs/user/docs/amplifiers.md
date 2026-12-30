@@ -864,7 +864,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive limited once a gain is entered |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive not limited until **Limit drive** is ticked and a gain is entered |
 
 ## Troubleshooting
 
