@@ -76,13 +76,14 @@ jobs:
       # the new kit here and a republished Qt fails instead of being reused.
       # Copied into the workspace because check-macos's compiler cache is keyed
       # to that path. On the farm the kit stays in the runner account's own cache
-      # (empty means the script's default).
+      # (empty means the script's default). One install at a time per account: a
+      # job that waited for the lock finds the kit already there.
       - name: Provide Qt
         env:
           AETHER_QT_CACHE: ${{ inputs.runner_label != 'aether-mac-farm' && '/opt/aether-ci/qt' || '' }}
         run: |
           set -eo pipefail
-          bash scripts/setup/setup-qt.sh --no-keychain
+          lockf -k "$HOME/.aether-qt-setup.lock" bash scripts/setup/setup-qt.sh --no-keychain
           KIT=$(bash scripts/setup/setup-qt.sh --print-prefix)
           cp -cR "${KIT%/*/*}" Qt
           QT_ROOT="$PWD/Qt/$(basename "${KIT%/*}")/macos"
