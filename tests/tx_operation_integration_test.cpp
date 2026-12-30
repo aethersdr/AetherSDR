@@ -3573,7 +3573,11 @@ void voiceTailMeetsAnotherKeyDown()
          [](TailFixture& f, const Request& r) { (void)f.radio.requestProducerAtu(r, false); }, atu},
         {"DAX", ptt(Source::Dax, true), ptt(Source::Dax, false), mox},
         {"TCI", ptt(Source::TciHardware, true), ptt(Source::TciHardware, false), mox},
-        {"CAT", ptt(Source::Cat, true), ptt(Source::Cat, false), mox},
+        // As rigctl, SmartCAT and TCI without a voice hold key it.
+        {"CAT", [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, true, Source::Cat); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, false, Source::Cat); }, mox},
+        {"direct TCI", [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, true, Source::Dax); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, false, Source::Dax); }, mox},
     };
     for (const Case& c : cases) {
         TailFixture f;

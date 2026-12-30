@@ -5915,6 +5915,10 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         }
         return false;
     }
+    // CAT and some TCI key-downs come here directly, not through requestPttOn().
+    if (tx && source != TransmitModel::PttSource::Mox && source != TransmitModel::PttSource::Footswitch) {
+        m_transmitModel.finishVoiceTail();
+    }
     TxCoordinator::Intent intent;
     if (request && !tx) {
         const TxCoordinator::Intent bound = m_txCoordinator.requestIntent(*request);
