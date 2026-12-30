@@ -327,9 +327,9 @@ the value on this computer, not on the radio.
 - Pressing PTT again during the delay continues the same transmission.
 - While [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) is working on
   your voice, AetherSDR adds its delay (about 60 ms) by itself, also when this
-  setting is 0. The microphone is silent for that part.
-- Changing band, mode or the transmit slice, a transmit inhibit, the transmit
-  time-out, an emergency stop or a disconnect ends the delay at once.
+  setting is 0. The microphone is silent for that part. If you tune, change
+  mode, band or transmit slice, recall a memory or press **TUNE** during a delay
+  that includes this part, the radio unkeys first.
 - The radio stays keyed, and **MOX** stays lit, until the delay ends. What
   happens to your microphone depends on the mic source:
   - With the **PC** mic source, your mic stays live for the first 300 ms after
@@ -338,7 +338,7 @@ the value on this computer, not on the radio.
     cannot mute it. **Your mic stays live for the whole delay, and anything you
     say during it goes on the air.** Keep the delay short with these mics; a few
     hundred milliseconds is usually enough to keep your last word.
-- Pressing **TUNE** during the delay does nothing; wait for the delay to end, then press it again.
+- Without AetherVoice, pressing **TUNE** during the delay does nothing; wait for the delay to end, then press it again.
 - Disconnecting, or anything that stops transmit, ends the delay at once.
 - With **QUIN** on, the delay runs first and the outro tone follows it.
 

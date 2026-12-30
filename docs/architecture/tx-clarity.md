@@ -128,10 +128,22 @@ hold. A second press drops the hold and gives the mic back; the radio never
 unkeyed.
 
 Every local stop cancels the hold and unkeys in the same call
-(`cancelPttRelease()`). A radio that reports receive, a transmit inhibit, or a
-change of transmit slice, mode or band ends it on the next turn of the event loop
-(`expireTxOffDelayNow()`), without an outro. This holds for the operator's own
-delay too. The timer can only complete a release; it cannot key.
+(`cancelPttRelease()`). The rest of this holds only for a hold that carries a
+tail, which `requestPttOff()` records (`m_tailRelease`):
+
+- Before a command that moves the transmitter (frequency, mode, transmit slice,
+  band, memory, profile, XIT, repeater offset, transmit antenna, slice removal,
+  transmit inhibit), RadioModel calls `finishVoiceTailBefore()`. The unkey is
+  sent inside that call, so it precedes the command. Tuning within the band
+  counts; a slice that does not transmit does not.
+- TUNE, ATU and any key-down but the operator's own do the same first.
+- When the radio reports receive or another target, the hold ends on the next
+  turn of the event loop.
+- None of these plays a Quindar outro.
+
+The operator's own delay without a tail does none of this: only the radio
+reporting receive ends it, and the outro follows. The timer can only complete a
+release; it cannot key.
 
 ## Live view
 

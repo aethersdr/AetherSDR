@@ -376,15 +376,20 @@ public:
     // PTT with a PC mic in a voice mode; the hold grows by it, so that the last
     // word airs, and the mic is silent for it.
     void setVoiceTailGetter(std::function<int()> tailMs) { m_voiceTailMs = std::move(tailMs); }
-    // What the held transmission is on (slice, mode, band, inhibit). A hold ends
-    // as soon as this reads differently; txTargetMayHaveChanged() asks.
+    // Ends a hold that carries a stage's tail, and unkeys, before this returns.
+    // Called ahead of a command that would move the transmitter, and before
+    // another source keys. The operator's own TX off delay, without a tail, is
+    // left to run.
+    void finishVoiceTail();
+    // What the held transmission is on (slice, mode, band, inhibit), for the
+    // changes the radio reports. A hold with a tail ends on the next turn once
+    // this reads differently; txTargetMayHaveChanged() asks.
     void setTxTargetGetter(std::function<QString()> target) { m_txTarget = std::move(target); }
     void txTargetMayHaveChanged();
     [[nodiscard]] bool txOffDelayPending() const { return m_txOffDelayTimer != nullptr; }
     // PC mic only: true once the audio window has passed in a longer hold.
     [[nodiscard]] bool txOffDelayMicMuted() const { return m_txOffDelayMicMuted; }
-    // The radio reported it is no longer transmitting, or the hold lost its
-    // target: end a pending hold now, without a Quindar outro.
+    // The radio reported it is no longer transmitting: end a pending hold now.
     void expireTxOffDelayNow();
     // TUNE admission (#5422). RadioModel returns a non-empty message while a
     // client CW source is keying (key edge down, paddle held, CWX in flight);
@@ -732,6 +737,8 @@ private:
     std::function<int()>     m_voiceTailMs;
     std::function<QString()> m_txTarget;
     QString                  m_heldTxTarget;
+    // Set exactly while the held release waits for a stage's tail.
+    std::optional<PttRelease> m_tailRelease;
     // Non-null exactly while a held release is waiting; invalidatePttRelease()
     // clears it, so a re-key, reset or stop always drops the pending unkey.
     QTimer*                  m_txOffDelayTimer{nullptr};
