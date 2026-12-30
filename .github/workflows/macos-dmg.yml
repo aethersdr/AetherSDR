@@ -478,7 +478,7 @@ jobs:
           # The PKG ships all of driver-root: libASPL's headers and archive
           # must not reach /usr/local.
           if [ -e driver-root/usr ]; then
-            echo "::error::driver-root holds files besides the DAX driver."
+            echo "::error::Unexpected usr/ directory in the DAX package staging root."
             find driver-root/usr
             exit 1
           fi
