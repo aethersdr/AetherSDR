@@ -268,6 +268,9 @@ void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
 {
     Window w;
     QVERIFY(w.complete());
+    QCOMPARE(w.audio.loadClientClarityData(
+                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/small.bin")),
+             AudioEngine::ClarityData::Ready);  // one band, whatever ships
     const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
     QVERIFY(sent.highHz > sent.lowHz);
     w.audio.setTxAudioPassband(50, 4000);
@@ -295,8 +298,11 @@ void TxReadabilityUiTest::wideWeightsFollowTheFilter()
     Window w;
     QVERIFY(w.complete());
     w.box->click();
+    QCOMPARE(w.audio.loadClientClarityData(
+                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/small.bin")),
+             AudioEngine::ClarityData::Ready);  // one band, whatever ships
     w.audio.setTxAudioPassband(50, 6000);
-    QVERIFY(!w.audio.clientClarityTxRuns());  // the shipped narrow ones
+    QVERIFY(!w.audio.clientClarityTxRuns());
     QCOMPARE(w.audio.loadClientClarityData(
                  QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/wide.bin")),
              AudioEngine::ClarityData::Ready);

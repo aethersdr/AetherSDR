@@ -489,8 +489,7 @@ While it is on:
 
 - It limits transmit audio to the range the page shows.
 - **eSSB:** if the radio's transmit filter goes well beyond what Readability can
-  send (more than about 500 Hz above it),
-  Readability stands by and your audio keeps its full width. The page says so.
+  send (more than about 500 Hz above it), Readability stands by and your audio keeps its full width. The page says so.
   To use it, bring the filter's high cut down to the figure the page names.
 - If the radio's transmit filter is narrower than the range, the page says so
   too: a narrower filter brings back peaks that this stage removed. AetherSDR
