@@ -95,6 +95,7 @@ private slots:
     void theCompressorSaysItsPhaseStandsBy();
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
+    void wideWeightsFollowTheFilter();
     void theRowShowsStateAndAmount();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
@@ -287,6 +288,30 @@ void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
     QVERIFY(w.status->text().contains(QStringLiteral("3.3 kHz")));
     w.audio.setTxAudioPassband(100, sent.highHz);
     QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
+}
+
+void TxReadabilityUiTest::wideWeightsFollowTheFilter()
+{
+    Window w;
+    QVERIFY(w.complete());
+    w.box->click();
+    w.audio.setTxAudioPassband(50, 6000);
+    QVERIFY(!w.audio.clientClarityTxRuns());  // the shipped narrow ones
+    QCOMPARE(w.audio.loadClientClarityData(
+                 QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/clarity/wide.bin")),
+             AudioEngine::ClarityData::Ready);
+    w.audio.setTxAudioPassband(50, 6001);
+    QVERIFY(w.audio.clientClarityTxRuns());
+    QVERIFY(w.warning->isHidden());
+    QVERIFY(w.status->text().contains(QStringLiteral("165–5921 Hz")));
+    w.strip.show();
+    const QImage full = w.amount->grab().toImage();
+    w.audio.setTxAudioPassband(100, 2900);
+    QVERIFY(w.status->text().contains(QStringLiteral("215–2820 Hz")));
+    QVERIFY(w.amount->grab().toImage() != full);  // the scale moved
+    w.audio.setTxAudioPassband(50, 8000);
+    QVERIFY(!w.audio.clientClarityTxRuns());
+    QVERIFY(w.warning->text().contains(QStringLiteral("6 kHz")));
 }
 
 void TxReadabilityUiTest::theRowShowsStateAndAmount()

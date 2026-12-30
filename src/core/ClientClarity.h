@@ -26,15 +26,13 @@
 #include <memory>
 #include <mutex>
 
+#include "core/dsp/ClarityEngine.h"
 #include "core/dsp/ClarityLive.h"
 
 #include <QByteArray>
 #include <QString>
 
 namespace AetherSDR {
-
-class ClarityEngine;
-struct ClarityModel;
 
 class ClientClarity {
 public:
@@ -80,21 +78,31 @@ public:
     void setOutputDb(float db) noexcept;        // -12..0, the envelope ceiling
     float outputDb() const noexcept;
 
-    // The radio's transmit filter in audio Hz; high <= low means unknown. Any
-    // thread, also while running. The format-2 weights send one fixed band
-    // whatever this is: it decides coversPassband().
-    void setPassband(int lowHz, int highHz) noexcept;
     struct Band {
         int lowHz{0};
         int highHz{0};
+        bool operator==(const Band&) const = default;
     };
-    Band passband() const noexcept;    // as set
+    // The radio's transmit filter in audio Hz; high <= low means unknown. Any
+    // thread but the audio thread, also while running. With wide weights the
+    // stage sends bandInside() of it; narrow ones send their one band.
+    void setRadioFilter(int lowHz, int highHz);
+    Band radioFilter() const noexcept;  // as set
+    // Sends this band instead, until the next setRadioFilter().
+    void setPassband(int lowHz, int highHz);
     Band outputBand() const noexcept;  // what the stage sends; 0, 0 without weights
+
+    // The band to send through a radio filter: far enough inside its edges that
+    // the filter does not rebuild the peaks the stage took off (under 0.05 dB),
+    // never narrower than the weights' reference band, never above maxHighHz.
+    static constexpr int kFilterLowMarginHz = 115;
+    static constexpr int kFilterHighMarginHz = 80;
+    [[nodiscard]] static Band bandInside(Band filter, Band reference, int maxHighHz) noexcept;
     // False when the filter's top edge is more than kPassbandMarginHz above
-    // what the stage sends: it would narrow an eSSB signal. Ordinary SSB
-    // filters, up to 3.3 kHz, stay inside the margin.
+    // the highest the weights can send: the stage would narrow an eSSB signal.
+    // Narrow weights still take ordinary SSB filters, up to 3.3 kHz.
     static constexpr int kPassbandMarginHz = 500;
-    bool coversPassband() const noexcept;
+    bool coversRadioFilter() const noexcept;
 
     // Audio thread, in place; channels 1 or 2 (the mic is duplicated mono, so
     // the left channel is processed and copied to the right).
@@ -125,7 +133,12 @@ private:
     static constexpr int kRetireSlots = 4;
     static constexpr int kCrossfadeSamples = 240;  // 5 ms
 
-    static ClarityEngine* buildEngine(std::shared_ptr<const ClarityModel> model);
+    static ClarityEngine* buildEngine(const std::shared_ptr<const ClarityModel>& model,
+                                      const ClarityPassband& passband);
+    Band wantedBand() const noexcept;
+    void designPassband();
+    void updatePassband();
+    void takePassband() noexcept;
     static void destroyEngine(ClarityEngine* engine);
     bool retire(ClarityEngine* engine) noexcept;
     bool hasRetireSlot() const noexcept;
@@ -139,8 +152,9 @@ private:
     std::atomic<float> m_outputDb{kDefaultOutputDb};
     std::atomic<std::uint64_t> m_version{1};
     // Low edge in the upper half, high in the lower, so a pair is read whole.
-    std::atomic<std::uint64_t> m_passband{0};
+    std::atomic<std::uint64_t> m_radioFilter{0};
     std::atomic<std::uint64_t> m_outputBand{0};
+    std::atomic<int> m_maxHighHz{0};
     std::atomic<bool> m_resetRequested{false};
     std::atomic<bool> m_restartRequested{false};
     std::atomic<bool> m_hasWeights{false};
@@ -160,9 +174,13 @@ private:
     };
     LiveWords m_live;
 
-    // Serializes prepare() and loadWeights(); the audio thread never takes it.
+    // Serializes prepare(), loadWeights() and the passband; the audio thread
+    // never takes it.
     std::mutex m_ownerMutex;
     std::shared_ptr<const ClarityModel> m_model;
+    Band m_direct;               // setPassband()'s, or 0, 0
+    ClarityPassband m_design;    // for m_model
+    std::uint64_t m_designs{0};
     bool m_prepared{false};
 
     // The audio thread owns m_active and m_next; other threads hand engines
@@ -171,6 +189,18 @@ private:
     ClarityEngine* m_next{nullptr};
     std::atomic<ClarityEngine*> m_pending{nullptr};
     std::array<std::atomic<ClarityEngine*>, kRetireSlots> m_retired{};
+
+    // The newest passband on its way to the audio thread: each side keeps one
+    // slot and swaps it with the middle one, so neither waits or frees.
+    struct PassbandSlot {
+        const ClarityModel* model{nullptr};
+        ClarityPassband passband;
+    };
+    static constexpr int kFreshSlot = 4;
+    std::array<PassbandSlot, 3> m_slots;
+    std::atomic<int> m_middleSlot{1};
+    int m_ownerSlot{0};
+    int m_audioSlot{2};
 
     // Audio thread.
     std::uint64_t m_appliedVersion{0};

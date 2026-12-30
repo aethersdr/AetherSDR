@@ -301,7 +301,7 @@ bool TxVoiceProcessor::clarityRuns() const noexcept
 {
     return m_processors.clarity && m_processors.clarity->isEnabled()
         && m_processors.clarity->isReady() && voiceMode()
-        && m_processors.clarity->coversPassband() && (radioHeldFunctions() & kTxClarityMask) == 0;
+        && m_processors.clarity->coversRadioFilter() && (radioHeldFunctions() & kTxClarityMask) == 0;
 }
 
 bool TxVoiceProcessor::processWorkBuffer(int frames48,
@@ -337,7 +337,7 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
                                       kChannels, !runClarity);
         const bool suppressed = !runClarity && m_processors.clarity->isEnabled()
             && m_processors.clarity->isReady() && voiceMode()
-            && m_processors.clarity->coversPassband();
+            && m_processors.clarity->coversRadioFilter();
         for (const TxVoiceFunction f : kTxClarityFunctions) {
             if (runClarity) {
                 m_lastStripFacts.markRan(f);

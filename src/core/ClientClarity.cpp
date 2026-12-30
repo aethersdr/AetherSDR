@@ -1,7 +1,6 @@
 #include "core/ClientClarity.h"
 
 #include "core/LogManager.h"
-#include "core/dsp/ClarityEngine.h"
 
 #include <QFile>
 
@@ -50,12 +49,13 @@ float ClientClarity::driveFraction(float amount) noexcept
     return kDriveCurve.back().driveFraction;
 }
 
-ClarityEngine* ClientClarity::buildEngine(std::shared_ptr<const ClarityModel> model)
+ClarityEngine* ClientClarity::buildEngine(const std::shared_ptr<const ClarityModel>& model,
+                                          const ClarityPassband& passband)
 {
     if (!model) {
         return nullptr;
     }
-    auto engine = std::make_unique<ClarityEngine>(std::move(model));
+    auto engine = std::make_unique<ClarityEngine>(model, passband);
     if (!engine->isValid()) {
         qCWarning(lcDsp) << "TX clarity: FFT planning failed, stage bypassed";
         return nullptr;
@@ -113,7 +113,7 @@ void ClientClarity::prepare(double sampleRate)
         qCWarning(lcDsp) << "TX clarity: only 48000 Hz is supported, not" << sampleRate
                          << "- stage bypassed";
     }
-    setActive(m_prepared ? buildEngine(m_model) : nullptr);
+    setActive(m_prepared ? buildEngine(m_model, m_design) : nullptr);
     m_appliedVersion = 0;
     m_running = false;
     m_streamStart = true;
@@ -162,9 +162,14 @@ bool ClientClarity::loadWeights(const QByteArray& bytes, const QString& name)
     }
     const std::lock_guard<std::mutex> lock(m_ownerMutex);
     collectRetiredEngines();
+    std::swap(m_model, model);
+    const ClarityPassband before = std::exchange(m_design, {});
+    designPassband();
     if (m_prepared) {
-        ClarityEngine* engine = buildEngine(model);
+        ClarityEngine* engine = buildEngine(m_model, m_design);
         if (!engine) {
+            m_model = std::move(model);
+            m_design = before;
             return false;
         }
         if (!m_hasWeights.load(std::memory_order_relaxed)) {
@@ -172,9 +177,8 @@ bool ClientClarity::loadWeights(const QByteArray& bytes, const QString& name)
         }
         destroyEngine(m_pending.exchange(engine, std::memory_order_acq_rel));
     }
-    m_model = std::move(model);
-    m_outputBand.store(packBand(m_model->passLowHz, m_model->passHighHz),
-                       std::memory_order_relaxed);
+    m_outputBand.store(packBand(m_design.lowHz, m_design.highHz), std::memory_order_relaxed);
+    m_maxHighHz.store(static_cast<int>(m_model->maxHighHz()), std::memory_order_relaxed);
     m_hasWeights.store(true, std::memory_order_release);
     return true;
 }
@@ -220,15 +224,84 @@ float ClientClarity::outputDb() const noexcept
     return m_outputDb.load(std::memory_order_relaxed);
 }
 
-void ClientClarity::setPassband(int lowHz, int highHz) noexcept
+ClientClarity::Band ClientClarity::bandInside(Band filter, Band reference, int maxHighHz) noexcept
 {
-    m_passband.store(highHz > lowHz ? packBand(std::max(lowHz, 0), highHz) : 0,
-                     std::memory_order_relaxed);
+    if (filter.highHz <= filter.lowHz) {
+        return reference;
+    }
+    return {std::min(filter.lowHz + kFilterLowMarginHz, reference.lowHz),
+            std::clamp(filter.highHz - kFilterHighMarginHz, reference.highHz,
+                       std::max(reference.highHz, maxHighHz))};
 }
 
-ClientClarity::Band ClientClarity::passband() const noexcept
+ClientClarity::Band ClientClarity::wantedBand() const noexcept
 {
-    return unpackBand(m_passband.load(std::memory_order_relaxed));
+    if (m_direct.highHz > 0) {
+        return m_direct;
+    }
+    const ClarityPassband& reference = m_model->reference;
+    return bandInside(radioFilter(), {reference.lowHz, reference.highHz},
+                      static_cast<int>(m_model->maxHighHz()));
+}
+
+void ClientClarity::designPassband()
+{
+    const Band band = wantedBand();
+    m_design = m_model->passbandFor(band.lowHz, band.highHz);
+    m_design.serial = ++m_designs;
+}
+
+// Under m_ownerMutex. Hands a changed passband to the audio thread.
+void ClientClarity::updatePassband()
+{
+    if (!m_model || m_model->architecture != ClarityModel::kWide
+        || wantedBand() == Band{m_design.lowHz, m_design.highHz}) {
+        return;
+    }
+    designPassband();
+    m_outputBand.store(packBand(m_design.lowHz, m_design.highHz), std::memory_order_relaxed);
+    PassbandSlot& slot = m_slots[static_cast<std::size_t>(m_ownerSlot)];
+    slot.model = m_model.get();
+    slot.passband = m_design;
+    m_ownerSlot = m_middleSlot.exchange(m_ownerSlot | kFreshSlot, std::memory_order_acq_rel)
+        & ~kFreshSlot;
+}
+
+// The slot stays after its use: an engine adopted later may have been built
+// before it was designed.
+void ClientClarity::takePassband() noexcept
+{
+    if ((m_middleSlot.load(std::memory_order_relaxed) & kFreshSlot) != 0) {
+        m_audioSlot = m_middleSlot.exchange(m_audioSlot, std::memory_order_acq_rel) & ~kFreshSlot;
+    }
+    const PassbandSlot& slot = m_slots[static_cast<std::size_t>(m_audioSlot)];
+    for (ClarityEngine* engine : {m_active, m_next}) {
+        if (engine && slot.model == &engine->model()
+            && slot.passband.serial > engine->passbandSerial()) {
+            engine->setPassband(slot.passband);
+        }
+    }
+}
+
+void ClientClarity::setRadioFilter(int lowHz, int highHz)
+{
+    const std::lock_guard<std::mutex> lock(m_ownerMutex);
+    m_radioFilter.store(highHz > lowHz ? packBand(std::max(lowHz, 0), highHz) : 0,
+                        std::memory_order_relaxed);
+    m_direct = {};
+    updatePassband();
+}
+
+void ClientClarity::setPassband(int lowHz, int highHz)
+{
+    const std::lock_guard<std::mutex> lock(m_ownerMutex);
+    m_direct = {lowHz, highHz};
+    updatePassband();
+}
+
+ClientClarity::Band ClientClarity::radioFilter() const noexcept
+{
+    return unpackBand(m_radioFilter.load(std::memory_order_relaxed));
 }
 
 ClientClarity::Band ClientClarity::outputBand() const noexcept
@@ -236,9 +309,9 @@ ClientClarity::Band ClientClarity::outputBand() const noexcept
     return unpackBand(m_outputBand.load(std::memory_order_relaxed));
 }
 
-bool ClientClarity::coversPassband() const noexcept
+bool ClientClarity::coversRadioFilter() const noexcept
 {
-    return passband().highHz <= outputBand().highHz + kPassbandMarginHz;
+    return radioFilter().highHz <= m_maxHighHz.load(std::memory_order_relaxed) + kPassbandMarginHz;
 }
 
 void ClientClarity::reset() noexcept
@@ -362,6 +435,7 @@ void ClientClarity::process(float* interleaved, int frames, int channels, bool b
         m_wet = 0;
     }
     adoptPending();
+    takePassband();
     if (!m_active) {
         m_streamStart = false;
         return;

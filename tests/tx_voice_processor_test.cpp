@@ -1664,7 +1664,7 @@ void testClarityLeavesAWideFilterAlone()
     using F = AetherSDR::TxVoiceFunction;
     ClarityRig off(true, false);
     ClarityRig wide(true, true);
-    wide.clarity.setPassband(50, 6000);
+    wide.clarity.setRadioFilter(50, 6000);
     bool same = wide.loaded;
     for (int i = 0; i < 50; ++i) {
         same = same && off.run(i) == wide.run(i);
@@ -1674,18 +1674,33 @@ void testClarityLeavesAWideFilterAlone()
            wide.processor.latencyFrames() == off.processor.latencyFrames()
                && !wide.processor.lastStripFacts().ran(F::Cessb) && wide.clarity.isEnabled());
 
-    wide.clarity.setPassband(100, wide.clarity.outputBand().highHz);
+    wide.clarity.setRadioFilter(100, wide.clarity.outputBand().highHz);
     bool differs = false;
     for (int i = 50; i < 100; ++i) {
         differs = (off.run(i) != wide.run(i)) || differs;
     }
     report("clarity on, filter narrowed while running: back in the audio",
            differs && wide.processor.lastStripFacts().ran(F::Cessb));
-    wide.clarity.setPassband(50, 4000);
+    wide.clarity.setRadioFilter(50, 4000);
     wide.run(100);
     report("clarity on, filter widened while running: out of the audio",
            !wide.processor.lastStripFacts().ran(F::Cessb)
                && wide.processor.latencyFrames() == off.processor.latencyFrames());
+
+    // Wide weights follow the filter to 6 kHz and stay out past 6.5.
+    ClarityRig essb(true, true);
+    const bool loaded = essb.clarity.loadWeights(QStringLiteral(CLARITY_FIXTURE_DIR "/wide.bin"));
+    essb.clarity.setRadioFilter(50, 6000);
+    for (int i = 0; i < 20; ++i) {
+        essb.run(i);
+    }
+    report("clarity with wide weights: runs through a 6 kHz filter",
+           loaded && essb.processor.lastStripFacts().ran(F::Cessb)
+               && essb.clarity.outputBand().highHz == 5920);
+    essb.clarity.setRadioFilter(50, 8000);
+    essb.run(20);
+    report("clarity with wide weights: stands by at 8 kHz",
+           !essb.processor.lastStripFacts().ran(F::Cessb));
 }
 
 } // namespace

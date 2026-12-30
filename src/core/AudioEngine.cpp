@@ -7564,7 +7564,7 @@ AudioEngine::AudioBand AudioEngine::clientClarityTxBand() const
 void AudioEngine::setTxAudioPassband(int lowHz, int highHz)
 {
     const AudioBand before = txAudioPassband();
-    m_clientClarityTx->setPassband(lowHz, highHz);
+    m_clientClarityTx->setRadioFilter(lowHz, highHz);
     if (txAudioPassband() != before) {
         emit clientClarityStateChanged();
     }
@@ -7572,13 +7572,13 @@ void AudioEngine::setTxAudioPassband(int lowHz, int highHz)
 
 AudioEngine::AudioBand AudioEngine::txAudioPassband() const
 {
-    const auto band = m_clientClarityTx->passband();
+    const auto band = m_clientClarityTx->radioFilter();
     return {band.lowHz, band.highHz};
 }
 
 bool AudioEngine::clientClarityTxCoversPassband() const
 {
-    return m_clientClarityTx->coversPassband();
+    return m_clientClarityTx->coversRadioFilter();
 }
 
 bool AudioEngine::clientClarityTxLive(ClarityLive& live) const
@@ -7594,7 +7594,7 @@ float AudioEngine::takeClientClarityTxEnvelopeDb()
 bool AudioEngine::clientClarityTxRuns() const
 {
     return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode()
-        && m_clientClarityTx->coversPassband();
+        && m_clientClarityTx->coversRadioFilter();
 }
 
 void AudioEngine::setTxVoiceMode(bool voice)
