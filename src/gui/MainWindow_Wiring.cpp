@@ -7006,7 +7006,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // AetherTX button on the per-slice DSP tab — toggles the Aetherial
     // Audio Channel Strip, matching the existing menu / chain entry points.
-    connect(w, &VfoWidget::aetherTxRequested,
+    connect(w, &VfoWidget::aetherVoiceRequested,
             this, &MainWindow::toggleAetherialStrip);
 
     // Per-slice VFO marker style (#1526): push user's saved line thickness and

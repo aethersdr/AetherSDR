@@ -2321,6 +2321,7 @@ private:
     void publishCapabilities(bool connected);
     void updateTuneAvailability();
     void updateAtuAvailability();
+    void finishVoiceTailOnPan(const QString& panId);
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
@@ -3194,6 +3195,10 @@ public:
     // client transverter with its own TX LO (QO-100: RX 10489.540 transmits on
     // 2400.040), which TCI tx_frequency and logging must report.
     double transmitFrequencyMhz(const SliceModel* slice) const;
+    // Ahead of a command that moves the transmitter: a release still held for a
+    // stage's tail unkeys first. Pass the slice the command is for (nothing
+    // happens unless it transmits), or null when it may move any of them.
+    void finishVoiceTailBefore(const SliceModel* moved);
     // Seam entry points for the headless control plane, which tunes a slice or
     // pan without a SliceModel intent. They carry the same RF->IF translation
     // as the desktop path; calling the backend directly would send RF raw.

@@ -37,6 +37,13 @@ struct SliceControlRequest {
     enum class Origin { Operator, RadioDefaultRestore };
     Origin origin{Origin::Operator};
     bool valid() const;
+    // The transmitter's frequency or antenna follows this field.
+    bool movesTransmitter() const
+    {
+        return field == Field::TxAntenna || field == Field::Xit || field == Field::TxOffset
+            || field == Field::RepeaterDirection || field == Field::RepeaterOffset
+            || field == Field::RepeaterRecall;
+    }
     QString label() const;
 };
 

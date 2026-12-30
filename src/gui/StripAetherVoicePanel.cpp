@@ -243,6 +243,11 @@ void StripAetherVoicePanel::refreshStatus()
         if (filter.highHz > sent.highHz + 100) {
             status += QLatin1Char(' ')
                 + tr("Your transmit filter goes to %1.").arg(kiloHertz(filter.highHz));
+        } else if (filter.highHz > filter.lowHz
+                   && (filter.lowHz > sent.lowHz || filter.highHz < sent.highHz)) {
+            status += QLatin1Char(' ')
+                + tr("Your transmit filter passes %1–%2 Hz of that, which lets the peaks rise a "
+                     "little.").arg(filter.lowHz).arg(filter.highHz);
         }
     }
     const bool offerOff = m_audio->clientClarityTxRuns() && !m_radioProcessor.isEmpty();
@@ -261,14 +266,6 @@ void StripAetherVoicePanel::refreshStatus()
                       .arg(m_radioStages)
                 : tr("On in the radio: %1. It processes your voice again after AetherVoice. "
                      "Switch it off in the %2 applet.").arg(m_radioStages, m_radioStagesApplet));
-        }
-        if (filter.highHz > filter.lowHz
-            && (filter.lowHz > sent.lowHz || filter.highHz < sent.highHz)) {
-            warnings << tr("The radio's transmit filter is %1–%2 Hz, narrower than the %3–%4 Hz "
-                           "AetherVoice sends. A narrower filter brings back peaks that "
-                           "AetherVoice removed, so widen it.")
-                            .arg(filter.lowHz).arg(filter.highHz)
-                            .arg(sent.lowHz).arg(sent.highHz);
         }
     }
     setLiveText(m_status, status);

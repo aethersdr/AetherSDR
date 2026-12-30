@@ -1688,6 +1688,16 @@ void PhoneCwApplet::setCompressorSource(TxFunctionOwner owner, bool shown)
     applyCompressorSource();
 }
 
+void PhoneCwApplet::setAetherTxCompression(bool compressor, bool aetherVoice)
+{
+    if (compressor == m_aetherTxCompressor && aetherVoice == m_aetherTxAetherVoice) {
+        return;
+    }
+    m_aetherTxCompressor = compressor;
+    m_aetherTxAetherVoice = aetherVoice;
+    applyCompressorSource();
+}
+
 void PhoneCwApplet::applyCompressorSource()
 {
     if (!m_procSourceRow) {
@@ -1711,8 +1721,16 @@ void PhoneCwApplet::applyCompressorSource()
         description = tr("Radio: the Hermes-Lite 2 compresses");
         break;
     case TxFunctionOwner::AetherTx:
-        description = tr("AetherTX: its Compressor or AetherVoice stage is on");
-        reason = tr("In use by AetherTX: its Compressor or AetherVoice is on.");
+        if (m_aetherTxAetherVoice && m_aetherTxCompressor) {
+            description = tr("AetherTX: its Compressor and AetherVoice stages are on");
+            reason = tr("In use by AetherTX: its Compressor and AetherVoice are on.");
+        } else if (m_aetherTxAetherVoice) {
+            description = tr("AetherTX: its AetherVoice stage is on");
+            reason = tr("In use by AetherTX: its AetherVoice is on.");
+        } else {
+            description = tr("AetherTX: its Compressor stage is on");
+            reason = tr("In use by AetherTX: its Compressor is on.");
+        }
         break;
     case TxFunctionOwner::Off:
     default:

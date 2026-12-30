@@ -564,6 +564,7 @@ void TransmitModel::requestTune(PttSource source, bool twoTone, const KeyingRout
     if (!m_tuneAvailable) {
         return;
     }
+    finishVoiceTail();  // the carrier starts from an unkeyed radio
     if (!runPttPreflight(source, false)) {
         return;
     }
@@ -704,6 +705,9 @@ void TransmitModel::requestAtu(bool start, const KeyingRoute& route)
 {
     if (start && !m_atuAvailable) {
         return;
+    }
+    if (start) {
+        finishVoiceTail();  // the carrier starts from an unkeyed radio
     }
     const KeyingPermit permit = route.admit ? route.admit(start)
         : start && m_keyingAdmission ? m_keyingAdmission(KeyingIntent::Atu, true) : KeyingPermit{};
@@ -1559,6 +1563,7 @@ void TransmitModel::cancelPendingTxOffDelay()
         m_txOffDelayTimer->deleteLater();
         m_txOffDelayTimer = nullptr;
     }
+    m_tailRelease.reset();
     cancelTxOffDelayMicTimer();
     setTxOffDelayMicMuted(false);
 }
@@ -1586,16 +1591,34 @@ void TransmitModel::expireTxOffDelayNow()
     // nothing left to protect, so finish the release on the next loop turn
     // through the same path instead of waiting out the timer.
     if (m_txOffDelayTimer) {
-        if (m_quindarTone) {
+        if (m_tailRelease && m_quindarTone) {
             m_quindarTone->forceIdle();  // an outro would hold the key again
         }
         m_txOffDelayTimer->start(0);
     }
 }
 
+void TransmitModel::finishVoiceTail()
+{
+    if (!m_tailRelease) {
+        return;
+    }
+    const PttRelease release = *std::exchange(m_tailRelease, std::nullopt);
+    m_txOffDelayTimer->stop();
+    m_txOffDelayTimer->deleteLater();
+    m_txOffDelayTimer = nullptr;
+    cancelTxOffDelayMicTimer();
+    if (m_quindarTone) {
+        m_quindarTone->forceIdle();  // an outro would hold the key again
+    }
+    if (release.current()) {
+        continuePttOff(release);
+    }
+}
+
 void TransmitModel::txTargetMayHaveChanged()
 {
-    if (m_txOffDelayTimer && m_txTarget && m_txTarget() != m_heldTxTarget) {
+    if (m_tailRelease && m_txTarget && m_txTarget() != m_heldTxTarget) {
         expireTxOffDelayNow();
     }
 }
@@ -1707,6 +1730,10 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
     if (!runPttPreflight(source)) {
         return;
     }
+    // Only the operator's own second press continues a held voice over.
+    if (source != PttSource::Mox && source != PttSource::Footswitch) {
+        finishVoiceTail();
+    }
     const KeyingPermit permit = admit ? admit()
         : m_keyingAdmission ? m_keyingAdmission(KeyingIntent::Mox, true) : KeyingPermit{};
     if ((admit || m_keyingAdmission) && (!permit || !permit())) {
@@ -1797,7 +1824,7 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
     // the stage, so the tail follows it.
     const int micMs = std::min(operatorMs, TxOffDelaySettings::kAudioWindowMs);
     const int holdMs = tailMs > 0 ? std::max(operatorMs, micMs + tailMs) : operatorMs;
-    if (m_txTarget) {
+    if (tailMs > 0 && m_txTarget) {
         m_heldTxTarget = m_txTarget();
     }
 
@@ -1832,10 +1859,14 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
             return;
         }
         m_txOffDelayTimer = nullptr;
+        m_tailRelease.reset();
         if (release.current()) {
             continuePttOff(release);
         }
     });
+    if (tailMs > 0) {
+        m_tailRelease = release;
+    }
     m_txOffDelayTimer->start(holdMs);
 }
 

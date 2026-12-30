@@ -76,8 +76,10 @@ Without the margins, the filter cuts components the clip loop balanced and
 peaks grow back. Measured on 16 voices at 100 %, through a filter with the
 radio's edges: with these margins 0.01 dB on average and 0.03 dB at most; with
 the edges on top of each other 0.1 to 0.2 dB. A filter narrower than the band
-costs far more, 1.7 dB on average and up to 2.9 dB for 300–2700 Hz, so the page
-warns.
+costs more, 1.7 dB on average and up to 2.9 dB for 300–2700 Hz, and the page
+mentions it. Do not narrow the band to match: through that filter, words measured
+1.9 dB (1.3 to 3.0) worse with 300–2620 Hz than with 215–2820 Hz, and 5.6 dB worse
+with 380–2620 Hz, so losing the low bands costs more than the peaks do.
 
 A filter top more than 500 Hz (`kPassbandMarginHz`) above that 6000 Hz keeps the
 stage out, as outside a voice mode, so it never narrows a wider signal. The page
@@ -126,10 +128,22 @@ hold. A second press drops the hold and gives the mic back; the radio never
 unkeyed.
 
 Every local stop cancels the hold and unkeys in the same call
-(`cancelPttRelease()`). A radio that reports receive, a transmit inhibit, or a
-change of transmit slice, mode or band ends it on the next turn of the event loop
-(`expireTxOffDelayNow()`), without an outro. This holds for the operator's own
-delay too. The timer can only complete a release; it cannot key.
+(`cancelPttRelease()`). The rest of this holds only for a hold that carries a
+tail, which `requestPttOff()` records (`m_tailRelease`):
+
+- Before a command that moves the transmitter (frequency, mode, transmit slice,
+  band, memory, profile, XIT, repeater offset, transmit antenna, slice removal,
+  transmit inhibit), RadioModel calls `finishVoiceTailBefore()`. The unkey is
+  sent inside that call, so it precedes the command. Tuning within the band
+  counts; a slice that does not transmit does not.
+- TUNE, ATU and any key-down but the operator's own do the same first.
+- When the radio reports receive or another target, the hold ends on the next
+  turn of the event loop.
+- None of these plays a Quindar outro.
+
+The operator's own delay without a tail does none of this: only the radio
+reporting receive ends it, and the outro follows. The timer can only complete a
+release; it cannot key.
 
 ## Live view
 

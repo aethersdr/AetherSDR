@@ -524,9 +524,9 @@ While it is on:
 - With a transmit filter above 6.5 kHz, AetherVoice stands by and your audio
   keeps its full width. The page says so. To use it, bring the filter's high cut
   down to 6 kHz.
-- If the radio's transmit filter is narrower than the range, the page says so
-  too: a narrower filter brings back peaks that this stage removed. AetherSDR
-  does not change the filter.
+- If the radio's transmit filter is narrower than the range, the page mentions
+  it: the peaks rise a little in such a filter. AetherVoice still works well
+  there, and AetherSDR does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
   of a second. So that your last word is not cut off, AetherSDR keeps the radio
   keyed about 60 ms longer when you release PTT. It sends nothing you say after

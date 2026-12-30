@@ -518,6 +518,31 @@ public:
     std::function<void(const TxCoordinator::Operation&)> cwTextWriter;
     Writer cwTextQueueWriter;
     std::vector<RadioControlCompletion> selectionReplies;
+    // Set by a test that checks where the retunes fall between the key edges.
+    bool recordMoves{false};
+    ReceiveControlPolicy policy{ReceiveControlPolicy::Optimistic};
+    ReceiveControlPolicy receiveControlPolicy() const override { return policy; }
+    ReceiveDispatch move(const char* name)
+    {
+        if (recordMoves) { *commands << QString::fromLatin1(name); }
+        return ReceiveDispatch::Dispatched;
+    }
+    ReceiveDispatch requestSliceControl(int, const SliceControlRequest&) override { return move("control"); }
+    ReceiveDispatch requestSlicePreset(int, const SlicePresetRequest&) override { return move("preset"); }
+    ReceiveDispatch requestProfile(const ProfileRequest&, const RadioControlCompletion&,
+                                   const RadioControlFence&) override { return move("profile"); }
+    ReceiveDispatch requestMemory(const MemoryRequest&, const RadioControlCompletion&,
+                                  const RadioControlFence&) override { return move("memory"); }
+    ReceiveDispatch requestPanDisplay(const QString&, const QString&, const PanDisplayRequest&,
+                                      const RadioControlCompletion&, const RadioControlFence&) override
+    { return move("pan"); }
+    ReceiveDispatch requestSliceRemove(int, const RadioControlCompletion&, const RadioControlFence&) override
+    { return move("remove"); }
+    bool requestReceiveTune(int, double, ReceiveTuneView) override
+    {
+        move("tune");
+        return true;
+    }
     std::function<ReceiveDispatch(const AudioStreamRequest&, const AudioStreamCompletion&)> audioWriter;
     ReceiveDispatch requestAudioStream(const AudioStreamRequest& request,
                                        const AudioStreamCompletion& completion) override
@@ -528,6 +553,7 @@ public:
                                    const RadioControlFence& current) override
     {
         if (current && !current()) { return ReceiveDispatch::Unsupported; }
+        move("tx-slice");
         selectionReplies.push_back(completion);
         return ReceiveDispatch::Dispatched;
     }
@@ -594,8 +620,17 @@ public:
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
-    void setSliceFrequency(int, double) override {}
-    void setSliceMode(int, const QString&) override {}
+    FlexBackend* sliceEncoder{nullptr};
+    void setSliceFrequency(int id, double hz) override
+    {
+        move("tune");
+        if (sliceEncoder) { sliceEncoder->setSliceFrequency(id, hz); }
+    }
+    void setSliceMode(int id, const QString& mode) override
+    {
+        move("mode");
+        if (sliceEncoder) { sliceEncoder->setSliceMode(id, mode); }
+    }
     void setSliceFilter(int, int, int) override {}
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
@@ -3122,9 +3157,12 @@ struct TailFixture : Fixture {
     QList<bool> mutes;
     QList<QStringList> commandsAtMute;
     TransmitModel& tx{radio.transmitModel()};
-    TailFixture()
+    explicit TailFixture(ReceiveControlPolicy policy = ReceiveControlPolicy::Optimistic)
+        : Fixture(false)
     {
+        backend->policy = policy;
         backend->connected = false;  // fixture slices install only then
+        installTxSlice();
         if (!radio.automationApplySliceFixture(1, QStringLiteral("B")) || !radio.slice(1)) {
             qFatal("Could not install the second slice");
         }
@@ -3326,37 +3364,331 @@ void voiceTailYieldsToEveryStop()
             QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         }
     });
-    {
-        // Fine tuning on the same band is no reason to clip the last word.
-        TailFixture f;
-        SliceDelta delta;
-        delta.frequency = 14.200;
-        f.radio.slice(0)->applyChanges(delta);
-        f.over();
-        delta.frequency = 14.201;
-        f.radio.slice(0)->applyChanges(delta);
-        waitMs(30);
-        check(f.held(), "voice tail: tuning within the band leaves it");
-    }
-    {
+    for (const bool exiting : {false, true}) {
         TailFixture f;
         f.over();
-        f.radio.forceDisconnect();
-        check(!f.tx.txOffDelayPending() && !f.tx.isTransmitting() && !f.tx.txOffDelayMicMuted(),
-              "voice tail: a disconnect ends it at once");
+        const bool held = f.held();
+        if (exiting) {
+            f.radio.disconnectFromRadio();
+        } else {
+            f.radio.forceDisconnect();
+        }
+        check(held && !f.tx.txOffDelayPending() && !f.tx.isTransmitting()
+                  && !f.tx.txOffDelayMicMuted() && f.commands.contains("mox:off"),
+              "voice tail: a disconnect and leaving on exit send the unkey at once");
         const QStringList sent = f.commands;
         waitMs(260);
         check(f.commands == sent, "voice tail: nothing late after a disconnect");
     }
-    {
-        // The app exits while the release is held.
-        TailFixture f;
-        f.over();
-        check(f.held(), "voice tail: held as the app exits");
-        f.radio.disconnectFromRadio();
-        check(!f.tx.txOffDelayPending() && !f.tx.isTransmitting(),
-              "voice tail: leaving the radio on exit ends it at once");
+}
+
+struct Retune {
+    const char* name;
+    std::function<void(TailFixture&)> change;
+};
+
+const std::vector<Retune>& retunes()
+{
+    static const std::vector<Retune> all{
+        {"tune", [](TailFixture& f) { f.radio.slice(0)->setFrequency(7.150); }},
+        {"tune", [](TailFixture& f) { f.radio.slice(0)->setFrequency(14.201); }},  // in the band
+        {"tune", [](TailFixture& f) { f.radio.slice(0)->tuneAndRecenter(21.200); }},
+        {"tune", [](TailFixture& f) {
+            (void)f.radio.requestBackendSliceTune(0, {7.15e6, SliceTuneRequest::PanIntent::PreservePan});
+        }},
+        {"mode", [](TailFixture& f) { f.radio.slice(0)->setMode(QStringLiteral("CW")); }},
+        {"tx-slice", [](TailFixture& f) { f.radio.slice(1)->setTxSlice(true); }},
+        {"tx-slice", [](TailFixture& f) {
+            f.radio.setPanTransmitInhibited(f.radio.slice(0)->panId(), true, QStringLiteral("test"));
+        }},
+        {"control", [](TailFixture& f) { f.radio.slice(0)->setXit(true, 500); }},
+        {"preset", [](TailFixture& f) {
+            SlicePresetRequest up;
+            up.direction = QStringLiteral("up");
+            up.offsetMhz = 0.6;
+            (void)f.radio.requestSlicePreset(f.radio.slice(0), up);
+        }},
+        {"memory", [](TailFixture& f) { (void)f.radio.recallMemory(3, 0); }},
+        {"pan", [](TailFixture& f) {
+            (void)f.radio.requestPanBand(f.radio.slice(0)->panId(), QStringLiteral("40"));
+        }},
+        {"profile", [](TailFixture& f) {
+            (void)f.radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load,
+                                          QStringLiteral("Contest")}, &f.radio);
+        }},
+        {"remove", [](TailFixture& f) { (void)f.radio.removeSlice(0); }},
+    };
+    return all;
+}
+
+void prepareRetunes(TailFixture& f)
+{
+    SliceDelta start;
+    start.frequency = 14.200;
+    f.backend->caps.hasProfiles = true;
+    f.backend->caps.persistsMemories = true;
+    f.backend->caps.canApplyMemories = true;
+    f.backend->caps.panDisplayControl = PanDisplayControl{{PanDisplayField::Band}, {}, {}};
+    f.backend->caps.slicePresetControl = SlicePresetControl{{SlicePresetField::RepeaterOffset}};
+    emit f.backend->panCenterBandwidthChanged(QStringLiteral("0x40000000"), 14.2, 0.2);
+    start.panId = RadioModel::neutralPanIdStringForTest(0);
+    MemoryDelta memory;
+    memory.index = 3;
+    memory.mode = QStringLiteral("LSB");
+    emit f.backend->memoryChanged(memory);
+    f.radio.slice(0)->applyChanges(start);
+    f.commands.clear();
+    f.backend->recordMoves = true;
+}
+
+// The unkey is out before the command that would move the transmitter. What is
+// recorded is the order of the calls on the backend.
+void voiceTailEndsBeforeARetune()
+{
+    for (const auto policy : {ReceiveControlPolicy::Optimistic, ReceiveControlPolicy::Confirmed}) {
+        for (const Retune& retune : retunes()) {
+            TailFixture f(policy);
+            prepareRetunes(f);
+            f.over();
+            const bool held = f.held();
+            retune.change(f);
+            const QStringList expected{"mox:on", "mox:off", QString::fromLatin1(retune.name)};
+            check(held && f.commands.mid(0, 3) == expected && f.commands.count("mox:off") == 1
+                      && !f.tx.txOffDelayPending(),
+                  (std::string("voice tail: unkeyed before the command of ") + retune.name).c_str());
+        }
     }
+    {
+        TailFixture f(ReceiveControlPolicy::Confirmed);
+        prepareRetunes(f);
+        f.backend->caps.sliceFrequencyControl.authority = SliceFrequencyControl::Authority::Radio;
+        f.backend->caps.sliceFrequencyControl.minimumHz = 100000;
+        f.backend->caps.sliceFrequencyControl.maximumHz = 54000000;
+        f.over();
+        const bool tuned = f.radio.requestConfirmedReceiveTune(0, 14.201, IRadioBackend::ReceiveTuneView::Preserve);
+        check(tuned && f.commands == QStringList({"mox:on", "mox:off", "tune"}),
+              "voice tail: unkeyed before a confirmed tune");
+    }
+    {
+        TailFixture f;
+        prepareRetunes(f);
+        f.over();
+        f.radio.slice(1)->setFrequency(7.150);
+        f.radio.slice(1)->setMode(QStringLiteral("CW"));
+        check(f.commands == QStringList({"mox:on", "tune", "mode"}) && f.tx.txOffDelayPending(),
+              "voice tail: a slice that does not transmit leaves the last word alone");
+    }
+    {
+        // A Quindar outro would keep the key down past the command.
+        TailFixture f;
+        prepareRetunes(f);
+        ClientQuindarTone tone;
+        tone.prepare(24000.0);
+        tone.setEnabled(true);
+        tone.setDurationMs(100);
+        f.tx.setQuindarTone(&tone, [] { return true; });
+        f.over();
+        f.radio.slice(0)->setMode(QStringLiteral("LSB"));
+        check(f.commands == QStringList({"mox:on", "mox:off", "mode"}) && !f.tx.isQuindarActive(),
+              "voice tail: no Quindar outro before a retune");
+        f.tx.setQuindarTone(nullptr);
+    }
+    {
+        // The operator's own delay with a tail on it: the same, at any point.
+        TailFixture f;
+        prepareRetunes(f);
+        f.tx.setTxOffDelayMs(400);
+        f.over();
+        waitMs(50);
+        f.radio.slice(0)->setMode(QStringLiteral("CW"));
+        check(f.commands == QStringList({"mox:on", "mox:off", "mode"}) && !f.tx.txOffDelayMicMuted(),
+              "voice tail: a delay that carries a tail ends before the retune too");
+    }
+    {
+        // Through the Flex encoder and its command session, as written.
+        QStringList wire;
+        RadioConnection connection;
+        FlexBackend encoder;
+        TailFixture f;
+        TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
+        TxOperationIntegrationTestAccess::bindTxEncoder(f.radio, encoder);
+        f.backend->sliceEncoder = &encoder;
+        f.backend->keyingWriter = [&encoder](bool on, const auto& operation, const auto& completion) {
+            encoder.setKeying(on, operation, completion);
+        };
+        for (const bool mode : {true, false}) {
+            f.over();
+            if (mode) {
+                f.radio.slice(0)->setMode(QStringLiteral("LSB"));
+            } else {
+                f.radio.slice(0)->setFrequency(7.150);
+            }
+            waitMs(20);
+            const auto at = [&wire](const char* start) {
+                return std::find_if(wire.cbegin(), wire.cend(), [start](const QString& c) {
+                    return c.startsWith(QLatin1String(start));
+                }) - wire.cbegin();
+            };
+            const qsizetype retune = at(mode ? "slice set 0 mode=" : "slice tune 0");
+            check(at("xmit 1") < at("xmit 0") && at("xmit 0") < retune && retune < wire.size(),
+                  "voice tail: on a Flex, xmit 0 is written before the retune");
+            wire.clear();
+        }
+    }
+}
+
+// Another source keys while the release is held: the voice over is unkeyed
+// first, as it would be without the stage, and nothing is left keyed.
+void voiceTailMeetsAnotherKeyDown()
+{
+    using Source = TransmitModel::PttSource;
+    struct Case {
+        const char* name;
+        std::function<void(TailFixture&, const TxCoordinator::Request&)> on, off;
+        QStringList commands;
+    };
+    const auto ptt = [](Source source, bool on) {
+        return [source, on](TailFixture& f, const TxCoordinator::Request& request) {
+            if (on) {
+                (void)f.radio.requestProducerPttOn(request, source);
+            } else {
+                f.radio.requestProducerPttOff(request, source);
+            }
+        };
+    };
+    const QStringList tune{"mox:on", "mox:off", "tune:on", "tune:off"};
+    const QStringList atu{"mox:on", "mox:off", "atu:on", "atu:off"};
+    const QStringList mox{"mox:on", "mox:off", "mox:on", "mox:off"};
+    using Request = TxCoordinator::Request;
+    const std::vector<Case> cases{
+        {"TUNE", [](TailFixture& f, const Request&) { f.tx.startTune(); },
+         [](TailFixture& f, const Request&) { f.tx.stopTune(); }, tune},
+        {"TUNE of another source",
+         [](TailFixture& f, const Request& r) { (void)f.radio.requestProducerTune(r, true); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.requestProducerTune(r, false); }, tune},
+        {"ATU", [](TailFixture& f, const Request&) { f.tx.atuStart(); },
+         [](TailFixture& f, const Request&) { f.tx.atuBypass(); }, atu},
+        {"ATU of another source",
+         [](TailFixture& f, const Request& r) { (void)f.radio.requestProducerAtu(r, true); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.requestProducerAtu(r, false); }, atu},
+        {"DAX", ptt(Source::Dax, true), ptt(Source::Dax, false), mox},
+        {"TCI", ptt(Source::TciHardware, true), ptt(Source::TciHardware, false), mox},
+        // As rigctl, SmartCAT and TCI without a voice hold key it.
+        {"CAT", [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, true, Source::Cat); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, false, Source::Cat); }, mox},
+        {"direct TCI", [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, true, Source::Dax); },
+         [](TailFixture& f, const Request& r) { (void)f.radio.setProducerTransmit(r, false, Source::Dax); }, mox},
+    };
+    for (const Case& c : cases) {
+        TailFixture f;
+        f.backend->keyingWriter = [](bool, const auto&, const auto& completion) { completion.finish(); };
+        f.over();
+        const bool held = f.held();
+        const TxCoordinator::Producer other = f.radio.registerTxProducer();
+        const Request request = other.request();
+        c.on(f, request);
+        const bool started = f.commands == c.commands.mid(0, 3) && !f.tx.txOffDelayPending()
+            && !f.tx.txOffDelayMicMuted();
+        waitMs(260);
+        const bool undisturbed = f.commands == c.commands.mid(0, 3);
+        c.off(f, request);
+        waitMs(30);
+        check(held && started && undisturbed && f.commands == c.commands
+                  && !f.tx.isTransmitting() && !f.tx.isTuning(),
+              (std::string("voice tail: unkeyed first, then a whole over of ") + c.name).c_str());
+    }
+    {
+        TailFixture f;
+        QStringList wire;
+        RadioConnection connection;
+        TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
+        TxOperationIntegrationTestAccess::setClientIdentity(connection, 0x12345678);
+        const auto interlock = [&f](const char* owner) {
+            f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+                QStringLiteral("tx_client_handle=%1 state=TRANSMITTING source=SW tx_allowed=1")
+                    .arg(QLatin1String(owner))));
+        };
+        f.tx.requestPttOn(Source::Mox);
+        interlock("0x12345678");
+        f.tx.requestPttOff(Source::Mox);
+        const bool held = f.held();
+        interlock("0x22222222");
+        waitMs(5);
+        check(held && f.released() && !f.tx.isTransmitting() && !f.tx.txOffDelayPending()
+                  && !f.tx.txOffDelayMicMuted(),
+              "voice tail: another client taking the transmitter ends it");
+        waitMs(260);
+        check(f.released(), "voice tail: and nothing keys after it");
+    }
+}
+
+// The operator's TX off delay without a stage in the path, as it was before
+// there was one: no change of target cuts it, and the Quindar outro follows,
+// also when the radio ends the over. The expected sequences are those of the
+// code without the stage.
+void txOffDelayWithoutATailIsUnchanged()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    const auto run = [](const char* name, bool cut, const std::function<void(Fixture&)>& change,
+                        const QStringList& expected) {
+        Fixture f(false);
+        f.backend->connected = false;
+        f.installTxSlice();
+        if (!f.radio.automationApplySliceFixture(1, QStringLiteral("B")) || !f.radio.slice(1)) {
+            qFatal("Could not install the second slice");
+        }
+        f.backend->connected = true;
+        useTxOffDelayMic(f, QStringLiteral("PC"));
+        TransmitModel& tx = f.radio.transmitModel();
+        ClientQuindarTone tone;
+        tone.prepare(24000.0);
+        tone.setDurationMs(100);
+        tone.setEnabled(true);
+        tx.setQuindarTone(&tone, [] { return true; });
+        tx.setTxOffDelayMs(200);
+        SliceDelta start;
+        start.frequency = 14.200;
+        f.radio.slice(0)->applyChanges(start);
+        f.commands.clear();
+        f.backend->recordMoves = true;
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        const bool on = f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox);
+        waitMs(130);  // the intro is over
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        change(f);
+        waitMs(30);
+        const bool early = on && tx.txOffDelayPending() != cut && tx.isQuindarActive() == cut
+            && !f.commands.contains("mox:off");
+        waitMs(cut ? 0 : 210);
+        const bool outro = tx.isQuindarActive() && !f.commands.contains("mox:off");
+        waitMs(150);
+        check(early && outro && f.commands == expected && !tx.isQuindarActive(),
+              (std::string("TX off delay without a tail, unchanged by ") + name).c_str());
+        tx.setQuindarTone(nullptr);
+    };
+    run("nothing", false, [](Fixture&) {}, {"mox:on", "mox:off"});
+    run("a band change", false, [](Fixture& f) { f.radio.slice(0)->setFrequency(7.150); },
+        {"mox:on", "tune", "mox:off"});
+    run("tuning", false, [](Fixture& f) { f.radio.slice(0)->setFrequency(14.201); },
+        {"mox:on", "tune", "mox:off"});
+    run("a mode change", false, [](Fixture& f) { f.radio.slice(0)->setMode(QStringLiteral("LSB")); },
+        {"mox:on", "mode", "mox:off"});
+    run("another transmit slice", false, [](Fixture& f) { f.radio.slice(1)->setTxSlice(true); },
+        {"mox:on", "tx-slice", "mox:off"});
+    run("a transmit inhibit", false, [](Fixture& f) {
+        f.radio.setPanTransmitInhibited(QStringLiteral("0x40000000"), true, QStringLiteral("test"));
+    }, {"mox:on", "tx-slice", "mox:off"});
+    run("a radio that reports another band", false, [](Fixture& f) {
+        SliceDelta delta;
+        delta.frequency = 7.150;
+        f.radio.slice(0)->applyChanges(delta);
+    }, {"mox:on", "mox:off"});
+    run("a radio that ends the over", true, [](Fixture& f) {
+        TransmitDelta delta;
+        delta.mox = false;
+        Access::transmitDelta(f.radio, delta);
+    }, {"mox:on", "mox:off"});
 }
 
 void txOffDelayRadioReportedStop()
@@ -7446,6 +7778,9 @@ int main(int argc, char** argv)
     voiceTailHoldsTheRelease();
     voiceTailScope();
     voiceTailYieldsToEveryStop();
+    voiceTailEndsBeforeARetune();
+    voiceTailMeetsAnotherKeyDown();
+    txOffDelayWithoutATailIsUnchanged();
     txOffDelayMicWindow();
     testInjectionReopensAdmission();
     grantedModelBindingAndHandoff();

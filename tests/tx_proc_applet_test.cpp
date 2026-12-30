@@ -494,9 +494,16 @@ void otherSurfaces()
     phone.setCompressorSource(O::AetherTx, true);
     check(!row->isHidden() && source->accessibleName() == QStringLiteral("Speech processor source")
               && source->accessibleDescription().startsWith(QStringLiteral("AetherTX"))
-              && reason->text() == QStringLiteral("In use by AetherTX: its Compressor or AetherVoice is on.")
+              && reason->text() == QStringLiteral("In use by AetherTX: its Compressor is on.")
               && !reason->isHidden(),
           "T-UI-9: AetherTX owns it: the Source line says so in words, with the reason line");
+    phone.setAetherTxCompression(false, true);
+    check(reason->text() == QStringLiteral("In use by AetherTX: its AetherVoice is on.")
+              && !source->accessibleDescription().contains(QStringLiteral("Compressor")),
+          "T-UI-9: ... naming AetherVoice when that is the stage in use");
+    phone.setAetherTxCompression(true, true);
+    check(reason->text() == QStringLiteral("In use by AetherTX: its Compressor and AetherVoice are on."),
+          "T-UI-9: ... and both when both are");
     phone.setCompressorSource(O::Radio, true);
     check(source->accessibleDescription().startsWith(QStringLiteral("Radio")) && reason->isHidden(),
           "T-UI-9: the radio owns it: the status reads Radio");

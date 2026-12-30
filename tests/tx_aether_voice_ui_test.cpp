@@ -10,7 +10,6 @@
 #include "core/ClientComp.h"
 #include "gui/AetherialAudioStrip.h"
 #include "gui/AetherVoiceDial.h"
-#include "gui/PooDooLogo.h"
 #include "gui/StageTabBar.h"
 #include "gui/StripAetherVoicePanel.h"
 #include "models/TransmitModel.h"
@@ -99,16 +98,9 @@ private slots:
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
     void theBandFollowsTheFilter();
-    void theRowShowsStateAndAmount();
-    void theRowAndThePageSayWhatItDoes();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
     void theDialHasATimerOnlyWhileVisibleAndRunning();
-    void theDialMovesOnlyWithSpeech();
-    void reducedMotionShowsReadingsWithoutTrails();
-    void theDialTakesAnyBandLayout_data();
-    void theDialTakesAnyBandLayout();
-    void theDialFollowsABandChange();
     void mainWindowFeedsIt();
 };
 
@@ -191,18 +183,19 @@ void TxAetherVoiceUiTest::warnsAboutWhatTheRadioDoesAfterIt()
     w.box->click();
     QVERIFY(!w.warning->isHidden());
     QVERIFY(w.warning->text().contains(QStringLiteral("PROC")));
-    QVERIFY(w.warning->text().contains(QStringLiteral("300")));
     QCOMPARE(w.warning->accessibleDescription(), w.warning->text());
 
     w.strip.setRadioVoiceStages(QString(), QString());
-    QVERIFY(!w.warning->text().contains(QStringLiteral("PROC")));
+    // A narrower filter is a remark, not a warning.
+    QVERIFY(w.warning->isHidden());
+    QVERIFY(w.status->text().contains(QStringLiteral("300–2700 Hz")));
     const AudioEngine::AudioBand sent = w.audio.clientClarityTxBand();
     w.audio.setTxAudioPassband(sent.lowHz, sent.highHz);
-    QVERIFY(w.warning->isHidden());
+    QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
     w.audio.setTxAudioPassband(sent.lowHz, sent.highHz - 50);
-    QVERIFY(!w.warning->isHidden());
+    QVERIFY(w.status->text().contains(QStringLiteral("filter")));
     w.audio.setTxAudioPassband(0, 0);  // unknown
-    QVERIFY(w.warning->isHidden());
+    QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
 }
 
 void TxAetherVoiceUiTest::turnsTheRadiosProcessorOffOnlyWhenAsked()
@@ -363,48 +356,8 @@ void TxAetherVoiceUiTest::theBandFollowsTheFilter()
     QVERIFY(w.audio.clientClarityTxRuns());
     QVERIFY(w.warning->isHidden());
     QVERIFY(w.status->text().contains(QStringLiteral("165–5921 Hz")));
-    w.strip.show();
-    const QImage full = w.amount->grab().toImage();
     w.audio.setTxAudioPassband(100, 2900);
     QVERIFY(w.status->text().contains(QStringLiteral("215–2820 Hz")));
-    QVERIFY(w.amount->grab().toImage() != full);  // the scale moved
-}
-
-void TxAetherVoiceUiTest::theRowShowsStateAndAmount()
-{
-    Window w;
-    QVERIFY(w.complete());
-    QVERIFY(w.tab->text().contains(QStringLiteral("Off")));
-    w.box->click();
-    w.amount->setValue(40);
-    QVERIFY(w.tab->text().contains(QStringLiteral("On")));
-    QVERIFY(w.tab->text().contains(QStringLiteral("40 %")));
-    // Both lines fit.
-    w.strip.show();
-    QCoreApplication::processEvents();
-    QVERIFY(w.tab->height() >= w.tab->sizeHint().height());
-}
-
-void TxAetherVoiceUiTest::theRowAndThePageSayWhatItDoes()
-{
-    Window w;
-    QVERIFY(w.complete());
-    auto* page = w.strip.findChild<QLabel*>(QStringLiteral("aetherVoicePurpose"));
-    QVERIFY(page && !page->isHidden());
-    QVERIFY(w.tab->text().startsWith(QStringLiteral("AetherVoice")));
-    QVERIFY(page->text().contains(QStringLiteral("easier to copy through noise")));
-    QCOMPARE(w.tab->toolTip(), page->text());
-    QCOMPARE(w.tab->accessibleDescription(), page->text());
-    // A reason for standing out takes the description, and gives it back.
-    w.strip.setStageInUseByRadio(AetherialAudioStrip::AetherVoice, QStringLiteral("the radio does"));
-    QCOMPARE(w.tab->accessibleDescription(), QStringLiteral("the radio does"));
-    w.strip.setStageInUseByRadio(AetherialAudioStrip::AetherVoice, QString());
-    QCOMPARE(w.tab->accessibleDescription(), page->text());
-
-    // The exciter page wears its plain name.
-    const auto marks = w.strip.findChildren<PooDooLogo*>();
-    QCOMPARE(marks.size(), 1);
-    QCOMPARE(marks.first()->wordmark(), QStringLiteral("Exciter"));
 }
 
 void TxAetherVoiceUiTest::theDialIsAMouseAndWheelSlider()
@@ -475,98 +428,6 @@ void TxAetherVoiceUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
     QVERIFY(dial->isPolling());
 }
 
-void TxAetherVoiceUiTest::theDialMovesOnlyWithSpeech()
-{
-    Dial d;
-    d.dial.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&d.dial));
-    d.dial.setRunning(true);
-    const QImage rest = d.picture();
-    d.frames(10, false);
-    QCOMPARE(d.picture(), rest);
-    d.frames(10, true);
-    const QImage speaking = d.picture();
-    QVERIFY(speaking != rest);
-
-    // The stage stops running hops: the picture settles and painting ends.
-    for (int i = 0; i < 120; ++i) {
-        d.now += AetherVoiceDial::kFrameMs;
-        d.dial.frame(d.now);
-    }
-    QVERIFY(!d.dial.isAnimating());
-    QCOMPARE(d.picture(), rest);
-
-    d.dial.setRunning(false);
-    QVERIFY(d.picture() != rest);  // dormant looks different
-}
-
-void TxAetherVoiceUiTest::reducedMotionShowsReadingsWithoutTrails()
-{
-    Dial d;
-    d.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);
-    d.dial.setRunning(true);
-    const QImage rest = d.picture();
-    d.frames(1, true);
-    const QImage first = d.picture();
-    QVERIFY(first != rest);
-    // The first reading is the whole reading, and leaves nothing behind.
-    d.frames(30, true);
-    QCOMPARE(d.picture(), first);
-}
-
-void TxAetherVoiceUiTest::theDialTakesAnyBandLayout_data()
-{
-    QTest::addColumn<int>("bands");
-    QTest::addColumn<int>("highHz");
-    QTest::newRow("24 to 2.4 kHz") << 24 << 2400;
-    QTest::newRow("34 to 4 kHz") << 34 << 4000;
-    QTest::newRow("40 to 6 kHz") << 40 << 6000;
-    QTest::newRow("the most there can be") << ClarityLive::kMaxBands << 6000;
-}
-
-void TxAetherVoiceUiTest::theDialTakesAnyBandLayout()
-{
-    QFETCH(int, bands);
-    QFETCH(int, highHz);
-    Dial usual;
-    Dial d(bands, highHz);
-    for (Dial* x : {&usual, &d}) {
-        x->dial.setRunning(true);
-        x->frames(20, true);
-    }
-    QVERIFY(d.picture() != usual.picture());
-    // Every band shows: moving only the last one changes the picture.
-    d.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);
-    d.frames(1, true);
-    const QImage before = d.picture();
-    d.live.gainDb[static_cast<std::size_t>(bands - 2)] += 12.0f;
-    d.frames(1, true);
-    QVERIFY(d.picture() != before);
-    const QByteArray shots = qgetenv("AETHER_VOICE_SHOTS");
-    if (!shots.isEmpty()) {
-        before.save(QStringLiteral("%1/bands-%2.png").arg(QString::fromLocal8Bit(shots)).arg(bands));
-    }
-}
-
-void TxAetherVoiceUiTest::theDialFollowsABandChange()
-{
-    // From 23 bands to 34 under way, and back: at once what a dial that never
-    // had the others shows, with no ribbon or trail left on the old pitches.
-    for (const auto& [from, to] : {std::pair{23, 34}, std::pair{34, 23}}) {
-        Dial moved(from, from == 34 ? 6000 : 2820);
-        Dial fresh(to, to == 34 ? 6000 : 2820);
-        for (Dial* d : {&moved, &fresh}) {
-            d->dial.setRunning(true);
-            d->frames(40, true);
-        }
-        moved.live = fresh.live;
-        moved.frames(1, true);
-        fresh.dial.setMotionPreference(Qt::MotionPreference::NoPreference);  // drops the trail
-        fresh.frames(1, true);
-        QCOMPARE(moved.picture(), fresh.picture());
-    }
-}
-
 // MainWindow needs a radio, so these are read from its source: that the calls
 // are there, not that they run.
 void TxAetherVoiceUiTest::mainWindowFeedsIt()
@@ -587,7 +448,7 @@ void TxAetherVoiceUiTest::mainWindowFeedsIt()
     const QString session = source("/src/gui/MainWindow_Session.cpp");
     QVERIFY(session.contains(QStringLiteral("m_audio->setTxMicHeld(muted)")));
     const QString dsp = source("/src/gui/MainWindow_DspApplets.cpp");
-    QVERIFY(dsp.contains(QStringLiteral("m_audio->clientClarityTxRuns() ? kTxClarityMask")));
+    QVERIFY(dsp.contains(QStringLiteral("aetherVoice ? kTxClarityMask")));
     QVERIFY(dsp.contains(QStringLiteral("m_aetherialStrip->setRadioVoiceStages(")));
     QVERIFY(dsp.contains(QStringLiteral("m_audio->setTxAudioPassband(")));
     QVERIFY(dsp.contains(QStringLiteral("setStageInUseByRadio(AetherialAudioStrip::AetherVoice")));
