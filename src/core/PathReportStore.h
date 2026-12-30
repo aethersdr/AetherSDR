@@ -8,6 +8,9 @@
 
 #include <map>
 #include <optional>
+#include <set>
+
+struct sqlite3;
 
 namespace AetherSDR {
 
@@ -25,9 +28,10 @@ struct PathReport {
     qint64 epochSeconds{0};
     std::optional<int> snrDb;
     PathReportDirection direction{PathReportDirection::HeardByFar};
+    QString mode;  // as PSK Reporter names it, such as FT8; may be empty
 };
 
-// All reports of one path, band, direction and UTC hour.
+// All reports of one path, band, mode, direction and UTC hour.
 struct PathHourRecord {
     QString ownCall;
     QString farCall;
@@ -37,6 +41,23 @@ struct PathHourRecord {
     int count{0};    // distinct minutes with a report
     std::optional<int> bestSnrDb;
     PathReportDirection direction{PathReportDirection::HeardByFar};
+    QString mode;
+};
+
+// A minute in which a report could have come in, or in which the station
+// transmitted. Without these, a missing report has no meaning. They are saved
+// for checking the forecast; the forecast itself does not read them.
+struct PathCoverage {
+    enum class Kind {
+        Connected = 0,    // the live feed was connected
+        Transmitted = 1,  // the radio was transmitting
+    };
+
+    QString ownCall;
+    Kind kind{Kind::Connected};
+    int bandMeters{0};  // of a transmission; 0 if unknown
+    QString mode;       // of a transmission: the radio's own mode, such as DIGU
+    qint64 epochSeconds{0};
 };
 
 struct PathHourActivity {
@@ -47,10 +68,10 @@ struct PathHourActivity {
 
 // What became of the saved history file.
 struct PathReportFile {
-    enum class State { Good, Damaged, TooLarge, Unreadable, Newer };
+    enum class State { Good, Damaged, Unreadable, Newer };
 
     State state{State::Good};  // as it was loaded
-    QString keptAs;            // the name a damaged or too large file now has
+    QString keptAs;            // the name a damaged file now has
     bool saveFailed{false};    // the last save
 
     bool operator==(const PathReportFile&) const = default;
@@ -58,6 +79,9 @@ struct PathReportFile {
 
 // Bounded local history of the operator's own reports, for the path forecast.
 // Not thread-safe: use it on one thread. The clock is always passed in.
+// The reports are kept in memory, and saved in an SQLite file of their own. The
+// file is open only during a call, and a save adds to what is there, so two
+// running copies of the app can share it.
 class PathReportStore {
 public:
     enum class AddResult { Rejected, Duplicate, Merged, Added };
@@ -76,17 +100,19 @@ public:
 
     // The same report delivered twice changes nothing. Also prunes.
     AddResult addReport(const PathReport& report, qint64 nowEpochSeconds);
+    // False for a minute that is out of range or not valid.
+    bool addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds);
     void prune(qint64 nowEpochSeconds);
-    void clear();
+    // Deletes the history from memory and from disk, damaged copies included.
+    bool clear(QString* error = nullptr);
     int size() const { return static_cast<int>(m_records.size()); }
 
-    // Replaces the contents. A missing file is an empty history. A file that
-    // returns false is never overwritten: the next save() first renames a damaged
-    // or too large one, and fails if it cannot be read or is from a newer version.
-    // Earlier builds call a file over 32 MiB damaged, so save() leaves out the
-    // oldest records that do not fit.
+    // Adds what is saved. A missing file is an empty history. A file that returns
+    // false is never overwritten: the next save() first renames a damaged one,
+    // and fails if it cannot be read or is from a newer version.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
     bool save(QString* error = nullptr);
+    bool hasUnsaved() const { return !m_unsavedRecords.empty() || !m_unsavedCoverage.empty(); }
     const PathReportFile& file() const { return m_file; }
 
     // The operator's callsign in the newest record; empty without records.
@@ -113,6 +139,7 @@ private:
         PathReportDirection direction{PathReportDirection::HeardByFar};
         QString ownCall;
         QString farCall;
+        QString mode;  // last, so the modes of one path are neighbors
         bool operator<(const Key& other) const;
     };
     struct Value {
@@ -121,10 +148,23 @@ private:
         std::optional<int> bestSnrDb;
     };
 
+    struct CoverageKey {
+        qint64 hour{0};
+        int kind{0};
+        int bandMeters{0};
+        QString ownCall;
+        QString mode;
+        bool operator<(const CoverageKey& other) const;
+    };
+
     bool normalize(Key& key, Value& value);
+    QString modeFrom(const QString& text);
     QString callFrom(const QString& text);
     AddResult merge(const Key& key, const Value& value);
+    bool inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const;
+    PathReportFile::State read(QString* error);
     bool write(QString* error);
+    bool writeRows(sqlite3* db) const;
     bool keepAside(QString* error);
     template <typename Visitor>
     void visit(const QString& ownCall, int bandMeters, PathReportDirection direction,
@@ -134,8 +174,11 @@ private:
     int m_retentionDays;
     int m_maxRecords;
     std::map<Key, Value> m_records;
+    std::set<Key> m_unsavedRecords;
+    std::map<CoverageKey, quint64> m_unsavedCoverage;  // minutes, as in Value
+    qint64 m_firstHour{0};  // older ones go; set by prune()
     QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
-    bool m_dirty{false};
+    QHash<QString, QString> m_modes;  // likewise
     PathReportFile m_file;
 };
 

@@ -40,7 +40,7 @@ private slots:
     void init()
     {
         m_dir = std::make_unique<QTemporaryDir>();
-        m_path = m_dir->filePath(QStringLiteral("reports.json"));
+        m_path = m_dir->filePath(QStringLiteral("reports.db"));
         m_now = QDateTime::currentSecsSinceEpoch();
     }
 
@@ -75,17 +75,17 @@ private slots:
         QCOMPARE(store.size(), kSaved + 501);
     }
 
-    void aDamagedOrHugeFileIsKeptAside_data()
+    void aDamagedFileIsKeptAside_data()
     {
         QTest::addColumn<QByteArray>("bytes");
         QTest::addColumn<PathReportFile::State>("state");
-        QTest::newRow("damaged") << QByteArray("{\"version\":1,\"rec")
+        QTest::newRow("cut off") << QByteArray("SQLite format 3\0\x10", 17)
                                  << PathReportFile::State::Damaged;
-        QTest::newRow("too large") << QByteArray(33 * 1024 * 1024, ' ')
-                                   << PathReportFile::State::TooLarge;
+        QTest::newRow("not a database") << QByteArray(100'000, ' ')
+                                        << PathReportFile::State::Damaged;
     }
 
-    void aDamagedOrHugeFileIsKeptAside()
+    void aDamagedFileIsKeptAside()
     {
         QFETCH(const QByteArray, bytes);
         QFETCH(const PathReportFile::State, state);
@@ -113,18 +113,20 @@ private slots:
         QCOMPARE(store.size(), 1);
     }
 
-    void aFileOfANewerVersionIsLeftAlone()
+    void deletingStartsAgain()
     {
-        const QByteArray newer = "{\"version\":2,\"records\":[]}";
-        write(newer);
         {
             PathReportHistory history(m_path);
             history.add(report(1, m_now), m_now);
-            QCOMPARE(history.save().result(),
-                     (PathReportFile{PathReportFile::State::Newer, {}, true}));
+            history.save();
+            QVERIFY(history.clear().result());
+            QVERIFY(history.forecastHistory({}, 59.5, 11.0, m_now / kHour + 1)
+                        .result().history.reports.isEmpty());
+            history.add(report(2, m_now), m_now);
         }
-        QCOMPARE(files().size(), 1);
-        QCOMPARE(contents(m_path), newer);
+        PathReportStore store(m_path);
+        QVERIFY(store.load(m_now));
+        QCOMPARE(store.size(), 1);
     }
 
 private:

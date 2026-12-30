@@ -2,10 +2,9 @@
 #include "core/PathReportStore.h"
 
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QtTest>
+
+#include <sqlite3.h>
 
 #include <cmath>
 #include <limits>
@@ -32,6 +31,31 @@ void writeFile(const QString& path, const QByteArray& bytes)
     QCOMPARE(file.write(bytes), bytes.size());
 }
 
+// Runs SQL on the file and returns the first column of the first row.
+QString sql(const QString& path, const char* text)
+{
+    sqlite3* db = nullptr;
+    QString first;
+    const auto take = [](void* out, int, char** columns, char**) {
+        if (static_cast<QString*>(out)->isNull()) {
+            *static_cast<QString*>(out) = QString::fromUtf8(columns[0] ? columns[0] : "NULL");
+        }
+        return 0;
+    };
+    if (sqlite3_open(path.toUtf8().constData(), &db) != SQLITE_OK
+        || sqlite3_exec(db, text, take, &first, nullptr) != SQLITE_OK) {
+        first = QStringLiteral("error: ") + QString::fromUtf8(sqlite3_errmsg(db));
+    }
+    sqlite3_close(db);
+    return first;
+}
+
+QByteArray contents(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 } // namespace
 
 class PathReportStoreTest : public QObject {
@@ -41,7 +65,7 @@ private slots:
     void mergesAndRejects()
     {
         using Result = PathReportStore::AddResult;
-        PathReportStore store(m_dir.filePath("merge.json"));
+        PathReportStore store(m_dir.filePath("merge.db"));
         QCOMPARE(store.addReport(report(kNow), kNow), Result::Added);
         QCOMPARE(store.addReport(report(kNow), kNow), Result::Duplicate);
         PathReport next = report(kNow + 60);
@@ -75,7 +99,7 @@ private slots:
 
     void staysBounded()
     {
-        PathReportStore store(m_dir.filePath("bounded.json"), 2, 3);
+        PathReportStore store(m_dir.filePath("bounded.db"), 2, 3);
         for (int h = 5; h >= 0; --h) {
             store.addReport(report(kNow - h * kHour), kNow);
         }
@@ -86,70 +110,195 @@ private slots:
         QCOMPARE(store.size(), 2);
     }
 
-    void survivesRestartAndDamage()
+    void survivesARestart()
     {
-        const QString path = m_dir.filePath("sub/history.json");
+        const QString path = m_dir.filePath("sub/history.db");
         PathReportStore store(path);
         store.addReport(report(kNow), kNow);
         PathReport silent = report(kNow, QStringLiteral("SWL-FN20"));
         silent.snrDb.reset();
         store.addReport(silent, kNow);
         QVERIFY(store.save());
+        QVERIFY(!store.hasUnsaved());
 
+        const QByteArray before = contents(path);
         PathReportStore again(path);
         QVERIFY(again.load(kNow));
         const auto records = again.records("Q0AAA", 20, kHeard, 0, kNowHour + 1);
         QCOMPARE(records.size(), 2);
         QCOMPARE(records[0].bestSnrDb, std::optional<int>(-10));
         QVERIFY(!records[1].bestSnrDb);
-        QCOMPARE(again.addReport(report(kNow), kNow), PathReportStore::AddResult::Duplicate);
-
-        // Bad rows are dropped one by one; the good one stays.
-        writeFile(path, QStringLiteral("{\"version\":1,\"records\":[5,[],"
-                                       "[%1,20,0,\"Q0AAA\",\"Q1AAA\",\"1\",-5,\"JO59\"],"
-                                       "[%1,20,9,\"Q0AAA\",\"Q2AAA\",\"1\",-5,\"JO59\"],"
-                                       "[%1,20,0,\"Q0AAA\",\"Q3AAA\",\"0\",-5,\"JO59\"]]}")
-                            .arg(kNowHour).toUtf8());
-        QVERIFY(again.load(kNow));
-        QCOMPARE(again.size(), 1);
-
-        writeFile(path, "{\"version\":1,\"rec");
-        QVERIFY(!again.load(kNow));
-        QCOMPARE(again.size(), 0);
-
-        // A row as the first builds wrote it, and what they need to read back.
-        writeFile(path, QStringLiteral("{\"records\":[[%1,20,0,\"Q0AAA\",\"Q1AAA/P\",\"8000000000000f1\","
-                                       "null,\"JO59JW\"]],\"version\":1}").arg(kNowHour).toUtf8());
-        QVERIFY(again.load(kNow));
         QCOMPARE(again.latestOwnCall(), QStringLiteral("Q0AAA"));
-        again.addReport(report(kNow - kHour), kNow);
+        QCOMPARE(again.addReport(report(kNow), kNow), PathReportStore::AddResult::Duplicate);
         QVERIFY(again.save());
-        QFile saved(path);
-        QVERIFY(saved.open(QIODevice::ReadOnly));
-        const QJsonObject root = QJsonDocument::fromJson(saved.readAll()).object();
-        QCOMPARE(root.value("version").toInt(), 1);
-        const QJsonArray rows = root.value("records").toArray();
-        QCOMPARE(rows.size(), 2);
-        QCOMPARE(rows[0].toArray(),
-                 (QJsonArray{kNowHour, 20, 0, "Q0AAA", "Q1AAA/P", "8000000000000f1",
-                             QJsonValue::Null, "JO59JW"}));
-        QCOMPARE(rows[1].toArray(),
-                 (QJsonArray{kNowHour - 1, 20, 0, "Q0AAA", "Q1AAA", "40000000", -10, "JO59"}));
+        QVERIFY(contents(path) == before);  // reading, and saving nothing, change nothing
 
-        const QByteArray newer = "{\"version\":2,\"records\":{}}";
-        writeFile(path, newer);
+        // Bad rows are left out one by one.
+        QCOMPARE(sql(path, "UPDATE reports SET minutes = 0 WHERE far_call = 'Q1AAA'"), QString());
+        PathReportStore third(path);
+        QVERIFY(third.load(kNow));
+        QCOMPARE(third.size(), 1);
+
+        // Old ones leave the file too.
+        third.addReport(report(kNow + 31 * 24 * kHour), kNow + 31 * 24 * kHour);
+        QVERIFY(third.save());
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("1"));
+    }
+
+    void keepsModesApartButNotForTheForecast()
+    {
+        const QString path = m_dir.filePath("modes.db");
+        PathReportStore store(path);
+        PathReport ft8 = report(kNow - kHour);
+        ft8.farLocator = QStringLiteral("IO91");
+        ft8.mode = QStringLiteral("ft8");
+        PathReport ft4 = ft8;
+        ft4.mode = QStringLiteral("FT4");
+        ft4.snrDb = -4;
+        PathReport odd = ft8;
+        odd.mode = QStringLiteral("\u00e9\u00e9");
+        for (const PathReport& r : {ft8, ft4, odd}) {
+            QCOMPARE(store.addReport(r, kNow), PathReportStore::AddResult::Added);
+        }
+        QVERIFY(store.save());
+        PathReportStore again(path);
+        QVERIFY(again.load(kNow));
+        const auto records = again.records("Q0AAA", 20, kHeard, 0, kNowHour);
+        QCOMPARE(records.size(), 3);
+        QCOMPARE(records[0].mode, QString());
+        QCOMPARE(records[1].mode, QStringLiteral("FT4"));
+        QCOMPARE(records[2].mode, QStringLiteral("FT8"));
+        QCOMPARE(again.activity("Q0AAA", 20, kHeard, 0, kNowHour).first().farStations, 1);
+
+        const PathForecastHistory h =
+            again.forecastHistory(QStringLiteral("Q0AAA"), 59.5, 11.0, kNowHour);
+        QCOMPARE(h.airHours.size(), 1);
+        QCOMPARE(h.airHours[0].listeners, 1);
+        QCOMPARE(h.reports.size(), 1);
+        QCOMPARE(h.reports[0].snrDb, std::optional<double>(-4.0));
+    }
+
+    void twoCopiesOfTheAppShareTheFile()
+    {
+        const QString path = m_dir.filePath("shared.db");
+        PathReportStore one(path);
+        PathReportStore two(path);
+        QVERIFY(one.load(kNow) && two.load(kNow));
+        one.addReport(report(kNow), kNow);
+        PathReport later = report(kNow + 60);
+        later.snrDb.reset();
+        later.farLocator = QStringLiteral("JO59JW");
+        two.addReport(later, kNow + 60);
+        two.addReport(report(kNow, QStringLiteral("Q2AAA")), kNow);
+        const PathCoverage on{QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {}, kNow};
+        PathCoverage next = on;
+        next.epochSeconds = kNow + 60;
+        QVERIFY(one.addCoverage(on, kNow) && two.addCoverage(next, kNow));
+        QVERIFY(one.save() && two.save());
+
+        PathReportStore both(path);
+        QVERIFY(both.load(kNow));
+        QCOMPARE(both.size(), 2);
+        const auto records = both.records("Q0AAA", 20, kHeard, 0, kNowHour + 1);
+        QCOMPARE(records[0].count, 2);
+        QCOMPARE(records[0].bestSnrDb, std::optional<int>(-10));
+        QCOMPARE(records[0].farLocator, QStringLiteral("JO59JW"));
+        QCOMPARE(sql(path, "SELECT minutes FROM coverage").toULongLong(),
+                 (quint64{3} << 30));
+    }
+
+    void savesWhenItListenedAndTransmitted()
+    {
+        const QString path = m_dir.filePath("coverage.db");
+        PathReportStore store(path);
+        PathCoverage sent{QStringLiteral("q0aaa"), PathCoverage::Kind::Transmitted, 20,
+                          QStringLiteral("DIGU"), kNow};
+        QVERIFY(store.addCoverage(sent, kNow));
+        sent.bandMeters = 23;  // no band of ours: still a transmission
+        QVERIFY(store.addCoverage(sent, kNow));
+        sent.ownCall.clear();
+        QVERIFY(!store.addCoverage(sent, kNow));
+        QVERIFY(store.hasUnsaved());
+        QVERIFY(store.save());
+        QCOMPARE(sql(path, "SELECT group_concat(kind || ' ' || band || ' ' || own_call || ' ' ||"
+                           " mode || ' ' || minutes, ';') FROM coverage"),
+                 QStringLiteral("1 0 Q0AAA DIGU 1073741824;1 20 Q0AAA DIGU 1073741824"));
+        // The forecast does not take it for a report.
+        QVERIFY(store.forecastHistory("Q0AAA", 59.5, 11.0, kNowHour + 1).airHours.isEmpty());
+    }
+
+    void neverWritesOverWhatItCannotRead()
+    {
+        const QString newer = m_dir.filePath("newer.db");
+        {
+            PathReportStore store(newer);
+            store.addReport(report(kNow), kNow);
+            QVERIFY(store.save());
+            QCOMPARE(sql(newer, "PRAGMA user_version=2"), QString());
+            // Another copy moved the file on while this one was running.
+            const QByteArray bytes = contents(newer);
+            store.addReport(report(kNow, QStringLiteral("Q3AAA")), kNow);
+            QVERIFY(!store.save());
+            QCOMPARE(store.file().state, PathReportFile::State::Newer);
+            QVERIFY(contents(newer) == bytes);
+        }
+        const QByteArray bytes = contents(newer);
+        PathReportStore again(newer);
         QVERIFY(!again.load(kNow));
+        QCOMPARE(again.file().state, PathReportFile::State::Newer);
         again.addReport(report(kNow), kNow);
         QVERIFY(!again.save());
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), newer);
+        QVERIFY(contents(newer) == bytes);
+
+        // Damage found by a save: what this copy knows moves to a new file.
+        const QString path = m_dir.filePath("damage.db");
+        PathReportStore store(path);
+        store.addReport(report(kNow), kNow);
+        QVERIFY(store.save());
+        writeFile(path, QByteArray(8192, 'x'));
+        store.addReport(report(kNow, QStringLiteral("Q3AAA")), kNow);
+        QVERIFY(!store.save());
+        QCOMPARE(store.file().state, PathReportFile::State::Damaged);
+        QVERIFY(store.save());
+        QVERIFY(contents(m_dir.filePath(store.file().keptAs)) == QByteArray(8192, 'x'));
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("2"));
+    }
+
+    void deletesEverything()
+    {
+        const QString path = m_dir.filePath("delete.db");
+        writeFile(path + ".damaged-20260101-000000", "old");
+        writeFile(m_dir.filePath("other.db.damaged-1"), "not ours");
+        PathReportStore store(path);
+        store.addReport(report(kNow, QStringLiteral("Q9SECRET")), kNow);
+        store.addCoverage({QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {}, kNow},
+                          kNow);
+        QVERIFY(store.save());
+        QVERIFY(contents(path).contains("Q9SECRET"));
+        store.addReport(report(kNow), kNow);
+        QVERIFY(store.clear());
+        QCOMPARE(store.size(), 0);
+        QVERIFY(!store.hasUnsaved());
+        QVERIFY(!contents(path).contains("Q9SECRET") && !contents(path).contains("Q0AAA"));
+        QCOMPARE(sql(path, "SELECT count(*) FROM coverage"), QStringLiteral("0"));
+        QVERIFY(!QFile::exists(path + ".damaged-20260101-000000"));
+        QVERIFY(QFile::exists(m_dir.filePath("other.db.damaged-1")));
+
+        store.addReport(report(kNow), kNow);
+        QVERIFY(store.save());
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("1"));
+
+        writeFile(path, "no database at all");
+        QVERIFY(!store.load(kNow));
+        QVERIFY(store.clear());
+        QVERIFY(!QFile::exists(path));
+        QCOMPARE(store.file(), PathReportFile{});
     }
 
     void givesTheForecastItsHistory()
     {
         // The operator is in JO59; IO91 is 1100 km away and JO59, JP50 are near.
-        PathReportStore store(m_dir.filePath("forecast.json"));
+        PathReportStore store(m_dir.filePath("forecast.db"));
         const auto add = [&store](const char* far, const char* locator, int band,
                                   qint64 hour, std::optional<int> snr,
                                   PathReportDirection direction = kHeard) {

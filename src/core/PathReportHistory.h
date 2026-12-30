@@ -24,9 +24,12 @@ public:
     PathReportHistory& operator=(const PathReportHistory&) = delete;
 
     QFuture<PathReportStore::AddResult> add(const PathReport& report, qint64 nowEpochSeconds);
-    // Does nothing unless a report was added since the last save, so only
+    void addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds);
+    // Does nothing unless something was added since the last save, so only
     // reading the history never changes the file.
     QFuture<PathReportFile> save();
+    // Deletes everything saved so far; false if a file could not be removed.
+    QFuture<bool> clear();
     // See PathReportStore::forecastHistory(). An empty callsign means the one in
     // the newest report.
     QFuture<Known> forecastHistory(const QString& ownCall, double ownLat, double ownLon,
@@ -41,7 +44,6 @@ private:
     // Used only by the pool's one thread.
     PathReportStore m_store;
     bool m_loaded{false};
-    bool m_unsaved{false};
 
     QThreadPool m_thread;
 };

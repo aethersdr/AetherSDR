@@ -5,9 +5,13 @@
 #include "core/PskReporterClient.h"
 
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QThread>
 #include <QDateTime>
 #include <QFile>
 #include <QTemporaryDir>
+
+#include <sqlite3.h>
 
 #include <cstdio>
 #include <utility>
@@ -24,6 +28,17 @@ public:
     }
     static void saveCache(PskReporterClient& client) { client.saveCache(); }
     static QString cacheFilePath(const PskReporterClient& client) { return client.cacheFilePath(); }
+};
+
+class PathReportCollectorTestAccess {
+public:
+    // As after setCallsign() and setEnabled(), but without opening the feed.
+    static void turnOn(PathReportCollector& collector, const QString& callsign)
+    {
+        collector.m_callsign = callsign;
+        collector.m_enabled = true;
+    }
+    static PskReporterClient& feed(PathReportCollector& collector) { return *collector.m_client; }
 };
 
 } // namespace AetherSDR
@@ -64,7 +79,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
     QTemporaryDir dir;
-    const QString path = dir.filePath(QStringLiteral("reports.json"));
+    const QString path = dir.filePath(QStringLiteral("reports.db"));
 
     // ---- which reports are kept, and as what -------------------------------
     const auto kept = PathReportCollector::ownReport(spot("q0aaa", "Q1AAA"), "Q0AAA");
@@ -75,6 +90,7 @@ int main(int argc, char** argv)
                   && kept->farLocator == QStringLiteral("IO91")
                   && kept->epochSeconds == kNow - 60,
               "band, signal, direction, place and time are carried over");
+        check(kept->mode == QStringLiteral("FT8"), "the mode is carried over");
         PathReportStore store(path);
         check(store.addReport(*kept, kNow) == PathReportStore::AddResult::Added,
               "the history accepts it");
@@ -142,6 +158,65 @@ int main(int argc, char** argv)
     }
     check(!PathReportCollector(path).isEnabled(), "turning it off survives a restart");
 
+    // ---- from the feed's own message to the file ----------------------------
+    const QString live = dir.filePath(QStringLiteral("live.db"));
+    {
+        PathReportCollector collector(live);
+        PathReportCollectorTestAccess::turnOn(collector, QStringLiteral("Q0AAA"));
+        PskReporterClient& feed = PathReportCollectorTestAccess::feed(collector);
+        // The shape PSK Reporter publishes, extra fields included.
+        const auto message = [](const char* sender, const char* receiver, const char* mode) {
+            return QStringLiteral("{\"sq\":30142870791,\"f\":14075657,\"md\":\"%1\",\"rp\":-5,"
+                                  "\"t\":%2,\"sc\":\"%3\",\"sl\":\"JO59jw\",\"rc\":\"%4\","
+                                  "\"rl\":\"IO91wm12\",\"sa\":266,\"ra\":223,\"b\":\"20m\"}")
+                .arg(QLatin1String(mode)).arg(QDateTime::currentSecsSinceEpoch())
+                .arg(QLatin1String(sender), QLatin1String(receiver)).toUtf8();
+        };
+        PskReporterClientTestAccess::receive(feed, message("Q0AAA", "Q1AAA", "FT8"));
+        PskReporterClientTestAccess::receive(feed, message("Q0AAA", "Q1AAA", "FT4"));
+        PskReporterClientTestAccess::receive(feed, message("Q1AAA", "Q0AAA", "FT8"));
+        collector.setTransmitting(true, 14'074'000, QStringLiteral("DIGU"));
+        collector.setTransmitting(false);
+    }
+    {
+        sqlite3* db = nullptr;
+        QString rows;
+        const auto take = [](void* out, int, char** columns, char**) {
+            *static_cast<QString*>(out) += QString::fromUtf8(columns[0]) + QLatin1Char(';');
+            return 0;
+        };
+        const bool read = sqlite3_open(live.toUtf8().constData(), &db) == SQLITE_OK
+            && sqlite3_exec(db, "SELECT band || ' ' || direction || ' ' || own_call || ' ' ||"
+                                " far_call || ' ' || mode || ' ' || snr || ' ' || locator"
+                                " FROM reports ORDER BY mode", take, &rows, nullptr) == SQLITE_OK
+            && sqlite3_exec(db, "SELECT DISTINCT kind || ' ' || band || ' ' || own_call || ' ' ||"
+                                " mode FROM coverage", take, &rows, nullptr) == SQLITE_OK;
+        sqlite3_close(db);
+        check(read && rows == QStringLiteral("20 0 Q0AAA Q1AAA FT4 -5 IO91WM;"
+                                             "20 0 Q0AAA Q1AAA FT8 -5 IO91WM;1 20 Q0AAA DIGU;"),
+              "reports and transmissions reach the file, and an unconnected feed is not claimed");
+    }
+    {
+        PathReportCollector off(live);
+        off.setCallsign(QStringLiteral("Q0AAA"));
+        off.setTransmitting(true, 7'074'000, QStringLiteral("DIGU"));
+        off.setTransmitting(false);
+        bool deleted = false;
+        bool told = false;
+        QObject::connect(&off, &PathReportCollector::historyChanged, [&told] { told = true; });
+        off.deleteHistory().then(&off, [&deleted](bool ok) { deleted = ok; });
+        for (int i = 0; i < 500 && !deleted; ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QThread::msleep(10);
+        }
+        check(deleted && told, "the history can be deleted while collection is off");
+    }
+    {
+        PathReportStore store(live);
+        check(store.load(QDateTime::currentSecsSinceEpoch()) && store.size() == 0
+                  && !store.hasUnsaved(), "nothing is left, and nothing was noted while off");
+    }
+
     // ---- kept reports while collection is off --------------------------------
     {
         const qint64 now = QDateTime::currentSecsSinceEpoch();
@@ -150,12 +225,8 @@ int main(int argc, char** argv)
                          PathReportDirection::HeardByFar}, now);
         check(store.save(), "a history to read");
         QFile file(path);
-        const bool opened = file.open(QIODevice::ReadWrite);
-        // An old report, which loading leaves out.
-        QByteArray before = file.readAll();
-        before.replace("[[", "[[1000,20,0,\"Q0AAA\",\"Q2AAA\",\"1\",-5,\"IO91\"],[");
-        file.seek(0);
-        check(opened && file.write(before) == before.size(), "the file has an old report");
+        check(file.open(QIODevice::ReadOnly), "the history can be read");
+        const QByteArray before = file.readAll();
         file.close();
         {
             PathReportCollector off(path);

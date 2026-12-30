@@ -15,7 +15,9 @@ struct PskReporterSpot;
 // Keeps a local history of who reported the operator's own signal, for the path
 // forecast. Off until the operator turns it on. While on, it listens to the
 // PSK Reporter live feed for the operator's callsign only, whether or not the
-// map is open. It never queries over HTTP and never sends anything.
+// map is open. It also notes in which minutes the feed was connected and the radio
+// transmitted. It never queries over HTTP, never sends anything and never keys
+// the radio.
 class PathReportCollector : public QObject {
     Q_OBJECT
 
@@ -36,7 +38,12 @@ public:
     void setCallsign(const QString& callsign);
     QString callsign() const { return m_callsign; }
 
+    // The radio began or stopped transmitting. frequencyHz is 0 if unknown.
+    void setTransmitting(bool transmitting, qint64 frequencyHz = 0, const QString& mode = {});
+
     bool isCollecting() const;
+    // Deletes the saved history; collection goes on if it is on.
+    QFuture<bool> deleteHistory();
     // What the forecast may learn from the saved history, also while collection
     // is off. Only collected reports ever change the file.
     QFuture<PathReportHistory::Known> forecastHistory(double ownLat, double ownLon,
@@ -53,16 +60,23 @@ signals:
     void fileChanged();  // saving began to fail or to work, or a file was kept aside
 
 private:
+    friend class PathReportCollectorTestAccess;
+
     void onSpot(const PskReporterSpot& spot);
     void restart();
     void save();
+    void noteMinute();
 
     PathReportHistory m_history;
     PathReportFile m_file;  // after the last save
     PskReporterClient* m_client;
     QTimer m_saveTimer;
+    QTimer m_minuteTimer;
     QString m_callsign;
     bool m_enabled{false};
+    bool m_transmitting{false};
+    int m_transmitBand{0};
+    QString m_transmitMode;
 };
 
 } // namespace AetherSDR

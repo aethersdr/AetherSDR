@@ -45,10 +45,28 @@ QFuture<PathReportStore::AddResult> PathReportHistory::add(const PathReport& rep
 {
     return post([this, report, nowEpochSeconds] {
         load();
-        const PathReportStore::AddResult result = m_store.addReport(report, nowEpochSeconds);
-        m_unsaved = m_unsaved || result == PathReportStore::AddResult::Added
-            || result == PathReportStore::AddResult::Merged;
-        return result;
+        return m_store.addReport(report, nowEpochSeconds);
+    });
+}
+
+void PathReportHistory::addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds)
+{
+    m_thread.start([this, coverage, nowEpochSeconds] {
+        load();
+        m_store.addCoverage(coverage, nowEpochSeconds);
+    });
+}
+
+QFuture<bool> PathReportHistory::clear()
+{
+    return post([this] {
+        QString error;
+        const bool cleared = m_store.clear(&error);
+        m_loaded = cleared;  // then there is nothing left to read
+        if (!cleared) {
+            qCWarning(lcPathReportFile) << "could not delete the report history:" << error;
+        }
+        return cleared;
     });
 }
 
@@ -79,22 +97,24 @@ void PathReportHistory::load()
     if (m_loaded) {
         return;
     }
-    m_loaded = true;
     QElapsedTimer timer;
     timer.start();
     QString error;
     if (!m_store.load(QDateTime::currentSecsSinceEpoch(), &error)) {
         qCWarning(lcPathReportFile) << "could not read the report history:" << error;
     }
+    // A file that could not be read, perhaps because it was busy, is tried again.
+    m_loaded = m_store.file().state != PathReportFile::State::Unreadable;
     qCDebug(lcPathReportFile) << "read" << m_store.size() << "records in" << timer.elapsed()
                               << "ms";
 }
 
 void PathReportHistory::saveNow()
 {
-    if (!m_unsaved) {
+    if (!m_store.hasUnsaved()) {
         return;
     }
+    load();
     QElapsedTimer timer;
     timer.start();
     QString error;
@@ -102,7 +122,6 @@ void PathReportHistory::saveNow()
         qCWarning(lcPathReportFile) << "could not save the report history:" << error;
         return;
     }
-    m_unsaved = false;
     qCDebug(lcPathReportFile) << "saved" << m_store.size() << "records in" << timer.elapsed()
                               << "ms";
 }

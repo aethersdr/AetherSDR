@@ -198,11 +198,8 @@ QString PathForecastText::problem(PathForecastState state, const QString& weight
 QString PathForecastText::file(const PathReportFile& file)
 {
     switch (file.state) {
-    case PathReportFile::State::Damaged:
-    case PathReportFile::State::TooLarge: {
-        const QString what = file.state == PathReportFile::State::Damaged
-            ? tr("Your saved report history is damaged and is not used.")
-            : tr("Your saved report history is too large to read and is not used.");
+    case PathReportFile::State::Damaged: {
+        const QString what = tr("Your saved report history is damaged and is not used.");
         const QString kept = file.keptAs.isEmpty()
             ? tr("The file is left as it is.")
             : tr("The file is kept as %1, and a new history was started.").arg(file.keptAs);

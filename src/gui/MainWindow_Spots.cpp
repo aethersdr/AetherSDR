@@ -86,6 +86,17 @@ void MainWindow::wireSpotSubsystem()
     connect(&m_radioModel, &RadioModel::connectionStateChanged, m_pathReports,
             [this] { m_pathReports->setCallsign(m_radioModel.callsign()); });
     m_pathReports->setCallsign(m_radioModel.callsign());
+    const auto noteTransmit = [this] {
+        // A tuning carrier has no message that anyone could report. When another
+        // client transmits, its band is not known here.
+        const SliceModel* slice = m_radioModel.txOwnedByUs() ? m_radioModel.txSlice() : nullptr;
+        m_pathReports->setTransmitting(
+            m_radioModel.isRadioTransmitting() && !m_radioModel.transmitModel().isTuning(),
+            slice ? std::llround(m_radioModel.transmitFrequencyMhz(slice) * 1e6) : 0,
+            slice ? slice->mode() : QString());
+    };
+    connect(&m_radioModel, &RadioModel::radioTransmittingChanged, m_pathReports, noteTransmit);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, m_pathReports, noteTransmit);
     m_ft8Feed = new Ft8SpotFeed(this);
 #ifdef HAVE_WEBSOCKETS
     m_freedvClient = new FreeDvClient;

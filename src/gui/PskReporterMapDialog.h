@@ -64,6 +64,7 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    void confirmDeleteHistory(PathReportCollector* collector);
     void rebuildMarkers();
     void updateHomeFromRadio();
     void onLookbackChanged(int index);
@@ -123,6 +124,7 @@ private:
     // reports, shown alongside PSK Reporter's.
     QPointer<WsprSpotFeed> m_wsprFeed;
     QCheckBox* m_collectReportsCheck{nullptr};
+    QPushButton* m_deleteHistoryButton{nullptr};
     PathForecastFeature* m_pathForecast{nullptr};
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};

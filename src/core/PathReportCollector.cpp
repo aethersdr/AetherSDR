@@ -19,6 +19,7 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr auto kSaveInterval = 5min;
+constexpr auto kMinuteCheck = 15s;  // often enough to miss no minute
 constexpr int kNoSnr = -999;  // PskReporterSpot's "not reported"
 
 int bandMeters(qint64 frequencyHz)
@@ -51,6 +52,8 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
             this, &PathReportCollector::onSpot);
     m_saveTimer.setInterval(kSaveInterval);
     connect(&m_saveTimer, &QTimer::timeout, this, &PathReportCollector::save);
+    m_minuteTimer.setInterval(kMinuteCheck);
+    connect(&m_minuteTimer, &QTimer::timeout, this, &PathReportCollector::noteMinute);
 }
 
 PathReportCollector::~PathReportCollector()
@@ -90,6 +93,44 @@ void PathReportCollector::setCallsign(const QString& callsign)
     emit historyChanged(0);  // another station's reports count now
 }
 
+void PathReportCollector::setTransmitting(bool transmitting, qint64 frequencyHz,
+                                          const QString& mode)
+{
+    if (m_transmitting) {
+        noteMinute();  // the last minute of the one that ends
+    }
+    m_transmitting = transmitting;
+    m_transmitBand = transmitting ? bandMeters(frequencyHz) : 0;
+    m_transmitMode = transmitting ? mode : QString();
+    if (m_transmitting) {
+        noteMinute();
+    }
+}
+
+void PathReportCollector::noteMinute()
+{
+    if (!m_enabled || m_callsign.isEmpty()) {
+        return;
+    }
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (m_client->isMqttConnected()) {
+        m_history.addCoverage({m_callsign, PathCoverage::Kind::Connected, 0, {}, now}, now);
+    }
+    if (m_transmitting) {
+        m_history.addCoverage({m_callsign, PathCoverage::Kind::Transmitted, m_transmitBand,
+                               m_transmitMode, now}, now);
+    }
+}
+
+QFuture<bool> PathReportCollector::deleteHistory()
+{
+    return m_history.clear().then(this, [this](bool cleared) {
+        m_file = {};
+        emit historyChanged(0);
+        return cleared;
+    });
+}
+
 bool PathReportCollector::isCollecting() const
 {
     return m_client->isRunning();
@@ -108,6 +149,7 @@ std::optional<PathReport> PathReportCollector::ownReport(const PskReporterSpot& 
     report.farLocator = spot.receiverLocator;
     report.bandMeters = bandMeters(spot.frequencyHz);
     report.epochSeconds = spot.flowStartSeconds;
+    report.mode = spot.mode;
     if (spot.snr != kNoSnr) {
         report.snrDb = spot.snr;
     }
@@ -150,6 +192,7 @@ void PathReportCollector::restart()
 {
     m_client->stop();
     m_saveTimer.stop();
+    m_minuteTimer.stop();
     save();
     if (!m_enabled || m_callsign.isEmpty()) {
         return;
@@ -157,6 +200,7 @@ void PathReportCollector::restart()
     m_client->setCallsign(m_callsign);
     m_client->start(PskReporterClient::kLiveMqtt);
     m_saveTimer.start();
+    m_minuteTimer.start();
     qCInfo(lcPathReports) << "collecting own reports";
 }
 

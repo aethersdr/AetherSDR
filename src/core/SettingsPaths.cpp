@@ -45,7 +45,7 @@ QString quarantineDir()
 
 QString pathReportsPath()
 {
-    return configDir() + QStringLiteral("/path-reports.json");
+    return configDir() + QStringLiteral("/path-reports.db");
 }
 
 QString pathForecastWeightsPath()

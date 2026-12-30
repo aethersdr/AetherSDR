@@ -33,6 +33,7 @@ If the [WSPR receiver](./wspr-receiver.md) is running on your radio and **SpotHu
 | **Lookback:** | 15 min, 30 min, 1 hour, 2 hours, 4 hours or 8 hours |
 | **Active monitors** | Also show stations that are monitoring and reporting right now |
 | **Keep my report history** | Save who reported your signal for the [path forecast](#path-forecast), even while the map is closed |
+| **Delete history…** | Delete that saved history from this computer, after asking |
 | **Globe** | Switch between the flat map and an interactive 3D globe |
 | **Paths** | Draw great-circle paths between the stations in each report |
 | **Day/night** | Shade the part of the world that is in darkness |
@@ -59,8 +60,8 @@ A dotted great-circle path runs to the destination, a headline names its best ba
 - Where no station has reported you in that time, it is the chance of one typical station, which is usually much lower. The text above the table says which of the two you see.
 - The forecast was trained on WSPR beacons, so voice needs a much stronger signal than these numbers suggest.
 - Places within 500 km of you have no forecast.
-- It learns your antenna and location from reports of your own signal. Tick **Keep my report history** in the **Reports** group to save them on this computer for 30 days. Showing the forecast does not turn this on. Reports you already saved are used even while it is off. The group says how many there are and how old the latest is; without any you get a general forecast.
-- If the saved history is damaged, too large, unreadable or from a newer version, the group says so. AetherSDR never writes over such a file. A damaged or too large one is renamed, with `.damaged-` and the time added to its name, when the first new report is saved, and a new history starts. With an unreadable or newer file, new reports are not saved.
+- It learns your antenna and location from reports of your own signal. Tick **Keep my report history** in the **Reports** group to save them on this computer for 30 days, with the band, mode, time and signal of each. It also saves the minutes in which the live feed was connected and your radio transmitted, on which band and in which radio mode, so that a missing report can be told from a closed app or a silent radio. Nothing is uploaded. While the box is ticked, the PSK Reporter connection for your radio's callsign stays open when the map is closed. Showing the forecast does not turn this on. Reports you already saved are used even while it is off. The group says how many there are and how old the latest is; without any you get a general forecast.
+- If the saved history is damaged, unreadable or from a newer version, the group says so. AetherSDR never writes over such a file. A damaged one is renamed, with `.damaged-` and the time added to its name, when the first new report is saved, and a new history starts. With an unreadable or newer file, new reports are not saved. **Delete history…** removes such files too, renamed copies included.
 - It uses the solar flux and the A and K indices from **View → Propagation Conditions**. It assumes quiet conditions for values it does not have, and says so. During a geomagnetic storm (K index 5 or more) it warns that the forecast is less certain.
 
 ### Moving around the map

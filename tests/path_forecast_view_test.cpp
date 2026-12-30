@@ -155,7 +155,6 @@ private slots:
                                               kNoonUtc);
         };
         for (const auto& [state, word] : {std::pair{State::Damaged, "damaged"},
-                                          {State::TooLarge, "too large"},
                                           {State::Unreadable, "could not be read"},
                                           {State::Newer, "newer version"}}) {
             const QString none = text({state, {}, false}, 0);

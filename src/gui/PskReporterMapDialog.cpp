@@ -49,6 +49,7 @@
 #include <QGroupBox>
 #include <QHash>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
@@ -517,11 +518,20 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     m_collectReportsCheck->setObjectName(QStringLiteral("pskReporterKeepHistory"));
     m_collectReportsCheck->setAccessibleName(tr("Keep a history of who hears me"));
     m_collectReportsCheck->setAccessibleDescription(tr(
-        "While AetherSDR runs, saves who reported your signal, on which band and "
-        "when, for the last 30 days. It uses the PSK Reporter live feed even when "
-        "this map is closed. The history stays on this computer."));
+        "While AetherSDR runs, saves who reported your signal, on which band, in "
+        "which mode and when, for the last 30 days. It also saves when the live feed "
+        "was connected and when your radio transmitted. It uses the PSK Reporter live "
+        "feed even when this map is closed. The history stays on this computer."));
     m_collectReportsCheck->setToolTip(m_collectReportsCheck->accessibleDescription());
     m_collectReportsCheck->hide();
+    m_deleteHistoryButton = new QPushButton(tr("Delete history…"), reportsBox);
+    m_deleteHistoryButton->setObjectName(QStringLiteral("pskReporterDeleteHistory"));
+    m_deleteHistoryButton->setAccessibleName(tr("Delete my report history"));
+    m_deleteHistoryButton->setToolTip(
+        tr("Delete the saved reports of your signal from this computer. Asks first."));
+    m_deleteHistoryButton->setAccessibleDescription(m_deleteHistoryButton->toolTip());
+    m_deleteHistoryButton->setAutoDefault(false);
+    m_deleteHistoryButton->hide();
 
     m_globeCheck = new QCheckBox(tr("Globe"), reportsBox);
     m_globeCheck->setObjectName(QStringLiteral("pskReporterGlobeToggle"));
@@ -919,6 +929,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     reportsForm->addRow(m_allCallsignsCheck);
     reportsForm->addRow(m_activeMonitorsCheck);
     reportsForm->addRow(m_collectReportsCheck);
+    reportsForm->addRow(m_deleteHistoryButton);
     m_pathForecast = new PathForecastFeature(this);
     m_pathForecast->setBeaconPower(m_beaconPower->currentData().toInt());
     reportsForm->addRow(m_pathForecast->historyOffer());
@@ -1114,7 +1125,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         m_beaconCallsign, m_beaconGrid, m_beaconBand, m_beaconPower,
         m_beaconTone, m_beaconLevel, m_beaconButton, m_queryCallsign,
         m_bandCombo, m_modeCombo, m_lookbackCombo, m_allCallsignsCheck,
-        m_activeMonitorsCheck, m_collectReportsCheck}
+        m_activeMonitorsCheck, m_collectReportsCheck, m_deleteHistoryButton}
         + m_pathForecast->tabOrder() + QList<QWidget*>{m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
         m_cityLightsCheck, m_cityLightsBrightness, m_cityLightsFaintLights,
         m_cityLightsWarmth, m_weatherRadarCheck, m_radarRegionChecks[3], m_radarRegionChecks[0], m_radarRegionChecks[1], m_radarRegionChecks[2], m_radarCoverageCheck, m_radarLegendCheck, m_radarLegendTopCheck, m_weatherRadarPlayButton,
@@ -2087,6 +2098,39 @@ void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector
     connect(collector, &PathReportCollector::enabledChanged,
             m_collectReportsCheck, &QCheckBox::setChecked);
     m_collectReportsCheck->show();
+    connect(m_deleteHistoryButton, &QPushButton::clicked, collector,
+            [this, collector] { confirmDeleteHistory(collector); });
+    m_deleteHistoryButton->show();
+}
+
+void PskReporterMapDialog::confirmDeleteHistory(PathReportCollector* collector)
+{
+    auto* box = new QMessageBox(
+        QMessageBox::Question, tr("Delete report history"),
+        tr("Delete the saved reports of your signal? This cannot be undone, and the path "
+           "forecast starts learning your station again."),
+        QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    if (collector->isEnabled()) {
+        box->setInformativeText(
+            tr("\"Keep my report history\" stays on, so new reports are still saved."));
+    }
+    QPushButton* confirm = box->addButton(tr("Delete history"), QMessageBox::DestructiveRole);
+    box->setDefaultButton(QMessageBox::Cancel);
+    connect(confirm, &QPushButton::clicked, collector, [this, collector] {
+        collector->deleteHistory().then(this, [this](bool deleted) {
+            if (!deleted) {
+                auto* failed = new QMessageBox(
+                    QMessageBox::Warning, tr("Delete report history"),
+                    tr("The report history could not be deleted completely. Close other copies "
+                       "of AetherSDR and try again."),
+                    QMessageBox::Ok, this);
+                failed->setAttribute(Qt::WA_DeleteOnClose);
+                failed->open();
+            }
+        });
+    });
+    box->open();
 }
 
 PskReporterMapDialog::~PskReporterMapDialog()

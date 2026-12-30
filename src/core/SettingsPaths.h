@@ -27,7 +27,7 @@ QString backupsDir();
 QString quarantineDir();
 
 // The path forecast's history of the operator's own reports:
-// <configDir>/path-reports.json
+// <configDir>/path-reports.db (SQLite)
 QString pathReportsPath();
 
 // The trained path forecast: <configDir>/path-forecast/weights.bin

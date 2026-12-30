@@ -8,10 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QSaveFile>
+
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +22,6 @@ namespace AetherSDR {
 namespace {
 
 constexpr int kSchemaVersion = 1;
-constexpr qint64 kMaxFileBytes = 32 * 1024 * 1024;
 constexpr qint64 kSecondsPerHour = 3600;
 constexpr qint64 kMaxClockSkewSeconds = 10 * 60;
 constexpr int kMinSnrDb = -60;
@@ -32,8 +29,120 @@ constexpr int kMaxSnrDb = 100;
 constexpr quint64 kMinuteMask = (quint64{1} << 60) - 1;
 constexpr std::array<int, 11> kBands{160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6};
 constexpr std::array<int, 9> kForecastBands{80, 60, 40, 30, 20, 17, 15, 12, 10};
-constexpr int kRowFields = 8;
 constexpr int kMaxKnownCalls = 20'000;
+constexpr int kMaxKnownModes = 200;
+constexpr int kMaxModeLength = 20;
+constexpr int kBusyTimeoutMs = 5000;
+
+constexpr const char* kSchema =
+    "CREATE TABLE reports("
+    " hour INTEGER NOT NULL, band INTEGER NOT NULL, direction INTEGER NOT NULL,"
+    " own_call TEXT NOT NULL, far_call TEXT NOT NULL, mode TEXT NOT NULL,"
+    " minutes INTEGER NOT NULL, snr INTEGER, locator TEXT NOT NULL,"
+    " PRIMARY KEY(hour, band, direction, own_call, far_call, mode));"
+    "CREATE TABLE coverage("
+    " hour INTEGER NOT NULL, kind INTEGER NOT NULL, band INTEGER NOT NULL,"
+    " own_call TEXT NOT NULL, mode TEXT NOT NULL, minutes INTEGER NOT NULL,"
+    " PRIMARY KEY(hour, kind, band, own_call, mode));";
+
+// Another running copy may have saved the same hour, so rows are merged.
+constexpr const char* kSaveReport =
+    "INSERT INTO reports(hour, band, direction, own_call, far_call, mode, minutes, snr, locator)"
+    " VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+    " ON CONFLICT(hour, band, direction, own_call, far_call, mode) DO UPDATE SET"
+    " minutes = minutes | excluded.minutes,"
+    " snr = max(ifnull(snr, excluded.snr), ifnull(excluded.snr, snr)),"
+    " locator = CASE WHEN length(excluded.locator) > length(locator)"
+    " THEN excluded.locator ELSE locator END";
+constexpr const char* kSaveCoverage =
+    "INSERT INTO coverage(hour, kind, band, own_call, mode, minutes)"
+    " VALUES(?1, ?2, ?3, ?4, ?5, ?6)"
+    " ON CONFLICT(hour, kind, band, own_call, mode) DO UPDATE SET"
+    " minutes = minutes | excluded.minutes";
+
+class Statement {
+public:
+    Statement(sqlite3* db, const char* sql) { sqlite3_prepare_v2(db, sql, -1, &m_stmt, nullptr); }
+    ~Statement() { sqlite3_finalize(m_stmt); }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+
+    void bind(int index, qint64 value) { sqlite3_bind_int64(m_stmt, index, value); }
+    void bind(int index, const QString& text)
+    {
+        const QByteArray utf8 = text.toUtf8();
+        sqlite3_bind_text(m_stmt, index, utf8.constData(), static_cast<int>(utf8.size()),
+                          SQLITE_TRANSIENT);
+    }
+    // A statement that failed to prepare fails here with SQLITE_MISUSE.
+    int step() { return sqlite3_step(m_stmt); }
+    bool run()
+    {
+        const bool done = step() == SQLITE_DONE;
+        sqlite3_reset(m_stmt);
+        sqlite3_clear_bindings(m_stmt);
+        return done;
+    }
+    qint64 number(int column) const { return sqlite3_column_int64(m_stmt, column); }
+    bool isNull(int column) const
+    {
+        return sqlite3_column_type(m_stmt, column) == SQLITE_NULL;
+    }
+    QString text(int column) const
+    {
+        const auto* bytes = reinterpret_cast<const char*>(sqlite3_column_text(m_stmt, column));
+        return QString::fromUtf8(bytes, sqlite3_column_bytes(m_stmt, column));
+    }
+
+private:
+    sqlite3_stmt* m_stmt{nullptr};
+};
+
+class Database {
+public:
+    Database(const QString& path, int flags)
+    {
+        if (sqlite3_open_v2(path.toUtf8().constData(), &m_db, flags, nullptr) == SQLITE_OK) {
+            sqlite3_busy_timeout(m_db, kBusyTimeoutMs);
+        }
+    }
+    ~Database() { sqlite3_close(m_db); }
+    Database(const Database&) = delete;
+    Database& operator=(const Database&) = delete;
+
+    sqlite3* get() const { return m_db; }
+    bool isOpen() const { return sqlite3_errcode(m_db) == SQLITE_OK; }
+    bool exec(const char* sql)
+    {
+        return sqlite3_exec(m_db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+    }
+    // -1 if it cannot be read.
+    int version()
+    {
+        Statement statement(m_db, "PRAGMA user_version");
+        return statement.step() == SQLITE_ROW ? static_cast<int>(statement.number(0)) : -1;
+    }
+    QString error() const { return QString::fromUtf8(sqlite3_errmsg(m_db)); }
+    // What the last error says about the file. A missing table or column means
+    // that this is no report history.
+    PathReportFile::State state() const
+    {
+        const int code = sqlite3_errcode(m_db);
+        return code == SQLITE_CORRUPT || code == SQLITE_NOTADB || code == SQLITE_ERROR
+            ? PathReportFile::State::Damaged
+            : PathReportFile::State::Unreadable;
+    }
+
+private:
+    sqlite3* m_db{nullptr};
+};
+
+// SQLite's own file beside a database that was being written. It must follow a
+// renamed or deleted database, or SQLite would apply it to the next one.
+QString journalOf(const QString& path)
+{
+    return path + QStringLiteral("-journal");
+}
 
 QString normalizedCall(const QString& call)
 {
@@ -85,9 +194,15 @@ void setError(QString* error, const QString& text)
 
 bool PathReportStore::Key::operator<(const Key& other) const
 {
-    return std::tie(hour, bandMeters, direction, ownCall, farCall)
+    return std::tie(hour, bandMeters, direction, ownCall, farCall, mode)
         < std::tie(other.hour, other.bandMeters, other.direction, other.ownCall,
-                   other.farCall);
+                   other.farCall, other.mode);
+}
+
+bool PathReportStore::CoverageKey::operator<(const CoverageKey& other) const
+{
+    return std::tie(hour, kind, bandMeters, ownCall, mode)
+        < std::tie(other.hour, other.kind, other.bandMeters, other.ownCall, other.mode);
 }
 
 PathReportStore::PathReportStore(QString filePath, int retentionDays, int maxRecords)
@@ -118,8 +233,29 @@ QString PathReportStore::callFrom(const QString& text)
     return call;
 }
 
+QString PathReportStore::modeFrom(const QString& text)
+{
+    const auto known = m_modes.constFind(text);
+    if (known != m_modes.constEnd()) {
+        return *known;
+    }
+    // An odd name is no reason to lose the report, so it only loses its mode.
+    QString mode = text.trimmed().toUpper();
+    const bool printable = std::ranges::all_of(
+        mode, [](QChar c) { return c >= u' ' && c <= u'~'; });
+    if (mode.size() > kMaxModeLength || !printable) {
+        mode.clear();
+    }
+    if (m_modes.size() >= kMaxKnownModes) {
+        m_modes.clear();
+    }
+    m_modes.insert(text, mode);
+    return mode;
+}
+
 bool PathReportStore::normalize(Key& key, Value& value)
 {
+    key.mode = modeFrom(key.mode);
     key.ownCall = callFrom(key.ownCall);
     key.farCall = callFrom(key.farCall);
     value.locator = normalizedLocator(value.locator);
@@ -138,9 +274,9 @@ PathReportStore::AddResult PathReportStore::merge(const Key& key, const Value& v
     const auto [it, inserted] = m_records.try_emplace(key, value);
     if (inserted) {
         while (size() > m_maxRecords) {
+            m_unsavedRecords.erase(m_records.begin()->first);
             m_records.erase(m_records.begin());
         }
-        m_dirty = true;
         return AddResult::Added;
     }
 
@@ -158,110 +294,171 @@ PathReportStore::AddResult PathReportStore::merge(const Key& key, const Value& v
         return AddResult::Duplicate;
     }
     kept = merged;
-    m_dirty = true;
     return AddResult::Merged;
+}
+
+bool PathReportStore::inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const
+{
+    return epochSeconds > 0 && epochSeconds <= nowEpochSeconds + kMaxClockSkewSeconds
+        && epochSeconds >= nowEpochSeconds - m_retentionDays * 24 * kSecondsPerHour;
 }
 
 PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
                                                       qint64 nowEpochSeconds)
 {
-    if (report.epochSeconds <= 0
-        || report.epochSeconds > nowEpochSeconds + kMaxClockSkewSeconds
-        || report.epochSeconds < nowEpochSeconds - m_retentionDays * 24 * kSecondsPerHour) {
+    if (!inRange(report.epochSeconds, nowEpochSeconds)) {
         return AddResult::Rejected;
     }
     Key key{report.epochSeconds / kSecondsPerHour, report.bandMeters, report.direction,
-            report.ownCall, report.farCall};
+            report.ownCall, report.farCall, report.mode};
     Value value{report.farLocator,
                 quint64{1} << (report.epochSeconds % kSecondsPerHour / 60), report.snrDb};
     if (!normalize(key, value)) {
         return AddResult::Rejected;
     }
     prune(nowEpochSeconds);
-    return merge(key, value);
+    const AddResult result = merge(key, value);
+    if (result != AddResult::Duplicate && m_records.contains(key)) {
+        m_unsavedRecords.insert(key);
+    }
+    return result;
+}
+
+bool PathReportStore::addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds)
+{
+    const QString ownCall = callFrom(coverage.ownCall);
+    if (ownCall.isEmpty() || !inRange(coverage.epochSeconds, nowEpochSeconds)) {
+        return false;
+    }
+    const bool bandKnown = std::ranges::find(kBands, coverage.bandMeters) != kBands.end();
+    prune(nowEpochSeconds);
+    m_unsavedCoverage[{coverage.epochSeconds / kSecondsPerHour, static_cast<int>(coverage.kind),
+                       bandKnown ? coverage.bandMeters : 0, ownCall, modeFrom(coverage.mode)}]
+        |= quint64{1} << (coverage.epochSeconds % kSecondsPerHour / 60);
+    return true;
 }
 
 void PathReportStore::prune(qint64 nowEpochSeconds)
 {
-    const qint64 firstHour = nowEpochSeconds / kSecondsPerHour - m_retentionDays * 24;
-    while (!m_records.empty() && m_records.begin()->first.hour < firstHour) {
-        m_records.erase(m_records.begin());
-        m_dirty = true;
-    }
+    m_firstHour = nowEpochSeconds / kSecondsPerHour - m_retentionDays * 24;
+    const auto drop = [this](auto& kept, const auto& hourOf) {
+        while (!kept.empty() && hourOf(*kept.begin()) < m_firstHour) {
+            kept.erase(kept.begin());
+        }
+    };
+    drop(m_records, [](const auto& entry) { return entry.first.hour; });
+    drop(m_unsavedRecords, [](const Key& key) { return key.hour; });
+    drop(m_unsavedCoverage, [](const auto& entry) { return entry.first.hour; });
 }
 
-void PathReportStore::clear()
+bool PathReportStore::clear(QString* error)
 {
-    m_dirty = m_dirty || !m_records.empty();
     m_records.clear();
+    m_unsavedRecords.clear();
+    m_unsavedCoverage.clear();
+
+    const QFileInfo info(m_filePath);
+    QStringList doomed;
+    if (info.exists()) {
+        // Another running copy may be saving, so the rows go in a transaction
+        // and the file stays. A file that is no history of this version goes.
+        Database db(m_filePath, SQLITE_OPEN_READWRITE);
+        const int version = db.isOpen() ? db.version() : -1;
+        const bool emptied = version == kSchemaVersion && db.exec("PRAGMA secure_delete=ON")
+            && db.exec("BEGIN IMMEDIATE; DELETE FROM reports; DELETE FROM coverage; COMMIT")
+            && db.exec("VACUUM");
+        const bool foreign = version == 0 || version > kSchemaVersion
+            || db.state() == PathReportFile::State::Damaged;
+        if (!emptied && !foreign) {
+            setError(error, db.error());
+            return false;
+        }
+        if (!emptied) {
+            doomed << m_filePath << journalOf(m_filePath);
+        }
+    }
+    const QStringList kept = info.dir().entryList(
+        {info.fileName() + QStringLiteral(".damaged-*")}, QDir::Files | QDir::Hidden);
+    for (const QString& name : kept) {
+        doomed << info.dir().filePath(name);
+    }
+    bool gone = true;
+    for (const QString& path : doomed) {
+        QFile file(path);
+        if (file.exists() && !file.remove()) {
+            gone = false;
+            setError(error, file.errorString());
+        }
+    }
+    if (gone) {
+        m_file = {};
+    }
+    return gone;
 }
 
 bool PathReportStore::load(qint64 nowEpochSeconds, QString* error)
 {
-    m_records.clear();
-    m_dirty = false;
     m_file = {};
+    if (QFile::exists(m_filePath)) {
+        m_file.state = read(error);
+    }
+    prune(nowEpochSeconds);
+    return m_file.state == PathReportFile::State::Good;
+}
 
-    const auto fail = [&](PathReportFile::State state, const QString& text) {
-        m_file.state = state;
+PathReportFile::State PathReportStore::read(QString* error)
+{
+    using State = PathReportFile::State;
+    // Writable, because SQLite may have to finish what a crash interrupted.
+    Database db(m_filePath, SQLITE_OPEN_READWRITE);
+    const auto fail = [&](State state, const QString& text) {
         setError(error, text);
-        return false;
+        return state;
     };
-    QFile file(m_filePath);
-    if (!file.exists()) {
-        return true;
+    const int version = db.isOpen() ? db.version() : -1;
+    if (version < 0) {
+        return fail(db.state(), db.error());
     }
-    if (!file.open(QIODevice::ReadOnly)) {
-        return fail(PathReportFile::State::Unreadable, file.errorString());
-    }
-    const QByteArray bytes = file.read(kMaxFileBytes + 1);
-    if (file.error() != QFileDevice::NoError) {
-        return fail(PathReportFile::State::Unreadable, file.errorString());
-    }
-    if (bytes.size() > kMaxFileBytes) {
-        return fail(PathReportFile::State::TooLarge,
-                    QStringLiteral("report history is too large"));
-    }
-    const QJsonObject root = QJsonDocument::fromJson(bytes).object();
-    const int version = root.value(QLatin1String("version")).toInt();
     if (version > kSchemaVersion) {
-        return fail(PathReportFile::State::Newer,
-                    QStringLiteral("report history is from a newer version"));
+        return fail(State::Newer, QStringLiteral("report history is from a newer version"));
     }
-    if (version != kSchemaVersion || !root.value(QLatin1String("records")).isArray()) {
-        return fail(PathReportFile::State::Damaged,
-                    QStringLiteral("report history is damaged"));
+    if (version == 0) {
+        // An empty file is a new database; anything else is not ours.
+        return QFileInfo(m_filePath).size() == 0
+            ? State::Good
+            : fail(State::Damaged, QStringLiteral("not a report history"));
     }
 
     // Rows in the future are kept: a computer without a clock battery can load
-    // this before its time is set.
-    const QJsonArray rows = root.value(QLatin1String("records")).toArray();
-    for (const QJsonValue& rowValue : rows) {
-        const QJsonArray row = rowValue.toArray();
-        bool minutesOk = false;
-        const quint64 minutes = row.at(5).toString().toULongLong(&minutesOk, 16);
-        if (row.size() != kRowFields || !minutesOk
-            || !(row.at(6).isNull() || row.at(6).isDouble())) {
-            m_dirty = true;
-            continue;
+    // this before its time is set. Newest first, so the oldest are left out if
+    // there are too many.
+    QVector<std::pair<Key, Value>> rows;
+    int result = SQLITE_ERROR;
+    {
+        Statement select(db.get(),
+                         "SELECT hour, band, direction, own_call, far_call, mode, minutes, snr,"
+                         " locator FROM reports ORDER BY hour DESC LIMIT ?1");
+        select.bind(1, m_maxRecords);
+        while ((result = select.step()) == SQLITE_ROW) {
+            Key key{select.number(0), static_cast<int>(select.number(1)),
+                    static_cast<PathReportDirection>(select.number(2)), select.text(3),
+                    select.text(4), select.text(5)};
+            Value value{select.text(8), static_cast<quint64>(select.number(6)), std::nullopt};
+            if (!select.isNull(7)) {
+                value.bestSnrDb = static_cast<int>(select.number(7));
+            }
+            if (normalize(key, value)) {
+                rows.append({key, value});
+            }
         }
-        Key key{row.at(0).toInteger(), row.at(1).toInt(),
-                static_cast<PathReportDirection>(row.at(2).toInt(-1)),
-                row.at(3).toString(), row.at(4).toString()};
-        Value value{row.at(7).toString(), minutes, std::nullopt};
-        if (row.at(6).isDouble()) {
-            value.bestSnrDb = row.at(6).toInt(kMaxSnrDb + 1);
-        }
-        if (!normalize(key, value)) {
-            m_dirty = true;
-            continue;
-        }
-        const bool wasDirty = m_dirty;
-        const AddResult result = merge(key, value);
-        m_dirty = wasDirty || result != AddResult::Added;
     }
-    prune(nowEpochSeconds);
-    return true;
+    if (result != SQLITE_DONE) {
+        return fail(db.state(), db.error());
+    }
+    for (const auto& [key, value] : std::as_const(rows)) {
+        merge(key, value);
+    }
+    return State::Good;
 }
 
 bool PathReportStore::keepAside(QString* error)
@@ -277,13 +474,19 @@ bool PathReportStore::keepAside(QString* error)
         setError(error, file.errorString());
         return false;
     }
+    if (QFile::exists(journalOf(m_filePath))) {
+        QFile::rename(journalOf(m_filePath), journalOf(name));
+    }
     m_file.keptAs = QFileInfo(name).fileName();
+    for (const auto& [key, value] : m_records) {
+        m_unsavedRecords.insert(m_unsavedRecords.end(), key);
+    }
     return true;
 }
 
 bool PathReportStore::save(QString* error)
 {
-    m_file.saveFailed = m_dirty && !write(error);
+    m_file.saveFailed = hasUnsaved() && !write(error);
     return !m_file.saveFailed;
 }
 
@@ -292,10 +495,9 @@ bool PathReportStore::write(QString* error)
     switch (m_file.state) {
     case PathReportFile::State::Unreadable:
     case PathReportFile::State::Newer:
-        setError(error, QStringLiteral("the existing report history must not be replaced"));
+        setError(error, QStringLiteral("the existing report history must not be changed"));
         return false;
     case PathReportFile::State::Damaged:
-    case PathReportFile::State::TooLarge:
         if (m_file.keptAs.isEmpty() && QFile::exists(m_filePath) && !keepAside(error)) {
             return false;
         }
@@ -303,41 +505,93 @@ bool PathReportStore::write(QString* error)
     case PathReportFile::State::Good:
         break;
     }
-    // Written by hand, newest first: this runs every few minutes, and building
-    // a QJsonDocument takes much longer. The texts hold only characters that
-    // JSON does not escape; see normalize().
-    constexpr qsizetype kMaxRowBytes = 128;
-    QByteArray bytes = "{\"version\":" + QByteArray::number(kSchemaVersion) + ",\"records\":[";
-    bytes.reserve(std::min<qint64>(kMaxFileBytes, qint64{64} * size() + kMaxRowBytes));
-    const char* separator = "";
-    for (auto it = m_records.crbegin(); it != m_records.crend(); ++it) {
-        if (bytes.size() > kMaxFileBytes - 2 * kMaxRowBytes) {
-            break;
-        }
-        const auto& [key, value] = *it;
-        bytes += separator;
-        bytes += '[' + QByteArray::number(key.hour) + ',' + QByteArray::number(key.bandMeters)
-            + ',' + QByteArray::number(static_cast<int>(key.direction)) + ",\""
-            + key.ownCall.toLatin1() + "\",\"" + key.farCall.toLatin1() + "\",\""
-            + QByteArray::number(value.minutes, 16) + "\","
-            + (value.bestSnrDb ? QByteArray::number(*value.bestSnrDb) : QByteArray("null"))
-            + ",\"" + value.locator.toLatin1() + "\"]";
-        separator = ",";
-    }
-    bytes += "]}";
-
     if (!QDir().mkpath(QFileInfo(m_filePath).absolutePath())) {
         setError(error, QStringLiteral("cannot create the settings folder"));
         return false;
     }
-    QSaveFile file(m_filePath);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
-        || !file.commit()) {
-        setError(error, file.errorString());
+
+    const bool isNew = !QFile::exists(m_filePath);
+    Database db(m_filePath, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    const auto fail = [&] {
+        setError(error, db.error());
+        if (db.state() == PathReportFile::State::Damaged) {
+            // Found only now, so the next save puts it aside.
+            m_file.state = PathReportFile::State::Damaged;
+            m_file.keptAs.clear();
+        }
+        return false;
+    };
+    if (!db.isOpen() || !db.exec("BEGIN IMMEDIATE")) {
+        return fail();
+    }
+    if (isNew) {
+        QFile::setPermissions(m_filePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
+    // Looked at again: another copy of the app may have written since the load.
+    const int version = db.version();
+    if (version > kSchemaVersion) {
+        m_file.state = PathReportFile::State::Newer;
+        setError(error, QStringLiteral("report history is from a newer version"));
         return false;
     }
-    m_dirty = false;
+    const QByteArray stamp = "PRAGMA user_version=" + QByteArray::number(kSchemaVersion);
+    if (version < 0 || (version == 0 && !(db.exec(kSchema) && db.exec(stamp.constData())))
+        || !writeRows(db.get()) || !db.exec("COMMIT")) {
+        return fail();
+    }
+    m_unsavedRecords.clear();
+    m_unsavedCoverage.clear();
     return true;
+}
+
+bool PathReportStore::writeRows(sqlite3* db) const
+{
+    Statement report(db, kSaveReport);
+    for (const Key& key : m_unsavedRecords) {
+        const auto it = m_records.find(key);
+        if (it == m_records.end()) {
+            continue;
+        }
+        const Value& value = it->second;
+        report.bind(1, key.hour);
+        report.bind(2, key.bandMeters);
+        report.bind(3, static_cast<int>(key.direction));
+        report.bind(4, key.ownCall);
+        report.bind(5, key.farCall);
+        report.bind(6, key.mode);
+        report.bind(7, static_cast<qint64>(value.minutes));
+        if (value.bestSnrDb) {
+            report.bind(8, *value.bestSnrDb);
+        }
+        report.bind(9, value.locator);
+        if (!report.run()) {
+            return false;
+        }
+    }
+    Statement coverage(db, kSaveCoverage);
+    for (const auto& [key, minutes] : m_unsavedCoverage) {
+        coverage.bind(1, key.hour);
+        coverage.bind(2, key.kind);
+        coverage.bind(3, key.bandMeters);
+        coverage.bind(4, key.ownCall);
+        coverage.bind(5, key.mode);
+        coverage.bind(6, static_cast<qint64>(minutes));
+        if (!coverage.run()) {
+            return false;
+        }
+    }
+    for (const char* sql : {"DELETE FROM reports WHERE hour < ?1",
+                            "DELETE FROM coverage WHERE hour < ?1"}) {
+        Statement old(db, sql);
+        old.bind(1, m_firstHour);
+        if (!old.run()) {
+            return false;
+        }
+    }
+    Statement excess(db, "DELETE FROM reports WHERE rowid IN (SELECT rowid FROM reports"
+                         " ORDER BY hour DESC LIMIT -1 OFFSET ?1)");
+    excess.bind(1, m_maxRecords);
+    return excess.run();
 }
 
 QString PathReportStore::latestOwnCall() const
@@ -379,7 +633,7 @@ QVector<PathHourRecord> PathReportStore::records(const QString& ownCall, int ban
           [&found](const Key& key, const Value& value) {
               found.append({key.ownCall, key.farCall, value.locator, key.bandMeters,
                             key.hour, std::popcount(value.minutes), value.bestSnrDb,
-                            key.direction});
+                            key.direction, key.mode});
           });
     return found;
 }
@@ -389,12 +643,17 @@ QVector<PathHourActivity> PathReportStore::activity(const QString& ownCall, int 
                                                     qint64 fromHour, qint64 toHour) const
 {
     QVector<PathHourActivity> found;
+    QString lastFar;  // a station's modes in one hour are neighbors
     visit(ownCall, bandMeters, direction, fromHour, toHour,
-          [&found](const Key& key, const Value& value) {
+          [&found, &lastFar](const Key& key, const Value& value) {
               if (found.isEmpty() || found.last().hour != key.hour) {
                   found.append({key.hour, 0, 0});
+                  lastFar.clear();
               }
-              ++found.last().farStations;
+              if (key.farCall != lastFar) {
+                  lastFar = key.farCall;
+                  ++found.last().farStations;
+              }
               found.last().reports += std::popcount(value.minutes);
           });
     return found;
@@ -419,7 +678,6 @@ PathForecastHistory PathReportStore::forecastHistory(const QString& ownCall, dou
                       || history.airHours.last().hour != key.hour) {
                       history.airHours.append({band, key.hour, 0});
                   }
-                  ++history.airHours.last().listeners;
 
                   const auto known = indexOf.constFind(key.farCall);
                   const int index = known != indexOf.constEnd()
@@ -439,6 +697,17 @@ PathForecastHistory PathReportStore::forecastHistory(const QString& ownCall, dou
                   if (value.bestSnrDb) {
                       snrDb = *value.bestSnrDb;
                   }
+                  // The model knows no modes: several from one station in one
+                  // hour are neighbors here, and count as one report.
+                  if (!history.reports.isEmpty()) {
+                      PathForecastHistory::Report& last = history.reports.last();
+                      if (last.receiver == index && last.bandMeters == band
+                          && last.hour == key.hour) {
+                          last.snrDb = std::max(last.snrDb, snrDb);
+                          return;
+                      }
+                  }
+                  ++history.airHours.last().listeners;
                   history.reports.append({index, band, key.hour, snrDb});
               });
     }
