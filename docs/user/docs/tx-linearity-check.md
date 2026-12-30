@@ -8,7 +8,7 @@ applies_to: ["FlexRadio"]
 
 :::info[Status]
 
-**Status:** Experimental · **Applies to:** FlexRadio; on other radios only AetherTX's own output can be measured
+**Status:** Experimental · **Applies to:** FlexRadio
 
 :::
 
@@ -24,7 +24,7 @@ There are two views:
 ## Requirements
 
 - A FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.
-- For the two-tone test: a FlexRadio, a transmit slice in USB or LSB, and a dummy load.
+- For the two-tone test: a transmit slice in USB or LSB, and a dummy load.
 
 ## Setup
 
