@@ -438,6 +438,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 m_trxMap.clear();  // #4567: slices die with the connection
                 m_lastDdsCenterHz.clear();
                 m_routingState.reset();
+                scheduleClientSplitSync();
                 m_createdVfoBSlices.clear();
                 m_createdVfoBPans.clear();
                 dropOwedRoute();
@@ -583,6 +584,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
             }
             const bool removedTxRoute = sliceId == m_routingState.txSliceId();
             m_routingState.removeSlice(sliceId);
+            scheduleClientSplitSync();
             if (m_owedRouteFinish && (sliceId == m_owedRouteFinish->rxSliceId
                                       || sliceId == m_owedRouteFinish->createdSliceId)) {
                 giveUpOwedRoute();   // the route is gone; a held confirmation is now true
@@ -841,6 +843,7 @@ TciServer::~TciServer()
         m_pcmIngress->worker = nullptr;
     }
     stop();
+    if (m_model) { m_model->clearClientSplit(this); }
 }
 
 bool TciServer::start(quint16 requestedPort)
@@ -2701,6 +2704,7 @@ void TciServer::giveUpOwedRoute()
     }
     const OwedRouteFinish owed = *m_owedRouteFinish;
     dropOwedRoute();
+    scheduleClientSplitSync();
     const bool routeKept = m_routingState.ownsRoute() && m_routingState.txSliceId() == owed.createdSliceId;
     qCWarning(lcCat) << "TCI: owed VFO-B teardown not finished; its pan is left for the operator";
     if (!owed.confirmation) {
@@ -2745,6 +2749,7 @@ void TciServer::reportVfoBRouteFailure(TciClient* client,
 
     if (rejectSplit) {
         m_routingState.setSplitRequested(false);
+        scheduleClientSplitSync();
         broadcast(QStringLiteral("split_enable:%1,false;").arg(request.trx));
     }
 
@@ -2877,6 +2882,7 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
     const bool changed = m_routingState.setSplitRequested(
         request.enabled, requester ? requester->sliceId() : -1);
     m_splitRequestClient = request.enabled ? client : nullptr;
+    scheduleClientSplitSync();
     const QString confirmation = QStringLiteral("split_enable:%1,%2;")
                                      .arg(request.trx)
                                      .arg(request.enabled ? "true" : "false");
@@ -2994,6 +3000,7 @@ void TciServer::finishRouteTransition(quint64 generation)
         return;
     }
     m_routeTransitionInFlight = false;
+    scheduleClientSplitSync();
     drainDeferredRoutingAndPtt();
 }
 
@@ -4016,6 +4023,7 @@ bool TciServer::releaseSplitRequestOf(const TciClient* client)
         return false;
     }
     m_splitRequestClient = nullptr;
+    scheduleClientSplitSync();
     if (!m_routingState.splitRequested()) {
         return false;
     }
@@ -4066,6 +4074,32 @@ SliceModel* TciServer::mainVfoB() const
 bool TciServer::mainSplitActive() const
 {
     return splitRequestedForMain() || mainVfoB();
+}
+
+void TciServer::scheduleClientSplitSync()
+{
+    if (m_clientSplitSyncQueued) { return; }
+    m_clientSplitSyncQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_clientSplitSyncQueued = false;
+        syncClientSplit();
+    });
+}
+
+void TciServer::syncClientSplit()
+{
+    if (!m_model) { return; }
+    // A TX slice TCI created for a client's VFO B is a split even without
+    // split_enable (WSJT-X sets VFO B with split off).
+    if (!m_routingState.splitRequested() && !m_routingState.ownsRoute()) {
+        m_model->clearClientSplit(this);
+        return;
+    }
+    const int requester = m_routingState.splitRequested()
+        ? m_routingState.splitRequesterRxSliceId() : -1;
+    m_model->setClientSplit(this,
+        m_model->slice(requester >= 0 ? requester : m_routingState.rxSliceId()),
+        m_model->slice(m_routingState.txSliceId()));
 }
 
 void TciServer::publishMainSplit()
@@ -4161,6 +4195,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
         // leaves the cache pointing at the outgoing slice for the brief
         // band-change gap, which is the value drive should still use.
         if (tx) m_lastTxTrx = trx;
+        scheduleClientSplitSync();
         // The TX passband line names the TX trx, so a move re-sends it to
         // enabled clients. Either edge can be the last one applied; the
         // posted, rate-limited send reads the TX trx when it runs.
@@ -6930,6 +6965,7 @@ void TciServer::onRadioTransmitConfirmed(bool transmitting)
 
 void TciServer::teardownTciRoute()
 {
+    scheduleClientSplitSync();
     const quint64 pendingCreate = m_pendingVfoBCreate ? m_pendingVfoBCreate->ticket : 0;
     m_pendingVfoBCreate.reset();
     ++m_routeTransitionGeneration;

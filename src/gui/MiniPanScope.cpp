@@ -21,7 +21,7 @@ namespace AetherSDR {
 namespace {
 // Alpha applied to the themed chrome. These are the parts the main pan has no
 // equivalent of — passband wash, grid, centre hairline — so they stay themed
-// while the TRACE mirrors the source pan's own FFT Line/Fill settings. Tokens
+// while the TRACE uses the mini-pan's own FFT Line/Fill settings. Tokens
 // carry the hue; no literal colours (the colour ratchet).
 constexpr int kPassbandAlpha = 90;
 constexpr int kHairlineAlpha = 120;
@@ -44,6 +44,7 @@ MiniPanScope::MiniPanScope(QWidget* parent)
     tm.declareWidgetTokens(this, QStringList{
         "color.background.spectrum",
         "color.spectrum.trace",
+        "color.spectrum.peakHold",
         "color.spectrum.grid",
         "color.slice.a",
         "color.accent",
@@ -54,22 +55,38 @@ MiniPanScope::MiniPanScope(QWidget* parent)
             qOverload<>(&QWidget::update));
 }
 
-void MiniPanScope::updateSpectrum(const QVector<float>& binsDbm)
+void MiniPanScope::updateSpectrum(const QVector<float>& binsDbm, const QVector<float>& peaksDbm)
 {
-    // No local auto-scaling: the vertical window is the source pan's own dBm
-    // range (see setDbmRange). Re-deriving it here would make the mini-pan
-    // disagree with the main pan about how tall a signal is, and would ignore
-    // the FFT Floor slider the operator set on that pan.
+    // No auto-scaling here: MiniPanTrace decides the vertical window (setDbmRange).
     m_bins = binsDbm;
+    m_peaks = peaksDbm;
     update();
 }
 
 void MiniPanScope::setDbmRange(float minDbm, float maxDbm)
 {
     if (qFuzzyCompare(m_minDbm, minDbm) && qFuzzyCompare(m_maxDbm, maxDbm))
-        return;                          // mirrored per frame — don't repaint on no-op
+        return;                          // set per frame — don't repaint on no-op
     m_minDbm = minDbm;
     m_maxDbm = maxDbm;
+    update();
+    emit dbmRangeChanged();
+}
+
+void MiniPanScope::setPeakColor(const QColor& color)
+{
+    if (m_peakColor != color) {
+        m_peakColor = color;
+        update();
+    }
+}
+
+void MiniPanScope::clearPeaks()
+{
+    if (m_peaks.isEmpty()) {
+        return;
+    }
+    m_peaks.clear();
     update();
 }
 
@@ -80,7 +97,7 @@ void MiniPanScope::setTraceAppearance(const QColor& lineColor,
     if (m_lineColor == lineColor && m_fillColor == fillColor
         && qFuzzyCompare(m_fillAlpha, fillAlpha)
         && qFuzzyCompare(m_lineWidth, lineWidth))
-        return;                          // mirrored per frame — see above
+        return;
     m_lineColor = lineColor;
     m_fillColor = fillColor;
     m_fillAlpha = fillAlpha;
@@ -90,7 +107,7 @@ void MiniPanScope::setTraceAppearance(const QColor& lineColor,
 
 void MiniPanScope::setHeatMap(bool on)
 {
-    if (m_heatMap == on) return;         // mirrored per frame — no-op repaints add up
+    if (m_heatMap == on) return;
     m_heatMap = on;
     update();
 }
@@ -271,8 +288,7 @@ void MiniPanScope::paintEvent(QPaintEvent*)
             fill.lineTo(w, h);
             fill.lineTo(0, h);
             fill.closeSubpath();
-            // Mirrored colours win; the theme token is the fallback for a scope
-            // with no source pan (nothing to mirror yet).
+            // Unset colours fall back to the theme token.
             const QColor themeTrace =
                 tm.color(this, QStringLiteral("color.spectrum.trace"));
             QColor fillC = m_fillColor.isValid() ? m_fillColor : themeTrace;
@@ -284,6 +300,21 @@ void MiniPanScope::paintEvent(QPaintEvent*)
                 p.drawPath(line);
             }
         }
+    }
+
+    if (const int peaks = m_peaks.size(); peaks >= 2) {
+        const double range = (std::max)(1.0f, m_maxDbm - m_minDbm);
+        QPolygonF held;
+        held.reserve(peaks);
+        for (int i = 0; i < peaks; ++i) {
+            held << QPointF((double(i) / (peaks - 1)) * w,
+                            std::clamp((m_maxDbm - m_peaks[i]) / range, 0.0, 1.0) * h);
+        }
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(m_peakColor.isValid() ? m_peakColor
+                          : tm.color(this, QStringLiteral("color.spectrum.peakHold")), 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(held);
     }
 
     // Top row: ±span labels in the corners, VFO readout centred between them.

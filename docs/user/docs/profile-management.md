@@ -131,12 +131,6 @@ Profile operations are carried out by the radio with these commands:
 - `profile mic create "name"` / `save` / `delete`
 - `profile cw load "name"` / `create` / `delete` / `reset` (SmartSDR v4.3.16 or later)
 
-## Known issues
-
-- An export that is interrupted or invalid can replace an existing backup file and still report success ([#5620](https://github.com/aethersdr/AetherSDR/issues/5620)).
-- After repeated global profile changes, panadapter **FFT Auto** can stop adjusting the noise floor while still showing as on, until you turn it off and on again ([#3186](https://github.com/aethersdr/AetherSDR/issues/3186)).
-- DFNR can come back on after you turn it off, and saving a profile does not keep it off, because it runs in AetherSDR and is not stored in radio profiles ([#4018](https://github.com/aethersdr/AetherSDR/issues/4018)).
-
 ## Troubleshooting
 
 ### The Profiles menu or PROF applet is missing

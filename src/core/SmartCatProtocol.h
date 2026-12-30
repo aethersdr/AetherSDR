@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QString>
 #include "TxCoordinator.h"
 
@@ -191,6 +192,9 @@ private:
     // only asynchronously (radio status echo); a model-derived read would be stale
     // in the window right after enable/disable.
     bool        m_splitEnabled{false};
+    // The slices that split was engaged on, to notice one being replaced.
+    QPointer<SliceModel> m_splitRx;
+    QPointer<SliceModel> m_splitTx;
     // True only when WE moved TX onto VFO B, so a disconnect undoes only our own
     // split — never an operator's or another client's.
     bool        m_weEngagedSplit{false};

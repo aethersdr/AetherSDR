@@ -139,7 +139,7 @@ void CanonWindow::hideEvent(QHideEvent* event)
     // Move and resize saves are in memory; hiding flushes them to disk. Here,
     // not in closeEvent(): Escape and Ctrl+W go through QDialog::reject(),
     // which closes the window (WA_DeleteOnClose applies) without calling it.
-    if (!m_geometryKey.isEmpty() && m_placed) {
+    if (savesGeometry() && m_placed) {
         saveGeometryToSettings();
         AppSettings::instance().save();
     }
@@ -153,17 +153,23 @@ void CanonWindow::hideEvent(QHideEvent* event)
 // CanonWindow) is read once and replaced on the next save.
 void CanonWindow::saveGeometryToSettings()
 {
-    if (m_geometryKey.isEmpty()) {
+    if (!savesGeometry()) {
         return;
     }
     const QRect g = geometry();
-    AppSettings::instance().setValue(m_geometryKey, QStringLiteral("%1,%2,%3,%4")
-        .arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
+    const QString value = QStringLiteral("%1,%2,%3,%4")
+        .arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height());
+    if (m_storeGeometry) {
+        m_storeGeometry(value);
+    } else {
+        AppSettings::instance().setValue(m_geometryKey, value);
+    }
 }
 
 CanonWindow::Restored CanonWindow::restoreGeometryFromSettings()
 {
-    const QString saved = AppSettings::instance().value(m_geometryKey).toString();
+    const QString saved = m_loadGeometry
+        ? m_loadGeometry() : AppSettings::instance().value(m_geometryKey).toString();
     if (saved.isEmpty()) {
         return Restored::Nothing;
     }
@@ -204,7 +210,7 @@ void CanonWindow::showEvent(QShowEvent* event)
     // A saved geometry is applied before QDialog::showEvent(), as
     // PersistentDialog does, so the window maps at its saved size.
     Restored restored = Restored::Nothing;
-    if (!m_placed && !m_geometryKey.isEmpty()) {
+    if (!m_placed && savesGeometry()) {
         m_restoringGeometry = true;
         restored = restoreGeometryFromSettings();
         m_restoringGeometry = false;

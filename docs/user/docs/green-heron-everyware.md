@@ -87,10 +87,6 @@ Popped out into its own window, the applet adds a compass rose under the Turn
 row. The needle is the reported heading; a dashed tick shows the asked
 heading. The rose is display-only: clicking it does nothing, by design.
 
-## Known issues
-
-- If an Everyware server restarts and announces its switches in a different order, the applet can name the wrong switch as holding an antenna ([#5250](https://github.com/aethersdr/AetherSDR/issues/5250)).
-
 ## Troubleshooting
 
 ### Re-sending a heading does not correct a small error

@@ -1,4 +1,4 @@
-// remote_audio_rx has no registration in PanadapterStream, so RadioModel
+// Independently of the selected speaker stream, RadioModel
 // restarts the VITA-49 sequence tracking of every stream the radio reports
 // removed (#6285), and of nothing else: a status for a stream still flowing
 // must not hide a gap. The radio can give a re-created stream the same
@@ -14,6 +14,7 @@
 #include "FlexCommandTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/RadioConnection.h"
@@ -86,6 +87,17 @@ public:
         stream.m_rxReorderNowForTest = stream.rxReorderNowMs() + VitaRxReorder::kWaitMs;
         stream.flushRxReorder();
     }
+    static void feedMix(PanadapterStream& stream, quint32 streamId, int seq)
+    {
+        QMetaObject::invokeMethod(&stream, [&stream, streamId, seq] {
+            QByteArray packet(PanadapterStream::VITA49_HEADER_BYTES + 256, char(1));
+            auto* raw = reinterpret_cast<uchar*>(packet.data());
+            qToBigEndian<quint32>(0x38500000u | (quint32(seq & 15) << 16), raw);
+            qToBigEndian<quint32>(streamId, raw + 4);
+            qToBigEndian<quint32>(0x0123, raw + 12);
+            stream.processDatagram(packet);
+        }, Qt::BlockingQueuedConnection);
+    }
     static void feedMeter(PanadapterStream& stream, quint32 streamId, int seq)
     {
         QByteArray packet(PanadapterStream::VITA49_HEADER_BYTES + 4, '\0');
@@ -130,6 +142,126 @@ public:
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
     std::unique_ptr<PanadapterStream> stream = std::make_unique<PanadapterStream>();
 };
+
+void headlessSpeaker()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    QList<QPair<quint32, QString>> commands;
+    RadioModel radio;
+    Access::recordCommands(radio, commands);
+    Access::connectTransport(radio);
+    Access::acceptGuiRegistration(radio);
+    report("Flex speaker ownership does not exempt client recording from PC Audio",
+           radio.backend()->ownsRxAudio() && !radio.canRecordWithoutPcAudio());
+    QList<PcmFrame> mix;
+    QList<PcmFrame> demod;
+    QObject::connect(&radio, &RadioModel::backendAudioFrameReady, &radio,
+                     [&](const PcmFrame& frame) { mix.append(frame); });
+    QObject::connect(&radio, &RadioModel::rxDemodAudioReady, &radio,
+                     [&](const PcmFrame& frame) { demod.append(frame); });
+    const QString object = QStringLiteral("stream 0x04000008");
+    auto status = [&](const QString& owner) {
+        radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
+                                           {QStringLiteral("client_handle"), owner}});
+    };
+    auto feed = [&](int seq) {
+        VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, seq);
+        QCoreApplication::sendPostedEvents(radio.backend());
+    };
+    feed(0);
+    report("unconfirmed audio cannot refresh liveness", mix.isEmpty() && radio.dataLiveness().audioMs < 0);
+    status(QStringLiteral("0x12345678"));
+    feed(0);
+    status(QStringLiteral("0x12345678"));
+    feed(1);
+    report("one mix and one decoder tap share the same PCM and cursor",
+           mix.size() == 2 && demod.size() == 2 && mix[0].firstSample() == 0
+           && mix[1].firstSample() == 128 && mix[0].stream() == mix[1].stream()
+           && mix[0].samples().constData() == demod[0].samples().constData()
+           && radio.dataLiveness().audioMs >= 0);
+    status(QStringLiteral("0x22222222"));
+    radio.handleStatusForTest(object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
+    feed(2);
+    report("conflicting client revokes delivery and freshness",
+           mix.size() == 2 && !mix[0].current() && radio.dataLiveness().audioMs < 0);
+    status(QStringLiteral("0x12345678"));
+    feed(3);
+    status(QStringLiteral("invalid"));
+    feed(4);
+    report("malformed owner revokes a selected mix", mix.size() == 3 && !mix[2].current());
+    status(QStringLiteral("0x12345678"));
+    feed(5);
+    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    feed(6);
+    report("readoption starts fresh and removal stops both taps",
+           mix.size() == 4 && demod.size() == 4 && mix[3].firstSample() == 0
+           && mix[3].stream() != mix[0].stream() && !mix[3].current());
+    // A device consumer may drain while the backend owner is stalled.
+    // Both bindings survive setup re-entry without duplicating delivery.
+    QObject device;
+    QList<PcmFrame> played;
+    auto playback = std::make_shared<SpeakerFrameQueue>(&device, [&](const PcmFrame& frame) {
+        played.append(frame);
+    });
+    report("the device queue replaces relayed playback",
+           radio.backend()->bindSpeakerPlayback(playback) && radio.backend()->bindSpeakerPlayback(playback));
+    status(QStringLiteral("0x12345678"));
+    VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, 0);
+    QCoreApplication::sendPostedEvents(&device);
+    report("playback does not wait for the model", played.size() == 1 && mix.size() == 4);
+    QCoreApplication::sendPostedEvents(radio.backend());
+    report("the backend reports the same block independently",
+           mix.size() == 5 && played.size() == 1 && mix.last().stream() == played.last().stream()
+           && mix.last().samples().constData() == played.last().samples().constData()
+           && mix.last().producedNs() == played.last().producedNs());
+    feed(1);
+    playback->mute(true);
+    feed(2);
+    playback->mute(false);
+    QCoreApplication::sendPostedEvents(&device);
+    report("playback mute drops queued and incoming blocks without muting decoders",
+           played.size() == 1 && demod.size() == 7);
+    feed(3);
+    QCoreApplication::sendPostedEvents(&device);
+    report("resumed playback preserves the original cursor",
+           played.size() == 2 && played.last().firstSample() == 3 * 128);
+    feed(4);
+    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    QCoreApplication::sendPostedEvents(&device);
+    report("stream retirement revokes both device and model PCM",
+           played.size() == 2 && !played.last().current() && !mix.last().current());
+    status(QStringLiteral("0x12345678"));
+    VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, 0);
+    radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("dax_rx")},
+                                       {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
+    radio.handleStatusForTest(object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
+    feed(1);
+    QCoreApplication::sendPostedEvents(&device);
+    report("reassignment to DAX retires both queues even after partial status",
+           played.size() == 2 && demod.size() == 9 && radio.dataLiveness().audioMs < 0);
+    playback->close();
+    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    status(QStringLiteral("0x12345678"));
+    demod.clear();
+    // Hold the owner event loop while the worker delivers 512 ms of PCM.
+    constexpr int kBlocks = 96;
+    for (int i = 0; i < kBlocks; ++i) {
+        VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, i);
+    }
+    bool contiguous = demod.isEmpty();
+    for (int i = 0; i < kBlocks; i += SpeakerFrameQueue::kMaxBatch) {
+        QCoreApplication::sendPostedEvents(radio.backend());
+    }
+    contiguous = contiguous && demod.size() == kBlocks;
+    for (qsizetype i = 0; i < demod.size(); ++i) {
+        contiguous = contiguous && demod[i].firstSample() == quint64(i * 128)
+            && demod[i].current() && demod[i].stream() == demod.first().stream();
+    }
+    report("a stalled owner preserves contiguous recording and decoder audio", contiguous);
+    Access::drainCommands(radio);
+    report("headless observation creates no speaker demand", commands.isEmpty());
+    Access::finish(radio);
+}
 
 void preconnectAudioDoesNotBlockRegisteredReceive()
 {
@@ -308,6 +440,7 @@ int main(int argc, char** argv)
     TestSettingsProfile profile(QStringLiteral("remote-audio-rx-seq-restart"));
     QCoreApplication app(argc, argv);
 
+    headlessSpeaker();
     preconnectAudioDoesNotBlockRegisteredReceive();
     lineOutOwnsReceiveWithoutPcPlayback();
     lineOutRequiresConsentWhenPcAudioIsOff();

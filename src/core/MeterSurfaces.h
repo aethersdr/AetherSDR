@@ -68,7 +68,7 @@ inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
     // mis-scaled FWDPWR reading zero suppressed a perfectly correct SWR, and
     // nothing in the inventory said so. A suppressed meter must name its gate.
     {"TX:ALC", "dBFS,Percent", "MeterModel::swAlcChanged",
-     "Phone/CW applet ALC gauge (both Phone and CW panels)", true},
+     "Phone/CW applet ALC gauge (both Phone and CW panels); S-meter applet ALC scale", true},
 
     // The ALC GAIN, a separate quantity from TX:ALC (the post-ALC peak, which sits
     // at the target by definition). Answers "is the ALC holding, and by how much";
@@ -80,7 +80,7 @@ inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
      "Phone applet ALC Gain gauge (when the meter is defined)", true},
 
     {"TX:COMPPEAK", "dB", "MeterModel::compressionChanged",
-     "Phone/CW applet Compression gauge", true},
+     "Phone/CW applet Compression gauge; S-meter applet compression scale", true},
 
     {"TX:MICPEAK", "dBFS", "MeterModel::micPeak()",
      "Phone/CW applet Level gauge", true},
@@ -99,7 +99,7 @@ inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
      "Status bar temperature label; Meter applet", true},
 
     {"RAD:+13.8A", "Volts", "MeterModel::hwTelemetryChanged / supplyVolts()",
-     "Status bar voltage label; Meter applet", true},
+     "Status bar voltage label; Meter applet; S-meter applet Vd scale", true},
 }};
 
 // Look up the registered consumer metadata for a meter. The returned row may

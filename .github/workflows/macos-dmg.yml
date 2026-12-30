@@ -192,7 +192,7 @@ jobs:
           fi
           echo "No Homebrew Qt present; the aqt tree at $QT_ROOT is the only one."
 
-      - name: Cache macOS deps (fftw, portaudio, hidapi)
+      - name: Cache macOS deps (fftw, portaudio, hidapi, OpenSSL)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-macos-deps
         with:
@@ -203,9 +203,8 @@ jobs:
           # bug this change exists to remove.
           key: macos-deps-${{ matrix.label }}-deploy${{ matrix.deploy_target }}-${{ hashFiles('scripts/setup/setup-macos-deps.sh', 'scripts/setup/setup-rtl-deps.sh', 'scripts/setup/rtl-dependencies.json', 'scripts/setup/apply-rtl-patches.py') }}
 
-      # ~8 min cold, then cached until the script or the target changes — the
-      # same deal third_party/qtkeychain already has. That cost buys the DMG a
-      # deployment target that describes the DMG instead of the runner image.
+      # Reruns on the same ref can reuse this cache. Each new release tag
+      # builds cold because it cannot read another tag's cache.
       - name: Build macOS deps at the deployment target
         if: steps.cache-macos-deps.outputs.cache-hit != 'true'
         env:
@@ -501,6 +500,26 @@ jobs:
           mkdir -p build/AetherSDR.app/Contents/Resources
           cp -R third_party/macos-deps/share/aethersdr-rtl-sources build/AetherSDR.app/Contents/Resources/
           python3 tools/check_rtl_package.py build/AetherSDR.app --platform macos
+
+      # The aqt OpenSSL plugin loads both libraries at runtime, so macdeployqt
+      # cannot follow a link to them. The signing job signs every staged dylib.
+      - name: Bundle OpenSSL for Qt
+        run: bash scripts/build/bundle-macos-openssl.sh build/AetherSDR.app
+
+      # Use the staged frameworks and plugins without adding a test executable
+      # to the bundle that goes to the signing job.
+      - name: Assert Qt loads the bundled OpenSSL with TLS 1.3
+        timeout-minutes: 2
+        run: |
+          app="$PWD/build/AetherSDR.app/Contents"
+          probe="$RUNNER_TEMP/TlsCheck.app/Contents"
+          mkdir -p "$probe/MacOS"
+          cp "$app/Info.plist" "$probe/"
+          ln -s "$app/Frameworks" "$app/PlugIns" "$probe/"
+          clang++ -std=c++20 -arch "${{ matrix.arch }}" -F"$QT_ROOT/lib" \
+            -framework QtCore -framework QtNetwork -Wl,-rpath,@executable_path/../Frameworks \
+            scripts/build/assert-macos-tls.cpp -o "$probe/MacOS/assert-macos-tls"
+          "$probe/MacOS/assert-macos-tls"
 
       # The artifact-side half of the pin. Everything upstream of here asserts
       # what we *asked* for; this asserts what the DMG actually carries, which

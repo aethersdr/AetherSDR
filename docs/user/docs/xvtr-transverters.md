@@ -193,11 +193,6 @@ buttons of their own. Common band-name aliases are accepted (for example
 A radio can also advertise which bands it supports, and the band UI follows
 it.
 
-## Known issues
-
-- Selecting a transverter band can put the VFO on the wrong frequency (for example 1317.100 MHz instead of 1296.100 MHz for a 1296 MHz transverter with a 28 MHz IF), and typing the right frequency snaps back ([#6197](https://github.com/aethersdr/AetherSDR/issues/6197)).
-- A band change from a CAT or TCI program onto a transverter band does not recall the band stack, so the saved **XVTA**/**XVTB** antenna port is not selected and the radio can key into the wrong port ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-
 ## See also
 
 - [Radio Setup](./radio-setup.md)

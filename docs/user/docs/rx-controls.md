@@ -35,7 +35,7 @@ with a notice; see [Using the controls on other radios](#using-the-controls-on-o
   the radio's state, including changes made at the radio or by another client.
   Use **Breakin** in the P/CW applet to request a change.
 - **TX badge** — shows whether this slice transmits
-- **Frequency** — double-click to enter directly
+- **Frequency** — double-click to enter directly. Until you start editing, the box follows the slice if something else retunes it
 
 ### Step size
 
@@ -270,13 +270,6 @@ notice** (once per session) before anything is sent. Examples that refuse when
 the radio cannot do them: antenna choices the radio has no port for, WFM,
 CWL, and NR/ANF in a mode where the radio does not offer them. There the **NR cycle** keyboard/controller action goes straight to
 the client NR2 method. See [Supported Radios](./supported-radios.md).
-
-## Known issues
-
-- Programmatic/manual SQL admission across CAT, TCI, controllers, automation
-  and memory recall remains under review
-  ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
-- Switching a slice from DIGU to USB can turn squelch on, silencing the audio until you switch it off ([#3505](https://github.com/aethersdr/AetherSDR/issues/3505)).
 
 ## Troubleshooting
 

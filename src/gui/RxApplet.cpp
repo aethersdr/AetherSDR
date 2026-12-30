@@ -4239,6 +4239,14 @@ void RxApplet::updateFreqLabel()
         return;
     }
 
+    // An open entry box follows the slice until the operator starts editing,
+    // so Enter on an untouched box cannot tune back to the old frequency.
+    if (m_freqStack->currentIndex() == 1 && !m_freqEdit->isModified()
+        && m_freqEdit->selectedText() == m_freqEdit->text()) {
+        m_freqEdit->setText(QString::number(m_slice->frequency(), 'f', 6));
+        m_freqEdit->selectAll();
+    }
+
     long long hz = static_cast<long long>(std::round(m_slice->frequency() * 1e6));
     int mhzPart  = static_cast<int>(hz / 1000000);
     int khzPart  = static_cast<int>((hz / 1000) % 1000);

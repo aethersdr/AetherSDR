@@ -44,7 +44,8 @@ coming from:
 | `● OFFLINE` | No connection (orange dot) |
 | `Connecting…` | A connection attempt is in progress |
 
-The TGXL, PGXL and Antenna Genius applets use the same words. A device that
+The TGXL, PGXL and Antenna Genius applets show a light in their title bars
+instead. A device that
 needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
@@ -79,7 +80,6 @@ Ports**. The ShackSwitch page has a **⚙ Web UI** button that opens the
 device's own web interface. Connection defaults for every device type are
 under [Reference](#reference).
 
-
 The **Elecraft KXPA100** page combines amplifier and optional tuner controls. Click **Use with current radio** to associate it explicitly; this enables its VU/PWR metering and applet frequency context for that radio. TX Controls remains radio-side. The **Advanced** section provides antenna configuration, native backup/restore, faults and memory tools. See [KXPA100 Amplifier and Tuner](./kxpa100-amplifier-control.md).
 
 ### Connecting automatically
@@ -88,8 +88,8 @@ TGXL, PGXL, Antenna Genius and ShackSwitch each have a toggle, **on by
 default**:
 
 - **Connect directly when available** (TGXL, PGXL). Off, the device is
-  controlled through the radio's relay whenever the radio offers one, and its
-  applet shows `RADIO`. A live direct session carries on until it drops.
+  controlled through the radio's relay whenever the radio offers one, and the
+  light in its applet's title bar is yellow. A live direct session carries on until it drops.
 - **Connect automatically** (Antenna Genius, ShackSwitch). These have no
   relay, so off leaves the device offline until you click **Connect**.
 
@@ -164,8 +164,19 @@ Docked in the applet panel it is a compact tile:
   enters operate. A dash means there is no direct connection.
 - One row with **MEffA**, the **Fan** pull-down (STANDARD / CONTEST /
   BROADCAST) and **OPERATE**, above a fixed 2×2 grid of PA/HL and Vac/Vdd.
-- The source indicator (`● DIRECT`, `● RADIO`, `● OFFLINE`) at the end of the
-  readout row.
+
+The light to the right of the applet's name shows how AetherSDR reaches the
+amplifier. Hover over it for the same in words.
+
+| Light | Meaning |
+|---|---|
+| Green, pulsing | Connected directly; it pulses as the amplifier answers |
+| Yellow, pulsing | Relayed through the radio; it pulses as the radio answers |
+| Red, blinking | The amplifier cannot be reached; steady while the radio is disconnected |
+
+A green or yellow light that stops pulsing means the replies have stopped.
+**View → Blink Status Indicator** turns the pulsing and blinking off here and in
+the radio tab; the color stays.
 
 Popped out, or placed on the [Workspace Canvas](./workspace-canvas.md), the applet lays itself out
 like the amplifier's front panel: larger meters, a status strip for each RF
@@ -240,10 +251,23 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   without an announcement. To reach one that discovery cannot see (remote,
   VPN), enter its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
+- The light beside the name in the title bar shows the connection: green when
+  AetherSDR is connected directly to the Antenna Genius, red when it is not. The
+  green light pulses each time the device answers. The red light blinks, except
+  after you click **Disconnect**. Turn off **View → Blink Status Indicator** to
+  hold it steady. Point at the light to read the state.
 - If the Antenna Genius stops answering, AetherSDR closes the connection after
   about 5 seconds. It then reconnects if **Reconnect automatically** is on.
 - The tiles at the top show, for ports **A** and **B**, what the port follows
-  (for example **FLEX**) and its band. The band tile turns red while the port
+  (for example **FLEX**) and its band. Click the upper tile to choose what steers
+  the port's band: **AUTO** (the device detects it), **FLEX**, **BCD**, **P2P** or
+  **MANUAL**, which stays on the band shown. With **MANUAL**, click the band tile
+  below to choose another band. Neither can change while the port transmits.
+- When the device has no band for Port A, for example with **MANUAL** and
+  **None**, the tile shows the radio's band. AetherSDR then recalls Port A's
+  antennas by that band. If Port B is already on that band, choosing **MANUAL**
+  sets Port A to **None** instead, so that both ports are not on one band.
+- The band tile turns red while the port
   transmits, and shows **INHIBIT** when the device keeps the port from
   transmitting, for example because both ports are on one band.
 - Below is a row per antenna. Click **A** or **B** beside a name to select that
@@ -277,8 +301,9 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   skips the initial recall. It retries up to three times, five seconds apart;
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
-- Click a port's top tile to turn the device's detection of that port's band
-  source on or off. The tile shows **AUTO** while it is on.
+- The **Toggle AUTO** shortcuts turn the device's detection of a port's band
+  source on or off. With detection off and no other source chosen, the top tile
+  shows **AUTO (off)**.
 - Screen readers can identify the antenna controls by port. While the applet
   is visible, connection changes, connection errors and changes to a port's
   band or selected antenna are announced.
@@ -307,7 +332,13 @@ the main one.
   connector and PTT source it follows.
 - **Outputs** — output groups and outputs, for an Antenna Genius with an output
   module.
-- **Device** — name, stacking and network settings.
+- **Device** — the units you can connect to, name, stacking and network settings.
+  **Antenna Genius units** lists each unit found on the network and the address
+  saved on the Peripherals page. Select one and click **Connect** to switch to it.
+  Its address replaces the saved one once it connects; AetherSDR asks first if the
+  saved address belongs to a unit not found on the network. A unit that needs an access code must be connected
+  on the Peripherals page the first time. The list stays usable if the connection drops
+  while the window is open.
 - **Advanced** — band protection, in-band port, settings file, reboot and factory
   reset. Band protection inhibits the second port when both are on one band.
   Turn it off for diversity reception, and back on for SO2R.
@@ -392,14 +423,6 @@ per-device toggles (`Peripherals.<id>.AutoConnect`, ids `tgxl`, `pgxl`, `ag`,
 `shackswitch`) and the ACOM, SPE, VK3AMP, KPA1500, RF-KIT and LP-100A connection
 settings live in the `Peripherals` document in `AetherSDR.db`. Access codes
 live only in the OS keychain. See [Settings and Backups](./settings-and-backups.md).
-
-## Known issues
-
-- The AMP applet stays hidden for a PGXL connected directly by its IP address unless the radio also reports the amplifier ([#6010](https://github.com/aethersdr/AetherSDR/issues/6010)).
-- A PGXL reached directly over the internet accepts its access code, shows Connected, then drops straight away ([#6222](https://github.com/aethersdr/AetherSDR/issues/6222)).
-- TUNE can fail on a remote FLEX-8600 while the Genius peripherals are connected in AetherSDR ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
-- MEffA is not restored when AetherSDR starts; turn it on again each session ([#5956](https://github.com/aethersdr/AetherSDR/issues/5956)).
-- The Antenna Genius applet can show a band on Port A that the device did not report, taken from the active slice ([#6151](https://github.com/aethersdr/AetherSDR/issues/6151)).
 
 ## Troubleshooting
 

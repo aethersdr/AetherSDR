@@ -345,12 +345,6 @@ radio never reported as transmitting.
 - Arbitrary extra receivers or panadapters beyond the model’s fixed hardware.
 - Anything a model has not been proven to support: those controls are hidden, dimmed with a reason, or refuse with a notice.
 
-## Known issues
-
-- On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- The IC-9700 panadapter's dBm scale is an estimate. Absolute calibration is still unverified ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
-- In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
-
 ## Troubleshooting
 
 ### The IC-9700 panadapter shows a flat line near the bottom
@@ -358,7 +352,8 @@ radio never reported as transmitting.
 On a quiet band the radio can send a full sweep of zeros. The panadapter leaves
 5 dB below the scope's lowest level so the trace stays visible. Check the RF gain,
 preamp and scope reference level on the radio. If the trace changes when you
-adjust the reference level, the scope is still streaming.
+adjust the reference level, the scope is still streaming. The IC-9700’s dBm
+scale remains an estimate.
 
 ### The radio is currently in use by another client
 

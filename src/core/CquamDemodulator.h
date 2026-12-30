@@ -56,7 +56,8 @@ public:
     void setOutputAvailable(bool available);
     // While the station is keyed the IQ window holds noise, not the station,
     // and the radio mutes its own receive audio: emit nothing, and keep the
-    // decoder state for unkey.
+    // decoder state for unkey. Output stays gated for a short hold after
+    // unkey, so the IQ window's transmit tail is not played.
     void setTransmitting(bool transmitting);
     float maxFreqOffsetHz() const;
 
@@ -73,6 +74,7 @@ public slots:
 
 private slots:
     void checkStall();
+    void endTransmitHold();
 
 private:
     void ensureDsp(int iqRateHz);
@@ -96,6 +98,7 @@ private:
     std::unique_ptr<CquamDsp> m_dsp;
     std::vector<float>        m_audioBuf;
     QTimer*                   m_stallTimer{nullptr};
+    QTimer*                   m_unkeyTimer{nullptr};
     QElapsedTimer             m_lastSamples;
     unsigned long long        m_loggedNonFinite{0};
     QElapsedTimer             m_nonFiniteLogTimer;

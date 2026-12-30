@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QHash>
 #include <QSet>
@@ -9,6 +10,7 @@ namespace AetherSDR {
 struct DxccEntity {
     QString primaryPrefix;   // e.g. "G"; a WAE-only entity keeps cty.dat's '*' ("*IT9")
     QString dxccPrefix;      // the DXCC entity it counts for: "I" for "*IT9", otherwise primaryPrefix
+    QString displayPrefix;   // for people: cty.dat's case, without the '*' ("GM/s")
     QString name;            // e.g. "England"
     QString continent;       // e.g. "EU"
     int     cqZone{0};
@@ -54,6 +56,9 @@ public:
     // Resolve a callsign to the entity cty.dat lists it under, with the matched
     // entry's overrides applied, or nullptr when nothing matches.
     const DxccEntity* entityForCallsign(const QString& callsign) const;
+
+    // Every entity, in no particular order.
+    QList<DxccEntity> entities() const { return m_entityByPrefix.values(); }
 
     int entityCount() const { return m_entityByPrefix.size(); }
     bool isLoaded()   const { return !m_entityByPrefix.isEmpty(); }

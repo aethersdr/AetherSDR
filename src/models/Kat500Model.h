@@ -8,6 +8,7 @@
 #include <QPair>
 #include <functional>
 #include <memory>
+#include <utility>
 
 class QTcpSocket;
 class QSerialPort;
@@ -57,6 +58,7 @@ public:
     bool readMatchStatus();
     bool memorize(int frequencyKhz = 0);
     bool recallFrequency(int frequencyKhz);
+    void setFollowPermit(std::function<bool()> permit) { m_followPermit = std::move(permit); }
     void setFollowTxFrequency(bool enabled);
     bool followTxFrequency() const { return m_followTx; }
     void setEffectiveTxFrequencyHz(qint64 frequencyHz);
@@ -114,6 +116,7 @@ private:
         bool mutation = false;
         bool requiresIdle = true;
         bool requiresZeroRf = false;
+        int followKhz = 0; // Only automatic recalls can be superseded before the write.
     };
     void transportOpened();
     void transportClosed(const QString& reason = {});
@@ -129,7 +132,8 @@ private:
     void fail(const QString& reason);
     void report(const QString& text, bool polling = false);
     bool requestValue(const QByteArray& setter, const QByteArray& getter, std::function<bool(const Kat500::Status&)> verify,
-                      const QString& name, bool allowOff = false);
+                      const QString& name, bool allowOff = false, int followKhz = 0);
+    bool requestFrequency(int frequencyKhz, bool follow);
     void preflight(std::function<void()> ready, bool requireZeroRf = true);
     void readRegion(bool external, int address, int end, std::function<void(QByteArray)> complete);
     void readRegionBlock();
@@ -176,6 +180,7 @@ private:
     bool m_autoReconnect = false;
     bool m_deliberateDisconnect = false;
     bool m_verbose = false;
+    std::function<bool()> m_followPermit;
     bool m_followTx = false;
     std::optional<int> m_followIntentKhz;
     bool m_followIntentAdmitted = false;
