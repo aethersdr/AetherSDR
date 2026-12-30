@@ -43,8 +43,11 @@ ClientCfcApplet::ClientCfcApplet(QWidget* parent)
     };
     m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb,
                          ClientCfc::kDefaultPrecompDb);
-    m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb,
+    m_postGain = makeKnob(tr("Post"), ClientCfc::kMinPostGainDb, ClientCfc::kMaxPostGainDb,
                           ClientCfc::kDefaultPostGainDb);
+    const QString postNote = tr("Gain after the compression and the post-EQ");
+    m_postGain->setToolTip(postNote);
+    m_postGain->setAccessibleDescription(postNote);
     row->addStretch();
     row->addWidget(m_precomp);
     row->addWidget(m_postGain);
@@ -101,12 +104,6 @@ void ClientCfcApplet::syncFromEngine()
         m_precomp->setValue(cfc->precompDb());
         m_postGain->setValue(cfc->postGainDb());
     }
-    // Adjustable either way, so it can be set before Post-EQ is turned on.
-    const QString note = cfc->postEqEnabled()
-        ? tr("Gain after the post-EQ")
-        : tr("Gain after the post-EQ; takes effect when Post-EQ is on");
-    m_postGain->setToolTip(note);
-    m_postGain->setAccessibleDescription(note);
     m_fftLabel->setText(tr("FFT %1\n%2 ms")
                             .arg(cfc->fftSize())
                             .arg(std::lround(cfc->fftSize() * 1000.0 / 48000.0)));

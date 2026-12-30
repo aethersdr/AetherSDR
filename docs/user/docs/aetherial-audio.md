@@ -435,9 +435,9 @@ the curves are straight lines in frequency.
 | **Comp** (per band) | 0 to 20 dB | Compression at that frequency |
 | **EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
 | **Freq** (per band) | 10 to 9990 Hz | Where the band sits |
-| **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
-| **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default on |
-| **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
+| **Pre-comp** | 0 to 36 dB | Compression added at every frequency alike |
+| **Post-EQ** | On / Off | Applies the post-EQ curve after the compression. Off, the voice is brighter with the starting settings. Default on |
+| **Post** | −40 to +20 dB | Gain after everything else, with Post-EQ on or off |
 | **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
 **FFT size and delay.** CFC analyzes your voice in blocks, and every block costs
@@ -461,21 +461,17 @@ The first time you turn CFC on, it starts from settings tuned on speech:
 
 | | 200 Hz | 600 Hz | 1200 Hz | 2200 Hz | 3500 Hz |
 |---|---|---|---|---|---|
-| **Comp** | 8 dB | 8 dB | 13 dB | 15 dB | 16 dB |
-| **EQ** | −5.5 dB | −5.5 dB | −11 dB | −13.5 dB | −14.5 dB |
+| **Comp** | 0 dB | 0 dB | 5 dB | 7 dB | 8 dB |
+| **EQ** | +3.5 dB | +3.5 dB | −2 dB | −4.5 dB | −5.5 dB |
 
-with **Pre-comp** 20 dB, **Post-EQ** on and **Post** −20 dB. They bring loud and
-soft in the lows and mids about 2 dB closer together at a normal microphone level,
-at about the same average loudness. On a very quiet microphone they hardly act, and
-on a hot one they hold back more.
+with **Pre-comp** 28 dB, **Post-EQ** on and **Post** −29 dB. Pre-comp lifts your
+voice to the ceiling, where the compression works, and **Post** takes the lift back
+out. They bring loud and soft in the lows and mids about 2 dB closer together at a
+normal microphone level, at about the same average loudness. On a very quiet
+microphone they hardly act, and on a hot one they hold back more.
 
-These settings belong together: Pre-comp lifts your voice to the ceiling, where the
-compression works, and the post-EQ and **Post** take the lift back out. Double-click
-**Pre-comp** or **Post** to return it to its starting value.
-
-**Pitfall:** switching **Post-EQ** off removes that −20 dB and the post-EQ cuts, so
-with the starting settings your voice comes out about 25 dB louder. Turn
-**Pre-comp** and the **Comp** points down first.
+If you change **Pre-comp**, move **Post** the other way to keep the loudness.
+Double-click either knob to return it to its starting value.
 
 **Pitfall:** CFC raises quiet sound, so room noise between words rises with it, by
 1 to 2.5 dB with the starting settings and by 3 to 4 dB together with Multiband's.

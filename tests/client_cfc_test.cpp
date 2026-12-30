@@ -83,13 +83,13 @@ void testDefaults()
 {
     ClientCfc cfc;
     report("ships off", !cfc.isEnabled());
-    const std::vector<ClientCfc::Band> tuned{{200.0f, 8.0f, -5.5f}, {600.0f, 8.0f, -5.5f},
-                                             {1200.0f, 13.0f, -11.0f}, {2200.0f, 15.0f, -13.5f},
-                                             {3500.0f, 16.0f, -14.5f}};
+    const std::vector<ClientCfc::Band> tuned{{200.0f, 0.0f, 3.5f}, {600.0f, 0.0f, 3.5f},
+                                             {1200.0f, 5.0f, -2.0f}, {2200.0f, 7.0f, -4.5f},
+                                             {3500.0f, 8.0f, -5.5f}};
     report("first-enable profile is the tuned one",
            cfc.bands() == tuned && ClientCfc::defaultBands() == tuned);
-    report("post-EQ on, pre-comp 20 dB, post gain -20 dB",
-           cfc.postEqEnabled() && cfc.precompDb() == 20.0f && cfc.postGainDb() == -20.0f);
+    report("post-EQ on, pre-comp 28 dB, post gain -29 dB",
+           cfc.postEqEnabled() && cfc.precompDb() == 28.0f && cfc.postGainDb() == -29.0f);
     report("FFT size defaults to 2048 (43 ms)", cfc.fftSize() == 2048);
 }
 
@@ -166,6 +166,46 @@ void testDefaultsOnSpeech()
            fmt("%+.2f dB", louder));
 }
 
+// Post-EQ off, or switched off while talking, is another tone and not a jump.
+void testPostEqOffOnSpeech()
+{
+    const std::vector<float> in = speechLike(7.0);
+    const auto run = [&in](std::size_t offAt) {
+        ClientCfc cfc;
+        cfc.prepare(kRate);
+        cfc.setEnabled(true);
+        std::vector<float> out = in;
+        for (std::size_t at = 0; at < out.size(); at += 480) {
+            cfc.setPostEqEnabled(at < offAt);
+            cfc.process(out.data() + at, 480, 1);
+        }
+        return out;
+    };
+    const auto peak = [](const std::vector<float>& x) {
+        float p = 0.0f;
+        for (float v : x) {
+            p = std::max(p, std::fabs(v));
+        }
+        return static_cast<double>(p);
+    };
+    const auto power = [](const std::vector<float>& x) {
+        double p = 0.0;
+        for (float v : x) {
+            p += static_cast<double>(v) * v;
+        }
+        return p;
+    };
+    const std::vector<float> on = run(in.size());
+    const std::vector<float> off = run(0);
+    const std::vector<float> switched = run(in.size() / 480 / 2 * 480);
+    const double louder = 10.0 * std::log10(power(off) / power(on));
+    const double higher = 20.0 * std::log10(std::max(peak(off), peak(switched)) / peak(on));
+    report("post-EQ off changes the loudness of speech by less than 3 dB",
+           std::fabs(louder) < 3.0 && on != off, fmt("%+.2f dB", louder));
+    report("and its peak by no more than 6 dB, also when switched while talking", higher < 6.0,
+           fmt("%+.2f dB", higher));
+}
+
 void testUnityAndDelay()
 {
     for (int fft : {2048, 4096, 8192, 16384}) {
@@ -238,6 +278,11 @@ void testPostEq()
     gained->setPostEqEnabled(true);
     gained->setPostGainDb(3.0f);
     const double gGain = steadyGainDb(*gained, 1000.0, 0.01);
+    auto alone = makeCfc(2048, plus6);
+    alone->setPostGainDb(-30.0f);
+    const double gAlone = steadyGainDb(*alone, 1000.0, 0.01);
+    report("post gain works with post-EQ off", std::fabs(gAlone + 30.0) < 0.2,
+           fmt("%+.2f dB", gAlone));
     report("post-EQ off ignores its curve", std::fabs(gOff) < 0.1, fmt("%+.2f dB", gOff));
     report("post-EQ on applies it", std::fabs(gOn - 6.0) < 0.2, fmt("%+.2f dB", gOn));
     report("post gain adds to it", std::fabs(gGain - 9.0) < 0.2, fmt("%+.2f dB", gGain));
@@ -264,13 +309,13 @@ void testRangeLimits()
     cfc.setPrecompDb(-5.0f);
     const float preLow = cfc.precompDb();
     cfc.setPrecompDb(std::numeric_limits<float>::quiet_NaN());
-    report("pre-comp clamps to 0..20 dB; NaN becomes the default",
-           preHigh == 20.0f && preLow == 0.0f && cfc.precompDb() == ClientCfc::kDefaultPrecompDb);
+    report("pre-comp clamps to 0..36 dB; NaN becomes the default",
+           preHigh == 36.0f && preLow == 0.0f && cfc.precompDb() == ClientCfc::kDefaultPrecompDb);
 
     cfc.setPostGainDb(30.0f);
     const float gainHigh = cfc.postGainDb();
-    cfc.setPostGainDb(-30.0f);
-    report("post gain clamps to -20..+20 dB", gainHigh == 20.0f && cfc.postGainDb() == -20.0f);
+    cfc.setPostGainDb(-50.0f);
+    report("post gain clamps to -40..+20 dB", gainHigh == 20.0f && cfc.postGainDb() == -40.0f);
 
     cfc.setBands({{20000.0f, 50.0f, 50.0f}, {1.0f, -3.0f, -50.0f}});
     const auto clamped = cfc.bands();
@@ -396,6 +441,7 @@ int main()
 {
     testDefaults();
     testDefaultsOnSpeech();
+    testPostEqOffOnSpeech();
     testUnityAndDelay();
     testPerBandGain();
     testPostEq();

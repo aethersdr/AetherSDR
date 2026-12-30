@@ -55,14 +55,16 @@ public:
     static constexpr float kMaxHz = 9990.0f;
     static constexpr float kMaxCompDb = 20.0f;
     static constexpr float kMaxEqDb = 20.0f;
-    static constexpr float kMaxPrecompDb = 20.0f;
+    static constexpr float kMaxPrecompDb = 36.0f;
+    static constexpr float kMinPostGainDb = -40.0f;
     static constexpr float kMaxPostGainDb = 20.0f;
     // The first-enable profile, with defaultBands(). Pre-comp lifts ordinary
-    // speech to the ceiling, where the compression works; the post-EQ and Post
-    // take the lift back out, so Post-EQ is on.
-    static constexpr float kDefaultPrecompDb = 20.0f;
+    // speech to the ceiling, where the compression works, and Post takes the
+    // lift back out. The post-EQ is balanced around speech, so that switching it
+    // off changes the tone and hardly the loudness.
+    static constexpr float kDefaultPrecompDb = 28.0f;
     static constexpr bool kDefaultPostEq = true;
-    static constexpr float kDefaultPostGainDb = -20.0f;
+    static constexpr float kDefaultPostGainDb = -29.0f;
 
     struct Band {
         float hz{1000.0f};
@@ -98,6 +100,7 @@ public:
     float precompDb() const noexcept;
     void setPostEqEnabled(bool on) noexcept;
     bool postEqEnabled() const noexcept;
+    // Works with Post-EQ on or off. WDSP applies it only while its post-EQ runs.
     void setPostGainDb(float db) noexcept;
     float postGainDb() const noexcept;
 

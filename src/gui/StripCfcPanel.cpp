@@ -129,16 +129,18 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     };
     m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb,
                          ClientCfc::kDefaultPrecompDb);
-    m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb,
+    m_postGain = makeKnob(tr("Post"), ClientCfc::kMinPostGainDb, ClientCfc::kMaxPostGainDb,
                           ClientCfc::kDefaultPostGainDb);
+    const QString postNote = tr("Gain after the compression and the post-EQ");
+    m_postGain->setToolTip(postNote);
+    m_postGain->setAccessibleDescription(postNote);
     row->addWidget(m_precomp);
     row->addWidget(m_postGain);
 
     m_postEq = new QPushButton(tr("Post-EQ"));
     m_postEq->setCheckable(true);
     ThemeManager::instance().applyStyleSheet(m_postEq, kToggleStyle);
-    m_postEq->setToolTip(tr("Apply the post-EQ curve and the Post gain after compression. With the "
-                            "starting settings, your voice is about 25 dB louder without them."));
+    m_postEq->setToolTip(tr("Apply the post-EQ curve after compression"));
     row->addWidget(m_postEq);
 
     auto* fftColumn = new QVBoxLayout;
@@ -247,12 +249,6 @@ void StripCfcPanel::syncControlsFromEngine()
         m_postEq->setChecked(cfc->postEqEnabled());
         m_fft->setValue(fftIndex(cfc->fftSize()));
     }
-    // Adjustable either way, so it can be set before Post-EQ is turned on.
-    const QString note = cfc->postEqEnabled()
-        ? tr("Gain after the post-EQ")
-        : tr("Gain after the post-EQ; takes effect when Post-EQ is on");
-    m_postGain->setToolTip(note);
-    m_postGain->setAccessibleDescription(note);
     updateFftLabel(cfc->fftSize());
     if (m_curve->selectedBand() < 0) {
         m_curve->setSelectedBand(0);

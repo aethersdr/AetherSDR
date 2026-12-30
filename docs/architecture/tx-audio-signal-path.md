@@ -87,8 +87,9 @@ together with the CFC's.
 The CFC starts from its own profile, not WDSP's `create_txa()` one. That one
 never reached the ceiling at any microphone level tried, so it did not compress:
 it was a treble boost of up to 9.6 dB with peaks 6 dB higher. The default
-Pre-comp of 20 dB brings ordinary speech to the ceiling, and the post-EQ with a
-Post gain of -20 dB takes the lift back out. On 24 development voices it brought
+Pre-comp of 28 dB brings ordinary speech to the ceiling, and a Post gain of
+-29 dB takes the lift back out; unlike in WDSP, Post works with the post-EQ off
+too. On 24 development voices it brought
 loud and soft in the lows and mids about 2 dB closer at a normal level, with
 loudness -0.2 dB and peaks -0.5 dB on average. It hardly acts on a very quiet
 microphone and holds back more on a hot one, and it lifts quiet sounds and room
