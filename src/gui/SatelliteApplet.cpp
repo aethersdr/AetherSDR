@@ -575,10 +575,25 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
         if (!m_store.busy() && !m_store.lastError().isEmpty() && m_local.newestEpoch().isNull()) {
             status = m_store.lastError();
         }
+    } else if (m_list && !m_list->outOfDate.isEmpty() && m_list->passes.isEmpty()) {
+        // Every satellite's elements are too old (or dated ahead of the
+        // clock) to give a pass or a frequency that could be trusted.
+        status = tr("Orbit data is out of date, so no passes are shown. It is fetched again when there is a connection.");
     } else if (!shown) {
         status = tr("No passes to show");
     } else if (m_list && m_list->newestEpoch.isValid() && m_list->newestEpoch.daysTo(now) >= 7) {
         status = tr("Orbit data is %1 days old").arg(m_list->newestEpoch.daysTo(now));
+    }
+    if (m_problem.isEmpty() && m_list && !m_list->outOfDate.isEmpty() && !m_list->passes.isEmpty()) {
+        // Some are missing from the list above: say which, so that a
+        // satellite that is simply not there is not taken for "no pass today".
+        QStringList names = m_list->outOfDate.mid(0, kOutOfDateNames);
+        const int more = static_cast<int>(m_list->outOfDate.size() - names.size());
+        if (more > 0) {
+            names << tr("%n more", nullptr, more);
+        }
+        const QString missing = tr("Not shown, orbit data out of date: %1").arg(names.join(QStringLiteral(", ")));
+        status = status.isEmpty() ? missing : status + QLatin1Char('\n') + missing;
     }
     if (m_status->text() != status) {
         m_status->setText(status);

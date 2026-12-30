@@ -147,6 +147,36 @@ void testPasses()
     SatPassList old = list();
     old.newestEpoch = at("03:00:00").addDays(-9);
     a.applyList(old, at("03:40:00"));
+    {
+        // Satellites whose elements are too old to use are not in the list.
+        // The applet must say so, or they look like "no pass today".
+        SatPassList some = list();
+        some.outOfDate = QStringList{"AO-7", "FO-29"};
+        a.applyList(some, at("03:40:00"));
+        check("satellites left out for old orbit data are named",
+              text(a, "satelliteStatus") == "Not shown, orbit data out of date: AO-7, FO-29"
+                  && text(a, "satelliteName") == "RS-44", text(a, "satelliteStatus"));
+        some.outOfDate = QStringList{"A", "B", "C", "D", "E", "F"};
+        a.applyList(some, at("03:40:00"));
+        check("past four names the rest are counted",
+              text(a, "satelliteStatus") == "Not shown, orbit data out of date: A, B, C, D, 2 more",
+              text(a, "satelliteStatus"));
+        SatPassList none;
+        none.at = at("03:40:00");
+        none.outOfDate = QStringList{"RS-44", "ISS"};
+        a.applyList(none, at("03:40:00"));
+        check("when every satellite's data is out of date it says that, not that there are no passes",
+              text(a, "satelliteName") == "<hidden>" && text(a, "satelliteStatus").startsWith("Orbit data is out of date")
+                  && !text(a, "satelliteStatus").contains("No passes"), text(a, "satelliteStatus"));
+        SatPassList old = list();
+        old.newestEpoch = at("03:40:00").addDays(-9);
+        old.outOfDate = QStringList{"AO-7"};
+        a.applyList(old, at("03:40:00"));
+        check("with ageing data as well, both are said",
+              text(a, "satelliteStatus") == "Orbit data is 9 days old\nNot shown, orbit data out of date: AO-7",
+              text(a, "satelliteStatus"));
+    }
+    a.applyList(old, at("03:40:00"));
     check("old orbit data is called out", text(a, "satelliteStatus") == "Orbit data is 9 days old",
           text(a, "satelliteStatus"));
 

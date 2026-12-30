@@ -43,6 +43,7 @@ public:
     // Also the test seams: `now` is this computer's clock.
     void refresh(const QDateTime& now);
     void applyList(const SatPassList& list, const QDateTime& now);
+    static constexpr int kOutOfDateNames = 4;   // named in the status line; the rest are counted
     void updateDisplay(const QDateTime& now);
     void onTick(const QDateTime& now);
 

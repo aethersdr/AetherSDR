@@ -117,6 +117,18 @@ applet open: it asks again after 30 minutes.
 The saved orbit data is a week old or more, so times may be off. Connect to
 the internet with the applet open and it fetches a fresh copy.
 
+### The applet says "Not shown, orbit data out of date"
+
+The saved orbit data for the satellites it names is more than 30 days old,
+or is dated more than a day ahead of this computer's clock. Passes and
+frequencies worked out from it could be minutes and kilohertz out, so
+AetherSDR leaves those satellites off the list. When that is true of every
+satellite, the applet says **Orbit data is out of date, so no passes are
+shown**.
+
+Connect to the internet with the applet open and it fetches a fresh copy. If
+the message stays, check this computer's date.
+
 ### A satellite I expect is missing
 
 It isn't in the list, or it isn't in the orbit data. Add it to your own
