@@ -3,6 +3,7 @@
 #include "ScopedChildWidget.h"
 #include "GuardedSlider.h"
 #include "ComboStyle.h"
+#include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
 #include "Theme.h"
 #include "TwoToneTuneGate.h"
@@ -151,6 +152,8 @@ TxApplet::TxApplet(QWidget* parent)
     buildUI();
 
 }
+
+TxApplet::~TxApplet() = default;
 
 void TxApplet::buildUI()
 {
@@ -343,7 +346,6 @@ void TxApplet::buildUI()
     // ── APD button + Active / Cal / Avail indicators ────────────────────────
     {
         auto* row = new QHBoxLayout;
-        row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(4);
 
         m_apdBtn = new QPushButton("APD");
@@ -361,13 +363,13 @@ void TxApplet::buildUI()
         row->addWidget(m_apdBtn, 2);  // 40%
 
         // Inset container for APD diagnostic status words
-        m_apdDiagInset = new QWidget;
-        m_apdDiagInset->setFixedHeight(22);
-        m_apdDiagInset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        m_apdDiagInset->setObjectName("atuInset");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_apdDiagInset, "#atuInset { background: {{color.background.0}}; border: 1px solid {{color.background.1}}; border-radius: 3px; }"
+        auto* inset = new QWidget;
+        inset->setFixedHeight(22);
+        inset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        inset->setObjectName("atuInset");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(inset, "#atuInset { background: {{color.background.0}}; border: 1px solid {{color.background.1}}; border-radius: 3px; }"
             "#atuInset QLabel { border: none; background: transparent; }");
-        auto* insetLayout = new QHBoxLayout(m_apdDiagInset);
+        auto* insetLayout = new QHBoxLayout(inset);
         insetLayout->setContentsMargins(4, 0, 4, 0);
         insetLayout->setSpacing(2);
 
@@ -385,7 +387,7 @@ void TxApplet::buildUI()
         insetLayout->addWidget(m_calInd);
         insetLayout->addWidget(m_availInd);
 
-        row->addWidget(m_apdDiagInset, 3);  // 60%
+        row->addWidget(inset, 3);  // 60%
 
         m_apdRow = new QWidget;
         m_apdRow->setLayout(row);
@@ -912,6 +914,7 @@ void TxApplet::setRadioModel(RadioModel* radio)
         disconnect(c);
     }
     m_txOutputConnections.clear();
+    m_predistortionAvailability.reset();
     m_txController.reset();
     m_radioModel = radio;
     m_forwardPowerRequiresSmoothing = !radio || !radio->isConnected()
@@ -919,6 +922,14 @@ void TxApplet::setRadioModel(RadioModel* radio)
     m_forwardPowerScaleFollowsBandRating = radio && radio->isConnected()
         && !radio->backendCapabilities().txPowerBands.isEmpty();
     if (radio) {
+        m_predistortionAvailability = std::make_unique<ControlAvailabilityRegistry>(*radio);
+        for (QLabel* indicator : {m_activeInd, m_calInd, m_availInd}) {
+            m_predistortionAvailability->registerRestriction(
+                indicator, tr("The radio does not report DPD calibration or active correction status."),
+                [](bool, const RadioCapabilities& caps) {
+                    return !caps.predistortionControl || caps.predistortionControl->hasDiagnostics;
+                });
+        }
         m_capabilitiesConnection = connect(
             radio, &RadioModel::capabilitiesChanged, this,
             [this](bool connected, const RadioCapabilities& caps) {
@@ -982,9 +993,6 @@ void TxApplet::refreshPredistortionControl(bool connected, const RadioCapabiliti
             QAccessibleEvent ev(m_apdBtn, QAccessible::NameChanged);
             QAccessible::updateAccessibility(&ev);
         }
-    }
-    if (m_apdDiagInset) {
-        m_apdDiagInset->setVisible(hasDiagnostics);
     }
     updateApdVisibility();
     syncAtuIndicators();

@@ -12,6 +12,10 @@
 #include "TestSettingsProfile.h"
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QVariantMap>
@@ -40,6 +44,8 @@ struct IcomStreamTestAccess {
 };
 
 struct IcomCivBackendTestAccess {
+    static inline std::vector<QPointer<IcomSession>> sessions;
+
     static std::vector<std::vector<std::uint8_t>> captureCivFrames(
         IcomCivBackend& backend,
         std::vector<std::vector<std::uint8_t>>& rawPackets)
@@ -97,6 +103,7 @@ struct IcomCivBackendTestAccess {
                         bool keepStartup = false)
     {
         backend.m_session = std::make_unique<IcomSession>();
+        sessions.emplace_back(backend.m_session.get());
         backend.m_session->setCivAddress(busAddress);
         backend.m_model = &unknownModel();
         backend.m_deviceName = QStringLiteral("Test Icom");
@@ -386,9 +393,8 @@ void testSupportedFlagshipsLifecycle(std::uint8_t modelId, const char* label)
         check(caps.predistortionControl.has_value()
                   && caps.predistortionControl->label == QStringLiteral("DPD")
                   && !caps.predistortionControl->hasDiagnostics
-                  && !caps.predistortionControl->hasExternalSampler
                   && caps.predistortionControl->confirmedReadback,
-              "confirmed 16 67 publishes DPD capability without Flex diagnostics or sampler");
+              "confirmed 16 67 publishes DPD capability without Flex diagnostics");
         check(txSpy.count() == 1, "initial 16 67 00 emits one TransmitDelta");
         const TransmitDelta initial = txSpy.takeFirst().at(0).value<TransmitDelta>();
         check(initial.apdEnabled == std::optional<bool>(false)
@@ -485,6 +491,19 @@ void testSupportedFlagshipsLifecycle(std::uint8_t modelId, const char* label)
         check(countFrame(IcomCivBackendTestAccess::outboundFrames(backend), cmdSetDpd(bus, true)) == 1,
               "write FA refusal does not retry 16 67 01");
 
+        // FA has no command header. A late refusal can arrive while the
+        // confirmation read is the only outstanding request.
+        IcomCivBackendTestAccess::resetScheduler(backend);
+        backend.requestTransmitControl({Field::ApdEnabled, true});
+        IcomCivBackendTestAccess::pump(backend, 50);
+        IcomCivBackendTestAccess::inject(backend, makeAck(bus, true));
+        IcomCivBackendTestAccess::pump(backend, 50);
+        check(containsFrame(IcomCivBackendTestAccess::outboundFrames(backend), cmdReadDpd(bus)),
+              "DPD confirmation read is in flight for the late refusal");
+        IcomCivBackendTestAccess::inject(backend, makeAck(bus, false));
+        check(backend.capabilities().predistortionControl.has_value() && txSpy.isEmpty(),
+              "late FA leaves confirmed support intact without publishing a new state");
+
         // Unsolicited front-panel toggle ON then OFF converges cleanly.
         IcomCivBackendTestAccess::inject(backend, makeDpdReply(bus, {0x01}, kBroadcastAddress));
         check(txSpy.count() == 1
@@ -515,6 +534,13 @@ void testSupportedFlagshipsLifecycle(std::uint8_t modelId, const char* label)
         check(backend.profileMap().value(QStringLiteral("dpd")).toMap()
                   .value(QStringLiteral("support")).toString() == QStringLiteral("unknown"),
               "reconnect starts with unknown DPD support until fresh readback arrives");
+        IcomCivBackendTestAccess::inject(backend, makeDpdReply(bus, {0x01}));
+        backend.disconnectRadio();
+        const QVariantMap disconnected = backend.profileMap().value(QStringLiteral("dpd")).toMap();
+        check(disconnected.value(QStringLiteral("support")).toString() == QStringLiteral("unknown")
+                  && !disconnected.value(QStringLiteral("confirmedEnabled")).isValid()
+                  && disconnected.value(QStringLiteral("readbackAgeMs")).toLongLong() == -1,
+              "explicit disconnect retires the session's DPD support and readback");
     }
 }
 
@@ -560,8 +586,14 @@ void testTxAppletButtonRenamingAndConfirmation()
     check(apdBtn->text() == QStringLiteral("DPD")
               && apdBtn->accessibleName() == QStringLiteral("DPD pre-distortion"),
           "confirmed IC-7610 renames APD button to DPD");
-    check(!diagInset->isVisible(),
-          "Flex Active/Cal/Avail diagnostic inset is hidden for Icom DPD");
+    const auto indicators = diagInset->findChildren<QLabel*>();
+    check(diagInset->isVisible() && indicators.size() == 3
+              && std::ranges::all_of(indicators, [](const QLabel* label) {
+                     return label->isVisible() && !label->isEnabled()
+                         && label->accessibleDescription().contains(QStringLiteral("DPD"))
+                         && label->toolTip() == label->accessibleDescription();
+                 }),
+          "Icom Active/Cal/Avail stay visible with an accessible reason for unavailability");
     check(!radio.transmitModel().apdConfigurable(),
           "TransmitModel::apdConfigurable stays false for Icom DPD");
     check(!apdBtn->isChecked(), "DPD button starts unchecked after 16 67 00");
@@ -612,7 +644,11 @@ void testTxAppletButtonRenamingAndConfirmation()
     applet.setRadioSideDspAvailable(true);
     QApplication::processEvents();
     check(apdBtn->isVisible() && apdBtn->text() == QStringLiteral("APD")
-              && diagInset->isVisible() && apdBtn->isChecked(),
+              && diagInset->isVisible() && apdBtn->isChecked()
+              && std::ranges::all_of(indicators, [](const QLabel* label) {
+                     return label->isEnabled()
+                         && !label->accessibleDescription().contains(QStringLiteral("DPD"));
+                 }),
           "Flex APD preserves APD label, Active/Cal/Avail inset, and checked state");
 }
 
@@ -629,6 +665,10 @@ int main(int argc, char** argv)
     testSupportedFlagshipsLifecycle(0x98, "IC-7610");
     testSupportedFlagshipsLifecycle(0xB2, "IC-7760");
     testTxAppletButtonRenamingAndConfirmation();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(std::ranges::all_of(IcomCivBackendTestAccess::sessions,
+                              [](const QPointer<IcomSession>& session) { return session.isNull(); }),
+          "all retired sessions were destroyed before the test exits");
 
     if (g_failed == 0) {
         std::printf("\nAll Icom DPD tests passed.\n");

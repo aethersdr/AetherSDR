@@ -334,8 +334,10 @@ tracks front-panel changes, and follows radio-forced off transitions when you
 switch to a mode other than SSB, SSB-D, AM or AM-D, an unadjusted band, or a
 frequency outside the adjusted range, without replaying a saved client
 preference. DPD calibration stays on the radio. The IC-7851 does not have
-native DPD, and older IC-7610 firmware that refuses the query leaves the
-control hidden.
+native DPD. If older IC-7610 firmware refuses the initial query, AetherSDR
+does not offer DPD. After a successful read, a later refusal leaves the last
+confirmed state in place and polling continues. DPD control follows Icom's
+CI-V guides and has not been verified on IC-7610 or IC-7760 hardware.
 
 On the IC-7851, the attenuator offers **OFF** and 3 dB steps through 21 dB.
 The meters use the radio's 200 W power scale, 30 dB compression scale and

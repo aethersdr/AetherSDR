@@ -1102,6 +1102,7 @@ add_test(NAME icom_dual_receiver_test COMMAND icom_dual_receiver_test)
 # #7370: Icom native DPD (CI-V 16 67) codec, backend state machine, and TxApplet UI.
 add_executable(icom_dpd_test
     tests/icom_dpd_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13581,6 +13582,7 @@ set_tests_properties(net_scheduler_modes_test PROPERTIES
 
 # Injected serial transport and backend only: no sockets, serial ports or RF.
 add_executable(kxpa100_tx_controls_test tests/kxpa100_tx_controls_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kxpa100_tx_controls_test PRIVATE src tests)
@@ -13589,6 +13591,7 @@ add_test(NAME kxpa100_tx_controls_test COMMAND kxpa100_tx_controls_test)
 set_tests_properties(kxpa100_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(kat500_tx_controls_test tests/kat500_tx_controls_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kat500_tx_controls_test PRIVATE src tests)
@@ -13611,6 +13614,7 @@ set_tests_properties(band_applet_test PROPERTIES
 
 add_executable(tx_applet_power_reconciliation_test
     tests/tx_applet_power_reconciliation_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13632,6 +13636,7 @@ set_tests_properties(tx_applet_power_reconciliation_test PROPERTIES
 # generator. Same link set as tx_applet_power_reconciliation_test.
 add_executable(two_tone_tune_gate_test
     tests/two_tone_tune_gate_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13653,6 +13658,7 @@ set_tests_properties(two_tone_tune_gate_test PROPERTIES
 # Same link set as two_tone_tune_gate_test; no socket, nothing keyed.
 add_executable(tx_output_metering_test
     tests/tx_output_metering_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>

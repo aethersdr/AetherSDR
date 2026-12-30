@@ -7,6 +7,7 @@
 #include "models/TxController.h"
 
 #include <QVector>
+#include <memory>
 
 class QMenu;
 class QPushButton;
@@ -19,6 +20,7 @@ namespace AetherSDR {
 
 class AtuPreTuneDialog;
 class BandPlanManager;
+class ControlAvailabilityRegistry;
 class RadioModel;
 class SliceModel;
 struct RadioCapabilities;
@@ -33,6 +35,7 @@ class TxApplet : public QWidget {
 
 public:
     explicit TxApplet(QWidget* parent = nullptr);
+    ~TxApplet() override;
 
     void setTransmitModel(TransmitModel* model);
     void setTunerModel(TunerModel* tuner);
@@ -143,7 +146,7 @@ private:
     QPushButton* m_atuBtn{nullptr};
     QPushButton* m_memBtn{nullptr};
     QPushButton* m_apdBtn{nullptr};
-    QWidget*     m_apdDiagInset{nullptr};
+    std::unique_ptr<ControlAvailabilityRegistry> m_predistortionAvailability;
     QWidget*     m_apdRow{nullptr};
 public:
     // The APD/DPD row has one owner combining Flex's dynamic `apdConfigurable`

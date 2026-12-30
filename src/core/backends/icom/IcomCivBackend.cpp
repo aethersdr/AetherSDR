@@ -512,7 +512,6 @@ RadioCapabilities IcomCivBackend::capabilities() const
             QStringLiteral("DPD pre-distortion"),
             QStringLiteral("Toggle radio digital pre-distortion"),
             false,
-            false,
             true};
     } else {
         c.predistortionControl = std::nullopt;
@@ -1283,6 +1282,7 @@ void IcomCivBackend::disconnectRadio()
     m_tunerCycleRunning = false;
     m_tunerPollsToSkip = 0;
     m_radioDialLocked.reset();
+    resetDpdState();
     m_nrEnableSent = m_nbEnableSent = m_anfEnableSent = m_mnEnableSent = -1;
     m_voxEnableSent = m_monitorSent = -1;
     m_repeaterToneOn.reset();
@@ -3177,23 +3177,13 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_tunerPollsToSkip = kTunerRetrySlots - 1;
         }
     }
-    if (dpdReadNg && observation == IcomCivScheduler::Observation::Accepted) {
-        if (m_dpdSupport != DpdSupportState::Unavailable) {
-            const bool wasConfirmed = (m_dpdSupport == DpdSupportState::Confirmed);
-            m_dpdSupport = DpdSupportState::Unavailable;
-            m_dpdEnabled.reset();
-            m_dpdRequested.reset();
-            m_dpdConfirmedAtMs = -1;
-            m_confirmedState.remove(QStringLiteral("dpd"));
-            qCInfo(lcIcomTx)
-                << "CI-V 16 67 (DPD) refused by radio (FA); marking DPD unavailable for this session";
-            if (wasConfirmed) {
-                publishCapabilities();
-                TransmitDelta d;
-                d.apdEnabled = false;
-                emit transmitChanged(d);
-            }
-        }
+    // FA has no command header. Once the radio has answered 16 67, even a
+    // refusal attributed to a read cannot disprove support or confirm OFF.
+    if (dpdReadNg && observation == IcomCivScheduler::Observation::Accepted
+        && m_dpdSupport == DpdSupportState::Unknown) {
+        m_dpdSupport = DpdSupportState::Unavailable;
+        qCInfo(lcIcomTx)
+            << "CI-V 16 67 (DPD) refused by radio (FA); marking DPD unavailable for this session";
     }
     const bool dpdWriteNg = frame.isNg() && !dpdReadNg
         && observation == IcomCivScheduler::Observation::Accepted

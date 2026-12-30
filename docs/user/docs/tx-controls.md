@@ -37,11 +37,12 @@ These controls operate the radio. External Elecraft tuners have their own applet
   **External APD**: pick a sampler-port input via the sub-menu so the radio
   can train its predistortion against the output of an external linear
   amplifier rather than its own PA.
-  On supported Icom radios, the button is labeled **DPD**, follows the radio's
-  confirmed enable state without FlexRadio's Active/Cal/Avail indicators or
-  External APD setup page, and operates in SSB, SSB-D, AM and AM-D; the radio
-  turns DPD off on unsupported modes, unadjusted bands or frequencies outside
-  the adjusted range.
+  On supported Icom radios, **DPD** shows the last enable state the radio
+  confirmed. **Active**, **Cal** and **Avail** stay dimmed because the radio
+  does not report calibration or active correction status. The **External APD**
+  setup page is unavailable. DPD works in SSB, SSB-D, AM and AM-D. The radio
+  can turn DPD off in other modes, on unadjusted bands or outside the
+  adjusted frequency range.
 
 
 Hover **RF Pwr** or **SWR** for a floating badge with the exact value

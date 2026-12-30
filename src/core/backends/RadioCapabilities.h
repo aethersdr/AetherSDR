@@ -844,7 +844,6 @@ struct RadioCapabilities {
         QString accessibleName{QStringLiteral("APD pre-distortion")};
         QString description{QStringLiteral("Toggle adaptive pre-distortion")};
         bool hasDiagnostics = true;
-        bool hasExternalSampler = true;
         bool confirmedReadback = false;
     };
     std::optional<PredistortionControl> predistortionControl;
