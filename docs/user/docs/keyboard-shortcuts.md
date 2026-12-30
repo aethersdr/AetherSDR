@@ -88,7 +88,7 @@ The editor lists many more actions that ship **unbound**. They are grouped by ca
 | Tuning | Step size, Tune Lock, **Center Lock Active Slice** |
 | Slice | Next / Previous Slice, Select Slice A–H, Copy Slice A to B / B to A, Swap Slices A and B, New Slice, Close Active Slice, Make Active Slice TX, Cycle TX Slice, Split Toggle, Split Up 1 kHz / 5 kHz / 10 kHz, RX Antenna 1–4 and Next RX Antenna, Diversity RX |
 | Band | Band jumps (160 m to 2 m), Band Up / Down, Band Stack Up / Down (the bookmarks in the current band, wrapping) |
-| Mode | USB, LSB, CW, CWL, AM, SAM, FM, NFM, DFM, DIGU, DIGL, RTTY; Mode Up / Down; RTTY Decoder |
+| Mode | USB, LSB, CW, CWL, AM, SAM, FM, NFM, DFM, DIGU, DIGL, RTTY, RAD2; Mode Up / Down; RTTY Decoder |
 | Audio | Master Volume Up / Down (±5 from the level of the path you are hearing, auto-repeat), Master Mute, Mute All Slices, Squelch, Binaural RX |
 | AGC | AGC mode cycle, AGC-T up/down, RF Gain up/down |
 | DSP | NB, NR, NRL, NRS, RNN, NRF, ANF, APF, WNB, NR2, NR4, RN2, DFNR, NNR, MNR, BNR, NR Cycle, TNF global toggle; NB / NR / ANF / APF / WNB Level Up / Down |

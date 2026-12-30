@@ -45,7 +45,9 @@ You can also turn RAD2 on:
 - from **Tools → FreeDV Reporter...**, by double-clicking a station. AetherSDR tunes to it and selects RAD2;
 - by clicking a FreeDV spot on the panadapter;
 - with a quick mode button on the [VFO flag](./vfo-widget.md). Right-click the button while the radio offers RAD2 to assign it. A button already set to **RADE** selects RAD2;
-- with a MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem**. See [MIDI Controller Mapping](./midi-controller-mapping.md).
+- with a MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem** or **Mode RAD2**. See [MIDI Controller Mapping](./midi-controller-mapping.md);
+- with a [keyboard shortcut](./keyboard-shortcuts.md). **RAD2** has no key until you assign one, and **Mode Up** and **Mode Down** stop at it while the radio offers it;
+- from a [Net Scheduler](./net-scheduler.md) preset.
 
 The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. With it off, they only tune.
 
@@ -54,6 +56,10 @@ The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. 
 To transmit in RAD2, make its slice the **TX slice**. If TX is on another slice, you transmit there in that slice's mode, while the RAD2 slice keeps receiving.
 
 RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. While the RAD2 slice is the TX slice, the mic level slider and level gauge in the P/CW applet are for that microphone, whatever the mic source. When TX is on another slice, they go back to the selected source. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2, and the [voice keyer](./dvk-panel.md) isn't available while the TX slice is in RAD2.
+
+RAD2 sends only your microphone. TX Playback, [AetherModem](./aethermodem-packet-radio.md), the WSPR beacon and NAVTEX don't transmit while the TX slice is in RAD2. Choose another mode for them.
+
+If you select RAD2, or make its slice the TX slice, while you are already transmitting, AetherSDR stops the transmission. Key again to transmit in RAD2.
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends almost at once, without the end-of-over signal.
 
@@ -91,7 +97,7 @@ Logging and control programs have no name for RAD2, so they see it as a digital 
 | **TS-2000** | `9` |
 | **Flex** | `20` with `ZZ` commands |
 
-- A CAT program that sets the same mode again leaves the slice in RAD2. A TCI program that sets `digu` switches it to DIGU.
+- A CAT or TCI program that sets the same mode again leaves the slice in RAD2. To use DIGU, select it in AetherSDR.
 - Programs that take receive audio from the RAD2 slice through TCI or DAX get the audio RAD2 plays, not the signal on the band. That is silence while nothing is decoded. To decode another digital mode, use DIGU. The slice's mute and volume don't change this audio.
 - A program can key RAD2, but what goes out is your microphone, not the program's audio. If a TCI program asks to send its own audio, AetherSDR doesn't transmit, and the status bar says that the program **didn't transmit**. Use another mode, such as DIGU, for that program.
 - A filter width set through Rigctld always keeps the whole signal. TCI and the other CAT dialects can set a filter that is too narrow.
@@ -137,6 +143,21 @@ If the status bar said **RAD2 is not available** when you connected, the radio d
 Another program, usually a second copy of AetherSDR, already provides RAD2. The mode list still shows RAD2, but your slice goes back to its earlier mode if you select it.
 
 Disconnect the other program. The status bar says **RAD2 is available** when you can use it, and you don't need to reconnect. If two copies connect at the same moment, it can take a few seconds until one of them has it.
+
+### The status bar says "RAD2 could not start"
+
+The part of AetherSDR that encodes and decodes RADE didn't start, or is still stuck from the last time. The slice goes back to its earlier mode.
+
+1. Select RAD2 again.
+2. If the message comes back, restart AetherSDR.
+
+### "RAD2 sends only the microphone"
+
+Something tried to transmit its own audio, such as a recording or a packet, while the TX slice was in RAD2. AetherSDR didn't transmit. Put the TX slice in another mode and try again.
+
+### The status bar says "Transmit stopped: RAD2 can't take over"
+
+You were already transmitting when the slice went into RAD2, or when it became the TX slice. AetherSDR stopped the transmission. Key again.
 
 ### The status bar says "RAD2 stopped transmitting"
 
