@@ -312,8 +312,11 @@ These status reports do not start a transmission or send a PTT command.
 
 **TX Off Delay (ms):** in the **Timings (in ms)** group of
 **Settings → Radio Setup... → Transmit** keeps the radio transmitting for that
-many milliseconds after you release PTT, so the end of your last word is not
-cut off. Enter 0 to 2000 (2 seconds); 0 turns it off and is the default. AetherSDR stores
+many milliseconds after you release PTT, to give the end of your last word time
+to go out. How much is enough depends on the radio and the microphone; for a
+Hermes-Lite 2, start with 100 (see
+[Releasing PTT](./hermes-lite-2.md#releasing-ptt)). Enter 0 to 2000 (2 seconds);
+0 turns it off and is the default. AetherSDR stores
 the value on this computer, not on the radio.
 
 - It applies in voice modes only (USB, LSB, AM, FM, NFM). CW, digital modes,
@@ -327,7 +330,8 @@ the value on this computer, not on the radio.
 - Pressing PTT again during the delay continues the same transmission.
 - While [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) is working on
   your voice, AetherSDR adds its delay (about 60 ms) by itself, also when this
-  setting is 0. The microphone is silent for that part. If you tune, change
+  setting is 0. That covers AetherVoice only, not the delay of the radio's own
+  audio path. The microphone is silent for that part. If you tune, change
   mode, band or transmit slice, recall a memory or press **TUNE** during a delay
   that includes this part, the radio unkeys first, and the rest goes ahead.
 - The radio stays keyed, and **MOX** stays lit, until the delay ends. What

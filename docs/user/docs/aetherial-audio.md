@@ -557,9 +557,12 @@ While it is on:
   it: the peaks rise a little in such a filter. AetherVoice still works well
   there, and AetherSDR does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
-  of a second. So that your last word is not cut off, AetherSDR keeps the radio
-  keyed about 60 ms longer when you release PTT. It sends nothing you say after
-  the release. This needs the **PC** mic and PTT handled by AetherSDR
+  of a second. To make up for that, AetherSDR keeps the radio keyed about 60 ms
+  longer when you release PTT. It sends nothing you say after the release. This
+  covers only AetherVoice's own delay: on a Hermes-Lite 2 the end of your last
+  word can still be cut, with AetherVoice on or off (see
+  [Releasing PTT](./hermes-lite-2.md#releasing-ptt)). The longer hold needs the
+  **PC** mic and PTT handled by AetherSDR
   (see [TX off delay](./tx-controls.md#tx-off-delay)). With a PTT switch wired to
   the radio, or TCI PTT, hold the key a moment longer yourself.
 - It does the job of the Compressor's **Phase** knob, so Phase stands by and
