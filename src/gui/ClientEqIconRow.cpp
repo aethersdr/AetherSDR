@@ -1,4 +1,5 @@
 #include "ClientEqIconRow.h"
+#include "core/ThemeManager.h"
 #include "ClientEqCurveWidget.h"
 #include "core/AudioEngine.h"
 
@@ -25,7 +26,7 @@ public:
         if (row->m_colors) {
             // As high as the row, whose height the window scales, and no
             // background of the page behind the rounded cell.
-            setStyleSheet(QStringLiteral("background: transparent;"));
+            ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
             setMinimumWidth(24);
             setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         } else {

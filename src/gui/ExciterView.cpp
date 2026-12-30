@@ -37,7 +37,6 @@ ExciterView::ExciterView(QWidget* parent)
 {
     m_voiceBars.fill(kFloorDb);
     m_addedBars.fill(kFloorDb);
-    setAccessibleName(tr("What the Exciter adds to your voice"));
     setToolTip(tr("Your voice hangs under the line, low tones left and high tones right. What the "
                   "Exciter adds to it rises over the line. Drag the two marks to tune Body and "
                   "Clarity."));

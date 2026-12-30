@@ -35,7 +35,6 @@ ReverbView::ReverbView(QWidget* parent)
     : StageView(parent)
 {
     m_voice.fill(kSilentDb);
-    setAccessibleName(tr("Your voice in the room"));
     setToolTip(tr("A look into the room: your voice starts at the opening and travels inward, wall "
                   "by wall, until it has faded. The times on the floor say how long after you "
                   "spoke."));

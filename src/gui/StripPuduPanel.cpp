@@ -61,7 +61,7 @@ QWidget* makeBracketLabel(const QString& text, bool light)
     // centreline. It needs only the height of its own text.
     w->setMaximumHeight(20);
     if (light) {
-        w->setStyleSheet(QStringLiteral("background: transparent;"));
+        ThemeManager::instance().applyStyleSheet(w, "QWidget { background: transparent; }");
     }
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
@@ -112,6 +112,7 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent, StageLook l
     // ── Logo (big in the editor) ────────────────────────────────
     if (light) {
         m_view = new ExciterView;
+        m_view->setAccessibleName(tr("What the Exciter adds to your voice"));
         root->addWidget(m_view, 1);
         // Through the knobs, so that both show the same and save alike.
         connect(m_view, &ExciterView::bodyTuneChanged, this,

@@ -49,6 +49,7 @@ StripReverbPanel::StripReverbPanel(AudioEngine* engine, QWidget* parent)
     root->addWidget(titleBar);
 
     m_view = new ReverbView;
+    m_view->setAccessibleName(tr("Your voice in the room"));
     root->addWidget(m_view, 1);
     m_stateTimer = new QTimer(this);
     m_stateTimer->setInterval(kStateMs);
