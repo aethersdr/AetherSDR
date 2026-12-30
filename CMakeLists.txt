@@ -1799,6 +1799,10 @@ set(GUI_SOURCES
     src/gui/map/WeatherRadarPlaybackItem.cpp
     src/gui/map/WeatherRadarSource.cpp
     src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/PathForecastCaption.cpp
+    src/gui/PathForecastController.cpp
+    src/gui/PathForecastFeature.cpp
+    src/gui/PathForecastTable.cpp
     src/gui/PskReporterMapDialog.cpp
     src/gui/GpsLocationDialog.cpp
     src/gui/GpsSkyPlot.cpp

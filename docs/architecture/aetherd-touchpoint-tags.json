@@ -701,6 +701,30 @@
   "split": "",
   "confidence": "high"
  },
+ "core/PathForecastHistory.h": {
+  "tag": "ui-support",
+  "note": "Plain data and distance limit of the path forecast; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/PathForecastSettings.h": {
+  "tag": "ui-support",
+  "note": "Reads and writes the path forecast settings object; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/PathForecastView.h": {
+  "tag": "ui-support",
+  "note": "Words, solar inputs, and table of the path forecast map layer; computes only, no radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/PathForecastWeights.h": {
+  "tag": "ui-support",
+  "note": "Loads the trained path forecast from a local file; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
  "core/PathReportCollector.h": {
   "tag": "ui-support",
   "note": "Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state",

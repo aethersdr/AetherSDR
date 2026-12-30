@@ -27,6 +27,7 @@ class PskReporterClient;
 class RadioModel;
 class TransmitModel;
 class WsprSpotFeed;
+class PathForecastFeature;
 class PathReportCollector;
 struct PskReporterSpot;
 
@@ -122,6 +123,7 @@ private:
     // reports, shown alongside PSK Reporter's.
     QPointer<WsprSpotFeed> m_wsprFeed;
     QCheckBox* m_collectReportsCheck{nullptr};
+    PathForecastFeature* m_pathForecast{nullptr};
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};
     MapDisplayWidget*   m_mapView{nullptr};

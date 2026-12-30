@@ -15743,6 +15743,17 @@ target_include_directories(path_report_collector_test PRIVATE src tests)
 target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
 
+# What the map's forecast layer says and shows: words, solar fallback, places,
+# the weights file, shared settings, heat placement, and the table by keyboard.
+add_executable(path_forecast_view_test
+    tests/path_forecast_view_test.cpp
+    src/gui/PathForecastTable.cpp
+    src/gui/map/PathForecastHeat.cpp)
+target_include_directories(path_forecast_view_test PRIVATE src tests)
+target_link_libraries(path_forecast_view_test PRIVATE aethercore Qt6::Core Qt6::Gui
+    Qt6::Widgets Qt6::Test)
+add_test(NAME path_forecast_view_test COMMAND path_forecast_view_test)
+
 # M4 waveform/file-transfer admission, wire encoding and staged export validation.
 add_executable(file_transfer_control_test tests/file_transfer_control_test.cpp)
 target_include_directories(file_transfer_control_test PRIVATE src tests)

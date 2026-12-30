@@ -757,7 +757,7 @@ the no-op is an explicit, assertable signal.
 | `setValue` | slider / scrollbar / spinbox | integer (or number for double-spin) |
 | `wheel` | any visible widget | one wheel notch: `-1` or `1` |
 | `setText` | `QLineEdit` | the text (side-effect-free — does **not** submit) |
-| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** only) | text, including empty; a changed value marks the field modified without committing |
+| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** and AetherMap's **Forecast destination**) | text, including empty; a changed value marks the field modified without committing |
 | `commit` | the same opted-in field | no value; emits `editingFinished` on a later event-loop turn, preserving the modified flag |
 | `submit` | `QLineEdit` | optional text, then fires `returnPressed` (retune / login / send) |
 | `setCurrentText` | `QComboBox` (item text) / `QTabBar` (tab label, case-insensitive — reaches deferred setup-dialog tabs) | text |

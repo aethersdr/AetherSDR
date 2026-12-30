@@ -1,5 +1,6 @@
 #include "PskReporterMapDialog.h"
 #include "GuardedSlider.h"
+#include "PathForecastFeature.h"
 #include "PropagationSeverity.h"
 #include "PskBeaconLevelPolicy.h"
 #include "CanonIndicators.h"
@@ -920,6 +921,9 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     reportsForm->addRow(m_collectReportsCheck);
     sections->addWidget(reportsBox);
 
+    m_pathForecast = new PathForecastFeature(this);
+    sections->addWidget(m_pathForecast->controls());
+
     auto* mapBox = new QGroupBox(tr("Map"), controls);
     QFormLayout* mapForm = formFor(mapBox);
     mapForm->addRow(m_globeCheck);
@@ -1103,11 +1107,12 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     }
     // Creation order differs from display order; keep keyboard navigation
     // following the sidebar from the beacon down through the overlays.
-    const QList<QWidget*> tabOrder = {
+    const QList<QWidget*> tabOrder = QList<QWidget*>{
         m_beaconCallsign, m_beaconGrid, m_beaconBand, m_beaconPower,
         m_beaconTone, m_beaconLevel, m_beaconButton, m_queryCallsign,
         m_bandCombo, m_modeCombo, m_lookbackCombo, m_allCallsignsCheck,
-        m_activeMonitorsCheck, m_collectReportsCheck, m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
+        m_activeMonitorsCheck, m_collectReportsCheck}
+        + m_pathForecast->tabOrder() + QList<QWidget*>{m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
         m_cityLightsCheck, m_cityLightsBrightness, m_cityLightsFaintLights,
         m_cityLightsWarmth, m_weatherRadarCheck, m_radarRegionChecks[3], m_radarRegionChecks[0], m_radarRegionChecks[1], m_radarRegionChecks[2], m_radarCoverageCheck, m_radarLegendCheck, m_radarLegendTopCheck, m_weatherRadarPlayButton,
         m_weatherRadarHistoryCombo, m_weatherRadarSpeedSlider};
@@ -1182,6 +1187,8 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         m_mapView->setCityLightsBrightness(percent);
     });
     mapLayout->addWidget(m_mapView, 1);
+    mapLayout->addWidget(m_pathForecast->tablePanel());
+    m_pathForecast->attach(m_mapView, m_propForecast);
 
     connect(m_pathsCheck, &QCheckBox::toggled, this, [this](bool on) {
         writePskSetting("showPaths", on);
@@ -2075,6 +2082,7 @@ void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector
     connect(collector, &PathReportCollector::enabledChanged,
             m_collectReportsCheck, &QCheckBox::setChecked);
     m_collectReportsCheck->show();
+    m_pathForecast->setCollector(collector);
 }
 
 PskReporterMapDialog::~PskReporterMapDialog()
@@ -3059,6 +3067,7 @@ void PskReporterMapDialog::showEvent(QShowEvent* event)
         m_propForecast->fetchDetail();
         updateBandConditions();
     }
+    m_pathForecast->setWindowOpen(true);
     if (!m_started) {
         m_started = true;
         restartClients();
@@ -3076,6 +3085,7 @@ void PskReporterMapDialog::done(int result)
     m_globalClient->stop();
     m_mapView->setWeatherRadarVisible(false);
     m_mapView->setRadarCoverageVisible(false);
+    m_pathForecast->setWindowOpen(false);
     m_started = false;
     CanonWindow::done(result);
 }

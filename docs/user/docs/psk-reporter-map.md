@@ -32,6 +32,7 @@ If the [WSPR receiver](./wspr-receiver.md) is running on your radio and **SpotHu
 | **Mode:** | All, FT8, FT4, WSPR, JS8, CW, PSK, RTTY, SSB or Other |
 | **Lookback:** | 15 min, 30 min, 1 hour, 2 hours, 4 hours or 8 hours |
 | **Active monitors** | Also show stations that are monitoring and reporting right now |
+| **Keep my report history** | Save who reported your signal for the [path forecast](#path-forecast), even while the map is closed |
 | **Globe** | Switch between the flat map and an interactive 3D globe |
 | **Paths** | Draw great-circle paths between the stations in each report |
 | **Day/night** | Shade the part of the world that is in darkness |
@@ -39,6 +40,24 @@ If the [WSPR receiver](./wspr-receiver.md) is running on your radio and **SpotHu
 Reports arrive from PSK Reporter's live feed, backed up by periodic polling, and are cached so the map is not empty when you reopen it. Markers are colored by mode; the legend is in the status bar at the bottom. Hover or click a marker for a card with the station's details.
 
 When a band-conditions forecast is available, a **Band conditions** group appears below Reports.
+
+### Path forecast
+
+**Path forecast** colors the map by the chance that your signal is reported from each place, for one band and one UTC hour. It is off by default, works on the flat map and the globe, and never tunes or keys the radio.
+
+The trained forecast does not come with AetherSDR yet. Without it, the area below the map says which file is missing and where it belongs.
+
+1. Make sure the map knows your station: enter your **Grid:** under **WSPR beacon**, or connect a radio with GPS.
+2. Tick **Show forecast**.
+3. Choose **Band:** and **Hour (UTC):**. They change the picture only.
+4. Click the map to choose a destination, or type a grid locator (`PM95`) or coordinates (`35.7, 139.7`) in **To:** and press **Enter**. Clicking a station marker still opens its card, and double-clicking still zooms.
+
+A dotted great-circle path runs to the destination and a headline names its best band and hours. The table below the map has the chance in percent for nine bands and the next 24 hours, with the best opening outlined; an empty cell means under 1%. Choose a cell with a click or the arrow keys to show that band and hour on the map. Screen readers get each cell's band, hour and percent.
+
+- The chance is that **one typical active receiver** there reports you during that hour, at about 0.2 W. The forecast was trained on WSPR beacons, so voice needs a much stronger signal than these numbers suggest.
+- Places within 500 km of you have no forecast.
+- It learns your antenna and location from reports of your own signal. Tick **Keep my report history** in the **Reports** group to save them on this computer for 30 days. Until then you get a general forecast. The group says which one you have.
+- It uses the solar flux and the A and K indices from **View → Propagation Conditions**. It assumes quiet conditions for values it does not have, and says so. During a geomagnetic storm (K index 5 or more) it warns that the forecast is less certain.
 
 ### Moving around the map
 
@@ -123,7 +142,7 @@ The beacon refuses to start when the TX slice is in RAD2 (RADE digital voice), t
 
 ### Saved settings
 
-All map choices (callsign, filters, layers, weather sources, playback history and speed, light settings, beacon fields) are saved with the PSK Reporter preferences and restored next time.
+All map choices (callsign, filters, layers, weather sources, playback history and speed, light settings, beacon fields) are saved with the PSK Reporter preferences and restored next time. The path forecast keeps its band, destination and on/off state, but not its hour.
 
 ## Troubleshooting
 
