@@ -26,6 +26,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions>
+#include <QPainter>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QToolTip>
@@ -664,6 +665,54 @@ private slots:
         const QDateTime observation = QDateTime::currentDateTimeUtc();
         QTRY_VERIFY(globe.showWeatherRadarPlaybackFrame(rain, observation, world));
         QTRY_VERIFY(center().blue() > 180 && center().green() < 80);
+    }
+
+    void forecastHeatGlobeIsTheRightWayRound()
+    {
+        if (!qEnvironmentVariableIsSet("AETHERSDR_TEST_RADAR_GL")) {
+            QSKIP("Opt in with AETHERSDR_TEST_RADAR_GL=1 and a native GUI platform");
+        }
+        InstalledRadarNetwork network;
+        GlobeMapView globe;
+        globe.resize(600, 400);
+        globe.show();
+        QTRY_VERIFY(globe.isValid());
+        globe.cancelTileRequests();
+        globe.setDayNightTerminatorVisible(false);
+        globe.m_cameraDistance = 2.0F;
+        globe.m_atlas.fill(Qt::black);
+        globe.m_atlasDirty = true;
+
+        // North west red, north east green, south west blue, south east clear;
+        // white north of 66.5 degrees.
+        QImage heat(256, 256, QImage::Format_ARGB32_Premultiplied);
+        heat.fill(Qt::transparent);
+        {
+            QPainter painter(&heat);
+            painter.fillRect(0, 0, 128, 128, Qt::red);
+            painter.fillRect(128, 0, 128, 128, Qt::green);
+            painter.fillRect(0, 128, 128, 128, Qt::blue);
+            painter.fillRect(0, 0, 256, 64, Qt::white);
+        }
+        globe.setForecastHeat(heat, QRectF(-kRadarMercatorExtent, -kRadarMercatorExtent,
+                                           kRadarWorldWidth, kRadarWorldWidth));
+        const auto colorAt = [&globe](double lat, double lon, int dx, int dy) {
+            globe.m_navigation.reset(lat, lon);
+            globe.m_visibleDetailKeys.clear();
+            const QImage frame = globe.grabFramebuffer();
+            const qreal scale = frame.devicePixelRatio();
+            return frame.pixelColor(qRound(frame.width() / 2 + dx * scale),
+                                    qRound(frame.height() / 2 + dy * scale));
+        };
+        QTRY_COMPARE(colorAt(0, 0, -30, -30), QColor(Qt::red));
+        QCOMPARE(colorAt(0, 0, 30, -30), QColor(Qt::green));
+        QCOMPARE(colorAt(0, 0, -30, 30), QColor(Qt::blue));
+        QCOMPARE(colorAt(0, 0, 30, 30), QColor(Qt::black));
+        QCOMPARE(colorAt(65, -60, 0, 0), QColor(Qt::red));
+        QCOMPARE(colorAt(68, -60, 0, 0), QColor(Qt::white));
+
+        globe.setForecastHeat({}, {});
+        QCOMPARE(colorAt(0, 0, -30, -30), QColor(Qt::black));
     }
 
     void cityLightsFlatWrapAndOpacity()

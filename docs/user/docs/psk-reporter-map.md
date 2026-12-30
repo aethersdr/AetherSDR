@@ -43,7 +43,7 @@ When a band-conditions forecast is available, a **Band conditions** group appear
 
 ### Path forecast
 
-**Path forecast** colors the map by the chance that your signal is reported from each place, for one band and one UTC hour. It is off by default, draws on the flat map, and never tunes or keys the radio.
+**Path forecast** colors the map by the chance that your signal is reported from each place, for one band and one UTC hour. It is off by default, draws on the flat map and the globe, and never tunes or keys the radio.
 
 The trained forecast does not come with AetherSDR yet. Without it, the area below the map says which file is missing and where it belongs.
 

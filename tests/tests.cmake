@@ -4399,6 +4399,7 @@ set(_weather_radar_loading_cases
         changingRegionsRetiresPreviousProduct
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
+        forecastHeatGlobeIsTheRightWayRound
         cityLightsFlatWrapAndOpacity
         flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
