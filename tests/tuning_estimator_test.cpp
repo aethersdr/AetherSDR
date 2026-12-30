@@ -960,6 +960,14 @@ void testRttyModel()
     indicator.setSlice(native.slice);
     check(native.slice && !native.slice->rttyMarkRelative() && indicator.reading().state == State::Hidden,
           "a carrier-referenced FSK receiver supplies no mark or shift for the two-tone indicator");
+    native.source->carrierRelative = false;
+    emit native.radio.capabilitiesChanged(true, native.source->capabilities());
+    check(indicator.reading().rtty && indicator.reading().state == State::NoSignal,
+          "a mark-relative capability restores the indicator without another slice report");
+    native.source->carrierRelative = true;
+    emit native.radio.capabilitiesChanged(true, native.source->capabilities());
+    check(indicator.reading().state == State::Hidden,
+          "a late carrier-relative capability immediately hides the two-tone indicator");
 
     ModelFixture f;
     if (!f.slice) {

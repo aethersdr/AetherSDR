@@ -650,6 +650,7 @@ signals:
     void daxChannelChanged(int ch);
     void rttyMarkChanged(int hz);
     void rttyShiftChanged(int hz);
+    void rttyPassbandChanged();
     void diglOffsetChanged(int hz);
     void diguOffsetChanged(int hz);
 

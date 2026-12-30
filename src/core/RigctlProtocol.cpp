@@ -2,6 +2,7 @@
 #include "CwxLocalKeyer.h"
 #include <utility>
 #include "LogManager.h"
+#include "backends/RadioCapabilities.h"
 #include "models/HostCwTextKeyer.h"
 #include "models/ModeVocabulary.h"
 #include "models/PanadapterModel.h"
@@ -24,13 +25,37 @@ namespace AetherSDR {
 
 namespace {
 
+static bool sliceOffersMode(const SliceModel* slice, const QString& mode)
+{
+    return slice->mode() == mode || slice->modeList().contains(mode, Qt::CaseInsensitive);
+}
+
 // An explicit AM-D selection has no equivalent on a receiver without DATA
 // over AM. Reject it before changing the slice, its filter or split state.
 static bool packetAmUnavailable(const SliceModel* slice, const QString& token)
 {
     return slice && token.compare(QLatin1String("PKTAM"), Qt::CaseInsensitive) == 0
-        && slice->mode() != QLatin1String("DAM")
-        && !slice->modeList().contains(QLatin1String("DAM"), Qt::CaseInsensitive);
+        && !sliceOffersMode(slice, QStringLiteral("DAM"));
+}
+
+// Keep the base vocabulary available before connection. Only advertise
+// additional native modes where the addressed receiver can select them.
+static QStringList hamlibModes(const SliceModel* slice, const RadioCapabilities* txCaps = nullptr)
+{
+    static const QStringList base{"USB", "LSB", "CW", "CWR", "AM", "AMS", "FM", "PKTUSB", "PKTLSB", "RTTY"};
+    if (!slice || (txCaps && !txCaps->canTransmit)) {
+        return base;
+    }
+    const auto available = [slice, txCaps](const QString& mode) {
+        return sliceOffersMode(slice, mode) && (!txCaps || !modeIsReceiveOnly(*txCaps, mode));
+    };
+    QStringList modes = base;
+    if (available(QStringLiteral("WFM")) || available(QStringLiteral("WBFM"))) {
+        modes.append(QStringLiteral("WFM"));
+    }
+    if (available(QStringLiteral("RTTYR"))) { modes.append(QStringLiteral("RTTYR")); }
+    if (available(QStringLiteral("DAM"))) { modes.append(QStringLiteral("PKTAM")); }
+    return modes;
 }
 
 static bool isVfoName(const QString& s)
@@ -432,6 +457,14 @@ QString RigctlProtocol::hamlibToSmartSDR(const QString& token, const QString& cu
     return map.value(wire, "USB");
 }
 
+QStringList RigctlProtocol::transmitModes() const
+{
+    const SliceModel* slice = clientSplitActive() ? currentTxSlice() : currentSlice();
+    if (!slice) { return hamlibModes(nullptr); }
+    const RadioCapabilities caps = m_model->backendCapabilities();
+    return hamlibModes(slice, &caps);
+}
+
 // Hamlib mode flag values (from hamlib/rig.h RIG_MODE_*)
 int RigctlProtocol::hamlibModeFlag(const QString& mode)
 {
@@ -707,11 +740,13 @@ QString RigctlProtocol::processCommand(const QString& cmd)
             return vfoList + '\n';
         }
         if (name == "get_modes") {
-            static const QString kModes =
-                QStringLiteral("USB LSB CW CWR AM AMS FM PKTUSB PKTLSB RTTY");
-            if (m_extended)
-                return QStringLiteral("get_modes:\nModes: %1\n").arg(kModes) + rprt(0);
-            return kModes + "\n";
+            QStringList modes = hamlibModes(currentSlice());
+            modes.append(transmitModes());
+            modes.removeDuplicates();
+            if (m_extended) {
+                return QStringLiteral("get_modes:\nModes: %1\n").arg(modes.join(' ')) + rprt(0);
+            }
+            return modes.join(' ') + '\n';
         }
 
         // FM / repeater commands
@@ -959,14 +994,14 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
     QString hamlibMode = parts[0].toUpper();
 
     if (hamlibMode == "?") {
-        static const QString kModes =
-            QStringLiteral("USB LSB CW CWR AM AMS FM PKTUSB PKTLSB RTTY");
-        if (m_extended)
-            return QStringLiteral("set_mode:\nModes: %1\nPassbands: 0\n").arg(kModes) + rprt(0);
+        const QString modes = (wantsTxVfo ? transmitModes() : hamlibModes(slice)).join(' ');
+        if (m_extended) {
+            return QStringLiteral("set_mode:\nModes: %1\nPassbands: 0\n").arg(modes) + rprt(0);
+        }
         // Hamlib's rigctld ends the bare mode list with RPRT 0 too. Clients
         // that read the list until RPRT (WaveLogGate's QSY path) otherwise
         // wait out their own timeout on every call.
-        return kModes + "\n" + rprt(0);
+        return modes + "\n" + rprt(0);
     }
 
     // VFOB/SUB addresses the split TX slice (see cmdSetFreq) — enable split on
@@ -1813,10 +1848,14 @@ QString RigctlProtocol::cmdDumpState()
 {
     // Mimic rigctld --model=2 (NET rigctl) output.
     // WSJT-X and fldigi parse this to discover rig capabilities.
-    // Frequency range and mode set match FLEX-8600 fw v1.4.0.0 (30 kHz – 54 MHz).
-    // Mode flags: AM=0x1, CW=0x2, USB=0x4, LSB=0x8, RTTY=0x10, FM=0x20,
-    //             CWR=0x80, AMS=0x200, PKTLSB=0x400, PKTUSB=0x800
-    // Combined: 0x4|0x8|0x2|0x80|0x1|0x20|0x10|0x200|0x800|0x400 = 0xEBF
+    // The frequency range follows FLEX-8600 fw v1.4.0.0 (30 kHz – 54 MHz).
+    const auto modeMask = [](const QStringList& modes) {
+        int mask = 0;
+        for (const QString& mode : modes) { mask |= hamlibModeFlag(mode); }
+        return mask;
+    };
+    const int rx = modeMask(hamlibModes(currentSlice()));
+    const int tx = modeMask(transmitModes());
 
     // Protocol v1 dump_state matching Hamlib 4.6.5 netrigctl_open().
     // Every field must be present or WSJT-X times out waiting for data.
@@ -1825,16 +1864,15 @@ QString RigctlProtocol::cmdDumpState()
     dump += "2\n";                       // rig model = NET rigctl
     dump += "0\n";                       // ITU region
     // RX range
-    dump += "30000.000000 54000000.000000 0xebf -1 -1 0x40000003 0x3\n";
+    dump += QStringLiteral("30000.000000 54000000.000000 0x%1 -1 -1 0x40000003 0x3\n").arg(rx, 0, 16);
     dump += "0 0 0 0 0 0 0\n";          // end RX range
     // TX range
-    dump += "30000.000000 54000000.000000 0xebf 1 100000 0x40000003 0x3\n";
+    dump += QStringLiteral("30000.000000 54000000.000000 0x%1 1 100000 0x40000003 0x3\n").arg(tx, 0, 16);
     dump += "0 0 0 0 0 0 0\n";          // end TX range
     // Tuning steps
-    dump += "0xebf 1\n";
-    dump += "0xebf 10\n";
-    dump += "0xebf 100\n";
-    dump += "0xebf 1000\n";
+    for (const int step : {1, 10, 100, 1000}) {
+        dump += QStringLiteral("0x%1 %2\n").arg(rx | tx, 0, 16).arg(step);
+    }
     dump += "0 0\n";                     // end tuning steps
     // Filters
     dump += "0x2 500\n";

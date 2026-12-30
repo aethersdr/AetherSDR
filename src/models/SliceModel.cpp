@@ -301,18 +301,24 @@ void SliceModel::setFilterWidth(int low, int high)
 
 void SliceModel::setRxFilterControl(const RxFilterControl& control)
 {
-    m_rttyCarrierLowCutHz = control.rttyCarrierLowCutHz;
+    const bool passbandChanged = m_rttyCarrierLowCutHz != control.rttyCarrierLowCutHz;
     const bool available = control.presets.isEmpty();
-    if (m_adaptiveFilterAvailable == available) {
+    if (!passbandChanged && m_adaptiveFilterAvailable == available) {
         return;
     }
-    m_adaptiveFilterAvailable = available;
+    m_rttyCarrierLowCutHz = control.rttyCarrierLowCutHz;
     const QPointer<SliceModel> alive(this);
-    if (!available) {
-        setAdaptiveFilterEnabled(false);
-    }
-    if (alive) {
+    if (m_adaptiveFilterAvailable != available) {
+        m_adaptiveFilterAvailable = available;
+        if (!available) {
+            setAdaptiveFilterEnabled(false);
+            if (!alive) { return; }
+        }
         emit adaptiveFilterAvailabilityChanged();
+    }
+    // A capability change does not confirm a mode, filter or tone value.
+    if (alive && passbandChanged && m_rttyCarrierLowCutHz == control.rttyCarrierLowCutHz) {
+        emit rttyPassbandChanged();
     }
 }
 

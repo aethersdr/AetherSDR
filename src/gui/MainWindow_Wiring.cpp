@@ -6,13 +6,13 @@
 #include "MainWindow.h"
 #include "models/CquamModel.h"
 #include "core/ThemeManager.h"
-#include "models/ModeVocabulary.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
 #include "Kpa500IndicatorState.h"
 #include "StatusIndicator.h"
 #include "StatusBarMessageOverlay.h"
 #include "models/CwDecodeSettings.h"
+#include "models/ModeVocabulary.h"
 #include "PeripheralAuthStore.h"
 #include "core/backends/AutoRfGainControl.h"
 #include "core/ClientDisplaySettings.h"
@@ -2665,12 +2665,16 @@ void MainWindow::onSliceAdded(SliceModel* s)
         pushSliceOverlay(s);
         if (s->sliceId() == m_activeSliceId) refreshRttyDecodeState();
     });
-    connect(s, &SliceModel::rttyShiftChanged, this, [this, s](int) {
+    const auto refreshRttyPassband = [this, s] {
         pushSliceOverlay(s);
         if (s->sliceId() == m_activeSliceId) {
             refreshRttyDecodeState();
             pushRxFilterCutoffsToEq();
         }
+    };
+    connect(s, &SliceModel::rttyShiftChanged, this, refreshRttyPassband);
+    connect(s, &SliceModel::rttyPassbandChanged, this, [s, refreshRttyPassband] {
+        if (isRttyMode(s->mode())) { refreshRttyPassband(); }
     });
 
     connect(s, &SliceModel::ritChanged, this, [this, s](bool, int) { pushSliceOverlay(s); });

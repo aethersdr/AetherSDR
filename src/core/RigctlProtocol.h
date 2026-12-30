@@ -155,6 +155,7 @@ private:
     QString rprt(int code) const;
 
     // Mode conversion tables
+    QStringList transmitModes() const;
     static int     hamlibModeFlag(const QString& mode);
 
     RadioModel* m_model;

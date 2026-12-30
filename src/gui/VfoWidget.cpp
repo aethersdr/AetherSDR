@@ -3784,17 +3784,11 @@ void VfoWidget::updateExtendedDspVisibility()
     m_nrfBtn->setVisible(!isFm && shown);
 }
 
-// The one owner of the radio-side DSP buttons' visibility. Each button is its
-// cached mode eligibility ANDed with the capability, so the two mode recompute
-// sites and setHasRadioSideDsp() cannot disagree about who won.
-//
-// Note the asymmetry with updateExtendedDspVisibility() above: that one derives
-// mode itself, which is safe because its three callers agreed on the rule once
-// #2177 unified them. These six do NOT have an agreed rule — see the comment on
-// m_*ModeOk in the header — so mode stays where it is computed and only the
-// capability is applied here.
+// Mode changes, full refreshes and late capabilities share the auto-notch rule.
 void VfoWidget::applyRadioSideDspVisibility()
 {
+    const QString mode = m_slice->mode();
+    const bool autoNotch = isVoiceMode(mode) && !isFmRfMode(mode);
     const auto controls = m_radioModel && m_radioModel->isConnected()
         ? m_radioModel->backendCapabilities().receiveDspControl : std::nullopt;
     using Feature = ReceiveDspControl::Feature;
@@ -3810,13 +3804,13 @@ void VfoWidget::applyRadioSideDspVisibility()
     // Flex the blanker is still the radio's — see
     // RadioCapabilities::hasHostNoiseBlanker.
     m_nbBtn->setVisible(m_nbModeOk && supplied(Feature::Nb, m_hasRadioSideDsp || m_hasHostNoiseBlanker));
-    m_anfBtn->setVisible(m_anfModeOk && supplied(Feature::Anf, m_hasRadioSideDsp));
+    m_anfBtn->setVisible(autoNotch && supplied(Feature::Anf, m_hasRadioSideDsp));
     // The LMS/FFT three carry a SECOND capability on top of the first. A radio
     // can run its own DSP without running FlexRadio's — see
     // RadioCapabilities::hasLmsNoiseFilters.
     m_nrlBtn->setVisible(m_nrlModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
-    m_anflBtn->setVisible(m_anflModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
-    m_anftBtn->setVisible(m_anftModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
+    m_anflBtn->setVisible(autoNotch && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
+    m_anftBtn->setVisible(autoNotch && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
     m_mnBtn->setVisible(m_mnModeOk && supplied(Feature::ManualNotch, m_hasRadioSideDsp && m_hasManualNotch));
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
 }
@@ -5385,9 +5379,6 @@ void VfoWidget::setSlice(SliceModel* slice)
             int off = (mode == "DIGL") ? m_slice->diglOffset() : m_slice->diguOffset();
             m_digOffsetLabel->setText(QString::number(off));
         }
-        // CW: show APF, hide ANF/RNN/ANFL/ANFT
-        // RTTY/DIG/FDV: hide ANF/ANFL/ANFT
-        bool isVoice = isVoiceMode(mode) && !isFm;
         // Disable squelch in digital, RTTY, and CW modes
         // Digital/RTTY: audio feeds external decoders via DAX, SQL not meaningful
         //   and gates weak FSK signals (#2504)
@@ -5428,18 +5419,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         }
         syncSqlVisuals();
         m_apfBtn->setVisible(isCw);
-        // Mode eligibility only — applyRadioSideDspVisibility() ANDs the radio's
-        // hasRadioSideDsp capability in. The rule here is unchanged, INCLUDING
-        // isVoice's !isFdv term, which syncFromSlice() does not carry.
-        m_anfModeOk  = isVoice;
-        m_anflModeOk = isVoice;
-        m_anftModeOk = isVoice;
-        // NOT gated on voice, unlike the auto notches above. A manual notch is
-        // placed by the operator at a tone they can see, and the tone that most
-        // needs notching in CW or a digital mode is an interfering carrier
-        // inside a narrow filter — exactly where an automatic notch is least
-        // useful and this one is most. FM is the only exclusion, and only
-        // because the radio itself runs no receive DSP there.
+        // Manual notches can reject an interfering carrier even in CW and data modes.
         m_mnModeOk = !isFm;
         // Hide all DSP buttons in FM mode
         m_nrModeOk = !isFm;
@@ -5761,11 +5741,13 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_digOffsetLabel->setText(QString::number(hz));
     });
     // RTTY Mark/Shift
-    connect(m_slice, &SliceModel::rttyMarkChanged, this, [this](int hz) {
-        m_markLabel->setText(QString::number(hz));
+    connect(m_slice, &SliceModel::rttyPassbandChanged, this, [this] {
+        refreshRttyToneLabels();
+        if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
     });
-    connect(m_slice, &SliceModel::rttyShiftChanged, this, [this](int hz) {
-        m_shiftLabel->setText(QString::number(hz));
+    connect(m_slice, &SliceModel::rttyMarkChanged, this, &VfoWidget::refreshRttyToneLabels);
+    connect(m_slice, &SliceModel::rttyShiftChanged, this, [this] {
+        refreshRttyToneLabels();
         if (m_slice && m_slice->mode() == "RTTY" && m_radioFilterWidths.isEmpty()
             && AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()
             && defaultFilterWidths(m_slice->mode()) != m_filterWidths) {
@@ -5951,6 +5933,14 @@ bool VfoWidget::cancelDirectEntry()
     return true;
 }
 
+void VfoWidget::refreshRttyToneLabels()
+{
+    if (!m_slice) { return; }
+    const bool knownTones = m_slice->rttyMarkRelative();
+    m_markLabel->setText(knownTones ? QString::number(m_slice->rttyMark()) : QStringLiteral("—"));
+    m_shiftLabel->setText(knownTones ? QString::number(m_slice->rttyShift()) : QStringLiteral("—"));
+}
+
 void VfoWidget::syncFromSlice()
 {
     if (!m_slice) return;
@@ -6057,9 +6047,7 @@ void VfoWidget::syncFromSlice()
 
     // RTTY
     bool isRtty = isRttyMode(m_slice->mode());
-    const bool knownTones = m_slice->rttyMarkRelative();
-    m_markLabel->setText(knownTones ? QString::number(m_slice->rttyMark()) : QStringLiteral("—"));
-    m_shiftLabel->setText(knownTones ? QString::number(m_slice->rttyShift()) : QStringLiteral("—"));
+    refreshRttyToneLabels();
     m_rttyContainer->setVisible(isRtty);
     bool isCw = isCwMode(m_slice->mode());
     bool isDig = (m_slice->mode() == "DIGL" || m_slice->mode() == "DIGU" || m_slice->mode() == "NT");
@@ -6067,12 +6055,6 @@ void VfoWidget::syncFromSlice()
     bool hasToneControls = hasFmToneControls(m_slice->mode());
     m_tabBtns[1]->setText(isFm ? "OPT" : "DSP");
     m_apfBtn->setVisible(isCw);
-    // Mode eligibility only — see the note at the modeChanged handler. This
-    // site's ANF rule has no !isFdv term and keeps not having one.
-    m_anfModeOk  = !isRtty && !isCw && !isDig && !isFm;
-    m_anflModeOk = !isRtty && !isCw && !isDig && !isFm;
-    m_anftModeOk = !isRtty && !isCw && !isDig && !isFm;
-    // Deliberately wider than the three above — see the modeChanged handler.
     m_mnModeOk = !isFm;
     m_nrModeOk = !isFm;
     m_nbModeOk = !isFm;

@@ -97,6 +97,7 @@ void TuningIndicatorModel::setSlice(SliceModel* slice)
         m_sliceConnections.append(connect(slice, &SliceModel::filterChanged, this, &TuningIndicatorModel::refresh));
         m_sliceConnections.append(connect(slice, &SliceModel::rttyMarkChanged, this, &TuningIndicatorModel::refresh));
         m_sliceConnections.append(connect(slice, &SliceModel::rttyShiftChanged, this, &TuningIndicatorModel::refresh));
+        m_sliceConnections.append(connect(slice, &SliceModel::rttyPassbandChanged, this, &TuningIndicatorModel::refresh));
     }
     // A new slice rebinds the route, whose sourceReset clears the hold.
     m_audio->setSlice(slice);

@@ -147,19 +147,20 @@ void testSmartCatZz20PicksTheRadiosToken()
 
 void testRigctlModeEcho()
 {
-    const QStringList modes{"USB", "AM", "DAM", "FM", "DFM", "WFM", "RTTY", "RTTYR"};
+    const QStringList modes{"USB", "AM", "DAM", "FM", "DFM", "NFM", "WFM", "RTTY", "RTTYR"};
     for (const QString& mode : {QStringLiteral("DAM"), QStringLiteral("DFM"),
+                                QStringLiteral("NFM"),
                                 QStringLiteral("WFM"), QStringLiteral("RTTYR")}) {
         Fixture f(mode, modes);
         RigctlProtocol rig(&f.radio);
         rig.setSliceIndex(0);
         const QString wire = rig.handleLine(QStringLiteral("m")).section('\n', 0, 0);
-        check(wire == (mode == "DAM" ? "PKTAM" : mode == "DFM" ? "FM" : mode),
+        check(wire == (mode == "DAM" ? "PKTAM" : (mode == "DFM" || mode == "NFM") ? "FM" : mode),
               "rigctld reports the native Hamlib mode or its packet alias");
         check(rig.handleLine("M " + wire + " 0") == "RPRT 0\n", "the mode echo is accepted");
         QCoreApplication::processEvents();
         check(f.slice->mode() == mode && f.backend->modes.isEmpty(),
-              "the RX mode echo preserves AM-D, FM-D, wide FM and reverse RTTY");
+              "the RX mode echo preserves AM-D, FM-D, narrow and wide FM and reverse RTTY");
 
         SliceDelta tx;
         tx.panId = QStringLiteral("cat-freedv/pan0");
@@ -185,8 +186,21 @@ void testRigctlModeEcho()
         check(f.slice->mode() == QLatin1String(mode), "rigctld explicitly selects an advertised native mode");
     }
     Fixture fsk(QStringLiteral("USB"), modes, true);
+    fsk.backend->caps.canTransmit = true;
+    fsk.backend->caps.receiveOnlyModes = {QStringLiteral("WFM")};
     RigctlProtocol native(&fsk.radio);
     native.setSliceIndex(0);
+    const QString names = native.handleLine(QStringLiteral("\\get_modes"));
+    check(names.endsWith(" RTTY WFM RTTYR PKTAM\n") && native.handleLine("M ?") == names + "RPRT 0\n",
+          "both mode queries advertise native modes while preserving their reply framing");
+    const QStringList state = native.handleLine(QStringLiteral("\\dump_state")).split('\n');
+    check(state.value(3).section(' ', 2, 2) == "0x400fff"
+              && state.value(5).section(' ', 2, 2) == "0x400fbf"
+              && state.value(7) == "0x400fff 1" && state.value(10) == "0x400fff 1000",
+          "Hamlib discovers packet AM and reverse RTTY but sees wide FM only on receive");
+    check(native.handleLine("M VFOB ?").endsWith(" RTTY RTTYR PKTAM\nRPRT 0\n")
+              && fsk.radio.slices().size() == 1 && fsk.backend->modes.isEmpty(),
+          "a transmit mode query excludes receive-only modes without enabling split");
     native.handleLine("M RTTY 500");
     QCoreApplication::processEvents();
     check(!fsk.backend->filters.empty() && fsk.backend->filters.back().lo == -650
@@ -200,6 +214,9 @@ void testRigctlModeEcho()
     Fixture flex(QStringLiteral("USB"), QStringList{"USB", "RTTY", "FM"});
     RigctlProtocol legacy(&flex.radio);
     legacy.setSliceIndex(0);
+    check(legacy.handleLine(QStringLiteral("\\dump_state")).split('\n').value(3).section(' ', 2, 2) == "0xebf"
+              && legacy.handleLine("M ?").endsWith(" RTTY\nRPRT 0\n"),
+          "the base mode list and mask omit unadvertised native modes");
     check(legacy.handleLine("M PKTAM 500") == "RPRT -8\n"
               && legacy.handleLine("M VFOB PKTAM 0") == "RPRT -8\n"
               && legacy.handleLine("X PKTAM 0") == "RPRT -8\n",
@@ -212,6 +229,15 @@ void testRigctlModeEcho()
     QCoreApplication::processEvents();
     check(flex.backend->modes == QStringList{"RTTY", "FM"},
           "receivers without native RTTYR and WFM keep the existing CAT aliases");
+
+    Fixture wide(QStringLiteral("USB"), QStringList{"USB", "WBFM"});
+    RigctlProtocol broadcast(&wide.radio);
+    broadcast.setSliceIndex(0);
+    check(broadcast.handleLine("M ?").endsWith(" RTTY WFM\nRPRT 0\n"),
+          "a receiver offering only the WBFM spelling advertises Hamlib WFM");
+    broadcast.handleLine("M WFM 0");
+    QCoreApplication::processEvents();
+    check(wide.backend->modes == QStringList{"WBFM"}, "the advertised WFM selects the native WBFM spelling");
 }
 
 void testRigctlReportsAndKeepsFreeDv()

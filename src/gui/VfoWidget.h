@@ -818,11 +818,9 @@ private:
     void configureRepeaterReverseControl();
     void configureFmToneControls();
     void releaseTransmitFrequencyCheck();
-    // The ONE owner of the radio-side DSP buttons' visibility: ANDs each
-    // button's cached mode eligibility with m_hasRadioSideDsp. Both mode
-    // recompute sites and setHasRadioSideDsp() route through here, so no
-    // caller drives these setVisible() directly and none can race another.
+    // Combine mode eligibility with the radio's DSP capabilities.
     void applyRadioSideDspVisibility();
+    void refreshRttyToneLabels();
     // RTTY Mark/Shift (shown only in RTTY mode)
     QWidget* m_rttyContainer{nullptr};
     // DIG offset (shown only in DIGL/DIGU mode)
@@ -898,16 +896,10 @@ private:
     // which already defaults true), so a permissive default would show NB in
     // the pre-report window on radios that will never claim either.
     bool         m_hasHostNoiseBlanker{false};
-    // Mode eligibility per radio-side DSP button, cached by the two sites that
-    // compute it (modeChanged handler, syncFromSlice) so
-    // applyRadioSideDspVisibility() can AND it with the capability. Their rules
-    // differ (only modeChanged hides ANF/ANFL/ANFT for FreeDV), so don't re-derive.
+    // Mode eligibility for the non-FM receive controls.
     bool         m_nrModeOk{true};
     bool         m_nbModeOk{true};
-    bool         m_anfModeOk{true};
     bool         m_nrlModeOk{true};
-    bool         m_anflModeOk{true};
-    bool         m_anftModeOk{true};
     bool         m_mnModeOk{true};
     // RIT/XIT tab
     QList<QWidget*> m_ritControls;
