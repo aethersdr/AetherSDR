@@ -265,6 +265,9 @@ public:
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
     bool  txOwnedByUs() const { return m_txOwnedByUs; }
+    // Whether our transmission was started by the radio's VOX: no request of ours
+    // and no PTT switch stands behind it.
+    bool  txKeyedByVox() const;
     // True while the local operator is keying a phone/data mode (MOX/PTT/VOX/
     // tune), false for TCI-hardware, DAX, and CW transmits. See
     // operatorTransmitChanged().

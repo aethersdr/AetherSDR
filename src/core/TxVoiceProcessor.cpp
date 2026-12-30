@@ -404,6 +404,7 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     if (m_processors.finalLimiter) {
         m_processors.finalLimiter->process(work, frames48, kChannels);
     }
+    noteContentDelay(frames48);
 
     // The transport carries one voice, so egress resamples the channel mean
     // once. Duplicated mono passes exactly: (x + x) * 0.5f == x for finite
@@ -446,6 +447,63 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
         outputInt16[frame * 2 + 1] = quantized;
     }
     return true;
+}
+
+void TxVoiceProcessor::noteContentDelay(int frames48) noexcept
+{
+    const std::int64_t start = m_framesIn;
+    m_framesIn += frames48;
+
+    int downstream = m_processors.finalLimiter ? m_processors.finalLimiter->latencyFrames() : 0;
+    if (m_egressResampler) {
+        downstream += static_cast<int>(std::lround(
+            static_cast<double>(m_egressResampler->groupDelayInputFrames())
+            * kDspRate / m_egressResampler->srcRate()));
+    }
+    if (m_processors.quindar && m_processors.quindar->toneFrames() > 0) {
+        if (m_toneTo != start + downstream) {
+            m_toneFrom = start + downstream;
+        }
+        m_toneTo = start + downstream + m_processors.quindar->toneFrames();
+    }
+
+    const int stages = m_processors.clarity ? m_processors.clarity->contentDelayFrames() : 0;
+    m_contentDelay = stages > 0 ? stages + fixedLatencyFrames() : 0;
+}
+
+void TxVoiceProcessor::noteKeyDown() noexcept
+{
+    m_keyDownFrame = m_framesIn;
+}
+
+bool TxVoiceProcessor::holdsAudioFromBeforeKeyDown() const noexcept
+{
+    return m_contentDelay > 0
+        && m_framesIn - m_contentDelay < m_keyDownFrame + kKeyDownFadeFrames;
+}
+
+void TxVoiceProcessor::muteBeforeKeyDown(QByteArray& transportInt16) const noexcept
+{
+    const int frames = transportInt16.size() / (kChannels * static_cast<int>(sizeof(int16_t)));
+    constexpr int kStep = kDspRate / kTransportRate;
+    if (m_contentDelay <= 0
+        || m_framesIn - static_cast<std::int64_t>(frames) * kStep - m_contentDelay
+            >= m_keyDownFrame + kKeyDownFadeFrames) {
+        return;
+    }
+    auto* samples = reinterpret_cast<int16_t*>(transportInt16.data());
+    for (int frame = 0; frame < frames; ++frame) {
+        const std::int64_t at = m_framesIn - static_cast<std::int64_t>(frames - frame) * kStep;
+        const std::int64_t after = at - m_contentDelay - m_keyDownFrame;
+        if (after >= kKeyDownFadeFrames || (at >= m_toneFrom && at < m_toneTo)) {
+            continue;
+        }
+        const float gain = after <= 0 ? 0.0f : static_cast<float>(after) / kKeyDownFadeFrames;
+        for (int channel = 0; channel < kChannels; ++channel) {
+            auto& sample = samples[frame * kChannels + channel];
+            sample = static_cast<int16_t>(std::lround(static_cast<float>(sample) * gain));
+        }
+    }
 }
 
 uint32_t TxVoiceProcessor::nextDitherRandom24() noexcept
@@ -594,6 +652,13 @@ const QByteArray& TxVoiceProcessor::postChannelStripFloat48Stereo() const noexce
 
 int TxVoiceProcessor::latencyFrames() const noexcept
 {
+    return fixedLatencyFrames()
+        + (clarityRuns() ? m_processors.clarity->latencyFrames() : 0)
+        + (cfcRuns() ? m_processors.cfc->latencyFrames() : 0);
+}
+
+int TxVoiceProcessor::fixedLatencyFrames() const noexcept
+{
     int frames = 0;
     if (m_inputResampler) {
         frames += static_cast<int>(std::lround(
@@ -609,14 +674,8 @@ int TxVoiceProcessor::latencyFrames() const noexcept
     const bool denoise = rnnoiseEnabled();
     auto* const rnnoise = m_rnnoise.load(std::memory_order_acquire);
     frames += denoise && rnnoise && rnnoise->isValid() ? 480 : 0;
-    if (clarityRuns()) {
-        frames += m_processors.clarity->latencyFrames();
-    }
     if (m_processors.finalLimiter) {
         frames += m_processors.finalLimiter->latencyFrames();
-    }
-    if (cfcRuns()) {
-        frames += m_processors.cfc->latencyFrames();
     }
     return frames;
 }

@@ -181,6 +181,18 @@ public:
     // CFC's delay and the clarity stage's. 0 outside a voice mode. Any thread.
     int voiceStageDelayFrames() const noexcept;
 
+    // The stages above hold back audio, so what comes out right after a key-down
+    // was said before it. noteKeyDown() marks the moment, ahead of the block that
+    // follows it; muteBeforeKeyDown() then silences, in that block and the next
+    // ones, whatever was captured earlier, and fades in over 5 ms. It works on
+    // the block process...() last returned, so the caller's own taps can have the
+    // audio unmuted. Without such a stage it changes nothing, and a Quindar tone
+    // is never muted. Processing thread.
+    void noteKeyDown() noexcept;
+    void muteBeforeKeyDown(QByteArray& transportInt16) const noexcept;
+    // Whether the last block's output still held audio from before the key-down.
+    bool holdsAudioFromBeforeKeyDown() const noexcept;
+
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
 
@@ -205,6 +217,9 @@ private:
                              bool clarityRuns) noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
     void prepareProcessors();
+    // latencyFrames() without the part of the stages that hold back audio.
+    int fixedLatencyFrames() const noexcept;
+    void noteContentDelay(int frames48) noexcept;
     uint32_t nextDitherRandom24() noexcept;
     float nextTpdfDitherLsb() noexcept;
     static int16_t quantizeTransportSample(
@@ -238,6 +253,16 @@ private:
     QByteArray m_normalized48;
     QByteArray m_postStrip48;
     QByteArray m_transportFloat;
+
+    static constexpr int kKeyDownFadeFrames = 240;  // 5 ms
+    std::int64_t m_framesIn{0};   // 48 kHz, into the strip since construction
+    std::int64_t m_keyDownFrame{0};
+    // How old the output of the last block is, all stages and filters together;
+    // 0 without a stage that holds audio back.
+    int m_contentDelay{0};
+    // The last Quindar tone, on the timeline of what goes out.
+    std::int64_t m_toneFrom{0};
+    std::int64_t m_toneTo{0};
 };
 
 } // namespace AetherSDR

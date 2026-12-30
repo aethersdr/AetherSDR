@@ -4052,6 +4052,12 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
     return QString();
 }
 
+bool RadioModel::txKeyedByVox() const
+{
+    return m_radioTransmitting && m_txOwnedByUs && !m_txRequested && m_transmitModel.voxEnable()
+        && !RadioStatusOwnership::interlockHasHardwarePtt(m_lastInterlockSource);
+}
+
 void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
 {
     {

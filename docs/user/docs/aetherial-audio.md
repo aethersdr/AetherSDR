@@ -687,7 +687,11 @@ While it is on:
   there, and AetherSDR does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
   of a second. To make up for that, AetherSDR keeps the radio keyed about 60 ms
-  longer when you release PTT. It sends nothing you say after the release. [CFC](#cfc-aethertx)
+  longer when you release PTT. It sends nothing you say after the release. When
+  you press PTT, nothing you said before is sent either: the first moment is
+  silent, for the same delay, and then come your words from the press on. With
+  the radio's VOX, which keys on your voice, the first words are sent as before.
+  [CFC](#cfc-aethertx)
   adds its own delay to that while it is on. The hold covers only these two
   stages: on a Hermes-Lite 2 the end of your last word can still be cut, with
   them on or off (see

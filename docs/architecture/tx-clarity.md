@@ -110,6 +110,26 @@ from 300 Hz; no radio was measured) peak to average goes from 9.0 to 14.3 dB,
 against 25.6 dB for the same voices without the stage. The network and the drive
 were tuned for SSB only.
 
+## Pressing PTT
+
+The strip also runs on receive, so the stage holds what was said before the
+key-down. `AudioEngine` marks the rising edge of its transmit state
+(`TxVoiceProcessor::noteKeyDown()`), and after its own taps (monitor, recorder,
+scope) it silences everything captured earlier in what goes to the radio
+(`muteBeforeKeyDown()`): for the whole delay of the strip, then a 5 ms fade. Like
+the strip's other input it works in blocks, so the block that the press falls
+into counts as after it. Quindar tones are not muted.
+
+- Without a stage that holds audio back, nothing is changed.
+- When the radio's VOX keyed (`RadioModel::txKeyedByVox()`), nothing is muted: the
+  words before the key-down are what keyed it.
+- A second press inside the hold is no key-down: the last word goes on, and the
+  microphone was silent in between.
+- With a PTT switch wired to a FLEX, AetherSDR learns of the key-down only from the
+  radio's status. Until then the radio gets the stream as before.
+- On a host-modulated radio the strip is also reset at each key-down
+  (`setHostMicrophoneContext()`).
+
 ## Releasing PTT
 
 The last word is still inside the stage, and the CFC's, when the operator releases PTT. The phone
