@@ -217,6 +217,105 @@ struct IcomCivBackendTestAccess {
         QTimer::singleShot(delayMs, &b, [&b] { inject(b, {0x07, 0xc2, 0}); });
         return b.restoreDualScopePresetsConfirmed();
     }
+    struct RestoreStep {
+        qint64 delayMs;
+        std::vector<std::uint8_t> reply;
+    };
+    // Drive the backend and its scheduler on the same clock. Host scheduling
+    // changes only how long the test runs, never a reply's age on arrival.
+    static bool runRestore(IcomCivBackend& b, const std::vector<RestoreStep>& steps,
+                           qint64* elapsedMs = nullptr)
+    {
+        b.m_session->m_linkHealthy = true;
+        constexpr qint64 kStartMs = 60'000;
+        b.m_nowMsForTest = kStartMs;
+        std::size_t next = 0;
+        QTimer driver;
+        QObject::connect(&driver, &QTimer::timeout, &b, [&] {
+            if (next < steps.size()) {
+                const RestoreStep& step = steps[next++];
+                *b.m_nowMsForTest += step.delayMs;
+                if (!step.reply.empty()) { inject(b, step.reply); }
+            } else {
+                *b.m_nowMsForTest += 50;
+            }
+            b.pumpCiv(b.nowMs());
+            if (b.nowMs() - kStartMs > 15'000) { b.m_session->m_linkHealthy = false; }
+        });
+        driver.start(20);
+        const bool confirmed = b.restoreDualScopePresetsConfirmed();
+        if (elapsedMs) { *elapsedMs = b.nowMs() - kStartMs; }
+        b.m_nowMsForTest.reset();
+        return confirmed;
+    }
+    static bool restoreRefusedByRadio(IcomCivBackend& b, qint64& elapsedMs)
+    {
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        return runRestore(b, {{40, {0xfb}}, {40, {0xfa}}, {40, {0xfa}}, {40, {0xfb}}}, &elapsedMs);
+    }
+    static std::vector<std::uint8_t> presetReply(int range, int slot, ScopeEdgeWindow edges)
+    {
+        std::vector<std::uint8_t> preset{0x27, 0x1e, encodeBcdByte(range), encodeBcdByte(slot)};
+        for (const auto hz : {edges.lowerHz, edges.upperHz}) {
+            const auto encoded = encodeFreq(hz);
+            preset.insert(preset.end(), encoded.begin(), encoded.end());
+        }
+        return preset;
+    }
+    static bool restorePresetAndSlotLate(IcomCivBackend& b)
+    {
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        b.m_receivers[0].originalSlot = 1;
+        b.m_receivers[0].borrowedSlot = 4;
+        b.m_receivers[0].edgeSlot = 4;
+        return runRestore(b, {{40, {0xfb}}, {40, {0xfb}}, {400, {}}, {40, {0xfb}},
+                              {400, presetReply(6, 4, b.m_dualSavedPresets.at({6, 4}))},
+                              {10, {0x27, 0x16, 0, 1}}})
+            && b.m_civScheduler.stats().lateReplies == 2;
+    }
+    static bool restoreIgnoresUnsolicitedBeforeRead(IcomCivBackend& b)
+    {
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        return runRestore(b, {{10, presetReply(6, 4, b.m_dualSavedPresets.at({6, 4}))},
+                              {30, {0xfb}}, {40, {0xfa}}, {40, {0xfa}}, {40, {0xfb}}});
+    }
+    static bool restoreUnanswered(IcomCivBackend& b, qint64& elapsedMs)
+    {
+        b.m_dualWatchOwned = true;
+        b.m_dualWatch = true;
+        return runRestore(b, {}, &elapsedMs);
+    }
+    static bool restoreManyPresets(IcomCivBackend& b, int count, bool answer, qint64& elapsedMs)
+    {
+        std::vector<RestoreStep> replies{{300, {0xfb}}}; // emergency unkey
+        for (const auto& range : b.scopeEdgeRanges()) {
+            for (int slot : {3, 4}) {
+                if (count == 0) { break; }
+                --count;
+                const ScopeEdgeWindow saved{range.lowerHz + 10'000, range.lowerHz + 100'000};
+                b.m_dualSavedPresets[{range.number, slot}] = saved;
+                b.m_dualWrittenPresets[{range.number, slot}] = {saved.lowerHz + 1000, saved.upperHz};
+                replies.push_back({300, {0xfb}});
+                replies.push_back({300, presetReply(range.number, slot, saved)});
+            }
+        }
+        for (std::uint8_t rx : {0, 1}) {
+            auto& state = b.m_receivers[rx];
+            state.originalSlot = 1;
+            state.edgeSlot = state.borrowedSlot = 3 + rx;
+            replies.push_back({300, {0xfb}});
+            replies.push_back({300, {0x27, 0x16, rx, 1}});
+        }
+        b.m_dualWatchOwned = true;
+        b.m_dualWatch = true;
+        replies.push_back({300, {0xfb}});
+        replies.push_back({300, {0x07, 0xc2, 0}});
+        if (!answer) { replies.clear(); }
+        return runRestore(b, replies, &elapsedMs);
+    }
     static bool restoring(const IcomCivBackend& b) { return b.m_dualRestoring; }
     static bool sessionOpen(const IcomCivBackend& b) { return b.m_session != nullptr; }
     static std::string inFlightReadKey(IcomCivBackend& b, const std::vector<std::uint8_t>& frame)
@@ -1964,6 +2063,52 @@ int main(int argc, char** argv)
         Access::prepare(backend, 0x8e);
         check(Access::restoreWithLateReply(backend, 2300),
               "scope restoration still accepts a reply that arrives after two seconds");
+
+        IcomCivBackend refused;
+        Access::prepare(refused, 0x8e);
+        qint64 refusedMs = 0;
+        check(!Access::restoreRefusedByRadio(refused, refusedMs)
+                  && !Access::restoring(refused) && refusedMs < 1000,
+              "NAK on scope restoration exits promptly instead of waiting for the deadline");
+
+        IcomCivBackend latePreset;
+        Access::prepare(latePreset, 0x8e);
+        check(Access::restorePresetAndSlotLate(latePreset) && !Access::restoring(latePreset),
+              "late 27 1E and 27 16 replies past kReadTimeoutMs still confirm restoration");
+
+        IcomCivBackend unsolicited;
+        Access::prepare(unsolicited, 0x8e);
+        check(!Access::restoreIgnoresUnsolicitedBeforeRead(unsolicited)
+                  && !Access::restoring(unsolicited),
+              "an unsolicited 27 1E frame before the confirmation read does not confirm restoration");
+
+        IcomCivBackend silent;
+        Access::prepare(silent, 0x8e);
+        qint64 silentMs = 0;
+        check(!Access::restoreUnanswered(silent, silentMs)
+                  && !Access::restoring(silent) && silentMs >= 3050 && silentMs < 4000,
+              "unanswered restoration stops once late-reply grace elapses");
+
+        IcomCivBackend slow;
+        Access::prepare(slow, 0x8e);
+        qint64 slowMs = 0;
+        check(Access::restoreManyPresets(slow, 10, true, slowMs) && slowMs >= 8100
+                  && !Access::restoring(slow),
+              "300 ms replies restore ten presets, both edge slots and Dualwatch past five seconds");
+
+        IcomCivBackend noProgress;
+        Access::prepare(noProgress, 0x8e);
+        qint64 stalledMs = 0;
+        check(!Access::restoreManyPresets(noProgress, 10, false, stalledMs)
+                  && stalledMs >= 5000 && stalledMs < 5500 && !Access::restoring(noProgress),
+              "a long restore queue stops after five seconds without a matched reply");
+
+        IcomCivBackend tooMany;
+        Access::prepare(tooMany, 0x8e);
+        qint64 cappedMs = 0;
+        check(!Access::restoreManyPresets(tooMany, 20, true, cappedMs)
+                  && cappedMs >= 12'000 && cappedMs < 12'600 && !Access::restoring(tooMany),
+              "continuing replies cannot extend restoration past its twelve-second ceiling");
     }
     return failures ? 1 : 0;
 }

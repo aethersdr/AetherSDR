@@ -1,22 +1,20 @@
 #include "TunerApplet.h"
+#include "containers/ContainerTitleBar.h"
 #include "PeripheralConnectionSource.h"
+#include "TunerPowerRange.h"
 #include "HGauge.h"
 #include "MeterSmoother.h"
 #include "AccessoryPanelWidgets.h"
 #include "models/TunerModel.h"
 #include "models/MeterModel.h"
 #include "models/BandSettings.h"
-#include "core/AppSettings.h"
-#include "core/LogManager.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 
 #include <QAccessible>
-#include <QActionGroup>
 #include <QApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMenu>
 #include <QPushButton>
 #include <QLabel>
 #include <QVBoxLayout>
@@ -34,27 +32,11 @@ namespace AetherSDR {
 
 namespace {
 
-constexpr const char* kTunerAppletSettingsKey = "TunerApplet";
 constexpr int kModeAnnouncementDelayMs = 100;
 constexpr int kRepeatedFaultIntervalMs = 1000;
 constexpr qint64 kCancelLowRfSuppressMs = 2500;
 constexpr int kCancelNoticeDwellMs = 1500;
 constexpr int kLocalNoticeDwellMs = 3000;
-
-QJsonObject readTunerAppletSettings()
-{
-    const QString json = AppSettings::instance().value(kTunerAppletSettingsKey, QString()).toString();
-    if (json.isEmpty()) {
-        return {};
-    }
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(json.toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        qWarning() << "TunerApplet: invalid settings document" << error.errorString();
-        return {};
-    }
-    return document.object();
-}
 
 // Expanded panel design size: metrics are their literal values at scale 1.0
 // and scale uniformly by the limiting dimension (like CrossNeedleMeterWidget,
@@ -135,18 +117,10 @@ TunerApplet::TunerApplet(QWidget* parent)
     theme::setContainer(this, QStringLiteral("applet/tuner"));
     hide();   // hidden by default until toggled on
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    const auto settingsDoc = readTunerAppletSettings();
-    const auto range = settingsDoc.value(QStringLiteral("powerRange"));
-    if (!range.isUndefined() && range != QJsonValue(QStringLiteral("auto"))
-            && range != QJsonValue(QStringLiteral("fixed600"))) {
-        qWarning() << "TunerApplet: invalid powerRange setting" << range;
-    }
-    m_fixedPowerRange = range == QJsonValue(QStringLiteral("fixed600"));
-    const auto supplyCarrier = settingsDoc.value(QStringLiteral("supplyTuneCarrier"));
-    if (!supplyCarrier.isUndefined() && !supplyCarrier.isBool()) {
-        qCWarning(lcTuner) << "TunerApplet: invalid supplyTuneCarrier setting" << supplyCarrier;
-    }
-    m_supplyTuneCarrier = supplyCarrier.toBool(false);
+    m_fixedPowerRange = TunerPowerRange::isFixed();
+    TunerPowerRange::observe(this, [this](bool fixed) { setFixedPowerRange(fixed); });
+    m_supplyTuneCarrier = TunerTuneCarrier::isSupplied();
+    TunerTuneCarrier::observe(this, [this](bool on) { setSupplyTuneCarrier(on); });
 
     // Silence between syllables or CW elements is not the end of a transmission.
     m_powerRangeTimer = new QTimer(this);
@@ -449,50 +423,6 @@ void TunerApplet::buildUI()
                                       QSizePolicy::Minimum, QSizePolicy::Fixed);
     vbox->addSpacerItem(m_bottomStretch);
 
-    m_sourceLabel = new QLabel(QStringLiteral("● OFFLINE"), this);
-    m_sourceLabel->setObjectName(QStringLiteral("tunerConnectionSource"));
-    m_sourceLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    m_sourceLabel->setAccessibleName(tr("TGXL OFFLINE"));
-    m_sourceLabel->setAccessibleDescription(tr("No TGXL connection is available."));
-    auto* footer = new QHBoxLayout;
-    m_settingsButton = new QPushButton(tr("Settings"), this);
-    m_settingsButton->setObjectName(QStringLiteral("tunerSettingsButton"));
-    m_settingsButton->setAccessibleName(tr("TGXL meter settings"));
-    m_settingsButton->setAccessibleDescription(tr("Choose automatic power ranging or a fixed 600 W scale."));
-    m_settingsButton->setFocusPolicy(Qt::StrongFocus);
-    auto* menu = new QMenu(m_settingsButton);
-    auto* ranges = new QActionGroup(menu);
-    ranges->setExclusive(true);
-    m_powerAutoAction = menu->addAction(tr("Power range: Auto (200 / 2,000 W)"));
-    m_powerAutoAction->setObjectName(QStringLiteral("tunerPowerAuto"));
-    m_power600Action = menu->addAction(tr("Power range: Fixed 600 W"));
-    m_power600Action->setObjectName(QStringLiteral("tunerPower600"));
-    m_powerAutoAction->setData(false);
-    m_power600Action->setData(true);
-    for (auto* action : {m_powerAutoAction, m_power600Action}) {
-        action->setCheckable(true);
-        ranges->addAction(action);
-    }
-    m_powerAutoAction->setChecked(!m_fixedPowerRange);
-    m_power600Action->setChecked(m_fixedPowerRange);
-    connect(ranges, &QActionGroup::triggered, this, [this](QAction* action) {
-        setFixedPowerRange(action->data().toBool());
-    });
-    menu->addSeparator();
-    m_supplyCarrierAction = menu->addAction(tr("Supply radio tune carrier"));
-    m_supplyCarrierAction->setObjectName(QStringLiteral("tunerSupplyTuneCarrier"));
-    m_supplyCarrierAction->setCheckable(true);
-    m_supplyCarrierAction->setChecked(m_supplyTuneCarrier);
-    connect(m_supplyCarrierAction, &QAction::triggered, this, [this](bool checked) {
-        setSupplyTuneCarrier(checked);
-    });
-    updateSupplyCarrierActionState();
-    m_settingsButton->setMenu(menu);
-    footer->addWidget(m_settingsButton);
-    footer->addStretch();
-    footer->addWidget(m_sourceLabel);
-    vbox->addLayout(footer);
-
     updatePortRows();
 
     outer->addWidget(body);
@@ -686,15 +616,8 @@ void TunerApplet::applyDensityAtScale(qreal scale)
     const qreal s = scale;
     // A design-pixel metric at the current scale.
     auto px = [s](int base) { return qMax(1, qRound(base * s)); };
-    applySourceIndicatorStyle(scale);
-    m_settingsButton->setFixedHeight(f ? px(18) : 18);
-    theme.applyStyleSheet(m_settingsButton, QStringLiteral(
-        "QPushButton { background: transparent; color: {{color.text.secondary}}; "
-        "border: none; font-size: %1px; }"
-        "QPushButton:hover { color: {{color.text.primary}}; }").arg(f ? px(11) : 10));
 
-    // The stretch owns the gap below controls; leave a small frame inset
-    // below the indicator in the expanded panel.
+    // The stretch owns the gap below controls; leave a small frame inset too.
     m_vbox->setContentsMargins(f ? px(12) : 4, f ? px(10) : 2,
                                f ? px(12) : 4, f ? px(8) : 2);
     m_vbox->setSpacing(f ? px(8) : 2);
@@ -729,11 +652,12 @@ void TunerApplet::applyDensityAtScale(qreal scale)
         "background: {{color.background.1}}; color: {{color.accent.warning}}; "
         "padding: 0 %1px; font-size: %2px; font-weight: bold; }")
         .arg(px(6)).arg(px(12)));
+    // A status, not a control: it must not look like the lit STBY key (#5939).
     theme.applyStyleSheet(m_standbyBanner, QStringLiteral(
-        "QLabel { border: 2px solid {{color.accessory.key.standby.foreground}}; "
-        "border-radius: 3px; background: {{color.accessory.key.standby.background}}; "
-        "color: {{color.accessory.key.standby.foreground}}; "
-        "letter-spacing: 2px; font-size: %1px; font-weight: bold; }")
+        "QLabel { border: 1px dashed {{color.text.secondary}}; "
+        "border-radius: 3px; background: {{color.background.1}}; "
+        "color: {{color.text.secondary}}; "
+        "letter-spacing: 2px; font-size: %1px; }")
         .arg(px(20)));
     // The banner stands in for both strips, so it claims their combined height
     // — otherwise the panel jumps every time the tuner enters standby.
@@ -773,15 +697,18 @@ void TunerApplet::applyDensityAtScale(qreal scale)
     syncFromModel();
 }
 
-void TunerApplet::applySourceIndicatorStyle(qreal scale)
+void TunerApplet::setStatusLight(ContainerStatusLight* light)
 {
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_sourceLabel,
-        QStringLiteral("QLabel { color: {{%1}}; font-size: %2px; }")
-            .arg(PeripheralConnectionSource::colorToken(
-                m_directConnected ? PeripheralConnectionSource::Source::Direct
-                : hasRadioRelay() ? PeripheralConnectionSource::Source::Radio
-                                  : PeripheralConnectionSource::Source::Offline))
-            .arg(m_floating ? qMax(1, qRound(11 * scale)) : 9));
+    m_statusLight = light;
+    updateSourceIndicator(m_directConnected);
+}
+
+void TunerApplet::noteLinkActivity(bool direct)
+{
+    if (m_statusLight && (direct ? m_directConnected
+                                 : !m_directConnected && hasRadioRelay())) {
+        m_statusLight->pulse();
+    }
 }
 
 bool TunerApplet::hasRadioRelay() const
@@ -798,25 +725,20 @@ void TunerApplet::updateSourceIndicator(bool direct)
         m_directFailureReason.clear();
     }
     using PeripheralConnectionSource::Source;
-    const auto text = PeripheralConnectionSource::describe(
-        direct ? Source::Direct : hasRadioRelay() ? Source::Radio : Source::Offline,
-        QStringLiteral("TGXL"));
-    const QString source = text.indicator;
-    if (m_directConnected == direct && m_sourceLabel->text() == source
-        && m_sourceLabel->toolTip() == m_directFailureReason
-        && !m_sourceLabel->styleSheet().isEmpty()) {
+    const Source source = direct ? Source::Direct : hasRadioRelay() ? Source::Radio : Source::Offline;
+    m_directConnected = direct;
+    if (const bool relay = hasRadioRelay(); relay != m_relayShown) {
+        m_relayShown = relay;
+        emit radioRelayChanged(relay);
+    }
+    if (!m_statusLight) {
         return;
     }
-    m_directConnected = direct;
-    m_sourceLabel->setText(source);
-    m_sourceLabel->setAccessibleName(text.accessibleName);
-    QString description = text.description;
+    auto text = PeripheralConnectionSource::describe(source, QStringLiteral("TGXL"));
     if (!m_directFailureReason.isEmpty()) {
-        description += QStringLiteral(" ") + m_directFailureReason;
+        text.description += QStringLiteral(" ") + m_directFailureReason;
     }
-    m_sourceLabel->setAccessibleDescription(description);
-    m_sourceLabel->setToolTip(m_directFailureReason);
-    applySourceIndicatorStyle(contentScale());
+    m_statusLight->setSource(source, text);
 }
 
 void TunerApplet::setDirectFailureReason(const QString& reason)
@@ -1112,43 +1034,13 @@ void TunerApplet::showCarrierTuneNotice(const QString& message)
     }
 }
 
-void TunerApplet::updateSupplyCarrierActionState()
-{
-    if (!m_supplyCarrierAction) {
-        return;
-    }
-    const bool radioRelayed = m_model && !m_model->handle().isEmpty();
-    m_supplyCarrierAction->setEnabled(!radioRelayed);
-    const QString tip = radioRelayed
-        ? tr("Unavailable while the radio relays TGXL tuning directly.")
-        : tr("Start the radio's tune carrier before sending TGXL autotune (for non-Flex direct connections).");
-    m_supplyCarrierAction->setStatusTip(tip);
-    m_supplyCarrierAction->setToolTip(tip);
-}
-
 void TunerApplet::setSupplyTuneCarrier(bool on)
 {
     if (on == m_supplyTuneCarrier) {
         return;
     }
-    auto& settings = AppSettings::instance();
-    if (!settings.storeWritable()) {
-        qCWarning(lcTuner) << "TunerApplet: cannot save supplyTuneCarrier; settings store is not writable";
-        if (m_supplyCarrierAction) {
-            m_supplyCarrierAction->setChecked(m_supplyTuneCarrier);
-        }
-        return;
-    }
-    auto document = readTunerAppletSettings();
-    document.insert(QStringLiteral("supplyTuneCarrier"), on);
-    const QString json = QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact));
-    settings.setValue(kTunerAppletSettingsKey, json);
-    settings.save();
     m_supplyTuneCarrier = on;
-    if (m_supplyCarrierAction) {
-        m_supplyCarrierAction->setChecked(m_supplyTuneCarrier);
-    }
-    emit supplyTuneCarrierChanged(m_supplyTuneCarrier);
+    emit supplyTuneCarrierChanged(on);
 }
 
 void TunerApplet::showAlert(const QString& shown, Notice kind)
@@ -1349,7 +1241,6 @@ void TunerApplet::setTunerModel(TunerModel* model)
     m_lastAnnouncedFault.clear();
     m_model = model;
     m_lossAnnouncement.reset();
-    updateSupplyCarrierActionState();
     updateTuneButtonState();
     if (!m_model) return;
 
@@ -1531,7 +1422,6 @@ void TunerApplet::syncFromModel()
     // is rebuilt against a model already mid-tune.
     m_tuning = m_model->isTuning();
     updateTuneButtonState();
-    updateSupplyCarrierActionState();
 
     if (operate && !bypass) {
         m_operateBtn->setAccessibleDescription(tr("Operating. Activate for bypass."));
@@ -1723,18 +1613,6 @@ void TunerApplet::setFixedPowerRange(bool fixed)
     if (fixed == m_fixedPowerRange) {
         return;
     }
-    auto& settings = AppSettings::instance();
-    if (!settings.storeWritable()) {
-        qWarning() << "TunerApplet: cannot save power range; settings store is not writable";
-        m_powerAutoAction->setChecked(!m_fixedPowerRange);
-        m_power600Action->setChecked(m_fixedPowerRange);
-        return;
-    }
-    auto document = readTunerAppletSettings();
-    document.insert(QStringLiteral("powerRange"), fixed ? QStringLiteral("fixed600") : QStringLiteral("auto"));
-    const QString json = QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact));
-    settings.setValue(kTunerAppletSettingsKey, json);
-    settings.save();
     m_fixedPowerRange = fixed;
     m_powerRangeTimer->stop();
     setPowerHighRange(!fixed && m_fwdPower > 200.0f);

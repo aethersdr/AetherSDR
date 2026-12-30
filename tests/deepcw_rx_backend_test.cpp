@@ -56,6 +56,16 @@ int main(int argc, char** argv)
            "cancel during preparation offers Retry");
     backend.stop();
     expect(!backend.canRetry() && backend.status().isEmpty(), "stop after cancel clears Retry");
+    const int canceledAt = network.requests;
+    backend.start();
+    pump(50);
+    expect(backend.status().contains("canceled") && backend.canRetry() && !backend.preparing()
+               && network.requests == canceledAt,
+           "a canceled download stays canceled across stop and start");
+    backend.retry();
+    expect(wait([&] { return network.requests > canceledAt && backend.canRetry(); }),
+           "Retry after cancel downloads again");
+    backend.stop();
     pump(50);
     return failures ? 1 : 0;
 }

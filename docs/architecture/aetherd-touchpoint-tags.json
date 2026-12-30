@@ -691,7 +691,7 @@
  },
  "core/PgxlConnection.h": {
   "tag": "peripheral(4o3a)",
-  "note": "Direct TCP client (port 9008) for the external 4O3A Power Genius XL (PGXL) amplifier \u2014 TELEMETRY-ONLY (statusUpdated: state/power/SWR/current/temp/\u2026); it has no operate/standby command. PGXL operate/standby is relayed through the radio (RadioModel::setAmpOperate \u2192 'amplifier set <handle> operate=\u2026'), which is also the only path for remote/SmartLink. So this header is a genuine local direct-transport peripheral(4o3a); the amp's radio-relay control lives in RadioModel (radio-side) and should split into a generic AmpModel + Flex relay behind FlexBackend \u2014 see #4094.",
+  "note": "Direct TCP client (port 9008) for the external 4O3A Power Genius XL (PGXL) amplifier: telemetry (statusUpdated: state/power/SWR/current/temp/\u2026) and the amplifier's own stored configuration (requestConfig, used by the setup window); it has no operate/standby command. PGXL operate/standby is relayed through the radio (RadioModel::setAmpOperate \u2192 'amplifier set <handle> operate=\u2026'), which is also the only path for remote/SmartLink. So this header is a genuine local direct-transport peripheral(4o3a); the amp's radio-relay control lives in RadioModel (radio-side) and should split into a generic AmpModel + Flex relay behind FlexBackend \u2014 see #4094.",
   "split": "",
   "confidence": "high"
  },
@@ -734,6 +734,12 @@
  "core/QsoRecorder.h": {
   "tag": "universal",
   "note": "QSO WAV recorder gated by MOX using canonical slice freq/mode + audio streams; no vendor protocol ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/QsoRecordingSettings.h": {
+  "tag": "ui-support",
+  "note": "Client-side persistence for the QSO recorder's processed-RX choice (one nested AppSettings object, Principle V); no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1088,6 +1094,12 @@
  "models/AntennaGeniusModel.h": {
   "tag": "peripheral(4o3a)",
   "note": "4O3A Antenna Genius switch client \u2014 standalone accessory with its own UDP-broadcast discovery (port 9007) + direct TCP; connects by device IP/port independent of the radio, works with any radio. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam (reclassified from vendor(flex), #4087 follow-up).",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/AntennaGeniusSettingsFile.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Reads and writes the settings file of 4O3A's Antenna Genius utility for the setup window. Same precedent as models/AntennaGeniusModel.h; no radio awareness. A peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/antenna-genius-settings-file.md.",
   "split": "",
   "confidence": "high"
  },
@@ -1585,7 +1597,7 @@
  },
  "core/MiniPanSettings.h": {
   "tag": "ui-support",
-  "note": "Client-side persistence for the mini-pan applet span; UI configuration, not radio-owned state or a daemon protocol resource.",
+  "note": "Client-side persistence for the mini-pan applet's span and display settings; UI configuration, not radio-owned state or a daemon protocol resource.",
   "split": "",
   "confidence": "high"
  },
@@ -1826,6 +1838,12 @@
  "core/SpectrumDecodeScale.h": {
   "tag": "universal",
   "note": "Immutable sample decode aperture and local generation carried through the existing spectrum feed. No commands, vendor types or backend access; queued observations retain the scale that produced their levels.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/dsp/SpectrumTemporalAverage.h": {
+  "tag": "ui-support",
+  "note": "Temporal averaging of the frames the mini-pan draws, with its own FFT AVG setting; pure DSP on the drawn trace, no radio state.",
   "split": "",
   "confidence": "high"
  },

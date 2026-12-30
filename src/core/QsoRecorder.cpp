@@ -3,6 +3,7 @@
 #include "CwRecordGate.h"
 #include "AudioDeviceNegotiator.h"
 #include "LogManager.h"
+#include "QsoRecordingSettings.h"
 #include "QsoWavPlayback.h"
 #include "../models/SliceModel.h"
 
@@ -41,6 +42,7 @@ QsoRecorder::QsoRecorder(QObject* parent)
     m_recordingDir = s.value("QsoRecordingDir", m_recordingDir).toString();
     m_idleTimeoutSecs = s.value("QsoRecordingIdleTimeout", 120).toInt();
     m_autoRecord = s.value("QsoRecordingAutoRecord", false).toBool();
+    m_recordProcessedRx = QsoRecordingSettings::processedRx();
     m_includeDate = s.value("QsoRecordingIncludeDate", true).toBool();
     m_includeTime = s.value("QsoRecordingIncludeTime", true).toBool();
     m_includeFreq = s.value("QsoRecordingIncludeFreq", true).toBool();
@@ -126,9 +128,6 @@ bool QsoRecorder::recordsOnClientNow() const
         radioSideReachable);
 }
 
-// Live read of every policy input — the two settings plus the backend's own
-// answer about whether it feeds us over the seam. Nothing is cached, so a
-// backend swap or a settings change between two starts is picked up for free.
 RecordStartDecision QsoRecorder::evaluateStart() const
 {
     auto& s = AppSettings::instance();
@@ -137,8 +136,8 @@ RecordStartDecision QsoRecorder::evaluateStart() const
         s.value("PcAudioEnabled", "True").toString() == "True";
     // No provider installed (unit tests, no radio) reads as false: the Flex
     // answer, and the one that keeps the guard active rather than silently off.
-    const bool seamNative = m_backendOwnsRxAudio && m_backendOwnsRxAudio();
-    return evaluateRecordStart(clientSide, pcAudio, seamNative);
+    const bool independent = m_canRecordWithoutPcAudio && m_canRecordWithoutPcAudio();
+    return evaluateRecordStart(clientSide, pcAudio, independent);
 }
 
 void QsoRecorder::startRecording()
@@ -189,6 +188,12 @@ void QsoRecorder::beginRecording(StartTrigger trigger)
     m_recordingDir = s.value("QsoRecordingDir", m_recordingDir).toString();
     m_idleTimeoutSecs = s.value("QsoRecordingIdleTimeout", "120").toInt();
     m_autoRecord = s.value("QsoRecordingAutoRecord", "False").toString() == "True";
+    // AppSettings is read outside the feed lock; the field it sets is not.
+    const bool processedRx = QsoRecordingSettings::processedRx();
+    {
+        std::lock_guard<std::mutex> lock(m_writeMutex);
+        m_recordProcessedRx = processedRx;
+    }
     startFile();
 }
 
@@ -232,6 +237,16 @@ bool validFixedPcm(const QByteArray& pcm, bool floating)
 
 void QsoRecorder::feedRxFrame(const PcmFrame& frame)
 {
+    acceptRxFrame(frame, false);
+}
+
+void QsoRecorder::feedProcessedRxFrame(const PcmFrame& frame)
+{
+    acceptRxFrame(frame, true);
+}
+
+void QsoRecorder::acceptRxFrame(const PcmFrame& frame, bool processed)
+{
     if (!frame.current() || frame.stream().purpose != PcmPurpose::Speaker) {
         return;
     }
@@ -240,6 +255,16 @@ void QsoRecorder::feedRxFrame(const PcmFrame& frame)
     // A different current producer is not an implicit source-switch request.
     if (!frame.current()) {
         return;
+    }
+    const bool useProcessed = m_recordProcessedRx && m_processedRxAvailable
+        && m_processedRxAvailable();
+    if (processed != useProcessed) {
+        return;
+    }
+    if (m_rxTapProcessed != processed) {
+        m_rxTapProcessed = processed;
+        m_rxObservation = {};
+        m_foreignSourceWarned = false;
     }
     if (m_rxObservation.current() && m_rxObservation.stream() != frame.stream()) {
         // One file, one source, deliberately -- a different current producer is

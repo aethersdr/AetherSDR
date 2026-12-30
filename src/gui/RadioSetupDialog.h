@@ -111,6 +111,7 @@ signals:
     void txBandSettingsRequested();
     void raiseInputLevelRequested();
     void soundSettingsRequested();
+    void powerGeniusSetupRequested();
     void serialSettingsChanged();
     // The LP-100A poll interval the connection now uses, for the applet tooltip.
     void lpMeterPollIntervalChanged(int ms);

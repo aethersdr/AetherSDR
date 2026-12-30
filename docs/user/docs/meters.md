@@ -27,20 +27,43 @@ receive updates while the gauge has focus.
 
 An analog needle meter in the applet panel. While receiving it shows the selected receive meter; while transmitting it switches to the selected transmit meter.
 
-Right-click the meter for its options:
+Click the **gear** in the applet's title bar, to the left of the pop-out button, to open **S-Meter Settings**. The window can stay open while you operate, and each choice applies at once.
 
-<img src="/img/screens/smeter-applet-menu.png" width="165" alt="S-Meter context menu with sections Face theme (Aether default ticked, Classic warm, Dark-room uplight, Graphite dark), TX Select (Power ticked, SWR, Level, Compression), RX Select (S-Meter ticked, S-Meter Peak), Peak Hold (Enabled), Decay speed (Fast, Medium ticked, Slow) and Reset Peak Hold." />
+Every choice has a preview of the meter with that choice made and your other settings unchanged. The previews show your radio's live readings, so the **TX Select** ones rest until you transmit.
 
-*The S-Meter applet's right-click menu.*
+<img src="/img/screens/smeter-settings.png" width="1110" alt="S-Meter Settings window. Radio buttons, each over a small picture of the meter: Face theme (Aether default selected, Classic warm, Dark-room uplight, Graphite dark), Scales (Standard selected, Multi-scale, Multi-scale with all needles), RX Select (S-Meter selected, S-Meter Peak), TX Select (Power selected, SWR, Level, and Compression, ALC, Id and Vd, which are dimmed because the simulator doesn't report them), Peak Hold (Off selected, Enabled) and Decay speed (Fast, Medium selected, Slow), with a Reset Peak Hold button at the bottom right." />
+
+*S-Meter Settings, with a preview under each choice.*
 
 | Section | Choices |
 |---------|---------|
 | **Face theme** | Aether default (default), Classic warm, Dark-room uplight, Graphite dark |
-| **TX Select** | Power, SWR, Level, Compression |
-| **RX Select** | S-Meter, S-Meter Peak |
-| **Peak Hold** | Enabled (off by default) |
-| **Decay speed** | Fast, Medium (default), Slow |
+| **Scales** | Standard (default), Multi-scale, Multi-scale, all needles. Works with every face theme |
+| **TX Select** | Power (default), SWR, Level, Compression, ALC, Id (PA current), Vd (PA voltage) |
+| **RX Select** | S-Meter (default), S-Meter Peak |
+| **Peak Hold** | Off (default), Enabled |
+| **Decay speed** | Fast, Medium (default), Slow — how fast the Peak Hold line falls |
 | **Reset Peak Hold** | Clears the held peak |
+
+A **TX Select** choice your radio doesn't report is dimmed; hold the pointer over it to see why.
+
+#### Multi-scale
+
+**Multi-scale** prints seven scales together on the face theme you chose. With one needle, it reads **S** while receiving, and your **TX Select** choice while transmitting. The scale it is reading is bright, the others are subdued, and any your radio doesn't report are dimmest. The values are in the top corners; `---` means there is no reading.
+
+Choose **Multi-scale, all needles** to see every reading at once. While transmitting, PO, SWR, Id, COMP, ALC and Vd each get a needle; while receiving, S and Vd do. Each needle ends at its own scale and matches the color of that scale's name. A scale without a reading has no needle. **TX Select** then chooses only which value is printed in the corner.
+
+| Scale | Shows |
+|-------|-------|
+| **S** | Received signal, in S-units and dB over S9 |
+| **PO** | Transmit power in watts; the range follows your radio or amplifier |
+| **SWR** | 1 to ∞: green to 2, yellow to 3, red above |
+| **Id** | PA current in amps; the range follows your radio |
+| **COMP** | Speech compression, 0 to 30 dB |
+| **ALC** | ALC level, from none at the left to maximum at the right |
+| **Vd** | PA voltage. The range follows your radio, and starts lower when the radio is running from a low-voltage battery. On a FlexRadio this is the supply voltage |
+
+Multi-scale has no **Level** scale; if Level is selected, it shows power. Id isn't available on a FlexRadio, because the radio's own reading stops short of its real full-power current.
 
 ### Meter on the VFO flag (S-Meter and SmartMTR)
 
@@ -119,12 +142,6 @@ See also [AetherSweep](./aethersweep.md) for an SWR sweep across the band.
 
 Hover over the TX applet's **RF Pwr** or **SWR** gauge, or the P/CW applet's mic **Level**, **Compression** or **ALC** gauge, to get a small badge with the exact value (for example `12 W` or `1.12:1`). It updates live, only one shows at a time, and it disappears about half a second after the pointer leaves. See [TX Controls](./tx-controls.md).
 
-## Known issues
-
-- The cross-needle **PWR** meter can read a different SWR from the TX applet's SWR gauge and from external meters ([#4436](https://github.com/aethersdr/AetherSDR/issues/4436)).
-- **Antenna Health** can show flat lines and no SWR or power during TUNE with a Tuner Genius XL in line ([#4511](https://github.com/aethersdr/AetherSDR/issues/4511)).
-- The S-Meter applet can't be dragged to a new place in the applet panel; it stays at the top ([#4347](https://github.com/aethersdr/AetherSDR/issues/4347)).
-
 ## Troubleshooting
 
 ### A meter applet isn't in the button bar
@@ -138,7 +155,8 @@ The button is in the drawer or has been hidden. Buttons for accessories appear o
 
 **Peak Hold** is on.
 
-1. Right-click the S-Meter and choose **Reset Peak Hold**, or untick **Peak Hold** to turn it off.
+1. Click the gear in the S-Meter's title bar.
+2. Click **Reset Peak Hold**, or set **Peak Hold** to **Off**.
 
 ### The Antenna Health graph has stopped scrolling
 

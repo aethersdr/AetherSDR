@@ -204,11 +204,6 @@ Use an idle modem dedicated to receive only. Before connecting, disable its CAT,
 
 Decoded frames are published on `aethersdr/ax25/rx`, and AetherModem transmits frames received on `aethersdr/ax25/tx`. See [MQTT Station Automation](./mqtt-station-automation.md).
 
-## Known issues
-
-- After a CAT or TCI program such as Pat tunes from a transverter band back to HF, the slice's TX antenna can stay on **XVTR** ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-- **300 baud (HF) has been tested only into a dummy load.** HF packet gateways are scarce, and none answered during testing. An independent receiver confirmed that AetherModem's first frame to a gateway is correct at 300 baud, but a full HF session has not been run. Full sessions, including sending and receiving mail, have been tested at 1200 baud on 2 m.
-
 ## Troubleshooting
 
 The **AetherModem** log category covers decoding, transmit and the KISS server; **AX.25 Link** covers connected-mode sessions and the AGWPE server. See [Support and Logging](./support-and-logging.md).

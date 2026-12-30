@@ -310,6 +310,16 @@ void Kat500Model::tick()
         write(";"); return;
     }
     m_active = m_queue.dequeue(); m_sentAt = now;
+    // A poll or wake handshake can separate Follow admission from the write.
+    // Only an unsent recall may be reconsidered on the next RX refresh.
+    const int followKhz = m_active->followKhz;
+    if (followKhz && (!m_followTx || m_followIntentKhz != followKhz
+                      || !m_followPermit || !m_followPermit())) {
+        m_active.reset();
+        m_followIntentAdmitted = false;
+        finish(tr("Automatic recall skipped. No frequency command was sent."));
+        return;
+    }
     // A poll already in flight at admission can provide newer unsafe state.
     // Power requests and CT are explicit exceptions to the idle/RF guard.
     if (m_active->mutation && m_active->requiresIdle &&
@@ -479,7 +489,7 @@ void Kat500Model::cancelOperation()
     if (operationBusy()) { fail(QStringLiteral("Operation canceled. Already confirmed writes remain applied; pending writes were discarded.")); }
 }
 bool Kat500Model::requestValue(const QByteArray& setter, const QByteArray& getter, std::function<bool(const Status&)> verify,
-                              const QString& name, bool allowOff)
+                              const QString& name, bool allowOff, int followKhz)
 {
     if (setter.isEmpty()) { return false; }
     if (allowOff) {
@@ -495,8 +505,12 @@ bool Kat500Model::requestValue(const QByteArray& setter, const QByteArray& gette
     m_settleDeadline = m_now() + 2000;
     m_settleGeneration = m_generation;
     m_settleAllowOff = allowOff;
-    enqueue({setter + getter,[getter](const QByteArray& frame) { return matchesStatusQuery(getter,frame); },
-        [this](const QByteArray&) { confirmRequestedValue(); },2000,true,!allowOff});
+    enqueue({.wire = setter + getter,
+             .matches = [getter](const QByteArray& frame) { return matchesStatusQuery(getter, frame); },
+             .complete = [this](const QByteArray&) { confirmRequestedValue(); },
+             .mutation = true,
+             .requiresIdle = !allowOff,
+             .followKhz = followKhz});
     return true;
 }
 void Kat500Model::confirmRequestedValue()
@@ -602,7 +616,13 @@ bool Kat500Model::validateMemoryFrequency(int frequencyKhz, bool allowCurrent)
 bool Kat500Model::recallFrequency(int frequencyKhz)
 {
     if (!validateMemoryFrequency(frequencyKhz)) { return false; }
-    return requestValue(buildFrequency(frequencyKhz),"F;",[frequencyKhz](const Status& s) { return s.frequencyKhz == frequencyKhz; },QStringLiteral("Recall frequency"));
+    return requestFrequency(frequencyKhz, false);
+}
+bool Kat500Model::requestFrequency(int frequencyKhz, bool follow)
+{
+    return requestValue(buildFrequency(frequencyKhz), "F;",
+        [frequencyKhz](const Status& s) { return s.frequencyKhz == frequencyKhz; },
+        QStringLiteral("Recall frequency"), false, follow ? frequencyKhz : 0);
 }
 void Kat500Model::setFollowTxFrequency(bool enabled)
 {
@@ -613,18 +633,26 @@ void Kat500Model::setFollowTxFrequency(bool enabled)
 }
 void Kat500Model::setEffectiveTxFrequencyHz(qint64 frequencyHz)
 {
-    if (!m_followTx || frequencyHz < 1000 || frequencyHz > 99999000) { return; }
-    const int khz = static_cast<int>(frequencyHz / 1000);
-    if (!isSupportedFrequency(khz)) { return; }
+    if (!m_followTx) { return; }
+    const int khz = frequencyHz >= 1000 && frequencyHz <= 99999000
+        ? static_cast<int>(frequencyHz / 1000) : 0;
+    if (!isSupportedFrequency(khz)) {
+        m_followIntentKhz.reset();
+        m_followIntentAdmitted = false;
+        return;
+    }
     if (m_followIntentKhz != khz) {
         m_followIntentKhz = khz;
         m_followIntentAdmitted = false;
     }
-    if (m_followIntentAdmitted || !unavailableReason(true).isEmpty()) { return; }
+    if (m_followIntentAdmitted || !m_followPermit || !m_followPermit()
+        || !unavailableReason(true).isEmpty()) {
+        return;
+    }
     // Availability can dispatch a deferred intent, never retry a previously
     // admitted one after failure, cancellation, or a transport interruption.
     m_followIntentAdmitted = true;
-    if (m_status.frequencyKhz != khz) { recallFrequency(khz); }
+    if (m_status.frequencyKhz != khz) { requestFrequency(khz, true); }
 }
 void Kat500Model::pollTuneCancellation()
 {

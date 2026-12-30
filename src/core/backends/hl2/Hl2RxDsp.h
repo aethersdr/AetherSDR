@@ -22,6 +22,7 @@
 #include "core/backends/hl2/Hl2Spectrum.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/dsp/WdspProcessTally.h"
+#include "core/dsp/WdspUnmuteFade.h"
 
 namespace AetherSDR::hl2 {
 
@@ -444,6 +445,7 @@ private:
     WdspProcessTally m_processTally;
 
     bool m_audioMuted = false;
+    WdspUnmuteFade m_unmuteFade;
     bool m_spectrumTransmitting = false;
     WdspSMeterTap m_meterTap;
     int m_spectrumIntervalMs = 0;

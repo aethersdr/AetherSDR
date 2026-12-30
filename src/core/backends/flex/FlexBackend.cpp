@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <utility>
 
 #include <QDateTime>
 #include <QHash>
@@ -29,6 +31,7 @@
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/FlexReceiveData.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/MemoryWireCodec.h"
 #include "core/backends/flex/FlexKvCarry.h"
 #include "models/ModelCapabilities.h"
@@ -62,7 +65,15 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeReceiveData();
     m_networkThread = new QThread(this);
     m_networkThread->setObjectName("PanadapterStream");
-    m_panStream = new PanadapterStream(nullptr, m_receiveData);   // no parent — moved to thread
+    m_speaker = std::make_shared<SpeakerFrameQueue>(this, [this](const PcmFrame& frame) {
+        if (isConnected() && !connectionClosing()) {
+            emit audioFrameReady(frame);
+        }
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::kModelBudgetMs, [](quint64 lost) {
+        qCWarning(lcAudio) << "Flex RX dropped" << lost
+                           << "audio blocks before recording and decoding";
+    });
+    m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
@@ -155,8 +166,26 @@ FlexBackend::FlexBackend(QObject* parent)
     });
 }
 
+void FlexBackend::selectReceiveAudioStream(quint32 streamId)
+{
+    // A late allocation or status cannot reopen the independent device
+    // path during teardown. Zero must always revoke, even in the destructor.
+    if (streamId && (!isConnected() || connectionClosing())) {
+        streamId = 0;
+    }
+    m_panStream->selectSpeakerStream(streamId);
+}
+
+bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    m_panStream->setSpeakerPlayback(std::move(playback));
+    return true;
+}
+
 FlexBackend::~FlexBackend()
 {
+    m_speaker->close();
+    selectReceiveAudioStream(0);
     m_wanSession.reset();
     m_lanSession.reset();
     m_receiveData->close();
@@ -734,6 +763,7 @@ RadioCapabilities FlexBackend::capabilities() const
         {QStringLiteral("SAM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}, 50};
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
+    caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
@@ -849,6 +879,23 @@ RadioCapabilities FlexBackend::capabilities() const
     // The LMS/FFT family is base Flex firmware, not an 8000-series extra —
     // every radio with hasRadioSideDsp below also has NRL/ANFL/ANFT.
     caps.hasLmsNoiseFilters = true;
+    // An unlicensed FLEX-6500 (4.3.16, noise_reduction enabled=0) accepts
+    // lms_nr and lms_anf and refuses anft with 50004001. NRS, RNN and NRF are
+    // SmartSDR+ features in FlexRadio's v4.0.1 release notes; no unlicensed
+    // 8000-series radio has been tried.
+    {
+        using Filter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+        const QString licensed = QStringLiteral("noise_reduction");
+        RadioCapabilities::RadioNoiseFilterControl filters;
+        filters.requiredLicenseFeature = {
+            {Filter::Nrl, {}}, {Filter::Anfl, {}}, {Filter::Anft, licensed}};
+        if (mc.hasExtendedDsp()) {
+            filters.requiredLicenseFeature.insert(Filter::Nrs, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Rnn, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Nrf, licensed);
+        }
+        caps.radioNoiseFilterControl = filters;
+    }
     // CW audio peaking filter is base Flex firmware (`slice set <n> apf=`).
     caps.hasAudioPeakingFilter = true;
     // A Flex notches with TNFs, which are pinned to absolute frequencies and
@@ -1115,6 +1162,7 @@ void FlexBackend::disconnectRadio()
 
 void FlexBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    selectReceiveAudioStream(0);
     if (m_wanMode) { m_wanSession->disconnectRadio(request); return; }
     const quint32 keepaliveSequence = m_sequenceProvider ? m_sequenceProvider() : 0;
     const quint32 sequence = request.receiveStreamId && m_sequenceProvider ? m_sequenceProvider() : 0;

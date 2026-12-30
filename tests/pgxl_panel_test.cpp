@@ -490,6 +490,9 @@ int main(int argc, char** argv)
     QLabel* banner = standbyBanner(applet);
     CHECK(banner != nullptr);
     if (banner) CHECK(banner->isVisible());
+    // It reports a state and takes no clicks, so it is not drawn as the lit
+    // STBY key (#5939).
+    if (banner) CHECK(banner->styleSheet().contains(QStringLiteral("dashed")));
 
     // The banner replaces the strips beside the keys, never the keys: pressing
     // STBY is how the amplifier comes back out of standby, so it has to
@@ -522,17 +525,14 @@ int main(int argc, char** argv)
     // ── The readouts reflow with the presentation ─────────────────────
     //
     // A 2x2 grid in both presentations: temperatures in the first column,
-    // voltages in the second. Docked, the connection indicator ends the
-    // second row; floating, it is the column's last line. The grid cells are
-    // the same widgets in both presentations.
+    // voltages in the second. The cells are the same widgets in both.
     {
         QPushButton* temp = applet.findChild<QPushButton*>(QStringLiteral("ampTempUnitButton"));
         QPushButton* hl = applet.findChild<QPushButton*>(QStringLiteral("ampHlTempButton"));
         QLabel* vac = applet.findChild<QLabel*>(QStringLiteral("ampMainsVoltage"));
         QLabel* vdd = applet.findChild<QLabel*>(QStringLiteral("ampDrainVoltage"));
-        QLabel* source = applet.findChild<QLabel*>(QStringLiteral("ampConnectionSource"));
-        CHECK(temp && hl && vac && vdd && source);
-        if (temp && hl && vac && vdd && source) {
+        CHECK(temp && hl && vac && vdd);
+        if (temp && hl && vac && vdd) {
             // Abreast is an overlap rather than an identical y: the cells are
             // vertically Fixed, so a shorter one is centred in the row rather
             // than stretched to it.
@@ -556,27 +556,12 @@ int main(int argc, char** argv)
             settle(QSize(560, 380));
             CHECK(applet.isFloating());
             gridHolds();
-            // Floating: the indicator on its own line, bottom-right.
-            CHECK(at(source).y() > at(vdd).y() + vdd->height());
-            CHECK(applet.width() - at(source).x() - source->width() < 20);
-            const int floatInset = applet.height() - at(source).y() - source->height();
-            CHECK(floatInset >= 6);
-            CHECK(floatInset < 20);
-
             // Docked, at the width a stacked applet actually gets — the rail
             // is 260 px but the scrollbar track comes off it, so 260 here
             // passed while the real docked width clipped (#7077).
             applet.setFloating(false);
             settle(QSize(kDockedAppletWidth, 380));
             gridHolds();
-            CHECK(abreast(vdd, source));
-            CHECK(applet.width() - at(source).x() - source->width() < 20);
-            CHECK(at(source).x() >= at(vdd).x() + vdd->width());
-            // Same height as Vdd, so centring puts both texts on one line: a
-            // box a pixel shorter needs a half-pixel offset, which rounds
-            // away and lifts the indicator's text above Vdd's.
-            CHECK(source->height() == vdd->height());
-            CHECK(at(source).y() == at(vdd).y());
 
             // Nothing is squeezed below the width its text needs.
             QPushButton* meffa = applet.findChild<QPushButton*>(QStringLiteral("ampMeffaButton"));
@@ -589,7 +574,7 @@ int main(int argc, char** argv)
                 }
             }
             CHECK(operate != nullptr);
-            for (QWidget* w : std::initializer_list<QWidget*>{temp, hl, vac, vdd, source,
+            for (QWidget* w : std::initializer_list<QWidget*>{temp, hl, vac, vdd,
                                                               meffa, fan, operate}) {
                 if (w && w->isVisible()) {
                     CHECK(w->width() >= w->sizeHint().width());
@@ -617,8 +602,7 @@ int main(int argc, char** argv)
                 const int readingsTop = at(temp).y();
                 CHECK(readingsTop >= controlsBottom);
                 const int readingsBottom = std::max({at(hl).y() + hl->height(),
-                                                     at(vdd).y() + vdd->height(),
-                                                     at(source).y() + source->height()});
+                                                     at(vdd).y() + vdd->height()});
                 CHECK(std::abs((readingsTop - controlsBottom)
                                - (applet.height() - readingsBottom)) <= 2);
                 // And the controls stand apart from the Id gauge above them.
@@ -637,7 +621,6 @@ int main(int argc, char** argv)
             applet.setFloating(true);
             settle(QSize(560, 380));
             gridHolds();
-            CHECK(at(source).y() > at(vdd).y() + vdd->height());
         }
     }
 

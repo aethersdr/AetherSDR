@@ -11,10 +11,12 @@
 #include "PanDisplayRequest.h"
 #include "PanLifecycleRequest.h"
 #include "AudioControlRequest.h"
+#include "ReceiveCommand.h"
 
 #include <QFlags>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -129,6 +131,12 @@ struct ReceiveCwPitchControl {
 struct ReceiveAudioControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     // Both gain (0..100) and mute must act on the shared slice's RX audio.
+};
+// Desktop requestSliceAudio fields, including local monitor controls.
+// Independent of the daemon's gain-and-mute receiveAudioControl contract.
+struct SliceAudioControl {
+    QSet<SliceAudioRequest::Field> fields;
+    bool supports(SliceAudioRequest::Field field) const { return fields.contains(field); }
 };
 // radioSession.setRadioSpeaker: the receiver's audio played on the radio's own speaker
 // (a radio with one, fed from this host), dispatched through requestRadioSpeakerAudio()
@@ -521,6 +529,7 @@ struct RadioCapabilities {
     std::optional<ReceiveModeControl> receiveModeControl;
     std::optional<ReceiveFilterControl> receiveFilterControl;
     std::optional<ReceiveAudioControl> receiveAudioControl;
+    std::optional<SliceAudioControl> sliceAudioControl;
     std::optional<ReceiveCwPitchControl> receiveCwPitchControl;
     std::optional<ReceiveDspControl> receiveDspControl;
     std::optional<ReceiveAudioExport> receiveAudioExport;
@@ -802,6 +811,15 @@ struct RadioCapabilities {
     std::optional<DspParameterResetControl> dspParameterReset;
     std::optional<DspParameterControl> dspParameters;
     bool hasExtendedDsp = false;   // extended firmware DSP filters (NRS/RNN/NRF)
+
+    // The noise filters this radio runs, each with the license feature it
+    // refuses the filter without (empty: runs unlicensed). A filter left out is
+    // one the radio does not have. Absent record: no per-filter declaration.
+    struct RadioNoiseFilterControl {
+        enum class Filter { Nrl, Nrs, Rnn, Nrf, Anfl, Anft };
+        QMap<Filter, QString> requiredLicenseFeature;
+    };
+    std::optional<RadioNoiseFilterControl> radioNoiseFilterControl;
 
     // WDSP LMS/FFT filter family: NRL, ANFL, ANFT. Narrower than hasRadioSideDsp and
     // orthogonal to hasExtendedDsp: an Icom has radio-side NR/NB/notch but no LMS

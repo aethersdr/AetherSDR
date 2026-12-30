@@ -2242,6 +2242,12 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
     }
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+        m_filterAvailability->registerRestriction(m_panSlider,
+            tr("Left/right balance is unavailable because this receiver supplies mono audio."),
+            [this](bool, const RadioCapabilities& caps) {
+                return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
             txAntennaFieldAvailable);
@@ -4237,6 +4243,14 @@ void RxApplet::updateFreqLabel()
             QAccessible::updateAccessibility(&event);
         }
         return;
+    }
+
+    // An open entry box follows the slice until the operator starts editing,
+    // so Enter on an untouched box cannot tune back to the old frequency.
+    if (m_freqStack->currentIndex() == 1 && !m_freqEdit->isModified()
+        && m_freqEdit->selectedText() == m_freqEdit->text()) {
+        m_freqEdit->setText(QString::number(m_slice->frequency(), 'f', 6));
+        m_freqEdit->selectAll();
     }
 
     long long hz = static_cast<long long>(std::round(m_slice->frequency() * 1e6));

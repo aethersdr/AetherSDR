@@ -27,7 +27,7 @@ Built from `v<prev>..<sha>` mapped through the commit-to-PR API (`repos/…/comm
 ## Docs refresh, not just version strings
 
 - **README** — <highlights lines changed (engine count, overlay list, mode list)>, <Supported Hardware → Other radio families paragraphs touched, and why>, <the Roadmap section lines that moved>.
-- **ROADMAP** — In flight: <entries advanced with a vX.Y.Z mention; entries removed as shipped>. Queued: <entries deleted as shipped>. Open RFCs: <checked against `label:rfc`; joined / left>. Recently shipped: <J> new entries carry a `(vX.Y.Z)` marker<; month-rollover trim if any>.
+- **ROADMAP** — In flight: <entries advanced with a vX.Y.Z mention; entries removed as shipped>. Queued: <entries deleted as shipped>. Open RFCs and feature requests: label-query links checked. Recently shipped: <J> new entries carry a `(vX.Y.Z)` marker<; month-rollover trim if any>.
 
 ## Judgment calls flagged for the maintainer
 

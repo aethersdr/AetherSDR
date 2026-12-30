@@ -181,11 +181,6 @@ last pan. No pan action enables transmit.
 | `AETHER_AUTOMATION_READONLY=1` | Pins observe-only mode on |
 | `AETHER_AUTOMATION_SOCKET=<name>` | Overrides the socket name at launch |
 
-## Known issues
-
-- Without **Allow TX via MCP**, the bridge cannot switch VOX off with the VOX button, and it cannot switch VOX on with the button at all, while the `vox_toggle` shortcut can still switch it on ([#6053](https://github.com/aethersdr/AetherSDR/issues/6053)).
-- `key ptt off` and `key mox off` report success without checking that the transmitter actually unkeyed ([#5252](https://github.com/aethersdr/AetherSDR/issues/5252)).
-
 ## Troubleshooting
 
 ### Every verb except `ping` is refused

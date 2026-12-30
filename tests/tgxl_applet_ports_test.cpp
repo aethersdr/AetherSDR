@@ -24,6 +24,7 @@
 #include "core/AppSettings.h"
 #include "gui/AccessoryPanelWidgets.h"
 #include "gui/TunerApplet.h"
+#include "gui/TunerPowerRange.h"
 #include "models/TunerModel.h"
 #include "core/TgxlConnection.h"
 #include "core/backends/TunerDelta.h"
@@ -233,15 +234,6 @@ int main(int argc, char** argv)
     applet.show();
     settle();
 
-    QLabel* sourceIndicator = applet.findChild<QLabel*>(QStringLiteral("tunerConnectionSource"));
-    CHECK(sourceIndicator != nullptr);
-    if (sourceIndicator) {
-        const QPoint at = sourceIndicator->mapTo(&applet, QPoint(0, 0));
-        const int bottomInset = applet.height() - at.y() - sourceIndicator->height();
-        CHECK(bottomInset >= 6);
-        CHECK(bottomInset < 20);
-    }
-
     const auto rows = applet.findChildren<AccessoryPortRow*>();
     CHECK(rows.size() == 2);
     if (rows.size() != 2) return 1;
@@ -307,6 +299,14 @@ int main(int argc, char** argv)
     CHECK(keyReading(&applet, QStringLiteral("OPERATE")) == nullptr);
     seed(model, false, false);
     settle();
+    // The STANDBY banner reports a state and takes no clicks, so it is not
+    // drawn as the lit STBY key (#5939).
+    QLabel* banner = nullptr;
+    for (QLabel* label : applet.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("STANDBY")) { banner = label; }
+    }
+    CHECK(banner != nullptr && banner->isVisible());
+    CHECK(banner != nullptr && banner->styleSheet().contains(QStringLiteral("dashed")));
     CHECK(!model.isOperate() && !model.isBypass());
     CHECK(keyReading(&applet, QStringLiteral("STANDBY")) != nullptr);
 
@@ -473,11 +473,8 @@ int main(int argc, char** argv)
         }
 
         // Opt-in tune carrier defaults to off (zero impact on existing users).
-        QAction* carrierAction = directApplet.findChild<QAction*>(QStringLiteral("tunerSupplyTuneCarrier"));
-        CHECK(carrierAction != nullptr);
-        if (carrierAction) {
-            CHECK(!carrierAction->isChecked());
-            CHECK(carrierAction->isEnabled());
+        {
+            CHECK(!TunerTuneCarrier::isSupplied());
             CHECK(!directApplet.supplyTuneCarrier());
             CHECK(!directApplet.usesCarrierTune());
 
@@ -497,8 +494,8 @@ int main(int argc, char** argv)
             }
 
             // Enabling opt-in routes direct-only TUNE clicks through carrierTuneRequested.
-            carrierAction->trigger();
-            CHECK(carrierAction->isChecked());
+            CHECK(TunerTuneCarrier::setSupplied(true));
+            CHECK(TunerTuneCarrier::isSupplied());
             CHECK(directApplet.supplyTuneCarrier());
             CHECK(directApplet.usesCarrierTune());
             if (tuneBtn) {
@@ -516,12 +513,11 @@ int main(int argc, char** argv)
             directApplet.setCarrierTuneActive(false);
             CHECK(keyReading(&directApplet, QStringLiteral("TUNE")) != nullptr);
 
-            // When a FlexRadio relay handle is present, the option is disabled
-            // with an explicit reason and never activates carrier tune.
+            // When a FlexRadio relay handle is present, the option stays set
+            // but never activates carrier tune.
             directModel.setHandle(QStringLiteral("0x2000"));
             settle();
-            CHECK(!carrierAction->isEnabled());
-            CHECK(!carrierAction->statusTip().isEmpty());
+            CHECK(directApplet.supplyTuneCarrier());
             CHECK(!directApplet.usesCarrierTune());
         }
     }

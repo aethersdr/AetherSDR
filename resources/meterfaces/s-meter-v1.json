@@ -98,8 +98,8 @@
     "radius_width_factor": 0.0975,
     "glow_radius_factor": 3.4,
     "glow_middle_factor": 0.45,
-    "glow_center_alpha": 80,
-    "glow_middle_alpha": 28,
+    "glow_center_alpha": 20,
+    "glow_middle_alpha": 7,
     "rim_width_pixels": 1.0
   },
   "peak_marker": {
