@@ -13,10 +13,19 @@
 namespace AetherSDR {
 
 TransmitModel::TransmitModel(QObject* parent)
-    : QObject(parent), m_introFlash(new QTimer(this))
+    : QObject(parent), m_introFlash(new QTimer(this)), m_tuneAnswer(new QTimer(this))
 {
     m_introFlash->setSingleShot(true);
     connect(m_introFlash, &QTimer::timeout, this, [this] { setQuindarActive(false); });
+    m_tuneAnswer->setSingleShot(true);
+    m_tuneAnswer->setInterval(1000);
+    connect(m_tuneAnswer, &QTimer::timeout, this, [this] {
+        if (std::exchange(m_tuneOffHeld, false) && m_tune) {
+            m_tune = false;
+            emit tuneChanged(false);
+            emit stateChanged();
+        }
+    });
 }
 
 TransmitModel::~TransmitModel()
@@ -66,6 +75,8 @@ void TransmitModel::resetState()
     resetPowerProvenance();
     m_tunePower = 10;
     m_tune = false;
+    m_tuneAnswer->stop();
+    m_tuneOffHeld = false;
     m_mox = false;
     m_transmitting = false;
     m_maxPowerLevel = 100;
@@ -152,7 +163,15 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
     }
     if (assign(d.rfPower, m_rfPower))   { changed = true; emit rfPowerChanged(m_rfPower); }
     if (assign(d.tunePower, m_tunePower)) { changed = true; emit tunePowerChanged(m_tunePower); }
-    if (assign(d.tune, m_tune)) { changed = true; tuneChanged_ = true; }
+    if (d.tune && !*d.tune && m_tune && m_tuneAnswer->isActive()) {
+        m_tuneOffHeld = true;
+    } else {
+        if (d.tune) {
+            m_tuneAnswer->stop();
+            m_tuneOffHeld = false;
+        }
+        if (assign(d.tune, m_tune)) { changed = true; tuneChanged_ = true; }
+    }
     // Backend MOX is observed radio state, not this client's transmit intent.
     // RadioModel publishes it on radioTransmittingChanged for presentation
     // consumers.  Routing it through setTransmitting() would emit moxChanged
@@ -600,6 +619,10 @@ void TransmitModel::requestTune(PttSource source, bool twoTone, const KeyingRout
     // backends that send it.
     if (!m_tune) {
         m_tune = true;
+        if (twoTone) {
+            m_tuneOffHeld = false;
+            m_tuneAnswer->start();
+        }
         emit tuneChanged(true);
     }
     if (intentEpoch == m_tuneIntentEpoch && (!permit || permit())) {
@@ -639,6 +662,8 @@ void TransmitModel::stopTune(const KeyingRoute& route)
         return;
     }
     const quint64 intentEpoch = ++m_tuneIntentEpoch;
+    m_tuneAnswer->stop();
+    m_tuneOffHeld = false;
     if (m_tune) {
         m_tune = false;
         emit tuneChanged(false);

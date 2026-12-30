@@ -769,6 +769,11 @@ private:
     bool   m_hasTunerMemories{true};
     int    m_tunePower{10};
     bool   m_tune{false};
+    // Selecting two tones just before TUNE makes the radio report its whole
+    // transmit state, still with tune=0. That report is held until the radio
+    // answers TUNE itself; unanswered, it counts.
+    QTimer* m_tuneAnswer{nullptr};
+    bool    m_tuneOffHeld{false};
     bool   m_mox{false};
     double m_transmitFreq{0.0};   // MHz — last reported "transmit freq=..."
     bool m_transmitting{false};

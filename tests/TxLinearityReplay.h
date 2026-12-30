@@ -55,6 +55,7 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     bool metersAlive = true;
     bool acceptTune = true;
     bool confirmUnkey = true;
+    bool radioTune{false};
     bool echoTuneMode = true;
     QStringList wire;                               // tune generator and keying, in the order they left
     double swr = 1.2;
@@ -78,8 +79,10 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
             txCommands << command;
             wire << command;
             if (command == QLatin1String("transmit tune 1") && acceptTune) {
+                radioTune = true;
                 QMetaObject::invokeMethod(&radio, [this] { radioTuning(true); }, Qt::QueuedConnection);
             } else if (command == QLatin1String("transmit tune 0") && confirmUnkey) {
+                radioTune = false;
                 QMetaObject::invokeMethod(&radio, [this] { radioTuning(false); }, Qt::QueuedConnection);
             }
             return true;
@@ -94,8 +97,10 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
                 wire << tuneMode;
                 radioTuneMode = tuneMode;
                 if (echoTuneMode) {
-                    QMetaObject::invokeMethod(&radio, [this, mode = tuneMode] {
-                        transmitStatus(QStringLiteral("transmit"), {{"tune_mode", mode}});
+                    // A Flex answers with the whole transmit state, tune included.
+                    QMetaObject::invokeMethod(&radio, [this, mode = tuneMode, tune = radioTune] {
+                        transmitStatus(QStringLiteral("transmit"),
+                                       {{"tune", tune ? "1" : "0"}, {"tune_mode", mode}});
                     }, Qt::QueuedConnection);
                 }
             }
