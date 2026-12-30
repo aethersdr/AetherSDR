@@ -1,5 +1,8 @@
 #pragma once
 
+#include "core/dsp/LiveSnapshot.h"
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -7,6 +10,26 @@
 namespace AetherSDR {
 
 class ClientPhaseRotator;
+
+// What the compressor did to the last moments of audio, for a display: one
+// entry per kHopMs, written by process() from the numbers it applied. The
+// newest entry is recent[(hops - 1) % kHops].
+struct CompLive {
+    static constexpr int kHops = 48;
+    static constexpr int kHopMs = 5;
+
+    struct Hop {
+        float inputDb;     // peak on the curve's input axis, so after Drive
+        float detectorDb;  // the envelope's highest: where the voice sat on the curve
+        float gainDb;      // the curve's gain there, 0 or less
+        float outputDb;    // peak after makeup and the limiter
+        float limiterDb;   // the limiter's largest reduction, 0 or less
+    };
+
+    std::uint32_t hops{0};     // counts up while the stage processes audio
+    std::uint32_t curveOn{0};  // 0: only Drive, Phase or the limiter ran
+    std::array<Hop, kHops> recent{};
+};
 
 // Client-side TX compressor (#1661): feed-forward, soft-knee static curve with an
 // attack/release envelope follower, plus a brickwall peak limiter on the output.
@@ -107,6 +130,22 @@ public:
     float limiterGrDb() const noexcept;       // limiter-only GR in dB (≤ 0)
     bool  limiterActive() const noexcept;     // true while limiter is clamping
 
+    // Any thread: the last hops. False, with `live` untouched, when there are
+    // none yet.
+    bool readLive(CompLive& live) const noexcept { return m_live.read(live); }
+
+    // Grows while the stage processes audio.
+    std::uint32_t liveHops() const noexcept
+    {
+        return m_liveHops.load(std::memory_order_relaxed);
+    }
+
+    // The static curve: the gain at detector level `envDb`, 0 dB or less.
+    // process() applies this function, so a display that draws it draws what
+    // is heard.
+    static float curveGainDb(float envDb, float thresholdDb, float ratioInv,
+                             float kneeDb) noexcept;
+
     // Sample rate this comp was prepared at.
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
@@ -179,6 +218,22 @@ private:
     // Drive + Phase + threshold + ratio + ceiling all act as a single
     // PAPR-reducing block on the chain's COMP card.
     std::unique_ptr<ClientPhaseRotator> m_phaseRotator;
+
+    void finishLiveHop(bool curveOn) noexcept;
+
+    // The hop being measured, linear peaks.
+    struct LiveHop {
+        int frames{0};
+        float input{0.0f};
+        float detector{0.0f};
+        float output{0.0f};
+        float limiterDb{0.0f};
+    };
+    LiveHop  m_liveHop;
+    int      m_liveHopFrames{120};
+    CompLive m_liveScratch;
+    LiveSnapshot<CompLive> m_live;
+    std::atomic<std::uint32_t> m_liveHops{0};
 
     BlockControlsHookForTest m_blockControlsHook{nullptr};
     void* m_blockControlsHookContext{nullptr};

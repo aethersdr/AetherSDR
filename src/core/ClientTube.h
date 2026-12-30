@@ -1,9 +1,25 @@
 #pragma once
 
+#include "core/dsp/LiveSnapshot.h"
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 
 namespace AetherSDR {
+
+// The tube's newest audio, for a display, about 27 ms of it: each sample that
+// went in and what process() made of it, before the Output trim.
+struct TubeLive {
+    static constexpr int kPoints = 640;
+    static constexpr int kPointRate = 24000;
+
+    std::uint32_t updates{0};  // counts up while the stage processes audio
+    float pointRate{0.0f};     // points per second
+    float driveDb{0.0f};       // the highest drive applied since the last update
+    std::array<float, kPoints> input{};  // oldest first
+    std::array<float, kPoints> output{};
+};
 
 // Client-side TX tube saturator (#1661), after Ableton's Dynamic Tube:
 //   Model A - soft tanh (gentle)
@@ -85,6 +101,24 @@ public:
     float outputPeakDb() const noexcept;
     float driveAppliedDb() const noexcept;   // dynamic instantaneous drive
 
+    // Any thread: the newest audio. False, with `live` untouched, when there
+    // was none yet.
+    bool readLive(TubeLive& live) const noexcept { return m_live.read(live); }
+
+    // Grows while the stage processes audio.
+    std::uint32_t liveUpdates() const noexcept
+    {
+        return m_liveUpdates.load(std::memory_order_relaxed);
+    }
+
+    // The waveshaper: what comes out for `x`, the input times the drive.
+    // process() applies this function, so a display that draws it draws what
+    // is heard.
+    static float shape(Model model, float bias, float x) noexcept;
+    // The drive is held between these, whatever Drive and Envelope ask for.
+    static constexpr float kMinDriveLin = 0.1f;
+    static constexpr float kMaxDriveLin = 10.0f;
+
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
     void copyMeteringFrom(const ClientTube& source) noexcept;
@@ -144,6 +178,20 @@ private:
     // brightens, negative darkens before the shaper.
     float    m_toneStateL{0.0f};
     float    m_toneStateR{0.0f};
+
+    void publishLive() noexcept;
+
+    // The last points as a ring, one of every m_liveStride frames.
+    std::array<float, TubeLive::kPoints> m_liveIn{};
+    std::array<float, TubeLive::kPoints> m_liveOut{};
+    int      m_liveAt{0};
+    int      m_liveStride{1};
+    int      m_liveSkip{0};
+    int      m_liveNew{0};
+    float    m_liveDrive{0.0f};
+    TubeLive m_liveScratch;
+    LiveSnapshot<TubeLive> m_live;
+    std::atomic<std::uint32_t> m_liveUpdates{0};
 };
 
 } // namespace AetherSDR
