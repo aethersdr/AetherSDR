@@ -558,7 +558,18 @@ controller unkeys and goes on waiting. That wait has no limit and blocks the mai
 destroying a running thread would crash the app. The unkey does not need the main thread to be free. The
 command is queued to the radio connection's own thread, and the transport stops answering the radio before
 the wait starts. The app learns that transmit ended only once the codec lets go. This is traced in the
-code and tested as far as the backend (`leavingRad2WithAStalledCodecUnkeys`). It has not been tried on a radio.
+code and tested as far as the backend (`leavingRad2WithAStalledCodecUnkeys`).
+
+**On the radio, 2026-12-29** (FLEX-8400, firmware 4.3.19, 1 W on 50.200 MHz, build of `22dd095ad`), one run of each,
+timed from the mode change:
+
+- With the codec thread frozen for about 2.5 s and PTT still held, the radio reported `UNKEY_REQUESTED` and `READY` at
+  765 ms, while the app was still blocked. The app was blocked for 2.55 s in all.
+- With a healthy codec and PTT still held, the radio stayed `TRANSMITTING` in the new mode until PTT was released.
+- Back in `RAD2`, an ordinary over ended normally, with the radio `READY` 321 ms after the release, and `TUNE` stopped
+  200 ms after its own stop.
+
+Keying again during the tail was not repeated on this build.
 
 **`TUNE` and the ATU start no over** (T14). They key the radio's own carrier, so there is nothing for
 `RAD2` to send. PTT still starts one, even while a tune status is late to clear.
