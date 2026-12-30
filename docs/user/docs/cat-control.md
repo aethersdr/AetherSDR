@@ -116,6 +116,7 @@ The letter is the port's row (first row = `cat-A`), not the slice. The path is a
 ### Command behavior
 
 - **Band changes move the panadapter.** A tune that lands inside the visible span moves only the slice, so Doppler-stepping satellite software does not keep re-centering the pan. A tune outside the span, or to another band, re-centers or re-bands the panadapter. This applies to WSJT-X and fldigi band changes, rigctld `set_freq`, `FA`/`FB` and VFO up/down.
+- **Mode readback.** On a [networked Icom](./networked-icom.md), rigctld reports **DAM** (AM-D) as `PKTAM`, reverse RTTY as `RTTYR` and wide FM as `WFM`. Writing back the reported mode keeps the current mode on the addressed receiver, including a split transmit slice. A receiver without AM-D refuses `PKTAM`. Packet FM uses the same `FM` name as voice FM, so choose voice FM on the radio or in the mode selector to leave **DFM**.
 - **Locked slices refuse.** A CAT tune on a locked slice returns an error instead of a false success.
 - **Split is tracked per client.** Each CAT client sees its own split state, so several WSJT-X instances (one per port) can all use **Split Operation: Fake It**.
 - **Ending a program's split in AetherSDR.** Clicking the red SPLIT badge ends a split a CAT program started and removes its transmit slice, even one that was already open, such as the port's VFO B. The program then reads split as off. See [Split Operation](./split-operation.md).

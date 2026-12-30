@@ -1426,7 +1426,8 @@ radio changes and still run the local mode contract audit.
 - `mode-contract-audit` checks filter polarity, memory storage and the rigctl,
   SmartCAT and TCI mode names. `rigctlEcho` and `tciEcho` show the modes the
   normal receive commands would select if a client sent the reported names
-  back. The audit flags lossy conversions without sending any command.
+  back. The audit uses the receiver's mode list and filter reference to flag
+  lossy conversions without sending any command.
 - `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate

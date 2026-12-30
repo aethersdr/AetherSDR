@@ -110,8 +110,8 @@ int TuningIndicatorModel::sliceId() const
 
 void TuningIndicatorModel::refresh()
 {
-    // RTTY only, as the decoder and the mark/space lines: DIGL carries other modes.
-    const bool rtty = m_slice && m_slice->mode() == QLatin1String("RTTY");
+    // Carrier-relative edges cannot establish the mark and space tones.
+    const bool rtty = m_slice && m_slice->mode() == QLatin1String("RTTY") && m_slice->rttyMarkRelative();
     const bool active = rtty || (m_slice && isCwMode(m_slice->mode()));
     const int pitch = active && !rtty ? m_radio.transmitModel().cwPitch() : 0;
     const int sign = rtty ? kRttySign

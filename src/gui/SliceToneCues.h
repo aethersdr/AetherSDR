@@ -9,9 +9,10 @@ namespace AetherSDR {
 // non-FSK modes (FT8, PSK31, VARA, ...), matching
 // MainWindow::refreshRttyDecodeState(), and must keep its carrier marker (#5097).
 // Own header so it is testable without SpectrumWidget.h.
-inline bool drawsRttyToneCues(const QString& mode)
+inline bool drawsRttyToneCues(const QString& mode, bool markRelative = true)
 {
-    return mode == QLatin1String("RTTY");
+    // A carrier-referenced passband does not locate either audio tone.
+    return markRelative && mode == QLatin1String("RTTY");
 }
 
 } // namespace AetherSDR

@@ -4,6 +4,7 @@
 #include "core/DigitalVoiceModeRegistry.h"
 #include "core/DtcsCodes.h"
 #include "core/KiwiSdrProtocol.h"
+#include "core/backends/RadioCapabilities.h"
 #include <QDebug>
 #include <QThread>
 #include <QPointer>
@@ -298,8 +299,10 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
-void SliceModel::setAdaptiveFilterAvailable(bool available)
+void SliceModel::setRxFilterControl(const RxFilterControl& control)
 {
+    m_rttyCarrierLowCutHz = control.rttyCarrierLowCutHz;
+    const bool available = control.presets.isEmpty();
     if (m_adaptiveFilterAvailable == available) {
         return;
     }
@@ -2737,6 +2740,7 @@ void SliceModel::invalidateFrequencyObservation()
     m_hardwareDataMode.reset();
     m_receiveReportCounts.lowReportedForMode = false;
     m_receiveReportCounts.highReportedForMode = false;
+    m_rttyCarrierLowCutHz.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;

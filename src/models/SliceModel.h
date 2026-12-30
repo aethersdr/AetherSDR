@@ -18,6 +18,8 @@
 
 namespace AetherSDR {
 
+struct RxFilterControl;
+
 // A "slice" in SmartSDR terminology is an independent receive channel.
 // Each slice has its own frequency, mode, filter, and audio settings.
 class SliceModel : public QObject {
@@ -299,6 +301,8 @@ public:
     void    applyRecalledStepHz(int hz);
     QVector<int> stepList() const { return m_stepList; }
     int     daxChannel()  const { return m_daxChannel; }
+    std::optional<int> rttyCarrierLowCutHz() const { return m_rttyCarrierLowCutHz; }
+    bool rttyMarkRelative() const { return !m_rttyCarrierLowCutHz; }
     int     rttyMark()        const { return m_rttyMark; }
     int     rttyMarkDefault() const { return m_rttyMarkDefault; }
     int     rttyShift()   const { return m_rttyShift; }
@@ -702,7 +706,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
-    void setAdaptiveFilterAvailable(bool available);
+    void setRxFilterControl(const RxFilterControl& control);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -892,6 +896,7 @@ private:
     bool    m_ritCommandInFlight{false};
     bool    m_xitCommandInFlight{false};
     int     m_daxChannel{0};
+    std::optional<int> m_rttyCarrierLowCutHz;
     int     m_rttyMark{2125};
     int     m_rttyMarkDefault{2125};
     bool    m_rttyMarkUserOverride{false};

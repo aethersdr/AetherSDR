@@ -6057,8 +6057,9 @@ void VfoWidget::syncFromSlice()
 
     // RTTY
     bool isRtty = isRttyMode(m_slice->mode());
-    m_markLabel->setText(QString::number(m_slice->rttyMark()));
-    m_shiftLabel->setText(QString::number(m_slice->rttyShift()));
+    const bool knownTones = m_slice->rttyMarkRelative();
+    m_markLabel->setText(knownTones ? QString::number(m_slice->rttyMark()) : QStringLiteral("—"));
+    m_shiftLabel->setText(knownTones ? QString::number(m_slice->rttyShift()) : QStringLiteral("—"));
     m_rttyContainer->setVisible(isRtty);
     bool isCw = isCwMode(m_slice->mode());
     bool isDig = (m_slice->mode() == "DIGL" || m_slice->mode() == "DIGU" || m_slice->mode() == "NT");
@@ -6467,7 +6468,7 @@ void VfoWidget::updateModeTab()
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -6931,7 +6932,7 @@ void VfoWidget::updateFilterHighlight()
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -6979,7 +6980,7 @@ void VfoWidget::applyFilterPreset(int widthHz)
     if (!m_slice) return;
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), widthHz,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
     if (acceptsFilterEdges(edges.lo, edges.hi)) {
         m_slice->setFilterWidth(edges.lo, edges.hi);
     }
@@ -7524,6 +7525,11 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
             [this](bool, const RadioCapabilities& caps) {
                 return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
                     || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
+        m_filterAvailability->registerRestriction(m_rttyContainer,
+            tr("Set RTTY mark and shift on the radio. This receiver does not report the tone settings."),
+            [this](bool connected, const RadioCapabilities&) {
+                return !connected || !m_slice || m_slice->rttyMarkRelative();
             });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),

@@ -495,7 +495,7 @@ std::pair<int, int> passbandForModeAndFilter(const std::string& mode, int filter
         return {-width / 2, width / 2};
 
     const int low = (u == "DIGL" || u == "DIGU" || u == "RTTY" || u == "RTTYR")
-                        ? 150 : 300;
+                        ? kDataPassbandLowCutHz : 300;
     const int high = low + width;
     return isLowerSideband(mode) ? std::pair<int, int>{-high, -low}
                                  : std::pair<int, int>{low, high};
@@ -656,7 +656,7 @@ int passbandCentreHz(const std::string& mode, int widthHz) noexcept
     if (!isSingleSideband(mode))
         return 0;
     const int centre = (u == "RTTY" || u == "RTTYR")
-        ? 150 + std::max(0, widthHz) / 2
+        ? kDataPassbandLowCutHz + std::max(0, widthHz) / 2
         : 1500;
     return isLowerSideband(mode) ? -centre : centre;
 }

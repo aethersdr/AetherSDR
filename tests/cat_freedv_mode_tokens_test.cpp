@@ -42,7 +42,8 @@ public:
     QStringList modes;
     std::vector<Filter> filters;
 
-    RadioCapabilities capabilities() const override { return {}; }
+    RadioCapabilities caps;
+    RadioCapabilities capabilities() const override { return caps; }
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
     bool isConnected() const override { return true; }
@@ -61,10 +62,11 @@ struct Fixture {
     RecordingBackend* backend{nullptr};
     SliceModel* slice{nullptr};
 
-    Fixture(const QString& mode, const QStringList& modeList)
+    Fixture(const QString& mode, const QStringList& modeList, bool carrierRelative = false)
     {
         auto owned = std::make_unique<RecordingBackend>();
         backend = owned.get();
+        if (carrierRelative) { backend->caps.rxFilterControl.rttyCarrierLowCutHz = 150; }
         radio.setBackendForTest(std::move(owned), QStringLiteral("cat-freedv-test"));
         const QString pan = QStringLiteral("cat-freedv/pan0");
         emit backend->panCenterBandwidthChanged(pan, 14.236, 0.1);
@@ -141,6 +143,75 @@ void testSmartCatZz20PicksTheRadiosToken()
         check(f.backend->modes == QStringList{"DIGL"},
               "SmartCAT MD6 on FDVU: a different code still changes the mode");
     }
+}
+
+void testRigctlModeEcho()
+{
+    const QStringList modes{"USB", "AM", "DAM", "FM", "DFM", "WFM", "RTTY", "RTTYR"};
+    for (const QString& mode : {QStringLiteral("DAM"), QStringLiteral("DFM"),
+                                QStringLiteral("WFM"), QStringLiteral("RTTYR")}) {
+        Fixture f(mode, modes);
+        RigctlProtocol rig(&f.radio);
+        rig.setSliceIndex(0);
+        const QString wire = rig.handleLine(QStringLiteral("m")).section('\n', 0, 0);
+        check(wire == (mode == "DAM" ? "PKTAM" : mode == "DFM" ? "FM" : mode),
+              "rigctld reports the native Hamlib mode or its packet alias");
+        check(rig.handleLine("M " + wire + " 0") == "RPRT 0\n", "the mode echo is accepted");
+        QCoreApplication::processEvents();
+        check(f.slice->mode() == mode && f.backend->modes.isEmpty(),
+              "the RX mode echo preserves AM-D, FM-D, wide FM and reverse RTTY");
+
+        SliceDelta tx;
+        tx.panId = QStringLiteral("cat-freedv/pan0");
+        tx.frequency = 14.240;
+        tx.mode = mode;
+        tx.modeList = modes;
+        tx.inUse = true;
+        tx.txSlice = true;
+        emit f.backend->sliceChanged(1, tx);
+        f.backend->modes.clear();
+        check(rig.handleLine("x").section('\n', 0, 0) == wire, "the split target reports the same wire name");
+        check(rig.handleLine("X " + wire + " 0") == "RPRT 0\n", "the split mode echo is accepted");
+        QCoreApplication::processEvents();
+        check(f.radio.slice(1) && f.radio.slice(1)->mode() == mode && f.backend->modes.isEmpty(),
+              "the TX mode echo preserves the split target's native mode");
+    }
+    Fixture f(QStringLiteral("USB"), modes);
+    RigctlProtocol rig(&f.radio);
+    rig.setSliceIndex(0);
+    for (const auto& [wire, mode] : {std::pair{"PKTAM", "DAM"}, {"RTTYR", "RTTYR"}, {"WFM", "WFM"}}) {
+        rig.handleLine(QStringLiteral("M %1 0").arg(QLatin1String(wire)));
+        QCoreApplication::processEvents();
+        check(f.slice->mode() == QLatin1String(mode), "rigctld explicitly selects an advertised native mode");
+    }
+    Fixture fsk(QStringLiteral("USB"), modes, true);
+    RigctlProtocol native(&fsk.radio);
+    native.setSliceIndex(0);
+    native.handleLine("M RTTY 500");
+    QCoreApplication::processEvents();
+    check(!fsk.backend->filters.empty() && fsk.backend->filters.back().lo == -650
+              && fsk.backend->filters.back().hi == -150,
+          "rigctld M RTTY 500 uses the carrier-relative receiver's lower sideband");
+    native.handleLine("M RTTYR 500");
+    QCoreApplication::processEvents();
+    check(!fsk.backend->filters.empty() && fsk.backend->filters.back().lo == 150
+              && fsk.backend->filters.back().hi == 650,
+          "rigctld M RTTYR 500 uses the carrier-relative receiver's upper sideband");
+    Fixture flex(QStringLiteral("USB"), QStringList{"USB", "RTTY", "FM"});
+    RigctlProtocol legacy(&flex.radio);
+    legacy.setSliceIndex(0);
+    check(legacy.handleLine("M PKTAM 500") == "RPRT -8\n"
+              && legacy.handleLine("M VFOB PKTAM 0") == "RPRT -8\n"
+              && legacy.handleLine("X PKTAM 0") == "RPRT -8\n",
+          "a receiver without AM-D refuses PKTAM without changing mode, filter or split");
+    QCoreApplication::processEvents();
+    check(flex.backend->modes.isEmpty() && flex.backend->filters.empty() && flex.radio.slices().size() == 1,
+          "refusing packet AM leaves the existing receiver untouched");
+    legacy.handleLine("M RTTYR 0");
+    legacy.handleLine("M WFM 0");
+    QCoreApplication::processEvents();
+    check(flex.backend->modes == QStringList{"RTTY", "FM"},
+          "receivers without native RTTYR and WFM keep the existing CAT aliases");
 }
 
 void testRigctlReportsAndKeepsFreeDv()
@@ -220,6 +291,7 @@ int main(int argc, char** argv)
     testSmartCatReportsModernTokens();
     testSmartCatZz20PicksTheRadiosToken();
     testRigctlReportsAndKeepsFreeDv();
+    testRigctlModeEcho();
     std::printf("%s\n", g_failed == 0 ? "ALL PASSED" : "FAILURES");
     return g_failed == 0 ? 0 : 1;
 }

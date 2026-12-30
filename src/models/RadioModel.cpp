@@ -1793,7 +1793,7 @@ void RadioModel::wireBackendReceiverState()
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
                 const QPointer<RadioModel> owner(this);
                 const QPointer<SliceModel> source(s);
-                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                s->setRxFilterControl(caps.filterControlForSlice(sliceId));
                 if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
                     return;
                 }
@@ -10998,7 +10998,7 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     const RadioCapabilities caps = backendCapabilities();
     s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
     s->m_perModeSquelchMemory = caps.squelchLevelScale && caps.squelchLevelScale->perModeMemory;
-    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    s->setRxFilterControl(caps.filterControlForSlice(s->sliceId()));
     if (!owner || !source) {
         return;
     }
@@ -11217,7 +11217,7 @@ void RadioModel::refreshSliceReceiveAvailability()
             if (!alive) { return; }
         }
         if (source) {
-            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            source->setRxFilterControl(caps.filterControlForSlice(source->sliceId()));
             if (!alive) { return; }
         }
     }

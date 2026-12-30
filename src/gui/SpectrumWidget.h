@@ -913,6 +913,7 @@ public:
         QString mode;               // "RTTY", "USB", etc.
         int    rttyMark{2125};      // RTTY mark audio offset (Hz)
         int    rttyShift{170};      // RTTY shift (Hz)
+        bool   rttyMarkRelative{true};
         bool   ritOn{false};
         int    ritFreq{0};          // Hz offset
         bool   xitOn{false};
@@ -944,7 +945,7 @@ public:
                          bool diversity = false,
                          bool diversityParent = false,
                          bool diversityChild = false,
-                         int diversityIndex = -1);
+                         int diversityIndex = -1, bool rttyMarkRelative = true);
     // Update just the frequency on an existing overlay (for optimistic scroll-to-tune)
     void setSliceOverlayFreq(int sliceId, double freqMhz);
     void setSliceOverlayInCapture(int sliceId, bool inCapture);

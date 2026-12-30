@@ -92,7 +92,7 @@ What you can do:
 - **Filters:** the radio's real IF width is read back, the filter buttons are ordered narrow to wide for the mode, twin PBT is supported, and TX low/high cut follow what the model supports. On receivers with saved FIL slots, dragging a passband edge, a CAT or TCI width change, and a memory recall that sets a passband can update the saved width. On single-receiver models such as the IC-705, pressing a **FIL** button can also restore the factory width for that slot. Adaptive RX fitting is unavailable on those receivers to protect their stored widths.
 - **Status bar:** the radio's **Network Radio Name** (the name set in its network settings) is shown, separate from model and callsign.
 - **Radio Health** (**Tools → Radio Health...**) shows the radio's modulation inputs and levels.
-- **Decoders:** the CW, RTTY and AetherClock decoders work. The CW decoder opens in CW.
+- **Decoders:** the CW decoder opens in CW. The AetherClock decoder is available. In the radio's native **RTTY** and **RTTYR** modes, set mark and shift on the radio. AetherSDR has no readback of those tones, so the controls are dimmed, the panadapter shows the carrier, and the two-tone indicator and automatic RTTY decoder stay off.
 - **Memory channels** use AetherSDR's shared bank on this computer, and the radio's own memories can be read in on models that support it. The IC-9700's radio memories are read-only.
 
 ### Panadapter scope modes
@@ -122,6 +122,8 @@ Tuning works the same way as on other radios: click, drag the tuned-frequency ma
 The **PC Audio** toggle chooses the radio's DATA OFF modulation input: **WLAN** on the IC-705, **LAN** on the IC-7300MK2, and **MIC** when PC Audio is off. The radio's DATA MOD setting is left alone. On a model AetherSDR cannot verify, the toggle refuses.
 
 **DIGU**, **DIGL**, **DFM** and **DAM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+
+**RTTY** and **RTTYR** select native FSK with DATA off. The receive filter is below the carrier in RTTY and above it in RTTYR. Changing the width or dragging the RX EQ cutoffs keeps the filter on that sideband.
 
 With PC Audio off, the Aetherial Audio TX controls are replaced by a note that names the fix.
 

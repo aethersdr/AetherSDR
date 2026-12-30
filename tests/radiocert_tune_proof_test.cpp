@@ -531,11 +531,11 @@ void testFaultInjectionDetection()
         RadioCertificationTestAccess::stageModeContractAudit(cert);
         const QJsonObject audit = findStage(cert, QStringLiteral("mode-contract-audit"));
         const QJsonObject dfm = audit["measured"].toObject()["DFM"].toObject();
-        check(dfm["rigctlEcho"] == "FM" && dfm["tciEcho"] == "FM"
-                  && audit["concern"].toString().contains("DFM -> FM -> FM")
+        check(dfm["rigctlEcho"] == "DFM" && dfm["tciEcho"] == "FM"
+                  && !audit["concern"].toString().contains("DFM -> FM -> FM")
                   && audit["concern"].toString().contains("DFM -> fm -> FM")
                   && raw->modeWrites == before,
-              "protocol audit detects DFM loss on both return paths without writing a mode");
+              "protocol audit distinguishes rigctl preservation from TCI data loss without writing a mode");
     }
 
     // An unsupported restore must stop the whole tune run, including control-plane.
@@ -696,9 +696,7 @@ void testFaultInjectionDetection()
               "fault injection: stageSquelchModeConsistency catches DIGU->USB squelch activation");
     }
 
-    // Contract audit: full IC-705 / Icom mode vocabulary (including DAM, DFM,
-    // WFM, RTTY, RTTYR) now passes with zero concerns across SliceModel,
-    // MemoryFields, RigctlProtocol, SmartCatProtocol, and TciProtocol.
+    // The Icom vocabulary round-trips over rigctl. TCI has fewer mode names.
     {
         RadioModel radio;
         const QStringList ic705Full{
@@ -716,13 +714,20 @@ void testFaultInjectionDetection()
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
         RadioCertificationTestAccess::stageModeContractAudit(cert);
-        const QString concern = findStage(cert, QStringLiteral("mode-contract-audit"))
-                                    .value(QStringLiteral("concern")).toString();
-        check(concern.contains(QStringLiteral("CWL -> CW -> CW"))
-                  && concern.contains(QStringLiteral("DFM -> FM -> FM"))
-                  && concern.contains(QStringLiteral("DAM -> am -> AM"))
-                  && concern.contains(QStringLiteral("RTTYR -> rtty -> RTTY")),
-              "the protocol audit still identifies the lossy mode echoes");
+        const auto audit = findStage(cert, QStringLiteral("mode-contract-audit"));
+        const QMap<QString, QString> tciAliases{
+            {"DAM", "AM"}, {"DFM", "FM"}, {"WFM", "FM"}, {"RTTYR", "RTTY"},
+        };
+        for (const QString& m : ic705Full) {
+            const QJsonObject row = audit["measured"].toObject()[m].toObject();
+            check(row["rigctlEcho"] == m, "rigctl preserves every advertised Icom mode on its return path");
+            const QString tciMode = tciAliases.value(m, m);
+            const QJsonArray problems = row["problems"].toArray();
+            check(row["tciEcho"] == tciMode
+                      && (tciMode == m ? problems.isEmpty()
+                                       : problems.size() == 1 && problems.first().toString().startsWith("TCI mode echo")),
+                  "the Icom mode audit flags only the four documented lossy TCI aliases");
+        }
     }
 }
 

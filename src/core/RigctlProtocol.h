@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
+#include <optional>
 #include <QMap>
 #include <QPointer>
 #include <functional>
@@ -41,12 +43,13 @@ public:
     void setExtendedMode(bool on) { m_extended = on; }
     bool extendedMode() const     { return m_extended; }
 
-    // Filter edges for a rigctld passband width in the slice's mode. RTTY
-    // edges are relative to mark and centred between mark and space.
+    // RTTY is mark-relative unless the receiver declares a carrier low cut.
     static std::pair<int, int> passbandEdges(const QString& mode, int passband,
-                                             int rttyShift = 170);
+                                             int rttyShift = 170,
+                                             std::optional<int> rttyCarrierLowCutHz = std::nullopt);
     static QString smartsdrToHamlib(const QString& mode);
-    static QString hamlibToSmartSDR(const QString& mode, const QString& current = {});
+    static QString hamlibToSmartSDR(const QString& token, const QString& current,
+                                    const QStringList& advertised);
 
 private:
     QString handleLineImpl(const QString& line);
@@ -179,7 +182,7 @@ private:
     // Stashed split freq/mode from commands that arrived before the new slice
     // existed (single-slice path).  Applied in tryPromoteTxSlice().
     double  m_pendingSplitFreqMHz{0.0};
-    QString m_pendingSplitMode;
+    QString m_pendingSplitMode; // Wire token, resolved against the eventual TX slice.
     struct SplitCreation {
         quint64 ticket{0};
         QPointer<SliceModel> originalRx;

@@ -5,6 +5,11 @@
 #include <QStringList>
 #include <QStringView>
 
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <utility>
+
 namespace AetherSDR {
 
 // Canonical mode vocabulary: which slice modes count as voice, and which as
@@ -61,13 +66,31 @@ inline bool isRttyMode(QStringView mode)
     return mode == u"RTTY" || mode == u"RTTYR";
 }
 
-// Data/digital modes that carry machine modulation rather than microphone
-// speech (used by DAX TX routing, mic voice-key gating, and squelch policy).
+// A carrier-relative receiver pins the inner edge on the selected sideband.
+// For a mark-relative receiver the width spans both mark and space.
+inline std::pair<int, int> rttyPassbandEdges(QStringView mode, int widthHz, int shiftHz,
+                                             std::optional<int> carrierLowCutHz)
+{
+    const bool reverse = mode == u"RTTYR";
+    if (carrierLowCutHz) {
+        const int low = std::clamp(*carrierLowCutHz, 0, std::numeric_limits<int>::max() / 2);
+        const int high = low + std::clamp(widthHz, 0, std::numeric_limits<int>::max() - 2 * low);
+        return reverse ? std::pair{low, high} : std::pair{-high, -low};
+    }
+    const int mid = reverse ? shiftHz / 2 : -(shiftHz / 2);
+    return {mid - widthHz / 2, mid + widthHz / 2};
+}
+
+// The generic squelch gate protects weak decoder signals. AM/FM packet
+// squelch follows the receiver's declared mode restrictions.
+inline bool isDecoderDataMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL" || mode == u"NT" || isRttyMode(mode);
+}
+
 inline bool isDataMode(QStringView mode)
 {
-    return mode == u"DIGU" || mode == u"DIGL"
-        || mode == u"DFM"  || mode == u"DAM"
-        || isRttyMode(mode) || mode == u"NT";
+    return isDecoderDataMode(mode) || mode == u"DFM" || mode == u"DAM";
 }
 
 // Modes represented by a radio-side DATA flag on top of an analog base mode

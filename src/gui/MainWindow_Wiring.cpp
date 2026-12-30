@@ -2507,7 +2507,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
             s->mode(), s->rttyMark(), s->rttyShift(),
             s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
             s->diversity(), s->isDiversityParent(),
-            s->isDiversityChild(), s->diversityIndex());
+            s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     });
     // Each pan renders its own slice's accepted threshold, including updates
     // to background Auto receivers.
@@ -2589,7 +2589,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
                 s->mode(), s->rttyMark(), s->rttyShift(),
                 s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
                 s->diversity(), s->isDiversityParent(),
-                s->isDiversityChild(), s->diversityIndex());
+                s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
         syncTxWaterfallSliceToSpectrums();
         updateSplitState();
         // A radio-wide span control follows the TX slice's pane (#5750).

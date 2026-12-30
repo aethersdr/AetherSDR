@@ -3339,7 +3339,7 @@ void RxApplet::applyFilterPreset(int widthHz)
 
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), widthHz,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 
     if (acceptsFilterEdges(edges.lo, edges.hi)) {
         m_slice->setFilterWidth(edges.lo, edges.hi);
@@ -3381,7 +3381,7 @@ bool RxApplet::applyNearestFilterWidth(int widthHz)
     }
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), width,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
     if (!acceptsFilterEdges(edges.lo, edges.hi)) return false;
     m_slice->setFilterWidth(edges.lo, edges.hi);
     return true;
@@ -3406,7 +3406,7 @@ ModeFilters::Edges RxApplet::filterPresetEdges(int index) const
     }
     return ModeFilters::edgesForWidth(
         m_slice->mode(), effectiveFilterWidths()[index],
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 }
 
 void RxApplet::activateFilterPreset(int index)
@@ -3508,7 +3508,7 @@ void RxApplet::updateFilterButtons()
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -3620,7 +3620,7 @@ void RxApplet::updateModeSettings(const QString& mode)
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }

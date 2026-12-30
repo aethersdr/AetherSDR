@@ -102,10 +102,10 @@ bool squelchAvailableInMode(const QString& mode, const SquelchLevelScale* scale,
             return scale->appliesTo(mode);
         }
     }
-    // Digital/data/RTTY feed decoders and SQL gates weak FSK (#2504); a radio holds
-    // CW squelch itself. Only an all-mode radio squelch lifts that rule.
+    // Preserve packet squelch where the radio allows it. CW and weak
+    // decoder signals retain the generic gate.
     return (modeIndependentSquelch && !externalReplacement)
-        || !(isDataMode(mode) || isCwMode(mode));
+        || !(isDecoderDataMode(mode) || isCwMode(mode));
 }
 
 QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* control)
@@ -166,6 +166,18 @@ const QVector<int>& widthsForMode(const QString& mode)
     return usb;
 }
 
+Edges edgesForAudioCutoffs(const QString& mode, int low, int high, bool rttyMarkRelative)
+{
+    if (mode == "LSB" || mode == "DIGL" || mode == "FDVL"
+        || (mode == "RTTY" && !rttyMarkRelative)) {
+        return {-high, -low};
+    }
+    if (isCarrierStraddlingMode(mode)) {
+        return {-high, high};
+    }
+    return {low, high};
+}
+
 Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
 {
     int lo = 0, hi = 0;
@@ -212,13 +224,8 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // carrier: edge nearest the carrier is -100 Hz. (#3292)
         hi = -100; lo = -100 - widthHz;
     } else if (isRttyMode(mode)) {
-        // RTTY: RF_frequency = mark. Filter is relative to mark.
-        // Space is at -rttyShift. Passband should encompass both tones.
-        // Expand symmetrically around the midpoint between mark(0) and space(-shift).
-        int shift = ctx.rttyShift;
-        int mid = -shift / 2;
-        lo = mid - widthHz / 2;
-        hi = mid + widthHz / 2;
+        const auto [low, high] = rttyPassbandEdges(mode, widthHz, ctx.rttyShift, ctx.rttyCarrierLowCutHz);
+        return {low, high};
     } else if (isCwMode(mode)) {
         // Carrier-relative on both sidebands; the receiver's BFO owns pitch.
         lo = -widthHz / 2;

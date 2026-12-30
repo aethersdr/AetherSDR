@@ -367,6 +367,9 @@ struct RxFilterControl {
     int minimumWidthHz = 0;
     int maximumWidthHz = 0;
     int widthStepHz = 0;
+    // Set for carrier-relative FSK filters. An absent value keeps the
+    // mark-relative convention, with the space tone one shift below mark.
+    std::optional<int> rttyCarrierLowCutHz = std::nullopt;
 
     bool operator==(const RxFilterControl&) const = default;
 };

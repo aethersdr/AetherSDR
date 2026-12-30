@@ -581,6 +581,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     if (m_model->hasScope || m_model->isKnown()) {
         const auto makeControl = [](const std::string& mode, int slot, int width) {
             RxFilterControl control;
+            control.rttyCarrierLowCutHz = kDataPassbandLowCutHz;
             const auto limits = filterWidthLimitsFor(mode);
             control.minimumWidthHz = limits.minHz;
             control.maximumWidthHz = limits.maxHz;
@@ -595,6 +596,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
             for (int receiver = 0; receiver < 2; ++receiver) {
                 const ReceiverState& state = m_receivers[receiver];
                 RxFilterControl control;
+                control.rttyCarrierLowCutHz = kDataPassbandLowCutHz;
                 if (state.modeKnown) {
                     control = makeControl(filterMode(state.mode, state.data != 0), state.filter, state.widthHz);
                     for (RxFilterPreset& preset : control.presets) {
@@ -5677,7 +5679,9 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
         return;
 
     const int requestedCentre = (lowHz + highHz) / 2;
-    const int shift = requestedCentre - passbandCentreHz(ladder, *appliedWidth);
+    // The RTTY centre follows the width. Quantizing the width must preserve
+    // the requested offset from that centre, including a neutral Twin PBT.
+    const int shift = requestedCentre - passbandCentreHz(ladder, width);
     const int pbtCode = pbtCodeForShiftHz(shift, *appliedWidth);
 
     const auto send = [&](const std::vector<std::uint8_t>& command) {
@@ -6764,7 +6768,7 @@ bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details
         if (!details.mode.isEmpty()) {
             bool data = false;
             mode = modeFromNeutral(details.mode.toStdString(), data);
-            // Native RTTY and reverse RTTY are published as DIGL/DIGU
+            // Legacy memories encode native RTTY and RTTY-R as DIGL/DIGU
             // with DATA off. Keep those distinct from LSB-D and USB-D.
             if (data && details.dataMode == 0) {
                 if (mode == CivMode::Lsb) { mode = CivMode::Rtty; }
