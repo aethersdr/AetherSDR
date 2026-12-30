@@ -133,15 +133,7 @@ void PanadapterStream::init()
         connect(m_rxReorderTimer, &QTimer::timeout, this, &PanadapterStream::flushRxReorder);
     }
 
-    // Pick up the persisted PLC toggle. Default true — strictly better in
-    // the failure mode and a no-op when no packets are lost. (#2731)
-    m_plcEnabled.store(
-        AppSettings::instance().value("AudioPacketLossConcealment", "True")
-            .toString() == "True");
-
-    // Seed the receive-buffer request from the persisted operator setting; each
-    // bind path then applies it via applyReceiveBufferSize(). (#3810)
-    m_desiredRcvBufBytes = NetworkSettings::vitaReceiveBufferBytes();
+    reloadReceivePreferences();
 
     connect(m_socket, &QUdpSocket::readyRead,
             this, &PanadapterStream::onDatagramReady);
@@ -177,6 +169,14 @@ bool PanadapterStream::isRunning() const
     if (m_wanBindForTest || m_lanBindForTest)
         return m_wanBoundForTest || m_lanBoundForTest;
     return m_socket && m_socket->state() == QAbstractSocket::BoundState;
+}
+
+void PanadapterStream::reloadReceivePreferences()
+{
+    // A queued live edit may have retired with the previous binding.
+    m_plcEnabled.store(AppSettings::instance().value("AudioPacketLossConcealment", "True")
+                           .toString() == "True");
+    m_desiredRcvBufBytes = NetworkSettings::vitaReceiveBufferBytes();
 }
 
 void PanadapterStream::applyReceiveBufferSize()
@@ -247,6 +247,7 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
 {
     if (isRunning()) stop();  // clean up previous session before rebinding (#561)
     restartSpeakerBinding();
+    reloadReceivePreferences();
 
     if (endpoint.synthetic) {
         // An in-memory LAN test transport must never bind UDP.
@@ -353,6 +354,7 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
         for (auto& route : m_iqStreamIds) { route.retire(); }
     }
     if (m_receiveData) { m_receiveData->rebind(); }
+    reloadReceivePreferences();
     if (m_rxReorderTimer) { m_rxReorderTimer->stop(); }
     restartAllStreamSequences();
     {
@@ -371,6 +373,10 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     if (m_socket->state() != QAbstractSocket::UnconnectedState)
         m_socket->close();
 
+    // After close, even a failed rebind must not advertise the previous socket.
+    m_localAddress = QHostAddress();
+    m_localPort = 0;
+    m_grantedRcvBufBytes.store(0);
     resetAudioStreamStats();
     m_isWanMode = false;
     m_hasReceivedPacket = false;
@@ -471,6 +477,7 @@ bool PanadapterStream::startWan(const QHostAddress& radioAddr, quint16 radioUdpP
 {
     stop();
     restartSpeakerBinding();
+    reloadReceivePreferences();
 
     resetAudioStreamStats();
 
@@ -655,7 +662,7 @@ void PanadapterStream::publishReceiveTelemetry()
 void PanadapterStream::registerPanStream(quint32 streamId)
 {
     QMutexLocker lock(&m_streamMutex);
-    if (m_receiveData) { m_receiveData->registerStream(streamId, false); }
+    if (!streamId || (m_receiveData && !m_receiveData->registerStream(streamId, false))) { return; }
     m_knownPanStreams.insert(streamId);
     m_everRegisteredPanStreams.insert(streamId);   // arms leak detection (#3856)
     m_orphanStreams.remove(streamId);              // reclaim drops stale orphan
@@ -665,7 +672,7 @@ void PanadapterStream::registerPanStream(quint32 streamId)
 void PanadapterStream::registerWfStream(quint32 streamId)
 {
     QMutexLocker lock(&m_streamMutex);
-    if (m_receiveData) { m_receiveData->registerStream(streamId, true); }
+    if (!streamId || (m_receiveData && !m_receiveData->registerStream(streamId, true))) { return; }
     m_knownWfStreams.insert(streamId);
     m_everRegisteredWfStreams.insert(streamId);    // arms leak detection (#3856)
     m_orphanStreams.remove(streamId);              // reclaim drops stale orphan
@@ -678,6 +685,7 @@ void PanadapterStream::unregisterPanStream(quint32 streamId)
         QMutexLocker lock(&m_streamMutex);
         if (m_receiveData) { m_receiveData->unregisterStream(streamId, false); }
         m_knownPanStreams.remove(streamId);
+        m_yPixels.remove(streamId);
         m_dbmRanges.remove(streamId);
         m_dbmRangeGenerations.remove(streamId);
         m_pendingDbmRanges.remove(streamId);
@@ -791,6 +799,7 @@ void PanadapterStream::clearRegisteredStreams()
     if (m_receiveData) { m_receiveData->clearStreams(); }
     m_knownPanStreams.clear();
     m_knownWfStreams.clear();
+    m_yPixels.clear();
     m_dbmRanges.clear();
     m_dbmRangeGenerations.clear();
     m_pendingDbmRanges.clear();
@@ -814,28 +823,24 @@ void PanadapterStream::clearRegisteredStreams()
     qCDebug(lcVita49) << "PanadapterStream: cleared all registered streams";
 }
 
-QVector<PanadapterStream::OrphanStream> PanadapterStream::orphanStreams() const
+ReceiveDisplays PanadapterStream::registeredDisplays() const
 {
     QMutexLocker lock(&m_streamMutex);
+    return {m_knownPanStreams, m_knownWfStreams};
+}
+
+ReceiveStreamDiagnostics PanadapterStream::streamDiagnostics() const
+{
+    QMutexLocker lock(&m_streamMutex);
+    ReceiveStreamDiagnostics snapshot;
+    snapshot.registered = {m_knownPanStreams, m_knownWfStreams};
+    snapshot.kernelReceiveBufferBytes = grantedReceiveBufferBytes();
     const qint64 now = m_orphanClock.isValid() ? m_orphanClock.elapsed() : 0;
-    QVector<OrphanStream> out;
-    out.reserve(m_orphanStreams.size());
-    for (auto it = m_orphanStreams.cbegin(); it != m_orphanStreams.cend(); ++it)
-        out.push_back(OrphanStream{it.key(), it->waterfall, it->packets,
-                                   now - it->lastSeenMs});
-    return out;
-}
-
-QVector<quint32> PanadapterStream::registeredPanStreams() const
-{
-    QMutexLocker lock(&m_streamMutex);
-    return QVector<quint32>(m_knownPanStreams.cbegin(), m_knownPanStreams.cend());
-}
-
-QVector<quint32> PanadapterStream::registeredWfStreams() const
-{
-    QMutexLocker lock(&m_streamMutex);
-    return QVector<quint32>(m_knownWfStreams.cbegin(), m_knownWfStreams.cend());
+    snapshot.orphans.reserve(m_orphanStreams.size());
+    for (auto it = m_orphanStreams.cbegin(); it != m_orphanStreams.cend(); ++it) {
+        snapshot.orphans.push_back({it.key(), it->waterfall, it->packets, now - it->lastSeenMs});
+    }
+    return snapshot;
 }
 
 void PanadapterStream::resetOrphanStreams()
@@ -846,10 +851,12 @@ void PanadapterStream::resetOrphanStreams()
 
 SpectrumDecodeScale PanadapterStream::setDbmRange(quint32 streamId, float minDbm, float maxDbm, bool waitForEcho)
 {
+    if (!std::isfinite(minDbm) || !std::isfinite(maxDbm)) { return {}; }
     minDbm = std::max(minDbm, kMinSpectrumDbm);
     maxDbm = std::max(maxDbm, minDbm + 10.0f);
 
     QMutexLocker lock(&m_streamMutex);
+    if (m_receiveData && !m_knownPanStreams.contains(streamId)) { return {}; }
     const auto currentScale = [&]() {
         const QPair<float, float> range = m_dbmRanges.value(streamId, {-130.0f, -40.0f});
         return SpectrumDecodeScale{range.first, range.second, m_dbmRangeGenerations.value(streamId)};
@@ -901,6 +908,7 @@ bool PanadapterStream::cancelPendingDbmRange(quint32 streamId)
 void PanadapterStream::setYPixels(quint32 streamId, int yPixels)
 {
     QMutexLocker lock(&m_streamMutex);
+    if (m_receiveData && !m_knownPanStreams.contains(streamId)) { return; }
     m_yPixels[streamId] = yPixels;
 }
 
@@ -1744,12 +1752,8 @@ void PanadapterStream::setPacketLossConcealment(bool on)
 {
     m_plcEnabled.store(on);
     if (!on) {
-        // Drop any queued concealment so a future re-enable doesn't dump
-        // a stale tail into the next emitted packet.  Safe because the
-        // only caller (RadioSetupDialog) routes this through
-        // QMetaObject::invokeMethod(..., Qt::QueuedConnection), so the
-        // map-clear runs on the same network worker thread that owns
-        // m_audioPlc — no cross-thread access on the map. (#2731)
+        // Only the network worker mutates concealment history. Do not
+        // replay a stale tail if the operator enables concealment again.
         m_audioPlc.clear();
     }
 }

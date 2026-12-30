@@ -103,8 +103,6 @@ bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservati
             && pan->ownershipRevision() == ownership && pan->ownedByClient(clientHandle())
             && pan->waterfallId() == waterfall;
     };
-    const float beforeMin = pan->minDbm();
-    const float beforeMax = pan->maxDbm();
     if (!pan->applyDisplayValues(observation.values, current) || !current()) { return false; }
     const DisplayValues& v = observation.values;
     if (v.antennas && m_antList != *v.antennas) {
@@ -124,7 +122,8 @@ bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservati
         emit panadapterFftScaleChanged(pan->panId(), *v.yPixels);
         if (!current()) { return false; }
     }
-    syncDisplayStream(pan, beforeMin != pan->minDbm() || beforeMax != pan->maxDbm(),
+    // An unchanged echo can finish a pending edit or seed a reclaimed decoder.
+    syncDisplayStream(pan, v.minDbm || v.maxDbm,
                       v.yPixels && *v.yPixels > kDefaultDisplayDimension);
     const auto tiny = [](const std::optional<int>& size) {
         return size && *size > 0 && *size <= kDefaultDisplayDimension;

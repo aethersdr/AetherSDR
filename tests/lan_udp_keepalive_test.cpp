@@ -32,6 +32,13 @@ public:
             return qint64(payload.size());
         };
     }
+    static void refuseNextBind(PanadapterStream& stream)
+    {
+        stream.m_localPort = 40000;
+        stream.m_localAddress = QHostAddress::LocalHost;
+        stream.m_grantedRcvBufBytes.store(1024 * 1024);
+        stream.m_lanBindForTest = [] { return false; };
+    }
     static bool measuringFirstPacket(const PanadapterStream& stream)
     {
         return stream.m_routedPrimeElapsed.isValid();
@@ -226,6 +233,11 @@ int main(int argc, char** argv)
               && renewed != oldPan && data->streamLease(waterfall, true)
               && data->streamLease(waterfall, true)->current(),
               "the pan and waterfall registrations survive the rebind under fresh leases");
+        LanUdpKeepaliveTestAccess::refuseNextBind(bound);
+        check(!LanUdpKeepaliveTestAccess::rebind(bound, &conn)
+              && bound.localPort() == 0 && bound.localAddress().isNull()
+              && bound.streamDiagnostics().kernelReceiveBufferBytes == 0,
+              "failed rebind no longer advertises the closed socket or its grant");
         bound.stop();
     }
 

@@ -1,5 +1,6 @@
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
+#include "core/NetworkSettings.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexReceiveData.h"
 #include "core/backends/flex/PanadapterStream.h"
@@ -14,11 +15,14 @@
 #include <QtEndian>
 #include <cmath>
 #include <iostream>
+#include <memory>
+#include <variant>
 
 using namespace AetherSDR;
 namespace AetherSDR {
 class FlexReceiveDataTestAccess {
 public:
+    static int bufferRequest(const PanadapterStream& stream) { return stream.m_desiredRcvBufBytes; }
     static void begin(FlexBackend& backend) { backend.m_receiveData->begin(); }
     static void rebind(FlexBackend& backend) { backend.m_receiveData->rebind(); }
     // A disconnect that lands after a new connect has begun.
@@ -58,6 +62,15 @@ public:
         qToBigEndian<quint16>(4, raw + 60);
         for (int i = 0; i < 4; ++i) { qToBigEndian<qint16>(12800 + i * 128, raw + 64 + 2 * i); }
         stream.decodeWaterfallTile(raw, packet.size(), false, id);
+    }
+    static void displayPacket(PanadapterStream& stream, quint32 id)
+    {
+        QByteArray packet(48, '\0');
+        auto* raw = reinterpret_cast<uchar*>(packet.data());
+        qToBigEndian<quint32>(0x3850000c, raw);
+        qToBigEndian<quint32>(id, raw + 4);
+        qToBigEndian<quint32>(PanadapterStream::PCC_FFT, raw + 12);
+        stream.processDatagram(packet);
     }
     static void meters(PanadapterStream& stream)
     {
@@ -117,6 +130,97 @@ void check(bool condition, const char* message)
     if (!condition) { ++failures; }
 }
 void drain() { for (int i = 0; i < 4; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents); } }
+void registrationLifecycle()
+{
+    quint64 wake = 0;
+    auto delivery = std::make_shared<FlexReceiveData>([&](quint64 generation) { wake = generation; });
+    PanadapterStream stream(nullptr, delivery);
+    constexpr quint32 pan = 0xc0000001u;
+    constexpr quint32 waterfall = 0xf2000001u;
+    stream.registerPanStream(pan);
+    check(stream.streamDiagnostics().registered.pans.isEmpty(), "no phantom registration before receive session");
+    delivery->begin();
+    stream.registerPanStream(pan);
+    const auto original = delivery->streamLease(pan, false);
+    stream.setYPixels(pan, 1400);
+    stream.registerPanStream(pan);
+    check(original && original == delivery->streamLease(pan, false), "duplicate preserves live stream");
+    const auto checkHeight = [&](int height) {
+        FlexReceiveDataTestAccess::fft(stream, pan, 1);
+        const auto events = delivery->take(wake);
+        const auto* frame = events.size() == 1 ? std::get_if<ReceiveSpectrumFrame>(&events.front()) : nullptr;
+        check(frame && !frame->binsDbm.isEmpty()
+              && std::abs(frame->binsDbm.front() + 40 + 350.0f * 90 / (height - 1)) < .001f,
+              "FFT bins use only the current registration's calibration");
+    };
+    checkHeight(1400);
+    stream.unregisterPanStream(pan);
+    FlexReceiveDataTestAccess::displayPacket(stream, pan + 1);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "registration lag is not a leak");
+    FlexReceiveDataTestAccess::displayPacket(stream, pan);
+    const auto orphan = stream.streamDiagnostics();
+    check(orphan.orphans.size() == 1 && orphan.orphans.front().streamId == pan
+          && !orphan.orphans.front().waterfall && orphan.orphans.front().packets == 1,
+          "retired high-bit ID still detected after the last pan closes");
+    stream.resetOrphanStreams();
+    check(stream.streamDiagnostics().orphans.isEmpty(), "orphan reset immediately visible");
+    FlexReceiveDataTestAccess::displayPacket(stream, pan);
+    check(stream.streamDiagnostics().orphans.size() == 1, "reset preserves leak detection history");
+    stream.registerPanStream(pan);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "reclaim clears stale leak evidence");
+    checkHeight(700);
+    stream.setYPixels(pan, 1050);
+    stream.clearRegisteredStreams();
+    stream.registerPanStream(pan);
+    checkHeight(700);
+    FlexReceiveDataTestAccess::displayPacket(stream, pan + 1);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "unknown display remains unclaimed");
+    for (quint32 i = 1; i <= FlexReceiveData::kMaxStreams; ++i) {
+        stream.registerWfStream(i);
+    }
+    stream.registerWfStream(waterfall);
+    check(!delivery->streamLease(waterfall, true) && !stream.streamDiagnostics().registered.waterfalls.contains(waterfall),
+          "capacity refusal cannot appear active in diagnostics");
+    stream.unregisterWfStream(1);
+    stream.registerWfStream(waterfall);
+    check(delivery->streamLease(waterfall, true) && stream.streamDiagnostics().registered.waterfalls.contains(waterfall),
+          "previously refused waterfall can be admitted after retirement");
+}
+
+void receivePreferences()
+{
+    FlexBackend backend;
+    PanadapterStream* stream = backend.panStream();
+    const auto request = [stream] {
+        int bytes = 0;
+        QMetaObject::invokeMethod(stream, [&] {
+            bytes = FlexReceiveDataTestAccess::bufferRequest(*stream);
+        }, Qt::BlockingQueuedConnection);
+        return bytes;
+    };
+    const int original = request();
+    const bool plc = stream->packetLossConcealment();
+    const int bytes = original == NetworkSettings::kMinRcvBufBytes
+        ? NetworkSettings::kMaxRcvBufBytes : NetworkSettings::kMinRcvBufBytes;
+    FlexReceiveDataTestAccess::begin(backend);
+    QSemaphore resume;
+    bool resumed = false;
+    QMetaObject::invokeMethod(stream, [&] {
+        resumed = resume.tryAcquire(1, 5000);
+        FlexReceiveDataTestAccess::rebind(backend);
+    }, Qt::QueuedConnection);
+    backend.setReceiveBufferBytes(bytes);
+    backend.setReceiveConcealment(!plc);
+    resume.release();
+    check(request() == original && resumed && stream->packetLossConcealment() == plc,
+          "retired binding cannot apply queued receive settings");
+    backend.setReceiveBufferBytes(bytes);
+    backend.setReceiveConcealment(!plc);
+    backend.setReceiveBufferBytes(-1);
+    check(request() == bytes && stream->packetLossConcealment() == !plc,
+          "current worker accepts both settings and rejects an invalid buffer request");
+}
+
 void nestedDelivery()
 {
     RadioModel radio;
@@ -296,6 +400,8 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile("flex-receive-path");
     QCoreApplication app(argc, argv);
+    registrationLifecycle();
+    receivePreferences();
     nestedDelivery();
     meterClock();
     latePacketTelemetry();

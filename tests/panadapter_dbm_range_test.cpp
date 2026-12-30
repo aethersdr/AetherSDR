@@ -7,6 +7,8 @@
 #include "PanControlTestFixture.h"
 
 #include <QCoreApplication>
+#include <QMetaObject>
+#include <QVector>
 #include <QtEndian>
 
 #include <cstdio>
@@ -60,6 +62,40 @@ int main(int argc, char** argv)
             {PanDisplayField::LevelRange, PanLevelRange{-154, -40}}) == ReceiveDispatch::Unsupported);
         CHECK(fixture.backend->writes.empty());
         CHECK(foreign->minDbm() == -130 && foreign->maxDbm() == -40);
+    }
+
+    {
+        PanControlFixture fixture;
+        fixture.backend->onRadioSessionEstablished();
+        constexpr quint32 kPan = 0x40000011;
+        const QString object = QStringLiteral("display pan 0x40000011");
+        QVector<SpectrumDecodeScale> scales;
+        QObject receiver;
+        QObject::connect(&fixture.radio, &RadioModel::panFeedSpectrumReady, &receiver,
+            [&](quint32 id, const QVector<float>&, qint64, const SpectrumDecodeScale& scale) {
+                CHECK(id == kPan);
+                scales.append(scale);
+            });
+        PanadapterStream* stream = fixture.backend->panStream();
+        const auto frame = [&] {
+            QMetaObject::invokeMethod(stream, [stream] {
+                PanadapterDbmRangeTestAccess::fft(*stream, kPan);
+            }, Qt::BlockingQueuedConnection);
+            app.processEvents();
+        };
+        const auto claim = [&] {
+            fixture.status(object, {{"client_handle", "0x71"}, {"min_dbm", "-151"}, {"max_dbm", "-31"}});
+        };
+        claim();
+        frame();
+        CHECK(scales.size() == 1 && scales.front().valid() && scales.front().minDbm == -151);
+        fixture.status(object, {{"client_handle", "0x72"}});
+        frame();
+        CHECK(scales.size() == 1);
+        claim();
+        frame();
+        CHECK(scales.size() == 2 && scales.back().minDbm == -151 && scales.back().maxDbm == -31
+              && scales.back().generation > scales.front().generation);
     }
 
     int dispatches = 0;

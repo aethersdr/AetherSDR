@@ -76,6 +76,11 @@ FlexBackend::FlexBackend(QObject* parent)
     m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
+    // The notice carries no cached grant. Readers always sample the current socket,
+    // including if another bind completed while this wake was queued.
+    connect(m_panStream, &PanadapterStream::receiveBufferApplied, this, [this] {
+        if (isConnected()) { emit receiveBufferChanged(); }
+    }, Qt::QueuedConnection);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
 
     m_connThread = new QThread(this);

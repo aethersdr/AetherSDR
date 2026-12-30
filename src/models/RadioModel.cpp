@@ -897,7 +897,7 @@ void RadioModel::setupBackend(const QString& family)
             m_flexBackend = flex;                // transitional alias (2.3)
 
         } else if (auto* sim = dynamic_cast<SimBackend*>(m_backend.get())) {
-            // Demo still exposes the compatibility stream for audio and metering.
+            // Demo still exposes the compatibility stream for DAX bookkeeping.
             m_panStream   = sim->panStream();    // non-owning; SimBackend owns it
             m_flexBackend = nullptr;             // no Flex alias in demo mode
             // Do NOT wire the PanadapterStream render signals here. The demo's spectrum
@@ -930,25 +930,13 @@ void RadioModel::setupBackend(const QString& family)
 
     wireBackendReceiverState();
 
-    // aetherd RFC 2.3: min/max dBm — the second universal pan field. The backend
-    // decodes the display level range; RadioModel applies it to the addressed
-    // pan and preserves the two side-effects the old inline block owned (for the
-    // pan-resolved case): the panStream setDbmRange (only when the range actually
-    // changed, to avoid a redundant GPU-scale reset) and the legacy
-    // panadapterLevelChanged signal. (The old code also emitted a synthesized-
-    // default panadapterLevelChanged on the pan==null path; that signal now has
-    // no live consumer — per-pan levelChanged is used instead — so the no-pan
-    // emit is intentionally dropped rather than resurrected. #4065 review.)
+    // Native backends can publish display levels without a local pixel decoder.
     connect(m_backend.get(), &IRadioBackend::panRangeChanged, this,
             [this](const QString& panId, double minDbm, double maxDbm) {
         auto* pan = resolveBackendPan(panId);
         if (!pan) return;
         if (pan->setRange(minDbm, maxDbm)) {
-            // m_panStream is null on a backend without one (assigned only on the Flex and
-            // Sim paths; Icom decodes its scope in the backend). The model update above is
-            // what the display needs; this call only informs the FFT decoder.
-            if (m_panStream)
-                m_panStream->setDbmRange(pan->panStreamId(), pan->minDbm(), pan->maxDbm());
+            setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
         }
         emit panadapterLevelChanged(pan->minDbm(), pan->maxDbm());
     });
@@ -1077,10 +1065,7 @@ void RadioModel::setupBackend(const QString& family)
         }
         m_panadapters.remove(modelPanId);
         m_panBandTransitions.forget(modelPanId);
-        if (m_panStream) {
-            m_panStream->unregisterPanStream(pan->panStreamId());
-            m_panStream->unregisterWfStream(pan->wfStreamId());
-        }
+        updateStreamFilters();
         qCDebug(lcProtocol) << "RadioModel: backend pan removed" << backendPanId
                             << "->" << modelPanId;
         emit panadapterRemoved(modelPanId);
@@ -2262,6 +2247,8 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<ReceiveWaterfallRow>();
     qRegisterMetaType<ReceiveMeterBatch>();
     qRegisterMetaType<ReceiveTelemetry>();
+    qRegisterMetaType<ReceiveDisplays>();
+    qRegisterMetaType<ReceiveStreamDiagnostics>();
     qRegisterMetaType<TxCoordinator::StopRequest>();
     qRegisterMetaType<TxStopEvidence>();
     qRegisterMetaType<SliceDelta>();
@@ -8020,6 +8007,7 @@ void RadioModel::onConnected()
     // Every transport publishes its established session through this edge.
     if (m_backend) {
         m_backend->onRadioSessionEstablished();
+        updateStreamFilters();
     }
     // Disconnect clears the backend snapshot; republish its authoritative capacity.
     publishRadioReportedCapacity();
@@ -11775,6 +11763,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     wireBackendPcm();
     wireBackendWaveformSessions();
     wireBackendReceiverState();
+    wireBackendReceiveData();
     wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
@@ -13021,21 +13010,16 @@ void RadioModel::applyGpsChanges(const GpsDelta& d)
     }
 }
 
-void RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeChanged, bool scaleReported)
+void RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeReported, bool scaleReported)
 {
-    if (!pan || !m_panStream) { return; }
-    if (!pan->ownedByClient(clientHandle())) {
-        m_panStream->unregisterPanStream(pan->panStreamId());
-        m_panStream->unregisterWfStream(pan->wfStreamId());
-        return;
-    }
-    if (rangeChanged) {
-        m_panStream->setDbmRange(pan->panStreamId(), pan->minDbm(), pan->maxDbm());
+    updateStreamFilters();
+    if (!ownsReceivePan(pan)) { return; }
+    if (rangeReported) {
+        setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
     }
     if (scaleReported && pan->fftYPixels() > kDefaultPanDimensionThreshold) {
-        m_panStream->setYPixels(pan->panStreamId(), pan->fftYPixels());
+        setReceiveHeight(pan, pan->fftYPixels());
     }
-    updateStreamFilters();
 }
 
 void RadioModel::replaceDisplayWaterfall(PanadapterModel* pan, const QString& id)
@@ -13045,7 +13029,6 @@ void RadioModel::replaceDisplayWaterfall(PanadapterModel* pan, const QString& id
     if (!oldId.isEmpty()) {
         retireDisplayResource(oldId);
         m_pendingDisplayObservations.remove(oldId);
-        if (m_panStream) { m_panStream->unregisterWfStream(pan->wfStreamId()); }
     }
     pan->setWaterfallConfigured(false);
     pan->setWaterfallId(id);
@@ -13066,10 +13049,7 @@ void RadioModel::retireDisplayPan(const QString& id)
     if (!pan) { pan = m_stalePanadapters.take(id); }
     if (!pan) { return; }
     pan->setLifecyclePublished(false);
-    if (m_panStream) {
-        m_panStream->unregisterPanStream(pan->panStreamId());
-        m_panStream->unregisterWfStream(pan->wfStreamId());
-    }
+    updateStreamFilters();
     if (m_activePanId == id) {
         m_activePanId = m_panadapters.isEmpty() ? QString() : m_panadapters.firstKey();
     }
@@ -13079,19 +13059,16 @@ void RadioModel::retireDisplayPan(const QString& id)
 
 void RadioModel::updateStreamFilters()
 {
-    // Stream filtering is a Flex VITA-49 concept and lives on PanadapterStream,
-    // which a non-Flex backend does not own. Its frames reach the UI through the
-    // neutral panFeed signals instead, so there is nothing to register here.
-    if (!m_panStream)
-        return;
-    // Register all known pan/wf stream IDs with PanadapterStream
-    for (auto* pan : m_panadapters) {
-        if (!pan->ownedByClient(clientHandle())) { continue; }
-        if (pan->panStreamId()) { m_panStream->registerPanStream(pan->panStreamId()); }
+    if (!m_backend) { return; }
+    ReceiveDisplays desired;
+    for (const auto* pan : std::as_const(m_panadapters)) {
+        if (!ownsReceivePan(pan)) { continue; }
+        desired.pans.insert(pan->panStreamId());
         if (pan->wfStreamId() && displayWaterfallOwned(pan->waterfallId(), pan->panId())) {
-            m_panStream->registerWfStream(pan->wfStreamId());
+            desired.waterfalls.insert(pan->wfStreamId());
         }
     }
+    m_backend->syncReceiveDisplays(desired);
 }
 
 void RadioModel::configurePan(const QString& panId)

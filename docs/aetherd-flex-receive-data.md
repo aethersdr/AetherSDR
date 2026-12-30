@@ -99,6 +99,28 @@ redefines its metadata. Receipt time is captured before queueing: monotonic time
 controls freshness; UTC remains the public observation timestamp. The daemon
 projection preserves the original age instead of restarting it at delivery.
 
+## Receive stream management
+
+The model submits the full set of owned panadapter and waterfall IDs through
+`IRadioBackend::syncReceiveDisplays`. A waterfall needs a current parent and
+a compatible owner. Flex retires removed IDs before admitting replacements.
+An unchanged ID keeps its lease, partial frames and pending dBm transition.
+An ID enters the diagnostics snapshot only once the delivery queue accepts it.
+Removing a pan also discards its pixel height and dBm calibration.
+
+The decoder returns the dBm scale generation synchronously. A matching status
+echo can complete a pending request even when the model value is unchanged.
+Delayed UI work checks the session, pan identity and ownership revision.
+Live buffer and packet-loss concealment changes run on the UDP worker under
+the current binding. Each new bind reloads the saved preferences.
+
+The automation bridge reads a local snapshot of registrations, recently seen
+orphan streams and the raw kernel buffer grant. The setup dialog converts the
+grant for display. Reset clears orphan observations while preserving the
+registration history needed to detect continued traffic. The radio inventory
+and its refresh command have independent sources. Demo reports its synthetic
+displays directly. A backend without diagnostics returns no snapshot.
+
 ## Diagnostics and compatibility
 
 A 250 ms worker snapshot preserves cumulative transport bytes, packets, VITA
@@ -120,7 +142,11 @@ protocol implementation to that model.
 normalization, definition revision, retired producer leases and wake generations.
 `flex_receive_path_test` drives the production decoder on its worker without
 opening a radio transport, observes the owner-thread seam/model relays, and checks
-reentrant retirement, ID reuse, receipt age and telemetry/ping separation.
+reentrant retirement, ID reuse, admission refusal, calibration, queued settings,
+orphan reset, receipt age and telemetry/ping separation.
+`flex_display_observation_test` exercises headless ownership changes.
+`lan_udp_keepalive_test` covers grant invalidation after a failed rebind.
+`radio_setup_no_transient_window_test` checks the setup dialog's live readback.
 `control_telemetry_test` covers receipt-aware daemon expiry. The focused tests
 join the normal full/sanitizer graph without expanding the frozen PR test gate.
 

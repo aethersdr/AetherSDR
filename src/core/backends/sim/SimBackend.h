@@ -94,6 +94,8 @@ public:
     // what let the demo run on a FlexBackend.
     static QString familyName();
 
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+
     // Idle compatibility stream for existing DAX consumers.
     DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }

@@ -96,15 +96,17 @@ ReceiveDataLease FlexReceiveData::sessionLease() const
     QMutexLocker lock(&m_mutex);
     return m_session;
 }
-void FlexReceiveData::registerStream(quint32 id, bool waterfall)
+bool FlexReceiveData::registerStream(quint32 id, bool waterfall)
 {
     QMutexLocker lock(&m_mutex);
     auto& streams = waterfall ? m_waterfalls : m_pans;
-    if (!m_session || streams.contains(id)) { return; }
-    if (streams.size() >= kMaxStreams) { ++m_stats.rejected; return; }
+    if (!m_session || id == 0) { return false; }
+    if (streams.contains(id)) { return true; }
+    if (streams.size() >= kMaxStreams) { ++m_stats.rejected; return false; }
     auto epoch = std::make_shared<ReceiveDataEpoch>();
     epoch->session = m_session;
     streams.insert(id, std::move(epoch));
+    return true;
 }
 void FlexReceiveData::unregisterStream(quint32 id, bool waterfall)
 {
