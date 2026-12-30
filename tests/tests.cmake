@@ -14113,9 +14113,9 @@ add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
 set_tests_properties(tx_proc_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# AetherTX's Readability control, through the real window. Socket-free.
-add_executable(tx_readability_ui_test
-    tests/tx_readability_ui_test.cpp
+# AetherTX's AetherVoice control, through the real window. Socket-free.
+add_executable(tx_aether_voice_ui_test
+    tests/tx_aether_voice_ui_test.cpp
     src/gui/AetherTxSettingsDialog.cpp
     src/gui/AetherialAudioStrip.cpp
     src/gui/ClientCompEditorCanvas.cpp
@@ -14143,8 +14143,8 @@ add_executable(tx_readability_ui_test
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/StripPuduPanel.cpp
-    src/gui/ReadabilityDial.cpp
-    src/gui/StripReadabilityPanel.cpp
+    src/gui/AetherVoiceDial.cpp
+    src/gui/StripAetherVoicePanel.cpp
     src/gui/StripReverbPanel.cpp
     src/gui/StripTubePanel.cpp
     src/gui/StripWaveformPanel.cpp
@@ -14155,12 +14155,12 @@ add_executable(tx_readability_ui_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_resources>
 )
-target_compile_definitions(tx_readability_ui_test PRIVATE
+target_compile_definitions(tx_aether_voice_ui_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(tx_readability_ui_test PRIVATE src tests)
-target_link_libraries(tx_readability_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
-add_test(NAME tx_readability_ui_test COMMAND tx_readability_ui_test)
-set_tests_properties(tx_readability_ui_test PROPERTIES
+target_include_directories(tx_aether_voice_ui_test PRIVATE src tests)
+target_link_libraries(tx_aether_voice_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME tx_aether_voice_ui_test COMMAND tx_aether_voice_ui_test)
+set_tests_properties(tx_aether_voice_ui_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).

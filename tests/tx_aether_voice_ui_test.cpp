@@ -1,4 +1,4 @@
-// AetherTX's Readability control, through the real window: the shipped data
+// AetherTX's AetherVoice control, through the real window: the shipped data
 // file loads, the tab checkbox and the slider change the stage by mouse,
 // keyboard and accessibility, the row is fixed ahead of Final Output, and
 // everything that keeps the stage from working as intended is said in words.
@@ -9,9 +9,10 @@
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
 #include "gui/AetherialAudioStrip.h"
-#include "gui/ReadabilityDial.h"
+#include "gui/AetherVoiceDial.h"
+#include "gui/PooDooLogo.h"
 #include "gui/StageTabBar.h"
-#include "gui/StripReadabilityPanel.h"
+#include "gui/StripAetherVoicePanel.h"
 #include "models/TransmitModel.h"
 
 #include <QAccessible>
@@ -33,12 +34,12 @@ namespace {
 struct Window {
     AudioEngine audio;
     AetherialAudioStrip strip{&audio};
-    QCheckBox* box{strip.findChild<QCheckBox*>(QStringLiteral("aetherTxEnableReadability"))};
-    QPushButton* tab{strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabReadability"))};
-    QSlider* amount{strip.findChild<QSlider*>(QStringLiteral("readabilityAmountSlider"))};
-    QLabel* status{strip.findChild<QLabel*>(QStringLiteral("readabilityStatus"))};
-    QLabel* warning{strip.findChild<QLabel*>(QStringLiteral("readabilityWarning"))};
-    QLabel* guidance{strip.findChild<QLabel*>(QStringLiteral("readabilityGuidance"))};
+    QCheckBox* box{strip.findChild<QCheckBox*>(QStringLiteral("aetherTxEnableAetherVoice"))};
+    QPushButton* tab{strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabAetherVoice"))};
+    QSlider* amount{strip.findChild<QSlider*>(QStringLiteral("aetherVoiceAmountSlider"))};
+    QLabel* status{strip.findChild<QLabel*>(QStringLiteral("aetherVoiceStatus"))};
+    QLabel* warning{strip.findChild<QLabel*>(QStringLiteral("aetherVoiceWarning"))};
+    QLabel* guidance{strip.findChild<QLabel*>(QStringLiteral("aetherVoiceGuidance"))};
     bool complete() const { return box && tab && amount && status && warning && guidance; }
     ~Window() { AppSettings::instance().remove(QStringLiteral("ClientClarityTx")); }
 };
@@ -46,7 +47,7 @@ struct Window {
 // The dial on its own with readings the test sets, over a made-up band.
 struct Dial {
     static constexpr int kLowHz = 180;
-    ReadabilityDial dial;
+    AetherVoiceDial dial;
     ClarityLive live;
     qint64 now{1000};
 
@@ -73,7 +74,7 @@ struct Dial {
         for (int i = 0; i < count; ++i) {
             live.hops += 4;
             live.speech = speech;
-            now += ReadabilityDial::kFrameMs;
+            now += AetherVoiceDial::kFrameMs;
             dial.frame(now);
         }
     }
@@ -82,7 +83,7 @@ struct Dial {
 
 }  // namespace
 
-class TxReadabilityUiTest : public QObject {
+class TxAetherVoiceUiTest : public QObject {
     Q_OBJECT
 
 private slots:
@@ -99,6 +100,7 @@ private slots:
     void aWideFilterKeepsItOutAndSaysSo();
     void wideWeightsFollowTheFilter();
     void theRowShowsStateAndAmount();
+    void theRowAndThePageSayWhatItDoes();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
     void theDialHasATimerOnlyWhileVisibleAndRunning();
@@ -110,7 +112,7 @@ private slots:
     void mainWindowFeedsIt();
 };
 
-void TxReadabilityUiTest::theShippedDataFileRuns()
+void TxAetherVoiceUiTest::theShippedDataFileRuns()
 {
     AudioEngine audio;
     QCOMPARE(audio.clientClarityTxData(), AudioEngine::ClarityData::Ready);
@@ -118,7 +120,7 @@ void TxReadabilityUiTest::theShippedDataFileRuns()
     QVERIFY(audio.clientClarityTxDelayMs() < 100.0);
 }
 
-void TxReadabilityUiTest::theCheckboxSwitchesTheStage()
+void TxAetherVoiceUiTest::theCheckboxSwitchesTheStage()
 {
     Window w;
     QVERIFY(w.complete());
@@ -134,7 +136,7 @@ void TxReadabilityUiTest::theCheckboxSwitchesTheStage()
     QVERIFY(!w.audio.clientClarityTxEnabled());
 }
 
-void TxReadabilityUiTest::theSliderSetsTheAmount()
+void TxAetherVoiceUiTest::theSliderSetsTheAmount()
 {
     Window w;
     QVERIFY(w.complete());
@@ -156,7 +158,7 @@ void TxReadabilityUiTest::theSliderSetsTheAmount()
     auto* accessible = QAccessible::queryAccessibleInterface(w.amount);
     QVERIFY(accessible && accessible->valueInterface());
     QCOMPARE(accessible->role(), QAccessible::Slider);
-    QVERIFY(accessible->text(QAccessible::Name).contains(QStringLiteral("Readability")));
+    QVERIFY(accessible->text(QAccessible::Name).contains(QStringLiteral("AetherVoice")));
     QCOMPARE(accessible->text(QAccessible::Value), QStringLiteral("100 percent, Pile-up"));
     accessible->valueInterface()->setCurrentValue(50);
     QCOMPARE(w.audio.clientClarityTxPercent(), 50);
@@ -166,20 +168,20 @@ void TxReadabilityUiTest::theSliderSetsTheAmount()
     QCOMPARE(w.amount->value(), 20);
 }
 
-void TxReadabilityUiTest::theRowIsNotPartOfTheChainOrder()
+void TxAetherVoiceUiTest::theRowIsNotPartOfTheChainOrder()
 {
     Window w;
     QVERIFY(w.complete());
     QVERIFY(w.strip.findChild<QWidget*>(QStringLiteral("aetherTxGripReverb")));
-    QVERIFY(!w.strip.findChild<QWidget*>(QStringLiteral("aetherTxGripReadability")));
+    QVERIFY(!w.strip.findChild<QWidget*>(QStringLiteral("aetherTxGripAetherVoice")));
     const auto before = w.audio.txChainStages();
     w.box->click();
     QCOMPARE(w.audio.txChainStages(), before);
-    QCOMPARE(static_cast<int>(AetherialAudioStrip::Readability) + 1,
+    QCOMPARE(static_cast<int>(AetherialAudioStrip::AetherVoice) + 1,
              static_cast<int>(AetherialAudioStrip::Output));
 }
 
-void TxReadabilityUiTest::warnsAboutWhatTheRadioDoesAfterIt()
+void TxAetherVoiceUiTest::warnsAboutWhatTheRadioDoesAfterIt()
 {
     Window w;
     QVERIFY(w.complete());
@@ -203,11 +205,11 @@ void TxReadabilityUiTest::warnsAboutWhatTheRadioDoesAfterIt()
     QVERIFY(w.warning->isHidden());
 }
 
-void TxReadabilityUiTest::turnsTheRadiosProcessorOffOnlyWhenAsked()
+void TxAetherVoiceUiTest::turnsTheRadiosProcessorOffOnlyWhenAsked()
 {
     Window w;
     QVERIFY(w.complete());
-    auto* off = w.strip.findChild<QPushButton*>(QStringLiteral("readabilityProcessorOff"));
+    auto* off = w.strip.findChild<QPushButton*>(QStringLiteral("aetherVoiceProcessorOff"));
     QVERIFY(off);
     // What MainWindow does with the request, on a model of its own.
     TransmitModel tx;
@@ -265,7 +267,7 @@ void TxReadabilityUiTest::turnsTheRadiosProcessorOffOnlyWhenAsked()
     QVERIFY(w.warning->text().contains(QStringLiteral("TX proc applet")));
 }
 
-void TxReadabilityUiTest::saysWhenTheModeKeepsItOut()
+void TxAetherVoiceUiTest::saysWhenTheModeKeepsItOut()
 {
     Window w;
     QVERIFY(w.complete());
@@ -277,7 +279,7 @@ void TxReadabilityUiTest::saysWhenTheModeKeepsItOut()
     QVERIFY(w.status->text().startsWith(QStringLiteral("Limits")));
 }
 
-void TxReadabilityUiTest::missingDataLocksTheControlAndSaysWhy()
+void TxAetherVoiceUiTest::missingDataLocksTheControlAndSaysWhy()
 {
     Window w;
     QVERIFY(w.complete());
@@ -287,10 +289,10 @@ void TxReadabilityUiTest::missingDataLocksTheControlAndSaysWhy()
     QCOMPARE(audio.loadClientClarityData(QStringLiteral(":/clarity/none.bin")),
              AudioEngine::ClarityData::Missing);
     AetherialAudioStrip strip(&audio);
-    auto* box = strip.findChild<QCheckBox*>(QStringLiteral("aetherTxEnableReadability"));
-    auto* tab = strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabReadability"));
-    auto* amount = strip.findChild<QSlider*>(QStringLiteral("readabilityAmountSlider"));
-    auto* warning = strip.findChild<QLabel*>(QStringLiteral("readabilityWarning"));
+    auto* box = strip.findChild<QCheckBox*>(QStringLiteral("aetherTxEnableAetherVoice"));
+    auto* tab = strip.findChild<QPushButton*>(QStringLiteral("aetherTxTabAetherVoice"));
+    auto* amount = strip.findChild<QSlider*>(QStringLiteral("aetherVoiceAmountSlider"));
+    auto* warning = strip.findChild<QLabel*>(QStringLiteral("aetherVoiceWarning"));
     QVERIFY(box && tab && amount && warning);
     QVERIFY(!box->isEnabled());
     QVERIFY(!box->isChecked());
@@ -301,7 +303,7 @@ void TxReadabilityUiTest::missingDataLocksTheControlAndSaysWhy()
     QCOMPARE(amount->accessibleDescription(), warning->text());
 }
 
-void TxReadabilityUiTest::theCompressorSaysItsPhaseStandsBy()
+void TxAetherVoiceUiTest::theCompressorSaysItsPhaseStandsBy()
 {
     Window w;
     QVERIFY(w.complete());
@@ -318,18 +320,18 @@ void TxReadabilityUiTest::theCompressorSaysItsPhaseStandsBy()
     QVERIFY(notice->isHidden());
 }
 
-void TxReadabilityUiTest::saysWhenTheRadioCompresses()
+void TxAetherVoiceUiTest::saysWhenTheRadioCompresses()
 {
     Window w;
     QVERIFY(w.complete());
-    w.strip.setStageInUseByRadio(AetherialAudioStrip::Readability, QStringLiteral("COMP is on."));
+    w.strip.setStageInUseByRadio(AetherialAudioStrip::AetherVoice, QStringLiteral("COMP is on."));
     QVERIFY(w.tab->text().contains(QStringLiteral("In use by the radio")));
     QVERIFY(w.box->isEnabled());
     w.tab->click();
     QCOMPARE(w.strip.stageOwnerNotice(), QStringLiteral("COMP is on."));
 }
 
-void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
+void TxAetherVoiceUiTest::aWideFilterKeepsItOutAndSaysSo()
 {
     Window w;
     QVERIFY(w.complete());
@@ -358,7 +360,7 @@ void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
     QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
 }
 
-void TxReadabilityUiTest::wideWeightsFollowTheFilter()
+void TxAetherVoiceUiTest::wideWeightsFollowTheFilter()
 {
     Window w;
     QVERIFY(w.complete());
@@ -385,7 +387,7 @@ void TxReadabilityUiTest::wideWeightsFollowTheFilter()
     QVERIFY(w.warning->text().contains(QStringLiteral("6 kHz")));
 }
 
-void TxReadabilityUiTest::theRowShowsStateAndAmount()
+void TxAetherVoiceUiTest::theRowShowsStateAndAmount()
 {
     Window w;
     QVERIFY(w.complete());
@@ -400,7 +402,29 @@ void TxReadabilityUiTest::theRowShowsStateAndAmount()
     QVERIFY(w.tab->height() >= w.tab->sizeHint().height());
 }
 
-void TxReadabilityUiTest::theDialIsAMouseAndWheelSlider()
+void TxAetherVoiceUiTest::theRowAndThePageSayWhatItDoes()
+{
+    Window w;
+    QVERIFY(w.complete());
+    auto* page = w.strip.findChild<QLabel*>(QStringLiteral("aetherVoicePurpose"));
+    QVERIFY(page && !page->isHidden());
+    QVERIFY(w.tab->text().startsWith(QStringLiteral("AetherVoice")));
+    QVERIFY(page->text().contains(QStringLiteral("easier to copy through noise")));
+    QCOMPARE(w.tab->toolTip(), page->text());
+    QCOMPARE(w.tab->accessibleDescription(), page->text());
+    // A reason for standing out takes the description, and gives it back.
+    w.strip.setStageInUseByRadio(AetherialAudioStrip::AetherVoice, QStringLiteral("the radio does"));
+    QCOMPARE(w.tab->accessibleDescription(), QStringLiteral("the radio does"));
+    w.strip.setStageInUseByRadio(AetherialAudioStrip::AetherVoice, QString());
+    QCOMPARE(w.tab->accessibleDescription(), page->text());
+
+    // The exciter page wears its plain name.
+    const auto marks = w.strip.findChildren<PooDooLogo*>();
+    QCOMPARE(marks.size(), 1);
+    QCOMPARE(marks.first()->wordmark(), QStringLiteral("Exciter"));
+}
+
+void TxAetherVoiceUiTest::theDialIsAMouseAndWheelSlider()
 {
     Dial d;
     d.dial.show();
@@ -422,7 +446,7 @@ void TxReadabilityUiTest::theDialIsAMouseAndWheelSlider()
     QCOMPARE(d.dial.value(), 51);
 }
 
-void TxReadabilityUiTest::theDialSpeaksItsValue()
+void TxAetherVoiceUiTest::theDialSpeaksItsValue()
 {
     Dial d;
     auto* accessible = QAccessible::queryAccessibleInterface(&d.dial);
@@ -434,7 +458,7 @@ void TxReadabilityUiTest::theDialSpeaksItsValue()
     QCOMPARE(d.dial.value(), 21);
 }
 
-void TxReadabilityUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
+void TxAetherVoiceUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
 {
     Dial d;
     d.dial.show();
@@ -455,7 +479,7 @@ void TxReadabilityUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
     // And the page takes "running" from the stage.
     Window w;
     QVERIFY(w.complete());
-    auto* dial = qobject_cast<ReadabilityDial*>(w.amount);
+    auto* dial = qobject_cast<AetherVoiceDial*>(w.amount);
     QVERIFY(dial);
     w.tab->click();
     w.strip.show();
@@ -468,7 +492,7 @@ void TxReadabilityUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
     QVERIFY(dial->isPolling());
 }
 
-void TxReadabilityUiTest::theDialMovesOnlyWithSpeech()
+void TxAetherVoiceUiTest::theDialMovesOnlyWithSpeech()
 {
     Dial d;
     d.dial.show();
@@ -483,7 +507,7 @@ void TxReadabilityUiTest::theDialMovesOnlyWithSpeech()
 
     // The stage stops running hops: the picture settles and painting ends.
     for (int i = 0; i < 120; ++i) {
-        d.now += ReadabilityDial::kFrameMs;
+        d.now += AetherVoiceDial::kFrameMs;
         d.dial.frame(d.now);
     }
     QVERIFY(!d.dial.isAnimating());
@@ -493,7 +517,7 @@ void TxReadabilityUiTest::theDialMovesOnlyWithSpeech()
     QVERIFY(d.picture() != rest);  // dormant looks different
 }
 
-void TxReadabilityUiTest::reducedMotionShowsReadingsWithoutTrails()
+void TxAetherVoiceUiTest::reducedMotionShowsReadingsWithoutTrails()
 {
     Dial d;
     d.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);
@@ -507,7 +531,7 @@ void TxReadabilityUiTest::reducedMotionShowsReadingsWithoutTrails()
     QCOMPARE(d.picture(), first);
 }
 
-void TxReadabilityUiTest::theDialTakesAnyBandLayout_data()
+void TxAetherVoiceUiTest::theDialTakesAnyBandLayout_data()
 {
     QTest::addColumn<int>("bands");
     QTest::addColumn<int>("highHz");
@@ -517,7 +541,7 @@ void TxReadabilityUiTest::theDialTakesAnyBandLayout_data()
     QTest::newRow("the most there can be") << ClarityLive::kMaxBands << 6000;
 }
 
-void TxReadabilityUiTest::theDialTakesAnyBandLayout()
+void TxAetherVoiceUiTest::theDialTakesAnyBandLayout()
 {
     QFETCH(int, bands);
     QFETCH(int, highHz);
@@ -535,13 +559,13 @@ void TxReadabilityUiTest::theDialTakesAnyBandLayout()
     d.live.gainDb[static_cast<std::size_t>(bands - 2)] += 12.0f;
     d.frames(1, true);
     QVERIFY(d.picture() != before);
-    const QByteArray shots = qgetenv("AETHER_READABILITY_SHOTS");
+    const QByteArray shots = qgetenv("AETHER_VOICE_SHOTS");
     if (!shots.isEmpty()) {
         before.save(QStringLiteral("%1/bands-%2.png").arg(QString::fromLocal8Bit(shots)).arg(bands));
     }
 }
 
-void TxReadabilityUiTest::theDialFollowsABandChange()
+void TxAetherVoiceUiTest::theDialFollowsABandChange()
 {
     // From 23 bands to 34 under way, and back: at once what a dial that never
     // had the others shows, with no ribbon or trail left on the old pitches.
@@ -562,7 +586,7 @@ void TxReadabilityUiTest::theDialFollowsABandChange()
 
 // MainWindow needs a radio, so these are read from its source: that the calls
 // are there, not that they run.
-void TxReadabilityUiTest::mainWindowFeedsIt()
+void TxAetherVoiceUiTest::mainWindowFeedsIt()
 {
     const auto source = [](const char* path) {
         QFile file(QStringLiteral(AETHER_SOURCE_DIR) + QLatin1String(path));
@@ -570,7 +594,7 @@ void TxReadabilityUiTest::mainWindowFeedsIt()
                                               : QString();
     };
     const QString main = source("/src/gui/MainWindow.cpp");
-    QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txReadabilityAllowed( txMode,")));
+    QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txAetherVoiceAllowed( txMode,")));
     QVERIFY(main.contains(QStringLiteral(
         "setVoiceTailGetter( [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; })")));
     QVERIFY(main.contains(QStringLiteral(
@@ -583,17 +607,17 @@ void TxReadabilityUiTest::mainWindowFeedsIt()
     QVERIFY(dsp.contains(QStringLiteral("m_audio->clientClarityTxRuns() ? kTxClarityMask")));
     QVERIFY(dsp.contains(QStringLiteral("m_aetherialStrip->setRadioVoiceStages(")));
     QVERIFY(dsp.contains(QStringLiteral("m_audio->setTxAudioPassband(")));
-    QVERIFY(dsp.contains(QStringLiteral("setStageInUseByRadio(AetherialAudioStrip::Readability")));
+    QVERIFY(dsp.contains(QStringLiteral("setStageInUseByRadio(AetherialAudioStrip::AetherVoice")));
 }
 
 int main(int argc, char** argv)
 {
-    TestSettingsProfile settings(QStringLiteral("tx-readability-ui"));
+    TestSettingsProfile settings(QStringLiteral("tx-aether-voice-ui"));
     if (!settings.isValid()) { return 1; }
     QApplication app(argc, argv);
     AppSettings::instance().load();
-    TxReadabilityUiTest test;
+    TxAetherVoiceUiTest test;
     return QTest::qExec(&test, argc, argv);
 }
 
-#include "tx_readability_ui_test.moc"
+#include "tx_aether_voice_ui_test.moc"

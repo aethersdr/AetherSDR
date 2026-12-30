@@ -8,7 +8,7 @@ Aetherial Audio is AetherSDR's client-side audio processing. It runs on your
 computer, independent of the radio's own DSP, and comes as two windows:
 
 - **AetherTX** — the transmit voice chain: RN2 noise reduction, tube preamp,
-  EQ, compressor, exciter, reverb, Readability and a brickwall
+  EQ, compressor, exciter, reverb, AetherVoice and a brickwall
   limiter.
   Open it from **Tools → AetherTX...**
 - **AetherRX** — the receive chain: noise reduction, gate, EQ, compressor,
@@ -114,13 +114,13 @@ the one final conversion to 16-bit.
 
 ```
 PC mic → (RN2) → Tube → EQ → Compressor → Exciter → Reverb
-       → Readability → Final Output (Quindar, limiter, meters) → radio
+       → AetherVoice → Final Output (Quindar, limiter, meters) → radio
 ```
 
 The middle five stages are the reorderable chain; the order above is the
 default. **RN2** is not a chain stage: when it is on it always runs first,
 ahead of every stage, so the tube and everything after it work on denoised
-audio. Its switch is on the **Tube** page. **Readability** is not a chain stage
+audio. Its switch is on the **Tube** page. **AetherVoice** is not a chain stage
 either: it always runs last before Final Output, so its row has no grip.
 
 AetherTX has no gate or de-esser. RN2 keeps room noise out of your pauses,
@@ -136,7 +136,7 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **Compressor** | Compressor with Drive/Phase peak-to-average (PAPR) controls and its own brickwall limiter. |
 | **Exciter** | Harmonic exciter. |
 | **Reverb** | Freeverb room reverb. Off by default. |
-| **Readability** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [Readability](#readability-aethertx). |
+| **AetherVoice** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [AetherVoice](#aethervoice-aethertx). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
 ### REC / PLAY: the transmit monitor
@@ -157,7 +157,7 @@ folder, overwritten every time, so you can inspect it in an audio editor.
 
 ### BYPASS
 
-**BYPASS** switches every transmit stage off at once, including RN2 and Readability, so the
+**BYPASS** switches every transmit stage off at once, including RN2 and AetherVoice, so the
 microphone reaches the radio unprocessed. Click it again to restore exactly
 the stages that were on. It is the quickest A/B test of what the chain is
 doing.
@@ -460,11 +460,11 @@ PreDly 15 ms, Mix 8 %. Keep the reverb last in the chain; a compressor after
 it squashes the tail. Pre-delay adds directly to the delay of the wet signal,
 which you will notice on quick overs.
 
-### Readability (AetherTX)
+### AetherVoice (AetherTX)
 
 Makes your voice easier to copy through noise, without raising your peak power.
 It evens out the parts of speech that carry the words, then lifts the average
-level under the same peak. It is meant for SSB. Tick **Readability** in the
+level under the same peak. It is meant for SSB. Tick **AetherVoice** in the
 stage list to switch it on; it is off until you do, and the first time it opens
 at 75 %.
 
@@ -488,9 +488,10 @@ reduced motion, the readings show without trails.
 While it is on:
 
 - It limits transmit audio to the range the page shows.
-- **eSSB:** if the radio's transmit filter goes well beyond what Readability can
-  send (more than about 500 Hz above it), Readability stands by and your audio keeps its full width. The page says so.
-  To use it, bring the filter's high cut down to the figure the page names.
+- **eSSB:** if the radio's transmit filter goes well beyond what AetherVoice can
+  send (more than about 500 Hz above it), AetherVoice stands by and your audio
+  keeps its full width. The page says so. To use it, bring the filter's high cut
+  down to the figure the page names.
 - If the radio's transmit filter is narrower than the range, the page says so
   too: a narrower filter brings back peaks that this stage removed. AetherSDR
   does not change the filter.

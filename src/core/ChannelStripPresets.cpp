@@ -764,7 +764,7 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
         preset["reverb"] = o;
     }
 
-    // Readability: the same object as its settings key.
+    // AetherVoice: the same object as its settings key.
     if (auto* c = engine->clientClarityTx()) {
         preset["clarity"] = clientClarityToJson(*c);
     }
@@ -922,7 +922,7 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         lim->setDcBlockEnabled(jbool(o, "dcBlock", lim->dcBlockEnabled()));
     }
 
-    // Readability. A profile saved without it leaves it as it is, as with rn2.
+    // AetherVoice. A profile saved without it leaves it as it is, as with rn2.
     if (auto* c = engine->clientClarityTx()) {
         applyClientClarityJson(*c, preset.value("clarity").toObject());
     }

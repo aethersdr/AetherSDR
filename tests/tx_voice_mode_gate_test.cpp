@@ -90,17 +90,17 @@ int main()
     check(!txVoiceStagesAllowed("USB", static_cast<TxAudioSource>(99), true, known, rxOnlyTxa),
           "an unknown source is refused");
 
-    // AetherTX's Readability stage: voice modes of every radio, nothing else.
+    // AetherTX's AetherVoice stage: voice modes of every radio, nothing else.
     for (const QString& mode : {QString("USB"), QString("LSB"), QString("DSB"), QString("AM"),
                                 QString("AME"), QString("FM"), QString("NFM"), QString("usb"),
                                 QString()}) {
-        check(txReadabilityAllowed(mode, rxOnlyTxa), "Readability runs in \"" + mode + "\"");
+        check(txAetherVoiceAllowed(mode, rxOnlyTxa), "AetherVoice runs in \"" + mode + "\"");
     }
     for (const QString& mode : {QString("DIGU"), QString("DIGL"), QString("RTTY"), QString("CW"),
                                 QString("CWL"), QString("DFM"), QString("FDVU"), QString("FDVL"),
                                 QString("DSTR"), QString("RADE"), QString("digu"),
                                 QString("SAM")}) {  // SAM: receive-only here
-        check(!txReadabilityAllowed(mode, rxOnlyTxa), "Readability stands by in " + mode);
+        check(!txAetherVoiceAllowed(mode, rxOnlyTxa), "AetherVoice stands by in " + mode);
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

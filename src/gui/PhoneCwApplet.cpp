@@ -1711,8 +1711,8 @@ void PhoneCwApplet::applyCompressorSource()
         description = tr("Radio: the Hermes-Lite 2 compresses");
         break;
     case TxFunctionOwner::AetherTx:
-        description = tr("AetherTX: its Compressor or Readability stage is on");
-        reason = tr("In use by AetherTX: its Compressor or Readability is on.");
+        description = tr("AetherTX: its Compressor or AetherVoice stage is on");
+        reason = tr("In use by AetherTX: its Compressor or AetherVoice is on.");
         break;
     case TxFunctionOwner::Off:
     default:

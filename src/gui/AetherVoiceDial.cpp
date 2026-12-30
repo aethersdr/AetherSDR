@@ -1,4 +1,4 @@
-#include "ReadabilityDial.h"
+#include "AetherVoiceDial.h"
 
 #include "core/ThemeManager.h"
 
@@ -86,7 +86,7 @@ QString hzText(double hz)
 
 class DialAccessible final : public QAccessibleWidget, public QAccessibleValueInterface {
 public:
-    explicit DialAccessible(ReadabilityDial* dial)
+    explicit DialAccessible(AetherVoiceDial* dial)
         : QAccessibleWidget(dial, QAccessible::Slider) {}
 
     void* interface_cast(QAccessible::InterfaceType type) override
@@ -126,33 +126,33 @@ public:
     }
 
 private:
-    ReadabilityDial* dial() const { return static_cast<ReadabilityDial*>(widget()); }
+    AetherVoiceDial* dial() const { return static_cast<AetherVoiceDial*>(widget()); }
 };
 
 }  // namespace
 
-struct ReadabilityDial::Palette {
+struct AetherVoiceDial::Palette {
     QColor ground, accent, bright, hot, peak, ink, soft, muted, line, lineHi;
 };
 
-QPointF ReadabilityDial::Geometry::at(double degrees, double r) const
+QPointF AetherVoiceDial::Geometry::at(double degrees, double r) const
 {
     return {center.x() + radius * r * std::cos(radians(degrees)),
             center.y() - radius * r * std::sin(radians(degrees))};
 }
 
-QRectF ReadabilityDial::Geometry::circle(double r) const
+QRectF AetherVoiceDial::Geometry::circle(double r) const
 {
     return {center.x() - radius * r, center.y() - radius * r, 2.0 * radius * r, 2.0 * radius * r};
 }
 
-ReadabilityDial::ReadabilityDial(QWidget* parent)
+AetherVoiceDial::AetherVoiceDial(QWidget* parent)
     : GuardedSlider(Qt::Horizontal, parent)
 {
     static const bool factoryInstalled = [] {
         QAccessible::installFactory([](const QString& key, QObject* object) -> QAccessibleInterface* {
-            return key == QLatin1String("AetherSDR::ReadabilityDial")
-                ? new DialAccessible(static_cast<ReadabilityDial*>(object)) : nullptr;
+            return key == QLatin1String("AetherSDR::AetherVoiceDial")
+                ? new DialAccessible(static_cast<AetherVoiceDial*>(object)) : nullptr;
         });
         return true;
     }();
@@ -173,29 +173,29 @@ ReadabilityDial::ReadabilityDial(QWidget* parent)
     const auto* hints = QGuiApplication::styleHints()->accessibility();
     setMotionPreference(hints->motionPreference());
     connect(hints, &QAccessibilityHints::motionPreferenceChanged,
-            this, &ReadabilityDial::setMotionPreference);
+            this, &AetherVoiceDial::setMotionPreference);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
         m_backdropStale = true;
         update();
     });
 }
 
-QSize ReadabilityDial::sizeHint() const
+QSize AetherVoiceDial::sizeHint() const
 {
     return {440, 300};
 }
 
-QSize ReadabilityDial::minimumSizeHint() const
+QSize AetherVoiceDial::minimumSizeHint() const
 {
     return {240, 170};
 }
 
-void ReadabilityDial::setSource(Source source)
+void AetherVoiceDial::setSource(Source source)
 {
     m_source = std::move(source);
 }
 
-void ReadabilityDial::setRunning(bool running)
+void AetherVoiceDial::setRunning(bool running)
 {
     if (m_running == running) {
         return;
@@ -207,7 +207,7 @@ void ReadabilityDial::setRunning(bool running)
     update();
 }
 
-void ReadabilityDial::setBand(int lowHz, int highHz)
+void AetherVoiceDial::setBand(int lowHz, int highHz)
 {
     if (highHz <= lowHz || (lowHz == m_lowHz && highHz == m_highHz)) {
         return;
@@ -218,14 +218,14 @@ void ReadabilityDial::setBand(int lowHz, int highHz)
     update();
 }
 
-void ReadabilityDial::setMotionPreference(Qt::MotionPreference preference)
+void AetherVoiceDial::setMotionPreference(Qt::MotionPreference preference)
 {
     m_motionReduced = preference == Qt::MotionPreference::ReducedMotion;
     m_trail.fill({});
     update();
 }
 
-QString ReadabilityDial::spokenValue() const
+QString AetherVoiceDial::spokenValue() const
 {
     if (value() == minimum()) {
         return tr("%1 percent, Natural").arg(value());
@@ -237,12 +237,12 @@ QString ReadabilityDial::spokenValue() const
                          : tr("%1 percent, toward Pile-up").arg(value());
 }
 
-bool ReadabilityDial::isPolling() const
+bool AetherVoiceDial::isPolling() const
 {
     return m_timer->isActive();
 }
 
-bool ReadabilityDial::isAnimating() const
+bool AetherVoiceDial::isAnimating() const
 {
     return m_timer->isActive() && m_timer->interval() == kFrameMs;
 }
@@ -250,7 +250,7 @@ bool ReadabilityDial::isAnimating() const
 // ── Readings ────────────────────────────────────────────────────────────
 
 // The resting state: no gain on any band, an empty ring.
-void ReadabilityDial::settle()
+void AetherVoiceDial::settle()
 {
     m_hearing = false;
     m_lastSpeechMs = -1;
@@ -261,7 +261,7 @@ void ReadabilityDial::settle()
     m_trail.fill({});
 }
 
-void ReadabilityDial::updateTimer()
+void AetherVoiceDial::updateTimer()
 {
     if (!isVisible() || !lit()) {
         m_timer->stop();
@@ -270,7 +270,7 @@ void ReadabilityDial::updateTimer()
     }
 }
 
-void ReadabilityDial::frame(qint64 nowMs)
+void AetherVoiceDial::frame(qint64 nowMs)
 {
     if (!lit() || !m_source.live) {
         return;
@@ -352,7 +352,7 @@ void ReadabilityDial::frame(qint64 nowMs)
 
 // ── Geometry ────────────────────────────────────────────────────────────
 
-ReadabilityDial::Geometry ReadabilityDial::geometryFor(const QSizeF& size) const
+AetherVoiceDial::Geometry AetherVoiceDial::geometryFor(const QSizeF& size) const
 {
     constexpr double kSide = 30.0;
     constexpr double kTop = 16.0;
@@ -366,7 +366,7 @@ ReadabilityDial::Geometry ReadabilityDial::geometryFor(const QSizeF& size) const
 
 // The scale is closer to the ear's than a linear one, over the band the stage
 // sends, so 2.4 kHz and 6 kHz both fill the arc.
-double ReadabilityDial::angleForHz(double hz) const
+double AetherVoiceDial::angleForHz(double hz) const
 {
     const auto warp = [](double f) { return std::log(1.0 + std::max(f, 0.0) / 700.0); };
     const double low = warp(m_lowHz);
@@ -374,14 +374,14 @@ double ReadabilityDial::angleForHz(double hz) const
     return angleForFraction(high > low ? (warp(hz) - low) / (high - low) : 0.0);
 }
 
-int ReadabilityDial::samplesPerBand() const
+int AetherVoiceDial::samplesPerBand() const
 {
     return std::max(2, kRibbonPoints / std::max(1, m_bands));
 }
 
 // The gains as a smooth line through every band inside the sent band. The
 // outermost ones hold out to its edges.
-QPolygonF ReadabilityDial::ribbon(const Geometry& g) const
+QPolygonF AetherVoiceDial::ribbon(const Geometry& g) const
 {
     struct Knot {
         double angle;
@@ -425,7 +425,7 @@ QPolygonF ReadabilityDial::ribbon(const Geometry& g) const
 
 // ── Painting ────────────────────────────────────────────────────────────
 
-ReadabilityDial::Palette ReadabilityDial::palette() const
+AetherVoiceDial::Palette AetherVoiceDial::palette() const
 {
     const auto token = [this](const char* name) {
         return ThemeManager::instance().color(this, QString::fromLatin1(name));
@@ -437,7 +437,7 @@ ReadabilityDial::Palette ReadabilityDial::palette() const
 }
 
 // A soft dot of light, drawn unscaled wherever a point glows.
-void ReadabilityDial::renderGlow(const Palette& c, double radius)
+void AetherVoiceDial::renderGlow(const Palette& c, double radius)
 {
     const qreal dpr = devicePixelRatioF();
     m_glow = QPixmap(QSize(2 * qCeil(radius), 2 * qCeil(radius)) * dpr);
@@ -452,7 +452,7 @@ void ReadabilityDial::renderGlow(const Palette& c, double radius)
     p.fillRect(QRectF(0.0, 0.0, 2.0 * radius, 2.0 * radius), g);
 }
 
-void ReadabilityDial::renderBackdrop()
+void AetherVoiceDial::renderBackdrop()
 {
     const qreal dpr = devicePixelRatioF();
     m_backdrop = QPixmap(size() * dpr);
@@ -618,7 +618,7 @@ void ReadabilityDial::renderBackdrop()
                QStringLiteral("%"));
 }
 
-void ReadabilityDial::paintField(QPainter& p, const Geometry& g, const Palette& c)
+void AetherVoiceDial::paintField(QPainter& p, const Geometry& g, const Palette& c)
 {
     const double drive = value() / 100.0;
     if (!m_hearing) {
@@ -735,7 +735,7 @@ void ReadabilityDial::paintField(QPainter& p, const Geometry& g, const Palette& 
     p.setBrush(Qt::NoBrush);
 }
 
-void ReadabilityDial::paintEnvelope(QPainter& p, const Geometry& g, const Palette& c) const
+void AetherVoiceDial::paintEnvelope(QPainter& p, const Geometry& g, const Palette& c) const
 {
     if (!m_hearing) {
         return;
@@ -754,7 +754,7 @@ void ReadabilityDial::paintEnvelope(QPainter& p, const Geometry& g, const Palett
     }
 }
 
-void ReadabilityDial::paintEvent(QPaintEvent*)
+void AetherVoiceDial::paintEvent(QPaintEvent*)
 {
     if (m_backdropStale || m_backdrop.isNull()
         || m_backdrop.size() != (QSizeF(size()) * devicePixelRatioF()).toSize()
@@ -775,20 +775,20 @@ void ReadabilityDial::paintEvent(QPaintEvent*)
 
 // ── Events ──────────────────────────────────────────────────────────────
 
-void ReadabilityDial::showEvent(QShowEvent* event)
+void AetherVoiceDial::showEvent(QShowEvent* event)
 {
     GuardedSlider::showEvent(event);
     updateTimer();
 }
 
-void ReadabilityDial::hideEvent(QHideEvent* event)
+void AetherVoiceDial::hideEvent(QHideEvent* event)
 {
     GuardedSlider::hideEvent(event);
     settle();
     updateTimer();
 }
 
-void ReadabilityDial::changeEvent(QEvent* event)
+void AetherVoiceDial::changeEvent(QEvent* event)
 {
     GuardedSlider::changeEvent(event);
     if (event->type() == QEvent::EnabledChange || event->type() == QEvent::FontChange) {
@@ -797,25 +797,25 @@ void ReadabilityDial::changeEvent(QEvent* event)
     }
 }
 
-void ReadabilityDial::focusInEvent(QFocusEvent* event)
+void AetherVoiceDial::focusInEvent(QFocusEvent* event)
 {
     m_backdropStale = true;
     GuardedSlider::focusInEvent(event);
 }
 
-void ReadabilityDial::focusOutEvent(QFocusEvent* event)
+void AetherVoiceDial::focusOutEvent(QFocusEvent* event)
 {
     m_backdropStale = true;
     GuardedSlider::focusOutEvent(event);
 }
 
-void ReadabilityDial::sliderChange(SliderChange change)
+void AetherVoiceDial::sliderChange(SliderChange change)
 {
     m_backdropStale = true;
     GuardedSlider::sliderChange(change);
 }
 
-void ReadabilityDial::setValueFromPoint(const QPointF& point)
+void AetherVoiceDial::setValueFromPoint(const QPointF& point)
 {
     const Geometry g = geometryFor(size());
     const QPointF d = point - g.center;
@@ -828,7 +828,7 @@ void ReadabilityDial::setValueFromPoint(const QPointF& point)
 }
 
 // The arc is the slider: a press on it, not in the field inside, takes it.
-void ReadabilityDial::mousePressEvent(QMouseEvent* event)
+void AetherVoiceDial::mousePressEvent(QMouseEvent* event)
 {
     const Geometry g = geometryFor(size());
     const QPointF d = event->position() - g.center;
@@ -842,7 +842,7 @@ void ReadabilityDial::mousePressEvent(QMouseEvent* event)
     event->accept();
 }
 
-void ReadabilityDial::mouseMoveEvent(QMouseEvent* event)
+void AetherVoiceDial::mouseMoveEvent(QMouseEvent* event)
 {
     if (!isSliderDown() || ControlsLock::isLocked()) {
         event->ignore();
@@ -852,7 +852,7 @@ void ReadabilityDial::mouseMoveEvent(QMouseEvent* event)
     event->accept();
 }
 
-void ReadabilityDial::mouseReleaseEvent(QMouseEvent* event)
+void AetherVoiceDial::mouseReleaseEvent(QMouseEvent* event)
 {
     setSliderDown(false);
     event->accept();

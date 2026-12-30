@@ -14,12 +14,12 @@ class QTimer;
 
 namespace AetherSDR {
 
-// AetherTX Readability's control: a slider drawn as an arc around the stage's
+// AetherTX AetherVoice's control: a slider drawn as an arc around the stage's
 // live reading (Source). The ribbon is one point per band, its height the gain
 // there, its light the voice there; the outer ring is the envelope against the
 // ceiling. It repaints only while visible, running and hearing speech, looks
 // for speech unpainted every kWatchMs, and otherwise has no timer.
-class ReadabilityDial : public GuardedSlider {
+class AetherVoiceDial : public GuardedSlider {
     Q_OBJECT
 
 public:
@@ -31,7 +31,7 @@ public:
         std::function<float()> takeEnvelopeDb;  // highest since the last call, 0 at the ceiling
     };
 
-    explicit ReadabilityDial(QWidget* parent = nullptr);
+    explicit AetherVoiceDial(QWidget* parent = nullptr);
 
     void setSource(Source source);
     // Whether the stage is in the audio. Not running, the dial is dormant.

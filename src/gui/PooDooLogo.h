@@ -30,6 +30,7 @@ public:
     // floating editor).  The docked applet, the AetherTX page and the
     // AetherRX page set it to "Exciter".
     void setWordmark(const QString& mark);
+    [[nodiscard]] QString wordmark() const { return m_wordmark; }
 
 protected:
     void paintEvent(QPaintEvent* ev) override;

@@ -8,19 +8,19 @@ class QPushButton;
 namespace AetherSDR {
 
 class AudioEngine;
-class ReadabilityDial;
+class AetherVoiceDial;
 
-// AetherTX page for Readability (AudioEngine::clientClarityTx), the last voice
+// AetherTX page for AetherVoice (AudioEngine::clientClarityTx), the last voice
 // stage ahead of Final Output: the dial from Natural to Pile-up, what its
 // position is for, and a status line that names whatever keeps the stage from
 // working as intended. Its tab checkbox switches it on. It reads and writes
 // the stage through AudioEngine; the radio's speech processor is switched off
 // only by its button, through radioProcessorOffRequested().
-class StripReadabilityPanel : public QWidget {
+class StripAetherVoicePanel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit StripReadabilityPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    explicit StripAetherVoicePanel(AudioEngine* engine, QWidget* parent = nullptr);
 
     void syncControlsFromEngine();
 
@@ -34,6 +34,8 @@ public:
     // Why the stage cannot run at all, empty when it can.
     [[nodiscard]] QString unavailableReason() const;
     // For the stage's row: on or off and the amount.
+    // What the stage does, in one line: the name alone does not say it.
+    [[nodiscard]] static QString purpose();
     [[nodiscard]] QString tileText() const;
 
 signals:
@@ -46,7 +48,7 @@ private:
     void refreshStatus();
 
     AudioEngine* m_audio{nullptr};
-    ReadabilityDial* m_amount{nullptr};
+    AetherVoiceDial* m_amount{nullptr};
     QLabel* m_guidance{nullptr};
     QLabel* m_status{nullptr};
     QLabel* m_warning{nullptr};

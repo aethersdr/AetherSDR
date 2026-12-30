@@ -103,6 +103,9 @@ public:
     void setStageNote(int id, const QString& note, const QString& reason,
                       const QString& boxHint);
     [[nodiscard]] QString stageNote(int id) const;
+    // What the stage does, in a line, where the label does not say it: the
+    // tab's tooltip, and its accessible description while no note stands.
+    void setStageHint(int id, const QString& hint);
     // A short reading under the label ("75 %"), where no note stands.
     void setStageValue(int id, const QString& value);
     // Dim and lock a stage's enable box. Its reason goes in setStageNote().
@@ -148,6 +151,7 @@ private:
         QString    label;
         QString    note;
         QString    value;
+        QString    hint;
     };
     QVector<Row> m_stages;
     QVector<int> m_laidOut;

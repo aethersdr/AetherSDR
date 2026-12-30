@@ -522,7 +522,7 @@ public:
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
 
-    // AetherTX's Readability stage (ClientClarity), after the chain and ahead
+    // AetherTX's AetherVoice stage (ClientClarity), after the chain and ahead
     // of Final Output. The UI goes through these, not the stage's own header.
     ClientClarity* clientClarityTx() { return m_clientClarityTx.get(); }
     // The operator's switch, kept while the stage cannot run. Setters save.
@@ -757,7 +757,7 @@ public:
     // floating editor) can refresh from a single notification path
     // instead of polling on a timer.
     void saveClientReverbSettings();
-    // The Readability stage, one nested-JSON key (ClientClarityJson). Save
+    // The AetherVoice stage, one nested-JSON key (ClientClarityJson). Save
     // emits clientClarityStateChanged().
     void loadClientClaritySettings();
     void saveClientClaritySettings();
@@ -1053,7 +1053,7 @@ signals:
     // changes — UI surfaces (strip panel + docked applet) listen and
     // refresh from a single notification path instead of polling.
     void clientReverbStateChanged();
-    // The Readability stage's settings, voice mode or data changed.
+    // The AetherVoice stage's settings, voice mode or data changed.
     void clientClarityStateChanged();
 
 private slots:
@@ -1687,7 +1687,7 @@ private:
     // alongside the stages or RN2 keeps processing while every visible
     // stage is bypassed (#3054).
     bool m_txBypassSnapshotRn2{false};
-    // Readability runs after the chain, outside TxChainStage, so BYPASS
+    // AetherVoice runs after the chain, outside TxChainStage, so BYPASS
     // snapshots it beside RN2.
     bool m_txBypassSnapshotClarity{false};
     bool m_txBypassActive{false};

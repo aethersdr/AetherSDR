@@ -1,6 +1,6 @@
-#include "StripReadabilityPanel.h"
+#include "StripAetherVoicePanel.h"
 
-#include "ReadabilityDial.h"
+#include "AetherVoiceDial.h"
 #include "core/AudioEngine.h"
 #include "core/ThemeManager.h"
 #include "core/dsp/ClarityLive.h"
@@ -50,7 +50,7 @@ void setLiveText(QLabel* label, const QString& text)
 
 }  // namespace
 
-StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* parent)
+StripAetherVoicePanel::StripAetherVoicePanel(AudioEngine* engine, QWidget* parent)
     : QWidget(parent)
     , m_audio(engine)
 {
@@ -60,9 +60,15 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     root->setContentsMargins(8, 0, 8, 8);
     root->setSpacing(6);
 
-    m_amount = new ReadabilityDial;
-    m_amount->setObjectName(QStringLiteral("readabilityAmountSlider"));
-    m_amount->setAccessibleName(tr("Readability, natural to pile-up"));
+    auto* what = new QLabel(purpose());
+    what->setObjectName(QStringLiteral("aetherVoicePurpose"));
+    what->setAlignment(Qt::AlignCenter);
+    what->setWordWrap(true);
+    root->addWidget(what);
+
+    m_amount = new AetherVoiceDial;
+    m_amount->setObjectName(QStringLiteral("aetherVoiceAmountSlider"));
+    m_amount->setAccessibleName(tr("AetherVoice, natural to pile-up"));
     m_amount->setToolTip(tr("Natural keeps your voice as it is. Toward Pile-up it carries "
                             "further into noise and sounds harder on a strong signal."));
     if (m_audio) {
@@ -72,22 +78,22 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     root->addWidget(m_amount, 1);
 
     m_guidance = new QLabel;
-    m_guidance->setObjectName(QStringLiteral("readabilityGuidance"));
+    m_guidance->setObjectName(QStringLiteral("aetherVoiceGuidance"));
     m_guidance->setAccessibleName(tr("What this position is for"));
     m_guidance->setAlignment(Qt::AlignCenter);
     m_guidance->setWordWrap(true);
     root->addWidget(m_guidance);
 
     m_warning = new QLabel;
-    m_warning->setObjectName(QStringLiteral("readabilityWarning"));
-    m_warning->setAccessibleName(tr("Readability warning"));
+    m_warning->setObjectName(QStringLiteral("aetherVoiceWarning"));
+    m_warning->setAccessibleName(tr("AetherVoice warning"));
     m_warning->setWordWrap(true);
     ThemeManager::instance().applyStyleSheet(m_warning, kWarningStyle);
     m_warning->hide();
     root->addWidget(m_warning);
 
     m_processorOff = new QPushButton;
-    m_processorOff->setObjectName(QStringLiteral("readabilityProcessorOff"));
+    m_processorOff->setObjectName(QStringLiteral("aetherVoiceProcessorOff"));
     m_processorOff->setAutoDefault(false);
     ThemeManager::instance().applyStyleSheet(m_processorOff, kButtonStyle);
     m_processorOff->hide();
@@ -101,8 +107,8 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     });
 
     m_status = new QLabel;
-    m_status->setObjectName(QStringLiteral("readabilityStatus"));
-    m_status->setAccessibleName(tr("Readability status"));
+    m_status->setObjectName(QStringLiteral("aetherVoiceStatus"));
+    m_status->setAccessibleName(tr("AetherVoice status"));
     m_status->setWordWrap(true);
     m_status->setAlignment(Qt::AlignCenter);
     root->addWidget(m_status);
@@ -117,11 +123,11 @@ StripReadabilityPanel::StripReadabilityPanel(AudioEngine* engine, QWidget* paren
     });
     if (m_audio) {
         connect(m_audio, &AudioEngine::clientClarityStateChanged,
-                this, &StripReadabilityPanel::syncControlsFromEngine);
+                this, &StripAetherVoicePanel::syncControlsFromEngine);
     }
 }
 
-void StripReadabilityPanel::syncControlsFromEngine()
+void StripAetherVoicePanel::syncControlsFromEngine()
 {
     if (!m_audio) {
         return;
@@ -132,7 +138,7 @@ void StripReadabilityPanel::syncControlsFromEngine()
     refreshStatus();
 }
 
-void StripReadabilityPanel::setRadioVoiceStages(const QString& stages, const QString& applet,
+void StripAetherVoicePanel::setRadioVoiceStages(const QString& stages, const QString& applet,
                                                 const QString& processor)
 {
     m_radioProcessor = processor;
@@ -141,7 +147,7 @@ void StripReadabilityPanel::setRadioVoiceStages(const QString& stages, const QSt
     refreshStatus();
 }
 
-QString StripReadabilityPanel::unavailableReason() const
+QString StripAetherVoicePanel::unavailableReason() const
 {
     if (!m_audio) {
         return {};
@@ -150,16 +156,21 @@ QString StripReadabilityPanel::unavailableReason() const
     case AudioEngine::ClarityData::Ready:
         return {};
     case AudioEngine::ClarityData::Missing:
-        return tr("Readability is not available: its data file is missing from this copy of "
+        return tr("AetherVoice is not available: its data file is missing from this copy of "
                   "AetherSDR. Reinstall AetherSDR to get it back.");
     case AudioEngine::ClarityData::Unusable:
         break;
     }
-    return tr("Readability is not available: its data file is damaged or belongs to another "
+    return tr("AetherVoice is not available: its data file is damaged or belongs to another "
               "version of AetherSDR. Reinstall AetherSDR to get it back.");
 }
 
-QString StripReadabilityPanel::tileText() const
+QString StripAetherVoicePanel::purpose()
+{
+    return tr("Makes your voice easier to copy through noise, at the same peak power.");
+}
+
+QString StripAetherVoicePanel::tileText() const
 {
     if (!m_audio) {
         return {};
@@ -171,7 +182,7 @@ QString StripReadabilityPanel::tileText() const
         .arg(m_audio->clientClarityTxPercent());
 }
 
-QString StripReadabilityPanel::guidanceFor(int percent)
+QString StripAetherVoicePanel::guidanceFor(int percent)
 {
     if (percent <= 50) {
         return tr("Rag-chews and good paths: stays close to your natural voice.");
@@ -182,12 +193,12 @@ QString StripReadabilityPanel::guidanceFor(int percent)
     return tr("Pile-ups and weak signals only: sounds hard on a clear signal.");
 }
 
-void StripReadabilityPanel::refreshGuidance()
+void StripAetherVoicePanel::refreshGuidance()
 {
     setLiveText(m_guidance, guidanceFor(m_amount->value()));
 }
 
-void StripReadabilityPanel::refreshStatus()
+void StripAetherVoicePanel::refreshStatus()
 {
     if (!m_audio) {
         return;
@@ -210,7 +221,7 @@ void StripReadabilityPanel::refreshStatus()
         warnings << unavailable;
     } else if (!m_audio->clientClarityTxCoversPassband()) {
         // On or off: an operator with a wide filter hears of the limit first.
-        const QString limit = tr("Readability limits transmit audio to %1, and your transmit "
+        const QString limit = tr("AetherVoice limits transmit audio to %1, and your transmit "
                                  "filter goes to %2.")
                                   .arg(kiloHertz(sent.highHz), kiloHertz(filter.highHz));
         if (on) {
@@ -221,10 +232,9 @@ void StripReadabilityPanel::refreshStatus()
             status = limit;
         }
     } else if (!on) {
-        status = tr("Off. Makes your voice easier to copy through noise at the same peak power. "
-                    "Tick Readability in the stage list to switch it on.");
+        status = tr("Off. Tick AetherVoice in the stage list to switch it on.");
     } else if (!m_audio->txVoiceMode()) {
-        status = tr("Standing by: the transmit slice is not in a voice mode, so Readability "
+        status = tr("Standing by: the transmit slice is not in a voice mode, so AetherVoice "
                     "leaves the audio alone.");
     } else {
         status = tr("Limits transmit audio to %1–%2 Hz and adds %3 ms of delay.")
@@ -247,16 +257,16 @@ void StripReadabilityPanel::refreshStatus()
     if (m_audio->clientClarityTxRuns()) {
         if (!m_radioStages.isEmpty()) {
             warnings << (offerOff
-                ? tr("%1 is on in the radio. It processes your voice again after Readability.")
+                ? tr("%1 is on in the radio. It processes your voice again after AetherVoice.")
                       .arg(m_radioStages)
-                : tr("On in the radio: %1. It processes your voice again after Readability. "
+                : tr("On in the radio: %1. It processes your voice again after AetherVoice. "
                      "Switch it off in the %2 applet.").arg(m_radioStages, m_radioStagesApplet));
         }
         if (filter.highHz > filter.lowHz
             && (filter.lowHz > sent.lowHz || filter.highHz < sent.highHz)) {
             warnings << tr("The radio's transmit filter is %1–%2 Hz, narrower than the %3–%4 Hz "
-                           "Readability sends. A narrower filter brings back peaks that "
-                           "Readability removed, so widen it.")
+                           "AetherVoice sends. A narrower filter brings back peaks that "
+                           "AetherVoice removed, so widen it.")
                             .arg(filter.lowHz).arg(filter.highHz)
                             .arg(sent.lowHz).arg(sent.highHz);
         }

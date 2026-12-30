@@ -13,7 +13,7 @@ class AudioEngine;
 // ~/.config/AetherSDR/AetherTxProfiles.json; holds only what the operator saves
 // and recalls (live state stays in AetherSDR.settings). TX-only mirror of
 // AetherRxProfiles: a profile carries the five TX chain stages, enables, order,
-// RN2, Readability ("clarity") and the final limiter, and applying one writes nothing on the RX side.
+// RN2, AetherVoice ("clarity") and the final limiter, and applying one writes nothing on the RX side.
 // A profile saved before the TX gate and de-esser were retired may still
 // carry "gate"/"deess" and those chain names; they are ignored, except that a
 // gate that was on turns RN2 on when the profile has no "rn2". Format:

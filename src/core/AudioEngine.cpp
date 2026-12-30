@@ -7503,7 +7503,7 @@ void AudioEngine::loadClientReverbSettings()
 AudioEngine::ClarityData AudioEngine::loadClientClarityData(const QString& path)
 {
     if (!QFile::exists(path)) {
-        qCWarning(lcAudio) << "TX Readability is not available: no data file at" << path;
+        qCWarning(lcAudio) << "TX AetherVoice is not available: no data file at" << path;
         m_clientClarityData = ClarityData::Missing;
     } else {
         m_clientClarityData = m_clientClarityTx->loadWeights(path) ? ClarityData::Ready

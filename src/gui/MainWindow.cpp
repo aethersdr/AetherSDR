@@ -11197,7 +11197,7 @@ void MainWindow::updateKeyerAvailability()
     // coverage the mirror needs. No TX slice (receive-only) parses as not-CW.
     if (m_audio) {
         m_audio->setTxModeCw(isCwMode(txMode));
-        m_audio->setTxVoiceMode(txReadabilityAllowed(
+        m_audio->setTxVoiceMode(txAetherVoiceAllowed(
             txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
     }
     // Both keyers AND a family capability into the availability that drives

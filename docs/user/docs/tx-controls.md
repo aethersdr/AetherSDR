@@ -325,7 +325,7 @@ the value on this computer, not on the radio.
   at the radio and is not delayed. To use the delay with a footswitch, connect
   it to a computer serial port instead.
 - Pressing PTT again during the delay continues the same transmission.
-- While [Readability](./aetherial-audio.md#readability-aethertx) is working on
+- While [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) is working on
   your voice, AetherSDR adds its delay (about 60 ms) by itself, also when this
   setting is 0. The microphone is silent for that part.
 - Changing band, mode or the transmit slice, a transmit inhibit, the transmit
@@ -392,7 +392,7 @@ across the whole message, so a long message is cut at the time-out.
 ## Using AetherTX (Aetherial Audio)
 
 The client-side transmit voice chain — RN2 microphone denoising, Tube, EQ,
-Compressor with Drive/Phase, Exciter, Reverb, Readability, and Final Output —
+Compressor with Drive/Phase, Exciter, Reverb, AetherVoice, and Final Output —
 lives in the **AetherTX** window, **Tools → AetherTX...** Final Output includes
 the brickwall limiter, DC block, test tone, and Quindar tones.
 AetherTX needs a computer microphone (Mic source **PC**).

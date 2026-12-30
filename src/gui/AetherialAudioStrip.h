@@ -21,7 +21,7 @@ class StripEqPanel;
 class StripCompPanel;
 class StripPuduPanel;
 class StripReverbPanel;
-class StripReadabilityPanel;
+class StripAetherVoicePanel;
 class StripWaveformPanel;
 class StripFinalOutputPanel;
 
@@ -37,7 +37,7 @@ public:
     // The tabs, in the order they appear and in the order the signal meets
     // them. Used as a stack index, so entries are appended, never inserted.
     // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
-    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Readability, Output,
+    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, AetherVoice, Output,
                  StageCount };
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
@@ -60,8 +60,8 @@ public:
     // way it does for the floating ClientEqEditor.
     void setTxFilterCutoffs(int lowHz, int highHz);
     // Voice stages that are on in the radio itself, after AetherTX, and the
-    // applet that switches them, for the Readability page's warning; see
-    // StripReadabilityPanel::setRadioVoiceStages(). Empty for none.
+    // applet that switches them, for the AetherVoice page's warning; see
+    // StripAetherVoicePanel::setRadioVoiceStages(). Empty for none.
     void setRadioVoiceStages(const QString& stages, const QString& applet,
                              const QString& processor = {});
 
@@ -90,7 +90,7 @@ public:
     StripFinalOutputPanel* finalOutputPanel() const { return m_finalOutput; }
 
 signals:
-    // The Readability page's "Turn PROC off" was pressed. MainWindow sends the
+    // The AetherVoice page's "Turn PROC off" was pressed. MainWindow sends the
     // command the Phone/CW applet's button sends.
     void radioProcessorOffRequested();
     // Re-emitted from the embedded StripEqPanel when the user drags one
@@ -133,7 +133,7 @@ private:
     QLabel* m_stageOwnerNotice{nullptr};
     QString m_radioReasons[StageCount];
     void refreshStageOwnerNotice();
-    void refreshReadabilityRow();
+    void refreshAetherVoiceRow();
     QLabel* m_micLabel{nullptr};
     QLabel* m_txDot{nullptr};
     QLabel* m_txLabel{nullptr};
@@ -174,7 +174,7 @@ private:
     StripCompPanel*    m_comp{nullptr};
     StripPuduPanel*    m_pudu{nullptr};
     StripReverbPanel*  m_reverb{nullptr};
-    StripReadabilityPanel* m_readability{nullptr};
+    StripAetherVoicePanel* m_aetherVoice{nullptr};
     StripWaveformPanel*    m_waveform{nullptr};
     StripFinalOutputPanel* m_finalOutput{nullptr};
 };

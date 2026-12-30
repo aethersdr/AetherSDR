@@ -114,11 +114,11 @@ private slots:
     void aFreshInstallGetsTheLookaheadLimiterOn();
     void aSavedFinalLimiterIsKept();
     void aTxProfileCarriesTheLookahead();
-    void readabilityIsOffOnAFreshInstall();
-    void readabilitySettingsRoundTrip();
-    void bypassSwitchesReadabilityOffAndBack();
-    void readabilityWithoutItsDataStaysOutAndSaysWhy();
-    void aTxProfileCarriesReadability();
+    void aetherVoiceIsOffOnAFreshInstall();
+    void aetherVoiceSettingsRoundTrip();
+    void bypassSwitchesAetherVoiceOffAndBack();
+    void aetherVoiceWithoutItsDataStaysOutAndSaysWhy();
+    void aTxProfileCarriesAetherVoice();
 };
 
 void TxChainSettingsTest::initTestCase()
@@ -502,7 +502,7 @@ constexpr auto kClarityKey = "ClientClarityTx";
 const QString kClarityFixture = QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin");
 }  // namespace
 
-void TxChainSettingsTest::readabilityIsOffOnAFreshInstall()
+void TxChainSettingsTest::aetherVoiceIsOffOnAFreshInstall()
 {
     AppSettings::instance().remove(kClarityKey);
     AudioEngine engine;
@@ -513,7 +513,7 @@ void TxChainSettingsTest::readabilityIsOffOnAFreshInstall()
     AppSettings::instance().remove(kClarityKey);
 }
 
-void TxChainSettingsTest::readabilitySettingsRoundTrip()
+void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
 {
     auto& s = AppSettings::instance();
     {
@@ -547,7 +547,7 @@ void TxChainSettingsTest::readabilitySettingsRoundTrip()
     s.remove(kClarityKey);
 }
 
-void TxChainSettingsTest::bypassSwitchesReadabilityOffAndBack()
+void TxChainSettingsTest::bypassSwitchesAetherVoiceOffAndBack()
 {
     AudioEngine engine;
     engine.setClientClarityTxEnabled(true);
@@ -563,7 +563,7 @@ void TxChainSettingsTest::bypassSwitchesReadabilityOffAndBack()
     AppSettings::instance().remove(kClarityKey);
 }
 
-void TxChainSettingsTest::readabilityWithoutItsDataStaysOutAndSaysWhy()
+void TxChainSettingsTest::aetherVoiceWithoutItsDataStaysOutAndSaysWhy()
 {
     using Data = AudioEngine::ClarityData;
     AudioEngine engine;
@@ -603,7 +603,7 @@ void TxChainSettingsTest::readabilityWithoutItsDataStaysOutAndSaysWhy()
     AppSettings::instance().remove(kClarityKey);
 }
 
-void TxChainSettingsTest::aTxProfileCarriesReadability()
+void TxChainSettingsTest::aTxProfileCarriesAetherVoice()
 {
     AudioEngine engine;
     engine.setClientClarityTxEnabled(true);

@@ -1283,7 +1283,7 @@ void MainWindow::wireHostModulatedVoiceChain()
             [this] { applySpeechProcessorToClientComp(true); });
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
             this, [this] { applySpeechProcessorToClientComp(false); });
-    // PROC state for AetherTX's Readability page, and a radio that comes or goes.
+    // PROC state for AetherTX's AetherVoice page, and a radio that comes or goes.
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
             this, &MainWindow::syncTxProcOwners);
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
@@ -1493,7 +1493,7 @@ void MainWindow::syncTxProcOwners()
                  "so this stage is off. Switch it on here to hand the function to AetherTX "
                  "from the next over.")
             : QString());
-        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Readability, compRadio
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::AetherVoice, compRadio
             ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
                  "so this stage is off. Switch it on here to hand compression to AetherTX from "
                  "the next over.")
@@ -1501,7 +1501,7 @@ void MainWindow::syncTxProcOwners()
 
         // Voice stages the radio runs itself come after AetherTX. On a
         // host-modulating radio PROC is the strip's Compressor, ahead of
-        // Readability, and TX proc's stages are the radio's.
+        // AetherVoice, and TX proc's stages are the radio's.
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
         QStringList stages;
         QString processor;

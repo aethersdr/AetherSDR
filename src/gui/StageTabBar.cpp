@@ -431,7 +431,7 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
         ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
             ? QStringLiteral("text-align: left;")
             : QStringLiteral("QPushButton { text-align: left; color: {{color.text.secondary}}; }"));
-        tab->setAccessibleDescription(reason);
+        tab->setAccessibleDescription(note.isEmpty() ? r.hint : reason);
         QAccessibleEvent tabEvent(tab, QAccessible::DescriptionChanged);
         QAccessible::updateAccessibility(&tabEvent);
         if (r.check) {
@@ -440,6 +440,18 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
             QAccessible::updateAccessibility(&boxEvent);
         }
         return;
+    }
+}
+
+void StageTabBar::setStageHint(int id, const QString& hint)
+{
+    for (Row& r : m_stages) {
+        if (r.id != id) continue;
+        r.hint = hint;
+        auto* tab = m_group->button(id);
+        if (!tab) return;
+        tab->setToolTip(hint);
+        if (r.note.isEmpty()) tab->setAccessibleDescription(hint);
     }
 }
 

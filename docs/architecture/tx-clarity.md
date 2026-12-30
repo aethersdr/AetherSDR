@@ -2,7 +2,7 @@
 
 `ClientClarity` (`src/core/ClientClarity.h`) makes SSB speech easier to
 understand at equal peak power. Its signal path is `ClarityEngine`
-(`src/core/dsp/ClarityEngine.h`). The operator sees it as **Readability**, a row
+(`src/core/dsp/ClarityEngine.h`). The operator sees it as **AetherVoice**, a row
 in AetherTX.
 
 ## In the transmit chain
@@ -140,7 +140,7 @@ delay too. The timer can only complete a release; it cannot key.
 `process()` ends by storing the newest hop's band centers, gains and levels
 (`ClarityLive`) in atomics behind a sequence count: no lock, no allocation, no
 signal. `readLive()` retries a few times and otherwise reports no reading.
-`ReadabilityDial` polls it at most every 33 ms while it is visible, the stage
+`AetherVoiceDial` polls it at most every 33 ms while it is visible, the stage
 runs and there is speech, every 200 ms without speech, and not at all otherwise.
 Only the active bands are in it. The gains are the network's, scaled by the amount; the slower matching of the
 microphone's level is left out. Above 48 bands the view stays at rest; the audio

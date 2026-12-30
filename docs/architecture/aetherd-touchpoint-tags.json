@@ -1849,7 +1849,7 @@
  },
  "core/dsp/ClarityLive.h": {
   "tag": "universal",
-  "note": "One reading of the AetherTX Readability stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",
+  "note": "One reading of the AetherTX AetherVoice stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",
   "split": "",
   "confidence": "high"
  },
@@ -2089,7 +2089,7 @@
  },
  "core/TxVoiceModeGate.h": {
   "tag": "universal",
-  "note": "Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX Readability stage.",
+  "note": "Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX AetherVoice stage.",
   "split": "",
   "confidence": "high"
  },
