@@ -8,7 +8,7 @@ Aetherial Audio is AetherSDR's client-side audio processing. It runs on your
 computer, independent of the radio's own DSP, and comes as two windows:
 
 - **AetherTX** — the transmit voice chain: RN2 noise reduction, tube preamp,
-  EQ, compressor, exciter, reverb, AetherVoice and a brickwall
+  EQ, multiband, CFC, compressor, exciter, reverb, AetherVoice and a brickwall
   limiter.
   Open it from **Tools → AetherTX...**
 - **AetherRX** — the receive chain: noise reduction, gate, EQ, compressor,
@@ -113,12 +113,14 @@ conversion takes it to the radio's 24 kHz transport rate, with dither, before
 the one final conversion to 16-bit.
 
 ```
-PC mic → (RN2) → Tube → EQ → Compressor → Exciter → Reverb
+PC mic → (RN2) → Tube → EQ → Multiband → CFC → Compressor
+       → Exciter → Reverb
        → AetherVoice → Final Output (Quindar, limiter, meters) → radio
 ```
 
-The middle five stages are the reorderable chain; the order above is the
-default. **RN2** is not a chain stage: when it is on it always runs first,
+The seven stages from Tube to Reverb are the reorderable chain; the order above is the
+default. An order you saved before Multiband and CFC existed keeps your order,
+with those two right after the EQ. **RN2** is not a chain stage: when it is on it always runs first,
 ahead of every stage, so the tube and everything after it work on denoised
 audio. Its switch is on the **Tube** page. **AetherVoice** is not a chain stage
 either: it always runs last before Final Output, so its row has no grip.
@@ -133,6 +135,8 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 |---|---|
 | **Tube** | Dynamic tube preamp/saturator. Also holds the **RN2** microphone noise reducer, which runs before it. |
 | **EQ** | Parametric EQ with an optional reference target curve. |
+| **Multiband** | Four slow compressors side by side, for an even tone, with one **Amount**. Off by default. See [Multiband](#multiband-aethertx). |
+| **CFC** | Continuous Frequency Compressor: compression and post-EQ as curves over frequency, for tone. Off by default. See [CFC](#cfc-aethertx). |
 | **Compressor** | Compressor with Drive/Phase peak-to-average (PAPR) controls and its own brickwall limiter. |
 | **Exciter** | Harmonic exciter. |
 | **Reverb** | Freeverb room reverb. Off by default. |
@@ -350,6 +354,124 @@ boxiness; +3 dB at 2 kHz and +2 dB at 3.5 kHz for presence; low-pass at your
 SSB filter width (about 3 kHz). For a bright condenser mic, do the opposite:
 a little low-mid warmth, pull back 2–4 kHz, roll off above 4 kHz.
 
+### Multiband (AetherTX)
+
+Splits your voice into four broad parts and evens out each one by itself: a
+boomy word no longer pulls the rest of your voice down with it, and a sharp "s"
+is held back without dulling the vowels. Multiband ships **off**.
+
+**Multiband is a tone control.** It shapes how your voice sounds. It does not
+make you easier to copy in noise: tests of multiband compression on speech found
+no reliable gain. If you use [AetherVoice](#aethervoice-aethertx), which is built
+for copy, keep Multiband gentle or off.
+
+Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
+50 %, where it starts, the loudest syllables come down by a few dB, and at 100 %
+the bands work at their full settings. The settings it starts with keep the
+average loudness of ordinary speech about the same, so turning **Amount** up
+makes your voice more even, not louder. Quiet sounds come up a little, the high
+bands most. They suit a microphone that peaks around −6 dB.
+
+| Control | Range | What it does |
+|---|---|---|
+| **Amount** | 0 to 100 % | How much of every band's compression and makeup is applied |
+| **Output** | −12 to +12 dB | Level after the four bands are put back together |
+| **Low / Low-mid** | 80 to 500 Hz | Where the first band ends. Starts at 250 Hz |
+| **Low-mid / High-mid** | 400 to 2000 Hz | Starts at 900 Hz |
+| **High-mid / High** | 1500 to 5000 Hz | Starts at 2400 Hz, so the top band has work to do in an ordinary SSB filter. Raise it for eSSB |
+| **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress |
+| **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above |
+| **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go |
+| **Makeup** (per band) | −12 to +12 dB | The band's level after compression |
+| **Bypass** (per band) | On / Off | Leaves the band as it is |
+| **Solo** (per band) | On / Off | For listening only, see below |
+
+A crossover keeps some distance from its neighbors and stops there. The four
+bands add up to a flat response while none of them compresses and no makeup is
+set, and Multiband adds no delay.
+
+**Solo** lets you hear one band while you set it. AetherTX cannot play your
+processed voice live, so press **REC**, talk, and listen with **PLAY**; nothing
+is transmitted. If you do key up with a solo on, every band goes out all the
+same. Solo ends when you leave the page, and it is never saved.
+
+**Pitfall:** makeup raises room noise along with your voice. Switch RN2 on ahead
+of it, and use the Compressor after it lightly, or leave it off.
+
+### CFC (AetherTX)
+
+The Continuous Frequency Compressor from WDSP, the DSP library behind
+OpenHPSDR radios. Instead of splitting your voice into a few fixed bands, it
+compresses every frequency by its own amount, set by a curve: you can drive the
+low end harder without the whole voice ducking, or add presence without making
+the lows boom. A second curve, the post-EQ, reshapes the result. CFC ships
+**off**.
+
+**CFC is a tone control.** It shapes how your voice sounds. It does not make you
+easier to copy in noise: listening models that scored speech with and without it
+found no gain, and CFC driven hard made speech harder to understand. If you use
+[AetherVoice](#aethervoice-aethertx), which is built for copy, keep CFC gentle or off.
+
+On a Hermes-Lite 2 the radio has its own CFC in **TX proc**. Only one of the two
+runs, never both (see [who runs each function](./hermes-lite-2.md)).
+
+The page shows both curves over frequency: **compression** (filled points,
+0 to 20 dB) and **post-EQ** (hollow points, −20 to +20 dB, dashed while Post-EQ is
+off). While you talk, the compression actually being applied is shaded below
+the 0 dB line.
+
+- **Drag a point** to move its band in frequency, and that curve up or down.
+  A band can't pass its neighbors.
+- **Double-click** empty space to add a band (up to ten); **right-click** a point
+  and choose **Remove band** to remove one (at least two stay).
+- The **Freq**, **Comp** and **EQ** fields under the curves type the selected
+  band's values exactly.
+
+How compression works here: a band's level is gain applied before a ceiling.
+Quiet sound at that frequency comes up by the full amount; loud sound is held
+at the ceiling, so the louder the input the less it is raised. Between bands,
+the curves are straight lines in frequency.
+
+| Control | Range | What it does |
+|---|---|---|
+| **Comp** (per band) | 0 to 20 dB | Compression at that frequency |
+| **EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
+| **Freq** (per band) | 10 to 9990 Hz | Where the band sits |
+| **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
+| **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default off |
+| **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
+| **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
+
+**FFT size and delay.** CFC analyzes your voice in blocks, and every block costs
+delay. The slider shows the delay it adds:
+
+| FFT size | Adds | Resolves |
+|---|---|---|
+| 2048 (default) | 43 ms | 23 Hz |
+| 4096 | 85 ms | 12 Hz |
+| 8192 | 171 ms | 6 Hz |
+| 16384 | 341 ms | 3 Hz |
+
+That delay sits between your voice and your RF. So that the end of your last
+word still goes out, transmit stays on that much longer when you release PTT
+with the PC mic in a voice mode (50 ms at 2048, 90 ms at 4096, 350 ms at 16384;
+AetherVoice's 60 ms adds to it). 2048 resolves voice bands well;
+go larger only for very narrow, low-frequency shaping. Changing the size while
+you talk crossfades to the new size with no gap.
+
+The first time you turn CFC on, it starts from WDSP's own transmit profile:
+compression 0, 5, 10, 10 and 5 dB at 200 Hz, 1 kHz, 2 kHz, 3 kHz and 4 kHz, with
+a +7 dB post-EQ (Post-EQ itself off). Below the ceiling that lifts 2 to 3 kHz by
+about 10 dB, a bright sound. For a milder start, halve the four points.
+
+**Example: a little presence without boom.** Pre-comp 0. Compression 0 dB at 200 Hz,
+2 dB at 1 kHz, 5 dB at 2 kHz and 3 kHz, 3 dB at 4 kHz. Leave Post-EQ off. Record
+a phrase with **REC** and compare against **BYPASS**. If the voice gets gritty,
+lower the 2–3 kHz points before touching anything else.
+
+**Pitfall:** CFC raises quiet sound, so room noise between words rises with it.
+Switch RN2 on ahead of it, and keep the Compressor after it gentle.
+
 ### Compressor
 
 Levels the signal: brings quiet syllables up and holds loud ones back.
@@ -559,9 +681,13 @@ While it is on:
   it: the peaks rise a little in such a filter. AetherVoice still works well
   there, and AetherSDR does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
-  of a second. So that your last word is not cut off, AetherSDR keeps the radio
-  keyed about 60 ms longer when you release PTT. It sends nothing you say after
-  the release. This needs the **PC** mic and PTT handled by AetherSDR
+  of a second. To make up for that, AetherSDR keeps the radio keyed about 60 ms
+  longer when you release PTT. It sends nothing you say after the release. [CFC](#cfc-aethertx)
+  adds its own delay to that while it is on. The hold covers only these two
+  stages: on a Hermes-Lite 2 the end of your last word can still be cut, with
+  them on or off (see
+  [Releasing PTT](./hermes-lite-2.md#releasing-ptt)). The longer hold needs the
+  **PC** mic and PTT handled by AetherSDR
   (see [TX off delay](./tx-controls.md#tx-off-delay)). With a PTT switch wired to
   the radio, or TCI PTT, hold the key a moment longer yourself.
 - It does the job of the Compressor's **Phase** knob, so Phase stands by and

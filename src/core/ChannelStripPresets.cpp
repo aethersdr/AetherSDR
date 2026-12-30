@@ -1,6 +1,10 @@
 #include "ChannelStripPresets.h"
 
 #include "AudioEngine.h"
+#include "ClientCfc.h"
+#include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientComp.h"
 #include "ClientEq.h"
 #include "ClientClarity.h"
@@ -41,6 +45,8 @@ QString stageEnumToName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return "Tube";
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
+        case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -769,6 +775,16 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
         preset["clarity"] = clientClarityToJson(*c);
     }
 
+    // CFC: the same object as its settings key.
+    if (auto* c = engine->clientCfcTx()) {
+        preset["cfc"] = clientCfcToJson(*c);
+    }
+
+    // Multiband, likewise. Its solo is not in it.
+    if (auto* m = engine->clientMultibandTx()) {
+        preset["multiband"] = clientMultibandToJson(*m);
+    }
+
     // RN2 mic pre-amp (#3054).  Sibling of the per-stage objects so a
     // future NR-cluster addition can extend `rn2` into an object —
     // today we only persist the enable bit because that is the entire
@@ -910,6 +926,17 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         r->setMix(jnum(o, "mix", r->mix()));
     }
 
+    // CFC.
+    if (auto* c = engine->clientCfcTx();
+        c && preset.contains("cfc") && preset.value("cfc").isObject()) {
+        applyClientCfcJson(*c, preset.value("cfc").toObject());
+    }
+
+    // Multiband. Any profile ends a solo.
+    if (auto* m = engine->clientMultibandTx()) {
+        applyClientMultibandJson(*m, preset.value("multiband").toObject());
+    }
+
     // Final brickwall limiter.
     if (auto* lim = engine->clientFinalLimiterTx();
         lim && preset.contains("finalLimiter")
@@ -946,6 +973,8 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     engine->saveClientPuduSettings();
     engine->saveClientReverbSettings();
     engine->saveClientClaritySettings();
+    engine->saveClientCfcSettings();
+    engine->saveClientMultibandSettings();
     engine->saveClientFinalLimiterSettings();
 }
 

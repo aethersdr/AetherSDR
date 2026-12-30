@@ -312,8 +312,11 @@ These status reports do not start a transmission or send a PTT command.
 
 **TX Off Delay (ms):** in the **Timings (in ms)** group of
 **Settings → Radio Setup... → Transmit** keeps the radio transmitting for that
-many milliseconds after you release PTT, so the end of your last word is not
-cut off. Enter 0 to 2000 (2 seconds); 0 turns it off and is the default. AetherSDR stores
+many milliseconds after you release PTT, to give the end of your last word time
+to go out. How much is enough depends on the radio and the microphone; for a
+Hermes-Lite 2, start with 100 (see
+[Releasing PTT](./hermes-lite-2.md#releasing-ptt)). Enter 0 to 2000 (2 seconds);
+0 turns it off and is the default. AetherSDR stores
 the value on this computer, not on the radio.
 
 - It applies in voice modes only (USB, LSB, AM, FM, NFM). CW, digital modes,
@@ -325,9 +328,13 @@ the value on this computer, not on the radio.
   at the radio and is not delayed. To use the delay with a footswitch, connect
   it to a computer serial port instead.
 - Pressing PTT again during the delay continues the same transmission.
-- While [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) is working on
-  your voice, AetherSDR adds its delay (about 60 ms) by itself, also when this
-  setting is 0. The microphone is silent for that part. If you tune, change
+- While AetherTX's [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) or
+  [CFC](./aetherial-audio.md#cfc-aethertx) is working on your voice, AetherSDR
+  adds the delay of whichever is on by itself, also when this setting is 0: about
+  60 ms for AetherVoice, about 50 ms for the CFC at its default FFT size, and
+  about 100 ms for both. A larger CFC FFT adds more, up to about 400 ms with both.
+  That covers these two stages only, not the delay of the radio's own
+  audio path. The microphone is silent for that part. If you tune, change
   mode, band or transmit slice, recall a memory or press **TUNE** during a delay
   that includes this part, the radio unkeys first, and the rest goes ahead.
 - The radio stays keyed, and **MOX** stays lit, until the delay ends. What
@@ -392,7 +399,7 @@ across the whole message, so a long message is cut at the time-out.
 ## Using AetherTX (Aetherial Audio)
 
 The client-side transmit voice chain — RN2 microphone denoising, Tube, EQ,
-Compressor with Drive/Phase, Exciter, Reverb, AetherVoice, and Final Output —
+Multiband, CFC, Compressor with Drive/Phase, Exciter, Reverb, AetherVoice, and Final Output —
 lives in the **AetherTX** window, **Tools → AetherTX...** Final Output includes
 the brickwall limiter, DC block, test tone, and Quindar tones.
 AetherTX needs a computer microphone (Mic source **PC**).

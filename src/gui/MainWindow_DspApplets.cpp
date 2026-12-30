@@ -18,6 +18,8 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "ClientRxDspApplet.h"
 #include "ClientTubeApplet.h"
 #include "ClientTubeEditor.h"
@@ -37,6 +39,7 @@
 #include "core/AetherDspModePolicy.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/HostVoiceChainPolicy.h"
@@ -828,6 +831,8 @@ void MainWindow::wireDspApplets()
 
     // ── Client Reverb applet: TX reverb (Freeverb) ─
     m_appletPanel->clientReverbApplet()->setAudioEngine(m_audio);
+    m_appletPanel->clientCfcApplet()->setAudioEngine(m_audio);
+    m_appletPanel->clientMultibandApplet()->setAudioEngine(m_audio);
 
     // ── RX-side AetherDSP applet — same controls as the Settings menu
     // dialog, embedded as a docked tile in PooDoo Audio (RX).  Parameter
@@ -1417,9 +1422,10 @@ void MainWindow::wireHostModulatedVoiceChain()
         // (TxProcessingOwnerView.h). ClientComp has no change signal either.
         if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
             const ClientEq* eqTx = m_audio->clientEqTx();
+            const ClientCfc* cfcTx = m_audio->clientCfcTx();
             const quint8 chain = aetherTxRunningMask(
                 eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
-                comp->driveDb(), comp->limiterEnabled());
+                comp->driveDb(), comp->limiterEnabled(), cfcTx && cfcTx->isEnabled());
             const bool aetherVoice = m_audio->clientClarityTxRuns();
             m_appletPanel->phoneCwApplet()->setAetherTxCompression(
                 aetherTxCompressorRunning(comp->isEnabled(), comp->driveDb(), comp->limiterEnabled()),
@@ -1490,6 +1496,11 @@ void MainWindow::syncTxProcOwners()
             ? tr("The Hermes-Lite 2 runs the transmit EQ itself (EQ on in TX proc), so this "
                  "stage is off. Switch it on here to hand the function to AetherTX from the "
                  "next over.")
+            : QString());
+        const bool cfcRadio = hl2 && owners.mic(TxVoiceFunction::Cfc) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Cfc, cfcRadio
+            ? tr("The Hermes-Lite 2 runs its own CFC (CFC on in TX proc), so this stage is "
+                 "off. Switch it on here to hand the function to AetherTX from the next over.")
             : QString());
         m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Comp, compRadio
             ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "

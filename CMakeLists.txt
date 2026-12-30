@@ -1083,6 +1083,10 @@ set(CORE_SOURCES
     src/core/ClientClarity.cpp  # network-steered clarity stage ahead of Final Output
     src/core/ClientClarityJson.cpp
     src/core/dsp/ClarityEngine.cpp
+    src/core/ClientCfc.cpp  # WDSP CFC multiband compressor stage (RFC #4836)
+    src/core/ClientCfcJson.cpp
+    src/core/ClientMultiband.cpp  # four-band compressor stage (RFC #4836)
+    src/core/ClientMultibandJson.cpp
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
@@ -1736,6 +1740,11 @@ set(GUI_SOURCES
     src/gui/StripReverbPanel.cpp
     src/gui/AetherVoiceDial.cpp
     src/gui/StripAetherVoicePanel.cpp
+    src/gui/ClientCfcApplet.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/ClientMultibandApplet.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/StripWaveformPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/AetherialAudioStrip.cpp

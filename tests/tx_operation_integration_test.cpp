@@ -3150,7 +3150,7 @@ void txOffDelayMicWindow()
     }
 }
 
-// A stage that runs 200 ms behind the microphone (the most a hold takes on),
+// Stages that run 200 ms behind the microphone,
 // so that "at once" and "after the hold" cannot be confused.
 struct TailFixture : Fixture {
     int tailMs{200};
@@ -3252,8 +3252,10 @@ void voiceTailHoldsTheRelease()
         TailFixture f;
         f.tailMs = 5000;
         f.over();
-        waitMs(260);
-        check(f.released(), "voice tail: an absurd report is capped at 200 ms");
+        waitMs(340);
+        check(f.held(), "voice tail: the slowest stages get their whole delay");
+        waitMs(120);
+        check(f.released(), "voice tail: an absurd report is capped at 400 ms");
     }
 }
 

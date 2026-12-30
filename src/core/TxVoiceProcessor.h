@@ -12,6 +12,8 @@
 
 namespace AetherSDR {
 
+class ClientCfc;
+class ClientMultiband;
 class ClientClarity;
 class ClientComp;
 class ClientEq;
@@ -53,6 +55,8 @@ public:
         Tube = 5,
         Enh = 6,
         Reverb = 7,
+        Cfc = 8,
+        Multiband = 9,
     };
 
     struct Processors {
@@ -63,6 +67,8 @@ public:
         ClientTube* tube{nullptr};
         ClientPudu* pudu{nullptr};
         ClientReverb* reverb{nullptr};
+        ClientCfc* cfc{nullptr};
+        ClientMultiband* multiband{nullptr};
         ClientFinalLimiter* finalLimiter{nullptr};
         ClientTxTestTone* testTone{nullptr};
         // RNNoiseFilter is deliberately absent: it is the one processor whose
@@ -140,7 +146,8 @@ public:
 
     // What the channel strip really ran on the last block it processed, by
     // transmit voice function (TxProcessingPolicy.h): EQ, ClientComp's phase
-    // rotator, and its compression (enabled, or drive into the limiter). The
+    // rotator, and its compression (enabled, or drive into the limiter), and
+    // the CFC, each the twin of a radio stage. The
     // clarity stage counts as kTxClarityFunctions. A block that did not reach
     // the strip leaves passesStrip false.
     const TxStripFacts& lastStripFacts() const noexcept { return m_lastStripFacts; }
@@ -167,18 +174,23 @@ public:
     // transmit filter it would not narrow, and none of its functions held by
     // the radio? Any thread.
     bool clarityRuns() const noexcept;
+    // Does the CFC run now: in the chain, switched on, and not held by the
+    // radio? Any thread.
+    bool cfcRuns() const noexcept;
+    // What the voice stages that run now hold back, in 48 kHz frames: the
+    // CFC's delay and the clarity stage's. 0 outside a voice mode. Any thread.
+    int voiceStageDelayFrames() const noexcept;
 
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
 
     // Configured-path delay expressed in 48 kHz DSP frames. Includes exact
     // serial ingress/egress SRC group delay, RNNoise's nominal one-frame delay,
-    // the clarity stage's while it runs, and the final limiter's look-ahead
-    // while it is enabled. RNNoise's
-    // callback-sized streaming adapter can add startup silence for irregular
-    // block partitions, so its term is not an exact wall-clock guarantee.
-    // Reverb pre-delay is an artistic wet-path parameter rather than
-    // whole-signal latency.
+    // the CFC's and the clarity stage's while they run, and the final limiter's
+    // look-ahead while it is enabled. RNNoise's callback-sized streaming adapter can add startup
+    // silence for irregular block partitions, so its term is not an exact
+    // wall-clock guarantee. Reverb pre-delay is an artistic wet-path
+    // parameter rather than whole-signal latency.
     int latencyFrames() const noexcept;
 
 private:

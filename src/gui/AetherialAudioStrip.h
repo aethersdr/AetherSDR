@@ -22,6 +22,8 @@ class StripCompPanel;
 class StripPuduPanel;
 class StripReverbPanel;
 class StripAetherVoicePanel;
+class StripCfcPanel;
+class StripMultibandPanel;
 class StripWaveformPanel;
 class StripFinalOutputPanel;
 
@@ -35,9 +37,10 @@ class AetherialAudioStrip : public CanonWindow {
 
 public:
     // The tabs, in the order they appear and in the order the signal meets
-    // them. Used as a stack index, so entries are appended, never inserted.
+    // them. Used as a stack index; the rows that are not in the chain come
+    // last, which keeps the chain rows above them in any order.
     // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
-    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, AetherVoice, Output,
+    enum Stage { Tube = 0, Eq, Multiband, Cfc, Comp, Enh, Reverb, AetherVoice, Output,
                  StageCount };
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
@@ -175,6 +178,8 @@ private:
     StripPuduPanel*    m_pudu{nullptr};
     StripReverbPanel*  m_reverb{nullptr};
     StripAetherVoicePanel* m_aetherVoice{nullptr};
+    StripCfcPanel*     m_cfc{nullptr};
+    StripMultibandPanel* m_multiband{nullptr};
     StripWaveformPanel*    m_waveform{nullptr};
     StripFinalOutputPanel* m_finalOutput{nullptr};
 };

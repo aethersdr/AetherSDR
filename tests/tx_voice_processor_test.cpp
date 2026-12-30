@@ -9,6 +9,8 @@
 #include "core/ClientTxTestTone.h"
 #include "core/RNNoiseFilter.h"
 #include "core/Resampler.h"
+#include "core/ClientCfc.h"
+#include "core/ClientMultiband.h"
 #include "core/TxChainLayout.h"
 #include "core/TxProcessingPolicy.h"
 #include "core/TxVoiceProcessor.h"
@@ -25,6 +27,8 @@
 #include <utility>
 #include <vector>
 
+using AetherSDR::ClientCfc;
+using AetherSDR::ClientMultiband;
 using AetherSDR::ClientTube;
 using AetherSDR::RNNoiseFilter;
 using AetherSDR::Resampler;
@@ -549,7 +553,7 @@ void testMicPathReachesEgressAsDuplicatedMono()
             reverb.setMix(0.42f);
             limiter.setEnabled(true);
             quindar.setEnabled(true);
-            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, &limiter, &tone, &quindar});
+            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, nullptr, &limiter, &tone, &quindar});
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
             processor.setMicGain(0.7f);
@@ -928,6 +932,67 @@ void testNinthSlotStageRuns()
            processed
                && processor.normalizedFloat48Stereo()
                       != processor.postChannelStripFloat48Stereo());
+}
+
+// CFC in its chain slot: on, it changes the audio and its FFT length joins
+// the reported latency; off, the strip passes the audio and the latency
+// drops it.
+void testCfcStageRunsAndBypasses()
+{
+    ClientCfc cfc;
+    cfc.setPrecompDb(12.0f);  // a quiet tone comes out 12 dB up
+    TxVoiceProcessor processor;
+    TxVoiceProcessor::Processors processors;
+    processors.cfc = &cfc;
+    processor.setProcessors(processors);
+    processor.setStageOrder(packedSingleStage(TxVoiceProcessor::Stage::Cfc));
+    processor.setMeasurementCaptureEnabled(true);
+    processor.prepare(48000, 1024);
+    const int baseLatency = processor.latencyFrames();
+
+    cfc.setEnabled(true);
+    bool changed = false;
+    for (int block = 0; block < 10; ++block) {
+        QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+        processor.processCapturedInt16(tone);
+        changed = changed
+                  || processor.normalizedFloat48Stereo() != processor.postChannelStripFloat48Stereo();
+    }
+    report("an enabled CFC changes the post-strip audio", changed);
+    report("its FFT length joins the reported latency",
+           processor.latencyFrames() == baseLatency + ClientCfc::kDefaultFftSize);
+
+    cfc.setEnabled(false);
+    QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+    processor.processCapturedInt16(tone);
+    report("a bypassed CFC leaves the post-strip audio alone",
+           processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo());
+    report("and leaves the latency", processor.latencyFrames() == baseLatency);
+}
+
+// Multiband in its chain slot: on, it changes the audio without delay; off, the
+// strip passes it bit for bit.
+void testMultibandStageRunsAndBypasses()
+{
+    ClientMultiband multiband;
+    multiband.setAmountPercent(100.0f);
+    TxVoiceProcessor processor;
+    TxVoiceProcessor::Processors processors;
+    processors.multiband = &multiband;
+    processor.setProcessors(processors);
+    processor.setStageOrder(packedSingleStage(TxVoiceProcessor::Stage::Multiband));
+    processor.setMeasurementCaptureEnabled(true);
+    processor.prepare(48000, 1024);
+    const int baseLatency = processor.latencyFrames();
+    const auto passes = [&processor] {
+        QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+        processor.processCapturedInt16(tone);
+        return processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo();
+    };
+    report("a bypassed Multiband leaves the audio bit-identical", passes());
+    multiband.setEnabled(true);
+    report("an enabled Multiband changes it", !passes());
+    report("and adds no latency", processor.latencyFrames() == baseLatency);
 }
 
 void testNonFiniteSamplesCannotPoisonEgressSrc()
@@ -1722,6 +1787,8 @@ int main()
     testChannelStripRunsAt48k();
     testVoiceControlsStayFixedWithinTheBlock();
     testNinthSlotStageRuns();
+    testCfcStageRunsAndBypasses();
+    testMultibandStageRunsAndBypasses();
     testNonFiniteSamplesCannotPoisonEgressSrc();
     testNonFiniteCapturedFloatCannotPoisonIngressSrc();
     testMeasurementCaptureCanBeDisabled();

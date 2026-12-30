@@ -313,7 +313,7 @@ void writesThroughTheBackend()
               && applet.owners().tciVoice(F::Compressor) == O::Radio,
           "T-UI-5: nothing on in AetherTX: the radio runs what is wanted, for both sources");
     check(cessbChip->text() == QStringLiteral("Off"), "T-UI-5: CESSB is always Off on this branch");
-    applet.setAetherTxRunning(aetherTxRunningMask(true, 0, true, 0.0f, false));
+    applet.setAetherTxRunning(aetherTxRunningMask(true, 0, true, 0.0f, false, false));
     check(applet.owners().mic(F::Compressor) == O::AetherTx
               && applet.owners().tciVoice(F::Compressor) == O::Radio
               && compChip->text() == QStringLiteral("AetherTX · TCI Radio")

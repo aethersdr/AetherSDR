@@ -7017,6 +7017,34 @@ target_compile_definitions(tx_clarity_test PRIVATE
 target_include_directories(tx_clarity_test PRIVATE src tests)
 target_link_libraries(tx_clarity_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_clarity_test COMMAND tx_clarity_test)
+# ClientCfc, the AetherTX stage around WDSP's CFC (RFC #4836): unity, delay
+# equal to the reported latency, per-band gain, post-EQ, range limits, and an
+# FFT-size change with no gap and no leaked block. Socket-free.
+add_executable(client_cfc_test tests/client_cfc_test.cpp)
+target_include_directories(client_cfc_test PRIVATE src)
+target_link_libraries(client_cfc_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_cfc_test COMMAND client_cfc_test)
+
+# ClientMultiband, the AetherTX four-band compressor (RFC #4836): flat sum, no
+# delay, curves, Amount, range limits, solo off the air, live view. Socket-free.
+add_executable(client_multiband_test tests/client_multiband_test.cpp)
+target_include_directories(client_multiband_test PRIVATE src)
+target_link_libraries(client_multiband_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_multiband_test COMMAND client_multiband_test)
+
+# Runs a WAV through AetherTX's Multiband and CFC (see the file's header).
+# not registered: offline tool that needs a user-supplied recording.
+add_executable(tx_tone_replay EXCLUDE_FROM_ALL tools/tx_tone_replay.cpp)
+target_include_directories(tx_tone_replay PRIVATE src)
+target_link_libraries(tx_tone_replay PRIVATE aethercore Qt6::Core)
+
+# AetherSDR WDSP patch 28: the standalone RFC #4836 CFC's gain
+# reduction against a real TXA channel given the same settings and audio,
+# and no WDSP allocation when settings are applied on the audio thread.
+add_executable(wdsp_patch_parity_test tests/wdsp_patch_parity_test.cpp)
+target_include_directories(wdsp_patch_parity_test PRIVATE src)
+target_link_libraries(wdsp_patch_parity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_patch_parity_test COMMAND wdsp_patch_parity_test)
 
 add_executable(client_reverb_test
     tests/client_reverb_test.cpp
@@ -8613,6 +8641,11 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME wdsp_test_links_checker
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_wdsp_test_links.py)
+    # tools/check_wdsp_patch_twins.py: AetherSDR WDSP patch 28's
+    # object-scoped setters still match their SetTXA* twins.
+    add_test(NAME wdsp_patch_twins_check
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_wdsp_patch_twins.py)
     # tools/check_shared_core_flags.py, the gate that keeps static and
     # AETHER_SHARED_CORE compile flags equal, on synthetic build directories.
     if(NOT WIN32)
@@ -13700,6 +13733,11 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/StripPuduPanel.cpp
     src/gui/PooDooLogo.cpp
     src/gui/ClientLevelMeter.cpp
+    src/gui/ClientCfcApplet.cpp
+    src/gui/ClientMultibandApplet.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/EditorFramelessTitleBar.cpp
 )
 target_include_directories(client_dsp_knob_dispatch_test PRIVATE src tests)
@@ -14160,6 +14198,9 @@ add_executable(tx_aether_voice_ui_test
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/StripPuduPanel.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/AetherVoiceDial.cpp
     src/gui/StripAetherVoicePanel.cpp
     src/gui/StripReverbPanel.cpp

@@ -1,9 +1,11 @@
 #include "TxVoiceProcessor.h"
 
+#include "ClientCfc.h"
 #include "ClientClarity.h"
 #include "ClientComp.h"
 #include "ClientEq.h"
 #include "ClientFinalLimiter.h"
+#include "ClientMultiband.h"
 #include "ClientPudu.h"
 #include "ClientQuindarTone.h"
 #include "ClientReverb.h"
@@ -78,6 +80,12 @@ void TxVoiceProcessor::prepareProcessors()
     if (m_processors.pudu) {
         m_processors.pudu->prepare(kDspRate);
     }
+    if (m_processors.cfc) {
+        m_processors.cfc->prepare(kDspRate);
+    }
+    if (m_processors.multiband) {
+        m_processors.multiband->prepare(kDspRate);
+    }
     if (m_processors.reverb) {
         m_processors.reverb->prepare(kDspRate);
     }
@@ -115,6 +123,12 @@ void TxVoiceProcessor::reset()
     }
     if (m_processors.pudu) {
         m_processors.pudu->reset();
+    }
+    if (m_processors.cfc) {
+        m_processors.cfc->reset();
+    }
+    if (m_processors.multiband) {
+        m_processors.multiband->reset();
     }
     if (m_processors.reverb) {
         m_processors.reverb->reset();
@@ -302,6 +316,34 @@ bool TxVoiceProcessor::clarityRuns() const noexcept
     return m_processors.clarity && m_processors.clarity->isEnabled()
         && m_processors.clarity->isReady() && voiceMode()
         && m_processors.clarity->coversRadioFilter() && (radioHeldFunctions() & kTxClarityMask) == 0;
+}
+
+bool TxVoiceProcessor::cfcRuns() const noexcept
+{
+    if (!m_processors.cfc || !m_processors.cfc->isEnabled()
+        || (radioHeldFunctions() >> txIndex(TxVoiceFunction::Cfc) & 1u) != 0) {
+        return false;
+    }
+    const uint64_t order = stageOrder();
+    for (int index = 0; index < kMaxStages; ++index) {
+        const Stage stage = TxChainLayout::slot<Stage>(order, index);
+        if (stage == Stage::Cfc) {
+            return true;
+        }
+        if (stage == Stage::None) {
+            break;
+        }
+    }
+    return false;
+}
+
+int TxVoiceProcessor::voiceStageDelayFrames() const noexcept
+{
+    if (!voiceMode()) {
+        return 0;
+    }
+    return (cfcRuns() ? m_processors.cfc->latencyFrames() : 0)
+        + (clarityRuns() ? m_processors.clarity->latencyFrames() : 0);
 }
 
 bool TxVoiceProcessor::processWorkBuffer(int frames48,
@@ -516,6 +558,21 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     m_processors.reverb->process(samples, frames, kChannels);
                 }
                 break;
+            case Stage::Cfc:
+                if (m_processors.cfc && m_processors.cfc->isEnabled()) {
+                    if (radioHolds(TxVoiceFunction::Cfc)) {
+                        m_lastStripFacts.markSuppressed(TxVoiceFunction::Cfc);
+                    } else {
+                        m_processors.cfc->process(samples, frames, kChannels);
+                        m_lastStripFacts.markRan(TxVoiceFunction::Cfc);
+                    }
+                }
+                break;
+            case Stage::Multiband:
+                if (m_processors.multiband && m_processors.multiband->isEnabled()) {
+                    m_processors.multiband->process(samples, frames, kChannels);
+                }
+                break;
         }
     }
 }
@@ -557,6 +614,9 @@ int TxVoiceProcessor::latencyFrames() const noexcept
     }
     if (m_processors.finalLimiter) {
         frames += m_processors.finalLimiter->latencyFrames();
+    }
+    if (cfcRuns()) {
+        frames += m_processors.cfc->latencyFrames();
     }
     return frames;
 }
