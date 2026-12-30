@@ -5,6 +5,7 @@
 #include "TxLinearityReplay.h"
 
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "core/txlinearity/ReferenceLimits.h"
 #include "gui/TxLinearityLiveView.h"
 #include "gui/TxLinearityPanel.h"
@@ -364,10 +365,34 @@ void TxLinearityPictureTest::stopOutranksEverything()
             QVERIFY(button->width() * button->height() * 2 < stop->width() * stop->height());
         }
     }
-    // Red, with a caption that can be read on it.
-    const QImage shot = stop->grab().toImage();
-    const QColor face = pixel(shot, {12.0, stop->height() / 2.0});
-    QVERIFY(face.red() > face.green() + 80 && face.red() > face.blue() + 80);
+    // Red, with a caption that can be read on it, in both themes.
+    const auto luminance = [](const QColor& color) {
+        const auto linear = [](double v) {
+            return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+            + 0.0722 * linear(color.blueF());
+    };
+    ThemeManager& themes = ThemeManager::instance();
+    const QString before = themes.activeTheme();
+    for (const char* theme : {"Default Light", "Default Dark"}) {
+        themes.setActiveTheme(QString::fromLatin1(theme));
+        QCOMPARE(themes.activeTheme(), QString::fromLatin1(theme));
+        const QImage shot = stop->grab().toImage();
+        const QColor face = pixel(shot, {12.0, stop->height() / 2.0});
+        QVERIFY(face.red() > face.green() + 80 && face.red() > face.blue() + 80);
+        double contrast = 1.0;
+        const QRect middle(stop->width() / 2 - 25, stop->height() / 2 - 10, 50, 20);
+        for (int y = middle.top(); y <= middle.bottom(); ++y) {
+            for (int x = middle.left(); x <= middle.right(); ++x) {
+                const double a = luminance(face) + 0.05;
+                const double b = luminance(pixel(shot, QPointF(x, y))) + 0.05;
+                contrast = std::max(contrast, std::max(a, b) / std::min(a, b));
+            }
+        }
+        QVERIFY2(contrast >= 4.5, qPrintable(QStringLiteral("%1: %2").arg(theme).arg(contrast)));
+    }
+    themes.setActiveTheme(before);
 
     stop->click();
     QVERIFY(r.txCommands.contains(QStringLiteral("transmit tune 0")));
