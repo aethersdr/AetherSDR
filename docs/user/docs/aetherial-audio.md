@@ -506,9 +506,11 @@ While it is on:
 - Leave the radio's own speech processor (**PROC**, or **COMP** on some radios)
   off. It would process your voice a second time, so the page warns you while it
   is on. On a Hermes-Lite 2 the same goes for the radio's EQ, LVLR and CFC.
-- It works in voice modes only (it also runs in AM and FM, though it is made
-  for SSB). With the transmit slice in a digital or CW mode
-  it stands by, and DAX and TCI audio never reach it.
+- **AM and FM:** it was designed and tested for SSB. It also runs in AM and FM,
+  where its peak limit still holds in the audio sent to the radio, but nobody
+  has tuned it for them. In FM the radio raises the high pitches afterwards,
+  which brings back part of the peaks.
+- In a digital or CW mode it stands by, and DAX and TCI audio never reach it.
 
 If the row reads **Not available**, a data file that comes with AetherSDR is
 missing or damaged. The page says which. Reinstall AetherSDR.

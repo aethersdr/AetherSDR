@@ -102,6 +102,16 @@ audio thread through three preallocated slots, one of them swapped atomically: n
 lock, no wait, nothing freed. The next hop fades every filter from the old taps
 to the new; the network, the level and all filter histories go on.
 
+## AM and FM
+
+The stage bounds the envelope, which is what SSB's peak power follows. AM and FM
+follow the real waveform. That is one component of the bounded envelope, so it
+stays under the same ceiling: 16 voices at 100 % peak within 0.02 dB of it, also
+after an AM filter of 50 to 3000 Hz. An FM transmitter's 6 dB per octave of
+pre-emphasis comes later: peak to average goes from 8.9 to 14.2 dB, against
+25.6 dB for the same voices without the stage. The network and the drive were
+tuned for SSB only.
+
 ## Releasing PTT
 
 The last word is still inside the stage when the operator releases PTT. The phone
