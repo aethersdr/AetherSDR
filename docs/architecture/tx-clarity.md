@@ -2,9 +2,34 @@
 
 `ClientClarity` (`src/core/ClientClarity.h`) makes SSB speech easier to
 understand at equal peak power. Its signal path is `ClarityEngine`
-(`src/core/dsp/ClarityEngine.h`). It would take Peak control's place, just
-ahead of Final Output. Today only `tools/tx_papr_harness.cpp` runs it: it is
-not in `TxVoiceProcessor`, the settings or the GUI.
+(`src/core/dsp/ClarityEngine.h`). The operator sees it as **Readability**, a row
+in AetherTX.
+
+## In the transmit chain
+
+- `TxVoiceProcessor` runs it after the ordered chain and ahead of PC mic gain,
+  Quindar and the final limiter. It is off by default; off, the audio and
+  `latencyFrames()` are those of a strip without it.
+- It is called on every block. When it must not run, `bypass` fades it out, so
+  it never resumes with audio from before.
+- It owns three `TxVoiceFunction`s at once (`kTxClarityFunctions`): the phase
+  rotator, the compressor and CESSB. While it runs, `ClientComp`'s rotator is
+  skipped and the strip's facts name all three, so an HL2 leaves its own out for
+  the microphone. While the radio holds any of them (`setRadioHeldFunctions()`),
+  the stage stays out until the over ends. `ClientComp`'s compression may still
+  run ahead of it: that is the operator's compressor, not a second peak control.
+- Outside a voice mode (`setVoiceMode()`, from the transmit slice) it steps
+  aside. DAX, TCI and RADE audio never reach this processor.
+- A Flex's own speech processor runs after the client chain whatever AetherTX
+  does. The page warns while it is on; nothing switches it.
+- Settings: `ClientClarityTx`, `{"enabled", "amount"}` with `amount` 0 to 1, and
+  the same object as `clarity` in an AetherTX profile. The first time it is
+  switched on the amount is 0.75.
+- Weights: `resources/clarity/tx-clarity.bin`, loaded once by `AudioEngine`'s
+  constructor, never on the audio thread. Replacing that one file, in the format
+  below, changes the network. If it is missing or damaged the stage stays out of
+  the audio, the row is locked and the page says why; the operator's switch is
+  kept.
 
 ## Signal path and delay
 
@@ -89,7 +114,7 @@ The size must match the dimensions exactly. A change to the gain law or the
 network's structure takes a new architecture number, because its constants are
 in `ClarityEngine.cpp`.
 
-`loadWeights()` takes a file or a Qt resource path. Weights that ship belong in
+`loadWeights()` takes a file or a Qt resource path. The shipped weights are in
 `resources/resources.qrc`, as `cty.dat` and the waveform packages do, and as the
 DFNR model does through its own generated `.qrc`: one file inside the binary on every platform, with no install path to
 resolve. Generated source would add about 70,000 literals to the compile and

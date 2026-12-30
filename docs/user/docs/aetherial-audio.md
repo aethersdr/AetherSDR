@@ -8,7 +8,8 @@ Aetherial Audio is AetherSDR's client-side audio processing. It runs on your
 computer, independent of the radio's own DSP, and comes as two windows:
 
 - **AetherTX** — the transmit voice chain: RN2 noise reduction, tube preamp,
-  EQ, compressor, AetherVoice exciter, reverb and a brickwall limiter.
+  EQ, compressor, AetherVoice exciter, reverb, Readability and a brickwall
+  limiter.
   Open it from **Tools → AetherTX...**
 - **AetherRX** — the receive chain: noise reduction, gate, EQ, compressor,
   tube, AetherVoice and an output meter. Open it from
@@ -113,13 +114,14 @@ the one final conversion to 16-bit.
 
 ```
 PC mic → (RN2) → Tube → EQ → Compressor → Exciter → Reverb
-       → Final Output (Quindar, limiter, meters) → radio
+       → Readability → Final Output (Quindar, limiter, meters) → radio
 ```
 
 The middle five stages are the reorderable chain; the order above is the
 default. **RN2** is not a chain stage: when it is on it always runs first,
 ahead of every stage, so the tube and everything after it work on denoised
-audio. Its switch is on the **Tube** page.
+audio. Its switch is on the **Tube** page. **Readability** is not a chain stage
+either: it always runs last before Final Output, so its row has no grip.
 
 AetherTX has no gate or de-esser. RN2 keeps room noise out of your pauses,
 with no threshold to set. To tame sibilance, use a gentle EQ cut around
@@ -134,6 +136,7 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **Compressor** | Compressor with Drive/Phase peak-to-average (PAPR) controls and its own brickwall limiter. |
 | **Exciter** | AetherVoice™ harmonic exciter. |
 | **Reverb** | Freeverb room reverb. Off by default. |
+| **Readability** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [Readability](#readability). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
 ### REC / PLAY: the transmit monitor
@@ -154,7 +157,7 @@ folder, overwritten every time, so you can inspect it in an audio editor.
 
 ### BYPASS
 
-**BYPASS** switches every transmit stage off at once, including RN2, so the
+**BYPASS** switches every transmit stage off at once, including RN2 and Readability, so the
 microphone reaches the radio unprocessed. Click it again to restore exactly
 the stages that were on. It is the quickest A/B test of what the chain is
 doing.
@@ -456,6 +459,42 @@ Freeverb room reverb. Reverb trades intelligibility for size, so it ships
 PreDly 15 ms, Mix 8 %. Keep the reverb last in the chain; a compressor after
 it squashes the tail. Pre-delay adds directly to the delay of the wet signal,
 which you will notice on quick overs.
+
+### Readability
+
+Makes your voice easier to copy through noise, without raising your peak power.
+It evens out the parts of speech that carry the words, then lifts the average
+level under the same peak. It is meant for SSB. Tick **Readability** in the
+stage list to switch it on; it is off until you do, and the first time it opens
+at 75 %.
+
+One slider runs from **Natural** (0 %) to **Pile-up** (100 %):
+
+| Position | Use it for | What it costs |
+|---|---|---|
+| Up to 50 % | Rag-chews and good paths | No words lost on a clear signal |
+| 50 to 75 % | Everyday DX | Keeps most of the gain on weak signals. On a clear signal, 1 or 2 words in 100 are lost |
+| 75 to 100 % | Pile-ups and weak signals | Sounds hard on a clear signal |
+
+While it is on:
+
+- It sends **200 to 2850 Hz** and nothing outside that, so leave it off for
+  wide (ESSB) audio. If the radio's transmit filter is narrower, the page says
+  so: a narrower filter brings back peaks that this stage removed. AetherSDR
+  does not change the filter.
+- It adds about 57 ms of delay to your transmit audio. The page shows the exact
+  figure.
+- It does the job of the Compressor's **Phase** knob, so Phase stands by and
+  keeps its setting. The Compressor itself still runs if you switch it on.
+  Start with it off, or with **Drive** at 0, and add it only if you hear a need.
+- Leave the radio's own speech processor (**PROC**, or **COMP** on some radios)
+  off. It would process your voice a second time, so the page warns you while it
+  is on. On a Hermes-Lite 2 the same goes for the radio's EQ, LVLR and CFC.
+- It works in voice modes only. With the transmit slice in a digital or CW mode
+  it stands by, and DAX and TCI audio never reach it.
+
+If the row reads **Not available**, a data file that comes with AetherSDR is
+missing or damaged. The page says which. Reinstall AetherSDR.
 
 ### Final Output (AetherTX)
 

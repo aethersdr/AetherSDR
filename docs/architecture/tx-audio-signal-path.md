@@ -65,6 +65,9 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
           │   tap, ClientPudu wet RMS, ClientReverb wet RMS)
           │
           ▼
+     ClientClarity ("Readability", off by default; docs/architecture/tx-clarity.md)
+          │
+          ▼
      PC mic gain → Quindar → final limiter → meters/scopes
           │
           ▼
