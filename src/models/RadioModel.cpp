@@ -2904,8 +2904,20 @@ RadioModel::RadioModel(QObject* parent)
             endLocalTxActivity(intent);
         }
     });
+    // The radio does not report most accepted cable settings, so ask it to
+    // resend. A type change and a removal it reports by itself.
+    m_usbCableStatusTimer.setSingleShot(true);
+    m_usbCableStatusTimer.setInterval(200);
+    connect(&m_usbCableStatusTimer, &QTimer::timeout, this, [this] {
+        if (controlSessionCurrent(m_usbCableStatusSession)) { requestUsbCableStatus(); }
+    });
     connect(&m_usbCableModel, &UsbCableModel::controlRequested, this, [this](const UsbCableRequest& request){
-        requestUsbCable(request);
+        if (requestUsbCable(request) == ReceiveDispatch::Dispatched
+            && request.field != UsbCableRequest::Field::Type
+            && request.field != UsbCableRequest::Field::Remove) {
+            m_usbCableStatusSession = controlSession();
+            m_usbCableStatusTimer.start();
+        }
     });
 
     // Tune PA inhibit: restore TX outputs when tune completes

@@ -490,7 +490,7 @@ private slots:
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
         QVERIFY(backend->commands.isEmpty());
         detail->setCurrentText(QStringLiteral("ANT1"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
         // The radio refused it: the status it sends back restores its own value.
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_ant"}, {"source_tx_ant", "ANT2"}});
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
@@ -509,18 +509,18 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
 
         source->setCurrentText(QStringLiteral("RX Ant"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
         QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
         detail->setCurrentText(QStringLiteral("ANT2"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
 
         backend->commands.clear();
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
         QCOMPARE(detail->count(), radio.maxSlices());
         QCOMPARE(detail->currentIndex(), -1);
         detail->setCurrentText(QStringLiteral("B"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "B"}});
         source->setCurrentText(QStringLiteral("TX Slice"));
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
@@ -535,6 +535,54 @@ private slots:
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_slice"}});
         QVERIFY(!detail->isVisible());
         QVERIFY(backend->commands.isEmpty());
+    }
+
+    void cableEditsAskForStatusOnceAndKeepTyping()
+    {
+        const QString serial = QStringLiteral("CABLE1");
+        const QString object = QStringLiteral("usb_cable ") + serial;
+        const QString prefix = QStringLiteral("usb_cable set %1 ").arg(serial);
+
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        backend->setSessionCommandSinkForTest([backend](const QString& command, const auto&, const auto&) {
+            backend->commands.append(command);
+            return true;
+        });
+        RadioSetupControlTestAccess::openSession(radio);
+        FlexCommandTestAccess::establish(radio);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"type", "cat"}, {"plugged_in", "1"}});
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("USB Cables"));
+        dialog.show();
+        dialog.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&dialog));
+        for (QListWidget* list : dialog.findChildren<QListWidget*>()) {
+            if (list->count() == 1 && list->item(0)->data(Qt::UserRole).toString() == serial) {
+                list->setCurrentRow(0);
+            }
+        }
+        QLineEdit* name = nullptr;
+        for (QLineEdit* edit : dialog.findChildren<QLineEdit*>()) {
+            if (edit->accessibleName() == QLatin1String("Cable name") && edit->isVisible()) { name = edit; }
+        }
+        QVERIFY(name);
+        backend->commands.clear();
+
+        radio.usbCableModel().requestSetting(serial, UsbCableRequest::Field::SerialSpeed, QStringLiteral("19200"));
+        radio.usbCableModel().requestSetting(serial, UsbCableRequest::Field::DataBits, QStringLiteral("7"));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("speed=19200"),
+            prefix + QStringLiteral("data_bits=7"), QStringLiteral("sub usb_cable all")}));
+
+        name->setFocus();
+        QTRY_VERIFY(name->hasFocus());
+        QTest::keyClicks(name, QStringLiteral("Amp"));
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
+        QCOMPARE(name->text(), QStringLiteral("Amp"));
+        // Once sent, the radio's value wins again, also if it refused ours.
+        QTest::keyClick(name, Qt::Key_Return);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
+        QCOMPARE(name->text(), QStringLiteral("Old"));
     }
 
     void bitCableTxAntennaListsTransmitPorts()

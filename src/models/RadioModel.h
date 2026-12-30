@@ -2788,6 +2788,8 @@ private:
     DvkModel         m_dvkModel;
     NavtexModel         m_navtexModel;
     UsbCableModel       m_usbCableModel;
+    QTimer              m_usbCableStatusTimer;  // combines quick cable edits
+    RadioControlSession m_usbCableStatusSession;
     DaxIqModel          m_daxIqModel;
     FlexWaveformModel   m_flexWaveformModel;
     bool m_waveformEnvApplyActive{false};
