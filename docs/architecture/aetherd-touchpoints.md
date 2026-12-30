@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 327 touchpoint headers (259 core, 68 models) — 326/327 tagged, 0/327 converted.
+**Totals:** 327 touchpoint headers (259 core, 68 models) — 327/327 tagged, 0/327 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -195,7 +195,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/TxProcessingOwnerView.h` | 2 | universal — The same owner policy asked for the microphone and for TCI voice, for the operator surfaces (TX proc applet, P/CW Source line, EQ applet, AetherTX window). Pure; no family knowledge. | unconverted |
 | `core/TxProcessingPolicy.h` | 1 | universal — Who runs each transmit voice function (off, the radio's modulator, or the AetherTX strip): a pure, family-neutral policy over strip facts and the operator's wishes. Any backend whose modulator has voice stages of its own uses it unchanged. | unconverted |
 | `core/TxProcessingSettings.h` | 1 | mixed(hl2) — One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today. | unconverted |
-| `core/TxVoiceModeGate.h` | 1 | — | unconverted |
+| `core/TxVoiceModeGate.h` | 1 | universal — Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX Readability stage. | unconverted |
 | `core/UlanziDialBackend.h` | 4 | ui-support — Platform alias for Ulanzi Dial HID knob backend (evdev/hidapi); physical input device for client, not radio state | unconverted |
 | `core/UlanziDialMacOSManager.h` | 1 | ui-support — macOS IOKit implementation of the Ulanzi Dial client input surface. Desktop hardware plumbing, not radio state. | unconverted |
 | `core/UlanziDialMappings.h` | 3 | ui-support — Owner of the Ulanzi Dial's pill→action bindings in one feature-owned document (Principle V). A control surface's own configuration — it belongs to the peripheral, not to any radio — same home decision as the FlexControl USB knob. | unconverted |

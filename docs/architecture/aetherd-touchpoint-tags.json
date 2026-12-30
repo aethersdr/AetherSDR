@@ -2087,6 +2087,12 @@
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
  },
+ "core/TxVoiceModeGate.h": {
+  "tag": "universal",
+  "note": "Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX Readability stage.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/MicInputLevel.h": {
   "tag": "universal",
   "note": "Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it.",
