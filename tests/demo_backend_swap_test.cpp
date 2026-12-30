@@ -61,16 +61,6 @@ static RadioInfo demoInfo()
     return i;
 }
 
-static RadioInfo flexInfo()
-{
-    RadioInfo i;
-    i.family  = QStringLiteral("flex");
-    i.serial  = QStringLiteral("1234-5678-9012-3456");
-    i.address = QHostAddress(QStringLiteral("192.0.2.2"));   // TEST-NET-1, unroutable
-    i.port    = 4992;
-    return i;
-}
-
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -93,7 +83,7 @@ int main(int argc, char** argv)
     check(rebuiltSpy.count() == 1,
           "R1: the swap announces itself exactly once (seam + pan rewiring hang off this)");
 
-    // The synthetic connect completes asynchronously on the connection thread.
+    // The synthetic connect completes asynchronously on the owner thread.
     for (int i = 0; i < 40 && stateSpy.isEmpty(); ++i)
         spin(50);
 
@@ -140,7 +130,10 @@ int main(int argc, char** argv)
     }
 
     // ---- sim -> flex round trip ----
-    model.connectToRadio(flexInfo());
+    check(model.slice(0) != nullptr, "Demo has one live slice before the switch");
+    check(model.dataLiveness().spectrumMs >= 0, "Demo spectrum reached the model");
+    check(model.rebuildBackendForTest(QStringLiteral("flex")), "switch to Flex without a dial");
+    check(model.dataLiveness().spectrumMs < 0, "Flex cannot inherit the last Demo spectrum timestamp");
     check(model.family() == QLatin1String("flex"), "round-trip: back to family flex");
     check(dynamic_cast<SimBackend*>(model.backend()) == nullptr,
           "round-trip: the simulator is gone");

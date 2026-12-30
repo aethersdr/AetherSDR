@@ -914,15 +914,9 @@ void RadioModel::setupBackend(const QString& family)
     connect(m_backend.get(), &IRadioBackend::spectrumFrameReady, this,
             [this, generation](int panId, const QByteArray& frame, const SpectrumCoverage& coverage) {
         if (generation == m_backendReceiverGeneration) {
+            m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
             onBackendSpectrumFrame(panId, frame, coverage);
         }
-    });
-    // Liveness stamps, on the arrival edge rather than anywhere downstream: a
-    // frame that arrives and is then discarded still proves the link is alive,
-    // and that is the question these answer.
-    connect(m_backend.get(), &IRadioBackend::spectrumFrameReady, this,
-            [this](int, const QByteArray&) {
-        m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
     });
     wireBackendPcm();
 
@@ -12829,6 +12823,7 @@ void RadioModel::retireObservationSession()
     // are dropped too: a rebuilt backend's ingress numbers its epochs from
     // zero again. Setup entities lose their write authority here.
     m_observationSessionOpen = false;
+    m_lastSpectrumMs = 0;
     m_pendingDisplayObservations.clear();
     m_displayObservationQueue.clear();
     retireSetupObservations();

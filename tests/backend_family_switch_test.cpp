@@ -325,8 +325,10 @@ int main(int argc, char** argv)
             switchTo(model, QStringLiteral("hl2"), rebuilt);
             spin(100);
             check(frames.isEmpty(), "stale spectrum cannot inherit replacement backend geometry");
+            check(model.dataLiveness().spectrumMs < 0, "stale spectrum cannot refresh replacement liveness");
             emit model.backend()->spectrumFrameReady(0, frame);
             check(frames.size() == 1, "current backend spectrum still reaches the feed");
+            check(model.dataLiveness().spectrumMs >= 0, "current spectrum refreshes liveness");
         }
 
         // 6b. The TX power latches do not survive a family switch (#5733).
