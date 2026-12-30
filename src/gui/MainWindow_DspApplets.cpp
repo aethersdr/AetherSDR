@@ -9,6 +9,8 @@
 #include "AetherDspWidget.h"
 #include "AppletPanel.h"
 #include "AetherialAudioStrip.h"
+#include "TxLinearityPanel.h"
+#include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
 #include "ClientEqApplet.h"
@@ -206,6 +208,28 @@ void MainWindow::refreshTxMicReadyIndicators()
     if (m_aetherialStrip) {
         m_aetherialStrip->setMicInputReady(ready);
         m_aetherialStrip->setTxActive(txActive);
+    }
+}
+
+// Runs whenever a view may have appeared; each call wires what is new.
+void MainWindow::wireTxLinearity()
+{
+    if (!m_txLinearity) {
+        m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
+        m_txLinearity->setAudioTap(m_audio->txLinearityTap());
+        m_txLinearity->setBandPlan(m_bandPlanMgr);
+        // RADE and DAX audio leave the microphone path before Final Output.
+        m_txLinearity->setAetherTxInPath([this] {
+            return txMicChainReady() && !m_audio->isRadeMode() && !m_audio->isDaxTxMode();
+        });
+    }
+    if (m_appletPanel) {
+        m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());
+    }
+    if (m_aetherialStrip && !m_aetherialStrip->findChild<TxLinearityPanel*>()) {
+        auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
+        page->setModel(m_txLinearity.get());
+        m_aetherialStrip->setLinearityPage(page);
     }
 }
 

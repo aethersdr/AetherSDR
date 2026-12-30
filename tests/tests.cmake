@@ -13252,6 +13252,19 @@ target_link_libraries(tx_linearity_model_test PRIVATE aethercore Qt6::Core Qt6::
 add_test(NAME tx_linearity_model_test COMMAND tx_linearity_model_test)
 set_tests_properties(tx_linearity_model_test PROPERTIES TIMEOUT 120)
 
+add_executable(tx_linearity_panel_test
+    tests/tx_linearity_panel_test.cpp
+    src/gui/TxLinearityLiveView.cpp
+    src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearitySpectrumView.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tx_linearity_panel_test PRIVATE src tests)
+target_link_libraries(tx_linearity_panel_test PRIVATE aethercore Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME tx_linearity_panel_test COMMAND tx_linearity_panel_test)
+set_tests_properties(tx_linearity_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
@@ -14341,6 +14354,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    tx_linearity_panel_test
     tx_linearity_model_test
     tx_linearity_settings_test
     status_bar_clock_test

@@ -259,6 +259,7 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamModel;
+class TxLinearityModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -2707,6 +2708,8 @@ private:
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
 
+    std::unique_ptr<TxLinearityModel> m_txLinearity;
+    void wireTxLinearity();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

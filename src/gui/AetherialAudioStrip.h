@@ -38,6 +38,9 @@ public:
     // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
     enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Output,
                  StageCount };
+    // A measurement, not a stage: outside the enum so that no chain, bypass or
+    // profile code can meet it.
+    static constexpr int kLinearityTab = StageCount;
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
     ~AetherialAudioStrip() override;
@@ -82,6 +85,8 @@ public:
     // this to TransmitModel::quindarActiveChanged so the QUIN chip
     // flashes via signal hop instead of a poll.
     StripFinalOutputPanel* finalOutputPanel() const { return m_finalOutput; }
+    // Adds the Linearity tab after Final Output. Call once.
+    void setLinearityPage(QWidget* page);
 
 signals:
     // Re-emitted from the embedded StripEqPanel when the user drags one

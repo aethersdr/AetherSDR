@@ -1,0 +1,171 @@
+---
+title: "TX Linearity Check"
+slug: "/tx-linearity-check"
+description: "Watch how clean your own transmitted signal is while you talk, and measure intermodulation with a two-tone test."
+status: "Experimental"
+applies_to: ["FlexRadio", "All radios with a computer microphone (AetherTX's output only)"]
+---
+
+:::info[Status]
+
+**Status:** Experimental · **Applies to:** FlexRadio; on other radios only AetherTX's own output can be measured
+
+:::
+
+A transmitter or amplifier that is driven too hard spreads your signal onto the channels beside it. The linearity check shows that while you transmit: how wide your signal is, and how much of it lands outside your transmit filter.
+
+It is the last tab in AetherTX, **Linearity**, and there is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same measurement. It is not a processing stage. It has no on/off switch and never changes your audio.
+
+There are two views:
+
+- **Live**, the one that opens, measures your own signal while you talk. It never keys the radio.
+- **Two-tone test...** is a diagnostic. It transmits two steady tones and measures the distortion between them.
+
+## Requirements
+
+- For the radio's output: a FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.
+- For AetherTX's output: a computer microphone that goes through [AetherTX](./aetherial-audio.md).
+- For the two-tone test: a FlexRadio, a transmit slice in USB or LSB, and a dummy load.
+
+## Setup
+
+### Choose what is measured
+
+The line at the top always names the source. The two are never mixed.
+
+| Source | What it covers | When it is used |
+|---|---|---|
+| **Radio's output** | Your radio, and your amplifier if the feedback is taken after it | Whenever feedback is set up |
+| **AetherTX's output** | The audio leaving the app, after **Final Output**. It says nothing about your transmitter or amplifier | When there is no feedback |
+
+With **BYPASS** on, AetherTX's output is your unprocessed microphone, and that is what is shown.
+
+### Set up feedback from the radio
+
+1. Open a panadapter centered near your transmit frequency.
+2. Give it an antenna port that hears your transmitter (see below).
+3. In the **Linearity** tab, choose that panadapter and press **Use as feedback**.
+
+The check then uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed. It never switches antennas or full duplex for you. **Stop feedback** ends it.
+
+While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
+
+A panadapter on the transmit antenna can hear the radio's own output with no cable. If it delivers only zeros while you transmit, as some models do, the check says so. To include an external amplifier you need a sample from after it.
+
+:::danger[A transmitter can destroy a receiver input]
+
+Never connect a transmitter or an amplifier to a receive port directly. Use a directional coupler or an RF sampler **and** a fixed attenuator rated for the power, and work out the level before you connect anything. Keep the peak level at the receive port at or below **-20 dBm**, and check your radio's manual for its own limit.
+
+:::
+
+Work out the attenuation from the peak power:
+
+| Peak power | Level | Total attenuation for -20 dBm |
+|---|---|---|
+| 5 W | +37 dBm | 57 dB |
+| 25 W | +44 dBm | 64 dB |
+| 100 W | +50 dBm | 70 dB |
+| 1500 W | +62 dBm | 82 dB |
+
+The total is the coupler's coupling plus the attenuator. The feedback cable must go to a port that cannot transmit.
+
+### Make sure you are measuring the transmitter
+
+An overloaded receiver makes distortion of its own that looks exactly like yours. The check refuses to show figures when the level is clearly too high, but it cannot see every case. Test it once for each setup:
+
+1. Note the figures while you transmit.
+2. Add 10 dB of attenuation in the feedback path.
+3. Transmit the same way again.
+
+Everything should drop by 10 dB together, so the spill **relative to your signal** stays the same. If it improves, the receiver was making part of it. Keep the extra attenuation.
+
+## Using the live view
+
+Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay with the time they were measured.
+
+| Figure | Meaning |
+|---|---|
+| **Occupied bandwidth** | The width that holds 99 % of your power |
+| **Below your filter**, **Above your filter** | The strongest spill just outside your transmit filter, and the total in the next 3 kHz, both compared with your signal |
+| **Peak and average** | How far your peaks stand above your average power |
+| **Noise floor** | Weaker spill than this cannot be seen. "Nothing above the noise" means exactly that, not that there is none |
+| **Splatter bursts** | Short jumps of the spill, kept for 10 seconds |
+
+Other stations don't count. The check listens on the port before you transmit and leaves out what was already there.
+
+The live view gives no pass or fail. No published limit fits a voice signal, so use it to compare: change one thing, talk the same way, and see which way the figures move.
+
+### Modes
+
+- **AM:** the carrier counts toward the power, so the occupied bandwidth reads narrow. The spill is the figure to watch.
+- **FM:** bandwidth and spill only.
+- **CW:** the spill around the keyed carrier, which shows key clicks. It needs feedback from the radio, because CW does not pass through AetherTX.
+- **Digital modes:** bandwidth and spill only.
+
+## Using the two-tone test
+
+:::warning[This transmits]
+
+Use a dummy load. The test keys the radio at its **Tune** power for up to 10 seconds, usually about one second.
+
+:::
+
+The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass through AetherTX**, so the test says nothing about your compressor, AetherVoice or microphone. It checks the radio and the amplifier.
+
+1. Set up feedback, and set the radio's Tune power to a low value.
+2. Press **Two-tone test...**.
+3. Tick the box to confirm the dummy load. It is needed again before every test.
+4. Press **Transmit test**. **Stop** ends it at once, and so does closing the view.
+
+After each test there is a 30-second rest. The test ends by itself when:
+
+- the time limit is reached
+- SWR goes above 2.0
+- the PA is hotter than 75 °C
+- the supply falls below 11 V
+- the power and SWR meters stop updating for two seconds
+- the feedback stops or contains only zeros
+- the radio leaves transmit
+
+### Read the result
+
+- **IMD3**, **IMD5** and **IMD7** are the distortion products. Each is given twice, compared with **one tone** and with **PEP** (peak envelope power). The second is always 6 dB lower. Check which one a published figure uses before you compare.
+- A product below the noise floor is never given a number.
+- **Gain at the peaks** shows how much the transmitter compresses, and its phase shift. It holds for these two tones only.
+- **The verdict** compares the products with the limits the ARRL uses for its Clean Signal Initiative: -36, -42 and -48 dB from one tone for IMD3, IMD5 and IMD7. It covers one measurement on one frequency. Only the ARRL Lab certifies equipment.
+
+### Compare predistortion off and on
+
+On a FlexRadio with SmartSignal, run the test once with **Radio's predistortion (SmartSignal)** off and once with it on, at the same frequency and power. The difference is then shown for each product; a negative number is an improvement. If the radio was not correcting during the second test, no difference is shown.
+
+## Troubleshooting
+
+### The figures stay empty while I talk
+
+Read the line under the source; it says why. Common reasons:
+
+- Not enough speech yet. Keep talking for a few seconds.
+- The feedback is too weak. Reduce the attenuation, but stay below the safe level.
+- The transmit frequency is outside the feedback panadapter. Center it on your frequency.
+
+### "Radio's output" never appears
+
+1. Check that the panadapter has no IQ channel of its own: set **IQ Ch** to **None** in its DAX flyout.
+2. Check in the **DAX IQ** applet that at least one of the four channels is free.
+3. Choose the panadapter and press **Use as feedback** again.
+
+### The Transmit test button is dimmed
+
+The line below it lists what is missing. The slice must be in USB or LSB, the transmit filter must pass 600 to 2000 Hz, and the test frequency must lie inside the active band plan.
+
+## Accessibility
+
+Every figure shown in the plot is also given as text, and each has its own accessible name. A change of status, a refusal and a verdict are announced to screen readers. The dimmed controls carry the reason in their description.
+
+## See also
+
+- [Aetherial Audio](./aetherial-audio.md)
+- [Before You Transmit](./before-you-transmit.md)
+- [DAX IQ Streaming](./dax-iq-streaming.md)
+- [Meters](./meters.md)
+- [ARRL Clean Signal Initiative, QST April 2026](https://www.arrl.org/files/file/CSI/GS_April_2026_Launch_of_ARRL_CSI.pdf)

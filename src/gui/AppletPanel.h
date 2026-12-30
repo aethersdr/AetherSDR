@@ -56,6 +56,7 @@ class WaveApplet;
 class AetherClockApplet;
 class WfmApplet;
 class PureSignalApplet;
+class TxLinearityPanel;
 class TxProcApplet;
 class MiniPanApplet;
 class ClientEqApplet;
@@ -144,6 +145,7 @@ public:
     WfmApplet* wfmApplet() const { return m_wfmApplet; }
     PureSignalApplet* pureSignalApplet() const { return m_pureSignalApplet; }
     TxProcApplet* txProcApplet() const { return m_txProcApplet; }
+    TxLinearityPanel* txLinearityApplet() const { return m_txLinearityApplet; }
     MiniPanApplet*  miniPanApplet() const { return m_miniPanApplet; }
     // Phase 7.1: each side has its own CEQ applet — clientEqTxApplet()
     // is the original "ceq" tile bound to TX, clientEqRxApplet() is
@@ -482,6 +484,7 @@ private:
     WfmApplet* m_wfmApplet{nullptr};
     PureSignalApplet* m_pureSignalApplet{nullptr};
     TxProcApplet* m_txProcApplet{nullptr};
+    TxLinearityPanel* m_txLinearityApplet{nullptr};
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};

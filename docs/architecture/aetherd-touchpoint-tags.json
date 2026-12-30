@@ -1127,6 +1127,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TxLinearityModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Transmit linearity check: the live measurement of the operator's signal, the two-tone test through TxController, and the DAX IQ feedback both read. The GUI's one touchpoint for either view",
+  "split": "Analysis, interlocks and test state = core-profile; feedback through DAX IQ and the pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+ },
  "models/CquamModel.h": {
   "tag": "mixed(flex)",
   "note": "Runs C-QUAM AM stereo for one slice: picks the IQ source, owns the decoder and DAX IQ lease, and holds the radio muted only while decoded stereo replaces it. The GUI's only C-QUAM touchpoint",
@@ -2054,6 +2060,18 @@
  "core/backends/aetherd/RemoteEnginePairing.h": {
   "tag": "ui-support",
   "note": "One-shot pairing.complete exchange with a remote aetherd over wss://, pinned by the pairing code's check digits, driven by the connection panel. Credential acquisition plumbing, not a control-protocol client of the radio.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/LiveSnapshot.h": {
+  "tag": "universal",
+  "note": "One picture of the live transmit measurement as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/TxLinearityTypes.h": {
+  "tag": "universal",
+  "note": "Two-tone result types as plain data; no radio type",
   "split": "",
   "confidence": "high"
  },

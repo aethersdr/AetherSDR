@@ -31,6 +31,7 @@
 #include "AetherClockApplet.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxLinearityPanel.h"
 #include "TxProcApplet.h"
 #include "MiniPanApplet.h"
 #include "MiniPanSettingsDialog.h"
@@ -169,7 +170,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -775,6 +776,12 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     markHardwareConditional("TXP");
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
+
+    // A second view of AetherTX's Linearity tab. Off until opened: showing it
+    // is what starts the measurement.
+    m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
+    m_appletOrder.append(makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
+                                   m_drawer, m_drawerLayout));
 
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
