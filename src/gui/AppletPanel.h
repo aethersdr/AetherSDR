@@ -64,6 +64,7 @@ class ClientGateApplet;
 class ClientTubeApplet;
 class ClientPuduApplet;
 class ClientReverbApplet;
+class ClientCfcApplet;
 class ClientRxDspApplet;
 class ClientChainApplet;
 class CatControlApplet;
@@ -172,6 +173,7 @@ public:
     ClientPuduApplet* clientPuduTxApplet() { return m_clientPuduApplet; }
     ClientPuduApplet* clientPuduRxApplet() { return m_clientPuduRxApplet; }
     ClientReverbApplet* clientReverbApplet() { return m_clientReverbApplet; }
+    ClientCfcApplet* clientCfcApplet() { return m_clientCfcApplet; }
     ClientRxDspApplet*  clientRxDspApplet() { return m_clientRxDspApplet; }
     ClientChainApplet* clientChainApplet() { return m_clientChainApplet; }
     CatControlApplet* catControlApplet() { return m_catControlApplet; }
@@ -493,6 +495,7 @@ private:
     ClientPuduApplet* m_clientPuduApplet{nullptr};
     ClientPuduApplet* m_clientPuduRxApplet{nullptr};
     ClientReverbApplet* m_clientReverbApplet{nullptr};
+    ClientCfcApplet*    m_clientCfcApplet{nullptr};
     ClientRxDspApplet*  m_clientRxDspApplet{nullptr};
     ClientChainApplet* m_clientChainApplet{nullptr};
     bool m_txAudioPathBlocked{false};

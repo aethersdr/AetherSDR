@@ -13,12 +13,15 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/ClientCfc.h"
 #include "core/ChannelStripPresets.h"
 #include "core/ClientClarity.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/RNNoiseFilter.h"
 #include "core/SettingsPaths.h"
 #include "core/TxChainLayout.h"
+#include "core/TxOffDelaySettings.h"
+#include "core/TxProcessingPolicy.h"
 #include "core/TxVoiceProcessor.h"
 
 #include <QBuffer>
@@ -96,6 +99,8 @@ private slots:
     void initTestCase();
 #ifndef Q_OS_MACOS  // its capture is pushed into a buffer, not read
     void theTailIsOnlyWhatTheStageHoldsNow();
+    void theTailCoversTheCfcWhileItRuns();
+    void theLastWordAirsInsideTheHoldAndNothingAfterIt_data();
     void theLastWordAirsInsideTheHoldAndNothingAfterIt();
 #endif
     void theCeilingHoldsInTheRealAudio_data();
@@ -119,6 +124,8 @@ private slots:
     void bypassSwitchesAetherVoiceOffAndBack();
     void aetherVoiceWithoutItsDataStaysOutAndSaysWhy();
     void aTxProfileCarriesAetherVoice();
+    void cfcSettingsRoundTrip();
+    void cfcSettingsRejectMalformedAndClampRanges();
 };
 
 void TxChainSettingsTest::initTestCase()
@@ -136,7 +143,7 @@ void TxChainSettingsTest::theAudioThreadGetsTheNibbleLayout()
 {
     AudioEngine engine;
     const QVector<Stage> order{Stage::Reverb, Stage::Enh, Stage::Tube, Stage::Comp,
-                               Stage::Eq};
+                               Stage::Eq, Stage::Cfc};
     engine.setTxChainStages(order);
     uint64_t expected = 0;
     QVERIFY(TxChainLayout::pack(order, expected));
@@ -228,10 +235,10 @@ void TxChainSettingsTest::persistsExactlyWhatRuns()
     AudioEngine engine;
     // The retired gate and de-esser are dropped like repeats.
     engine.setTxChainStages({Stage::Comp, Stage::Gate, Stage::DeEss, Stage::Comp, Stage::Eq});
-    const QVector<Stage> expected{Stage::Comp, Stage::Eq, Stage::Tube,
+    const QVector<Stage> expected{Stage::Comp, Stage::Eq, Stage::Cfc, Stage::Tube,
                                   Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
-    QCOMPARE(stored(), QStringLiteral("Comp,Eq,Tube,Enh,Reverb"));
+    QCOMPARE(stored(), QStringLiteral("Comp,Eq,Cfc,Tube,Enh,Reverb"));
 }
 
 void TxChainSettingsTest::loadKeepsTheSavedOrderAndAppendsTheRest()
@@ -242,14 +249,14 @@ void TxChainSettingsTest::loadKeepsTheSavedOrderAndAppendsTheRest()
     AudioEngine engine;
     engine.loadClientCompSettings();
     const QVector<Stage> expected{Stage::Tube, Stage::Comp, Stage::Eq,
-                                  Stage::Enh, Stage::Reverb};
+                                  Stage::Cfc, Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
 }
 
 void TxChainSettingsTest::loadDropsRepeatedNames()
 {
     // Seventeen names: more than the packed order holds, all of them repeats
-    // of stages that exist. They load as the five stages, in first-seen order.
+    // of stages that exist. They load as the six stages, in first-seen order.
     QStringList names;
     for (int i = 0; i < 17; ++i) {
         names << (i % 2 ? QStringLiteral("Eq") : QStringLiteral("Reverb"));
@@ -257,7 +264,7 @@ void TxChainSettingsTest::loadDropsRepeatedNames()
     AppSettings::instance().setValue(kKey, names.join(','));
     AudioEngine engine;
     engine.loadClientCompSettings();
-    const QVector<Stage> expected{Stage::Reverb, Stage::Eq, Stage::Tube,
+    const QVector<Stage> expected{Stage::Reverb, Stage::Eq, Stage::Cfc, Stage::Tube,
                                   Stage::Comp, Stage::Enh};
     QCOMPARE(engine.txChainStages(), expected);
 }
@@ -272,10 +279,10 @@ void TxChainSettingsTest::aPresetWithRepeatsCannotOverflowTheChain()
     ChannelStripPresets::applyTxJson(&engine, QJsonObject{{"chain", chain}});
     // A preset saved before a stage existed must not remove it: the repeats
     // go, and the canonical stages the preset lacks follow its order.
-    const QVector<Stage> expected{Stage::Tube, Stage::Eq,
+    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Cfc,
                                   Stage::Comp, Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
-    QCOMPARE(stored(), QStringLiteral("Tube,Eq,Comp,Enh,Reverb"));
+    QCOMPARE(stored(), QStringLiteral("Tube,Eq,Cfc,Comp,Enh,Reverb"));
 }
 
 void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
@@ -285,7 +292,7 @@ void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
     AudioEngine engine;
     engine.loadClientCompSettings();
     // Tube leads: it is the mic preamp, and RN2 runs ahead of it.
-    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Comp,
+    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Cfc, Stage::Comp,
                                   Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
 }
@@ -295,7 +302,7 @@ void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
 // stages saved without retired names were chosen, and stay.
 void TxChainSettingsTest::theOldDefaultBecomesTheNewDefault()
 {
-    const QVector<Stage> canonical{Stage::Tube, Stage::Eq, Stage::Comp,
+    const QVector<Stage> canonical{Stage::Tube, Stage::Eq, Stage::Cfc, Stage::Comp,
                                    Stage::Enh, Stage::Reverb};
     AppSettings::instance().setValue(kKey, "Gate,Eq,DeEss,Comp,Tube,Enh,Reverb");
     {
@@ -307,7 +314,7 @@ void TxChainSettingsTest::theOldDefaultBecomesTheNewDefault()
     {
         AudioEngine engine;
         engine.loadClientCompSettings();
-        const QVector<Stage> chosen{Stage::Eq, Stage::Comp, Stage::Tube,
+        const QVector<Stage> chosen{Stage::Eq, Stage::Cfc, Stage::Comp, Stage::Tube,
                                     Stage::Enh, Stage::Reverb};
         QCOMPARE(engine.txChainStages(), chosen);
     }
@@ -653,42 +660,117 @@ void TxChainSettingsTest::theTailIsOnlyWhatTheStageHoldsNow()
         AudioEngineRatesTestAccess::capture(engine, stereoTone48k(480, 1000.0));
     };
     capture();
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);  // off
+    QCOMPARE(engine.txVoiceTailMs(), 0);  // off
     engine.setClientClarityTxEnabled(true);
     capture();
-    QCOMPARE(engine.clientClarityTxTailMs(), 60);  // 55.9 ms
+    QCOMPARE(engine.txVoiceTailMs(), 60);  // 55.9 ms
     // Standing by: the mode, the filter, or the radio has the function.
     engine.setTxVoiceMode(false);
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
     engine.setTxVoiceMode(true);
     engine.setTxAudioPassband(100, 8000);
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
     engine.setTxAudioPassband(100, 2900);
     TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
     processor.setRadioHeldFunctions(0xFF);
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
     processor.setRadioHeldFunctions(0);
-    QCOMPARE(engine.clientClarityTxTailMs(), 60);
+    QCOMPARE(engine.txVoiceTailMs(), 60);
     // The microphone is not what transmits.
     engine.setDaxTxMode(true);
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
     engine.setDaxTxMode(false);
     engine.setRadeMode(true);
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
     engine.setRadeMode(false);
     capture();
-    QCOMPARE(engine.clientClarityTxTailMs(), 60);
+    QCOMPARE(engine.txVoiceTailMs(), 60);
     QTest::qWait(260);  // no capture any more
-    QCOMPARE(engine.clientClarityTxTailMs(), 0);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
 }
 
-void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
+void TxChainSettingsTest::theTailCoversTheCfcWhileItRuns()
 {
     AudioEngine engine;
     QCOMPARE(engine.loadClientClarityData(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
              AudioEngine::ClarityData::Ready);
     engine.setTxVoiceMode(true);
+    engine.setTxAudioPassband(100, 2900);
+    const auto capture = [&engine](int blocks = 1) {
+        for (int i = 0; i < blocks; ++i) {
+            AudioEngineRatesTestAccess::capture(engine, stereoTone48k(480, 1000.0));
+        }
+    };
+    ClientCfc* cfc = engine.clientCfcTx();
+    cfc->setEnabled(false);
+    engine.setClientClarityTxEnabled(false);
+    capture();
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+    cfc->setEnabled(true);
+    capture();
+    QCOMPARE(engine.txVoiceTailMs(), 50);  // 2048: 42.7 ms
     engine.setClientClarityTxEnabled(true);
+    capture();
+    QCOMPARE(engine.txVoiceTailMs(), 100);  // with AetherVoice: 98.6 ms, rounded once
+    // AetherVoice standing by leaves the CFC's part, and the other way round.
+    engine.setTxAudioPassband(100, 8000);
+    QCOMPARE(engine.txVoiceTailMs(), 50);
+    engine.setTxAudioPassband(100, 2900);
+    TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    processor.setRadioHeldFunctions(1u << txIndex(TxVoiceFunction::Cfc));
+    QCOMPARE(engine.txVoiceTailMs(), 60);
+    processor.setRadioHeldFunctions(0);
+    // The FFT size that really runs, up to the slowest.
+    for (const auto& [size, tail] : {std::pair{4096, 150}, {8192, 230}, {16384, 400}}) {
+        cfc->setFftSize(size);
+        cfc->reset();
+        capture();
+        QCOMPARE(engine.txVoiceTailMs(), tail);
+        QVERIFY(tail <= TxOffDelaySettings::kMaxVoiceTailMs);
+    }
+    engine.setClientClarityTxEnabled(false);
+    QCOMPARE(engine.txVoiceTailMs(), 350);
+    // The same scope as AetherVoice's.
+    engine.setTxVoiceMode(false);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+    engine.setTxVoiceMode(true);
+    engine.setDaxTxMode(true);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+    engine.setDaxTxMode(false);
+    engine.setRadeMode(true);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+    engine.setRadeMode(false);
+    capture();
+    QCOMPARE(engine.txVoiceTailMs(), 350);
+    engine.setTxBypassed(true);
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+    engine.setTxBypassed(false);
+    QTest::qWait(260);  // no capture any more
+    QCOMPARE(engine.txVoiceTailMs(), 0);
+}
+
+void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt_data()
+{
+    QTest::addColumn<bool>("aetherVoice");
+    QTest::addColumn<int>("fftSize");
+    QTest::newRow("AetherVoice") << true << 0;
+    QTest::newRow("CFC") << false << 2048;
+    QTest::newRow("CFC, 4096") << false << 4096;
+    QTest::newRow("both") << true << 2048;
+}
+
+void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
+{
+    QFETCH(bool, aetherVoice);
+    QFETCH(int, fftSize);
+    AudioEngine engine;
+    QCOMPARE(engine.loadClientClarityData(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
+             AudioEngine::ClarityData::Ready);
+    engine.setTxVoiceMode(true);
+    engine.clientCfcTx()->setEnabled(fftSize > 0);
+    engine.clientCfcTx()->setFftSize(std::max(fftSize, 2048));
+    engine.clientCfcTx()->reset();
+    engine.setClientClarityTxEnabled(aetherVoice);
     engine.setClientClarityTxPercent(0);  // the whole delay, without the test network's gains
     engine.setTransmitting(true);
     std::vector<float> sent;  // 24 kHz, what goes to the radio
@@ -720,7 +802,7 @@ void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
     const double voice = level(1000.0, 40);
     QVERIFY(voice > 0.1);
     // Released: the operator goes on talking, on another note.
-    const int tail = engine.clientClarityTxTailMs();
+    const int tail = engine.txVoiceTailMs();
     engine.setTxMicHeld(true);
     say(1900.0, tail - 20);
     QVERIFY(level(1000.0, 30) > 0.8 * voice);  // the last word is still coming out
@@ -793,6 +875,60 @@ void TxChainSettingsTest::theCeilingHoldsInTheRealAudio()
           10.0 * std::log10(energy / static_cast<double>(count)));
     QVERIFY(peak > 0.7 * ceiling);
     QVERIFY(peak < 1.012 * ceiling && -low < 1.012 * ceiling);  // 0.1 dB, the rate converter's
+}
+
+void TxChainSettingsTest::cfcSettingsRoundTrip()
+{
+    const std::vector<ClientCfc::Band> bands{{150.0f, 2.0f, -3.0f}, {900.0f, 8.0f, 1.5f},
+                                             {2500.0f, 12.0f, 4.0f}};
+    {
+        AudioEngine engine;
+        ClientCfc* cfc = engine.clientCfcTx();
+        QVERIFY(cfc);
+        cfc->setEnabled(true);
+        cfc->setFftSize(4096);
+        cfc->setPrecompDb(3.5f);
+        cfc->setPostEqEnabled(true);
+        cfc->setPostGainDb(-2.0f);
+        cfc->setBands(bands);
+        engine.saveClientCfcSettings();
+    }
+    AudioEngine reloaded;
+    ClientCfc* cfc = reloaded.clientCfcTx();
+    QVERIFY(cfc->isEnabled());
+    QCOMPARE(cfc->fftSize(), 4096);
+    QCOMPARE(cfc->precompDb(), 3.5f);
+    QVERIFY(cfc->postEqEnabled());
+    QCOMPARE(cfc->postGainDb(), -2.0f);
+    QVERIFY(cfc->bands() == bands);
+}
+
+void TxChainSettingsTest::cfcSettingsRejectMalformedAndClampRanges()
+{
+    AppSettings::instance().setValue("ClientCfcTx", "{not json");
+    {
+        AudioEngine engine;
+        QVERIFY(!engine.clientCfcTx()->isEnabled());
+        QVERIFY(engine.clientCfcTx()->bands() == ClientCfc::defaultBands());
+    }
+    AppSettings::instance().setValue(
+        "ClientCfcTx",
+        QStringLiteral(R"({"fftSize":999999,"precompDb":80,"postGainDb":-80,"enabled":"yes",)"
+                       R"("bands":[{"hz":1,"compDb":99,"eqDb":-99},{"hz":50000,"compDb":-5,"eqDb":99}]})"));
+    AudioEngine engine;
+    ClientCfc* cfc = engine.clientCfcTx();
+    QCOMPARE(cfc->fftSize(), ClientCfc::kMaxFftSize);
+    QCOMPARE(cfc->precompDb(), ClientCfc::kMaxPrecompDb);
+    QCOMPARE(cfc->postGainDb(), -ClientCfc::kMaxPostGainDb);
+    QVERIFY(!cfc->isEnabled());  // "yes" is not a bool
+    const std::vector<ClientCfc::Band> expected{{ClientCfc::kMinHz, ClientCfc::kMaxCompDb, -ClientCfc::kMaxEqDb},
+                                                {ClientCfc::kMaxHz, 0.0f, ClientCfc::kMaxEqDb}};
+    QVERIFY(cfc->bands() == expected);
+
+    // Saved when 1024 was the minimum and the default: loads as 2048.
+    AppSettings::instance().setValue("ClientCfcTx", QStringLiteral(R"({"fftSize":1024})"));
+    AudioEngine older;
+    QCOMPARE(older.clientCfcTx()->fftSize(), 2048);
 }
 
 int main(int argc, char** argv)

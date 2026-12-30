@@ -210,14 +210,14 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 AetherSDR prepares an HL2's transmit audio on your computer, and with the PC mic
 that audio runs about 0.1 s behind your voice. When you release PTT, the radio
 unkeys at once and about the last 90 ms of your voice is not sent. This happens
-with [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) on or off:
-AetherSDR holds transmit about 60 ms longer while AetherVoice is working, but
-that covers only the delay AetherVoice adds.
+with AetherTX's [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) and
+[CFC](./aetherial-audio.md#cfc-aethertx) on or off: AetherSDR holds transmit
+longer while they are working, but that covers only the delay they add.
 
 If the end of your last word is cut, set **TX Off Delay (ms):** in
 **Settings → Radio Setup... → Transmit** to **100**. In a test with a simulated
 HL2, that kept the radio keyed long enough for the audio already in AetherSDR to
-go out, with AetherVoice on and off. A microphone or sound system that adds its own
+go out, with those stages on and off. A microphone or sound system that adds its own
 delay can need more. Your PC mic stays live during the 100 ms. The setting
 applies to voice modes and to PTT that AetherSDR handles, and to every radio you
 use on this computer; see [TX off delay](./tx-controls.md#tx-off-delay).
@@ -237,7 +237,7 @@ The rows are in the order the radio runs them:
 
 A gauge for the radio's EQ, leveler and CFC appears beside its row while that stage is on. It shows a reading only while you transmit. The compressor's reading is the P/CW applet's **Compression** gauge.
 
-**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW. TCI audio in USB counts as voice: digital modes sent over TCI (FT8 from WSJT-X, for example) get the radio's stages unless the rig is in DIGU or DIGL. The voice keyer and QSO playback never get them.
+**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, CFC, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW. TCI audio in USB counts as voice: digital modes sent over TCI (FT8 from WSJT-X, for example) get the radio's stages unless the rig is in DIGU or DIGL. The voice keyer and QSO playback never get them.
 
 AetherTX's [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) counts as both the phase rotation and the compressor: while it is on, **ROT** and **COMP** stay off for your microphone. **EQ**, **LVLR** and **CFC** would still run after it and undo part of its work, so its page asks you to switch them off.
 

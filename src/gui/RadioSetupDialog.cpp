@@ -2998,6 +2998,8 @@ QWidget* RadioSetupDialog::buildTxTab()
                 "With a mic on the radio (MIC, BAL, LINE, ACC), AetherSDR cannot mute it: "
                 "your mic stays live for the whole delay, and anything you say during it "
                 "goes on the air.\n"
+                "While AetherTX's AetherVoice or CFC is on, AetherSDR adds their own delay "
+                "by itself, also at 0, with the mic silent.\n"
                 "Applies to PTT handled by AetherSDR: MOX, keyboard, serial-port "
                 "footswitch, RC-28 and TCI hardware PTT. A footswitch or mic PTT wired to the radio "
                 "unkeys at the radio and cannot be delayed from here.\n"

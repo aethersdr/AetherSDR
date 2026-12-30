@@ -440,7 +440,7 @@ void TxAetherVoiceUiTest::mainWindowFeedsIt()
     const QString main = source("/src/gui/MainWindow.cpp");
     QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txAetherVoiceAllowed( txMode,")));
     QVERIFY(main.contains(QStringLiteral(
-        "setVoiceTailGetter( [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; })")));
+        "setVoiceTailGetter( [this] { return m_audio ? m_audio->txVoiceTailMs() : 0; })")));
     QVERIFY(main.contains(QStringLiteral(
         "&AetherialAudioStrip::radioProcessorOffRequested, this, [this] { "
         "if (m_radioModel.isConnected()) { "

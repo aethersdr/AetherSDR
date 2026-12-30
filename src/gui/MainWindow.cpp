@@ -105,6 +105,7 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
 #include "AetherialAudioStrip.h"
 #include "StripFinalOutputPanel.h"
 #include "ClientChainApplet.h"
@@ -1361,7 +1362,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
     m_radioModel.transmitModel().setTxOffDelayMs(TxOffDelaySettings::delayMs());
     m_radioModel.transmitModel().setVoiceTailGetter(
-        [this] { return m_audio ? m_audio->clientClarityTxTailMs() : 0; });
+        [this] { return m_audio ? m_audio->txVoiceTailMs() : 0; });
     // QUIN chip flash via signal hop — see TransmitModel::quindarActiveChanged.
     // Strip is created lazily; the lambda checks for existence each fire so
     // we don't need to re-connect when the strip pops up.
@@ -3202,6 +3203,10 @@ void MainWindow::onTxChainStageEnabledChanged(
     } else if (stage == AudioEngine::TxChainStage::Reverb) {
         if (m_appletPanel->clientReverbApplet())
             m_appletPanel->clientReverbApplet()->refreshEnableFromEngine();
+    } else if (stage == AudioEngine::TxChainStage::Cfc) {
+        if (m_appletPanel->clientCfcApplet()) {
+            m_appletPanel->clientCfcApplet()->refreshEnableFromEngine();
+        }
     }
     // Cross-paint: nudge whichever chain widget didn't initiate the
     // change.  Engine state is the source of truth — both widgets read

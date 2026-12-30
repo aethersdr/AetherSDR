@@ -112,18 +112,21 @@ were tuned for SSB only.
 
 ## Releasing PTT
 
-The last word is still inside the stage when the operator releases PTT. The phone
+The last word is still inside the stage, and the CFC's, when the operator releases PTT. The phone
 TX off delay in `TransmitModel::requestPttOff()` holds the unkey for it; there is
-no second mechanism. `AudioEngine::clientClarityTxTailMs()` gives the stage's own
-delay in whole 10 ms (60), and 0 unless microphone audio is going through it
-right now. At each release of the operator's PTT (`Mox`, `Footswitch`; not TCI,
+no second mechanism. `AudioEngine::txVoiceTailMs()` sums the delays of the two
+stages that run (`TxVoiceProcessor::voiceStageDelayFrames()`): 55.9 ms for
+AetherVoice and the CFC's FFT size, 42.7 ms at 2048. The sum is rounded up to
+10 ms once, so 60, 50 and 100 for both. It is 0 unless microphone audio is going
+through them right now, and leaves out a CFC that the radio holds. At each release of the operator's PTT (`Mox`, `Footswitch`; not TCI,
 DAX, CAT or WSPR) with the PC mic in a voice mode, the hold becomes
 
 `max(off delay, min(off delay, 300 ms) + tail)`
 
-capped at 200 ms of tail. The tail covers this stage only. On a Hermes-Lite 2 the
+capped at 400 ms of tail, which the largest CFC FFT (16384) with AetherVoice
+just reaches. The tail covers these two stages only. On a Hermes-Lite 2 the
 backend's own microphone-to-EP2 delay (about 96 ms, measured against hpsdrsim) is
-not held for, with the stage on or off; the user guide tells operators to set a
+not held for, with the stages on or off; the user guide tells operators to set a
 100 ms off delay when the last word is cut.
 
 The mic is silent once the operator's own part is over, at once when there is

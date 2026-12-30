@@ -13,6 +13,7 @@
 #include "StripPuduPanel.h"
 #include "StripReverbPanel.h"
 #include "StripAetherVoicePanel.h"
+#include "StripCfcPanel.h"
 #include "StripTubePanel.h"
 #include "StripWaveformPanel.h"
 #include "StripFinalOutputPanel.h"
@@ -22,6 +23,7 @@
 #include "core/ClientEq.h"
 #include "core/ClientPudu.h"
 #include "core/ClientReverb.h"
+#include "core/ClientCfc.h"
 #include "core/ClientTube.h"
 
 #include <QAccessible>
@@ -66,6 +68,7 @@ AudioEngine::TxChainStage toChainStage(AetherialAudioStrip::Stage s)
         case AetherialAudioStrip::Tube:   return AudioEngine::TxChainStage::Tube;
         case AetherialAudioStrip::Enh:    return AudioEngine::TxChainStage::Enh;
         case AetherialAudioStrip::Reverb: return AudioEngine::TxChainStage::Reverb;
+        case AetherialAudioStrip::Cfc:    return AudioEngine::TxChainStage::Cfc;
         default:                          return AudioEngine::TxChainStage::None;
     }
 }
@@ -80,6 +83,7 @@ AetherialAudioStrip::Stage fromChainStage(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return AetherialAudioStrip::Tube;
         case AudioEngine::TxChainStage::Enh:    return AetherialAudioStrip::Enh;
         case AudioEngine::TxChainStage::Reverb: return AetherialAudioStrip::Reverb;
+        case AudioEngine::TxChainStage::Cfc:    return AetherialAudioStrip::Cfc;
         case AudioEngine::TxChainStage::None:   return AetherialAudioStrip::StageCount;
     }
     // No default: a new stage must be mapped above, or -Wswitch says so.
@@ -207,11 +211,14 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     connect(m_aetherVoice, &StripAetherVoicePanel::radioProcessorOffRequested,
             this, &AetherialAudioStrip::radioProcessorOffRequested);
     m_waveform    = new StripWaveformPanel    (m_audio, this, StageLook::Light);
+    m_cfc         = new StripCfcPanel         (m_audio, this);
     m_finalOutput = new StripFinalOutputPanel (m_audio, this);
 
     // In chain order, which is also the order the signal meets them.
     addStage(Tube,    QStringLiteral("Tube"),       makeStagePage(m_tube));
     addStage(Eq,      QStringLiteral("EQ"),         makeStagePage(m_eq));
+    addStage(Cfc,     QStringLiteral("CFC"),        makeStagePage(m_cfc));
+    m_tabs->setStageHint(Cfc, StripCfcPanel::purpose());
     addStage(Comp,    QStringLiteral("Compressor"), makeStagePage(m_comp));
     addStage(Enh,     QStringLiteral("Exciter"),    makeStagePage(m_pudu));
     addStage(Reverb,  QStringLiteral("Reverb"),     makeStagePage(m_reverb));
@@ -345,6 +352,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     if (m_tube)        m_tube->showForTx();
     if (m_pudu)        m_pudu->showForTx();
     if (m_reverb)      m_reverb->showForTx();
+    if (m_cfc)         m_cfc->showForTx();
     if (m_finalOutput) m_finalOutput->showForTx();
     if (m_waveform)    m_waveform->showForTx();
 
@@ -353,7 +361,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
                            static_cast<QWidget*>(m_comp),
                            static_cast<QWidget*>(m_tube),
                            static_cast<QWidget*>(m_pudu),
-                           static_cast<QWidget*>(m_reverb)}) {
+                           static_cast<QWidget*>(m_reverb),
+                           static_cast<QWidget*>(m_cfc)}) {
         tidyEmbeddedPanel(panel);
     }
     // The Final Output page stacks two. The tab names the first; the second
@@ -393,6 +402,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_comp->showForTx();
     m_pudu->showForTx();
     m_reverb->showForTx();
+    m_cfc->showForTx();
     m_waveform->showForTx();
     m_finalOutput->showForTx();
 
@@ -427,6 +437,7 @@ bool AetherialAudioStrip::stageEnabled(Stage stage) const
         case AetherVoice:
             return m_audio->clientClarityTxEnabled()
                 && m_audio->clientClarityTxData() == AudioEngine::ClarityData::Ready;
+        case Cfc:    return m_audio->clientCfcTx()    && m_audio->clientCfcTx()->isEnabled();
         default:     return false;
     }
 }
@@ -462,6 +473,12 @@ void AetherialAudioStrip::setStageEnabled(Stage stage, bool on)
             break;
         case AetherVoice:
             m_audio->setClientClarityTxEnabled(on);
+            break;
+        case Cfc:
+            if (auto* c = m_audio->clientCfcTx()) {
+                c->setEnabled(on);
+                m_audio->saveClientCfcSettings();
+            }
             break;
         default:
             break;
@@ -692,6 +709,7 @@ void AetherialAudioStrip::refreshAllPanelsFromEngine()
     if (m_pudu)   m_pudu->syncControlsFromEngine();
     if (m_reverb) m_reverb->syncControlsFromEngine();
     if (m_aetherVoice) m_aetherVoice->syncControlsFromEngine();
+    if (m_cfc)    m_cfc->syncControlsFromEngine();
     if (m_waveform)    m_waveform->syncControlsFromEngine();
     if (m_finalOutput) m_finalOutput->syncControlsFromEngine();
     if (m_tabs)   m_tabs->refreshFromHost();

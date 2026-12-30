@@ -73,6 +73,7 @@ class ClientPuduMonitor;
 class ClientClarity;
 struct ClarityLive;
 class ClientReverb;
+class ClientCfc;
 class ClientFinalLimiter;
 class ClientTxTestTone;
 class RxClientEffects;
@@ -521,6 +522,7 @@ public:
     // Client-side TX reverb — Freeverb-based room/hall effect, final
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
+    ClientCfc* clientCfcTx() { return m_clientCfcTx.get(); }
 
     // AetherTX's AetherVoice stage (ClientClarity), after the chain and ahead
     // of Final Output. The UI goes through these, not the stage's own header.
@@ -545,10 +547,11 @@ public:
     bool clientClarityTxCoversPassband() const;
     // Its delay while it runs, in ms; 0 while it cannot.
     double clientClarityTxDelayMs() const;
-    // What is still inside it when the operator stops talking: its delay in
-    // whole 10 ms while microphone audio is going through it, otherwise 0 (off,
-    // standing by, RADE, DAX, no capture).
-    int clientClarityTxTailMs() const;
+    // What the CFC and AetherVoice still hold when the operator stops talking:
+    // the delays of those that run, summed, in whole 10 ms, while microphone
+    // audio is going through them; otherwise 0 (off, standing by, held by the
+    // radio, RADE, DAX, no voice mode, no capture).
+    int txVoiceTailMs() const;
     // Whether the transmit slice is in a voice mode
     // (TxVoiceProcessor::setVoiceMode). Any thread.
     void setTxVoiceMode(bool voice);
@@ -627,6 +630,7 @@ public:
         Tube   = 5,
         Enh    = 6,   // PUDU slot
         Reverb = 7,
+        Cfc    = 8,   // WDSP CFC multiband compressor (RFC #4836)
     };
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
@@ -761,6 +765,10 @@ public:
     // emits clientClarityStateChanged().
     void loadClientClaritySettings();
     void saveClientClaritySettings();
+    // Client-side TX CFC, one nested-JSON key (ClientCfcJson). Save emits
+    // clientCfcStateChanged().
+    void loadClientCfcSettings();
+    void saveClientCfcSettings();
     void loadClientFinalLimiterSettings();
     void saveClientFinalLimiterSettings() const;
     // Aetherial Tube Pre-Amp TX state — nested-JSON shape under one key
@@ -1055,6 +1063,8 @@ signals:
     void clientReverbStateChanged();
     // The AetherVoice stage's settings, voice mode or data changed.
     void clientClarityStateChanged();
+    // Fired by saveClientCfcSettings(): the CFC panel and applet refresh.
+    void clientCfcStateChanged();
 
 private slots:
     void onTxAudioReady();
@@ -1662,6 +1672,7 @@ private:
     std::unique_ptr<ClientReverb> m_clientReverbTx;
     std::unique_ptr<ClientClarity> m_clientClarityTx;
     ClarityData m_clientClarityData{ClarityData::Missing};
+    std::unique_ptr<ClientCfc> m_clientCfcTx;
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;

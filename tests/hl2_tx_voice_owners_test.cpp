@@ -30,11 +30,14 @@
 //            TxVoiceProcessor passes its one snapshot, never a second read
 //   T-OWN-11 no TX filter-loss pair for a window in which a radio stage ran on any
 //            block, nor for the window after it (a release mid-window)
+//   T-OWN-12 the strip's CFC is the radio's CFC: whichever owns the function at
+//            the over's start runs, the other does not, and never both
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
 #include "core/AudioEngine.h"
 #include "core/ClientClarity.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/TxVoiceProcessor.h"
@@ -584,6 +587,77 @@ void ownClarity()
     r.tx.reset();
 }
 
+// ---- T-OWN-12: the strip's CFC and the radio's: one of the two, never both ------
+
+void ownCfc(AudioEngine& audio)
+{
+    ClientCfc cfc;
+    cfc.setPrecompDb(12.0f);
+    TxVoiceProcessor strip, plain;
+    TxVoiceProcessor::Processors p;
+    p.cfc = &cfc;
+    strip.setProcessors(p);
+    check(strip.prepare(24000, 4096) && plain.prepare(24000, 4096), "T-OWN-12: strips prepared");
+    strip.setStageOrder(audio.txChainPackedForTest());
+    plain.setStageOrder(audio.txChainPackedForTest());
+    int blk = 0;
+    // One 20 ms block through both; whether they sound the same.
+    const auto step = [&] {
+        QByteArray a(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        auto* x = reinterpret_cast<qint16*>(a.data());
+        for (int i = 0; i < 480; ++i) {
+            const double t = (blk * 480 + i) / 24000.0;
+            x[2 * i] = x[2 * i + 1] = static_cast<qint16>(6000.0 * std::sin(2.0 * M_PI * 900.0 * t));
+        }
+        ++blk;
+        QByteArray b = a;
+        strip.processCapturedInt16(a);
+        plain.processCapturedInt16(b);
+        return a == b;
+    };
+    int both = 0;
+    Rig r(allWanted());
+    const auto over = [&](int blocks) {
+        bool same = true;
+        for (int n = 0; n < blocks; ++n) {
+            same = step() && same;
+            r.feed(TxAudioSource::Microphone, strip.lastStripFacts());
+            both += on(r.applied(), F::Cfc) && strip.lastStripFacts().ran(F::Cfc);
+            strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+        }
+        return same;
+    };
+    const auto endOver = [&] {
+        r.tx.reset();
+        strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+        strip.reset();
+        plain.reset();
+    };
+
+    cfc.setEnabled(true);
+    over(4);
+    check(strip.lastStripFacts().ran(F::Cfc) && !on(r.owned(), F::Cfc) && on(r.owned(), F::Leveler),
+          "T-OWN-12: the strip's CFC on at the over's start -> the radio runs none");
+    check(strip.latencyFrames() == plain.latencyFrames() + 2048, "T-OWN-12: ... with its delay");
+    endOver();
+
+    cfc.setEnabled(false);
+    over(2);
+    check(on(r.owned(), F::Cfc), "T-OWN-12: off at the over's start -> the radio runs its own");
+    cfc.setEnabled(true);  // the operator, mid-over
+    check(over(6) && strip.lastStripFacts().suppressed(F::Cfc) && !strip.lastStripFacts().ran(F::Cfc),
+          "T-OWN-12: switched on mid-over, it waits for the next one, byte for byte as off");
+    check(strip.latencyFrames() == plain.latencyFrames(),
+          "T-OWN-12: ... and its delay is not in the latency, so nor in the PTT hold");
+    endOver();
+
+    over(4);
+    check(strip.lastStripFacts().ran(F::Cfc) && !on(r.owned(), F::Cfc),
+          "T-OWN-12: at the next over it runs and the radio's does not");
+    check(both == 0, "T-OWN-12: the two never ran on one block");
+    endOver();
+}
+
 // ---- T-OWN-8: a mid-over release ramps ------------------------------------------
 
 void ownRamp()
@@ -879,6 +953,7 @@ int main(int argc, char** argv)
         ownModemTagged(audio, authority);
         ownBypass(audio);
         ownHold(audio);
+        ownCfc(audio);
     ownClarity();
     }
 

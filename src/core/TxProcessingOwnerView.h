@@ -29,11 +29,12 @@ struct TxProcessingOwnerView {
 };
 
 // What the AetherTX strip would run on microphone audio now, as the policy's
-// `aetherTxRunning` (bit txIndex(f)): its EQ, ClientComp's phase rotator, and
-// its compression (enabled, or drive into the limiter). Leveler, CFC and CESSB
-// have no strip stage.
+// `aetherTxRunning` (bit txIndex(f)): its EQ, ClientComp's phase rotator, its
+// compression (enabled, or drive into the limiter), and its CFC. Leveler and
+// CESSB have no strip stage.
 constexpr std::uint8_t aetherTxRunningMask(bool eqEnabled, int rotatorStages, bool compEnabled,
-                                           float driveDb, bool limiter) noexcept
+                                           float driveDb, bool limiter,
+                                           bool cfcEnabled) noexcept
 {
     std::uint8_t m = 0;
     if (eqEnabled)
@@ -42,6 +43,8 @@ constexpr std::uint8_t aetherTxRunningMask(bool eqEnabled, int rotatorStages, bo
         m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::PhaseRotator)));
     if (aetherTxCompressorRunning(compEnabled, driveDb, limiter))
         m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::Compressor)));
+    if (cfcEnabled)
+        m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::Cfc)));
     return m;
 }
 
