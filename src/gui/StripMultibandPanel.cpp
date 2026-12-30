@@ -169,7 +169,6 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     knobs->setSpacing(kKnobGap);
     m_amount = new LightKnob(QString());
     setUpAmountKnob(*m_amount);
-    knobs->addWidget(m_amount, 1);
     for (int b = 0; b < kBands; ++b) {
         BandControls& c = m_bands[static_cast<std::size_t>(b)];
         const QString name = MultibandView::bandName(b);
@@ -254,6 +253,7 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
             m_view->syncSettings();
         });
     }
+    knobs->addWidget(m_amount, 1);  // all bands', so after the bracketed five
     choice->addWidget(m_switches, 2);
     m_switches->setFixedHeight(22);
     left->addLayout(choice);
@@ -441,7 +441,7 @@ void StripMultibandPanel::paintEvent(QPaintEvent* ev)
     const double from = knobs.front()->x() + 4.0;
     const double to = knobs.back()->geometry().right() - 4.0;
     p.drawLine(QPointF(x, top), QPointF(x, y));
-    p.drawLine(QPointF(std::min(from, x), y), QPointF(to, y));
+    p.drawLine(QPointF(from, y), QPointF(to, y));
     p.drawLine(QPointF(from, y), QPointF(from, y + 3.0));
     p.drawLine(QPointF(to, y), QPointF(to, y + 3.0));
 }

@@ -1811,6 +1811,22 @@ void TxShowcaseUiTest::theMultibandsControlsAreTheSame()
     turn(QStringLiteral("Amount"), 0.0f, 100.0f, Mb::kDefaultAmountPercent, 7.0f,
          [&] { return m.dsp.amountPercent(); });
 
+    // Amount is every band's, so it lies outside the line around the band's five:
+    // that line starts left of every band button and never crosses Amount.
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    const auto* amount = knobNamed(m.page, QStringLiteral("Amount"));
+    for (int b = 0; b < Mb::kBands; ++b) {
+        const QString name = MultibandView::bandName(b);
+        auto* pick = m.button(name + QStringLiteral(" band settings"));
+        pick->click();
+        const int middle = pick->mapTo(&m.page, pick->rect().center()).x();
+        const auto* first = knobNamed(m.page, name + QStringLiteral(" threshold"));
+        const auto* last = knobNamed(m.page, name + QStringLiteral(" makeup"));
+        QVERIFY(first->x() < middle && middle < last->geometry().right());
+        QVERIFY(last->geometry().right() < amount->x());
+    }
+
     // The output gain, on the meter as the Compressor's makeup.
     auto* out = m.page.findChild<ClientCompMeter*>();
     auto* a11y = QAccessible::queryAccessibleInterface(out);

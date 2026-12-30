@@ -382,9 +382,9 @@ dB. Drag a line between two parts to move the crossover, or click its frequency
 under the picture and type one (900, 900 Hz and 2.4k all work; Enter sets it,
 Esc leaves it as it was). Drag a dashed line to move that band's threshold.
 
-The knobs are laid out as on the Compressor. **Amount** is for all four bands.
-The other five are for the band you choose with the buttons under the picture or
-by clicking its part; a line leads from that button to them. The handle on the
+The knobs are laid out as on the Compressor. **Amount**, on the right,
+is for all four bands. The other five are for the band you choose with the buttons
+under the picture or by clicking its part; a line leads from that button to them. The handle on the
 **Out** meter is the output level.
 
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
