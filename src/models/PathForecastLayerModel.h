@@ -54,6 +54,7 @@ public:
     bool keepsHistory() const;
     void setKeepsHistory(bool on);
     QFuture<bool> deleteHistory();
+    void lookAtHistory();  // for what other running copies of the app did to it
     QString historyProblem() const;  // in words; empty if there is none
 
     void setPropForecast(PropForecastClient* client);  // may be null

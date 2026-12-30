@@ -82,8 +82,9 @@ struct PathReportFile {
 // file is open only during a call, and a save adds only what was newly observed,
 // so two running copies of the app can share it. Each deletion gets a number in
 // the file. A copy looks at it before it takes anything in, so what it holds
-// when it finds a new number is from before that deletion, and is dropped. No
-// clock can tell: reports carry the time of their signal, not of their arrival.
+// when it finds a new number is from before that deletion, and is dropped. What
+// still waited for its turn then is told by when it was received, see uptime().
+// The time in a report cannot tell: that is the time of the signal.
 class PathReportStore {
 public:
     enum class AddResult { Rejected, Duplicate, Merged, Added };
@@ -100,10 +101,18 @@ public:
 
     static QString defaultFilePath();
 
-    // The same report delivered twice changes nothing. Also prunes.
-    AddResult addReport(const PathReport& report, qint64 nowEpochSeconds);
-    // False for a minute that is out of range or not valid.
-    bool addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds);
+    // Nanoseconds on a clock that all programs on this computer share. It never
+    // goes back and does not follow the time of day, but starts again at a boot.
+    static qint64 uptime();
+
+    // The same report delivered twice changes nothing. Also prunes. `received` is
+    // the uptime() of its arrival: one from before the last deletion is rejected.
+    AddResult addReport(const PathReport& report, qint64 nowEpochSeconds,
+                        qint64 received = uptime());
+    // False for a minute that is out of range, not valid or from before the last
+    // deletion.
+    bool addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds,
+                     qint64 received = uptime());
     void prune(qint64 nowEpochSeconds);
     // Deletes the history from memory and from disk, damaged copies included.
     bool clear(QString* error = nullptr);
@@ -113,9 +122,11 @@ public:
     // false is never overwritten: the next save() first renames a damaged one,
     // and fails if it cannot be read or is from a newer version.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
-    // Before load(): what is wrong with the file, as far as its header tells.
+    // What is wrong with the file, without load(). Reads only its header, or all
+    // of it if something was wrong before.
     void inspectFile(QString* error = nullptr);
-    // Notices that another copy of the app deleted the history.
+    // Notices that another copy of the app deleted the history or replaced a file
+    // that this one could not use.
     void refresh();
     qint64 deletion() const { return m_deletion; }  // the last one known; 0: none
     // Deletes what is past its time from disk, reports and damaged files alike.
@@ -177,6 +188,7 @@ private:
     bool inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const;
     PathReportFile::State read(QString* error);
     bool readRows(SqliteFile& db);
+    bool isDeleted(qint64 received) const;
     // False if the file cannot say. Drops everything if there was a deletion.
     bool reconcile(SqliteFile& db);
     bool write(QString* error);
@@ -198,6 +210,7 @@ private:
     bool m_loaded{false};
     bool m_reread{false};    // what is in memory lacks the rows of the file
     qint64 m_deletion{0};
+    qint64 m_deletedAt{0};   // its uptime()
     qint64 m_firstHour{0};   // older ones go; set by prune()
     QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
     QHash<QString, QString> m_modes;  // likewise

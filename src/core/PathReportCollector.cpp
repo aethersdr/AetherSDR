@@ -58,7 +58,7 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
     connect(&m_pruneTimer, &QTimer::timeout, this, [this] { checkFile(); });
     m_pruneTimer.start(kPruneInterval);
     checkFile();
-    lookForDeletion();
+    lookAtFile();
 }
 
 PathReportCollector::~PathReportCollector()
@@ -134,7 +134,7 @@ QFuture<bool> PathReportCollector::deleteHistory()
             setFile({});
         }
         m_deletion.reset();  // this one is announced here
-        lookForDeletion();
+        lookAtFile();
         emit historyChanged(0);
         return cleared;
     });
@@ -180,13 +180,14 @@ void PathReportCollector::onSpot(const PskReporterSpot& spot)
         });
 }
 
-void PathReportCollector::lookForDeletion()
+void PathReportCollector::lookAtFile()
 {
-    m_history.deletion().then(this, [this](qint64 deletion) {
-        if (m_deletion && *m_deletion != deletion) {
+    m_history.status().then(this, [this](const PathReportHistory::Status& status) {
+        setFile(status.file);
+        if (std::exchange(m_deletion, status.deletion).value_or(status.deletion)
+            != status.deletion) {
             emit historyChanged(0);
         }
-        m_deletion = deletion;
     });
 }
 

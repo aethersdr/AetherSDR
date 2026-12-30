@@ -90,7 +90,7 @@ PathForecastLayerModel::PathForecastLayerModel(RadioModel* radio, const QString&
         if (currentHour() != m_issueHour) {
             startForecast();
         }
-        m_collector->lookForDeletion();
+        m_collector->lookAtFile();
     });
     m_historyTimer.setSingleShot(true);
     m_historyTimer.setInterval(kHistorySettle);
@@ -147,6 +147,11 @@ void PathForecastLayerModel::setKeepsHistory(bool on)
 QFuture<bool> PathForecastLayerModel::deleteHistory()
 {
     return m_collector->deleteHistory();
+}
+
+void PathForecastLayerModel::lookAtHistory()
+{
+    m_collector->lookAtFile();
 }
 
 QString PathForecastLayerModel::historyProblem() const

@@ -223,6 +223,9 @@ void PathForecastFeature::setBeaconPower(int dbm)
 void PathForecastFeature::setWindowOpen(bool open)
 {
     m_windowOpen = open;
+    if (open) {
+        m_model->lookAtHistory();
+    }
     // Without the trained forecast there is no such section at all.
     m_controls->setVisible(PathForecastLayerModel::isAvailable());
     applyShown();

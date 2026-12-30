@@ -43,17 +43,18 @@ auto PathReportHistory::post(Work work)
 QFuture<PathReportStore::AddResult> PathReportHistory::add(const PathReport& report,
                                                            qint64 nowEpochSeconds)
 {
-    return post([this, report, nowEpochSeconds] {
+    // Before it waits for its turn: another copy may delete the history meanwhile.
+    return post([this, report, nowEpochSeconds, received = PathReportStore::uptime()] {
         load();
-        return m_store.addReport(report, nowEpochSeconds);
+        return m_store.addReport(report, nowEpochSeconds, received);
     });
 }
 
 void PathReportHistory::addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds)
 {
-    m_thread.start([this, coverage, nowEpochSeconds] {
+    m_thread.start([this, coverage, nowEpochSeconds, received = PathReportStore::uptime()] {
         load();
-        m_store.addCoverage(coverage, nowEpochSeconds);
+        m_store.addCoverage(coverage, nowEpochSeconds, received);
     });
 }
 
@@ -64,6 +65,9 @@ QFuture<PathReportFile> PathReportHistory::check()
         if (!m_store.pruneFiles(QDateTime::currentSecsSinceEpoch(), &error)) {
             qCWarning(lcPathReportFile) << "could not delete old reports:" << error;
         }
+        if (m_store.file().state != PathReportFile::State::Good) {
+            m_loaded = false;  // another copy may have replaced it
+        }
         if (!m_loaded) {
             m_store.inspectFile(&error);
         }
@@ -71,11 +75,11 @@ QFuture<PathReportFile> PathReportHistory::check()
     });
 }
 
-QFuture<qint64> PathReportHistory::deletion()
+QFuture<PathReportHistory::Status> PathReportHistory::status()
 {
     return post([this] {
         m_store.refresh();
-        return m_store.deletion();
+        return Status{m_store.deletion(), m_store.file()};
     });
 }
 

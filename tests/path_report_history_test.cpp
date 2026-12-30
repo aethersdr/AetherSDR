@@ -1,11 +1,26 @@
 #include "core/PathReportHistory.h"
+#include "core/SqliteFile.h"
 
 #include <QDir>
 #include <QFile>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <memory>
+
+namespace AetherSDR {
+
+// Keeps the history's thread busy until `gate` is released.
+class PathReportHistoryTestAccess {
+public:
+    static void hold(PathReportHistory& history, QSemaphore& gate)
+    {
+        history.m_thread.start([&gate] { gate.acquire(); });
+    }
+};
+
+} // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -108,6 +123,65 @@ private slots:
         QVERIFY(!file.saveFailed && !file.keptAs.isEmpty());
         QCOMPARE(files().size(), 2);
         QVERIFY(contents(m_dir->filePath(file.keptAs)) == bytes);
+        PathReportStore store(m_path);
+        QVERIFY(store.load(m_now));
+        QCOMPARE(store.size(), 1);
+    }
+
+    void whatWaitedDuringADeletionIsDeleted()
+    {
+        PathReportHistory waiting(m_path);
+        waiting.add(report(1, m_now), m_now);
+        QVERIFY(!waiting.save().result().saveFailed);
+        PathReportHistory other(m_path);
+        const PathCoverage minute{QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {},
+                                  m_now};
+        QSemaphore gate;
+        PathReportHistoryTestAccess::hold(waiting, gate);
+        const auto old = waiting.add(report(1, m_now), m_now);
+        waiting.addCoverage(minute, m_now);
+        const bool deleted = other.clear().result();
+        const auto fresh = waiting.add(report(2, m_now), m_now);
+        gate.release();
+        QVERIFY(deleted);
+        QCOMPARE(old.result(), PathReportStore::AddResult::Rejected);
+        QCOMPARE(fresh.result(), PathReportStore::AddResult::Added);
+        QVERIFY(!waiting.save().result().saveFailed);
+        SqliteFile db(m_path, SqliteFile::Mode::Existing);
+        SqliteStatement count(db, "SELECT (SELECT count(*) FROM reports),"
+                                  " (SELECT count(*) FROM coverage)");
+        QCOMPARE(count.step(), SqliteStatement::Step::Row);
+        QCOMPARE(count.number(0), 1);
+        QCOMPARE(count.number(1), 0);
+    }
+
+    void savesAgainAfterAnotherCopyDeletedANewerFile_data()
+    {
+        QTest::addColumn<bool>("looksFirst");
+        QTest::newRow("told by looking") << true;
+        QTest::newRow("found by the save") << false;
+    }
+
+    void savesAgainAfterAnotherCopyDeletedANewerFile()
+    {
+        QFETCH(const bool, looksFirst);
+        QVERIFY(SqliteFile(m_path, SqliteFile::Mode::CreateIfMissing)
+                    .exec("PRAGMA user_version=99"));
+        PathReportHistory history(m_path);
+        history.add(report(1, m_now), m_now);
+        QVERIFY(history.save().result().saveFailed);
+        QCOMPARE(SqliteFile(m_path, SqliteFile::Mode::Existing).version(), 99);
+        QCOMPARE(history.status().result().file.state, PathReportFile::State::Newer);
+
+        PathReportHistory other(m_path);
+        QVERIFY(other.clear().result());
+        if (looksFirst) {
+            QCOMPARE(history.status().result().file, PathReportFile{});
+        }
+        QCOMPARE(history.save().result(), PathReportFile{});
+        QCOMPARE(history.add(report(2, m_now), m_now).result(),
+                 PathReportStore::AddResult::Added);
+        QCOMPARE(history.save().result(), PathReportFile{});
         PathReportStore store(m_path);
         QVERIFY(store.load(m_now));
         QCOMPARE(store.size(), 1);

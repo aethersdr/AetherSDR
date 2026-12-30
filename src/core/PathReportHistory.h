@@ -32,8 +32,12 @@ public:
     // collected, and says what is wrong with the file, if anything. Reads none
     // of the reports.
     QFuture<PathReportFile> check();
-    // A number that changes when any running copy of the app deletes the history.
-    QFuture<qint64> deletion();
+    struct Status {
+        qint64 deletion{0};  // changes when any running copy of the app deletes the history
+        PathReportFile file;
+    };
+    // Notices what other running copies did to the file.
+    QFuture<Status> status();
     // Deletes everything saved so far; false if a file could not be removed.
     QFuture<bool> clear();
     // See PathReportStore::forecastHistory(). An empty callsign means the one in
@@ -42,6 +46,8 @@ public:
                                    qint64 issueHour);
 
 private:
+    friend class PathReportHistoryTestAccess;
+
     template <typename Work>
     auto post(Work work);
     void load();

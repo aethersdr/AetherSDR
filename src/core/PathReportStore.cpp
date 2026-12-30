@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <tuple>
 #include <utility>
 
@@ -44,8 +45,8 @@ constexpr const char* kSchema =
     " hour INTEGER NOT NULL, kind INTEGER NOT NULL, band INTEGER NOT NULL,"
     " own_call TEXT NOT NULL, mode TEXT NOT NULL, minutes INTEGER NOT NULL,"
     " PRIMARY KEY(hour, kind, band, own_call, mode));"
-    // The last deletion of the history. Empty if there was none.
-    "CREATE TABLE IF NOT EXISTS deletion(number INTEGER NOT NULL);";
+    // Empty if there was none. `uptime` is PathReportStore::uptime().
+    "CREATE TABLE IF NOT EXISTS last_deletion(number INTEGER NOT NULL, uptime INTEGER NOT NULL);";
 
 // Another running copy may have saved the same hour, so rows are merged.
 constexpr const char* kSaveReport =
@@ -294,8 +295,20 @@ bool PathReportStore::inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const
         && epochSeconds >= nowEpochSeconds - m_retentionDays * 24 * kSecondsPerHour;
 }
 
+qint64 PathReportStore::uptime()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool PathReportStore::isDeleted(qint64 received) const
+{
+    // A deletion ahead of the clock was before the computer started.
+    return received <= m_deletedAt && m_deletedAt <= uptime();
+}
+
 PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
-                                                      qint64 nowEpochSeconds)
+                                                      qint64 nowEpochSeconds, qint64 received)
 {
     if (!inRange(report.epochSeconds, nowEpochSeconds)) {
         return AddResult::Rejected;
@@ -308,6 +321,9 @@ PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
         return AddResult::Rejected;
     }
     refresh();
+    if (isDeleted(received)) {
+        return AddResult::Rejected;
+    }
     prune(nowEpochSeconds);
     const AddResult result = merge(key, value);
     if (result != AddResult::Duplicate) {
@@ -328,7 +344,8 @@ PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
     return result;
 }
 
-bool PathReportStore::addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds)
+bool PathReportStore::addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds,
+                                  qint64 received)
 {
     const QString ownCall = callFrom(coverage.ownCall);
     if (ownCall.isEmpty() || !inRange(coverage.epochSeconds, nowEpochSeconds)) {
@@ -336,6 +353,9 @@ bool PathReportStore::addCoverage(const PathCoverage& coverage, qint64 nowEpochS
     }
     const bool bandKnown = std::ranges::find(kBands, coverage.bandMeters) != kBands.end();
     refresh();
+    if (isDeleted(received)) {
+        return false;
+    }
     prune(nowEpochSeconds);
     m_unsavedCoverage[{coverage.epochSeconds / kSecondsPerHour, static_cast<int>(coverage.kind),
                        bandKnown ? coverage.bandMeters : 0, ownCall, modeFrom(coverage.mode)}]
@@ -437,10 +457,15 @@ bool PathReportStore::clear(QString* error)
     SqliteFile db(m_filePath, SqliteFile::Mode::CreateIfMissing);
     const qint64 number =
         1 + static_cast<qint64>(QRandomGenerator::global()->generate64() >> 2);
-    const QByteArray mark = "INSERT INTO deletion VALUES(" + QByteArray::number(number) + ')';
-    if (!db.isOpen() || !db.exec("PRAGMA secure_delete=ON") || !db.exec("BEGIN IMMEDIATE")
-        || !createSchema(db)
-        || !db.exec("DELETE FROM reports; DELETE FROM coverage; DELETE FROM deletion")
+    if (!db.isOpen() || !db.exec("PRAGMA secure_delete=ON") || !db.exec("BEGIN IMMEDIATE")) {
+        setError(error, db.error());
+        return false;
+    }
+    const qint64 deletedAt = uptime();
+    const QByteArray mark = "INSERT INTO last_deletion VALUES(" + QByteArray::number(number) + ','
+        + QByteArray::number(deletedAt) + ')';
+    if (!createSchema(db)
+        || !db.exec("DELETE FROM reports; DELETE FROM coverage; DELETE FROM last_deletion")
         || !db.exec(mark.constData()) || !db.exec("COMMIT")) {
         setError(error, db.error());
         return false;
@@ -455,6 +480,7 @@ bool PathReportStore::clear(QString* error)
     m_rewrite = false;
     m_reread = false;
     m_deletion = number;
+    m_deletedAt = deletedAt;
     if (gone) {
         m_file = {};
     }
@@ -504,17 +530,19 @@ PathReportFile::State PathReportStore::read(QString* error)
 bool PathReportStore::reconcile(SqliteFile& db)
 {
     qint64 number = 0;
+    qint64 deletedAt = 0;
     {
         // Files of the first builds have no such table.
-        Statement table(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'deletion'");
+        Statement table(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'last_deletion'");
         if (table.step() != Step::Row) {
             return false;
         }
         if (table.number(0) > 0) {
-            Statement last(db, "SELECT number FROM deletion");
+            Statement last(db, "SELECT number, uptime FROM last_deletion");
             const Step result = last.step();
             if (result == Step::Row) {
                 number = last.number(0);
+                deletedAt = last.number(1);
             } else if (result != Step::Done) {
                 return false;
             }
@@ -523,6 +551,7 @@ bool PathReportStore::reconcile(SqliteFile& db)
     // A file that replaced a damaged one has no number until the next deletion.
     if (number != 0 && number != m_deletion) {
         m_deletion = number;
+        m_deletedAt = deletedAt;
         m_records.clear();
         m_unsavedReports.clear();
         m_unsavedCoverage.clear();
@@ -539,15 +568,33 @@ void PathReportStore::refresh()
         return;
     }
     SqliteFile db(m_filePath, SqliteFile::Mode::Existing);
-    if (db.isOpen() && db.version() == kSchemaVersion && reconcile(db) && m_reread
-        && readRows(db)) {
+    if (!db.isOpen() || db.version() != kSchemaVersion) {
+        return;
+    }
+    const qint64 known = m_deletion;
+    if (!reconcile(db)) {
+        return;
+    }
+    // Its version is right now, or its history was deleted, so this is another
+    // file than the one that could not be used.
+    const bool replaced = m_file.state == PathReportFile::State::Newer
+        || (m_file.state != PathReportFile::State::Good && m_deletion != known);
+    m_reread = m_reread || (replaced && m_loaded);
+    if (m_reread) {
+        if (!readRows(db)) {
+            return;
+        }
         m_reread = false;
+    }
+    if (replaced) {
+        m_file.state = PathReportFile::State::Good;
+        m_file.saveFailed = false;
     }
 }
 
 void PathReportStore::inspectFile(QString* error)
 {
-    m_file.state = inspect(m_filePath, false, error);
+    m_file.state = inspect(m_filePath, m_file.state != PathReportFile::State::Good, error);
 }
 
 bool PathReportStore::readRows(SqliteFile& db)
@@ -628,6 +675,12 @@ bool PathReportStore::save(QString* error)
 bool PathReportStore::write(QString* error)
 {
     QLockFile lock(lockOf(m_filePath));  // held only while a damaged file is replaced
+    if (m_file.state == PathReportFile::State::Newer) {
+        refresh();
+        if (!hasUnsaved()) {
+            return true;  // all of it was from before a deletion
+        }
+    }
     switch (m_file.state) {
     case PathReportFile::State::Unreadable:
     case PathReportFile::State::Newer:

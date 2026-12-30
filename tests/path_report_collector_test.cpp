@@ -252,7 +252,7 @@ int main(int argc, char** argv)
                          [&deletions](qint64 hour) { deletions += hour == 0; });
         const auto look = [&] {
             deletions = 0;
-            off.lookForDeletion();
+            off.lookAtFile();
             for (int i = 0; i < 20; ++i) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
                 QThread::msleep(5);

@@ -46,8 +46,9 @@ public:
     const PathReportFile& file() const { return m_file; }
     // Deletes the saved history; collection goes on if it is on.
     QFuture<bool> deleteHistory();
-    // Emits historyChanged(0) if another running copy of the app deleted it.
-    void lookForDeletion();
+    // Notices what other running copies of the app did to the saved history: emits
+    // historyChanged(0) if one deleted it, and fileChanged().
+    void lookAtFile();
     // What the forecast may learn from the saved history, also while collection
     // is off. Only collected reports ever change the file.
     QFuture<PathReportHistory::Known> forecastHistory(double ownLat, double ownLon,
