@@ -284,6 +284,12 @@ void ReadabilityDial::frame(qint64 nowMs)
 
     ClarityLive live;
     const bool fresh = m_source.live(live) && live.hops != m_hops && live.bands > 0;
+    // Another set of bands (the filter moved, or new weights): what is kept by
+    // band no longer belongs to these pitches.
+    const bool relaid = fresh && (live.bands != m_bands || live.hz[0] != m_hz[0]);
+    if (relaid) {
+        m_trail.fill({});
+    }
     if (fresh) {
         m_hops = live.hops;
         m_bands = live.bands;
@@ -309,8 +315,10 @@ void ReadabilityDial::frame(qint64 nowMs)
                 ? std::clamp(static_cast<float>((static_cast<double>(live.levelDb[b]) - kQuietDb)
                                                 / (kLoudDb - kQuietDb)), 0.0f, 1.0f)
                 : 0.0f;
-            m_gainDb[b] = toward(m_gainDb[b], gain, 0.6f, hearing ? 0.4f : 0.16f);
-            m_light[b] = toward(m_light[b], light, 0.7f, hearing ? 0.35f : 0.16f);
+            m_gainDb[b] = relaid ? gain
+                                 : toward(m_gainDb[b], gain, 0.6f, hearing ? 0.4f : 0.16f);
+            m_light[b] = relaid ? light
+                                : toward(m_light[b], light, 0.7f, hearing ? 0.35f : 0.16f);
         }
         moving = std::max({moving, std::abs(m_gainDb[b]) / 10.0f, m_light[b]});
     }

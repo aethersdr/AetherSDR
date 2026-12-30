@@ -104,6 +104,7 @@ private slots:
     void reducedMotionShowsReadingsWithoutTrails();
     void theDialTakesAnyBandLayout_data();
     void theDialTakesAnyBandLayout();
+    void theDialFollowsABandChange();
     void mainWindowFeedsIt();
 };
 
@@ -473,6 +474,25 @@ void TxReadabilityUiTest::theDialTakesAnyBandLayout()
     const QByteArray shots = qgetenv("AETHER_READABILITY_SHOTS");
     if (!shots.isEmpty()) {
         before.save(QStringLiteral("%1/bands-%2.png").arg(QString::fromLocal8Bit(shots)).arg(bands));
+    }
+}
+
+void TxReadabilityUiTest::theDialFollowsABandChange()
+{
+    // From 23 bands to 34 under way, and back: at once what a dial that never
+    // had the others shows, with no ribbon or trail left on the old pitches.
+    for (const auto& [from, to] : {std::pair{23, 34}, std::pair{34, 23}}) {
+        Dial moved(from, from == 34 ? 6000 : 2820);
+        Dial fresh(to, to == 34 ? 6000 : 2820);
+        for (Dial* d : {&moved, &fresh}) {
+            d->dial.setRunning(true);
+            d->frames(40, true);
+        }
+        moved.live = fresh.live;
+        moved.frames(1, true);
+        fresh.dial.setMotionPreference(Qt::MotionPreference::NoPreference);  // drops the trail
+        fresh.frames(1, true);
+        QCOMPARE(moved.picture(), fresh.picture());
     }
 }
 
