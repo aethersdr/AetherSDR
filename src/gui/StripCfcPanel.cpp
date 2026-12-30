@@ -1,8 +1,8 @@
 #include "StripCfcPanel.h"
 
-#include "ClientCfcCurveWidget.h"
-#include "ClientCompKnob.h"
+#include "CfcView.h"
 #include "EditorFramelessTitleBar.h"
+#include "StageControls.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientCfc.h"
@@ -19,9 +19,11 @@
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -29,19 +31,18 @@ namespace AetherSDR {
 
 namespace {
 
-// A lit toggle, so Post-EQ on reads as on.
-constexpr const char* kToggleStyle =
-    "QPushButton {"
-    "  background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-    "  border-radius: 3px; color: {{color.text.secondary}}; font-size: 12px;"
-    "  font-weight: bold; padding: 4px 14px;"
-    "}"
-    "QPushButton:hover { background: {{color.background.2}}; }"
-    "QPushButton:checked { color: {{color.accent}}; border: 1px solid {{color.accent}}; }";
-
 constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
+
+constexpr const char* kLabelStyle =
+    "QLabel { color: {{color.canon.inkSoft}}; font-size: 10px; background: transparent; }";
+constexpr const char* kTitleStyle =
+    "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: 600; "
+    "background: transparent; }";
+
+// How often the page checks whether the stage was switched.
+constexpr int kStateMs = 100;
 
 constexpr std::array<int, 4> kFftSizes{2048, 4096, 8192, 16384};
 static_assert(kFftSizes.front() == ClientCfc::kMinFftSize && kFftSizes.back() == ClientCfc::kMaxFftSize);
@@ -66,7 +67,18 @@ QDoubleSpinBox* makeSpin(double lo, double hi, double step, int decimals, const 
     spin->setSuffix(suffix);
     spin->setAccessibleName(name);
     spin->setKeyboardTracking(false);
+    spin->setMinimumWidth(56);
+    spin->setFixedHeight(22);
+    spin->setAlignment(Qt::AlignCenter);
+    stagelight::styleField(spin);
     return spin;
+}
+
+QLabel* makeLabel(const QString& text, const char* style)
+{
+    auto* label = new QLabel(text);
+    ThemeManager::instance().applyStyleSheet(label, style);
+    return label;
 }
 
 }  // namespace
@@ -81,45 +93,65 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     resize(620, 360);
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 0, 16, 14);
+    root->setContentsMargins(12, 0, 12, 10);
     root->setSpacing(8);
 
     auto* titleBar = new EditorFramelessTitleBar;
     titleBar->setTitleText(title);
     root->addWidget(titleBar);
 
-    m_curve = new ClientCfcCurveWidget;
-    root->addWidget(m_curve, 1);
+    m_view = new CfcView;
+    m_view->setAccessibleName(tr("Your voice under the CFC curves"));
+    m_curve = m_view->curve();
+    root->addWidget(m_view, 1);
 
-    auto* hint = new QLabel(tr("Drag a point to move its band. Double-click to add a band; "
-                               "right-click a point to remove it."));
-    hint->setWordWrap(true);
-    root->addWidget(hint);
-
+    // The chosen band, here or in the picture.
     auto* bandRow = new QHBoxLayout;
-    bandRow->setSpacing(8);
-    m_bandLabel = new QLabel;
-    bandRow->addWidget(m_bandLabel);
+    bandRow->setSpacing(6);
+    const auto field = [bandRow](const QString& name, QWidget* control, int stretch = 0) {
+        auto* column = new QVBoxLayout;
+        column->setSpacing(2);
+        column->addWidget(makeLabel(name, kLabelStyle));
+        column->addWidget(control);
+        bandRow->addLayout(column, stretch);
+    };
+    m_band = new QSpinBox;
+    m_band->setAccessibleName(tr("Band"));
+    m_band->setToolTip(tr("The band whose values stand beside this"));
+    m_band->setFixedHeight(22);
+    m_band->setFixedWidth(72);
+    m_band->setAlignment(Qt::AlignCenter);
+    m_band->setKeyboardTracking(false);
+    stagelight::styleField(m_band);
+    field(tr("Band"), m_band);
+    m_add = new QPushButton(QStringLiteral("+"));
+    m_add->setAccessibleName(tr("Add band"));
+    m_add->setToolTip(tr("Adds a band between this one and the next"));
+    m_remove = new QPushButton(QStringLiteral("\u2212"));
+    m_remove->setAccessibleName(tr("Remove band"));
+    m_remove->setToolTip(tr("Removes this band"));
+    for (QPushButton* button : {m_add, m_remove}) {
+        button->setFixedSize(24, 22);
+        stagelight::styleChip(button);
+        bandRow->addWidget(button, 0, Qt::AlignBottom);
+    }
     m_hz = makeSpin(ClientCfc::kMinHz, ClientCfc::kMaxHz, 10.0, 0, tr(" Hz"), tr("Band frequency"));
     m_comp = makeSpin(0.0, ClientCfc::kMaxCompDb, 0.5, 1, tr(" dB"), tr("Band compression"));
     m_eq = makeSpin(-ClientCfc::kMaxEqDb, ClientCfc::kMaxEqDb, 0.5, 1, tr(" dB"),
                     tr("Band post-EQ"));
-    bandRow->addWidget(new QLabel(tr("Freq")));
-    bandRow->addWidget(m_hz);
-    bandRow->addWidget(new QLabel(tr("Comp")));
-    bandRow->addWidget(m_comp);
-    bandRow->addWidget(new QLabel(tr("EQ")));
-    bandRow->addWidget(m_eq);
-    bandRow->addStretch();
+    field(tr("Frequency"), m_hz, 1);
+    field(tr("Compression"), m_comp, 1);
+    field(tr("Post-EQ"), m_eq, 1);
     root->addLayout(bandRow);
 
+    // In the order the voice meets them.
     auto* row = new QHBoxLayout;
-    row->setSpacing(12);
+    row->setSpacing(6);
     const auto makeKnob = [](const QString& label, float lo, float hi) {
-        auto* k = new ClientCompKnob;
-        k->setLabel(label);
+        auto* k = new LightKnob(label);
+        k->setMinimumWidth(60);
+        k->setMaximumWidth(80);
         k->setCenterLabelMode(true);
-        k->setFixedSize(76, 76);
         k->setRange(lo, hi);
         k->setDefault(0.0f);
         k->setValueFromNorm([lo, hi](float n) { return lo + n * (hi - lo); });
@@ -129,16 +161,18 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     };
     m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb);
     m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb);
-    row->addWidget(m_precomp);
-    row->addWidget(m_postGain);
-
     m_postEq = new QPushButton(tr("Post-EQ"));
     m_postEq->setCheckable(true);
-    ThemeManager::instance().applyStyleSheet(m_postEq, kToggleStyle);
+    m_postEq->setFixedHeight(22);
+    stagelight::styleToggle(m_postEq);
+    m_postEq->setMinimumWidth(64);
     m_postEq->setToolTip(tr("Apply the post-EQ curve and the Post gain after compression"));
+    row->addWidget(m_precomp);
     row->addWidget(m_postEq);
+    row->addWidget(m_postGain);
 
     auto* fftColumn = new QVBoxLayout;
+    fftColumn->setSpacing(2);
     m_fft = new QSlider(Qt::Horizontal);
     m_fft->setRange(0, static_cast<int>(kFftSizes.size()) - 1);
     m_fft->setPageStep(1);
@@ -147,9 +181,16 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     m_fft->setAccessibleName(tr("CFC FFT size"));
     m_fft->setToolTip(tr("Larger FFTs resolve frequency more finely and add more delay. Transmit stays "
                          "on that much longer when you release PTT, so the last word gets out."));
-    m_fftLabel = new QLabel;
-    fftColumn->addWidget(m_fft);
+    stagelight::styleSlider(m_fft);
+    m_fftLabel = makeLabel(QString(), kTitleStyle);
+    m_holdLabel = makeLabel(QString(), kLabelStyle);
+    m_holdLabel->setWordWrap(true);
+    fftColumn->addStretch();
     fftColumn->addWidget(m_fftLabel);
+    fftColumn->addWidget(m_fft);
+    fftColumn->addWidget(m_holdLabel);
+    fftColumn->addStretch();
+    row->addSpacing(8);
     row->addLayout(fftColumn, 1);
     root->addLayout(row);
 
@@ -163,6 +204,11 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     });
     connect(m_curve, &ClientCfcCurveWidget::selectedBandChanged, this,
             [this](int) { showSelectedBand(); });
+    connect(m_band, &QSpinBox::valueChanged, this,
+            [this](int band) { m_curve->setSelectedBand(band - 1); });
+    connect(m_add, &QPushButton::clicked, this, &StripCfcPanel::addBand);
+    connect(m_remove, &QPushButton::clicked, this,
+            [this] { m_curve->removeBand(m_curve->selectedBand()); });
     for (QDoubleSpinBox* spin : {m_hz, m_comp, m_eq}) {
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this](double) { editSelectedBand(); });
     }
@@ -173,6 +219,7 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
                 (cfc->*setter)(v);
                 m_audio->saveClientCfcSettings();
             }
+            m_view->syncSettings();
         });
     };
     wireKnob(m_precomp, &ClientCfc::setPrecompDb);
@@ -183,6 +230,7 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
             m_audio->saveClientCfcSettings();
         }
         m_curve->setPostEqActive(on);
+        m_view->syncSettings();
     });
     connect(m_fft, &QSlider::valueChanged, this, [this](int index) {
         const int size = kFftSizes[static_cast<std::size_t>(index)];
@@ -193,10 +241,13 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
         }
     });
 
-    m_poll = new QTimer(this);
-    m_poll->setInterval(33);
-    connect(m_poll, &QTimer::timeout, this, &StripCfcPanel::pollCompression);
+    m_stateTimer = new QTimer(this);
+    m_stateTimer->setInterval(kStateMs);
+    connect(m_stateTimer, &QTimer::timeout, this, &StripCfcPanel::refreshPicture);
 
+    if (m_audio) {
+        m_view->setCfc(m_audio->clientCfcTx());
+    }
     syncControlsFromEngine();
     if (m_audio) {
         connect(m_audio, &AudioEngine::clientCfcStateChanged, this,
@@ -256,6 +307,7 @@ void StripCfcPanel::syncControlsFromEngine()
     }
     showSelectedBand();
     m_syncing = false;
+    refreshPicture();
 }
 
 void StripCfcPanel::showSelectedBand()
@@ -266,15 +318,21 @@ void StripCfcPanel::showSelectedBand()
     const QSignalBlocker b1(m_hz);
     const QSignalBlocker b2(m_comp);
     const QSignalBlocker b3(m_eq);
+    const QSignalBlocker b4(m_band);
+    const auto count = static_cast<int>(bands.size());
+    m_band->setEnabled(valid);
+    m_band->setRange(valid ? 1 : 0, count);
+    m_band->setSuffix(tr(" of %1").arg(count));
+    m_band->setValue(index + 1);
+    m_add->setEnabled(valid && count < ClientCfc::kMaxBands);
+    m_remove->setEnabled(valid && count > ClientCfc::kMinBands);
     m_hz->setEnabled(valid);
     m_comp->setEnabled(valid);
     m_eq->setEnabled(valid);
     if (!valid) {
-        m_bandLabel->setText(tr("No band selected"));
         return;
     }
     const ClientCfc::Band& b = bands[static_cast<std::size_t>(index)];
-    m_bandLabel->setText(tr("Band %1 of %2").arg(index + 1).arg(bands.size()));
     m_hz->setValue(b.hz);
     m_comp->setValue(b.compDb);
     m_eq->setValue(b.eqDb);
@@ -296,21 +354,39 @@ void StripCfcPanel::editSelectedBand()
     m_audio->saveClientCfcSettings();
 }
 
-void StripCfcPanel::pollCompression()
+void StripCfcPanel::addBand()
 {
-    auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr;
-    std::array<float, ClientCfc::kDisplayPoints> db{};
-    if (cfc && cfc->isEnabled() && cfc->compressionDisplay(db)) {
-        m_curve->setCompression(db);
-    } else {
-        m_curve->clearCompression();
+    // Halfway along the axis to the next band; from the last one, to the one
+    // before it.
+    const auto& bands = m_curve->bands();
+    const int index = m_curve->selectedBand();
+    if (index < 0 || bands.size() < 2) {
+        return;
     }
+    const std::size_t left = std::min(static_cast<std::size_t>(index), bands.size() - 2);
+    m_curve->addBand(std::sqrt(static_cast<double>(bands[left].hz)
+                               * static_cast<double>(bands[left + 1].hz)));
+}
+
+void StripCfcPanel::refreshPicture()
+{
+    const auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr;
+    if (!cfc) {
+        return;
+    }
+    const bool on = cfc->isEnabled();
+    m_view->setRunning(on);
+    m_view->syncSettings();
+    m_precomp->setLit(on);
+    m_postGain->setLit(on && cfc->postEqEnabled());
 }
 
 void StripCfcPanel::updateFftLabel(int fftSize)
 {
     const double ms = fftSize * 1000.0 / 48000.0;
     m_fftLabel->setText(tr("FFT %1 \xc2\xb7 adds %2 ms").arg(fftSize).arg(std::lround(ms)));
+    m_holdLabel->setText(tr("Holds PTT %1 ms longer")
+                             .arg(AudioEngine::voiceTailMsFor(fftSize)));
 }
 
 void StripCfcPanel::saveGeometryToSettings()
@@ -357,14 +433,14 @@ void StripCfcPanel::showEvent(QShowEvent* ev)
     if (auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr) {
         cfc->setCompressionDisplayEnabled(true);
     }
-    m_poll->start();
+    refreshPicture();
+    m_stateTimer->start();
 }
 
 void StripCfcPanel::hideEvent(QHideEvent* ev)
 {
     QWidget::hideEvent(ev);
-    m_poll->stop();
-    m_curve->clearCompression();
+    m_stateTimer->stop();
     if (auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr) {
         cfc->setCompressionDisplayEnabled(false);
     }

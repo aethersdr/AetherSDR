@@ -51,19 +51,6 @@ void ClientCfcCurveWidget::setPostEqActive(bool active)
     update();
 }
 
-void ClientCfcCurveWidget::setCompression(const std::array<float, ClientCfc::kDisplayPoints>& db)
-{
-    m_compression = db;
-    m_hasCompression = true;
-    update();
-}
-
-void ClientCfcCurveWidget::clearCompression()
-{
-    m_hasCompression = false;
-    update();
-}
-
 void ClientCfcCurveWidget::setSelectedBand(int index)
 {
     if (index == m_selected) {
@@ -184,24 +171,6 @@ void ClientCfcCurveWidget::paintEvent(QPaintEvent*)
                    Qt::AlignRight | Qt::AlignVCenter, QString::number(db, 'f', 0));
     }
 
-    // Live compression, hanging below the 0 dB line.
-    if (m_hasCompression) {
-        QColor fill = token(this, "color.accent.danger");
-        fill.setAlpha(90);
-        QPainterPath area;
-        area.moveTo(freqToX(kMinAxisHz), dbToY(0.0));
-        for (int i = 0; i < ClientCfc::kDisplayPoints; ++i) {
-            const double hz = 24000.0 * i / (ClientCfc::kDisplayPoints - 1);
-            if (hz < kMinAxisHz || hz > kMaxAxisHz) {
-                continue;
-            }
-            area.lineTo(freqToX(hz), dbToY(-m_compression[static_cast<std::size_t>(i)]));
-        }
-        area.lineTo(freqToX(kMaxAxisHz), dbToY(0.0));
-        area.closeSubpath();
-        p.fillPath(area, fill);
-    }
-
     // The two curves, sampled on the log axis so cfcomp's linear-in-Hz
     // interpolation is drawn as it sounds.
     const auto drawCurve = [&](Curve curve, const QColor& color, bool dashed) {
@@ -295,13 +264,18 @@ void ClientCfcCurveWidget::mouseReleaseEvent(QMouseEvent* ev)
 void ClientCfcCurveWidget::mouseDoubleClickEvent(QMouseEvent* ev)
 {
     Curve curve = Curve::Compression;
-    if (m_readOnly || ev->button() != Qt::LeftButton
-        || static_cast<int>(m_bands.size()) >= ClientCfc::kMaxBands
-        || hitTest(ev->position(), &curve) >= 0 || !plotRect().contains(ev->position())) {
+    if (m_readOnly || ev->button() != Qt::LeftButton || hitTest(ev->position(), &curve) >= 0
+        || !plotRect().contains(ev->position()) || !addBand(xToFreq(ev->position().x()))) {
         QWidget::mouseDoubleClickEvent(ev);
-        return;
     }
-    const double hz = std::round(xToFreq(ev->position().x()));
+}
+
+bool ClientCfcCurveWidget::addBand(double atHz)
+{
+    if (static_cast<int>(m_bands.size()) >= ClientCfc::kMaxBands) {
+        return false;
+    }
+    const double hz = std::round(atHz);
     ClientCfc::Band band{static_cast<float>(hz),
                          static_cast<float>(interpolate(hz, Curve::Compression)),
                          static_cast<float>(interpolate(hz, Curve::PostEq))};
@@ -313,6 +287,20 @@ void ClientCfcCurveWidget::mouseDoubleClickEvent(QMouseEvent* ev)
     emit bandsEdited(m_bands);
     m_selected = -1;
     setSelectedBand(index);
+    return true;
+}
+
+bool ClientCfcCurveWidget::removeBand(int index)
+{
+    const auto count = static_cast<int>(m_bands.size());
+    if (index < 0 || index >= count || count <= ClientCfc::kMinBands) {
+        return false;
+    }
+    m_bands.erase(m_bands.begin() + index);
+    update();
+    emit bandsEdited(m_bands);
+    setSelectedBand(std::min(index, count - 2));
+    return true;
 }
 
 void ClientCfcCurveWidget::contextMenuEvent(QContextMenuEvent* ev)
@@ -327,10 +315,7 @@ void ClientCfcCurveWidget::contextMenuEvent(QContextMenuEvent* ev)
     QAction* remove = menu.addAction(tr("Remove band"));
     remove->setEnabled(static_cast<int>(m_bands.size()) > ClientCfc::kMinBands);
     if (menu.exec(ev->globalPos()) == remove) {
-        m_bands.erase(m_bands.begin() + hit);
-        update();
-        emit bandsEdited(m_bands);
-        setSelectedBand(std::min(hit, static_cast<int>(m_bands.size()) - 1));
+        removeBand(hit);
     }
 }
 

@@ -554,6 +554,8 @@ public:
     // audio is going through them; otherwise 0 (off, standing by, held by the
     // radio, RADE, DAX, no voice mode, no capture).
     int txVoiceTailMs() const;
+    // The hold that a delay of `frames48` at 48 kHz asks for.
+    static int voiceTailMsFor(int frames48);
     // Whether the transmit slice is in a voice mode
     // (TxVoiceProcessor::setVoiceMode). Any thread.
     void setTxVoiceMode(bool voice);

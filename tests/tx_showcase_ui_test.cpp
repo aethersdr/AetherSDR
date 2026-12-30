@@ -5,27 +5,33 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
+#include "core/ClientMultiband.h"
 #include "core/ClientPudu.h"
+#include "core/ClientQuindarTone.h"
 #include "core/ClientReverb.h"
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
-#include "core/ClientQuindarTone.h"
 #include "core/TxVoiceProcessor.h"
+#include "gui/CfcView.h"
 #include "gui/ClientCompEditorCanvas.h"
-#include "gui/ClientTubeCurveWidget.h"
-#include "gui/CompView.h"
 #include "gui/ClientEqIconRow.h"
 #include "gui/ClientEqParamRow.h"
+#include "gui/ClientTubeCurveWidget.h"
+#include "gui/CompView.h"
 #include "gui/EqView.h"
 #include "gui/ExciterView.h"
+#include "gui/MultibandView.h"
 #include "gui/OutputView.h"
 #include "gui/ReverbView.h"
+#include "gui/StripCfcPanel.h"
 #include "gui/StripCompPanel.h"
 #include "gui/StripEqPanel.h"
 #include "gui/StripFinalOutputPanel.h"
+#include "gui/StripMultibandPanel.h"
 #include "gui/StripPuduPanel.h"
 #include "gui/StripReverbPanel.h"
 #include "gui/StripTubePanel.h"
@@ -35,15 +41,20 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSignalSpy>
 #include <QSlider>
-#include <QWheelEvent>
+#include <QSpinBox>
 #include <QtTest>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 #include <vector>
 
@@ -318,6 +329,58 @@ ClientCompKnob* knobNamed(const QWidget& page, const QString& name)
 
 }  // namespace
 
+template <class Control>
+Control* called(const QWidget& page, const QString& name)
+{
+    for (auto* control : page.findChildren<Control*>()) {
+        const auto* a = QAccessible::queryAccessibleInterface(control);
+        if (a && a->text(QAccessible::Name) == name) {
+            return control;
+        }
+    }
+    return nullptr;
+}
+
+struct Multiband {
+    AudioEngine audio;
+    ClientMultiband& dsp{*audio.clientMultibandTx()};
+    StripMultibandPanel page{&audio};
+    MultibandView* view{page.findChild<MultibandView*>()};
+    Multiband()
+    {
+        dsp.prepare(kRate);
+        dsp.setEnabled(true);
+        page.syncControlsFromEngine();
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        page.resize(500, 420);
+    }
+    QDoubleSpinBox* field(const QString& name) const { return called<QDoubleSpinBox>(page, name); }
+    QPushButton* button(const QString& name) const { return called<QPushButton>(page, name); }
+    void drag(QPointF from, QPointF to) const
+    {
+        QTest::mousePress(view, Qt::LeftButton, {}, from.toPoint());
+        QTest::mouseMove(view, to.toPoint());
+        QTest::mouseRelease(view, Qt::LeftButton, {}, to.toPoint());
+    }
+};
+
+struct Cfc {
+    AudioEngine audio;
+    ClientCfc& dsp{*audio.clientCfcTx()};
+    StripCfcPanel page{&audio};
+    CfcView* view{page.findChild<CfcView*>()};
+    Cfc()
+    {
+        dsp.prepare(kRate);
+        dsp.setEnabled(true);
+        page.syncControlsFromEngine();
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        page.resize(500, 420);
+    }
+    QDoubleSpinBox* field(const QString& name) const { return called<QDoubleSpinBox>(page, name); }
+    QPushButton* button(const QString& name) const { return called<QPushButton>(page, name); }
+};
+
 class TxShowcaseUiTest : public QObject {
     Q_OBJECT
 
@@ -357,6 +420,16 @@ private slots:
     void everySettingShapesTheRoom();
     void theReverbsControlsAreTheSame();
     void theReverbRestsAndSleeps();
+    void goldIsWhatEachBandHoldsBack();
+    void theMultibandsControlsAreTheSame();
+    void oneBandsSettingsAtATime();
+    void crossoversAndThresholdsCanBeDragged();
+    void soloIsUnmistakable();
+    void theMultibandRestsAndSleeps();
+    void goldIsTheLiftThatIsHeldBack();
+    void theCfcsControlsAreTheSame();
+    void bothCfcCurvesCanBeDragged();
+    void theCfcRestsAndSleeps();
 };
 
 // Every test starts from the defaults.
@@ -375,6 +448,9 @@ void TxShowcaseUiTest::init()
     AppSettings::instance().remove(QStringLiteral("QuindarEnabled"));
     AppSettings::instance().remove(QStringLiteral("StripPuduPanelGeometry"));
     AppSettings::instance().remove(QStringLiteral("StripReverbPanelGeometry"));
+    AppSettings::instance().remove(QStringLiteral("ClientMultibandTx"));
+    AppSettings::instance().remove(QStringLiteral("ClientCfcTx"));
+    AppSettings::instance().remove(QStringLiteral("StripCfcPanelGeometry"));
 }
 
 void TxShowcaseUiTest::aetherRxKeepsItsLook()
@@ -1446,6 +1522,491 @@ void TxShowcaseUiTest::theReverbRestsAndSleeps()
     for (const auto* timer : r.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
         QVERIFY(!timer->isActive());
     }
+}
+
+// ── Multiband ───────────────────────────────────────────────────────────
+
+void TxShowcaseUiTest::goldIsWhatEachBandHoldsBack()
+{
+    Multiband m;
+    // Every band at one threshold, so that only what is in it differs, and a
+    // makeup that must not count as holding back.
+    for (int b = 0; b < MultibandView::kBands; ++b) {
+        m.dsp.setBand(b, {-30.0f, 4.0f, 5.0f, 100.0f, 6.0f, false});
+    }
+    m.dsp.setAmountPercent(60.0f);
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    qint64 now = 1000;
+    for (const auto& [band, hz] : {std::pair{0, 120.0}, {1, 470.0}, {2, 1500.0}, {3, 4500.0}}) {
+        m.dsp.reset();
+        m.view->setRunning(false);
+        m.view->setRunning(true);
+        for (int i = 0; i < 45; ++i) {
+            play(m.dsp, 0.4f, 33, hz);
+            m.view->frame(now += 33);
+        }
+        const float expected = -0.6f * ClientMultiband::curveGainDb(m.view->voiceDb(band), -30.0f, 4.0f);
+        QVERIFY(expected > 5.0f);
+        QVERIFY2(std::abs(m.view->heldDb(band) - expected) < 0.4f,
+                 qPrintable(QStringLiteral("band %1: %2 dB, not %3").arg(band)
+                                .arg(m.view->heldDb(band)).arg(expected)));
+        QVERIFY(std::abs(m.view->voiceDb(band) - static_cast<float>(toDb(0.4f))) < 2.5f);
+        for (int other = 0; other < MultibandView::kBands; ++other) {
+            QVERIFY(other == band || m.view->heldDb(other) < m.view->heldDb(band) - 3.0f);
+        }
+        const QRegularExpression said(MultibandView::bandName(band) + QStringLiteral(" ([0-9.]+) dB"));
+        QVERIFY(std::abs(said.match(m.view->spokenState()).captured(1).toFloat() - expected) < 0.6f);
+        // And on the screen: gold down to where it says, none below.
+        const QImage shot = m.view->grab().toImage();
+        const qreal dpr = shot.devicePixelRatio();
+        const QRectF cell = m.view->cell(band);
+        const auto warm = [&](double y) {
+            const QColor at = shot.pixelColor((QPointF(cell.center().x(), y) * dpr).toPoint());
+            return at.red() > at.blue() + 40;
+        };
+        const double edge = m.view->yForHeld(static_cast<double>(m.view->heldDb(band)));
+        QVERIFY(warm(edge - 10.0));
+        QVERIFY(!warm(edge + 10.0));
+    }
+
+    // The voice is what the band compares with its threshold. That is not its
+    // peak: two tones together peak 3 dB over it.
+    std::vector<float> both(2 * 1584);
+    float peak = -120.0f;
+    for (int block = 0; block < 30; ++block) {
+        for (int i = 0; i < 1584; ++i) {
+            const double t = 2.0 * std::numbers::pi * (block * 1584 + i) / kRate;
+            both[static_cast<std::size_t>(2 * i)] = both[static_cast<std::size_t>(2 * i + 1)] =
+                static_cast<float>(0.2 * (std::sin(410.0 * t) + std::sin(530.0 * t)));
+        }
+        m.dsp.process(both.data(), 1584, 2);
+        m.view->frame(now += 33);
+    }
+    MultibandLive live;
+    QVERIFY(m.dsp.readLive(live));
+    for (const auto& hop : live.recent) {
+        peak = std::max(peak, hop.bands[1].inputDb);
+    }
+    QVERIFY(peak - m.view->voiceDb(1) > 1.5f);
+}
+
+void TxShowcaseUiTest::theMultibandsControlsAreTheSame()
+{
+    Multiband m;
+    QSignalSpy saved(&m.audio, &AudioEngine::clientMultibandStateChanged);
+    using Mb = ClientMultiband;
+    const auto check = [&](const QString& name, float low, float high, double step,
+                           const std::function<float()>& now) {
+        auto* field = m.field(name);
+        QVERIFY2(field, qPrintable(name));
+        QCOMPARE(static_cast<float>(field->minimum()), low);
+        QCOMPARE(static_cast<float>(field->maximum()), high);
+        QCOMPARE(field->singleStep(), step);
+        QCOMPARE(static_cast<float>(field->value()), now());
+        const double before = field->value();
+        const qsizetype saves = saved.size();
+        QTest::keyClick(field, Qt::Key_Down);
+        QVERIFY2(std::abs(static_cast<double>(now()) - (before - step)) < 1e-3, qPrintable(name));
+        QVERIFY(saved.size() > saves);
+    };
+    for (int i = 0; i < Mb::kCrossovers; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        check(QStringLiteral("%1 / %2 crossover").arg(MultibandView::bandName(i), MultibandView::bandName(i + 1)),
+              Mb::kMinCrossoverHz[at], Mb::kMaxCrossoverHz[at], 10.0,
+              [&, i] { return m.dsp.crossoverHz(i); });
+    }
+    for (int b = 0; b < Mb::kBands; ++b) {
+        const QString name = MultibandView::bandName(b);
+        check(name + QStringLiteral(" threshold"), Mb::kMinThresholdDb, Mb::kMaxThresholdDb, 1.0,
+              [&, b] { return m.dsp.band(b).thresholdDb; });
+        check(name + QStringLiteral(" ratio"), Mb::kMinRatio, Mb::kMaxRatio, 0.1,
+              [&, b] { return m.dsp.band(b).ratio; });
+        check(name + QStringLiteral(" attack"), Mb::kMinAttackMs, Mb::kMaxAttackMs, 1.0,
+              [&, b] { return m.dsp.band(b).attackMs; });
+        check(name + QStringLiteral(" release"), Mb::kMinReleaseMs, Mb::kMaxReleaseMs, 10.0,
+              [&, b] { return m.dsp.band(b).releaseMs; });
+        check(name + QStringLiteral(" makeup"), -Mb::kMaxMakeupDb, Mb::kMaxMakeupDb, 0.5,
+              [&, b] { return m.dsp.band(b).makeupDb; });
+        m.button(name + QStringLiteral(" bypass"))->click();
+        QVERIFY(m.dsp.band(b).bypass);
+        m.button(name + QStringLiteral(" solo"))->click();
+        QVERIFY(m.dsp.solo(b));
+    }
+    const auto turn = [&](const QString& name, float low, float high, float start,
+                          const std::function<float()>& now) {
+        auto* knob = knobNamed(m.page, name);
+        QVERIFY(knob);
+        QCOMPARE(now(), start);
+        QTest::keyClick(knob, Qt::Key_Home);
+        QCOMPARE(now(), low);
+        QTest::keyClick(knob, Qt::Key_End);
+        QCOMPARE(now(), high);
+        QTest::mouseDClick(knob, Qt::LeftButton);
+        QCOMPARE(now(), start);
+        auto* edit = knob->findChild<QLineEdit*>();
+        edit->setText(QStringLiteral("7"));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QCOMPARE(now(), 7.0f);
+    };
+    turn(QStringLiteral("Amount"), 0.0f, 100.0f, Mb::kDefaultAmountPercent,
+         [&] { return m.dsp.amountPercent(); });
+    turn(QStringLiteral("Output"), -Mb::kMaxOutputDb, Mb::kMaxOutputDb, 0.0f,
+         [&] { return m.dsp.outputDb(); });
+}
+
+void TxShowcaseUiTest::oneBandsSettingsAtATime()
+{
+    Multiband m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    const auto onlyShows = [&](int band) {
+        for (int b = 0; b < MultibandView::kBands; ++b) {
+            const QString name = MultibandView::bandName(b);
+            if (m.field(name + QStringLiteral(" threshold"))->isVisible() != (b == band)
+                || m.button(name + QStringLiteral(" solo"))->isVisible() != (b == band)
+                || m.button(name + QStringLiteral(" band settings"))->isChecked() != (b == band)) {
+                return false;
+            }
+        }
+        return m.view->selectedBand() == band;
+    };
+    QVERIFY(onlyShows(0));
+    m.button(QStringLiteral("High band settings"))->click();
+    QVERIFY(onlyShows(3));
+    const QRectF cell = m.view->cell(1);
+    QTest::mouseClick(m.view, Qt::LeftButton, {}, QPointF(cell.center().x(), cell.bottom() - 4.0).toPoint());
+    QVERIFY(onlyShows(1));
+    // By keyboard, from the chosen band to the next.
+    auto* chosen = m.button(QStringLiteral("Low-mid band settings"));
+    chosen->setFocus();
+    QTest::keyClick(chosen, Qt::Key_Right);
+    QVERIFY(onlyShows(2));
+}
+
+void TxShowcaseUiTest::crossoversAndThresholdsCanBeDragged()
+{
+    Multiband m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    QSignalSpy saved(&m.audio, &AudioEngine::clientMultibandStateChanged);
+    const double y = m.view->cell(0).bottom() - 10.0;
+    const double before = static_cast<double>(m.dsp.crossoverHz(1));
+    // Taken a little beside the line, it does not jump there.
+    m.drag({m.view->crossoverX(1) + 5.0, y}, {m.view->crossoverX(1) + 5.0, y});
+    QVERIFY(std::abs(static_cast<double>(m.dsp.crossoverHz(1)) - before) < 15.0);
+    m.drag({m.view->crossoverX(1), y}, {m.view->crossoverX(1) + 40.0, y});
+    QVERIFY(m.dsp.crossoverHz(1) > 1200.0f);
+    QCOMPARE(m.field(QStringLiteral("Low-mid / High-mid crossover"))->value(),
+             static_cast<double>(m.dsp.crossoverHz(1)));
+    QVERIFY(!saved.isEmpty());
+    // The neighbors stop it, and the line stands where the stage has it.
+    m.drag({m.view->crossoverX(1), y}, {m.view->width() - 5.0, y});
+    QVERIFY(m.dsp.crossoverHz(1) * ClientMultiband::kMinCrossoverRatio <= m.dsp.crossoverHz(2) + 1.0f);
+    QVERIFY(m.view->crossoverX(1) < m.view->crossoverX(2) - 10.0);
+
+    const double x = m.view->cell(0).center().x();
+    const auto line = [&] { return m.view->yForLevel(static_cast<double>(m.dsp.band(0).thresholdDb)); };
+    m.drag({x, line()}, {x, m.view->yForLevel(-40.0)});
+    QVERIFY(std::abs(m.dsp.band(0).thresholdDb + 40.0f) <= 1.0f);
+    QCOMPARE(m.field(QStringLiteral("Low threshold"))->value(),
+             static_cast<double>(m.dsp.band(0).thresholdDb));
+    m.drag({x, line()}, {x, 2000.0});
+    QCOMPARE(m.dsp.band(0).thresholdDb, ClientMultiband::kMinThresholdDb);
+}
+
+void TxShowcaseUiTest::soloIsUnmistakable()
+{
+    Multiband m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    qint64 now = 1000;
+    const auto talk = [&] {
+        for (int i = 0; i < 8; ++i) {
+            play(m.dsp, 0.3f, 33);
+            m.view->frame(now += 33);
+        }
+    };
+    const auto barColor = [&] {
+        const QImage shot = m.view->grab().toImage();
+        return shot.pixelColor((QPointF(6.0, StageView::kTopInset / 2.0)
+                                * shot.devicePixelRatio()).toPoint());
+    };
+    const auto near = [](const QColor& a, const QColor& b) {
+        return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green())
+            + std::abs(a.blue() - b.blue()) < 24;
+    };
+    const QColor accent = stagelight::paletteFor(m.view).accent;
+    talk();
+    QVERIFY(!near(barColor(), accent));
+    QVERIFY(!m.view->spokenState().contains(QStringLiteral("Solo")));
+
+    m.button(QStringLiteral("Low-mid solo"))->click();
+    talk();
+    QVERIFY(near(barColor(), accent));
+    QVERIFY(m.view->isHeard(1));
+    QVERIFY(!m.view->isHeard(0) && !m.view->isHeard(2) && !m.view->isHeard(3));
+    QVERIFY(m.view->spokenState().startsWith(QStringLiteral("Solo: REC and PLAY give only Low-mid")));
+    m.button(QStringLiteral("High solo"))->click();
+    QVERIFY(m.view->isHeard(3));
+    QVERIFY(m.view->spokenState().contains(QStringLiteral("only Low-mid + High.")));
+
+    // Transmitting, every band goes out, and the picture says that instead.
+    m.dsp.setOnAir(true);
+    talk();
+    for (int b = 0; b < MultibandView::kBands; ++b) {
+        QVERIFY(m.view->isHeard(b));
+    }
+    QVERIFY(!near(barColor(), accent));
+    QVERIFY(m.view->spokenState().contains(QStringLiteral("all four parts go out")));
+    // When the voice stops, it no longer claims to be on the air.
+    QTRY_VERIFY(!m.view->isHeard(0));
+    m.dsp.setOnAir(false);
+    talk();
+    QVERIFY(!m.view->isHeard(0));
+
+    m.dsp.setEnabled(false);
+    QTRY_VERIFY(!m.view->isRunning());
+    QVERIFY(m.view->isHeard(0));
+    QVERIFY(m.view->spokenState().contains(QStringLiteral("Solo does nothing")));
+    m.dsp.setEnabled(true);
+    m.page.hide();
+    QVERIFY(!m.dsp.solo(1));
+    QVERIFY(m.view->isHeard(0));
+}
+
+void TxShowcaseUiTest::theMultibandRestsAndSleeps()
+{
+    Multiband m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    QTRY_VERIFY((play(m.dsp, 0.3f, 33), m.view->isAnimating()));
+    QTRY_VERIFY(!m.view->isAnimating());
+    QCOMPARE(m.view->spokenState(), QStringLiteral("No audio"));
+    QCOMPARE(m.view->heldDb(1), 0.0f);
+    m.dsp.setEnabled(false);
+    QTRY_VERIFY(!m.view->isPolling());
+    QCOMPARE(m.view->spokenState(), QStringLiteral("Multiband off"));
+    m.dsp.setEnabled(true);
+    QTRY_VERIFY(m.view->isPolling());
+    m.page.hide();
+    QVERIFY(!m.view->isPolling());
+    for (const auto* timer : m.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+        QVERIFY(!timer->isActive());
+    }
+}
+
+// ── CFC ─────────────────────────────────────────────────────────────────
+
+void TxShowcaseUiTest::goldIsTheLiftThatIsHeldBack()
+{
+    Cfc m;
+    m.dsp.setBands({{200.0f, 10.0f, 0.0f}, {5000.0f, 10.0f, 0.0f}});
+    m.page.syncControlsFromEngine();
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    qint64 now = 1000;
+    // How far the stage lifts a tone, and what the picture says of it.
+    const auto lifted = [&](float peak, int frames = 30) {
+        for (int i = 0; i < frames; ++i) {
+            play(m.dsp, peak, 33, 1000.0);
+            m.view->frame(now += 33);
+        }
+        return static_cast<double>(m.dsp.outputPeakDb() - m.dsp.inputPeakDb());
+    };
+    const double quiet = lifted(0.02f);
+    QVERIFY(std::abs(quiet - 10.0) < 0.5);
+    QVERIFY(m.view->heldDb(1000.0) < 0.05f);
+    QCOMPARE(m.view->spokenState(), QStringLiteral("Nothing held back"));
+
+    const double held = 10.0 - lifted(0.5f);
+    QVERIFY(held > 2.0);
+    QVERIFY2(std::abs(static_cast<double>(m.view->heldDb(1000.0)) - held) < 1.5,
+             qPrintable(QStringLiteral("%1 dB, not %2").arg(m.view->heldDb(1000.0)).arg(held)));
+    QVERIFY(m.view->heldDb(3000.0) < 0.05f);
+    QVERIFY(m.view->voiceDb(1000.0) > m.view->voiceDb(3000.0) + 40.0f);
+    CfcLive live;
+    QVERIFY(m.dsp.readLive(live));
+    QVERIFY(std::abs(m.view->heldDb(1000.0) + *std::min_element(live.gainDb.begin(), live.gainDb.end()))
+            < 0.5f);
+    QVERIFY(m.view->spokenState().endsWith(QStringLiteral("at 1.0 kHz"))
+            || m.view->spokenState().endsWith(QStringLiteral("at 980 Hz")));
+    // Gold from the curve down to there, and none below.
+    const auto gold = [&](double y) {
+        const QImage shot = m.view->grab().toImage();
+        const QColor at = shot.pixelColor((QPointF(m.view->xFor(1000.0) + 1.0, y)
+                                           * shot.devicePixelRatio()).toPoint());
+        return at.red() > at.blue() + 40;
+    };
+    const double edge = m.view->yForGain(10.0 - static_cast<double>(m.view->heldDb(1000.0)));
+    QVERIFY(edge > m.view->yForGain(10.0) + 8.0);
+    QVERIFY(gold(edge - 3.0));
+    QVERIFY(gold(m.view->yForGain(10.0) + 5.0));
+    QVERIFY(!gold(edge + 6.0));
+
+    // Pre-comp lifts more, and so more is held.
+    const float before = m.view->heldDb(1000.0);
+    m.dsp.setPrecompDb(6.0f);
+    m.page.syncControlsFromEngine();
+    lifted(0.5f);
+    QVERIFY(std::abs(m.view->heldDb(1000.0) - before - 6.0f) < 0.5f);
+
+    // Let go, it is gone at once, though the stage's figure falls for seconds.
+    lifted(0.005f, 12);
+    QVERIFY(m.dsp.readLive(live));
+    QVERIFY(*std::min_element(live.gainDb.begin(), live.gainDb.end()) < -1.0f);
+    QVERIFY(m.view->heldDb(1000.0) < 0.05f);
+}
+
+void TxShowcaseUiTest::theCfcsControlsAreTheSame()
+{
+    Cfc m;
+    QSignalSpy saved(&m.audio, &AudioEngine::clientCfcStateChanged);
+    const auto check = [&](const QString& name, float low, float high, double step,
+                           const std::function<float()>& now) {
+        auto* field = m.field(name);
+        QVERIFY2(field, qPrintable(name));
+        QCOMPARE(static_cast<float>(field->minimum()), low);
+        QCOMPARE(static_cast<float>(field->maximum()), high);
+        QCOMPARE(field->singleStep(), step);
+        QCOMPARE(static_cast<float>(field->value()), now());
+        const double before = field->value();
+        const qsizetype saves = saved.size();
+        QTest::keyClick(field, Qt::Key_Up);
+        QVERIFY2(std::abs(static_cast<double>(now()) - before - step) < 1e-3, qPrintable(name));
+        QVERIFY(saved.size() > saves);
+    };
+    const auto band = [&](std::size_t i) { return m.dsp.bands()[i]; };
+    auto* choice = m.page.findChild<QSpinBox*>();
+    QVERIFY(choice);
+    QCOMPARE(choice->accessibleName(), QStringLiteral("Band"));
+    QCOMPARE(choice->text(), QStringLiteral("1 of 5"));
+    QTest::keyClick(choice, Qt::Key_Up);
+    QTest::keyClick(choice, Qt::Key_Up);
+    QCOMPARE(m.view->curve()->selectedBand(), 2);
+    check(QStringLiteral("Band frequency"), ClientCfc::kMinHz, ClientCfc::kMaxHz, 10.0,
+          [&] { return band(2).hz; });
+    check(QStringLiteral("Band compression"), 0.0f, ClientCfc::kMaxCompDb, 0.5,
+          [&] { return band(2).compDb; });
+    check(QStringLiteral("Band post-EQ"), -ClientCfc::kMaxEqDb, ClientCfc::kMaxEqDb, 0.5,
+          [&] { return band(2).eqDb; });
+
+    // Bands without the mouse, from the fewest to the most.
+    auto* add = m.button(QStringLiteral("Add band"));
+    auto* remove = m.button(QStringLiteral("Remove band"));
+    remove->click();
+    QCOMPARE(m.dsp.bands().size(), std::size_t{4});
+    QCOMPARE(choice->text(), QStringLiteral("3 of 4"));
+    while (remove->isEnabled()) {
+        remove->click();
+    }
+    QCOMPARE(static_cast<int>(m.dsp.bands().size()), ClientCfc::kMinBands);
+    add->click();
+    QCOMPARE(m.dsp.bands().size(), std::size_t{3});
+    QCOMPARE(choice->value(), 2);
+    QVERIFY(std::abs(band(1).hz - std::sqrt(band(0).hz * band(2).hz)) < 1.0f);
+    choice->setValue(3);  // the last one, which has no next
+    const float last = band(2).hz;
+    add->click();
+    QCOMPARE(choice->value(), 3);
+    QCOMPARE(band(3).hz, last);
+    while (add->isEnabled()) {
+        add->click();
+    }
+    QCOMPARE(static_cast<int>(m.dsp.bands().size()), ClientCfc::kMaxBands);
+
+    const auto turn = [&](const QString& name, float low, float high,
+                          const std::function<float()>& now) {
+        auto* knob = knobNamed(m.page, name);
+        QVERIFY(knob);
+        QTest::keyClick(knob, Qt::Key_End);
+        QCOMPARE(now(), high);
+        QTest::keyClick(knob, Qt::Key_Home);
+        QCOMPARE(now(), low);
+        QTest::mouseDClick(knob, Qt::LeftButton);
+        QCOMPARE(now(), 0.0f);
+    };
+    turn(QStringLiteral("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb, [&] { return m.dsp.precompDb(); });
+    turn(QStringLiteral("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb,
+         [&] { return m.dsp.postGainDb(); });
+    auto* postEq = m.button(QStringLiteral("Post-EQ"));
+    QVERIFY(!m.dsp.postEqEnabled());
+    postEq->click();
+    QVERIFY(m.dsp.postEqEnabled());
+
+    // The size, the delay it adds and how much longer PTT is held for it.
+    auto* fft = m.page.findChild<QSlider*>();
+    QCOMPARE(fft->accessibleName(), QStringLiteral("CFC FFT size"));
+    const auto says = [&](const QString& text) {
+        const auto labels = m.page.findChildren<QLabel*>();
+        return std::any_of(labels.begin(), labels.end(),
+                           [&](const QLabel* label) { return label->text() == text; });
+    };
+    for (const auto& [size, delay, hold] : {std::tuple{2048, 43, 50}, {4096, 85, 90},
+                                            {8192, 171, 180}, {16384, 341, 350}}) {
+        QCOMPARE(m.dsp.fftSize(), size);
+        QVERIFY(says(QStringLiteral("FFT %1 \u00b7 adds %2 ms").arg(size).arg(delay)));
+        QVERIFY(says(QStringLiteral("Holds PTT %1 ms longer").arg(hold)));
+        QTest::keyClick(fft, Qt::Key_Right);
+    }
+}
+
+void TxShowcaseUiTest::bothCfcCurvesCanBeDragged()
+{
+    Cfc m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    auto* hands = m.view->curve();
+    const auto drag = [&](double hz, double db, double toHz, double toDb) {
+        const auto at = [&](double h, double d) {
+            return hands->mapFrom(m.view, QPointF(m.view->xFor(h), m.view->yForGain(d))).toPoint();
+        };
+        QTest::mousePress(hands, Qt::LeftButton, {}, at(hz, db));
+        QTest::mouseMove(hands, at(toHz, toDb));
+        QTest::mouseRelease(hands, Qt::LeftButton, {}, at(toHz, toDb));
+    };
+    m.dsp.setPostEqEnabled(true);
+    m.page.syncControlsFromEngine();
+    const QImage was = m.view->grab().toImage();
+    drag(1000.0, 5.0, 700.0, 15.0);
+    QCOMPARE(m.view->curve()->selectedBand(), 1);
+    QVERIFY(std::abs(m.dsp.bands()[1].hz - 700.0f) < 20.0f);
+    QVERIFY(std::abs(m.dsp.bands()[1].compDb - 15.0f) <= 0.5f);
+    QCOMPARE(m.dsp.bands()[1].eqDb, 7.0f);
+    QCOMPARE(m.field(QStringLiteral("Band compression"))->value(),
+             static_cast<double>(m.dsp.bands()[1].compDb));
+    drag(200.0, 7.0, 200.0, -10.0);
+    QVERIFY(std::abs(m.dsp.bands()[0].eqDb + 10.0f) <= 0.5f);
+    QCOMPARE(m.dsp.bands()[0].compDb, 0.0f);
+    // And the picture draws them there.
+    QVERIFY(m.view->grab().toImage() != was);
+}
+
+void TxShowcaseUiTest::theCfcRestsAndSleeps()
+{
+    Cfc m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    QTRY_VERIFY((play(m.dsp, 0.3f, 33), m.view->isAnimating()));
+    QTRY_VERIFY(!m.view->isAnimating());
+    QCOMPARE(m.view->spokenState(), QStringLiteral("No audio"));
+    m.dsp.setEnabled(false);
+    QTRY_VERIFY(!m.view->isPolling());
+    QCOMPARE(m.view->spokenState(), QStringLiteral("CFC off"));
+    m.dsp.setEnabled(true);
+    QTRY_VERIFY(m.view->isPolling());
+    m.page.hide();
+    QVERIFY(!m.view->isPolling());
+    for (const auto* timer : m.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+        QVERIFY(!timer->isActive());
+    }
+    // Nobody looks, so the stage stops measuring.
+    CfcLive live;
+    QVERIFY(m.dsp.readLive(live));
+    const auto frames = live.frames;
+    play(m.dsp, 0.3f, 200);
+    QVERIFY(m.dsp.readLive(live));
+    QCOMPARE(live.frames, frames);
 }
 
 int main(int argc, char** argv)

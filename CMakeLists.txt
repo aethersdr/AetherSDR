@@ -1723,10 +1723,12 @@ set(GUI_SOURCES
     src/gui/ClientTubeApplet.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientTubeEditor.cpp
+    src/gui/CfcView.cpp
     src/gui/CompView.cpp
     src/gui/OutputView.cpp
     src/gui/EqView.cpp
     src/gui/ExciterView.cpp
+    src/gui/MultibandView.cpp
     src/gui/ReverbView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp

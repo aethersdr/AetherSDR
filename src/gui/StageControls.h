@@ -27,15 +27,21 @@ public:
     // Whether the stage runs; a knob of a stage that is off is dormant, and
     // still turns.
     void setLit(bool lit);
+    // The page's main control: as large as it is given room, its value in the
+    // middle and its name in the ring's gap.
+    void setMain();
 
-    QSize sizeHint() const override { return {80, 76}; }
+    QSize sizeHint() const override { return m_main ? QSize(124, 124) : QSize(80, 76); }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void placeValue();
+
     bool m_lit{true};
+    bool m_main{false};
 };
 
 class LightThresholdFader final : public ClientCompThresholdFader {
@@ -105,6 +111,8 @@ void styleToggle(QWidget* button);
 void styleChip(QWidget* button, const QString& on = QStringLiteral("color.canon.cyan"));
 // A chip that only shows a state: quiet, or lit in `on`.
 void styleLamp(QWidget* lamp, bool lit, const QString& on);
+// For a number field.
+void styleField(QWidget* field);
 // The app's slider style with a visible keyboard focus.
 void styleSlider(QWidget* slider);
 

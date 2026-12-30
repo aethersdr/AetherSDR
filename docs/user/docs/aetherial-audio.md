@@ -365,6 +365,12 @@ make you easier to copy in noise: tests of multiband compression on speech found
 no reliable gain. If you use [AetherVoice](#aethervoice-aethertx), which is built
 for copy, keep Multiband gentle or off.
 
+The picture shows your voice in its four parts, low to high. Cyan is how strong
+that part is right now. When it rises past the dashed **threshold** line, the
+band holds it back: gold comes down from the top, and the number says by how many
+dB. Drag a line between two parts to move the crossover, drag a dashed line to
+move that band's threshold, and click a part to see its settings below.
+
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
 50 %, where it starts, the loudest syllables come down by a few dB, and at 100 %
 the bands work at their full settings. The settings it starts with keep the
@@ -392,8 +398,9 @@ set, and Multiband adds no delay.
 
 **Solo** lets you hear one band while you set it. AetherTX cannot play your
 processed voice live, so press **REC**, talk, and listen with **PLAY**; nothing
-is transmitted. If you do key up with a solo on, every band goes out all the
-same. Solo ends when you leave the page, and it is never saved.
+is transmitted. While a solo is on, a bright bar over the picture says so and the
+parts you don't hear go dark. If you do key up with a solo on, every band goes out
+all the same, and the picture says that instead. Solo ends when you leave the page, and it is never saved.
 
 **Pitfall:** makeup raises room noise along with your voice. Switch RN2 on ahead
 of it, and use the Compressor after it lightly, or leave it off.
@@ -415,17 +422,26 @@ found no gain, and CFC driven hard made speech harder to understand. If you use
 On a Hermes-Lite 2 the radio has its own CFC in **TX proc**. Only one of the two
 runs, never both (see [who runs each function](./hermes-lite-2.md)).
 
-The page shows both curves over frequency: **compression** (filled points,
-0 to 20 dB) and **post-EQ** (hollow points, −20 to +20 dB, dashed while Post-EQ is
-off). While you talk, the compression actually being applied is shaded below
-the 0 dB line.
+The picture shows two curves over frequency. White is **compression** (filled
+points, 0 to 20 dB): how far quiet sound comes up at each pitch. Mint is
+**post-EQ** (hollow points, −20 to +20 dB, gray and dashed while Post-EQ is off).
+While you talk:
+
+- **Cyan**, in the lower half, is your voice. It has its own scale, 60 dB from the
+  bottom to the 0 dB line.
+- The **pale light** above it is what the compression curve and **Pre-comp** make
+  of it. The 0 dB line is the ceiling: it does not get louder than that.
+- **Gold** hanging from the white curve is the part of the lift being held back
+  because your voice reached the ceiling there. The number is the most at any
+  pitch. No gold means the CFC is only lifting, like an equalizer.
 
 - **Drag a point** to move its band in frequency, and that curve up or down.
   A band can't pass its neighbors.
 - **Double-click** empty space to add a band (up to ten); **right-click** a point
   and choose **Remove band** to remove one (at least two stay).
-- The **Freq**, **Comp** and **EQ** fields under the curves type the selected
-  band's values exactly.
+- Under the picture, **Band** picks a band, and the fields beside it type its
+  values exactly. **+** adds a band and **−** removes the picked one, so
+  everything here works from the keyboard too.
 
 How compression works here: a band's level is gain applied before a ceiling.
 Quiet sound at that frequency comes up by the full amount; loud sound is held
@@ -434,16 +450,17 @@ the curves are straight lines in frequency.
 
 | Control | Range | What it does |
 |---|---|---|
-| **Comp** (per band) | 0 to 20 dB | Compression at that frequency |
-| **EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
-| **Freq** (per band) | 10 to 9990 Hz | Where the band sits |
+| **Compression** (per band) | 0 to 20 dB | Compression at that frequency |
+| **Post-EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
+| **Frequency** (per band) | 10 to 9990 Hz | Where the band sits |
 | **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
 | **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default off |
 | **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
 | **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
 **FFT size and delay.** CFC analyzes your voice in blocks, and every block costs
-delay. The slider shows the delay it adds:
+delay. Beside the slider stand the delay it adds and how much longer transmit is
+held for it when you release PTT:
 
 | FFT size | Adds | Resolves |
 |---|---|---|

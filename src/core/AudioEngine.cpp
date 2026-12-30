@@ -7660,8 +7660,12 @@ int AudioEngine::txVoiceTailMs() const
     if (!voiceProcessorRunning()) {
         return 0;
     }
-    const double ms = 1000.0 * m_txVoiceProcessor->voiceStageDelayFrames()
-        / TxVoiceProcessor::kDspRate;
+    return voiceTailMsFor(m_txVoiceProcessor->voiceStageDelayFrames());
+}
+
+int AudioEngine::voiceTailMsFor(int frames48)
+{
+    const double ms = 1000.0 * frames48 / TxVoiceProcessor::kDspRate;
     return 10 * static_cast<int>(std::ceil(ms / 10.0));
 }
 

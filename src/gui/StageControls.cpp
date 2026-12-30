@@ -1,5 +1,6 @@
 #include "StageControls.h"
 
+#include "CanonIndicators.h"
 #include "CompView.h"
 #include "MeterSmoother.h"
 #include "StageLight.h"
@@ -118,6 +119,21 @@ void styleLamp(QWidget* lamp, bool lit, const QString& on)
              lit ? on : QStringLiteral("color.canon.muted"), line));
 }
 
+void styleField(QWidget* field)
+{
+    applyCanonSheet(field, [] {
+        return QStringLiteral(
+            "QAbstractSpinBox { background: {{color.canon.nested}}; color: {{color.canon.ink}}; "
+            "border: 1px solid {{color.canon.line}}; border-radius: 5px; font-size: 11px; "
+            "selection-background-color: {{color.canon.cyan}}; "
+            "selection-color: {{color.canon.onAccent}}; }"
+            "QAbstractSpinBox:hover { border-color: {{color.canon.lineHi}}; }"
+            "QAbstractSpinBox:focus { border: 1px solid {{color.canon.cyan}}; }"
+            "QAbstractSpinBox:disabled { color: {{color.canon.muted}}; }")
+            + canonSpinArrowRules();
+    });
+}
+
 void styleSlider(QWidget* slider)
 {
     applyPrimarySliderStyle(slider);
@@ -149,6 +165,14 @@ void LightKnob::setLit(bool lit)
     }
 }
 
+void LightKnob::setMain()
+{
+    m_main = true;
+    setMinimumSize(88, 88);
+    setMaximumHeight(QWIDGETSIZE_MAX);
+    placeValue();
+}
+
 void LightKnob::paintEvent(QPaintEvent*)
 {
     const Palette c = paletteFor(this);
@@ -158,7 +182,7 @@ void LightKnob::paintEvent(QPaintEvent*)
     // The ring keeps ClientCompKnob's place, whose value stands in its gap.
     const double diameter = std::min(width() - 4, height() - 4);
     const QPointF center(width() / 2.0, diameter / 2.0);
-    const double radius = diameter / 2.0 - 6.5;
+    const double radius = diameter / 2.0 - (m_main ? 10.0 : 6.5);
     const QRectF ring(center.x() - radius, center.y() - radius, 2.0 * radius, 2.0 * radius);
     constexpr double kFrom = 225.0;
     constexpr double kSweep = 270.0;
@@ -167,7 +191,8 @@ void LightKnob::paintEvent(QPaintEvent*)
         p.setPen(QPen(brush, width, Qt::SolidLine, Qt::RoundCap));
         p.drawArc(ring, qRound(from * 16.0), qRound((to - from) * 16.0));
     };
-    stroke(degreesAt(0.0), degreesAt(1.0), withAlpha(c.lineHi, 0.75), 2.4);
+    const double thick = m_main ? 1.7 : 1.0;
+    stroke(degreesAt(0.0), degreesAt(1.0), withAlpha(c.lineHi, 0.75), 2.4 * thick);
 
     // Light from the start, or from 0 on a range that has it inside.
     const double origin = static_cast<double>(originNorm());
@@ -177,10 +202,10 @@ void LightKnob::paintEvent(QPaintEvent*)
     const QColor sweep = m_lit ? c.accent : c.muted;
     if (std::abs(from - to) > 0.5) {
         if (m_lit) {
-            stroke(from, to, withAlpha(sweep, 0.12), 10.0);
-            stroke(from, to, withAlpha(sweep, 0.25), 6.0);
+            stroke(from, to, withAlpha(sweep, 0.12), 10.0 * thick);
+            stroke(from, to, withAlpha(sweep, 0.25), 6.0 * thick);
         }
-        stroke(from, to, withAlpha(sweep, m_lit ? 1.0 : 0.6), 2.4);
+        stroke(from, to, withAlpha(sweep, m_lit ? 1.0 : 0.6), 2.4 * thick);
     }
     if (origin > 0.0) {
         const double a = from * std::numbers::pi / 180.0;
@@ -192,20 +217,27 @@ void LightKnob::paintEvent(QPaintEvent*)
     const double a = to * std::numbers::pi / 180.0;
     const QPointF thumb = center + QPointF(std::cos(a), -std::sin(a)) * radius;
     if (m_lit) {
-        QRadialGradient glow(thumb, 8.0);
+        QRadialGradient glow(thumb, 8.0 * thick);
         glow.setColorAt(0.0, withAlpha(c.accent, 0.7));
         glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
         p.setPen(Qt::NoPen);
         p.setBrush(glow);
-        p.drawEllipse(thumb, 8.0, 8.0);
+        p.drawEllipse(thumb, 8.0 * thick, 8.0 * thick);
     }
     p.setPen(QPen(sweep, 1.6));
     p.setBrush(m_lit ? c.hot : c.ground);
-    p.drawEllipse(thumb, 3.6, 3.6);
+    p.drawEllipse(thumb, 3.6 * thick, 3.6 * thick);
     p.setBrush(Qt::NoBrush);
     if (hasFocus()) {
         p.setPen(QPen(c.ink, 2.0));
-        p.drawEllipse(thumb, 7.5, 7.5);
+        p.drawEllipse(thumb, 7.5 * thick, 7.5 * thick);
+    }
+
+    if (m_main) {
+        p.setFont(sized(this, 12, QFont::DemiBold));
+        p.setPen(m_lit ? c.soft : c.muted);
+        p.drawText(QRectF(0.0, center.y() + 0.86 * radius - 8.0, width(), 16.0), Qt::AlignCenter, label());
+        return;
     }
 
     // The name: one size for a row of knobs, less only where it would touch
@@ -229,10 +261,22 @@ void LightKnob::paintEvent(QPaintEvent*)
 void LightKnob::resizeEvent(QResizeEvent* event)
 {
     ClientCompKnob::resizeEvent(event);
-    // The whole width: "12.00 dB" must fit under a knob in the smallest window.
-    if (auto* value = findChild<QLineEdit*>()) {
+    placeValue();
+}
+
+void LightKnob::placeValue()
+{
+    auto* value = findChild<QLineEdit*>();
+    if (!m_main) {
+        // The whole width: "12.00 dB" must fit under a knob in the smallest window.
         value->setGeometry(valueRect());
+        return;
     }
+    const int diameter = std::min(width() - 4, height() - 4);
+    const int px = std::clamp(diameter / 5, 18, 30);
+    value->setFont(sized(value, px, QFont::DemiBold));
+    const int wide = diameter - 26;
+    value->setGeometry((width() - wide) / 2, diameter / 2 - px * 3 / 4, wide, px * 3 / 2);
 }
 
 // ── Threshold ───────────────────────────────────────────────────────────

@@ -6,17 +6,19 @@ class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 class QTimer;
 
 namespace AetherSDR {
 
 class AudioEngine;
+class CfcView;
 class ClientCfcCurveWidget;
-class ClientCompKnob;
+class LightKnob;
 
-// AetherTX page for the CFC stage: the compression and post-EQ curves with
-// live compression behind them, the selected band's values, Pre-comp and Post
-// gain, the Post-EQ switch and the FFT size with the delay it adds.
+// AetherTX page for the CFC stage: the picture with the two curves in it, the
+// selected band's values, Pre-comp and Post gain, the Post-EQ switch and the
+// FFT size with the delay it adds and how much longer transmit is held for it.
 // Geometry persists as StripCfcPanelGeometry.
 class StripCfcPanel : public QWidget {
     Q_OBJECT
@@ -46,23 +48,28 @@ protected:
 private:
     void showSelectedBand();
     void editSelectedBand();
-    void pollCompression();
+    void addBand();
+    void refreshPicture();
     void updateFftLabel(int fftSize);
     void saveGeometryToSettings();
     void restoreGeometryFromSettings();
 
     AudioEngine* m_audio{nullptr};
-    ClientCfcCurveWidget* m_curve{nullptr};
-    QLabel* m_bandLabel{nullptr};
+    CfcView* m_view{nullptr};
+    ClientCfcCurveWidget* m_curve{nullptr};  // the picture's
+    QSpinBox* m_band{nullptr};
+    QPushButton* m_add{nullptr};
+    QPushButton* m_remove{nullptr};
     QDoubleSpinBox* m_hz{nullptr};
     QDoubleSpinBox* m_comp{nullptr};
     QDoubleSpinBox* m_eq{nullptr};
-    ClientCompKnob* m_precomp{nullptr};
-    ClientCompKnob* m_postGain{nullptr};
+    LightKnob* m_precomp{nullptr};
+    LightKnob* m_postGain{nullptr};
     QPushButton* m_postEq{nullptr};
     QSlider* m_fft{nullptr};
     QLabel* m_fftLabel{nullptr};
-    QTimer* m_poll{nullptr};
+    QLabel* m_holdLabel{nullptr};
+    QTimer* m_stateTimer{nullptr};
     bool m_restoring{false};
     bool m_syncing{false};
 };
