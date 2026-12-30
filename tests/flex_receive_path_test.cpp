@@ -24,6 +24,7 @@ class FlexReceiveDataTestAccess {
 public:
     static int bufferRequest(const PanadapterStream& stream) { return stream.m_desiredRcvBufBytes; }
     static void begin(FlexBackend& backend) { backend.m_receiveData->begin(); }
+    static void suppressFirmwareLookup(FlexBackend& backend) { backend.m_firmwareLookupInFlight = true; }
     static void rebind(FlexBackend& backend) { backend.m_receiveData->rebind(); }
     // A disconnect that lands after a new connect has begun.
     static void lateDisconnect(RadioModel& radio)
@@ -185,6 +186,46 @@ void registrationLifecycle()
     stream.registerWfStream(waterfall);
     check(delivery->streamLease(waterfall, true) && stream.streamDiagnostics().registered.waterfalls.contains(waterfall),
           "previously refused waterfall can be admitted after retirement");
+}
+
+void repeatedSessionStart()
+{
+    FlexBackend backend;
+    FlexReceiveDataTestAccess::suppressFirmwareLookup(backend);
+    PanadapterStream* stream = backend.panStream();
+    constexpr quint32 pan = 0xf0000001u;
+    constexpr quint32 waterfallId = 0xf2000001u;
+    const ReceiveDisplays displays{{pan}, {waterfallId}};
+    QSignalSpy spectrum(&backend, &IRadioBackend::receiveSpectrumReady);
+    QSignalSpy waterfall(&backend, &IRadioBackend::receiveWaterfallReady);
+    const auto produce = [&] {
+        QMetaObject::invokeMethod(stream, [&] {
+            FlexReceiveDataTestAccess::fft(*stream, pan, 1);
+            FlexReceiveDataTestAccess::waterfall(*stream, waterfallId, 1);
+        }, Qt::BlockingQueuedConnection);
+    };
+    const auto unregistered = [&] {
+        const ReceiveDisplays active = stream->registeredDisplays();
+        return active.pans.isEmpty() && active.waterfalls.isEmpty();
+    };
+    backend.onRadioSessionEstablished();
+    backend.syncReceiveDisplays(displays);
+    produce();
+    backend.onRadioSessionEstablished();
+    check(unregistered(), "a repeated session start drops stale worker registrations");
+    QMetaObject::invokeMethod(stream, [stream] {
+        FlexReceiveDataTestAccess::displayPacket(*stream, pan);
+    }, Qt::BlockingQueuedConnection);
+    check(stream->streamDiagnostics().orphans.isEmpty(), "a prior session cannot arm orphan detection");
+    backend.syncReceiveDisplays(displays);
+    drain();
+    check(spectrum.empty() && waterfall.empty(), "the previous session cannot deliver queued frames");
+    produce();
+    drain();
+    check(spectrum.size() == 1 && waterfall.size() == 1,
+          "unchanged display IDs deliver both planes after a repeated session start");
+    backend.retireReceiveData();
+    check(unregistered(), "retirement clears the worker even when diagnostics mask inactive sessions");
 }
 
 void receivePreferences()
@@ -401,6 +442,7 @@ int main(int argc, char** argv)
     TestSettingsProfile profile("flex-receive-path");
     QCoreApplication app(argc, argv);
     registrationLifecycle();
+    repeatedSessionStart();
     receivePreferences();
     nestedDelivery();
     meterClock();

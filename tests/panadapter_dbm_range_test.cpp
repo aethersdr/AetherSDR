@@ -1,6 +1,7 @@
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/VitaBinCoverage.h"
 #include "gui/DbmRangeTransition.h"
+#include "gui/PanDbmRangeGuard.h"
 #include "models/RadioModel.h"
 #include "models/PanadapterModel.h"
 #include "TestSettingsProfile.h"
@@ -12,6 +13,7 @@
 #include <QtEndian>
 
 #include <cstdio>
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -96,6 +98,52 @@ int main(int argc, char** argv)
         frame();
         CHECK(scales.size() == 2 && scales.back().minDbm == -151 && scales.back().maxDbm == -31
               && scales.back().generation > scales.front().generation);
+    }
+
+    {
+        PanControlFixture fixture;
+        const QString id = QStringLiteral("0x40000011");
+        PanadapterModel* pan = fixture.publish(id);
+        QObject pane;
+        const auto pending = std::make_shared<DbmRangeTransition::Handshake>();
+        int discarded = 0;
+        int finished = 0;
+        bool wired = true;
+        const auto arm = [&] {
+            const quint64 generation = pending->arm(-150, -30, 1);
+            DbmRangeTransition::watchPanRange(&pane, fixture.radio, pan, pending, generation, 0,
+                [&] { return wired; }, [&] { ++discarded; }, [&](quint64 expired) {
+                    if (pending->finish(expired).action != DbmRangeTransition::HandshakeAction::Ignore) {
+                        ++finished;
+                    }
+                });
+            return generation;
+        };
+        const quint64 old = arm();
+        fixture.status("display pan " + id, {{"center", "14.2"}});
+        CHECK(pending->active() && discarded == 0);
+        fixture.status("display pan " + id, {{"client_handle", "0x72"}});
+        CHECK(!pending->active() && discarded == 1);
+        fixture.publish(id);
+        CHECK(!pending->active() && fixture.radio.panadapter(id) == pan);
+        CHECK(pending->completeReply(old, true, {-130, -40}).action
+              == DbmRangeTransition::HandshakeAction::Ignore);
+        arm();
+        CHECK(!pending->discard(old) && pending->active());
+        app.processEvents();
+        CHECK(finished == 1 && discarded == 1 && !pending->active());
+        arm();
+        TxOperationIntegrationTestAccess::newSession(fixture.radio);
+        app.processEvents();
+        CHECK(finished == 1 && discarded == 2 && !pending->active());
+        arm();
+        wired = false;
+        app.processEvents();
+        CHECK(finished == 1 && discarded == 2 && !pending->active());
+        wired = true;
+        arm();
+        fixture.remove(id);
+        CHECK(discarded == 3 && !pending->active());
     }
 
     int dispatches = 0;

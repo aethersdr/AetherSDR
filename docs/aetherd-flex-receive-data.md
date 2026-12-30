@@ -104,13 +104,21 @@ projection preserves the original age instead of restarting it at delivery.
 The model submits the full set of owned panadapter and waterfall IDs through
 `IRadioBackend::syncReceiveDisplays`. A waterfall needs a current parent and
 a compatible owner. Flex retires removed IDs before admitting replacements.
-An unchanged ID keeps its lease, partial frames and pending dBm transition.
-An ID enters the diagnostics snapshot only once the delivery queue accepts it.
-Removing a pan also discards its pixel height and dBm calibration.
+Within a session, an unchanged ID keeps its lease, partial frames and pending
+dBm transition. Starting another session clears the previous registrations
+and orphan history even without a disconnect. Only admitted IDs appear in
+diagnostics. Sync retries refused IDs, so each refusal increments `rejected`,
+including repeated attempts for the same ID.
+
+Removing a pan discards its pixel height and dBm calibration. After a change
+of owner or reconnect, the decoder uses 700 pixels until the radio reports
+the height. The first valid height refreshes FFT scaling and smoothing even
+when it matches the previous owner's height.
 
 The decoder returns the dBm scale generation synchronously. A matching status
 echo can complete a pending request even when the model value is unchanged.
-Delayed UI work checks the session, pan identity and ownership revision.
+An ownership change cancels a pending UI edit even if the range is unchanged.
+A reply or timeout cannot apply the prior edit to a replacement pan or session.
 Live buffer and packet-loss concealment changes run on the UDP worker under
 the current binding. Each new bind reloads the saved preferences.
 
@@ -124,8 +132,9 @@ displays directly. A backend without diagnostics returns no snapshot.
 ## Diagnostics and compatibility
 
 A 250 ms worker snapshot preserves cumulative transport bytes, packets, VITA
-sequence errors and traffic-category counters. Endpoint and timing observations
-are retired with the session. It does not enter the TCP-ping/heartbeat path.
+sequence errors and traffic-category counters. Session end and a UDP bind
+retry clear endpoint and timing observations, even when the retry fails.
+The snapshot does not enter the TCP-ping/heartbeat path.
 The troubleshooting snapshot adds `network.receive_delivery` queue replacement,
 drop, rejection and current/peak byte counters. Those are application delivery
 statistics, never added to VITA loss or used to change adaptive FPS policy.

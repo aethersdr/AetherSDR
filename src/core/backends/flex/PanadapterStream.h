@@ -125,6 +125,7 @@ public:
     void unregisterPanStream(quint32 streamId);
     void unregisterWfStream(quint32 streamId);
     void clearRegisteredStreams();
+    void retireDisplaySession();
     // The stream's next packet starts a new instance: no sequence error
     // against the previous instance's last count, and the log line's counts
     // and window start over. The unregister*() calls and clearRegisteredStreams()
@@ -367,6 +368,7 @@ private:
     // errorCount/totalCount are cumulative while this entry is retained.
     // Category counters retain lifetime totals when entries are retired.
     // Sequencing restarts when the radio tears down and reuses a stream id.
+    void clearDisplaysLocked();
     void restartAllStreamSequences();
     struct StreamStats {
         int  lastSeq{-1};
@@ -413,7 +415,7 @@ private:
     QSet<quint32>   m_knownWfStreams;     // registered wf stream IDs
 
     // Stream ids that have EVER been registered this session (never pruned on
-    // unregister; cleared only on disconnect). The orphan detector keys off
+    // unregister; cleared at session end). The orphan detector keys off
     // these, not the live known-sets: a leaked stream is one we ONCE owned and
     // have since let go of but the radio keeps sending — which stays detectable
     // after the live set empties (e.g. `pan close all`), while a never-yet-

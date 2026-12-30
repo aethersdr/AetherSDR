@@ -791,9 +791,16 @@ void PanadapterStream::restartAllStreamSequences()
     }
 }
 
-void PanadapterStream::clearRegisteredStreams()
+void PanadapterStream::retireDisplaySession()
 {
     QMutexLocker lock(&m_streamMutex);
+    for (quint32 id : std::as_const(m_knownPanStreams)) { restartStreamSequence(id); }
+    for (quint32 id : std::as_const(m_knownWfStreams)) { restartStreamSequence(id); }
+    clearDisplaysLocked();
+}
+
+void PanadapterStream::clearDisplaysLocked()
+{
     m_frames.clear();
     m_wfFrames.clear();
     if (m_receiveData) { m_receiveData->clearStreams(); }
@@ -803,6 +810,15 @@ void PanadapterStream::clearRegisteredStreams()
     m_dbmRanges.clear();
     m_dbmRangeGenerations.clear();
     m_pendingDbmRanges.clear();
+    m_orphanStreams.clear();
+    m_everRegisteredPanStreams.clear();
+    m_everRegisteredWfStreams.clear();
+}
+
+void PanadapterStream::clearRegisteredStreams()
+{
+    QMutexLocker lock(&m_streamMutex);
+    clearDisplaysLocked();
     m_daxPcm.clear();
     m_daxStreamIds.clear();
     m_daxRoutes.clear();
@@ -812,9 +828,6 @@ void PanadapterStream::clearRegisteredStreams()
     m_loggedIqPacketStreams.clear();
     // PLC is worker-owned; sequence generations retire its state on the next
     // delivery, and stop() clears it on the worker during disconnect.
-    m_orphanStreams.clear();
-    m_everRegisteredPanStreams.clear();   // new session — re-arm from scratch (#3856)
-    m_everRegisteredWfStreams.clear();
     resetAudioStreamStats();
     // Sequence tracking is keyed by stream id too, and a reconnect can reuse
     // an id: without this, its first packet is measured against the previous

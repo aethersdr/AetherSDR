@@ -635,6 +635,11 @@ void FlexBackend::setRadioReportedCapacity(int maxSlices, int maxPanadapters)
 // operator without a verdict (PR #6177 review).
 void FlexBackend::onRadioSessionEstablished()
 {
+    // A replacement session can arrive without an intervening disconnect.
+    // Revoke the worker's display registrations along with their delivery leases.
+    if (m_receiveData->sessionLease()) {
+        retireReceiveData();
+    }
     m_receiveData->begin();
     refreshPublishedFirmwareVersion();
 }

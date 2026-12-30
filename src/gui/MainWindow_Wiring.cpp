@@ -36,6 +36,7 @@
 #include "AccessoryPanelWidgets.h"   // kRelayMeterFreshnessMs
 #include "AppletPanel.h"
 #include "DbmRangeTransition.h"
+#include "PanDbmRangeGuard.h"
 #include "MainWindowHelpers.h"
 #include "OwnedSingleShotTimer.h"
 #include "PanCloseCenterLock.h"
@@ -4417,23 +4418,21 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             retireDbmRangeWithoutEcho();
         }
     };
-    auto armDbmRangeHandshake = [this, applet, sw, pendingDbm, finishDbmRangeHandshake, rangeWiringEpoch]
+    auto armDbmRangeHandshake = [this, applet, sw, pendingDbm, finishDbmRangeHandshake,
+                                 encoderRecoveryPending, rangeWiringEpoch]
                                 (float minDbm, float maxDbm) {
         const quint64 generation = pendingDbm->arm(
             minDbm, maxDbm, QDateTime::currentMSecsSinceEpoch());
-        const QPointer<PanadapterModel> original = m_radioModel.panadapter(applet->panId());
-        const quint64 revision = original ? original->ownershipRevision() : 0;
-        const RadioControlSession session = m_radioModel.controlSession();
-        QTimer::singleShot(kDbmRangeHandshakeTimeoutMs, sw,
-            [this, applet, sw, original, revision, session, finishDbmRangeHandshake, generation, rangeWiringEpoch]() {
-                if (sw->dbmRangeWireEpoch() != rangeWiringEpoch || !original
-                    || !m_radioModel.controlSessionCurrent(session)
-                    || m_radioModel.panadapter(applet->panId()) != original
-                    || original->ownershipRevision() != revision) {
-                    return;
-                }
-                finishDbmRangeHandshake(generation);
-            });
+        const QString id = applet->panId();
+        DbmRangeTransition::watchPanRange(sw, m_radioModel, m_radioModel.panadapter(id),
+            pendingDbm, generation, kDbmRangeHandshakeTimeoutMs,
+            [sw, applet = QPointer<PanadapterApplet>(applet), rangeWiringEpoch, id] {
+                return sw->dbmRangeWireEpoch() == rangeWiringEpoch && applet && applet->panId() == id;
+            },
+            [sw, encoderRecoveryPending] {
+                *encoderRecoveryPending = false;
+                sw->cancelPendingDbmRangeChange();
+            }, finishDbmRangeHandshake);
         return generation;
     };
     auto sendDbmRangeCommand =
@@ -4960,7 +4959,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         }
         if (profileLoadPanDisplaySettling(applet->panId()) && autoFloorChange) {
             if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-                if (pan->panStreamId() && m_radioModel.backendCapabilities().radioOwnsDbmScale) {
+                if (pan->panStreamId() && dbmCaps.radioOwnsDbmScale && !dbmCaps.panBinsAbsolute()) {
                     setStreamDbmRange(pan->minDbm(), pan->maxDbm());
                 }
                 sw->setDbmRange(pan->minDbm(), pan->maxDbm());

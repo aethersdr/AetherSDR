@@ -29,7 +29,7 @@ void FlexBackend::retireReceiveData()
     if (!m_receiveData->sessionLease()) { return; }
     ++m_receiveBinding;
     m_receiveData->retire();
-    syncReceiveDisplays({});
+    m_panStream->retireDisplaySession();
     resetReceiveObservations();
 }
 
