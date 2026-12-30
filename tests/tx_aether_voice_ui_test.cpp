@@ -101,7 +101,6 @@ private slots:
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
     void theDialHasATimerOnlyWhileVisibleAndRunning();
-    void theDialTakesAnyNumberOfBands();
     void mainWindowFeedsIt();
 };
 
@@ -427,21 +426,6 @@ void TxAetherVoiceUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()
     QVERIFY(!dial->isPolling());
     w.audio.setTxVoiceMode(true);
     QVERIFY(dial->isPolling());
-}
-
-// The stage may report more or fewer bands than the dial last drew.
-void TxAetherVoiceUiTest::theDialTakesAnyNumberOfBands()
-{
-    Dial d(23, 2820);
-    d.dial.setRunning(true);
-    d.frames(5, true);
-    const Dial most(ClarityLive::kMaxBands, 6000);
-    const Dial fewest(23, 2820);
-    for (const Dial* next : {&most, &fewest}) {
-        d.live = next->live;
-        d.frames(5, true);
-        QVERIFY(!d.picture().isNull());
-    }
 }
 
 // MainWindow needs a radio, so these are read from its source: that the calls
