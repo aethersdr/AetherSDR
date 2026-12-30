@@ -7025,6 +7025,19 @@ target_include_directories(client_cfc_test PRIVATE src)
 target_link_libraries(client_cfc_test PRIVATE aethercore Qt6::Core)
 add_test(NAME client_cfc_test COMMAND client_cfc_test)
 
+# ClientMultiband, the AetherTX four-band compressor (RFC #4836): flat sum, no
+# delay, curves, Amount, range limits, solo off the air, live view. Socket-free.
+add_executable(client_multiband_test tests/client_multiband_test.cpp)
+target_include_directories(client_multiband_test PRIVATE src)
+target_link_libraries(client_multiband_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_multiband_test COMMAND client_multiband_test)
+
+# Runs a WAV through AetherTX's Multiband and CFC (see the file's header).
+# not registered: offline tool that needs a user-supplied recording.
+add_executable(tx_tone_replay EXCLUDE_FROM_ALL tools/tx_tone_replay.cpp)
+target_include_directories(tx_tone_replay PRIVATE src)
+target_link_libraries(tx_tone_replay PRIVATE aethercore Qt6::Core)
+
 # AetherSDR WDSP patch 28: the standalone RFC #4836 CFC's gain
 # reduction against a real TXA channel given the same settings and audio,
 # and no WDSP allocation when settings are applied on the audio thread.
@@ -13721,8 +13734,10 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/PooDooLogo.cpp
     src/gui/ClientLevelMeter.cpp
     src/gui/ClientCfcApplet.cpp
+    src/gui/ClientMultibandApplet.cpp
     src/gui/ClientCfcCurveWidget.cpp
     src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/EditorFramelessTitleBar.cpp
 )
 target_include_directories(client_dsp_knob_dispatch_test PRIVATE src tests)
@@ -14185,6 +14200,7 @@ add_executable(tx_aether_voice_ui_test
     src/gui/StripPuduPanel.cpp
     src/gui/ClientCfcCurveWidget.cpp
     src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/AetherVoiceDial.cpp
     src/gui/StripAetherVoicePanel.cpp
     src/gui/StripReverbPanel.cpp

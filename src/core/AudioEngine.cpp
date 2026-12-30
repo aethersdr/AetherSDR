@@ -26,6 +26,8 @@
 #include "core/dsp/ClarityLive.h"
 #include "ClientCfc.h"
 #include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
@@ -118,7 +120,9 @@ static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Reverb)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Reverb));
 static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Cfc)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Cfc));
-static_assert(static_cast<unsigned>(AudioEngine::TxChainStage::Cfc)
+static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Multiband)
+              == static_cast<uint8_t>(TxVoiceProcessor::Stage::Multiband));
+static_assert(static_cast<unsigned>(AudioEngine::TxChainStage::Multiband)
               <= TxChainLayout::kMaxStageValue,
               "every TX chain stage value must fit one packed slot");
 static_assert(AudioEngine::kMaxTxChainStages == TxVoiceProcessor::kMaxStages);
@@ -1885,6 +1889,7 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientReverbTx(std::make_unique<ClientReverb>())
     , m_clientClarityTx(std::make_unique<ClientClarity>())
     , m_clientCfcTx(std::make_unique<ClientCfc>())
+    , m_clientMultibandTx(std::make_unique<ClientMultiband>())
     , m_clientFinalLimiterTx(std::make_unique<ClientFinalLimiter>())
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
@@ -1973,6 +1978,7 @@ AudioEngine::AudioEngine(QObject* parent)
     txProcessors.reverb = m_clientReverbTx.get();
     txProcessors.clarity = m_clientClarityTx.get();
     txProcessors.cfc = m_clientCfcTx.get();
+    txProcessors.multiband = m_clientMultibandTx.get();
     txProcessors.finalLimiter = m_clientFinalLimiterTx.get();
     txProcessors.testTone = m_clientTxTestTone.get();
     txProcessors.quindar = m_clientQuindarTone.get();
@@ -2000,6 +2006,7 @@ AudioEngine::AudioEngine(QObject* parent)
     loadClientClarityData();
     loadClientClaritySettings();
     loadClientCfcSettings();
+    loadClientMultibandSettings();
     loadClientFinalLimiterSettings();  // restore persisted final-limiter params
     loadClientQuindarSettings();       // restore persisted Quindar tone params
     loadClientRxChainOrder();    // restore persisted RX chain order (Phase 0+)
@@ -6455,6 +6462,7 @@ QString stageName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
         case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -6470,6 +6478,7 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
     if (name == "Enh")    return AudioEngine::TxChainStage::Enh;
     if (name == "Reverb") return AudioEngine::TxChainStage::Reverb;
     if (name == "Cfc")    return AudioEngine::TxChainStage::Cfc;
+    if (name == "Multiband") return AudioEngine::TxChainStage::Multiband;
     return AudioEngine::TxChainStage::None;
 }
 
@@ -6482,6 +6491,7 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
 constexpr AudioEngine::TxChainStage kCanonicalTxChain[] = {
     AudioEngine::TxChainStage::Tube,
     AudioEngine::TxChainStage::Eq,
+    AudioEngine::TxChainStage::Multiband,  // broad and slow, ahead of the CFC's fine detail
     AudioEngine::TxChainStage::Cfc,   // ahead of Comp, as WDSP's xtxa() runs CFC before COMP
     AudioEngine::TxChainStage::Comp,
     AudioEngine::TxChainStage::Enh,
@@ -6510,18 +6520,19 @@ QVector<AudioEngine::TxChainStage> defaultChain()
 }
 
 // An order from settings or a preset, completed with the stages it lacks. The
-// first five follow the rest, as they always have; the CFC goes to its place
-// behind the EQ, wherever the operator has that.
+// first five follow the rest, as they always have; Multiband and the CFC go to
+// their place behind the EQ, wherever the operator has that.
 QVector<AudioEngine::TxChainStage> withEveryTxStage(
     const QVector<AudioEngine::TxChainStage>& stages)
 {
     using Stage = AudioEngine::TxChainStage;
     static const QVector<Stage> kFirstFive{Stage::Tube, Stage::Eq, Stage::Comp, Stage::Enh,
                                            Stage::Reverb};
+    const QVector<Stage> order = TxChainLayout::withMissingAppended(
+        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)), kFirstFive);
     return TxChainLayout::withInsertedAfter(
-        TxChainLayout::withMissingAppended(
-            withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)), kFirstFive),
-        Stage::Cfc, Stage::Eq);
+        TxChainLayout::withInsertedAfter(order, Stage::Multiband, Stage::Eq),
+        Stage::Cfc, Stage::Multiband);
 }
 
 bool isRetiredTxStageName(const QString& name)
@@ -6704,6 +6715,12 @@ void AudioEngine::setTxBypassed(bool on)
                     saveClientCfcSettings();
                 }
                 break;
+            case TxChainStage::Multiband:
+                if (m_clientMultibandTx) {
+                    m_clientMultibandTx->setEnabled(enabled);
+                    saveClientMultibandSettings();
+                }
+                break;
             case TxChainStage::None:
                 break;
         }
@@ -6719,6 +6736,8 @@ void AudioEngine::setTxBypassed(bool on)
             case TxChainStage::Enh:    return m_clientPuduTx   && m_clientPuduTx->isEnabled();
             case TxChainStage::Reverb: return m_clientReverbTx && m_clientReverbTx->isEnabled();
             case TxChainStage::Cfc:    return m_clientCfcTx    && m_clientCfcTx->isEnabled();
+            case TxChainStage::Multiband:
+                return m_clientMultibandTx && m_clientMultibandTx->isEnabled();
             case TxChainStage::None:   return false;
         }
         return false;
@@ -6731,6 +6750,7 @@ void AudioEngine::setTxBypassed(bool on)
         TxChainStage::Enh,
         TxChainStage::Reverb,
         TxChainStage::Cfc,
+        TxChainStage::Multiband,
     };
 
     if (on) {
@@ -7565,6 +7585,32 @@ void AudioEngine::saveClientCfcSettings()
         QJsonDocument(clientCfcToJson(*m_clientCfcTx)).toJson(QJsonDocument::Compact)));
     m_clientCfcTx->collectRetiredBlocks();
     emit clientCfcStateChanged();
+}
+
+void AudioEngine::loadClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    const QString raw = AppSettings::instance().value("ClientMultibandTx", "{}").toString();
+    // Absent or unreadable is an empty object: the stage keeps its defaults.
+    applyClientMultibandJson(*m_clientMultibandTx,
+                             QJsonDocument::fromJson(raw.toUtf8()).object());
+}
+
+void AudioEngine::saveClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    AppSettings::instance().setValue("ClientMultibandTx", QString::fromUtf8(
+        QJsonDocument(clientMultibandToJson(*m_clientMultibandTx)).toJson(QJsonDocument::Compact)));
+    emit clientMultibandStateChanged();
+}
+
+void AudioEngine::refreshMultibandOnAir()
+{
+    if (m_clientMultibandTx) {
+        m_clientMultibandTx->setOnAir(
+            m_transmitting
+            || (m_radioTransmitting.load() && m_radioTxOwnedByUs.load(std::memory_order_acquire)));
+    }
 }
 
 void AudioEngine::loadClientClaritySettings()
@@ -10870,6 +10916,7 @@ void AudioEngine::setTransmitting(bool tx)
 {
     if (m_transmitting == tx) return;
     m_transmitting = tx;
+    refreshMultibandOnAir();
     m_micCaptureTxEdge.fetch_add(1, std::memory_order_acq_rel);
 
     // A new over always starts with a live mic, whatever ended the last one.
@@ -10886,6 +10933,7 @@ void AudioEngine::setRadioTransmitting(bool tx, bool ownedByUs)
     // the two arrive here as one consistent snapshot (#4281).
     m_radioTxOwnedByUs.store(ownedByUs, std::memory_order_release);
     const bool previous = m_radioTransmitting.exchange(tx);
+    refreshMultibandOnAir();
     if (previous == tx)
         return;
 

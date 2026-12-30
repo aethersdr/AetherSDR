@@ -10,6 +10,7 @@
 #include "core/RNNoiseFilter.h"
 #include "core/Resampler.h"
 #include "core/ClientCfc.h"
+#include "core/ClientMultiband.h"
 #include "core/TxChainLayout.h"
 #include "core/TxProcessingPolicy.h"
 #include "core/TxVoiceProcessor.h"
@@ -27,6 +28,7 @@
 #include <vector>
 
 using AetherSDR::ClientCfc;
+using AetherSDR::ClientMultiband;
 using AetherSDR::ClientTube;
 using AetherSDR::RNNoiseFilter;
 using AetherSDR::Resampler;
@@ -551,7 +553,7 @@ void testMicPathReachesEgressAsDuplicatedMono()
             reverb.setMix(0.42f);
             limiter.setEnabled(true);
             quindar.setEnabled(true);
-            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, &limiter, &tone, &quindar});
+            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, nullptr, &limiter, &tone, &quindar});
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
             processor.setMicGain(0.7f);
@@ -966,6 +968,31 @@ void testCfcStageRunsAndBypasses()
     report("a bypassed CFC leaves the post-strip audio alone",
            processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo());
     report("and leaves the latency", processor.latencyFrames() == baseLatency);
+}
+
+// Multiband in its chain slot: on, it changes the audio without delay; off, the
+// strip passes it bit for bit.
+void testMultibandStageRunsAndBypasses()
+{
+    ClientMultiband multiband;
+    multiband.setAmountPercent(100.0f);
+    TxVoiceProcessor processor;
+    TxVoiceProcessor::Processors processors;
+    processors.multiband = &multiband;
+    processor.setProcessors(processors);
+    processor.setStageOrder(packedSingleStage(TxVoiceProcessor::Stage::Multiband));
+    processor.setMeasurementCaptureEnabled(true);
+    processor.prepare(48000, 1024);
+    const int baseLatency = processor.latencyFrames();
+    const auto passes = [&processor] {
+        QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+        processor.processCapturedInt16(tone);
+        return processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo();
+    };
+    report("a bypassed Multiband leaves the audio bit-identical", passes());
+    multiband.setEnabled(true);
+    report("an enabled Multiband changes it", !passes());
+    report("and adds no latency", processor.latencyFrames() == baseLatency);
 }
 
 void testNonFiniteSamplesCannotPoisonEgressSrc()
@@ -1761,6 +1788,7 @@ int main()
     testVoiceControlsStayFixedWithinTheBlock();
     testNinthSlotStageRuns();
     testCfcStageRunsAndBypasses();
+    testMultibandStageRunsAndBypasses();
     testNonFiniteSamplesCannotPoisonEgressSrc();
     testNonFiniteCapturedFloatCannotPoisonIngressSrc();
     testMeasurementCaptureCanBeDisabled();

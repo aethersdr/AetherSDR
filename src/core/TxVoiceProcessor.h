@@ -13,6 +13,7 @@
 namespace AetherSDR {
 
 class ClientCfc;
+class ClientMultiband;
 class ClientClarity;
 class ClientComp;
 class ClientEq;
@@ -55,6 +56,7 @@ public:
         Enh = 6,
         Reverb = 7,
         Cfc = 8,
+        Multiband = 9,
     };
 
     struct Processors {
@@ -66,6 +68,7 @@ public:
         ClientPudu* pudu{nullptr};
         ClientReverb* reverb{nullptr};
         ClientCfc* cfc{nullptr};
+        ClientMultiband* multiband{nullptr};
         ClientFinalLimiter* finalLimiter{nullptr};
         ClientTxTestTone* testTone{nullptr};
         // RNNoiseFilter is deliberately absent: it is the one processor whose

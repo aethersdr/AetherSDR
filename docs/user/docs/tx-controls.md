@@ -399,7 +399,7 @@ across the whole message, so a long message is cut at the time-out.
 ## Using AetherTX (Aetherial Audio)
 
 The client-side transmit voice chain — RN2 microphone denoising, Tube, EQ,
-CFC, Compressor with Drive/Phase, Exciter, Reverb, AetherVoice, and Final Output —
+Multiband, CFC, Compressor with Drive/Phase, Exciter, Reverb, AetherVoice, and Final Output —
 lives in the **AetherTX** window, **Tools → AetherTX...** Final Output includes
 the brickwall limiter, DC block, test tone, and Quindar tones.
 AetherTX needs a computer microphone (Mic source **PC**).

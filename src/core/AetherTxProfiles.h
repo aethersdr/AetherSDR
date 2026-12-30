@@ -26,7 +26,7 @@ class AudioEngine;
 //         "createdAt": "ISO-8601",
 //         "chain": ["Tube","Eq","Cfc","Comp","Enh","Reverb"],
 //         "rn2":   bool,  "tube":   { … }, "eq":    { … },
-//         "cfc":   { … }, "comp":   { … }, "pudu":  { … },
+//         "multiband": { … }, "cfc": { … }, "comp":   { … }, "pudu":  { … },
 //         "reverb":{ … }, "clarity": { … }, "finalLimiter": { … }
 //       }
 //     }

@@ -9,6 +9,7 @@
 #include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientGate.h"
+#include "core/ClientMultiband.h"
 #include "core/ClientReverb.h"
 #include "core/ClientTube.h"
 #include "core/ShortcutManager.h"
@@ -23,12 +24,15 @@
 #include "gui/StripCompPanel.h"
 #include "gui/StripPuduPanel.h"
 #include "gui/StripTubePanel.h"
+#include "gui/ClientMultibandApplet.h"
 #include "gui/ClientReverbApplet.h"
 #include "gui/ClientTubeApplet.h"
 #include "gui/StripCfcPanel.h"
+#include "gui/StripMultibandPanel.h"
 #include "gui/StripReverbPanel.h"
 
 #include <QApplication>
+#include <QDoubleSpinBox>
 #include <QAccessible>
 #include <QLineEdit>
 #include <QPushButton>
@@ -637,6 +641,58 @@ private slots:
         QCOMPARE(engine.clientCfcTx()->precompDb(), 4.5f);
     }
 
+    void multibandAmountAndBands()
+    {
+        AudioEngine engine;
+        ClientMultibandApplet applet;
+        applet.setAudioEngine(&engine);
+        StripMultibandPanel panel(&engine);
+        ClientMultiband* mb = engine.clientMultibandTx();
+        emit firstKnob(applet)->valueChanged(35.0f);
+        QCOMPARE(mb->amountPercent(), 35.0f);
+        QCOMPARE(firstKnob(panel)->value(), 35.0f);  // the page follows the tile
+        emit firstKnob(panel)->valueChanged(60.0f);
+        QCOMPARE(mb->amountPercent(), 60.0f);
+
+        const auto spin = [&panel](const char* name) -> QDoubleSpinBox* {
+            for (auto* s : panel.findChildren<QDoubleSpinBox*>()) {
+                if (s->accessibleName() == QLatin1String(name)) return s;
+            }
+            return nullptr;
+        };
+        QVERIFY(spin("High-mid ratio"));
+        spin("High-mid ratio")->setValue(4.0);
+        spin("High-mid makeup")->setValue(-2.0);
+        QCOMPARE(mb->band(2).ratio, 4.0f);
+        QCOMPARE(mb->band(2).makeupDb, -2.0f);
+        QVERIFY(mb->band(1) == ClientMultiband::defaultBand(1));
+        // Clamped by its neighbor, and shown so.
+        spin("Low / Low-mid crossover")->setValue(500.0);
+        spin("Low-mid / High-mid crossover")->setValue(600.0);
+        QCOMPARE(mb->crossoverHz(1), 750.0f);
+        QCOMPARE(spin("Low-mid / High-mid crossover")->value(), 750.0);
+    }
+
+    // Solo is for the page: leaving it ends every solo.
+    void multibandSoloEndsWithThePage()
+    {
+        AudioEngine engine;
+        StripMultibandPanel panel(&engine);
+        panel.show();
+        QPushButton* solo = nullptr;
+        for (auto* b : panel.findChildren<QPushButton*>()) {
+            if (b->accessibleName() == QLatin1String("Low-mid solo")) solo = b;
+        }
+        QVERIFY(solo);
+        solo->click();
+        QVERIFY(engine.clientMultibandTx()->solo(1));
+        engine.saveClientMultibandSettings();
+        QVERIFY(solo->isChecked());
+        panel.hide();
+        QVERIFY(!engine.clientMultibandTx()->solo(1));
+        QVERIFY(!solo->isChecked());
+    }
+
     // Double-clicking empty curve space adds a band to the engine's profile.
     void stripCfcCurveAddsABand()
     {
@@ -659,10 +715,13 @@ private slots:
         StripReverbPanel strip(nullptr);
         ClientCfcApplet cfc;
         StripCfcPanel cfcStrip(nullptr);
+        ClientMultibandApplet multiband;
+        StripMultibandPanel multibandStrip(nullptr);
         for (QWidget* w : {static_cast<QWidget*>(&comp), static_cast<QWidget*>(&gate),
                            static_cast<QWidget*>(&tube),
                            static_cast<QWidget*>(&reverb), static_cast<QWidget*>(&strip),
-                           static_cast<QWidget*>(&cfc), static_cast<QWidget*>(&cfcStrip)}) {
+                           static_cast<QWidget*>(&cfc), static_cast<QWidget*>(&cfcStrip),
+                           static_cast<QWidget*>(&multiband), static_cast<QWidget*>(&multibandStrip)}) {
             ClientCompKnob* knob = firstKnob(*w);
             QVERIFY(knob);
             emit knob->valueChanged(knob->value());

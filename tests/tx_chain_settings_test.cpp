@@ -17,6 +17,7 @@
 #include "core/ChannelStripPresets.h"
 #include "core/ClientClarity.h"
 #include "core/ClientFinalLimiter.h"
+#include "core/ClientMultiband.h"
 #include "core/RNNoiseFilter.h"
 #include "core/SettingsPaths.h"
 #include "core/TxChainLayout.h"
@@ -124,6 +125,10 @@ private slots:
     void bypassSwitchesAetherVoiceOffAndBack();
     void aetherVoiceWithoutItsDataStaysOutAndSaysWhy();
     void aTxProfileCarriesAetherVoice();
+    void newStagesGoBehindTheEqualizer_data();
+    void newStagesGoBehindTheEqualizer();
+    void multibandSettingsRoundTripWithoutSolo();
+    void soloNeverGoesOnTheAir();
     void cfcSettingsRoundTrip();
     void cfcSettingsRejectMalformedAndClampRanges();
 };
@@ -143,7 +148,7 @@ void TxChainSettingsTest::theAudioThreadGetsTheNibbleLayout()
 {
     AudioEngine engine;
     const QVector<Stage> order{Stage::Reverb, Stage::Enh, Stage::Tube, Stage::Comp,
-                               Stage::Eq, Stage::Cfc};
+                               Stage::Eq, Stage::Cfc, Stage::Multiband};
     engine.setTxChainStages(order);
     uint64_t expected = 0;
     QVERIFY(TxChainLayout::pack(order, expected));
@@ -235,10 +240,10 @@ void TxChainSettingsTest::persistsExactlyWhatRuns()
     AudioEngine engine;
     // The retired gate and de-esser are dropped like repeats.
     engine.setTxChainStages({Stage::Comp, Stage::Gate, Stage::DeEss, Stage::Comp, Stage::Eq});
-    const QVector<Stage> expected{Stage::Comp, Stage::Eq, Stage::Cfc, Stage::Tube,
+    const QVector<Stage> expected{Stage::Comp, Stage::Eq, Stage::Multiband, Stage::Cfc, Stage::Tube,
                                   Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
-    QCOMPARE(stored(), QStringLiteral("Comp,Eq,Cfc,Tube,Enh,Reverb"));
+    QCOMPARE(stored(), QStringLiteral("Comp,Eq,Multiband,Cfc,Tube,Enh,Reverb"));
 }
 
 void TxChainSettingsTest::loadKeepsTheSavedOrderAndAppendsTheRest()
@@ -248,7 +253,7 @@ void TxChainSettingsTest::loadKeepsTheSavedOrderAndAppendsTheRest()
     AppSettings::instance().setValue(kKey, "Tube,Gate,Comp,DeEss");
     AudioEngine engine;
     engine.loadClientCompSettings();
-    const QVector<Stage> expected{Stage::Tube, Stage::Comp, Stage::Eq,
+    const QVector<Stage> expected{Stage::Tube, Stage::Comp, Stage::Eq, Stage::Multiband,
                                   Stage::Cfc, Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
 }
@@ -256,7 +261,7 @@ void TxChainSettingsTest::loadKeepsTheSavedOrderAndAppendsTheRest()
 void TxChainSettingsTest::loadDropsRepeatedNames()
 {
     // Seventeen names: more than the packed order holds, all of them repeats
-    // of stages that exist. They load as the six stages, in first-seen order.
+    // of stages that exist. They load as the seven stages, in first-seen order.
     QStringList names;
     for (int i = 0; i < 17; ++i) {
         names << (i % 2 ? QStringLiteral("Eq") : QStringLiteral("Reverb"));
@@ -264,7 +269,7 @@ void TxChainSettingsTest::loadDropsRepeatedNames()
     AppSettings::instance().setValue(kKey, names.join(','));
     AudioEngine engine;
     engine.loadClientCompSettings();
-    const QVector<Stage> expected{Stage::Reverb, Stage::Eq, Stage::Cfc, Stage::Tube,
+    const QVector<Stage> expected{Stage::Reverb, Stage::Eq, Stage::Multiband, Stage::Cfc, Stage::Tube,
                                   Stage::Comp, Stage::Enh};
     QCOMPARE(engine.txChainStages(), expected);
 }
@@ -279,10 +284,10 @@ void TxChainSettingsTest::aPresetWithRepeatsCannotOverflowTheChain()
     ChannelStripPresets::applyTxJson(&engine, QJsonObject{{"chain", chain}});
     // A preset saved before a stage existed must not remove it: the repeats
     // go, and the canonical stages the preset lacks follow its order.
-    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Cfc,
+    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Multiband, Stage::Cfc,
                                   Stage::Comp, Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
-    QCOMPARE(stored(), QStringLiteral("Tube,Eq,Cfc,Comp,Enh,Reverb"));
+    QCOMPARE(stored(), QStringLiteral("Tube,Eq,Multiband,Cfc,Comp,Enh,Reverb"));
 }
 
 void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
@@ -292,7 +297,7 @@ void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
     AudioEngine engine;
     engine.loadClientCompSettings();
     // Tube leads: it is the mic preamp, and RN2 runs ahead of it.
-    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Cfc, Stage::Comp,
+    const QVector<Stage> expected{Stage::Tube, Stage::Eq, Stage::Multiband, Stage::Cfc, Stage::Comp,
                                   Stage::Enh, Stage::Reverb};
     QCOMPARE(engine.txChainStages(), expected);
 }
@@ -302,7 +307,7 @@ void TxChainSettingsTest::freshInstallGetsTheCanonicalOrder()
 // stages saved without retired names were chosen, and stay.
 void TxChainSettingsTest::theOldDefaultBecomesTheNewDefault()
 {
-    const QVector<Stage> canonical{Stage::Tube, Stage::Eq, Stage::Cfc, Stage::Comp,
+    const QVector<Stage> canonical{Stage::Tube, Stage::Eq, Stage::Multiband, Stage::Cfc, Stage::Comp,
                                    Stage::Enh, Stage::Reverb};
     AppSettings::instance().setValue(kKey, "Gate,Eq,DeEss,Comp,Tube,Enh,Reverb");
     {
@@ -314,7 +319,7 @@ void TxChainSettingsTest::theOldDefaultBecomesTheNewDefault()
     {
         AudioEngine engine;
         engine.loadClientCompSettings();
-        const QVector<Stage> chosen{Stage::Eq, Stage::Cfc, Stage::Comp, Stage::Tube,
+        const QVector<Stage> chosen{Stage::Eq, Stage::Multiband, Stage::Cfc, Stage::Comp, Stage::Tube,
                                     Stage::Enh, Stage::Reverb};
         QCOMPARE(engine.txChainStages(), chosen);
     }
@@ -875,6 +880,127 @@ void TxChainSettingsTest::theCeilingHoldsInTheRealAudio()
           10.0 * std::log10(energy / static_cast<double>(count)));
     QVERIFY(peak > 0.7 * ceiling);
     QVERIFY(peak < 1.012 * ceiling && -low < 1.012 * ceiling);  // 0.1 dB, the rate converter's
+}
+
+// An order saved before Multiband and the CFC keeps itself, and gets both
+// right behind its EQ.
+void TxChainSettingsTest::newStagesGoBehindTheEqualizer_data()
+{
+    QTest::addColumn<QString>("saved");
+    QTest::addColumn<QString>("live");
+    QTest::newRow("the default") << "Tube,Eq,Comp,Enh,Reverb"
+                                 << "Tube,Eq,Multiband,Cfc,Comp,Enh,Reverb";
+    QTest::newRow("the operator's own") << "Reverb,Comp,Tube,Eq,Enh"
+                                        << "Reverb,Comp,Tube,Eq,Multiband,Cfc,Enh";
+    QTest::newRow("with the CFC already placed") << "Cfc,Tube,Eq,Comp,Enh,Reverb"
+                                                 << "Cfc,Tube,Eq,Multiband,Comp,Enh,Reverb";
+    QTest::newRow("with Multiband already placed") << "Tube,Eq,Comp,Multiband,Enh,Reverb"
+                                                   << "Tube,Eq,Comp,Multiband,Cfc,Enh,Reverb";
+    QTest::newRow("complete") << "Cfc,Enh,Reverb,Multiband,Comp,Eq,Tube"
+                              << "Cfc,Enh,Reverb,Multiband,Comp,Eq,Tube";
+}
+
+void TxChainSettingsTest::newStagesGoBehindTheEqualizer()
+{
+    QFETCH(QString, saved);
+    QFETCH(QString, live);
+    AppSettings::instance().setValue(kKey, saved);
+    AudioEngine engine;
+    engine.loadClientCompSettings();
+    const QVector<Stage> loaded = engine.txChainStages();
+    engine.setTxChainStages(loaded);
+    QCOMPARE(stored(), live);
+    // A preset with that order gets the same.
+    QJsonArray chain;
+    for (const QString& name : saved.split(',')) {
+        chain.append(name);
+    }
+    engine.setTxChainStages({});
+    ChannelStripPresets::applyTxJson(&engine, QJsonObject{{"chain", chain}});
+    QCOMPARE(stored(), live);
+}
+
+void TxChainSettingsTest::multibandSettingsRoundTripWithoutSolo()
+{
+    AppSettings::instance().remove("ClientMultibandTx");
+    const ClientMultiband::Band band{-22.0f, 3.5f, 12.0f, 180.0f, 2.0f, true};
+    QJsonObject profile;
+    {
+        AudioEngine engine;
+        ClientMultiband* mb = engine.clientMultibandTx();
+        QVERIFY(mb);
+        QVERIFY(!mb->isEnabled());
+        mb->setEnabled(true);
+        mb->setAmountPercent(70.0f);
+        mb->setOutputDb(-3.0f);
+        mb->setCrossoverHz(2, 3200.0f);
+        mb->setBand(1, band);
+        mb->setSolo(1, true);
+        engine.saveClientMultibandSettings();
+        profile = ChannelStripPresets::captureTxJson(&engine);
+    }
+    const auto check = [&band](ClientMultiband* mb) {
+        QVERIFY(mb->isEnabled());
+        QCOMPARE(mb->amountPercent(), 70.0f);
+        QCOMPARE(mb->outputDb(), -3.0f);
+        QCOMPARE(mb->crossoverHz(2), 3200.0f);
+        QVERIFY(mb->band(1) == band);
+        QVERIFY(!mb->solo(1));
+    };
+    {
+        AudioEngine restarted;
+        check(restarted.clientMultibandTx());
+    }
+    QVERIFY(!QJsonDocument(profile).toJson().contains("solo"));
+    AppSettings::instance().setValue("ClientMultibandTx", "{not json");
+    AudioEngine engine;
+    ClientMultiband* mb = engine.clientMultibandTx();
+    QVERIFY(!mb->isEnabled());
+    QVERIFY(mb->band(1) == ClientMultiband::defaultBand(1));
+    mb->setSolo(3, true);
+    ChannelStripPresets::applyTxJson(&engine, profile);
+    check(mb);
+    QVERIFY(!mb->solo(3));
+    // A profile from before the stage leaves its settings alone, but ends a solo.
+    profile.remove("multiband");
+    mb->setAmountPercent(20.0f);
+    mb->setSolo(0, true);
+    ChannelStripPresets::applyTxJson(&engine, profile);
+    QCOMPARE(mb->amountPercent(), 20.0f);
+    QVERIFY(mb->isEnabled());
+    QVERIFY(!mb->solo(0));
+    AppSettings::instance().remove("ClientMultibandTx");
+}
+
+void TxChainSettingsTest::soloNeverGoesOnTheAir()
+{
+    AudioEngine engine;
+    engine.setClientClarityTxEnabled(false);
+    ClientMultiband* mb = engine.clientMultibandTx();
+    mb->setEnabled(true);
+    mb->setSolo(3, true);  // the tone is in another band
+    const auto heard = [&] {
+        for (int i = 0; i < 20; ++i) {
+            AudioEngineRatesTestAccess::capture(engine, stereoTone48k(480, 1000.0));
+        }
+        MultibandLive live;
+        if (!mb->readLive(live)) {
+            return -1;
+        }
+        return live.soloHeard != 0 ? 1 : 0;
+    };
+    QCOMPARE(heard(), 1);
+    engine.setTransmitting(true);
+    QCOMPARE(heard(), 0);
+    engine.setTransmitting(false);
+    QCOMPARE(heard(), 1);
+    // Keyed at the radio: ours, then another station's.
+    engine.setRadioTransmitting(true, true);
+    QCOMPARE(heard(), 0);
+    engine.setRadioTransmitting(false, true);
+    engine.setRadioTransmitting(true, false);
+    QCOMPARE(heard(), 1);
+    engine.setRadioTransmitting(false, false);
 }
 
 void TxChainSettingsTest::cfcSettingsRoundTrip()

@@ -5,6 +5,7 @@
 #include "ClientComp.h"
 #include "ClientEq.h"
 #include "ClientFinalLimiter.h"
+#include "ClientMultiband.h"
 #include "ClientPudu.h"
 #include "ClientQuindarTone.h"
 #include "ClientReverb.h"
@@ -82,6 +83,9 @@ void TxVoiceProcessor::prepareProcessors()
     if (m_processors.cfc) {
         m_processors.cfc->prepare(kDspRate);
     }
+    if (m_processors.multiband) {
+        m_processors.multiband->prepare(kDspRate);
+    }
     if (m_processors.reverb) {
         m_processors.reverb->prepare(kDspRate);
     }
@@ -122,6 +126,9 @@ void TxVoiceProcessor::reset()
     }
     if (m_processors.cfc) {
         m_processors.cfc->reset();
+    }
+    if (m_processors.multiband) {
+        m_processors.multiband->reset();
     }
     if (m_processors.reverb) {
         m_processors.reverb->reset();
@@ -559,6 +566,11 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                         m_processors.cfc->process(samples, frames, kChannels);
                         m_lastStripFacts.markRan(TxVoiceFunction::Cfc);
                     }
+                }
+                break;
+            case Stage::Multiband:
+                if (m_processors.multiband && m_processors.multiband->isEnabled()) {
+                    m_processors.multiband->process(samples, frames, kChannels);
                 }
                 break;
         }

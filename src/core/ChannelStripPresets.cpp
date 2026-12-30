@@ -3,6 +3,8 @@
 #include "AudioEngine.h"
 #include "ClientCfc.h"
 #include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientComp.h"
 #include "ClientEq.h"
 #include "ClientClarity.h"
@@ -44,6 +46,7 @@ QString stageEnumToName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
         case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -777,6 +780,11 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
         preset["cfc"] = clientCfcToJson(*c);
     }
 
+    // Multiband, likewise. Its solo is not in it.
+    if (auto* m = engine->clientMultibandTx()) {
+        preset["multiband"] = clientMultibandToJson(*m);
+    }
+
     // RN2 mic pre-amp (#3054).  Sibling of the per-stage objects so a
     // future NR-cluster addition can extend `rn2` into an object —
     // today we only persist the enable bit because that is the entire
@@ -924,6 +932,11 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         applyClientCfcJson(*c, preset.value("cfc").toObject());
     }
 
+    // Multiband. Any profile ends a solo.
+    if (auto* m = engine->clientMultibandTx()) {
+        applyClientMultibandJson(*m, preset.value("multiband").toObject());
+    }
+
     // Final brickwall limiter.
     if (auto* lim = engine->clientFinalLimiterTx();
         lim && preset.contains("finalLimiter")
@@ -961,6 +974,7 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     engine->saveClientReverbSettings();
     engine->saveClientClaritySettings();
     engine->saveClientCfcSettings();
+    engine->saveClientMultibandSettings();
     engine->saveClientFinalLimiterSettings();
 }
 

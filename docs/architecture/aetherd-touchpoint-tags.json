@@ -311,6 +311,18 @@
   "split": "",
   "confidence": "high"
  },
+ "core/ClientMultiband.h": {
+  "tag": "universal",
+  "note": "Client TX-chain four-band compressor (Linkwitz-Riley split, Amount, per-band curve, solo kept off the air + live snapshot); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientMultibandJson.h": {
+  "tag": "universal",
+  "note": "ClientMultiband's one-object JSON shape shared by its settings key and TX profiles/presets; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/ClientTube.h": {
   "tag": "universal",
   "note": "Client TX-chain tube saturator DSP (drive/tone/env follower); radio-agnostic engine DSP, no vendor ties.",
