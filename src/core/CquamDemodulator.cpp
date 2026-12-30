@@ -15,12 +15,19 @@ constexpr int kStallMs = 600;
 // A stopped stream still sends zeros or ±1 LSB dither; below this the decoded
 // "audio" is meaningless, so it counts as not flowing.
 constexpr float kIdleRms = 1e-4f;
+// After unkey the IQ can still carry the end of the transmission.
+constexpr int kUnkeyHoldMs = 150;
 } // namespace
 
 CquamDemodulator::CquamDemodulator(QObject* parent)
     : QObject(parent)
     , m_stallTimer(new QTimer(this))
+    , m_unkeyTimer(new QTimer(this))
 {
+    m_unkeyTimer->setSingleShot(true);
+    m_unkeyTimer->setInterval(kUnkeyHoldMs);
+    m_unkeyTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_unkeyTimer, &QTimer::timeout, this, &CquamDemodulator::endTransmitHold);
     m_stallTimer->setInterval(200);
     connect(m_stallTimer, &QTimer::timeout, this, &CquamDemodulator::checkStall);
 }
@@ -105,11 +112,19 @@ void CquamDemodulator::updateIdle(bool wasIdle)
 
 void CquamDemodulator::setTransmitting(bool transmitting)
 {
-    if (transmitting == m_transmitting) {
-        return;
+    if (transmitting) {
+        m_unkeyTimer->stop();   // keyed again inside the hold
+        m_transmitting = true;
+    } else if (m_transmitting && !m_unkeyTimer->isActive()) {
+        // Several unkey signals arrive per unkey; only the first starts the hold.
+        m_unkeyTimer->start();
     }
-    m_transmitting = transmitting;
-    if (!transmitting && m_flowing) {
+}
+
+void CquamDemodulator::endTransmitHold()
+{
+    m_transmitting = false;
+    if (m_flowing) {
         m_lastSamples.start();   // time for the IQ to resume before a stall
     }
 }

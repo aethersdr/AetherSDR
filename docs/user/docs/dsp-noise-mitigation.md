@@ -141,14 +141,14 @@ An adaptive filter that detects and cancels correlated tone interference. Best f
 
 FFT-based spectral notch filter that identifies and removes stable tone noise. Best for power supply hum, transformer buzz, grounding-related tones, or spurs.
 
-*Available on all Flex Radios.*
+*Available on all Flex Radios with SmartSDR+.*
 
 ### NRF — Noise Reduction Filter
 **Purpose:** Reduce steady background noise using frequency-domain processing.
 
 Spectral subtraction estimates and removes broadband noise from each frequency bin. Best for constant hiss, fan noise, or environmental hum.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### NRS — Noise Reduction Speech
 **Purpose:** Improve speech clarity by lowering noise most aggressively between words.
@@ -157,14 +157,14 @@ Spectral subtraction combined with Voice Activity Detection (VAD). Best for SSB/
 
 The **NRS** amount slider ranges from **0 to 50** on SmartSDR **4.3.16 and later**, and **0 to 100** on older firmware. AetherSDR updates the range when the radio identifies its firmware. Unknown firmware uses 0 to 100 until the radio's information reply identifies it. Automatic LAN reconnects retain the selected radio's last known firmware range. Radio-reported levels remain authoritative; a range update does not change the radio's level. If the radio reports a level above the slider's maximum, the numeric readout retains that level; activating the slider's maximum with the mouse or **End** requests the permitted maximum.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### RNN — Recurrent Neural Network Suppression
 **Purpose:** AI-based removal of complex or varying noise while keeping speech natural.
 
 Deep-learning model that separates speech from noise across time and frequency. Best for mixed or changing noise sources — fans, equipment, electrical noise, band noise.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### APF — Audio Peaking Filter
 Narrow bandpass filter centered on the CW pitch frequency. Enhances CW signals by attenuating everything outside the peak. Adjustable level (0-100). Only available in CW mode; the level slider is inactive until APF is engaged.
@@ -319,15 +319,15 @@ On non-macOS builds MNR is disabled with an explanatory tooltip.
 | **MNR** | Apple MMSE-Wiener | Steady background noise | Client (CPU, macOS only) |
 | **ANF** | Auto Notch Filter | Single persistent tone | All radios |
 | **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios |
-| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora |
-| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora |
-| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora |
+| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora, SmartSDR+ |
+| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora, SmartSDR+ |
+| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora, SmartSDR+ |
 | **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios |
-| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios |
+| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios, SmartSDR+ |
 | **APF** | Audio Peaking Filter | CW signal enhancement | All radios (CW mode only) |
 | **WNB** | Wideband Noise Blanker | Wideband impulse noise | All radios |
 
-"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models.
+"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models. On a FlexRadio, a filter the model does not have, or a "SmartSDR+" filter the radio reports it is not licensed for, is dimmed and its tooltip gives the reason.
 
 ### Mode-dependent availability
 
@@ -340,12 +340,6 @@ The seven client-side methods automatically switch off when an audible slice use
 | **RTTY** | NR, NB, NRL, NRS, RNN, NRF | ANF, ANFL, ANFT |
 | **DIGU/DIGL** | NR, NB, NRL, NRS, RNN, NRF | ANF, ANFL, ANFT |
 | **FM/NFM** | Hidden (OPT tab replaces DSP) | All |
-
-## Known issues
-
-- NR2 can sound scratchy or produce clicks and artifacts on voice ([#632](https://github.com/aethersdr/AetherSDR/issues/632)).
-- NNR's **Premium** model makes receive audio choppy and broken up; the **Standard** model does not ([#5989](https://github.com/aethersdr/AetherSDR/issues/5989)).
-- DFNR can switch itself back on in every profile after you turn it off and save the profile ([#4018](https://github.com/aethersdr/AetherSDR/issues/4018)).
 
 ## Troubleshooting
 

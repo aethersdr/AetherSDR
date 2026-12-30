@@ -252,6 +252,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // Unkey requested but not yet settled: RF can still be up, although
+    // isRadioTransmitting() is already false.
+    bool  isRadioUnkeying() const { return m_interlockState == QLatin1String("UNKEY_REQUESTED"); }
     // Only a fresh radio idle report after this stop leaves the queue confirms it.
     quint64 stopTuneForRestore();
     bool tuneStopConfirmed(quint64 receipt) const;
@@ -326,6 +329,11 @@ public:
     bool licenseFeatureEnabled(const QString& name) const;
     QString licenseFeatureReason(const QString& name) const;
     QString autoAgcThresholdUnavailableReason(const SliceModel* slice) const;
+    // Empty when the radio has this noise filter and has not reported it
+    // unlicensed. A license the radio has not reported leaves it available.
+    QString radioNoiseFilterUnavailableReason(
+        RadioCapabilities::RadioNoiseFilterControl::Filter filter,
+        const RadioCapabilities* snapshot = nullptr) const;
     // Empty when the radio can take a noise floor range for its panadapters.
     QString panNoiseFloorRangeUnavailableReason() const;
 
@@ -943,6 +951,27 @@ public:
     // FlexLib's TX-slice scan (CWX::getTXFrequency, CWX.cs:186) — keyer/CWX
     // targeting follows this slice, not the selected RX slice.
     SliceModel* txSlice() const;
+    // Splits asked for by a rigctld, CAT or TCI client. The radio reports no
+    // split state, so the server that took the request records it here and the
+    // GUI shows it. One per owner; a repeated call replaces it, a null or equal
+    // slice clears it. Any thread.
+    struct ClientSplit {
+        const void* owner{nullptr};
+        QPointer<SliceModel> rx;
+        QPointer<SliceModel> tx;
+        std::function<void()> ended;   // the operator ended it: drop the request
+    };
+    void setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
+                        std::function<void()> ended = {});
+    // The operator ends a client's split: TX returns to rx and, once the radio
+    // has accepted that, the TX slice is removed. Until then, and when the radio
+    // refuses, the split stands. refused is not called for a superseded request.
+    void endClientSplit(SliceModel* rx, SliceModel* tx, std::function<void()> refused = {});
+    // tx is being removed: tell every client transmitting on it that its split
+    // ended, whichever receive slice it uses.
+    void dropClientSplitsOn(SliceModel* tx);
+    void clearClientSplit(const void* owner) { setClientSplit(owner, nullptr, nullptr); }
+    QList<ClientSplit> clientSplits() const { return m_clientSplits; }   // in the order asked
     QMap<int, QString> rawSliceModeLists() const { return m_rawSliceModeLists; }
     int rawModeOccurrenceCount(const QString& mode) const;
     int activeTxSliceNum() const;
@@ -1582,6 +1611,7 @@ signals:
     // A default create reused a staged model. Its UI is already wired.
     void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
+    void clientSplitsChanged();
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
@@ -1624,9 +1654,7 @@ signals:
                                   quint32 timecode, qint64 emittedNs,
                                   bool coherentSpectrumCoverage = false);
     void panFeedWaterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
-    // Demodulated RX audio from a backend that produces it in-process (HL2).
-    // Owning typed PCM. A1 compatibility producers retain 24 kHz stereo.
-    // Flex never emits this; its audio arrives on the PanadapterStream path.
+    // Mixed speaker PCM, with the producer's native format and lifetime.
     void backendAudioFrameReady(const AetherSDR::PcmFrame& pcm);
     // ONE slice's demodulated audio, relayed from IRadioBackend. The per-slice
     // counterpart of backendAudioFrameReady, which is the mixed speaker feed.
@@ -1636,11 +1664,7 @@ signals:
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
-    // Normalized demodulated-RX-audio bus: the audio the operator hears (24 kHz
-    // stereo), whoever produced it. Exactly one producer is bound, chosen only
-    // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
-    // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal.
+    // The demodulated mix before desktop playback mute. Per-slice taps are separate.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1926,6 +1950,7 @@ public:
     void requestLocalPtt();
 
     // Speaker mix shared by PC playback and independent Line Out demand.
+    bool canRecordWithoutPcAudio() const;
     void createRxAudioStream();
     void removeRxAudioStream();
     ReceiveDispatch requestAudioStream(AudioStreamRequest request, const AudioStreamCompletion& completion = {});
@@ -2299,9 +2324,6 @@ private:
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
-    // Bind the one producer for rxDemodAudioReady. Idempotent; call after
-    // m_backend and m_panStream are both settled for the new family.
-    void wireRxDemodAudioBus();
     void wireBackendPcm();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
@@ -2340,11 +2362,6 @@ private:
     // input is vendor-specific; the outputs are normalized interface signals.
     FlexBackend* m_flexBackend{nullptr};
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
-    // The single live producer feeding rxDemodAudioReady. Held so re-entry can
-    // drop the previous one: connecting both producers is the double-feed that
-    // made the engine consume at double rate in #4490, and here it would make
-    // every decoder see each block twice.
-    QMetaObject::Connection m_rxDemodBusConn;
     // aetherd Gap B (Step 2c): geometry + row counter for backends that deliver
     // spectra through IRadioBackend (HL2). Kept on RadioModel because such a
     // backend has no PanadapterModel yet, and the neutral waterfall rows still
@@ -2605,7 +2622,8 @@ private:
     // Epoch ms of the last arrival of each class; 0 = never. Written on the
     // hot path, so they are plain scalars rather than anything that allocates.
     qint64 m_lastSpectrumMs{0};
-    qint64 m_lastAudioMs{0};
+    qint64 m_lastAudioNs{0};
+    PcmEpochLease m_lastAudioSource;
     TunerModel       m_tunerModel;
     TransmitModel    m_transmitModel;
     // Transitional desktop actor: existing integrations still enter through
@@ -3130,6 +3148,7 @@ private:
     void noticeTransmitChangeRefused(int sliceId, const QString& message);
     // The TX slice on panId when its keyed close is refused; nullptr otherwise.
     SliceModel* txSliceRefusingKeyedPanClose(const QString& panId) const;
+    QList<ClientSplit> m_clientSplits;
     void emitInterlockNotification(const QString& message,
                                    const QString& key,
                                    const QString& panId = QString());
@@ -3627,7 +3646,7 @@ public:
 
 private:
     // Per-consumer replay cursors for the three typed PCM relays wired in
-    // wireBackendPcm()/wireRxDemodAudioBus(). Data, not slots.
+    // the backend relay and the demodulated audio bus.
     PcmFrameGate m_backendPcmGate;
     PcmFrameGate m_slicePcmGate;
     PcmFrameGate m_demodPcmGate;

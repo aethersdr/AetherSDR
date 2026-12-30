@@ -131,6 +131,9 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar, which is dark in every theme |
 | `color.titlebar.applet.glyph.hover` | `#ffffff` | the gear, hovered |
 | `color.titlebar.applet.glyph.disabled` | `#5ac8d8e8` | the gear while its device is offline |
+| `color.titlebar.applet.link.direct` | `#4dd87a` | connection light in an applet's title bar: connected directly |
+| `color.titlebar.applet.link.relayed` | `#ffb84d` | the connection light: relayed by the radio |
+| `color.titlebar.applet.link.offline` | `#ff8080` | the connection light: no connection |
 | `color.titlebar.caption.glyph` | `{color.gray.400}` | window-control glyph, at rest |
 | `color.titlebar.caption.glyph.hover` | `{color.gray.50}` | window-control glyph, hovered |
 | `color.titlebar.caption.hover` | `#14ffffff` | window-control hover wash |
@@ -210,7 +213,7 @@ Debug levels share `time`. `color.canon.category.*` stays marks-only.
 | Token | Canonical | Notes |
 |---|---|---|
 | `color.spectrum.trace` | `#00b4d8` | live FFT trace |
-| `color.spectrum.peakHold` | `#ffb84d` | **RESERVED — nothing paints this.** See the note below |
+| `color.spectrum.peakHold` | `#ffb84d` | the Mini-Pan's Peak Hold line (`MiniPanScope`). **RESERVED on the panadapter.** See the note below |
 | `color.spectrum.average` | `#8ea8c0` | **RESERVED — nothing paints this.** See the note below |
 | `color.spectrum.grid` | `#1a2330` | dB/frequency grid lines |
 | `color.waterfall.colormap.*` | (gradient family — Phase 2 gradient support) | the RF colormap presets: `.default`, `.grayscale`, `.blueGreen`, `.fire`, `.plasma`, `.purple`, `.glacier`. One linear gradient per `WfColorScheme` enumerator; the Display ▸ Scheme selector is generated from that enum. `.glacier` is the only preset whose `at: 0.00` stop is not `#000000` — cleared waterfall pixels take `waterfallFloorRgb()` (the `t=0` colour) rather than black so its deep-blue floor is continuous |
@@ -218,26 +221,29 @@ Debug levels share `time`. `color.canon.category.*` stays marks-only.
 | `color.spectrum.zoomButton.disabled.border` | `#5a304050` | as above, border |
 | `color.spectrum.zoomButton.disabled.text` | `#8c90a0b0` | as above, glyph |
 
-#### `color.spectrum.peakHold` and `color.spectrum.average` are RESERVED
+#### `color.spectrum.peakHold` and `color.spectrum.average` are RESERVED on the panadapter
 
-Nothing paints either token. They are defined under `color.spectrum` in
+The maintainer ruled on #8242 that the Mini-Pan's Peak Hold line may paint
+`peakHold`. That covers `MiniPanScope` only: the panadapter still paints neither
+token, and nothing paints `average`. They are defined under `color.spectrum` in
 `resources/themes/default-dark.json` and `default-light.json`, emitted into
 `src/core/ThemeSeedGenerated.cpp` by `tools/gen_theme_seed.py`, and listed in
 `SpectrumWidget`'s `declareWidgetTokens()` call so an Inspect-mode click on the
-panadapter produces a hit-list. That is every occurrence: no painter, no shader
-UBO and no `ThemeManager::color()` lookup resolves either one.
+panadapter produces a hit-list. On the panadapter that is every occurrence: no
+painter, no shader UBO and no `ThemeManager::color()` lookup resolves either one.
 
 Both entered in #3080 as 2 of 51 tokens generated wholesale under theming RFC
 #3076, which locked the token vocabulary and assumed each overlay as a region to
 colour — it never proposed building one. The only design work is @ten9876's
 2026-03-29 decomposition of #333 (item 4, *FFT Peak Hold / Max Hold*),
-explicitly deferred to community interest. Painting either needs an approved RFC
-first (GOVERNANCE.md: *"Any change to **visual design**"*); #5561, which ruled on
+explicitly deferred to community interest. Painting either anywhere else needs an
+approved RFC first (GOVERNANCE.md: *"Any change to **visual design**"*); #5561, which ruled on
 the existing trace's line width, is the bar.
 
 **`peakHold`** — there is no peak-hold overlay on the panadapter: no hold state,
 no draw pass, no control. (`SMeterWidget` draws a peak-hold line, but that is a
-different surface with its own `color.meter.*` tokens.)
+different surface with its own `color.meter.*` tokens. The Mini-Pan's is the one
+above.)
 
 **`average`** — no backend draws a *separate* averaged trace, which is what this
 token was for. Do not read that as "there is no averaging": there is, in three

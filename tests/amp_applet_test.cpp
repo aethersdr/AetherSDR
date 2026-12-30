@@ -4,6 +4,7 @@
 #include "core/PgxlConnection.h"
 #include "core/ThemeManager.h"
 #include "gui/AmpApplet.h"
+#include "gui/containers/ContainerTitleBar.h"
 #include "models/AmpModel.h"
 #include "core/backends/AmpDelta.h"
 #include <QDateTime>
@@ -271,46 +272,57 @@ void testRelayOnlyDescriptionsAndNames()
            meffa->accessibleDescription());
 }
 
-void testConnectionSourceIndicator()
+void testConnectionLight()
 {
     AmpApplet applet;
-    QLabel* source = applet.findChild<QLabel*>(QStringLiteral("ampConnectionSource"));
-    report("PGXL source indicator exists", source != nullptr);
-    if (!source) {
-        return;
-    }
-    report("PGXL initially shows offline", source->text() == QStringLiteral("● OFFLINE")
-        && source->accessibleName().contains(QStringLiteral("OFFLINE")));
+    ContainerStatusLight light;
+    applet.setStatusLight(&light);
+    light.setBlinkEnabled(false);
+    light.show();
+    const auto drawn = [&light] { return light.grab().toImage(); };
+    const auto shows = [&](const char* token, const QString& word) {
+        return drawn().pixelColor(light.rect().center())
+                   == ThemeManager::instance().color(&light, QLatin1String(token))
+            && light.accessibleName().contains(word);
+    };
+    const auto offline = [&shows] {
+        return shows("color.titlebar.applet.link.offline", QStringLiteral("OFFLINE"));
+    };
+    report("PGXL light starts red", offline());
     applet.setRadioConnected(true);
-    report("PGXL has no relay without an amp handle", source->text() == QStringLiteral("● OFFLINE"));
+    report("PGXL has no relay without an amp handle", offline());
     AmpModel model;
     AmpDelta delta;
     delta.handle = QStringLiteral("0x2000");
     delta.detectedModel = QStringLiteral("PowerGeniusXL");
     model.applyChanges(delta);
     applet.setAmpModel(&model);
-    report("PGXL shows radio relay when connected", source->text() == QStringLiteral("● RADIO"));
+    report("PGXL light is yellow through the radio",
+           shows("color.titlebar.applet.link.relayed", QStringLiteral("RADIO")));
     applet.setDirectFailureReason(QStringLiteral("Stored authorization code unavailable"));
-    report("PGXL source exposes direct failure", source->accessibleDescription().contains(
-        QStringLiteral("Stored authorization code unavailable"))
-        && source->toolTip() == QStringLiteral("Stored authorization code unavailable"));
+    report("PGXL light exposes direct failure",
+           light.accessibleDescription().contains(QStringLiteral("Stored authorization code unavailable"))
+               && light.toolTip().contains(QStringLiteral("Stored authorization code unavailable")));
+    light.setBlinkEnabled(true);
+    QImage resting = drawn();
+    applet.noteLinkActivity(true);
+    report("PGXL light ignores the path not in use", drawn() == resting);
+    applet.noteLinkActivity(false);
+    report("PGXL light pulses with the radio", drawn() != resting);
     applet.setDirectConnected(true);
-    report("PGXL shows authenticated direct path", source->text() == QStringLiteral("● DIRECT")
-        && source->accessibleName().contains(QStringLiteral("DIRECT"))
-        && source->toolTip().isEmpty());
+    report("PGXL light is green when direct",
+           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT"))
+               && !light.toolTip().contains(QStringLiteral("Stored")));
+    resting = drawn();
+    applet.noteLinkActivity(false);
+    report("PGXL light ignores the radio when direct", drawn() == resting);
+    applet.noteLinkActivity(true);
+    report("PGXL light pulses with the amplifier", drawn() != resting);
     applet.setRadioConnected(false);
-    report("PGXL keeps direct path when radio disconnects", source->text() == QStringLiteral("● DIRECT"));
+    report("PGXL light stays green when the radio disconnects",
+           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT")));
     applet.setDirectConnected(false);
-    report("PGXL returns to offline when both paths disconnect", source->text() == QStringLiteral("● OFFLINE")
-        && source->accessibleName().contains(QStringLiteral("OFFLINE")));
-    applet.setFloating(true);
-    applet.resize(420, 360);
-    applet.show();
-    QCoreApplication::processEvents();
-    const QPoint sourceAt = source->mapTo(&applet, QPoint(0, 0));
-    const int bottomInset = applet.height() - sourceAt.y() - source->height();
-    report("PGXL floating indicator has a frame inset",
-           bottomInset >= 6 && bottomInset < 20, QString::number(bottomInset));
+    report("PGXL light returns to red when both paths disconnect", offline());
 }
 
 void testSingleSensorToggle()
@@ -1240,7 +1252,7 @@ int main(int argc, char** argv)
 
     testDefaultPlaceholder();
     testRelayOnlyDescriptionsAndNames();
-    testConnectionSourceIndicator();
+    testConnectionLight();
     testSingleSensorToggle();
     testDualSensorToggle();
     testVoltagesStayAlignedWithTheTemperatures();

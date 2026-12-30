@@ -45,7 +45,7 @@ Animated elements, such as those in the About window, hold still when your opera
 
 ## Reporting a problem
 
-Please report accessibility gaps. If something is silent, mislabeled or unreachable from the keyboard, use **Help → File an Issue...** and say which screen reader and platform you use. See [Support and Logging](./support-and-logging.md). Ongoing screen-reader work, including JAWS, is tracked in [issue #4896](https://github.com/aethersdr/AetherSDR/issues/4896).
+Please report accessibility gaps. If something is silent, mislabeled or unreachable from the keyboard, use **Help → File an Issue...** and say which screen reader and platform you use. See [Support and Logging](./support-and-logging.md).
 
 ## Troubleshooting
 

@@ -1655,11 +1655,7 @@ void MainWindow::registerShortcutActions()
         });
     m_shortcutManager.registerAction("split_toggle", "Split Toggle", "Slice",
         QKeySequence(), [this]() {
-            if (!m_splitActive) {
-                if (SliceModel* source = activeSlice()) { enterSplit(source->sliceId()); }
-            } else {
-                disableSplit();
-            }
+            toggleSplit(m_activeSliceId);
         });
     // Monitor TX (Hold) is driven by the app-level event filter
     // (handleSplitMonitorShortcut) because QShortcut has no "released" signal.

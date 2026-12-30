@@ -811,6 +811,9 @@ private:
     // (NRS/RNN/NRF) — one place so setSlice/syncFromSlice/setHasExtendedDsp
     // can't drift on the mode gate. Caller must hold a valid m_slice. (#2177)
     void updateExtendedDspVisibility();
+    QList<std::pair<QPushButton*, RadioCapabilities::RadioNoiseFilterControl::Filter>>
+        noiseFilterButtons() const;
+    bool noiseFilterOn(RadioCapabilities::RadioNoiseFilterControl::Filter filter) const;
     bool usesTransmitFrequencyCheck() const;
     void configureRepeaterReverseControl();
     void configureFmToneControls();

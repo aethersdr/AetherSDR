@@ -270,11 +270,17 @@ void DeepRttyRxBackend::start()
     m_started = true;
     ++m_runId;
     resetInput();
+    if (m_canceled) {
+        m_canRetry = true;
+        setStatus(tr("Download canceled"));
+        return;
+    }
     prepare();
 }
 
 void DeepRttyRxBackend::prepare()
 {
+    m_canceled = false;
     m_preparing = true;
     m_canRetry = false;
     m_ready = false;
@@ -303,6 +309,7 @@ void DeepRttyRxBackend::cancelPreparation()
     m_assets->cancel();
     m_preparing = false;
     m_canRetry = true;
+    m_canceled = true;
     setStatus(tr("Download canceled"));
 }
 

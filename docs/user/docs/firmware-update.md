@@ -110,10 +110,6 @@ software from FlexRadio; its public SmartSDR download is for amateur models.
 
 The active test target is FLEX-8600 firmware 4.2.18 (SmartSDR protocol v1.4.0.0). Earlier 4.x firmware works; v3.x is unsupported.
 
-## Known issues
-
-- The transfer reaches 100%, but the radio does not apply the update or reboot, and can report that the installation failed ([#5572](https://github.com/aethersdr/AetherSDR/issues/5572)).
-
 ## Troubleshooting
 
 ### The installer cannot be staged

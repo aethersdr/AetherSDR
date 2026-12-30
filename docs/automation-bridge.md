@@ -2819,11 +2819,11 @@ handler pops a `QMenu` that runs its own event loop). Returns `deferred:true`;
 `dumpTree` to read the opened menu, then `invoke` an item by text/path.
 
 ```json
-→ {"cmd":"contextMenu","target":"SMeterWidget"}
-← {"ok":true,"target":"SMeterWidget","class":"SMeterWidget","x":40,"y":12,"deferred":true}
+→ {"cmd":"contextMenu","target":"CrossNeedleMeterWidget"}
+← {"ok":true,"target":"CrossNeedleMeterWidget","class":"CrossNeedleMeterWidget","x":40,"y":12,"deferred":true}
 
-→ {"cmd":"contextMenu","target":"SMeterWidget","value":"40 12"}
-← {"ok":true,"target":"SMeterWidget","class":"SMeterWidget","x":40,"y":12,"deferred":true}
+→ {"cmd":"contextMenu","target":"CrossNeedleMeterWidget","value":"40 12"}
+← {"ok":true,"target":"CrossNeedleMeterWidget","class":"CrossNeedleMeterWidget","x":40,"y":12,"deferred":true}
 ```
 
 ### `rightClick`

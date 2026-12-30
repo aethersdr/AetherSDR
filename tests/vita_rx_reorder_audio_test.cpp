@@ -1,6 +1,9 @@
 // Feed production VITA ingest directly. No init/start, socket, device peer or TX.
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/OpusCodec.h"
+#include "core/SpeakerFrameQueue.h"
+
+#include <memory>
 #include "core/PerfTelemetry.h"
 
 #include <QLoggingCategory>
@@ -124,6 +127,57 @@ Run run(const std::vector<QByteArray>& packets, const std::vector<int>& order,
     return runAt(packets, arrivals, plc);
 }
 
+void selectedSpeaker(const std::vector<QByteArray>& packets, const std::vector<int>& order,
+                     const QVector<float>& expected)
+{
+    QObject owner;
+    QVector<float> samples;
+    int duplicates = 0;
+    auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
+        check(frame.stream().format == PcmFormat{} && frame.firstSample() == quint64(samples.size() / 2),
+              "the selected mix retains its decoder sample clock and format");
+        check(frame.discontinuity() == samples.isEmpty(), "only the initial block starts a new mix");
+        samples += frame.samples();
+    });
+    PanadapterStream stream(nullptr, {}, queue);
+    QObject::connect(&stream, &PanadapterStream::pcmFrameReady, [&] { ++duplicates; });
+    using Access = VitaSequenceLossLogTestAccess;
+    Access::feed(stream, packets.front(), 0);
+    stream.selectSpeakerStream(kStream + 1);
+    Access::feed(stream, packets.front(), 1);
+    stream.selectSpeakerStream(kStream);
+    Access::feed(stream, packets.front(), 2);
+    Access::feed(stream, packets[2], 3);  // held for reorder
+    check(queue->stats().accepted == 1, "unowned audio cannot queue or establish sequence history");
+    stream.selectSpeakerStream(0);
+    stream.selectSpeakerStream(kStream);
+    Access::flush(stream, 100);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(samples.isEmpty(), "same-ID replacement revokes pending and reordered audio");
+    qint64 now = 101;
+    for (int index : order) {
+        stream.selectSpeakerStream(kStream);
+        Access::feed(stream, packets[index], now);
+        now += 10;
+        QCoreApplication::sendPostedEvents(&owner);
+    }
+    Access::flush(stream, 100000);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(duplicates == 0 && samples == expected, "selected speaker matches decoder exactly, with no direct feed");
+    samples.clear();
+    stream.selectSpeakerStream(0);
+    stream.selectSpeakerStream(kStream);
+    const quint64 before = queue->stats().accepted;
+    Access::feed(stream, packets.front(), 100001);
+    check(queue->stats().accepted == before + 1, "old encoding queued before switching");
+    const quint32 previous = qFromBigEndian<quint32>(packets.front().constData() + 12);
+    const bool stereo = previous != 0x03e3;
+    Access::feed(stream, packet(0, stereo ? 0x03e3 : 0x0123, pcm(0, stereo)), 100002);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(samples.size() == 480, "an encoding change discards the previous queued block");
+    check(Access::socketFree(stream), "speaker selection needs no socket");
+}
+
 // ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.
 void daxRetirementDuringSpeakerDecode()
 {
@@ -201,6 +255,10 @@ int main(int argc, char** argv)
         }
         const Run clean = run(input, ordered);
         const Run reordered = run(input, swapped);
+        selectedSpeaker(input, swapped, clean.samples);
+        std::vector<int> gap = ordered;
+        gap.erase(gap.begin() + 4);
+        selectedSpeaker(input, gap, run(input, gap).samples);
         check(clean.samples.size() == 120 * 240 * 2, "ordered audio emits exactly the supplied frames");
         check(reordered.samples == clean.samples, "reordered audio is bit-identical to ordered decode, including Opus");
         check(reordered.losses == 0 && reordered.breaks == 0 && reordered.reordered == 4,

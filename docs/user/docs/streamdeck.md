@@ -6,7 +6,7 @@ description: "AetherSDR drives the Elgato Stream Deck+ directly over USB, with n
 
 AetherSDR drives the **Elgato Stream Deck+** directly over USB, with no Elgato software and no plugin. Its eight LCD keys show their assigned action, and its four dials tune, adjust RIT/XIT, volume, power and more. Other Stream Deck models are not driven natively; use them through the control-surface software of your choice talking to the [TCI Server](./tci-server.md) or the [Automation Bridge and MCP](./automation-bridge-and-mcp.md).
 
-> **Upgrading from an older version:** the Elgato Stream Deck and StreamController plugins are no longer shipped with AetherSDR ([#5600](https://github.com/aethersdr/AetherSDR/issues/5600)). If you used them, set up a Stream Deck+ natively (below), or point your Stream Deck software at TCI or the automation bridge.
+> **Upgrading from an older version:** the Elgato Stream Deck and StreamController plugins are no longer shipped with AetherSDR. If you used them, set up a Stream Deck+ natively (below), or point your Stream Deck software at TCI or the automation bridge.
 
 ## Requirements
 
