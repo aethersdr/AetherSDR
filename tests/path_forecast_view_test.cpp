@@ -104,12 +104,31 @@ private slots:
     void historyTextSaysWhatWasLearned()
     {
         PathForecastHistory history;
-        QVERIFY(PathForecastText::learning(PathForecastLearning::from(history, false))
+        QVERIFY(PathForecastText::learning(PathForecastLearning::from(history, false), kNoonUtc)
                     .contains(QStringLiteral("not yet learned")));
-        QVERIFY(PathForecastText::learning(PathForecastLearning::from(history, true))
-                    .contains(QStringLiteral("not yet learned")));
-        QCOMPARE(PathForecastText::learning({true, 1, 1}),
-                 QStringLiteral("Learned from 1 report over 1 day."));
+        history.airHours = {{20, kNoonUtc - 30, 3}, {40, kNoonUtc - 5, 1}, {20, kNoonUtc - 6, 2}};
+        const auto learned = PathForecastLearning::from(history, true);
+        QCOMPARE(learned.days, 2);
+        QVERIFY(PathForecastText::learning(learned, kNoonUtc).contains(QStringLiteral("5 hours ago")));
+        QCOMPARE(PathForecastText::learning({true, 1, 1, kNoonUtc - 1}, kNoonUtc),
+                 QStringLiteral("Learned from 1 report over 1 day, the latest in the last hour."));
+        // Kept reports count, and say their age, also while nothing is added.
+        const QString old = PathForecastText::learning({false, 9, 2, kNoonUtc - 24 * 6}, kNoonUtc);
+        QVERIFY(old.contains(QStringLiteral("6 days ago")));
+        QVERIFY(old.contains(QStringLiteral("is off")));
+    }
+
+    void areaTextSaysWhetherAnybodyIsKnown()
+    {
+        PathForecastTable table = flat(0.1f);
+        QVERIFY(PathForecastText::area(table).startsWith(QStringLiteral("No station within 500 km")));
+        table.receivers = 1;
+        QVERIFY(PathForecastText::area(table).contains(QStringLiteral("the only one")));
+        table.receivers = 12;
+        QVERIFY(PathForecastText::area(table).contains(QStringLiteral("best of the 12 that did")));
+        QVERIFY(PathForecastText::area(table).contains(QStringLiteral("if someone there is listening")));
+        QCOMPARE(PathForecastText::watts(23), QStringLiteral("0.2 W"));
+        QCOMPARE(PathForecastText::watts(50), QStringLiteral("100 W"));
     }
 
     void destinationTextIsReadOrRejected_data()
@@ -174,6 +193,11 @@ private slots:
         QVERIFY(!PathForecastSettings::layerShown());
         QCOMPARE(PathForecastSettings::bandMeters(), 40);
         QCOMPARE(PathForecastSettings::destination(), (PathForecastPosition{35.7, 139.7}));
+        QVERIFY(!PathForecastSettings::powerDbm());
+        PathForecastSettings::setPowerDbm(0);
+        QCOMPARE(PathForecastSettings::powerDbm(), std::optional(0));
+        PathForecastSettings::setPowerDbm(std::nullopt);
+        QVERIFY(!PathForecastSettings::powerDbm());
         PathForecastSettings::setDestination(std::nullopt);
         QVERIFY(!PathForecastSettings::destination());
         QVERIFY(PathForecastSettings::collectReports());

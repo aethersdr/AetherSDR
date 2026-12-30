@@ -16,6 +16,7 @@ const QString kKey = QStringLiteral("PathForecast");
 const QString kCollect = QStringLiteral("CollectReports");
 const QString kShown = QStringLiteral("ShowLayer");
 const QString kBand = QStringLiteral("BandMeters");
+const QString kPower = QStringLiteral("PowerDbm");
 const QString kDestination = QStringLiteral("Destination");
 const QString kLat = QStringLiteral("Lat");
 const QString kLon = QStringLiteral("Lon");
@@ -71,6 +72,19 @@ int bandMeters()
 void setBandMeters(int meters)
 {
     write(kBand, meters);
+}
+
+std::optional<int> powerDbm()
+{
+    const QJsonValue saved = read().value(kPower);
+    const int dbm = saved.toInt(-1);
+    return dbm >= 0 && dbm <= PathForecastStation::kMaxPowerDbm ? std::optional(dbm)
+                                                                : std::nullopt;
+}
+
+void setPowerDbm(const std::optional<int>& dbm)
+{
+    write(kPower, dbm ? QJsonValue(*dbm) : QJsonValue(QJsonValue::Null));
 }
 
 std::optional<PathForecastPosition> destination()

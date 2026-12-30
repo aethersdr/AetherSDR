@@ -141,5 +141,29 @@ int main(int argc, char** argv)
         again.setEnabled(false);
     }
     check(!PathReportCollector(path).isEnabled(), "turning it off survives a restart");
+
+    // ---- kept reports while collection is off --------------------------------
+    {
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        PathReportStore store(path);
+        store.addReport({"Q0AAA", "Q1AAA", "IO91", 20, now - 3600, -12,
+                         PathReportDirection::HeardByFar}, now);
+        check(store.save(), "a history to read");
+        QFile file(path);
+        const bool opened = file.open(QIODevice::ReadWrite);
+        // An old report, which loading leaves out.
+        QByteArray before = file.readAll();
+        before.replace("[[", "[[1000,20,0,\"Q0AAA\",\"Q2AAA\",\"1\",-5,\"IO91\"],[");
+        file.seek(0);
+        check(opened && file.write(before) == before.size(), "the file has an old report");
+        file.close();
+        {
+            PathReportCollector off(path);
+            check(!off.isEnabled() && off.history().size() == 1, "saved reports are still read");
+            check(!off.isEnabled() && !off.isCollecting(), "reading them starts nothing");
+        }
+        check(file.open(QIODevice::ReadOnly) && file.readAll() == before,
+              "reading leaves the file alone");
+    }
     return g_failures == 0 ? 0 : 1;
 }

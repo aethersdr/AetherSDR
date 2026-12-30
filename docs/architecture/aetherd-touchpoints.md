@@ -134,7 +134,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/PathForecastSettings.h` | 3 | ui-support — Reads and writes the path forecast settings object; no radio state | unconverted |
 | `core/PathForecastView.h` | 3 | ui-support — Words, solar inputs, and table of the path forecast map layer; computes only, no radio state | unconverted |
 | `core/PathForecastWeights.h` | 1 | ui-support — Loads the trained path forecast from a local file; no radio state | unconverted |
-| `core/PathReportCollector.h` | 4 | ui-support — Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state | unconverted |
+| `core/PathReportCollector.h` | 5 | ui-support — Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state | unconverted |
 | `core/PerfTelemetry.h` | 3 | ui-support — Singleton perf-instrumentation logger for client render/UDP/input timing; diagnostics, not radio state. | unconverted |
 | `core/PeripheralAuthCodeValidation.h` | 2 | peripheral(4o3a) — Stateless validation of authorization codes before constructing line-oriented TGXL, PGXL and Antenna Genius peripheral commands; no radio-family wire or UI state. | unconverted |
 | `core/PeripheralEndpointFallback.h` | 1 | peripheral(4o3a) — Stateless choice of the radio-reported address to retry once after a saved manual TGXL or PGXL address fails at the socket level; no radio-family wire or UI state. | unconverted |

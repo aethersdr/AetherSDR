@@ -41,6 +41,7 @@ struct PathForecastLearning {
     bool collecting{false};
     int reports{0};  // one station, one band, one hour counts once
     int days{0};     // UTC days with any report
+    qint64 newestHour{0};
 
     bool operator==(const PathForecastLearning&) const = default;
 
@@ -64,14 +65,13 @@ struct PathForecastTable {
         double chance{0.0};
     };
 
+    PathForecastPosition place;
+    int receivers{0};     // near the place, of the history; see PathForecast::areaTable()
     qint64 firstHour{0};  // hours since the Unix epoch, column 0
     std::array<std::array<float, kHours>, kBands> chance{};  // 0-1
 
     Opening best() const;  // around the highest chance, however low
 
-    // The one place that decides which number a cell and the headline show. To
-    // show something better than the forecast for some paths and lead times,
-    // such as a plain average on a well-watched path, choose it per cell here.
     // Empty if canceled or if the place or an hour is invalid.
     static std::optional<PathForecastTable> forDestination(
         const PathForecast& forecast, const PathForecastPosition& place, qint64 firstHour,
@@ -109,9 +109,13 @@ public:
     static Headline headline(const PathForecastTable& table, const QString& place);
     // Why there is nothing to show; empty when there is.
     static QString problem(PathForecastState state, const QString& weightsPath);
-    static QString learning(const PathForecastLearning& learning);
+    static QString learning(const PathForecastLearning& learning, qint64 issueHour);
     static QString conditions(const PathForecastConditions& conditions);
-    static QString meaning(double powerDbm);
+    static QString watts(double dbm);  // "0.2 W"
+    // What the numbers in the table are, and whether anybody there is known.
+    static QString area(const PathForecastTable& table);
+    static QString colors();
+    static QString power(double dbm, bool fromBeacon);
 };
 
 namespace PathForecastPlaces {

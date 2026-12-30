@@ -23,6 +23,10 @@ void setLayerShown(bool on);
 int bandMeters();
 void setBandMeters(int meters);
 
+// The operator's own choice; empty while the WSPR beacon's power is used.
+std::optional<int> powerDbm();
+void setPowerDbm(const std::optional<int>& dbm);
+
 std::optional<PathForecastPosition> destination();
 void setDestination(const std::optional<PathForecastPosition>& place);
 

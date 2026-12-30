@@ -919,9 +919,11 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     reportsForm->addRow(m_allCallsignsCheck);
     reportsForm->addRow(m_activeMonitorsCheck);
     reportsForm->addRow(m_collectReportsCheck);
+    m_pathForecast = new PathForecastFeature(this);
+    m_pathForecast->setBeaconPower(m_beaconPower->currentData().toInt());
+    reportsForm->addRow(m_pathForecast->historyOffer());
     sections->addWidget(reportsBox);
 
-    m_pathForecast = new PathForecastFeature(this);
     sections->addWidget(m_pathForecast->controls());
 
     auto* mapBox = new QGroupBox(tr("Map"), controls);
@@ -1095,7 +1097,8 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     sidebar->setWidget(controls);
 
     auto* wheelGuard = new SidebarValueWheelGuard(sidebar);
-    for (QWidget* control : QList<QWidget*>{m_beaconTone, m_beaconLevel, basemapBrightness,
+    for (QWidget* control : QList<QWidget*>{m_beaconTone, m_beaconLevel,
+             m_pathForecast->powerField(), basemapBrightness,
              m_cityLightsBrightness, m_cityLightsFaintLights, m_cityLightsWarmth,
              m_weatherRadarSpeedSlider}) {
         wheelGuard->guard(control);
@@ -1578,6 +1581,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
             this, [this] { scheduleBeacon(); });
     connect(m_beaconPower, &QComboBox::currentIndexChanged, this, [this] {
         writePskSetting("beaconPowerDbm", m_beaconPower->currentData().toInt());
+        m_pathForecast->setBeaconPower(m_beaconPower->currentData().toInt());
     });
     // Grid persists here, next to the other beacon fields.
     connect(m_beaconGrid, &QLineEdit::editingFinished, this, [this] {
@@ -2073,6 +2077,7 @@ void PskReporterMapDialog::scheduleBeacon()
 
 void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector)
 {
+    m_pathForecast->setCollector(collector);
     if (collector == nullptr || !PathReportCollector::isSupported()) {
         return;
     }
@@ -2082,7 +2087,6 @@ void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector
     connect(collector, &PathReportCollector::enabledChanged,
             m_collectReportsCheck, &QCheckBox::setChecked);
     m_collectReportsCheck->show();
-    m_pathForecast->setCollector(collector);
 }
 
 PskReporterMapDialog::~PskReporterMapDialog()

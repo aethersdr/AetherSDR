@@ -24,8 +24,8 @@ using namespace std::chrono_literals;
 
 constexpr auto kHourCheck = 10s;
 constexpr double kSameStationKm = 5.0;
-// Reports arrive in bursts, and only the few about an earlier hour matter.
-constexpr auto kHistorySettle = 5s;
+// Reports about an hour that has ended arrive in bursts for a few minutes.
+constexpr auto kHistorySettle = 60s;
 
 qint64 currentHour()
 {
@@ -84,8 +84,8 @@ void PathForecastController::setCollector(PathReportCollector* collector)
 {
     m_collector = collector;
     if (collector != nullptr) {
-        connect(collector, &PathReportCollector::historyChanged, this, [this] {
-            if (m_active && !m_historyTimer.isActive()) {
+        connect(collector, &PathReportCollector::historyChanged, this, [this](qint64 hour) {
+            if (m_active && hour < m_issueHour && !m_historyTimer.isActive()) {
                 m_historyTimer.start();
             }
         });
@@ -143,17 +143,28 @@ void PathForecastController::setStation(const std::optional<PathForecastPosition
     }
 }
 
-void PathForecastController::setDestination(const std::optional<PathForecastPosition>& destination)
+void PathForecastController::setDestination(const std::optional<PathForecastPosition>& destination,
+                                            bool showBest)
 {
     if (m_destination != destination) {
         m_destination = destination;
+        m_showBest = showBest;
         startTable();
         emit changed();
     }
 }
 
+void PathForecastController::setPower(double dbm)
+{
+    if (m_powerDbm != dbm) {
+        m_powerDbm = dbm;
+        startForecast();
+    }
+}
+
 void PathForecastController::setBand(int row)
 {
+    m_showBest = false;
     const int band = std::clamp(row, 0, PathForecast::kBandCount - 1);
     if (m_band != band) {
         m_band = band;
@@ -164,6 +175,7 @@ void PathForecastController::setBand(int row)
 
 void PathForecastController::setHour(qint64 hour)
 {
+    m_showBest = false;
     const qint64 kept =
         std::clamp(hour, firstHour(), firstHour() + PathForecastTable::kHours - 1);
     if (m_hour != kept) {
@@ -204,16 +216,19 @@ PathForecastState PathForecastController::state() const
         <= PathForecastHistory::kMinDistanceKm) {
         return PathForecastState::TooClose;
     }
-    return m_table ? PathForecastState::Ready : PathForecastState::Calculating;
+    return m_table && m_table->place == *m_destination ? PathForecastState::Ready
+                                                       : PathForecastState::Calculating;
 }
 
 PathForecastHistory PathForecastController::history(qint64 issueHour) const
 {
-    if (!m_collector || !m_collector->isEnabled() || !m_station) {
+    if (!m_collector || !m_station) {
         return {};
     }
-    return m_collector->store().forecastHistory(m_collector->callsign(), m_station->lat,
-                                                m_station->lon, issueHour);
+    const PathReportStore& store = m_collector->history();
+    const QString known = m_collector->callsign();
+    return store.forecastHistory(known.isEmpty() ? store.latestOwnCall() : known,
+                                 m_station->lat, m_station->lon, issueHour);
 }
 
 void PathForecastController::checkInputs()
@@ -225,10 +240,12 @@ void PathForecastController::checkInputs()
         ? PathForecastConditions::from(m_client->lastForecast(), m_client->isEnabled(),
                                        m_client->lastDetail())
         : PathForecastConditions{};
-    const bool collecting = m_collector && m_collector->isEnabled();
+    m_learning.collecting = m_collector && m_collector->isEnabled();
     if (conditions != m_conditions
-        || PathForecastLearning::from(history(m_issueHour), collecting) != m_learning) {
+        || PathForecastLearning::from(history(m_issueHour), m_learning.collecting) != m_learning) {
         startForecast();
+    } else {
+        emit changed();
     }
 }
 
@@ -257,7 +274,7 @@ void PathForecastController::startForecast()
     // Results of the last forecast stay up until the new ones replace them.
     run(m_forecastJob,
         [weights = m_weights, path = SettingsPaths::pathForecastWeightsPath(),
-         station = m_station, past = std::move(past), issueHour,
+         station = m_station, power = m_powerDbm, past = std::move(past), issueHour,
          solar = m_conditions.solar](const std::atomic_bool* canceled) {
             QElapsedTimer timer;
             timer.start();
@@ -268,8 +285,8 @@ void PathForecastController::startForecast()
             if (prepared.weights.model && station) {
                 QString error;
                 prepared.forecast =
-                    PathForecast::prepare(prepared.weights.model, {station->lat, station->lon},
-                                          past, issueHour, solar, canceled, &error);
+                    PathForecast::prepare(prepared.weights.model,
+                                          {station->lat, station->lon, power}, past, issueHour, solar, canceled, &error);
                 if (!prepared.forecast && !canceled->load()) {
                     qCWarning(lcPathForecast) << "no forecast:" << error;
                 }
@@ -291,8 +308,8 @@ void PathForecastController::startForecast()
 void PathForecastController::startTable()
 {
     cancel(m_tableJob);
-    m_table.reset();
     if (!m_forecast || !m_destination || state() == PathForecastState::TooClose) {
+        m_table.reset();
         return;
     }
     run(m_tableJob,
@@ -306,8 +323,23 @@ void PathForecastController::startTable()
         },
         [this](std::optional<PathForecastTable> table) {
             m_table = std::move(table);
+            showBest();
             emit changed();
         });
+}
+
+void PathForecastController::showBest()
+{
+    if (!m_table || !m_showBest) {
+        return;
+    }
+    const PathForecastTable::Opening best = m_table->best();
+    if (best.chance >= PathForecastTable::kLowestOpening) {
+        setBand(best.band);
+        setHour(m_table->firstHour + best.peakHour);
+        emit bestShown(best.band);
+    }
+    m_showBest = false;
 }
 
 void PathForecastController::startGrid()

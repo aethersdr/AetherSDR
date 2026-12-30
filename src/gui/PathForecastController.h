@@ -37,7 +37,10 @@ public:
     // Nothing is calculated while inactive, and what was is dropped.
     void setActive(bool active);
     void setStation(const std::optional<PathForecastPosition>& station);
-    void setDestination(const std::optional<PathForecastPosition>& destination);
+    // With `showBest`, the band and hour move to its best opening, if any, once
+    // that is known, unless the operator chooses one first.
+    void setDestination(const std::optional<PathForecastPosition>& destination, bool showBest);
+    void setPower(double dbm);
     void setBand(int row);
     void setHour(qint64 hour);  // since the Unix epoch; kept within the table
     void setColors(const QVector<PathForecastHeat::Stop>& stops);
@@ -48,6 +51,7 @@ public:
     int band() const { return m_band; }
     qint64 hour() const { return m_hour; }
     qint64 firstHour() const { return m_issueHour + 1; }
+    // Until the state is Ready, the table of the last destination.
     const std::optional<PathForecastTable>& table() const { return m_table; }
     const QImage& heat() const { return m_heat; }
     const PathForecastConditions& conditions() const { return m_conditions; }
@@ -56,6 +60,7 @@ public:
 signals:
     void heatChanged();
     void changed();  // anything else
+    void bestShown(int band);  // the band and hour moved to the best opening
 
 private:
     using Cancel = std::shared_ptr<std::atomic_bool>;
@@ -74,6 +79,7 @@ private:
     void clearResults();
     void checkInputs();  // starts the forecast again if one of them changed
     PathForecastHistory history(qint64 issueHour) const;
+    void showBest();
 
     QPointer<PathReportCollector> m_collector;
     QPointer<PropForecastClient> m_client;
@@ -83,6 +89,8 @@ private:
     bool m_active{false};
     std::optional<PathForecastPosition> m_station;
     std::optional<PathForecastPosition> m_destination;
+    bool m_showBest{false};
+    double m_powerDbm{PathForecastStation{}.powerDbm};
     int m_band{0};
     qint64 m_issueHour{0};
     qint64 m_hour{0};

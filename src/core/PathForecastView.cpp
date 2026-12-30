@@ -66,10 +66,13 @@ PathForecastLearning PathForecastLearning::from(const PathForecastHistory& histo
                                                 bool collecting)
 {
     QSet<qint64> days;
+    qint64 newest = 0;
     for (const PathForecastHistory::AirHour& air : history.airHours) {
         days.insert(air.hour / 24);
+        newest = std::max(newest, air.hour);
     }
-    return {collecting, static_cast<int>(history.reports.size()), static_cast<int>(days.size())};
+    return {collecting, static_cast<int>(history.reports.size()), static_cast<int>(days.size()),
+            newest};
 }
 
 PathForecastTable::Opening PathForecastTable::best() const
@@ -97,16 +100,18 @@ std::optional<PathForecastTable> PathForecastTable::forDestination(
     const PathForecast& forecast, const PathForecastPosition& place, qint64 firstHour,
     const std::atomic_bool* cancel)
 {
-    const QVector<PathForecastValue> values =
-        forecast.pathTable({place.lat, place.lon, {}}, firstHour, kHours, cancel);
-    if (values.size() != kBands * kHours) {
+    const PathForecastArea area =
+        forecast.areaTable(place.lat, place.lon, firstHour, kHours, cancel);
+    if (area.values.size() != kBands * kHours) {
         return std::nullopt;
     }
     PathForecastTable table;
+    table.place = place;
+    table.receivers = area.receivers;
     table.firstHour = firstHour;
     for (int band = 0; band < kBands; ++band) {
         for (int hour = 0; hour < kHours; ++hour) {
-            table.chance[band][hour] = values.at(band * kHours + hour).chance;
+            table.chance[band][hour] = area.values.at(band * kHours + hour).chance;
         }
     }
     return table;
@@ -187,20 +192,24 @@ QString PathForecastText::problem(PathForecastState state, const QString& weight
     return {};
 }
 
-QString PathForecastText::learning(const PathForecastLearning& learning)
+QString PathForecastText::learning(const PathForecastLearning& learning, qint64 issueHour)
 {
-    if (!learning.collecting) {
-        return tr("General forecast, not yet learned from your station: \"Keep my report history\" "
-                  "is off.");
-    }
     if (learning.days == 0) {
         return tr("General forecast, not yet learned from your station: no reports of your signal "
                   "are saved yet.");
     }
-    return tr("Learned from %1 over %2.")
+    const qint64 age = issueHour - learning.newestHour;
+    const QString latest = age <= 1 ? tr("in the last hour")
+        : age < 48                  ? tr("%1 hours ago").arg(age)
+                                    : tr("%1 days ago").arg(age / 24);
+    QString text = tr("Learned from %1 over %2, the latest %3.")
         .arg(learning.reports == 1 ? tr("1 report")
                                    : tr("%1 reports").arg(QLocale().toString(learning.reports)),
-             learning.days == 1 ? tr("1 day") : tr("%1 days").arg(learning.days));
+             learning.days == 1 ? tr("1 day") : tr("%1 days").arg(learning.days), latest);
+    if (!learning.collecting) {
+        text += QLatin1Char(' ') + tr("\"Keep my report history\" is off, so nothing new is added.");
+    }
+    return text;
 }
 
 QString PathForecastText::conditions(const PathForecastConditions& conditions)
@@ -225,12 +234,44 @@ QString PathForecastText::conditions(const PathForecastConditions& conditions)
     return text;
 }
 
-QString PathForecastText::meaning(double powerDbm)
+QString PathForecastText::watts(double dbm)
 {
-    const double watts = std::pow(10.0, (powerDbm - 30.0) / 10.0);
-    return tr("The chance that one typical active receiver there reports you in that hour, at "
-              "about %1 W. It was trained on WSPR beacons: voice needs a much stronger signal.")
-        .arg(QString::number(watts, 'g', 1));
+    const double watts = std::pow(10.0, (dbm - 30.0) / 10.0);
+    return tr("%1 W").arg(watts < 9.5 ? QString::number(watts, 'g', 1)
+                                      : QString::number(std::lround(watts)));
+}
+
+QString PathForecastText::area(const PathForecastTable& table)
+{
+    const int km = static_cast<int>(PathForecast::kAreaKm);
+    const int days = PathForecastHistory::kHours / 24;
+    if (table.receivers == 0) {
+        return tr("No station within %1 km of there has reported you in the last %2 days. This is "
+                  "the chance of one typical station there, if it is listening.")
+            .arg(km)
+            .arg(days);
+    }
+    const QString best = table.receivers == 1
+        ? tr("the only one that did in the last %1 days.").arg(days)
+        : tr("the best of the %1 that did in the last %2 days.").arg(table.receivers).arg(days);
+    return tr("The chance that a station within %1 km of there reports you in that hour, if "
+              "someone there is listening:")
+               .arg(km)
+        + QLatin1Char(' ') + best;
+}
+
+QString PathForecastText::colors()
+{
+    return tr("The colors show the chance that a station within %1 km reports you in that hour, "
+              "if someone there is listening. Trained on WSPR beacons: voice needs a much stronger "
+              "signal.")
+        .arg(static_cast<int>(PathForecast::kAreaKm));
+}
+
+QString PathForecastText::power(double dbm, bool fromBeacon)
+{
+    return fromBeacon ? tr("Calculated for %1, the power set for the WSPR beacon.").arg(watts(dbm))
+                      : tr("Calculated for %1, set here.").arg(watts(dbm));
 }
 
 std::optional<PathForecastPosition> PathForecastPlaces::parse(const QString& text)

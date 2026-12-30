@@ -88,6 +88,7 @@ void PathReportCollector::setCallsign(const QString& callsign)
     }
     m_callsign = normalized;
     restart();
+    emit historyChanged(0);  // another station's reports count now
 }
 
 bool PathReportCollector::isCollecting() const
@@ -124,16 +125,40 @@ void PathReportCollector::onSpot(const PskReporterSpot& spot)
         m_store.addReport(*report, QDateTime::currentSecsSinceEpoch());
     if (result == PathReportStore::AddResult::Added
         || result == PathReportStore::AddResult::Merged) {
-        emit historyChanged();
+        m_unsaved = true;
+        emit historyChanged(report->epochSeconds / 3600);
     }
 }
 
 void PathReportCollector::save()
 {
     QString error;
-    if (m_loaded && !m_store.save(&error)) {
-        qCWarning(lcPathReports) << "could not save the report history:" << error;
+    if (!m_unsaved) {
+        return;
     }
+    if (!m_store.save(&error)) {
+        qCWarning(lcPathReports) << "could not save the report history:" << error;
+        return;
+    }
+    m_unsaved = false;
+}
+
+void PathReportCollector::load()
+{
+    if (m_loaded) {
+        return;
+    }
+    QString error;
+    if (!m_store.load(QDateTime::currentSecsSinceEpoch(), &error)) {
+        qCWarning(lcPathReports) << "could not read the report history:" << error;
+    }
+    m_loaded = true;
+}
+
+const PathReportStore& PathReportCollector::history()
+{
+    load();
+    return m_store;
 }
 
 void PathReportCollector::restart()
@@ -144,14 +169,7 @@ void PathReportCollector::restart()
     if (!m_enabled || m_callsign.isEmpty()) {
         return;
     }
-    if (!m_loaded) {
-        QString error;
-        if (!m_store.load(QDateTime::currentSecsSinceEpoch(), &error)) {
-            qCWarning(lcPathReports) << "could not read the report history:" << error;
-        }
-        m_loaded = true;
-        emit historyChanged();
-    }
+    load();
     m_client->setCallsign(m_callsign);
     m_client->start(PskReporterClient::kLiveMqtt);
     m_saveTimer.start();

@@ -5,6 +5,7 @@
 #include "PathForecastCaption.h"
 #include "PathForecastTable.h"
 #include "core/PathForecastSettings.h"
+#include "core/PathReportCollector.h"
 #include "core/SettingsPaths.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
@@ -18,9 +19,16 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace AetherSDR {
+
+namespace {
+// Of the map and table together. Below it, the table would leave a strip of map.
+constexpr int kRoomForTable = 520;
+} // namespace
 
 PathForecastFeature::PathForecastFeature(QWidget* dialog)
     : QObject(dialog)
@@ -33,7 +41,8 @@ PathForecastFeature::PathForecastFeature(QWidget* dialog)
     m_controller->setBand(PathForecast::bandIndex(PathForecastSettings::bandMeters()));
     m_band->setCurrentIndex(m_controller->band());
     m_show->setChecked(PathForecastSettings::layerShown());
-    chooseDestination(PathForecastSettings::destination());
+    chooseDestination(PathForecastSettings::destination(), false);
+    readPower();
 
     connect(m_show, &QCheckBox::toggled, this, [this](bool on) {
         PathForecastSettings::setLayerShown(on);
@@ -52,12 +61,21 @@ PathForecastFeature::PathForecastFeature(QWidget* dialog)
                 PathForecast::kBandMeters[static_cast<size_t>(row)]);
         }
         m_controller->setBand(row);
-        m_controller->setHour(m_controller->firstHour() + column);
+        const auto& table = m_controller->table();
+        m_controller->setHour((table ? table->firstHour : m_controller->firstHour()) + column);
+    });
+    connect(m_controller, &PathForecastController::bestShown, this, [](int row) {
+        PathForecastSettings::setBandMeters(PathForecast::kBandMeters[static_cast<size_t>(row)]);
+    });
+    connect(m_power, &QSpinBox::valueChanged, this, &PathForecastFeature::enterPower);
+    connect(m_fold, &QToolButton::clicked, this, [this] {
+        m_tableWanted = !tableOpen();
+        refresh();
     });
     connect(m_place, &QLineEdit::editingFinished, this, &PathForecastFeature::enterDestination);
     connect(m_clear, &QPushButton::clicked, this, [this] {
         PathForecastSettings::setDestination(std::nullopt);
-        chooseDestination(std::nullopt);
+        chooseDestination(std::nullopt, false);
     });
     connect(m_controller, &PathForecastController::changed, this, &PathForecastFeature::refresh);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
@@ -68,14 +86,19 @@ PathForecastFeature::PathForecastFeature(QWidget* dialog)
 
 QList<QWidget*> PathForecastFeature::tabOrder() const
 {
-    return {m_show, m_band, m_hour, m_place, m_clear, m_table};
+    return {m_show, m_band, m_hour, m_place, m_clear, m_power, m_fold, m_table};
 }
 
 void PathForecastFeature::buildControls(QWidget* dialog)
 {
     m_controls = new QGroupBox(tr("Path forecast"), dialog);
-    m_form = new QFormLayout(m_controls);
-    m_form->setContentsMargins(6, 6, 6, 6);
+    // The notes stay out of the form: QFormLayout keeps the old height of a
+    // wrapped label when its text grows.
+    auto* section = new QVBoxLayout(m_controls);
+    section->setContentsMargins(6, 6, 6, 6);
+    section->setSpacing(4);
+    m_form = new QFormLayout();
+    m_form->setContentsMargins(0, 0, 0, 0);
     m_form->setHorizontalSpacing(6);
     m_form->setVerticalSpacing(4);
     m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -121,6 +144,22 @@ void PathForecastFeature::buildControls(QWidget* dialog)
     place->addWidget(m_place, 1);
     place->addWidget(m_clear);
 
+    m_power = new QSpinBox(m_controls);
+    m_power->setObjectName(QStringLiteral("pathForecastPower"));
+    m_power->setRange(0, PathForecastStation::kMaxPowerDbm);
+    m_power->setSuffix(tr(" dBm"));
+    m_power->setKeyboardTracking(false);
+    m_power->setAccessibleName(tr("Forecast transmit power"));
+    m_power->setToolTip(tr("The power you transmit with. It starts as the one reported for the WSPR "
+                           "beacon and follows it until you change it here. This does not change "
+                           "the radio's power."));
+    m_power->setAccessibleDescription(m_power->toolTip());
+
+    m_historyOffer = new QLabel(tr("With this on, the path forecast learns your station."), dialog);
+    m_historyOffer->setObjectName(QStringLiteral("pathForecastHistoryOffer"));
+    m_historyOffer->setWordWrap(true);
+    m_historyOffer->hide();
+
     m_notes = new QLabel(m_controls);
     m_notes->setObjectName(QStringLiteral("pathForecastNotes"));
     m_notes->setWordWrap(true);
@@ -129,13 +168,24 @@ void PathForecastFeature::buildControls(QWidget* dialog)
     m_form->addRow(tr("Band:"), m_band);
     m_form->addRow(tr("Hour (UTC):"), m_hour);
     m_form->addRow(tr("To:"), place);
-    m_form->addRow(m_notes);
+    m_form->addRow(tr("Power:"), m_power);
+    section->addLayout(m_form);
+    section->addWidget(m_notes);
 }
 
 void PathForecastFeature::buildTablePanel(QWidget* dialog)
 {
     m_tablePanel = new QWidget(dialog);
+    m_fold = new QToolButton(m_tablePanel);
+    m_fold->setObjectName(QStringLiteral("pathForecastFold"));
+    m_fold->setAutoRaise(true);
+    m_fold->setFixedSize(22, 20);
+    ThemeManager::instance().applyStyleSheet(
+        m_fold, QStringLiteral("QToolButton { border: none; padding: 0px; background: transparent; }"
+                               "QToolButton:hover, QToolButton:focus"
+                               " { background: {{color.canon.nested}}; }"));
     m_title = new QLabel(m_tablePanel);
+    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // the legend comes first
     m_title->setObjectName(QStringLiteral("pathForecastTitle"));
     ThemeManager::instance().applyStyleSheet(
         m_title, QStringLiteral("QLabel { color: {{color.canon.ink}}; font-weight: 600; }"));
@@ -148,6 +198,7 @@ void PathForecastFeature::buildTablePanel(QWidget* dialog)
     m_tableNote->setWordWrap(true);
     m_tableNote->setTextFormat(Qt::PlainText);
     auto* top = new QHBoxLayout();
+    top->addWidget(m_fold);
     top->addWidget(m_title, 1);
     top->addWidget(m_legend);
     auto* layout = new QVBoxLayout(m_tablePanel);
@@ -161,13 +212,14 @@ void PathForecastFeature::buildTablePanel(QWidget* dialog)
 void PathForecastFeature::attach(MapDisplayWidget* map, PropForecastClient* client)
 {
     m_map = map;
+    m_tablePanel->parentWidget()->installEventFilter(this);
     map->setCaption(m_caption);
     m_controller->setPropForecast(client);
     connect(map, &MapDisplayWidget::homePositionChanged, this, &PathForecastFeature::readStation);
     connect(map, &MapDisplayWidget::mapClicked, this, [this](double lat, double lon) {
         if (m_controller->state() != PathForecastState::Off) {
             PathForecastSettings::setDestination(PathForecastPosition{lat, lon});
-            chooseDestination(PathForecastPosition{lat, lon});
+            chooseDestination(PathForecastPosition{lat, lon}, true);
         }
     });
     connect(m_controller, &PathForecastController::heatChanged, map, [this] {
@@ -179,6 +231,52 @@ void PathForecastFeature::attach(MapDisplayWidget* map, PropForecastClient* clie
 void PathForecastFeature::setCollector(PathReportCollector* collector)
 {
     m_controller->setCollector(collector);
+}
+
+QWidget* PathForecastFeature::historyOffer() const
+{
+    return m_historyOffer;
+}
+
+QWidget* PathForecastFeature::powerField() const
+{
+    return m_power;
+}
+
+void PathForecastFeature::setBeaconPower(int dbm)
+{
+    m_beaconPowerDbm = dbm;
+    readPower();
+}
+
+void PathForecastFeature::enterPower(int dbm)
+{
+    // The beacon's own value means: follow the beacon again.
+    PathForecastSettings::setPowerDbm(dbm == m_beaconPowerDbm ? std::nullopt : std::optional(dbm));
+    readPower();
+}
+
+void PathForecastFeature::readPower()
+{
+    const int dbm = PathForecastSettings::powerDbm().value_or(m_beaconPowerDbm);
+    const QSignalBlocker blocker(m_power);
+    m_power->setValue(dbm);
+    m_controller->setPower(dbm);
+    refresh();
+}
+
+bool PathForecastFeature::tableOpen() const
+{
+    return m_tableWanted.value_or(m_tablePanel->parentWidget()->height() >= kRoomForTable);
+}
+
+bool PathForecastFeature::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Resize && !m_tableWanted
+        && tableOpen() != (m_fold->arrowType() == Qt::DownArrow)) {
+        refresh();
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void PathForecastFeature::setWindowOpen(bool open)
@@ -208,10 +306,11 @@ void PathForecastFeature::enterDestination()
         return;
     }
     PathForecastSettings::setDestination(place);
-    chooseDestination(place);
+    chooseDestination(place, true);
 }
 
-void PathForecastFeature::chooseDestination(const std::optional<PathForecastPosition>& place)
+void PathForecastFeature::chooseDestination(const std::optional<PathForecastPosition>& place,
+                                            bool showBest)
 {
     m_entryProblem.clear();
     m_placeName.clear();
@@ -224,7 +323,7 @@ void PathForecastFeature::chooseDestination(const std::optional<PathForecastPosi
         m_placeName = PathForecastPlaces::name(*place, m_countries);
     }
     m_place->setText(place ? PathForecastPlaces::locator(*place) : QString());
-    m_controller->setDestination(place);
+    m_controller->setDestination(place, showBest);
     refresh();
 }
 
@@ -276,14 +375,14 @@ void PathForecastFeature::refresh()
     for (int row = 1; row < m_form->rowCount(); ++row) {
         m_form->setRowVisible(row, on);
     }
-    const QString problem = m_entryProblem.isEmpty()
-        ? PathForecastText::problem(state, SettingsPaths::pathForecastWeightsPath())
-        : m_entryProblem;
-    const QString notes = PathForecastText::learning(m_controller->learning()) + QLatin1Char(' ')
+    const PathForecastLearning& learning = m_controller->learning();
+    const QString notes =
+        PathForecastText::power(m_power->value(), !PathForecastSettings::powerDbm()) + QLatin1Char(' ')
+        + PathForecastText::learning(learning, m_controller->firstHour() - 1) + QLatin1Char(' ')
         + PathForecastText::conditions(m_controller->conditions());
-    m_notes->setText(PathForecastText::meaning(PathForecastStation{}.powerDbm)
-                     + QStringLiteral("\n\n") + notes);
-    m_form->setRowVisible(m_notes, usable);
+    m_notes->setText(PathForecastText::colors() + QStringLiteral("\n\n") + notes);
+    m_historyOffer->setVisible(on && !learning.collecting && PathReportCollector::isSupported());
+    m_notes->setVisible(usable);
     m_clear->setEnabled(m_controller->destination().has_value());
 
     if (on) {
@@ -295,28 +394,44 @@ void PathForecastFeature::refresh()
     const bool ready = state == PathForecastState::Ready;
     const auto& destination = m_controller->destination();
     const auto& table = m_controller->table();
+    if (ready) {
+        m_tableName = m_placeName;
+    }
     m_table->setTable(table);
     // The colors on the map need their legend whether or not there is a table.
-    const bool tabled = usable && destination && state != PathForecastState::TooClose;
+    const bool tabled = usable && table;
+    const bool open = tableOpen();
+    QString problem = m_entryProblem;
+    if (problem.isEmpty()) {
+        problem = state == PathForecastState::Calculating && destination
+            ? tr("Calculating the forecast to %1…").arg(m_placeName)
+            : PathForecastText::problem(state, SettingsPaths::pathForecastWeightsPath());
+    }
     m_tablePanel->setVisible(on);
     m_legend->setVisible(usable);
-    m_table->setVisible(tabled);
-    m_tableNote->setText(problem);
-    m_tableNote->setVisible(!problem.isEmpty());
+    m_table->setVisible(tabled && open);
+    m_fold->setVisible(tabled);
+    m_fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    m_fold->setAccessibleName(open ? tr("Hide the forecast table") : tr("Show the forecast table"));
+    m_fold->setToolTip(m_fold->accessibleName());
+    m_tableNote->setText(problem.isEmpty() && table ? PathForecastText::area(*table) : problem);
+    m_tableNote->setVisible(!m_tableNote->text().isEmpty());
     if (!tabled) {
         m_title->setText(tr("Chance of being reported"));
     }
     PathForecastText::Headline headline;
     if (tabled) {
-        const QString grid = PathForecastPlaces::locator(*destination);
-        const QString place = m_placeName == grid ? grid : tr("%1 (%2)").arg(m_placeName, grid);
-        m_title->setText(tr("To %1, % by hour (UTC)").arg(place));
+        const QString grid = PathForecastPlaces::locator(table->place);
+        const QString place = m_tableName == grid ? grid : tr("%1 (%2)").arg(m_tableName, grid);
+        m_title->setText(open ? tr("To %1, % by UTC hour").arg(m_tableName)
+                              : tr("To %1").arg(m_tableName));
+        m_title->setToolTip(tr("To %1").arg(place));
         m_table->setAccessibleName(tr("Chance to %1 by band and hour").arg(place));
-        m_table->setAccessibleDescription(notes);
+        m_table->setAccessibleDescription(PathForecastText::area(*table) + QLatin1Char(' ') + notes);
+        m_table->showCell(m_controller->band(),
+                          static_cast<int>(m_controller->hour() - table->firstHour));
     }
     if (ready) {
-        m_table->showCell(m_controller->band(),
-                          static_cast<int>(m_controller->hour() - m_controller->firstHour()));
         headline = PathForecastText::headline(*table, m_placeName);
     }
     m_caption->setHeadline(headline);

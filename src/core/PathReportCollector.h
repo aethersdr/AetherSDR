@@ -37,7 +37,9 @@ public:
     QString callsign() const { return m_callsign; }
 
     bool isCollecting() const;
-    const PathReportStore& store() const { return m_store; }
+    // Reads the saved history if that has not happened yet, also while
+    // collection is off. Only collected reports ever change the file.
+    const PathReportStore& history();
 
     // The report to store for a spot, or nothing if it is not ownCall's signal.
     static std::optional<PathReport> ownReport(const PskReporterSpot& spot,
@@ -45,11 +47,13 @@ public:
 
 signals:
     void enabledChanged(bool enabled);
-    void historyChanged();
+    // The hour of the new report, since the Unix epoch; 0 for a new callsign.
+    void historyChanged(qint64 hour);
 
 private:
     void onSpot(const PskReporterSpot& spot);
     void restart();
+    void load();
     void save();
 
     PathReportStore m_store;
@@ -58,6 +62,7 @@ private:
     QString m_callsign;
     bool m_enabled{false};
     bool m_loaded{false};
+    bool m_unsaved{false};
 };
 
 } // namespace AetherSDR
