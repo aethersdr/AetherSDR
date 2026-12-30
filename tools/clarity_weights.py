@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Weight files and references for ClientClarity (docs/architecture/tx-clarity.md).
 
-  clarity_weights.py export CKPT.pt OUT.bin --look 1 --drive 10 --passes 3
-  clarity_weights.py reference CKPT.pt OUT.ref --model MODEL.py --look 1 --drive 10
-                     --passes 3 [--input 48k.wav] [--amount 1.0] [--double] [--stride 1]
+  CHAIN="--model MODEL.py --look 1 --drive 10 --passes 3"
+  clarity_weights.py export CKPT.pt OUT.bin $CHAIN
+  clarity_weights.py verify CKPT.pt OUT.bin $CHAIN --input 48k.wav
+  clarity_weights.py reference CKPT.pt OUT.ref $CHAIN [--input 48k.wav]
+                     [--amount 1.0] [--double] [--stride 1]
   clarity_weights.py random OUT.pt --model MODEL.py --hid 12 --look 1 --seed 1
 
-`export` needs only the checkpoint: hid, W and NB come from its tensors. Look,
-drive and passes are not in a checkpoint, so they have no default here.
-`reference` runs the offline prototype (its model.py) and writes what
+hid, W and NB come from the checkpoint. The model file, look, drive and passes
+are not in it, so all four are required. `verify` checks an exported file
+against them and runs the native stage and the prototype on one recording: give
+it the values from the training run, not from the export command, since a wrong
+value given to both looks right. `reference` runs the offline prototype (its model.py) and writes what
 tx_clarity_test --parity compares the native stage with. `random` makes the
 small untrained network of the committed fixture.
 Needs numpy, scipy and torch.
@@ -18,15 +22,20 @@ import hashlib
 import importlib.util
 import os
 import struct
+import subprocess
 import sys
+import tempfile
 
 import numpy as np
 from scipy import signal
 
 RATE = 8000
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 ARCHITECTURE = 1
 HEADER_BYTES = 128
+# The level tracker's constants that the prototype has as literals: start level,
+# gate, attack, release. The other three it names: HOLD, LEAK and FLOOR_DB.
+TRACKER = (1e-2, 0.05, 0.1, 0.012)
 
 
 def one_sided_taps(lo, hi, n):
@@ -46,11 +55,23 @@ def rotator_response(stages, f0, n):
     return x
 
 
-def export(args):
-    import torch
+def tracker_constants(proto):
+    leak_db_per_second = -10 * np.log10(proto.LEAK) * RATE / proto.H
+    return (*TRACKER, float(proto.HOLD), round(leak_db_per_second, 6), float(proto.FLOOR_DB))
 
-    sd = {k: v.numpy() for k, v in
-          torch.load(args.checkpoint, map_location="cpu", weights_only=True).items()}
+
+def packed_dimensions(args, proto, sd):
+    """The header from offset 48: what `export` writes and `verify` expects."""
+    fields = struct.pack("<11I2f7f", ARCHITECTURE, RATE, sd["win"].shape[0], proto.H,
+                         sd["B"].shape[1], sd["inp.weight"].shape[0], args.look, args.passes,
+                         args.rotator_stages, args.input_taps, sd["h"].shape[0], args.rotator_hz,
+                         args.drive, *tracker_constants(proto))
+    assert len(fields) == HEADER_BYTES - 48
+    return fields
+
+
+def export(args):
+    sd = {k: v.numpy() for k, v in load_checkpoint(args.checkpoint).items()}
     expected = {"g0", "B", "BE", "win", "h", "rot", "inp.weight", "inp.bias", "out.weight",
                 "out.bias", "gru.weight_ih_l0", "gru.weight_hh_l0", "gru.bias_ih_l0",
                 "gru.bias_hh_l0"}
@@ -65,8 +86,14 @@ def export(args):
     for name, shape in shapes.items():
         if sd[name].shape != shape:
             sys.exit(f"{name} is {sd[name].shape}, expected {shape}")
-    if window % args.hop:
+    proto = load_prototype(args.model, window, bands)
+    if window % proto.H:
         sys.exit("the window is not a whole number of hops")
+    # Everything the model file fixes is a buffer in the checkpoint, so a
+    # checkpoint from another model file shows here.
+    for name, value in proto.Net(hidden, args.look).named_buffers():
+        if value.shape != sd[name].shape or np.abs(value.numpy() - sd[name]).max() > 1e-6:
+            sys.exit(f"{name} in the checkpoint is not what {args.model} builds")
     # The rotator ships as its two parameters; the checkpoint's response checks them.
     rot = rotator_response(args.rotator_stages, args.rotator_hz, sd["rot"].shape[0])
     if np.abs(rot - sd["rot"]).max() > 1e-6:
@@ -78,17 +105,20 @@ def export(args):
                np.stack([taps_in.real, taps_in.imag], 1), np.stack([taps.real, taps.imag], 1),
                sd["inp.weight"], sd["inp.bias"], sd["gru.weight_ih_l0"], sd["gru.weight_hh_l0"],
                sd["gru.bias_ih_l0"], sd["gru.bias_hh_l0"], sd["out.weight"], sd["out.bias"]]
-    body = struct.pack("<11I2f", ARCHITECTURE, RATE, window, args.hop, bands, hidden, args.look,
-                       args.passes, args.rotator_stages, len(taps_in), len(taps),
-                       args.rotator_hz, args.drive)
-    body = body.ljust(HEADER_BYTES - 48, b"\0")
+    body = packed_dimensions(args, proto, sd)
     body += b"".join(np.ascontiguousarray(p, dtype="<f4").tobytes() for p in payload)
     digest = hashlib.sha256(body).digest()
     with open(args.output, "wb") as f:
         f.write(b"AECLARTY" + struct.pack("<2I", FORMAT_VERSION, HEADER_BYTES) + digest + body)
-    print(f"{args.output}: W={window} H={args.hop} NB={bands} hid={hidden} look={args.look} "
+    print(f"{args.output}: W={window} H={proto.H} NB={bands} hid={hidden} look={args.look} "
           f"passes={args.passes} drive={args.drive} dB, {48 + len(body)} bytes, "
           f"sha256 {digest.hex()[:16]}")
+
+
+def load_checkpoint(path):
+    import torch
+
+    return torch.load(path, map_location="cpu", weights_only=True)
 
 
 def load_prototype(path, window, bands):
@@ -96,6 +126,10 @@ def load_prototype(path, window, bands):
     spec = importlib.util.spec_from_file_location("clarity_prototype", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    missing = [n for n in ("H", "HOLD", "LEAK", "FLOOR_DB") if not hasattr(module, n)]
+    if missing:
+        sys.exit(f"{path} has no {', '.join(missing)}: the native stage runs the leaking level "
+                 "tracker (model2.py on)")
     return module
 
 
@@ -106,7 +140,7 @@ def synthetic_voice(n):
     a1 = (1.9760, 1.9525, 1.8860)
     a2 = (-0.9850, -0.9800, -0.9750)
     gain = (0.020, 0.012, 0.010)
-    level = (1.0, 0.25, 0.0, 0.6, 1.5)
+    level = (1.0, 0.25, 1.5, 0.05, 0.05, 0.05, 0.05, 0.05, 0.6, 0.0)
     st = [[0.0, 0.0] for _ in a1]
     next_pulse = 2400
     period = 380
@@ -114,7 +148,7 @@ def synthetic_voice(n):
     for i in range(n):
         x = 0.0
         if i == next_pulse:
-            x = level[(i // 7200) % 5]
+            x = level[(i // 7200) % 10]
             period = 340 + (period * 7 + 13) % 90
             next_pulse = i + period
         if i >= 2400:
@@ -145,7 +179,7 @@ def reference(args):
     import torch
 
     torch.set_num_threads(1)
-    sd = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    sd = load_checkpoint(args.checkpoint)
     window, bands = sd["win"].shape[0], sd["B"].shape[1]
     proto = load_prototype(args.model, window, bands)
     net = proto.Net(sd["inp.weight"].shape[0], args.look)
@@ -175,7 +209,9 @@ def reference(args):
     with torch.no_grad():
         z = net(proto.fconv(torch.tensor(low, dtype=cplx)[None], taps_in, len(taps_in) // 2),
                 amt=args.amount, drive=drive, passes=args.passes)[0][0].numpy()
-    out = limit_envelope(signal.resample_poly(z.astype(np.complex128), 6, 1)).real
+    # Up as the native stage does it, with a deeper stop band than the prototype's.
+    out = limit_envelope(signal.resample_poly(z.astype(np.complex128), 6, 1,
+                                              window=("kaiser", 9.0))).real
     stored = x if args.input else x[:0]
     with open(args.output, "wb") as f:
         f.write(b"AECLREF1" + struct.pack("<4If", len(x), len(stored), len(z), args.stride,
@@ -185,6 +221,34 @@ def reference(args):
         f.write(np.ascontiguousarray(out[::args.stride], dtype="<f4").tobytes())
     print(f"{args.output}: {len(x) / 48000:.2f} s, base peak {np.abs(z).max():.4f}, "
           f"output peak {np.abs(out).max():.4f}, {os.path.getsize(args.output)} bytes")
+
+
+def verify(args):
+    sd = load_checkpoint(args.checkpoint)
+    proto = load_prototype(args.model, sd["win"].shape[0], sd["B"].shape[1])
+    with open(args.weights, "rb") as f:
+        header = f.read(HEADER_BYTES)
+    ok = True
+    if header[:8] != b"AECLARTY" or struct.unpack("<I", header[8:12])[0] != FORMAT_VERSION:
+        sys.exit(f"{args.weights}: not a version {FORMAT_VERSION} weight file")
+    names = ("architecture", "rate", "W", "H", "NB", "hid", "look", "passes", "rotator stages",
+             "input taps", "clip taps", "rotator Hz", "drive", "start level", "gate", "attack",
+             "release", "hold", "leak", "floor")
+    layout = "<11I9f"
+    for name, got, want in zip(names, struct.unpack(layout, header[48:]),
+                               struct.unpack(layout, packed_dimensions(args, proto, sd))):
+        if got != want:
+            print(f"MISMATCH {name}: the file has {got:g}, this run {want:g}")
+            ok = False
+    with tempfile.TemporaryDirectory() as folder:
+        args.output, args.double, args.stride = os.path.join(folder, "verify.ref"), False, 1
+        for args.amount in (1.0, 0.5):
+            reference(args)
+            sys.stdout.flush()
+            ok &= subprocess.run([args.native, "--parity", args.weights,
+                                  args.output]).returncode == 0
+    print("VERIFIED" if ok else "FAILED: do not use these weights")
+    sys.exit(0 if ok else 1)
 
 
 def random_net(args):
@@ -202,28 +266,33 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = ap.add_subparsers(required=True)
 
-    def chain(p):
+    def chain(p, second="output"):
         p.add_argument("checkpoint")
-        p.add_argument("output")
+        p.add_argument(second)
+        p.add_argument("--model", required=True, help="the model file it was trained with")
         p.add_argument("--look", type=int, required=True)
         p.add_argument("--drive", type=float, required=True)
         p.add_argument("--passes", type=int, required=True)
         p.add_argument("--input-low", type=float, default=100.0)
         p.add_argument("--input-high", type=float, default=2950.0)
         p.add_argument("--input-taps", type=int, default=81)
+        p.add_argument("--rotator-stages", type=int, default=6)
+        p.add_argument("--rotator-hz", type=float, default=338.0)
 
     p = sub.add_parser("export")
     chain(p)
-    p.add_argument("--hop", type=int, default=64)
-    p.add_argument("--rotator-stages", type=int, default=6)
-    p.add_argument("--rotator-hz", type=float, default=338.0)
     p.set_defaults(run=export)
+
+    p = sub.add_parser("verify")
+    chain(p, "weights")
+    p.add_argument("--input", required=True, help="a 48 kHz recording")
+    p.add_argument("--native", default="build-shared/tx_clarity_test")
+    p.set_defaults(run=verify)
 
     p = sub.add_parser("reference")
     chain(p)
-    p.add_argument("--model", required=True)
     p.add_argument("--input")
-    p.add_argument("--seconds", type=float, default=1.0)
+    p.add_argument("--seconds", type=float, default=1.6)
     p.add_argument("--amount", type=float, default=1.0)
     p.add_argument("--stride", type=int, default=1)
     p.add_argument("--double", action="store_true", help="run the prototype in float64")

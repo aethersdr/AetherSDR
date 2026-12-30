@@ -22,7 +22,7 @@
 namespace AetherSDR {
 
 struct ClarityModel {
-    static constexpr std::uint32_t kFormatVersion = 1;
+    static constexpr std::uint32_t kFormatVersion = 2;
     static constexpr std::uint32_t kArchitecture = 1;
     static constexpr int kSampleRate = 8000;
 
@@ -35,6 +35,20 @@ struct ClarityModel {
     int rotatorStages{0};
     double rotatorHz{0.0};
     double driveDb{0.0}; // the drive the weights were trained with
+
+    // The speech level the gains are relative to, in mean band power. A hop
+    // above gate * level moves it; after holdHops below that it leaks down, but
+    // never under the floor.
+    struct LevelTracker {
+        double start{0.0};
+        double gate{0.0};
+        double attack{0.0};
+        double release{0.0};
+        int holdHops{0};
+        double leakDbPerSecond{0.0};
+        double floorDb{0.0};
+    };
+    LevelTracker level;
 
     std::vector<double> windowShape;                // window
     std::vector<double> bandSynthesis;              // (window/2+1) x bands
@@ -111,6 +125,7 @@ private:
 
     void runHop() noexcept;
     void analyze() noexcept;
+    void trackLevel(double power) noexcept;
     void updateGains() noexcept;
     void networkStep() noexcept;
     void synthesize() noexcept;
@@ -125,7 +140,8 @@ private:
     bool m_snapDrive{true};
 
     // 48 kHz <-> 8 kHz
-    std::array<double, kResamplerTaps> m_resampler{};
+    std::array<double, kResamplerTaps> m_downTaps{};
+    std::array<double, kResamplerTaps> m_upTaps{};
     std::array<double, 2 * kResamplerTaps> m_downHistory{};
     int m_downPos{0};
     std::array<double, 2 * kPolyphaseTaps> m_upRe{};
@@ -147,6 +163,9 @@ private:
 
     // Network
     double m_level{0.0};
+    double m_levelLeak{1.0};
+    double m_levelFloor{0.0};
+    int m_closedHops{0};
     std::vector<float> m_bandPower, m_bandDb, m_lastBandDb, m_features, m_projected;
     std::vector<float> m_state, m_gateInput, m_gateHidden, m_networkOut, m_gainDb;
 

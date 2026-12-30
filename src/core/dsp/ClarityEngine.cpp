@@ -27,12 +27,8 @@ constexpr qsizetype kFieldsAt = 48;
 constexpr qsizetype kHeaderBytes = 128;
 constexpr float kMaxWeight = 1.0e4f;
 
-// Level tracking and gain law, as trained.
+// The gain law, as trained.
 constexpr double kPowerFloor = 1.0e-9;
-constexpr double kStartLevel = 1.0e-2;
-constexpr double kLevelGate = 0.05;
-constexpr double kLevelAttack = 0.1;
-constexpr double kLevelRelease = 0.012;
 constexpr double kFeatureScaleDb = 12.0;
 constexpr double kFeatureLevelOffsetDb = 20.0;
 constexpr double kBandRangeDb = 15.0;
@@ -55,6 +51,31 @@ double besselI0(double x)
         sum += term;
     }
     return sum;
+}
+
+// A Kaiser-windowed sinc at 4 kHz for 48 kHz audio, unity at DC. Down, the
+// prototype's (beta 5). Up, a deeper stop band in the same length: the signal
+// ends at 2.9 kHz and its images start at 5.1 kHz, so there is room for it.
+constexpr double kDownBeta = 5.0;
+constexpr double kUpBeta = 9.0;
+
+template <int kTaps>
+std::array<double, kTaps> lowPass(double beta)
+{
+    constexpr int kCenter = kTaps / 2;
+    std::array<double, kTaps> h{};
+    for (int i = 0; i < kTaps; ++i) {
+        const double t = i - kCenter;
+        const double x = t / kCenter;
+        const double a = kPi * t / ClarityEngine::kRatio;
+        h[static_cast<std::size_t>(i)] = (i == kCenter ? 1.0 : std::sin(a) / a)
+            * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - x * x)));
+    }
+    const double dc = std::accumulate(h.begin(), h.end(), 0.0);
+    for (double& v : h) {
+        v /= dc;
+    }
+    return h;
 }
 
 double toDb(double power) noexcept
@@ -138,23 +159,26 @@ private:
 
 std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes, QString* error)
 {
-    const auto fail = [error](const char* why) {
+    const auto fail = [error](const QString& why) {
         if (error) {
-            *error = QString::fromLatin1(why);
+            *error = why;
         }
         return std::shared_ptr<const ClarityModel>();
     };
     if (bytes.size() < kHeaderBytes || !bytes.startsWith(kMagic)) {
-        return fail("not a clarity weight file");
+        return fail(QStringLiteral("not a clarity weight file"));
     }
     const char* data = bytes.constData();
-    if (qFromLittleEndian<quint32>(data + 8) != kFormatVersion
-        || qFromLittleEndian<quint32>(data + 12) != kHeaderBytes) {
-        return fail("unsupported format version");
+    if (const quint32 version = qFromLittleEndian<quint32>(data + 8); version != kFormatVersion) {
+        return fail(QStringLiteral("format version %1, this build reads %2")
+                        .arg(version).arg(kFormatVersion));
+    }
+    if (qFromLittleEndian<quint32>(data + 12) != kHeaderBytes) {
+        return fail(QStringLiteral("unexpected header size"));
     }
     if (QCryptographicHash::hash(QByteArrayView(bytes).sliced(kFieldsAt), QCryptographicHash::Sha256)
         != QByteArrayView(bytes).sliced(kDigestAt, kFieldsAt - kDigestAt)) {
-        return fail("checksum mismatch (truncated or damaged file)");
+        return fail(QStringLiteral("checksum mismatch (truncated or damaged file)"));
     }
 
     const auto field = [data](int index) {
@@ -162,17 +186,17 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     };
     const auto inRange = [](quint32 v, quint32 lo, quint32 hi) { return v >= lo && v <= hi; };
     if (field(0) != kArchitecture) {
-        return fail("unknown network architecture");
+        return fail(QStringLiteral("unknown network architecture"));
     }
     if (field(1) != static_cast<quint32>(kSampleRate)) {
-        return fail("unsupported network sample rate");
+        return fail(QStringLiteral("unsupported network sample rate"));
     }
     if (!inRange(field(2), 32, 1024) || field(2) % 2 != 0 || !inRange(field(3), 8, 512)
         || field(2) % field(3) != 0 || field(2) / field(3) < 2 || !inRange(field(4), 1, 128)
         || !inRange(field(5), 1, 512) || !inRange(field(6), 0, 8) || !inRange(field(7), 1, 8)
         || !inRange(field(8), 0, 16) || !inRange(field(9), 1, 513) || field(9) % 2 == 0
         || !inRange(field(10), 1, 513) || field(10) % 2 == 0) {
-        return fail("a dimension is out of range");
+        return fail(QStringLiteral("a dimension is out of range"));
     }
     PayloadReader scalars(data + kFieldsAt + 4 * 11);
 
@@ -190,8 +214,23 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     m->driveDb = static_cast<double>(scalars.next());
     if (!scalars.ok() || m->rotatorHz <= 0.0 || m->rotatorHz >= kSampleRate / 2.0
         || m->driveDb < 0.0 || m->driveDb > 40.0) {
-        return fail("the rotator frequency or drive is out of range");
+        return fail(QStringLiteral("the rotator frequency or drive is out of range"));
     }
+    LevelTracker& level = m->level;
+    level.start = static_cast<double>(scalars.next());
+    level.gate = static_cast<double>(scalars.next());
+    level.attack = static_cast<double>(scalars.next());
+    level.release = static_cast<double>(scalars.next());
+    const double hold = static_cast<double>(scalars.next());
+    level.leakDbPerSecond = static_cast<double>(scalars.next());
+    level.floorDb = static_cast<double>(scalars.next());
+    if (!scalars.ok() || level.start <= 0.0 || level.gate < 0.0 || level.gate > 1.0
+        || level.attack <= 0.0 || level.attack > 1.0 || level.release <= 0.0
+        || level.release > 1.0 || hold < 0.0 || hold != std::floor(hold)
+        || level.leakDbPerSecond < 0.0 || level.floorDb < -120.0 || level.floorDb > 0.0) {
+        return fail(QStringLiteral("a level tracker constant is out of range"));
+    }
+    level.holdHops = static_cast<int>(hold);
 
     const qsizetype bins = m->bins();
     const qsizetype bands = m->bands;
@@ -200,7 +239,7 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
         + hidden * (2 * bands + 1) + hidden + 2 * (3 * hidden * hidden + 3 * hidden)
         + (bands + 1) * hidden + bands + 1;
     if (bytes.size() != kHeaderBytes + 4 * floats) {
-        return fail("the size does not match the dimensions");
+        return fail(QStringLiteral("the size does not match the dimensions"));
     }
 
     PayloadReader in(data + kHeaderBytes);
@@ -219,7 +258,7 @@ std::shared_ptr<const ClarityModel> ClarityModel::parse(const QByteArray& bytes,
     in.readMatrix(m->outputWeights, m->bands + 1, m->hidden);
     in.read(m->outputBias, static_cast<std::size_t>(bands + 1));
     if (!in.ok()) {
-        return fail("a weight is not finite or is out of range");
+        return fail(QStringLiteral("a weight is not finite or is out of range"));
     }
     return m;
 }
@@ -303,18 +342,8 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model)
     const ClarityModel& m = *m_model;
     const auto size = [](int n) { return static_cast<std::size_t>(n); };
 
-    // The Kaiser (beta 5) windowed-sinc low-pass at 4 kHz, unity at DC.
-    constexpr int kCenter = kResamplerTaps / 2;
-    for (int i = 0; i < kResamplerTaps; ++i) {
-        const double t = i - kCenter;
-        const double x = t / kCenter;
-        const double sinc = i == kCenter ? 1.0 : std::sin(kPi * t / kRatio) / (kPi * t / kRatio);
-        m_resampler[size(i)] = sinc * besselI0(5.0 * std::sqrt(std::max(0.0, 1.0 - x * x)));
-    }
-    const double dc = std::accumulate(m_resampler.begin(), m_resampler.end(), 0.0);
-    for (double& h : m_resampler) {
-        h /= dc;
-    }
+    m_downTaps = lowPass<kResamplerTaps>(kDownBeta);
+    m_upTaps = lowPass<kResamplerTaps>(kUpBeta);
 
     for (auto* v : {&m_hopIn, &m_zero, &m_hopRe, &m_hopIm, &m_outRe, &m_outIm}) {
         v->assign(size(m.hop), 0.0);
@@ -340,6 +369,10 @@ ClarityEngine::ClarityEngine(std::shared_ptr<const ClarityModel> model)
     m_gateInput.assign(size(3 * m.hidden), 0.0f);
     m_gateHidden = m_gateInput;
     m_networkOut.assign(size(m.bands + 1), 0.0f);
+
+    m_levelLeak = std::pow(
+        10.0, -m.level.leakDbPerSecond * m.hop / (10.0 * ClarityModel::kSampleRate));
+    m_levelFloor = std::pow(10.0, m.level.floorDb / 10.0);
 
     const double t = std::tan(kPi * m.rotatorHz / ClarityModel::kSampleRate);
     m_rotatorCoefficient = (t - 1.0) / (t + 1.0);
@@ -394,7 +427,8 @@ void ClarityEngine::reset() noexcept
     m_hopPos = (m.hop - ahead % m.hop) % m.hop;
     m_spectrumPos = 0;
     m_frames = 0;
-    m_level = kStartLevel;
+    m_level = m.level.start;
+    m_closedHops = 0;
     std::fill(m_state.begin(), m_state.end(), 0.0f);
     std::fill(m_lastBandDb.begin(), m_lastBandDb.end(), 0.0f);
     m_snapDrive = true;
@@ -421,7 +455,7 @@ ClarityEngine::Sample ClarityEngine::tick(double x) noexcept
         const double* newest = m_downHistory.data() + m_downPos;
         double low = 0.0;
         for (int k = 0; k < kResamplerTaps; ++k) {
-            low += m_resampler[static_cast<std::size_t>(k)] * newest[k];
+            low += m_downTaps[static_cast<std::size_t>(k)] * newest[k];
         }
         const auto at = static_cast<std::size_t>(m_hopPos);
         m_baseband = {m_outRe[at], m_outIm[at]};
@@ -439,7 +473,7 @@ ClarityEngine::Sample ClarityEngine::tick(double x) noexcept
 
     Sample z;
     for (int k = 0; m_phase + kRatio * k < kResamplerTaps; ++k) {
-        const double h = m_resampler[static_cast<std::size_t>(m_phase + kRatio * k)];
+        const double h = m_upTaps[static_cast<std::size_t>(m_phase + kRatio * k)];
         z.re += h * m_upRe[static_cast<std::size_t>(m_upPos + k)];
         z.im += h * m_upIm[static_cast<std::size_t>(m_upPos + k)];
     }
@@ -491,14 +525,29 @@ void ClarityEngine::analyze() noexcept
     }
 }
 
+void ClarityEngine::trackLevel(double power) noexcept
+{
+    const ClarityModel::LevelTracker& t = m_model->level;
+    if (power > t.gate * m_level) {
+        m_closedHops = 0;
+        m_level += (power - m_level) * (power > m_level ? t.attack : t.release);
+        return;
+    }
+    // Without the leak, a level a loud noise left more than the gate above
+    // speech would never move again.
+    if (m_closedHops < t.holdHops) {
+        ++m_closedHops;
+    } else {
+        m_level = std::max(m_level * m_levelLeak, std::min(m_level, m_levelFloor));
+    }
+}
+
 void ClarityEngine::updateGains() noexcept
 {
     const auto bands = static_cast<std::size_t>(m_model->bands);
     const double mean = std::accumulate(m_bandPower.begin(), m_bandPower.end(), 0.0)
         / static_cast<double>(bands);
-    if (mean > kLevelGate * m_level) {
-        m_level += (mean - m_level) * (mean > m_level ? kLevelAttack : kLevelRelease);
-    }
+    trackLevel(mean);
     const double levelDb = toDb(m_level);
     for (std::size_t b = 0; b < bands; ++b) {
         m_bandDb[b] = static_cast<float>(toDb(static_cast<double>(m_bandPower[b])));

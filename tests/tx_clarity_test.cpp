@@ -94,6 +94,7 @@ struct Shape {
     int passes{3};
     int rotatorStages{6};
     float driveDb{10.0f};
+    float leakDbPerSecond{20.0f};
 };
 
 // An untrained network of any shape, with the prototype's window, band and
@@ -158,7 +159,7 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
 
     QByteArray bytes(128 + static_cast<qsizetype>(p.size()) * 4, '\0');
     std::memcpy(bytes.data(), "AECLARTY", 8);
-    qToLittleEndian<quint32>(1, bytes.data() + 8);
+    qToLittleEndian<quint32>(ClarityModel::kFormatVersion, bytes.data() + 8);
     qToLittleEndian<quint32>(128, bytes.data() + 12);
     const std::array<int, 11> fields{1, 8000, s.window, s.hop, s.bands, s.hidden, s.look, s.passes,
                                      s.rotatorStages, kTaps, kTaps};
@@ -172,6 +173,10 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
     };
     putFloat(48 + 4 * 11, 338.0f);
     putFloat(48 + 4 * 12, s.driveDb);
+    const std::array<float, 7> tracker{0.01f, 0.05f, 0.1f, 0.012f, 60.0f, s.leakDbPerSecond, -52.0f};
+    for (std::size_t i = 0; i < tracker.size(); ++i) {
+        putFloat(48 + 4 * (13 + static_cast<qsizetype>(i)), tracker[i]);
+    }
     for (std::size_t i = 0; i < p.size(); ++i) {
         putFloat(128 + 4 * static_cast<qsizetype>(i), p[i]);
     }
@@ -199,7 +204,7 @@ std::vector<float> voice(std::size_t n)
     constexpr double a1[3] = {1.9760, 1.9525, 1.8860};
     constexpr double a2[3] = {-0.9850, -0.9800, -0.9750};
     constexpr double gain[3] = {0.020, 0.012, 0.010};
-    constexpr double level[5] = {1.0, 0.25, 0.0, 0.6, 1.5};
+    constexpr double level[10] = {1.0, 0.25, 1.5, 0.05, 0.05, 0.05, 0.05, 0.05, 0.6, 0.0};
     double st[3][2] = {};
     std::size_t nextPulse = 2400;
     std::size_t period = 380;
@@ -208,7 +213,7 @@ std::vector<float> voice(std::size_t n)
     for (std::size_t i = 0; i < n; ++i) {
         double x = 0.0;
         if (i == nextPulse) {
-            x = level[(i / 7200) % 5];
+            x = level[(i / 7200) % 10];
             period = 340 + (period * 7 + 13) % 90;
             nextPulse = i + period;
         }
@@ -354,13 +359,14 @@ Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
     return result;
 }
 
+// The reference is the prototype as it runs, in 32-bit floats. Its own rounding
+// is 1e-6 to 1e-5 of full scale (against the same code in 64 bits), so 1e-4
+// (-80 dB) passes rounding on any compiler and fails any difference in the
+// algorithm.
+constexpr double kTolerance = 1.0e-4;
+
 void testParity()
 {
-    // The reference is the prototype as it runs, in 32-bit floats. Its own
-    // rounding is 1e-6 to 1e-5 of full scale here (against the same code in 64
-    // bits), so 1e-4 (-80 dB) passes rounding on any compiler and fails any
-    // difference in the algorithm.
-    constexpr double kTolerance = 1.0e-4;
     const Parity p = compareWithReference(fixture("small.bin"), fixture("small.ref"));
     report("the fixture loads and runs", p.ran);
     report("8 kHz signal equals the prototype's, sample for sample",
@@ -442,6 +448,15 @@ void testLatency()
         report("  and amount 0 leaves the audio as it was", e.worst < 0.002,
                fmt("worst error %.2e on 0.1", e.worst));
     }
+}
+
+std::vector<float> steadyTone(double hz, std::size_t frames = 96000)
+{
+    std::vector<float> x(frames);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        x[i] = static_cast<float>(0.5 * std::cos(2.0 * kPi * hz * static_cast<double>(i) / kRate));
+    }
+    return x;
 }
 
 std::vector<float> hostile(int kind)
@@ -554,6 +569,110 @@ void testRecovery()
            !subnormal && last.re == 0.0 && last.im == 0.0);
 }
 
+void testLevelRecovery()
+{
+    // With every learned weight at zero the gains follow the level tracker
+    // alone. Half a second at full scale, then speech: within kRecovery the
+    // output is as loud as if the burst had been silence.
+    constexpr double kRecovery = 4.0;
+    constexpr std::size_t kBurst = 24000;
+    constexpr std::size_t kSpeech = 6 * 48000;
+    const QByteArray weights = makeWeights({}, 0.0f);
+    std::vector<float> speech = steadyTone(700.0, kSpeech);
+    for (std::size_t i = 0; i < kSpeech; ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        speech[i] *= static_cast<float>(2.0 * std::pow(std::sin(kPi * 4.0 * t), 2.0));  // syllables
+    }
+    for (double levelDb : {-20.0, -30.0}) {
+        std::vector<float> plain(kBurst, 0.0f);
+        std::vector<float> burst = steadyTone(700.0, kBurst);
+        for (float& v : burst) {
+            v *= 2.0f;
+        }
+        for (float v : speech) {
+            const auto x = static_cast<float>(v * std::pow(10.0, levelDb / 20.0));
+            plain.push_back(x);
+            burst.push_back(x);
+        }
+        run(*makeStage(weights), plain);
+        run(*makeStage(weights), burst);
+        // In half-second windows, two syllables each.
+        double recovered = 0.0;
+        double worstAfter = 0.0;
+        for (std::size_t at = kBurst; at + 24000 <= burst.size(); at += 2400) {
+            double a = 0.0;
+            double b = 0.0;
+            for (std::size_t i = at; i < at + 24000; ++i) {
+                a += static_cast<double>(plain[i]) * plain[i];
+                b += static_cast<double>(burst[i]) * burst[i];
+            }
+            const double low = std::fabs(10.0 * std::log10(a / b));
+            const double t = static_cast<double>(at - kBurst) / kRate;
+            if (low > 1.0) {
+                recovered = t + 0.05;
+            }
+            if (t >= kRecovery) {
+                worstAfter = std::max(worstAfter, low);
+            }
+        }
+        report("after a full-scale burst, speech at " + std::to_string(static_cast<int>(levelDb))
+                   + " dBFS is back within 1 dB in 4 s",
+               worstAfter < 1.0, fmt("back at %.2f s, worst after 4 s %.2f dB", recovered, worstAfter));
+    }
+}
+
+void testLevelFloor()
+{
+    // Room noise under the gate: the level leaks to its floor and stays there,
+    // so 10 dB less noise comes out 10 dB lower. A level that followed the
+    // noise down would bring both up to the same.
+    const auto levelAfter = [](double noiseDb) {
+        std::vector<float> x(24000, 0.0f);
+        for (float v : steadyTone(700.0, 6 * 48000)) {
+            x.push_back(static_cast<float>(v * std::pow(10.0, noiseDb / 20.0)));
+        }
+        run(*makeStage(makeWeights({}, 0.0f)), x);
+        double sum = 0.0;
+        for (std::size_t i = x.size() - 48000; i < x.size(); ++i) {
+            sum += static_cast<double>(x[i]) * x[i];
+        }
+        return 10.0 * std::log10(sum / 48000.0);
+    };
+    const double loud = levelAfter(-80.0);
+    const double soft = levelAfter(-90.0);
+    report("the level never leaks below its floor", std::fabs(loud - soft - 10.0) < 0.5,
+           fmt("noise 10 dB apart comes out %.2f and %.2f dBFS", loud, soft));
+}
+
+void testSpectrum()
+{
+    // Two tones driven hard. The images of the 8 kHz signal start at 5.1 kHz.
+    std::vector<float> x = steadyTone(700.0);
+    const std::vector<float> other = steadyTone(1900.0);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        x[i] = 0.5f * (x[i] + other[i]);
+    }
+    run(*makeStage(makeWeights({}, 0.0f)), x);
+    constexpr int kSize = 24000;
+    double inside = 0.0;
+    double outside = 0.0;
+    for (int hz = 50; hz < 9000; hz += 50) {
+        double re = 0.0;
+        double im = 0.0;
+        for (int i = 0; i < kSize; ++i) {
+            const double window = 0.42 - 0.5 * std::cos(2.0 * kPi * i / kSize)
+                + 0.08 * std::cos(4.0 * kPi * i / kSize);
+            const double v = window * x[static_cast<std::size_t>(48000 + i)];
+            re += v * std::cos(2.0 * kPi * hz * i / kRate);
+            im += v * std::sin(2.0 * kPi * hz * i / kRate);
+        }
+        (hz >= 200 && hz <= 2850 ? inside : outside) += re * re + im * im;
+    }
+    const double dbc = 10.0 * std::log10(outside / inside);
+    report("two tones leave nothing above -70 dBc outside 200-2850 Hz", dbc < -70.0,
+           fmt("%.1f dBc", dbc));
+}
+
 void testReset()
 {
     const QByteArray weights = fixture("small.bin");
@@ -596,15 +715,6 @@ std::vector<float> runSwitches(ClientClarity& s, std::vector<float> x)
             s.setEnabled(false);
         }
         s.process(x.data() + at, 480, 1);
-    }
-    return x;
-}
-
-std::vector<float> steadyTone(double hz)
-{
-    std::vector<float> x(96000);
-    for (std::size_t i = 0; i < x.size(); ++i) {
-        x[i] = static_cast<float>(0.5 * std::cos(2.0 * kPi * hz * static_cast<double>(i) / kRate));
     }
     return x;
 }
@@ -700,8 +810,17 @@ void testWeightFiles()
     bad[bad.size() / 2] = static_cast<char>(bad[bad.size() / 2] ^ 1);
     report("one flipped bit is refused", refused(bad));
     bad = good;
-    qToLittleEndian<quint32>(2, bad.data() + 8);
-    report("another format version is refused", refused(bad));
+    for (quint32 version : {ClarityModel::kFormatVersion - 1, ClarityModel::kFormatVersion + 1}) {
+        qToLittleEndian(version, bad.data() + 8);
+        report("format version " + std::to_string(version) + " is refused", refused(bad));
+    }
+    for (int constant = 0; constant < 7; ++constant) {
+        bad = good;
+        putU32(bad, 13 + constant, 0xC3FA0000u);  // -500
+        seal(bad);
+        report("level tracker constant " + std::to_string(constant) + " out of range is refused",
+               refused(bad));
+    }
     for (const auto& [field, value] :
          {std::pair{0, 2u}, std::pair{1, 16000u}, std::pair{2, 100u}, std::pair{3, 0u},
           std::pair{4, 0xFFFFFFFFu}, std::pair{5, 13u}, std::pair{6, 99u}, std::pair{7, 0u},
@@ -774,7 +893,11 @@ int main(int argc, char** argv)
                     p.base.rms(), p.base.count, p.base.worstAt);
         std::printf("48 kHz output: worst %.3e rms %.3e over %zu values, worst at %zu\n", p.output.worst,
                     p.output.rms(), p.output.count, p.output.worstAt);
-        return p.base.worst < 1.0e-3 && p.output.worst < 1.0e-3 ? 0 : 1;
+        // Trained weights amplify rounding: the prototype in 32 bits is up to
+        // 3e-5 from itself in 64. A wrong look, drive or passes is over 3e-2
+        // worst and 4e-3 rms.
+        const auto close = [](const Error& e) { return e.worst < 1.0e-3 && e.rms() < 3.0e-5; };
+        return close(p.base) && close(p.output) ? 0 : 1;
     }
     testParameters();
     testWeightFiles();
@@ -783,6 +906,9 @@ int main(int argc, char** argv)
     testLatency();
     testCeiling();
     testRecovery();
+    testLevelRecovery();
+    testLevelFloor();
+    testSpectrum();
     testReset();
     testSwitching();
     testAllocations();

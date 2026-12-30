@@ -30,9 +30,17 @@ Each hop runs in one call, so one 8 ms hop's work lands in one audio block.
 The band-passes are fixed, so the radio's TX filter must pass 200–2850 Hz, or
 it reshapes the envelope this stage has bounded.
 
+## Level tracker
+
+The gains are relative to a tracked speech level. A hop above `gate` times the
+level moves it: up by `attack`, down by `release`, per hop. After `hold` hops
+below that, the level leaks down, never under the floor, so a loud noise cannot
+leave it stuck above speech. After half a second at full scale, speech 30 dB
+down is back to its usual output level within 4 s.
+
 ## Prototype
 
-The stage repeats an offline Python prototype. Two things differ:
+The stage repeats an offline Python prototype. Three things differ:
 
 - The prototype has the whole file. The stage's hop grid starts where the
   filters ahead of it put the first sample, so both cut the signal into the
@@ -40,22 +48,27 @@ The stage repeats an offline Python prototype. Two things differ:
   past the edge; a stream does not.
 - The last band-pass rings above the clip level (1.3 dB on trained weights), which the
   prototype leaves in. The limiter holds it, and nothing else, at the ceiling.
+- The up-sampler keeps the prototype's length with a deeper stop band, so the
+  images of the 8 kHz signal, from 5.1 kHz, stay below -90 dBc.
 
 `tests/fixtures/clarity/` is a small untrained network and the prototype's
 output for the synthetic voice in `tx_clarity_test`, from `random --hid 12
---seed 3 --bands 16`, then `export`, then `reference --stride 5`, with the
-`model.py` whose SHA-256 is
-`47a496c928c93ad69273b4867f994e2de89deba1c671e6c954073735ee145645`.
+--seed 3 --bands 16`, then `export`, then `reference --stride 7`, with the
+model file whose SHA-256 is
+`18ef9594d4a9e44f0510d853eca4eed454f24bc810062f953a048e0f1c4bc3d1`.
 The 8 kHz values come straight from the prototype. The prototype has no 48 kHz
 output, so the script up-samples them with SciPy and applies its own copy of the
 limiter. To check real weights:
 
 ```bash
-C="--look 1 --drive 10 --passes 3"
-tools/clarity_weights.py export net.pt net.bin $C
-tools/clarity_weights.py reference net.pt net.ref $C --model model.py --input voice-48k.wav
-build/tx_clarity_test --parity net.bin net.ref
+CHAIN="--model model2.py --look 1 --drive 10 --passes 3"
+tools/clarity_weights.py export net.pt net.bin $CHAIN
+tools/clarity_weights.py verify net.pt net.bin $CHAIN --input voice-48k.wav
 ```
+
+A checkpoint does not hold the look, drive, passes or model file it was trained
+with. Give `verify` those values from the training run: it cannot find a wrong
+value that `export` was given too.
 
 ## Weight file
 
@@ -64,12 +77,12 @@ Little-endian throughout.
 | Offset | Type | Content |
 |---|---|---|
 | 0 | 8 bytes | `AECLARTY` |
-| 8 | uint32 | format version, 1 |
+| 8 | uint32 | format version, 2; no other is read |
 | 12 | uint32 | header size, 128 |
 | 16 | 32 bytes | SHA-256 of everything from offset 48 to the end |
 | 48 | 11 × uint32 | architecture (1), sample rate (8000), `W`, `H`, bands, hidden, look, passes, rotator stages, input band-pass taps, clip band-pass taps |
 | 92 | 2 × float32 | rotator frequency in Hz, drive in dB |
-| 100 | 28 bytes | zero |
+| 100 | 7 × float32 | level tracker: start level, gate, attack, release, hold in hops, leak in dB/s, floor in dB |
 | 128 | float32 | window `[W]`; band synthesis and band analysis `[W/2+1][bands]`; base gain `[bands]`; input and clip taps `[taps][re, im]`; input layer weight, bias; GRU input weight, hidden weight, input bias, hidden bias; output layer weight, bias. Matrices are row-major, GRU gates in PyTorch's order (reset, update, new) |
 
 The size must match the dimensions exactly. A change to the gain law or the
