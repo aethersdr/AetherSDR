@@ -252,8 +252,9 @@ says which. They are collected here so that an implementer does not have to reco
 §10.
 
 **🔇 marks a silent failure**: the command is accepted, or the code compiles and runs, and the
-result is wrong with nothing reporting it. Each 🔇 row wants a regression test, because review
-cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists which have one.
+result is wrong with nothing reporting it. Review cannot catch these: nothing about `imag = b` says
+it should be `-b`. A new test is only added for a fault that would stop an operator from using
+AetherSDR normally (`AGENTS.md`, "When to add a test"), so not every 🔇 row has one. §13 lists those that do.
 
 > **The pattern behind several rows.** R3, R4, N3 and E1 share a shape: **the radio replies with
 > code 0 to commands it does not honour.** A reply code means the command was accepted, never that
@@ -312,7 +313,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T6 | *Retired.* `rade_c` applies its own 300–2700 Hz TX band-pass to data and EOO, on by default, because the model was trained with it. The radio's global TX filter (`lo=100 hi=2900`) still brackets the modem. Nothing is left for the provider to do | — | §10.21, §10.10 |
 | T7 | **Upper sideband is correct.** `DIGU` puts our audio above the dial; nothing is conjugated on TX | — | §10.11 |
 | T8 | `TX_FAULT`, `TIMEOUT` and `STUCK_INPUT` all mean cancel, and need an explicit cancel path (`WaveformSessionRequest::CancelTx`) | no recovery | §10.5 |
-| T9 | 🔇 **The 8→24 kHz TX resampler holds the end of the EOO in its filter memory.** Use `ReqTransBand=45` (8.6 ms latency, not the default's 297 ms), `flush()` the resampler at end of over, and keep the T3 drain running for at least `latencySamples()` more | the far end never sees end-of-over; nothing errors | §7.1a, `resampler_flush_test` |
+| T9 | 🔇 **The 8→24 kHz TX resampler holds the end of the EOO in its filter memory.** Use `ReqTransBand=45` (8.6 ms latency, not the default's 297 ms), `flush()` the resampler at end of over, and keep the T3 drain running for at least `latencySamples()` more | the far end never sees end-of-over; nothing errors | §7.1a, `rade_v2_engine_test` |
 | T10 | 🔇 **Only the captured `TransmitModel::PttRelease` completes a held unkey.** There is no fallback to a bare `setTransmit(false)` | the release carries that over's cancellation fence. A bare `setTransmit(false)` can drop a **newer** over that began while the tail drained | `TransmitModel.h` |
 | T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued. When it passes, nothing more is answered and the queue is dropped (§9) | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, §10.33, `flex_waveform_transport_test`, `rade_v2_controller_test` |
 | T12 | 🔇 **The mic tap, the held unkey and the start of an over follow the TX slice**, not the `RAD2` slice's existence. If transmit moves away while an unkey is held, the unkey is released | keying another slice loses its microphone audio and has its unkey delayed | `rade_v2_controller_test` |
@@ -361,7 +362,7 @@ on a path where the data channel was failing (§10.18), and FreeDV's framing get
 FEC plus combining across repeats: decode of a one-block callsign at ≥ 90 % moves from about
 −1 dB to about −6 dB SNR on AWGN, and from +2 dB to about −4.8 dB on a multipath-poor channel.
 On a clean bench through the codec, a callsign decodes with coded BER 0.000 while raw BER
-against the un-derotated reference is 0.491, so the FEC is doing real work (`rade_v2_engine_test`).
+against the un-derotated reference is 0.491, so the FEC is doing real work (from a test since removed, §13).
 
 ### Environment
 
@@ -377,7 +378,7 @@ V1's 8→24 kHz TX upsampler was deliberately loosened to `ReqTransBand=45`, bec
 default transition band the filter could not clear inside V1's 60 ms post-EOO silence and the far
 end's detection metric fell below threshold. V2 needs the same and more.
 
-Measured through `Resampler::latencySamples()` (`resampler_flush_test`):
+Measured through `Resampler::latencySamples()`:
 
 | 8000 → 24000 | latency (input samples) | time |
 |---|---|---|
@@ -404,7 +405,7 @@ and 207 of flushed resampler memory.
 ## 7.1b X2 in detail: a conjugation error does not look like one
 
 The same `rade_tx()` output was pushed through `RADEV2Engine` three ways on the bench
-(`rade_v2_engine_test`): clean, noise-free, upsampled 8→24 kHz as the radio delivers it.
+(by a test since removed, §13): clean, noise-free, upsampled 8→24 kHz as the radio delivers it.
 
 | Input | acquires? | feature frames | SNR estimate |
 |---|---|---|---|
@@ -421,9 +422,9 @@ The same `rade_tx()` output was pushed through `RADEV2Engine` three ways on the 
   cost 0.3 dB on this noise-free bench; inverting it cost about 29 dB. The 0.3 dB is not an on-air
   figure: with noise or a signal in the mirrored band the gap would widen, and the radio hands us
   both components anyway.
-- **So this cannot be guarded by asserting sync.** `rade_v2_engine_test` requires at least 15 dB
-  between the correct and conjugated inputs, and fails if the imaginary part is dropped or
-  inverted. Checked by mutation in both directions.
+- **So this cannot be guarded by asserting sync.** `flex_waveform_stream_test` checks the sign where
+  packets are read. The engine's own decode test asserts sync and speech, not SNR, so it would not
+  notice a sign error made after that point. The test that did was removed (§13).
 
 ## 7.2 Ownership: `FlexBackend` hosts the waveform; RADE stays above the seam
 
@@ -438,13 +439,12 @@ knew about RADE, every backend added after it would inherit the question "and do
 RADE?", which is not a question about radios. The seam answers a radio question instead: "can
 this radio host a client waveform?"
 
-**The rule, as two checks that run in every build:**
+**The rule, in two parts:**
 
-- **No file under `src/core/backends/` refers to RADE in code** (`rade_v2_backend_boundary_test`,
-  `tests/verify_rade_v2_backend_boundary.cmake`). It strips comments before matching, fails if it
-  scans no files, and is not gated on `ENABLE_RADE_V2`, so it catches a commit that turns the
-  feature off and leaves the coupling behind. Any spelling counts, strings included, so the
-  backend's log categories are `aether.flex.waveform`, `.rx` and `.tx`. There are no exceptions.
+- **No file under `src/core/backends/` refers to RADE in code**, strings included, so the backend's log
+  categories are `aether.flex.waveform`, `.rx` and `.tx`. `docs/agents/backends.md` has the general
+  rule. A check of our own enforced this until it was removed with the other tests (§13); now it
+  rests on review.
 - **Nothing above the seam includes the Flex waveform classes.** They are tagged `vendor(flex)` in
   the touchpoint manifest, and the engine-boundary check enforces it.
 
@@ -581,7 +581,7 @@ Keying again during the tail was not repeated on this build.
 - **750 ms in the controller**, from the moment the unkey is held. It covers a codec that stalls
   before it reports anything, when the transport's deadline has not started.
 
-Both, and the wait for a quiet radio, are covered by tests.
+Both are covered by tests.
 
 **When the 500 ms deadline passes, the over is cut.** The transport sends the unkey and answers no more of
 the radio's packets, and the controller has the codec drop what is still queued. The radio can then
@@ -765,8 +765,7 @@ restores nothing for a `RAD2` session. S1 and S2 (§7.1) apply to whoever change
   the mode alone, so the slice is not stranded (§10.12). Its storage is inspectable (Settings Browser,
   `AetherSDR --config`).
 
-No V2 file includes `sqlite3.h`; `third_party/sqlite/README.md` owns that rule, and it is not
-duplicated in the boundary check.
+No V2 file includes `sqlite3.h`; `third_party/sqlite/README.md` owns that rule.
 
 ### 9.6 When no data arrives
 
@@ -1047,7 +1046,8 @@ widths and limits (§10.3 item 7).
 **Status.** Defects 1–3 are fixed: `RAD2` is a `DigitalVoiceModeRegistry` descriptor with
 underlying mode `DIGU`, and the classification sites go through `src/gui/ModeFamily.h`, whose
 digital-voice half reads the descriptor's underlying mode instead of a literal list.
-`rade_v2_mode_identity_test` guards them, checked by four mutations. **Defect 4 is open and
+`rade_v2_mode_identity_test` guards defects 1 and 2, and `mode_filter_presets_test` the widths that fix
+defect 3. **Defect 4 is open and
 undiagnosed.** Re-observe it before designing anything.
 
 **Other programs and memories** compare the mode string too, so `RAD2` has its own entries:
@@ -2379,26 +2379,36 @@ a radio driver that already knows about RADE.
 
 | Test | Guards |
 |---|---|
-| `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q and the sign is detectable; outbound is stereo audio, not I/Q, and round-trips through the RX decode. E3 (per-stream count), E4 (header), malformed and short datagrams |
-| `flex_waveform_transport_test` | Opens no socket: packets go in through `FlexWaveformStream::ingest()` and out to a sink. R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking, and nothing answered or sent after it (T11); the 80 ms reserve, once per over and only after the radio asks (T19); cancel; a TX clock from another host is ignored; E5 and E6, separately and read together off the wire |
-| `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
-| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam, where the backend binds its own UDP port; `RAD2` not offered over SmartLink; a mode another client provides is left to it, tried again, and taken over when that client leaves (R11); the count of offers read from before the create reply; two clients that both withdrew; the first provider stays; a close ends the wait; a name the radio would cut is not sent (R10); a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
-| `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
-| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26). When a pause of 80 to 400 ms does leave holes, they are whole 40 ms frames and the rest of the over is unchanged, sample for sample (T17) |
-| `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
+| `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q; outbound is stereo audio, not I/Q. E3 (per-stream count), E4 (header), malformed and short datagrams. Opens no socket |
+| `flex_waveform_transport_test` | Opens no socket: packets go in through `FlexWaveformStream::ingest()` and out to a sink. E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops); the 500 ms deadline, also while the radio keeps ticking, and nothing answered or sent after it (T11); the 80 ms reserve, once per over and only after the radio asks (T19); cancel; a TX clock from another host is ignored; one packet out per packet in, with bursts kept whole (E6), and the silence gate leaves speech alone (E5) |
+| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam, where the backend binds its own UDP port; the refusals that keep a malformed spec off the wire; a refused registration, and a retry after it; a mode another client provides is left to it, tried again, and taken over when that client leaves (R11); the count of offers read from before the create reply; the first provider stays; the waveform is closed before a disconnect is reported; a backend destroyed with a session open |
+| `rade_v2_engine_test` | The codec core: transmit audio paced by the radio's clock; a tail that carries the end-of-over and the resampler's memory (T9) and is reported only once it has gone out; a second over, and a cancelled one; the signal the radio sends decodes to speech; overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26). When a pause of 80 to 400 ms does leave holes, they are whole 40 ms frames and the rest of the over is unchanged, sample for sample (T17) |
 | `rade_v2_seam_test` | Opens no socket. `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys, also when `RAD2` is left; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6). A new name for every registration (R10), leaving `RAD2` when another program provides it (R11), and an over the radio asks no audio for (T18) |
-| `freedv_reporter_wire_test` | §9.3, against a WebSocket server the test runs on the loopback address (skipped if it cannot listen): mode and sideband, freedv-gui 3.0.0's callsign cases, and when a report goes out |
-| `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys, also when `RAD2` is left; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15 and T16. S2, and a slice already in `RAD2` when registration completes. A new name for every registration (R10), leaving `RAD2` when another program provides it (R11), and an over the radio asks no audio for (T18) |
+| `rade_v2_mode_identity_test` | G1 and G2, that `RAD2` is offered in a build without D-STAR's helper, and G5: a slice cannot claim `RAD2` until the mode is running |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
-| `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
+| `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
 | `tci_server_review_test` | A TCI key naming the client's own audio is refused on a `RAD2` slice, in eight cases (§10.4). It fails with the refusal switched off. A repeated key naming `tci` leaves the client's own plain over running |
 | `tx_operation_integration_test`, `voice_keyer_tx_route_test` | The TCI and voice keyer unkeys that must not wait (§9) |
 | `rade_phase_renorm_test` | Neither the band-pass filter nor the V2 receiver lets its phase drift in amplitude (§14) |
-| `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
-| `rade_v2_backend_boundary_test` | §7.2: no RADE in `src/core/backends/`. Not gated on `ENABLE_RADE_V2` |
 
-Not yet covered by a test: T10 as the controller uses it (a newer over keyed while an older tail drains; `PttRelease` itself is covered by the transmit tests), and S1.
+**Removed on 2026-12-29** (`ce3c46703`). `AGENTS.md` now asks for a new test only where the fault would stop
+an operator from using AetherSDR normally (#8229). Six of this feature's test files and 42 cases in the
+others went. The full Linux suite ran with them in at `d6d3356ae`, and none of them was among its three
+failures (§17). These no longer have an automated test:
+
+- that `RAD2` is not offered over SmartLink (§6 decision 11);
+- what FreeDV Reporter is sent, and when (§9.3);
+- the callsign from end to end, D1, D2, and the text reset (§9.2);
+- the SNR gap between correct and conjugated input (§7.1b);
+- the messages for no data, a refused registration and `RAD2` in use elsewhere (§9.6, §9.7);
+- two programs that both withdrew (R11);
+- R1, R3 for a slice created in `RAD2`, R7, and the 19-character limit in R10;
+- a second slice already in `RAD2` when registration completes;
+- the default filter of a `RAD2` memory;
+- the bench WAV taps, and that no backend refers to RADE (§7.2).
+
+Also not covered, before or since: T10 as the controller uses it (a newer over keyed while an older tail drains; `PttRelease` itself is covered by the transmit tests), and S1.
 
 `rade_v2_loopback` (225 frames synced, 113 decoded, 24.3 dB) and `rade_v2_decode_wav` are bench
 tools. The loopback figure is a pass/fail check: it is too coarse to show low-order numeric
@@ -2715,7 +2725,7 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass; with `main` merged in, 39 of 39 selected test runs pass at `94b8c4e8d`, and 71 of 73 at `057f35678` (below) | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail; at `057f35678`, 1,276 of 1,290 pass, 11 skipped, 3 fail (below) | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass; at `057f35678`, 33 of 33 |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail; at `057f35678`, 1,276 of 1,290 pass, 11 skipped, 3 fail (below); the same at `d6d3356ae` | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass; at `057f35678` and `d6d3356ae`, 33 of 33 |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon, last at `057f35678`; no `RAD2` test run and the app not started. Intel: the app was built once, at the same commit. The Apple Silicon DMG was not built, because no runner was free (§13 item 15) | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
@@ -2733,6 +2743,12 @@ Opus patch, compiled by each platform's compiler and linker.
     `main`, but the test and the window's code are the same there. `radio_setup_operations_test` fails in the
     same three cases as on Linux; plain `main` was not run on Windows for it.
   - `rade_v2_controller_test` passed 20 of 20 times on Linux with every processor core busy.
+- **After the review of PR #8146, 2026-12-29:**
+  - Linux at `d6d3356ae`: the full suite gives the same totals and the same three failures as at
+    `057f35678`, and `rade_v2_controller_test` again passed 20 of 20 times under load. The nine tests the fixes
+    affect also pass with the address, leak and undefined-behaviour sanitizers.
+  - Windows at `ce3c46703`, after the tests were trimmed (§13): the app builds, and the seven remaining
+    test files plus `stored_control_routing_test` pass, 8 of 8.
 - **V2 off again, Windows, at `6833d4b5b`:** of the two failures, `freedv_reporter_message_test` also
   fails on plain `main` (below). `voice_keyer_radio_test` failed on a file another test had left in a
   voice keyer slot, and passes with the file removed.
