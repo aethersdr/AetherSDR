@@ -7,6 +7,7 @@
 #include <QWidget>
 
 #include <initializer_list>
+#include <span>
 
 class QTimer;
 
@@ -19,8 +20,9 @@ namespace AetherSDR {
 // paintLive().
 //
 // It repaints only while visible, running (see listensWhenOff()) and hearing audio, at most every
-// kFrameMs; it looks for audio unpainted every kWatchMs, and otherwise has no
-// timer.
+// kFrameMs. Resting, it looks for audio as often but paints nothing, so that
+// the first sound after a silence shows at once; covered, every kWatchMs; and
+// otherwise it has no timer.
 //
 // Cyan is what goes into the stage, mint what comes out, gold a peak.
 class StageView : public QWidget {
@@ -57,7 +59,8 @@ protected:
     using Palette = stagelight::Palette;
 
     // Takes a reading. True while there is something to show: audio, or a
-    // picture on its way back to rest.
+    // picture on its way back to rest. At rest it is asked just as often: look
+    // at the level (sounds()) before computing anything from it.
     virtual bool advance(qint64 nowMs) = 0;
     // Whether the picture still shows the voice while the stage is off.
     [[nodiscard]] virtual bool listensWhenOff() const { return false; }
@@ -69,11 +72,16 @@ protected:
     virtual void paintStill(QPainter& p, const Palette& c) = 0;
     virtual void paintLive(QPainter& p, const Palette& c) = 0;
 
+    // Whether these samples can put anything above `floorDb` in a spectrum of
+    // them.
+    [[nodiscard]] static bool sounds(std::span<const float> samples, float floorDb);
+
     void invalidateStill();
     [[nodiscard]] bool isHearing() const { return m_hearing; }
     [[nodiscard]] bool isMotionReduced() const { return m_motionReduced; }
-    // From one reading toward the next, by `up` or `down` of the way; with
-    // reduced motion, there at once.
+    // From one reading toward the next, by `up` or `down` of the way; there at
+    // once from rest, so that a picture starts at what is measured, and with
+    // reduced motion.
     [[nodiscard]] float toward(float from, float to, float up, float down) const;
 
     // The dark field a picture sits in, its light around `bloomAt`.

@@ -93,7 +93,7 @@ bool StageView::isPolling() const
 
 bool StageView::isAnimating() const
 {
-    return m_timer->isActive() && m_timer->interval() == kFrameMs;
+    return m_timer->isActive() && m_hearing;
 }
 
 void StageView::updateTimer()
@@ -101,7 +101,7 @@ void StageView::updateTimer()
     if (!isVisible() || (!m_running && !listensWhenOff())) {
         m_timer->stop();
     } else if (!m_timer->isActive()) {
-        m_timer->start(m_hearing ? kFrameMs : kWatchMs);
+        m_timer->start(kFrameMs);
     }
 }
 
@@ -121,9 +121,8 @@ void StageView::frame(qint64 nowMs)
     if (wasHearing && !m_hearing) {
         settle();
     }
-    const int interval = m_hearing ? kFrameMs : kWatchMs;
-    if (m_timer->isActive() && m_timer->interval() != interval) {
-        m_timer->setInterval(interval);
+    if (m_timer->isActive() && m_timer->interval() != kFrameMs) {
+        m_timer->setInterval(kFrameMs);
     }
     if (m_hearing || wasHearing) {
         update();
@@ -143,9 +142,17 @@ void StageView::invalidateStill()
     update();
 }
 
+bool StageView::sounds(std::span<const float> samples, float floorDb)
+{
+    // A windowed spectrum's bins, summed and corrected for the window, hold
+    // less than 8 dB over the peak.
+    const float least = std::pow(10.0f, (floorDb - 8.0f) / 20.0f);
+    return std::ranges::any_of(samples, [least](float x) { return std::abs(x) > least; });
+}
+
 float StageView::toward(float from, float to, float up, float down) const
 {
-    return m_motionReduced ? to : from + (to > from ? up : down) * (to - from);
+    return m_motionReduced || !m_hearing ? to : from + (to > from ? up : down) * (to - from);
 }
 
 // ── Light ───────────────────────────────────────────────────────────────

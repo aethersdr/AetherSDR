@@ -17,8 +17,9 @@ namespace AetherSDR {
 // AetherTX AetherVoice's control: a slider drawn as an arc around the stage's
 // live reading (Source). The ribbon is one point per band, its height the gain
 // there, its light the voice there; the outer ring is the envelope against the
-// ceiling. It repaints only while visible, running and hearing speech, looks
-// for speech unpainted every kWatchMs, and otherwise has no timer.
+// ceiling. It repaints only while visible, running and hearing speech. Resting,
+// it looks for speech as often but paints nothing; covered, every kWatchMs; and
+// otherwise it has no timer.
 class AetherVoiceDial : public GuardedSlider {
     Q_OBJECT
 

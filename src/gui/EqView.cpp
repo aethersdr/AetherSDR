@@ -176,6 +176,9 @@ bool EqView::advanceWhileOff(qint64 nowMs)
     } else if (!isHearing() || nowMs - m_flowMs > kFlowHoldMs) {
         return false;
     }
+    if (!isHearing() && !sounds(m_ordered, kFloorDb)) {
+        return false;
+    }
     m_rate = m_eq ? m_eq->sampleRate() : m_rate;
     m_inDb = m_outDb = meanDb(m_ordered);
     m_out.update(m_ordered.data(), static_cast<int>(m_ordered.size()));
@@ -206,6 +209,11 @@ bool EqView::advance(qint64 nowMs)
         m_frames = live.frames;
         m_flowMs = nowMs;
     } else if (nowMs - m_flowMs > kFlowHoldMs) {
+        return false;
+    }
+    // Nothing is analyzed at rest. The spectra then start at the first sound
+    // and not on their way up from the silence.
+    if (!isHearing() && !sounds(live.input, kFloorDb) && !sounds(live.output, kFloorDb)) {
         return false;
     }
     m_rate = m_eq->sampleRate();

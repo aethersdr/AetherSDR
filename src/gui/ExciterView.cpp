@@ -106,6 +106,10 @@ bool ExciterView::advance(qint64 nowMs)
     } else if (nowMs - m_flowMs > kFlowHoldMs) {
         return false;
     }
+    if (!isHearing() && !sounds(m_live->dry, kFloorDb) && !sounds(m_live->body, kFloorDb)
+        && !sounds(m_live->clarity, kFloorDb)) {
+        return false;
+    }
     m_rate = m_exciter->sampleRate();
 
     const auto level = [](const auto& samples) {

@@ -22,6 +22,7 @@
 #include <QMap>
 #include <QPushButton>
 #include <QSlider>
+#include <QTimer>
 #include <QtTest>
 #include <QWheelEvent>
 
@@ -102,6 +103,7 @@ private slots:
     void everyRowFitsTheSmallestWindow();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
+    void theDialShowsTheFirstWordAfterASilence();
     void theDialHasATimerOnlyWhileVisibleAndRunning();
     void mainWindowFeedsIt();
 };
@@ -456,6 +458,40 @@ void TxAetherVoiceUiTest::theDialSpeaksItsValue()
     QCOMPARE(accessible->text(QAccessible::Value), QStringLiteral("20 percent, toward Natural"));
     accessible->actionInterface()->doAction(QAccessibleActionInterface::increaseAction());
     QCOMPARE(d.dial.value(), 21);
+}
+
+void TxAetherVoiceUiTest::theDialShowsTheFirstWordAfterASilence()
+{
+    // Of two dials at the same reading, the one that rested shows it as the
+    // one that never stopped.
+    Dial d;
+    Dial busy;
+    for (Dial* each : {&d, &busy}) {
+        each->dial.setMotionPreference(Qt::MotionPreference::NoPreference);
+        each->dial.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&each->dial));
+        each->dial.setRunning(true);
+    }
+    d.frames(300, false);
+    QVERIFY(!d.dial.isAnimating());
+    const auto* timer = d.dial.findChild<QTimer*>();
+    QVERIFY(timer && timer->interval() <= 50);
+    const QImage rest = d.picture();
+    d.frames(1, true);
+    QVERIFY(d.dial.isAnimating());
+    QVERIFY(d.picture() != rest);
+    busy.dial.setMotionPreference(Qt::MotionPreference::ReducedMotion);  // no glide at all
+    busy.frames(1, true);
+    const auto light = [](const QImage& image) {
+        qint64 sum = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                sum += image.pixelColor(x, y).lightness();
+            }
+        }
+        return sum;
+    };
+    QVERIFY(light(d.picture()) * 100 >= light(busy.picture()) * 98);
 }
 
 void TxAetherVoiceUiTest::theDialHasATimerOnlyWhileVisibleAndRunning()

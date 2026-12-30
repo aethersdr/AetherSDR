@@ -49,6 +49,7 @@
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTimer>
 #include <QtTest>
 #include <QWheelEvent>
 
@@ -408,6 +409,8 @@ private slots:
     void theTubesCurveIsWhatTheAudioMeets();
     void theHarmonicsAreTheTubes();
     void aPictureMovesOnlyWithAudio();
+    void theFirstSoundAfterASilenceShowsAtOnce_data();
+    void theFirstSoundAfterASilenceShowsAtOnce();
     void aPictureHasATimerOnlyWhileVisibleAndRunning();
     void theReadingIsTheStages();
     void theLoudPartComesOutNarrower();
@@ -674,6 +677,116 @@ void TxShowcaseUiTest::aPictureMovesOnlyWithAudio()
     QVERIFY(same(t.view));
 }
 
+void TxShowcaseUiTest::theFirstSoundAfterASilenceShowsAtOnce_data()
+{
+    QTest::addColumn<QString>("stage");
+    for (const char* stage : {"Tube", "EQ", "EQ, off", "Multiband", "CFC", "Compressor", "Exciter",
+                              "Reverb", "Final Output"}) {
+        QTest::newRow(stage) << QString::fromLatin1(stage);
+    }
+}
+
+// The clock is the test's, the pace the view's own: between two looks at the
+// stage pass as many ms as its timer was set to.
+template <class Fixture>
+void wakesAtOnce(Fixture& f, const std::function<void(float, int)>& feed)
+{
+    f.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&f.page));
+    f.view->syncSettings();
+    QTRY_VERIFY(f.view->isPolling());
+    const auto* timer = f.view->template findChild<QTimer*>();
+    QVERIFY(timer);
+    qint64 now = 100000;
+    const auto pass = [&](float level, int ms) {
+        while (ms > 0) {
+            const int step = std::min(ms, timer->interval());
+            feed(level, step);
+            now += step;
+            ms -= step;
+            f.view->frame(now);
+        }
+    };
+    pass(0.5f, 500);
+    QVERIFY(f.view->isAnimating());
+    // The EQ's peaks fall by the real clock.
+    for (int i = 0; i < 2000 && f.view->isAnimating(); ++i) {
+        pass(0.0f, 33);
+        QTest::qSleep(5);
+    }
+    pass(0.0f, 15000);
+    QVERIFY(!f.view->isAnimating());
+    const QImage rest = f.view->grab().toImage();
+
+    // Quiet speech, -40 dB, that starts right after a look.
+    int waited = 0;
+    do {
+        waited += timer->interval();
+        pass(0.01f, timer->interval());
+    } while (!f.view->isAnimating() && waited < 2000);
+    const QImage first = f.view->grab().toImage();
+    QVERIFY2(waited <= 60, qPrintable(QStringLiteral("after %1 ms").arg(waited)));
+    int changed = 0;
+    for (int y = 0; y < first.height(); ++y) {
+        for (int x = 0; x < first.width(); ++x) {
+            const QColor a = first.pixelColor(x, y);
+            const QColor b = rest.pixelColor(x, y);
+            changed += std::abs(a.red() - b.red()) + std::abs(a.green() - b.green())
+                    + std::abs(a.blue() - b.blue()) > 30;
+        }
+    }
+    QVERIFY2(changed > 40, qPrintable(QStringLiteral("%1 pixels").arg(changed)));
+
+}
+
+void TxShowcaseUiTest::theFirstSoundAfterASilenceShowsAtOnce()
+{
+    QFETCH(QString, stage);
+    const auto through = [](auto& f) {
+        wakesAtOnce(f, [&f](float level, int ms) { play(f.dsp, level, ms); });
+    };
+    if (stage == QLatin1String("Tube")) {
+        Tube f;
+        through(f);
+    } else if (stage == QLatin1String("EQ")) {
+        Eq f;
+        through(f);
+    } else if (stage == QLatin1String("EQ, off")) {
+        Eq f;
+        f.dsp.setEnabled(false);
+        f.view->setRunning(false);
+        std::vector<float> recent(ClientEqFftAnalyzer::kFftSize, 0.0f);
+        int at = 0;
+        wakesAtOnce(f, [&](float level, int ms) {
+            // The page offers what the chain's tap last heard.
+            for (int i = 0; i < kRate / 1000 * ms; ++i, ++at) {
+                recent.erase(recent.begin());
+                recent.push_back(level * static_cast<float>(
+                    std::sin(2.0 * std::numbers::pi * 700.0 * at / kRate)));
+            }
+            f.view->offerVoice(recent);
+        });
+    } else if (stage == QLatin1String("Multiband")) {
+        Multiband f;
+        through(f);
+    } else if (stage == QLatin1String("CFC")) {
+        Cfc f;
+        through(f);
+    } else if (stage == QLatin1String("Compressor")) {
+        Comp f;
+        through(f);
+    } else if (stage == QLatin1String("Exciter")) {
+        Exciter f;
+        through(f);
+    } else if (stage == QLatin1String("Reverb")) {
+        Reverb f;
+        through(f);
+    } else {
+        Output f;
+        through(f);
+    }
+}
+
 void TxShowcaseUiTest::aPictureHasATimerOnlyWhileVisibleAndRunning()
 {
     Tube t;
@@ -830,6 +943,8 @@ void TxShowcaseUiTest::reducedMotionDoesNotGlide()
         c.dsp.setAttackMs(0.1f);
         c.page.syncControlsFromEngine();
         c.view->setMotionPreference(preference);
+        play(c.dsp, 0.0025f, 60);
+        c.view->frame(967);   // from rest, a picture starts where the voice is
         play(c.dsp, 0.5f, 100);
         c.view->frame(1000);
         return std::pair{c.view->reductionDb(), c.dsp.gainReductionDb()};

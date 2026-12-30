@@ -244,7 +244,7 @@ bool AetherVoiceDial::isPolling() const
 
 bool AetherVoiceDial::isAnimating() const
 {
-    return m_timer->isActive() && m_timer->interval() == kFrameMs;
+    return m_timer->isActive() && m_hearing;
 }
 
 // ── Readings ────────────────────────────────────────────────────────────
@@ -266,7 +266,7 @@ void AetherVoiceDial::updateTimer()
     if (!isVisible() || !lit()) {
         m_timer->stop();
     } else if (!m_timer->isActive()) {
-        m_timer->start(m_hearing ? kFrameMs : kWatchMs);
+        m_timer->start(kFrameMs);
     }
 }
 
@@ -302,10 +302,10 @@ void AetherVoiceDial::frame(qint64 nowMs)
     const float envelopeDb = m_source.takeEnvelopeDb ? m_source.takeEnvelopeDb() : -120.0f;
     const bool hearing = m_lastSpeechMs >= 0 && nowMs - m_lastSpeechMs <= kSpeechHoldMs;
 
-    // Toward the reading: quickly up, slower down. Without speech there is
+    // Toward the reading: at once from rest, then quickly up, slower down. Without speech there is
     // nothing to shape, so toward rest.
     const auto toward = [this](float from, float to, float up, float down) {
-        return m_motionReduced ? to : from + (to > from ? up : down) * (to - from);
+        return m_motionReduced || !m_hearing ? to : from + (to > from ? up : down) * (to - from);
     };
     float moving = 0.0f;
     for (std::size_t b = 0; b < static_cast<std::size_t>(m_bands); ++b) {
@@ -341,9 +341,8 @@ void AetherVoiceDial::frame(qint64 nowMs)
         m_trail[static_cast<std::size_t>(m_trailAt)] = ribbon(geometryFor(size()));
         m_trailAt = (m_trailAt + 1) % kTrail;
     }
-    const int interval = m_hearing ? kFrameMs : kWatchMs;
-    if (m_timer->isActive() && m_timer->interval() != interval) {
-        m_timer->setInterval(interval);
+    if (m_timer->isActive() && m_timer->interval() != kFrameMs) {
+        m_timer->setInterval(kFrameMs);
     }
     if (m_hearing || wasHearing) {
         update();
