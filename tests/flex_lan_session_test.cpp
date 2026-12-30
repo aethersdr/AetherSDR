@@ -275,6 +275,29 @@ private slots:
         QCOMPARE(first.epoch, starting.first().first().toULongLong()); // immutable copy
     }
 
+    void speakerPlayoutFollowsSession()
+    {
+        RadioModel model;
+        RadioInfo selected = demoInfo();
+        selected.family = QStringLiteral("flex");
+        model.connectToRadio(selected);
+        QTRY_VERIFY(model.backend()->connectionSession().has_value());
+        const auto lan = model.backend()->capabilities().receiveAudioPlayout;
+        QVERIFY(lan.has_value());
+        QCOMPARE(lan->prefillMs, 90);
+        QCOMPARE(lan->bufferCapMs, 0);
+        FlexWanSessionTestAccess::connect(model);
+        QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
+        FlexWanSessionTestAccess::connected(model, true);
+        const auto wan = model.backend()->capabilities().receiveAudioPlayout;
+        QVERIFY(wan.has_value());
+        QCOMPARE(wan->prefillMs, 90);
+        QCOMPARE(wan->bufferCapMs, 0);
+        FlexWanSessionTestAccess::connected(model, false);
+        QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
+        FlexWanSessionTestAccess::finish(model);
+    }
+
     void reconnectWaitsForEntireCleanup_data()
     {
         QTest::addColumn<bool>("cancelPending");

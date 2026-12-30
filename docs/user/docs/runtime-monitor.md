@@ -110,6 +110,8 @@ Pages are grouped in a tree on the left:
 - The chart **Timeframe** offers 1 minute, 5 minutes, 15 minutes, 1 hour, 1 day and 1 week.
 - **Search diagnostics** (Ctrl+F, ⌘F on macOS) filters the pages by symptom, stream, protocol or measurement. Try *jitter*, *underrun*, *UDP*, *packet gaps*, *bitrate* or *WSJT-X*.
 
+Under **Audio Health**, **Playback Underruns** counts interruptions after speaker playback starts. A continuous gap counts once. Waiting for the first audio or clearing the speaker when a stream ends does not count.
+
 On Flex radios, a busy display skips superseded spectrum frames and discards old
 queued waterfall rows so it can return to current reception. Meter freshness
 starts when the sample arrives, so waiting for the display cannot make an old

@@ -8,6 +8,7 @@
 #include <QObject>
 
 #include <algorithm>
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -23,12 +24,15 @@ public:
     using Consume = std::function<void(const PcmFrame&)>;
     using ReportLoss = std::function<void(quint64)>;
     using Clock = qint64 (*)();
+    enum class Delivery { Playback, Model };
     static constexpr qint64 kMaxAgeNs = 100'000'000;
     static constexpr qsizetype kMaxBlocks = 32;
     static constexpr qsizetype kMaxBytes = 128 * 1024;
     static constexpr int kMaxBatch = 8;
 
     static constexpr int kModelBudgetMs = 2000;
+    static constexpr int kMaxModelBatch = 64;
+    static constexpr qint64 kModelTurnNs = 2'000'000;
 
     struct Stats {
         quint64 accepted{};
@@ -38,9 +42,10 @@ public:
     };
 
     SpeakerFrameQueue(QObject* receiver, Consume consume, Clock clock = &PcmFrame::clockNs,
-                      int budgetMs = 100, ReportLoss reportLoss = {})
+                      Delivery delivery = Delivery::Playback, ReportLoss reportLoss = {})
         : m_receiver(receiver), m_consume(std::move(consume)), m_clock(clock),
-          m_reportLoss(std::move(reportLoss)), m_limits(limitsFor(budgetMs)) {}
+          m_reportLoss(std::move(reportLoss)), m_delivery(delivery),
+          m_limits(limitsFor(delivery == Delivery::Model ? kModelBudgetMs : 100)) {}
 
     void setPlaybackBudgetMs(int budgetMs)
     {
@@ -176,7 +181,17 @@ private:
     {
         // Keep the wake claimed through callbacks, including nested event loops.
         QMutexLocker lock(&m_mutex);
-        for (int i = 0; i < kMaxBatch && !m_pending.empty(); ++i) {
+        // Eight 128-sample blocks cover just 43 ms at 24 kHz. Busy displays
+        // can delay every wake longer than that. Cap extra model work by
+        // the initial backlog, block count and elapsed time.
+        const bool catchUp = m_delivery == Delivery::Model && m_pending.size() > kMaxBatch;
+        const std::size_t limit = catchUp
+            ? std::min<std::size_t>(m_pending.size(), kMaxModelBatch) : kMaxBatch;
+        const qint64 started = catchUp ? m_clock() : 0;
+        for (std::size_t i = 0; i < limit && !m_pending.empty(); ++i) {
+            if (i >= kMaxBatch && m_clock() - started >= kModelTurnNs) {
+                break;
+            }
             const PcmFrame frame = m_pending.front();
             pop();
             if (!frame.current()) {
@@ -210,6 +225,7 @@ private:
     const Consume m_consume;
     const Clock m_clock;
     const ReportLoss m_reportLoss;
+    const Delivery m_delivery;
     Limits m_limits;
     quint64 m_lost{};
     qint64 m_nextReportNs{};

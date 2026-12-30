@@ -1504,6 +1504,7 @@ private:
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
     int mainRxBufferCapMs() const;
+    int receiveJitterPrefillMs() const;
     void updateSpeakerBudget();
     void clearMainPcmQueues();
     void resetMainPcmState(int producerRate);
@@ -1755,6 +1756,8 @@ private:
     std::atomic<qsizetype> m_rxBufferPeakBytes{0};
     std::atomic<double>    m_rxBufferMs{0.0};
     std::atomic<double>    m_rxBufferPeakMs{0.0};
+    // An empty speaker counts once, after playback and before the next write.
+    std::atomic<bool>      m_rxUnderrunArmed{false};
     std::atomic<quint64>   m_rxBufferUnderrunCount{0};
     std::atomic<int>       m_rxBufferSampleRate{DEFAULT_SAMPLE_RATE};
     std::atomic<int>       m_rxPlaybackQueuedMs{0};

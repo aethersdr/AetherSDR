@@ -69,7 +69,7 @@ FlexBackend::FlexBackend(QObject* parent)
         if (isConnected() && !connectionClosing()) {
             emit audioFrameReady(frame);
         }
-    }, &PcmFrame::clockNs, SpeakerFrameQueue::kModelBudgetMs, [](quint64 lost) {
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::Delivery::Model, [](quint64 lost) {
         qCWarning(lcAudio) << "Flex RX dropped" << lost
                            << "audio blocks before recording and decoding";
     });
@@ -765,7 +765,11 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
     caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
-    caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
+    // Flex can deliver 5 ms blocks in bursts. Allow for an 80 ms gap
+    // plus one 10 ms speaker drain interval on either transport.
+    if (connectionSession() && !connectionClosing()) {
+        caps.receiveAudioPlayout = ReceiveAudioPlayout{90, 0};
+    }
     caps.dspParameterReset = std::nullopt;
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // unknown coverage including transverters

@@ -13,16 +13,20 @@ Repeated confirmation preserves the cursor. A new UDP binding also starts
 a new epoch. Identical late packets after numeric ID reuse cannot be
 distinguished on the wire.
 
-The model and device queues each post at most one wake and drain up to eight
-blocks per turn. Each drops the oldest complete blocks on overflow and checks
-age from PCM production. Stream retirement revokes both queues immediately.
+The model and device queues each post at most one wake. Both drop the oldest
+complete blocks on overflow and check age from PCM production. Stream
+retirement revokes both queues immediately.
 
 - The model allows two seconds of audio and age, up to 640 blocks and
-  2.5 MiB of retained samples. This protects recordings and decoders during
-  short display stalls. Longer stalls can still leave gaps. The audio log
-  reports lost model blocks at most once every five seconds during loss.
-- Playback follows the engine's main receive buffer cap, including jitter
-  and presentation buffering. The 100 ms minimum fits a 90 ms concealment
+  2.5 MiB of retained samples. After eight blocks, it can continue draining
+  the backlog present at the start of the turn, up to 64 blocks total.
+  It stops taking extra blocks once the turn has used two milliseconds.
+  This protects recordings and decoders during recurring display stalls.
+  Longer stalls can still leave gaps. The audio log reports lost model blocks
+  at most once every five seconds during loss.
+- Playback drains at most eight blocks per turn. It follows the engine's
+  main receive buffer cap, including jitter and presentation buffering.
+  The 100 ms minimum fits a 90 ms concealment
   block. Each 100 ms of budget or fraction thereof allows 32 blocks and
   128 KiB of retained samples. Relayed playback uses the same limits.
 
