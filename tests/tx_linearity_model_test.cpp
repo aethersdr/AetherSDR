@@ -290,6 +290,34 @@ void anotherInput()
     antenna(QStringLiteral("RX_A"));   // the answers come one after the other
     back("a change of mind before the radio answers");
 
+    // The radio needs a moment to free the channel of the input before.
+    const auto channel = [&](int n) {
+        r.status(QStringLiteral("display pan %1").arg(r.pan), {{"daxiq_channel", QString::number(n)}});
+        QCoreApplication::sendPostedEvents();
+        streams();
+    };
+    for (const bool channelFirst : {false, true}) {
+        next();
+        check(r.model.chooseFeedbackInput(QStringLiteral("ANT1")), "the transmit antenna is heard");
+        streams();
+        channel(r.channel);
+        next();
+        check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::Connecting
+                  && r.model.feedbackInput() == QLatin1String("RX_A"), "another input is taken at the first try");
+        duplexAnswered(true);
+        channelFirst ? channel(0) : antenna(QStringLiteral("RX_A"));
+        check(r.model.feedbackPanId().isEmpty() && r.model.feedbackInput() == QLatin1String("RX_A"), "after both answers");
+        channelFirst ? antenna(QStringLiteral("RX_A")) : channel(0);
+        check(r.model.feedbackPanId() == r.pan && r.model.feedbackInput() == QLatin1String("RX_A"), "it is connected");
+        r.model.disconnectFeedback();
+        duplexAnswered(false);
+        antenna(QStringLiteral("ANT1"));
+    }
+    channel(2);
+    check(!r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::NotSetUp,
+          "a channel somebody else uses is left alone");
+    channel(0);
+
     // Nothing makes the operator audible to themselves while it listens there.
     next();
     r.model.chooseFeedbackInput(QStringLiteral("RX_A"));

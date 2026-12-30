@@ -217,6 +217,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_awaitedInput.clear();
             m_askedAntenna.clear();
             m_askedFullDuplex.reset();
+            m_freeing.reset();
             m_askedDeadline->stop();
             m_feedbackTried = false;
             clearTestResults();
@@ -232,6 +233,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_askedDeadline->setInterval(5000);
     connect(m_askedDeadline, &QTimer::timeout, this, [this] {
         const QString input = std::exchange(m_awaitedInput, QString());
+        m_freeing.reset();
         if (!input.isEmpty()) {
             m_chosenInput.clear();
             returnReceiver();
@@ -493,7 +495,7 @@ QList<TxLinearityModel::FeedbackChoice> TxLinearityModel::feedbackChoices() cons
                     && !hearsCarrier(pan->centerMhz(), *slice))) {
                 continue;
             }
-            const bool free = ours || pan->daxiqChannel() == 0;
+            const bool free = ours || pan->daxiqChannel() == 0 || isFreeing(*pan);
             const int rank = (ours ? 4 : 0) + (free ? 2 : 0) + (slice && pan->panId() == slice->panId() ? 1 : 0);
             if (rank <= best) {
                 continue;
@@ -580,22 +582,62 @@ bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
     m_feedbackDeclined = false;
     m_feedbackTried = true;
     m_chosenInput = antenna;
-    if (pan->daxiqChannel() != 0) {
+    if (pan->daxiqChannel() != 0 && !isFreeing(*pan)) {
         return connectFeedback(pan->panId());   // says why it cannot
     }
     borrowReceiver(pan, antenna);
-    if (m_askedAntenna.isEmpty() && pan->rxAntenna() == antenna) {
-        return connectFeedback(pan->panId());
-    }
-    if (m_askedAntenna.isEmpty()) {
+    const bool asked = !m_askedAntenna.isEmpty() && m_askedPan == pan->panId();
+    if (!asked && pan->rxAntenna() != antenna) {
         m_chosenInput.clear();
         returnReceiver();
         setFeedback(FeedbackState::NotSetUp, tr("The radio did not switch the receiver to %1.").arg(antenna));
         return false;
     }
     m_awaitedInput = antenna;
+    m_awaitedPan = pan->panId();
+    if (connectAwaited()) {
+        return m_target.has_value();
+    }
+    m_askedDeadline->start();
     setFeedback(FeedbackState::Connecting, tr("Switching the receiver to %1.").arg(antenna));
     return true;
+}
+
+// Two answers come from the radio, in any order: the receiver is on the input,
+// and the IQ channel of the input before it is free.
+bool TxLinearityModel::connectAwaited()
+{
+    const PanadapterModel* pan = m_awaitedInput.isEmpty() ? nullptr : m_radio.panadapter(m_awaitedPan);
+    if (!pan || pan->rxAntenna() != m_awaitedInput || isFreeing(*pan)
+        || (!m_askedAntenna.isEmpty() && m_askedPan == m_awaitedPan)) {
+        return false;
+    }
+    m_awaitedInput.clear();
+    connectFeedback(m_awaitedPan);
+    return true;
+}
+
+bool TxLinearityModel::isFreeing(const PanadapterModel& pan) const
+{
+    return m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == pan.daxiqChannel();
+}
+
+void TxLinearityModel::awaitFreed(PanadapterModel* pan)
+{
+    disconnect(m_freeingConn);
+    m_freeing.reset();
+    if (pan->daxiqChannel() != m_target->channel) {
+        return;
+    }
+    m_freeing = Freeing{pan->panId(), pan->daxiqChannel()};
+    m_askedDeadline->start();
+    m_freeingConn = connect(pan, &PanadapterModel::daxiqChannelChanged, this, [this] {
+        disconnect(m_freeingConn);
+        m_freeing.reset();
+        connectAwaited();
+        startFeedbackByItself();
+        emit feedbackChanged();
+    });
 }
 
 // Transmit on one antenna, listen on another: the radio's full duplex. What the
@@ -781,9 +823,9 @@ void TxLinearityModel::onAntennaReported(const QString& antenna)
     if (!m_borrowed) {
         storeOwedReceiver();   // the operator's receiver is back
     }
-    if (antenna == m_awaitedInput) {
-        m_awaitedInput.clear();
-        connectFeedback(m_askedPan);
+    connectAwaited();
+    if (m_freeing) {
+        m_askedDeadline->start();
     }
 }
 
@@ -792,7 +834,7 @@ void TxLinearityModel::onAntennaReported(const QString& antenna)
 void TxLinearityModel::startFeedbackByItself()
 {
     const SliceModel* slice = m_radio.txSlice();
-    if (!active() || m_target || m_borrowed || !m_awaitedInput.isEmpty() || m_feedbackTried || m_feedbackDeclined || !slice
+    if (!active() || m_target || m_borrowed || m_freeing || !m_awaitedInput.isEmpty() || m_feedbackTried || m_feedbackDeclined || !slice
         || m_feedback.state != FeedbackState::NotSetUp || (m_radio.isWan() && m_chosenInput.isEmpty())
         || m_radio.isRadioTransmitting() || freeChannel() == 0) {
         return;
@@ -955,6 +997,7 @@ void TxLinearityModel::releaseFeedback()
     // the operator's own rate choice is restored.
     const bool held = m_lease->isHeld();
     if (held && m_feedbackPan && m_radio.panadapter(m_target->panId) == m_feedbackPan) {
+        awaitFreed(m_feedbackPan);
         m_radio.requestPanIqBinding(m_feedbackPan, 0);
     }
     if (m_target->previousRate > 0) {
