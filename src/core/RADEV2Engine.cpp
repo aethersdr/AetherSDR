@@ -764,7 +764,9 @@ void RADEV2Engine::endTx() {
     if (!flushed.isEmpty()) {
         const auto* p = reinterpret_cast<const float*>(flushed.constData());
         const int n = int(flushed.size() / qsizetype(sizeof(float)));
-        m_txOut24k.insert(m_txOut24k.end(), p, p + n);
+        for (int i = 0; i < n; ++i) {
+            m_txOut24k.push_back(p[i] * m_txGain);
+        }
     }
 
     m_stats.txTailSamples = quint64(int(m_txOut24k.size()) - before);

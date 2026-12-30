@@ -90,6 +90,34 @@ class RadeV2EngineTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void gainIncludesTail()
+    {
+        const QByteArray old = qgetenv("AETHER_RADE_V2_TX_PEAK_DBFS");
+        const auto run = [](const char* level) {
+            qputenv("AETHER_RADE_V2_TX_PEAK_DBFS", level);
+            std::vector<float> out;
+            RADEV2Engine e;
+            if (!e.start()) { return out; }
+            connect(&e, &RADEV2Engine::modulatedAudioReady, &e,
+                    [&out](const std::vector<float>& b) { out.insert(out.end(), b.begin(), b.end()); });
+            e.beginTx();
+            e.feedTxAudio(micAudio(240));
+            e.endTx();
+            const int count = e.queuedTxSamples();
+            for (int i = 0; i < count; i += 128) { e.onTxClockTick(128, false); }
+            if (int(out.size()) >= count) { out.resize(count); }
+            return out;
+        };
+        const auto full = run("0");
+        const auto quiet = run("-20");
+        if (old.isNull()) { qunsetenv("AETHER_RADE_V2_TX_PEAK_DBFS"); }
+        else { qputenv("AETHER_RADE_V2_TX_PEAK_DBFS", old); }
+        QVERIFY(!full.empty());
+        QCOMPARE(full.size(), quiet.size());
+        for (size_t i = 0; i < full.size(); ++i) {
+            QVERIFY(std::abs(quiet[i] - full[i] * 0.1f) < 1e-5f);
+        }
+    }
     void txProducesModemAudioPacedByTheClock();
     void anOverHasNoHolesOnceItStarts_data();
     void anOverHasNoHolesOnceItStarts();

@@ -1481,6 +1481,7 @@ private:
     QElapsedTimer m_lastDaxRadioChannelLog;
     std::unique_ptr<Resampler> m_txResampler;  // RADE e.g. 48k -> 24k (lazy init)
 
+    friend class RadeMicTestAccess;
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
     friend class AudioEngineMicCapturePeakTestAccess;

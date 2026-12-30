@@ -197,6 +197,9 @@ void SliceModel::tuneAndRecenter(double mhz)
 
 void SliceModel::setMode(const QString& mode)
 {
+#ifndef AETHER_ENABLE_RADE_V2
+    if (mode == QLatin1String("RAD2")) { return; }
+#endif
     if (refuseOffThread(__func__)) { return; }
     if (confirmsControls()) {
         emit modeChangeRequested(mode);

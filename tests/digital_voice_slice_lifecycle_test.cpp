@@ -1,4 +1,4 @@
-#include "core/DigitalVoiceModeRegistry.h"
+#include "core/DigitalVoiceFeature.h"
 #include "models/SliceModel.h"
 
 #include <QCoreApplication>
@@ -32,6 +32,11 @@ int main(int argc, char** argv)
 
     SliceModel first(1);
     first.setMode(QStringLiteral("LSB"));
+#ifndef AETHER_ENABLE_RADE_V2
+    first.setMode(QStringLiteral("RAD2"));
+    ok &= expect(first.mode() == "LSB" && !modeActionModes().contains("RAD2")
+                 && !digitalVoiceModeSelectable("RAD2"), "provider absent");
+#endif
     first.setMode(QStringLiteral("DSTR"));
     const std::optional<DigitalVoiceSliceClaim> initialClaim = registry.activeClaim();
     ok &= expect(initialClaim.has_value()

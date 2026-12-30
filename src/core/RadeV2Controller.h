@@ -159,6 +159,7 @@ private:
     // that never says so.
     QTimer m_unkeyDeadline;
     std::optional<TxCoordinator::Producer> m_producer;
+    std::optional<TxCoordinator::Producer> m_hardwareMic;
 
     // Runs from the keying to the unkey, while the radio's clock drives the over, and
     // whenever the RAD2 slice transmits with no over open.

@@ -25,6 +25,9 @@ inline QStringList filterUnavailableDigitalVoiceModes(QStringList modes)
         }
     }
     modes = filteredModes;
+#ifndef AETHER_ENABLE_RADE_V2
+    modes.removeAll(QStringLiteral("RAD2"));
+#endif
 
     if constexpr (!kLocalDigitalVoiceWaveformAvailable) {
         // Only the modes that actually NEED the helper. The test used to be
@@ -62,7 +65,7 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     if (!id.has_value()) {
         // An old quick-mode button (see quickModeAssignment()), not a mode the
         // radio knows.
-        return radioMode != QLatin1String("RADE");
+        return radioMode != QLatin1String("RADE") && radioMode != QLatin1String("RAD2");
     }
     if (!kLocalDigitalVoiceWaveformAvailable
         && DigitalVoiceModeRegistry::descriptor(id.value()).requiresLocalHelper) {

@@ -2234,6 +2234,15 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::sliceAdded, this, [this](SliceModel* slice) {
         connect(slice, &SliceModel::modeChanged, this, &RadioModel::updateTuneAvailability);
+        const auto cancelMovedKey = [this, slice] {
+            if (m_deferredKeyOn && (m_deferredKeyOn->slice != txSlice()
+                || (slice == m_deferredKeyOn->slice && (!slice->isTxSlice()
+                    || slice->mode() != QLatin1String("RAD2"))))) {
+                cancelLocalTransmit();
+            }
+        };
+        connect(slice, &SliceModel::txSliceChanged, this, cancelMovedKey);
+        connect(slice, &SliceModel::modeChanged, this, cancelMovedKey);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateTuneAvailability);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
@@ -3722,6 +3731,10 @@ void RadioModel::setPanTransmitInhibited(const QString& panId,
         return;
     }
     m_panTransmitInhibitReasons.insert(trimmedPanId, trimmedReason);
+    if (m_deferredKeyOn && m_deferredKeyOn->slice
+        && m_deferredKeyOn->slice->panId() == trimmedPanId) {
+        cancelLocalTransmit();
+    }
     emit panTransmitInhibitChanged(trimmedPanId);
     enforceTransmitInhibitForPan(trimmedPanId);
 }
@@ -4050,6 +4063,9 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             const quint32 txOwner = *d.txClientHandle;
             m_txClientHandle = txOwner;
             m_txOwnedByUs = (txOwner == clientHandle() || txOwner == 0);
+            if (!m_txOwnedByUs && m_deferredKeyOn) {
+                cancelLocalTransmit();
+            }
         }
         // Interlock timing fields into TransmitModel (#498)
         applyBackendTransmitDelta(d.timing);
@@ -6076,7 +6092,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     if (m_backend && tx && m_txOwnedByUs && isRadioUnkeying() && !micOnlyModeRefusal().isEmpty()) {
         // Keyed now, a FLEX-8400 takes the audio but stays in UNKEY_REQUESTED, so nothing
         // could tell this over from the last. It is READY within about 80 ms.
-        m_deferredKeyOn = DeferredKeyOn{operation, commandEpoch, source};
+        m_deferredKeyOn = DeferredKeyOn{txSlice(), txMonotonicMs() + 1000, operation, commandEpoch, source};
     } else if (m_backend) {
         if (request && !tx) {
             // A short queued on/off retains this producer's authority until
@@ -6099,10 +6115,17 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     return true;
 }
 
+bool RadioModel::ownedHardwarePtt() const
+{
+    return m_txOwnedByUs && RadioStatusOwnership::interlockHasHardwarePtt(m_lastInterlockSource);
+}
+
 // A release, a stop or a newer command ends the wait. So does what would refuse the key now.
 bool RadioModel::deferredKeyOnStands() const
 {
-    return m_deferredKeyOn && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
+    return m_deferredKeyOn && m_deferredKeyOn->slice && m_deferredKeyOn->slice == txSlice()
+        && txMonotonicMs() < m_deferredKeyOn->expiresMs
+        && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
         && m_backend && m_txOwnedByUs && m_transmitModel.isTransmitting()
         && m_deferredKeyOn->operation.permitsDispatch(txMonotonicMs())
         && !micOnlyModeRefusal().isEmpty()

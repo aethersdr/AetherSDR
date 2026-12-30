@@ -44,6 +44,9 @@ constexpr int kCreatedFilterHighHz = 3000;
 RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
     : QObject(parent), m_radio(radio)
 {
+    connect(&radio, &RadioModel::txOwnerChanged, this, [this](bool other) {
+        if (other && m_txActive) { cancelOver(QStringLiteral("transmit ownership lost")); }
+    });
     m_unkeyDeadline.setSingleShot(true);
     m_unkeyDeadline.setInterval(kUnkeyDeadlineMs);
     connect(&m_unkeyDeadline, &QTimer::timeout, this, [this] {
@@ -390,6 +393,7 @@ void RadeV2Controller::activate(int sliceId)
     // or PTT released at the radio. The carrier is already gone or going, so there
     // is no tail to send and nothing to hold. Layer 2 is onReadyToUnkey().
     m_producer = m_radio.registerTxProducer(m_engine);
+    m_hardwareMic = m_radio.registerTxProducer(m_engine, true);
     m_pttIntentConn = connect(&m_radio, &RadioModel::localTransmitEngaged, this,
                               &RadeV2Controller::beginOver);
     m_moxConn = connect(&m_radio.transmitModel(), &TransmitModel::moxChanged, this,
@@ -662,7 +666,16 @@ void RadeV2Controller::beginOver()
     m_unkeyDeadline.stop();
     m_pttRelease = {};  // the previous over's, if this one cut its tail short
     request(WaveformSessionRequest::Action::BeginTx);
-    if (m_producer) { setRawMicrophoneContext(m_radio.captureTxMedia(*m_producer)); }
+    // Radio-side PTT has no local key operation. Only an owned hardware
+    // report can use the coordinator's continuous microphone authority.
+    if (m_producer) {
+        TxCoordinator::Context context = m_radio.captureTxMedia(*m_producer);
+        if (!context.permitsDispatch(TxCoordinator::monotonicMs())
+            && m_hardwareMic && m_radio.ownedHardwarePtt()) {
+            context = m_radio.captureTxMedia(*m_hardwareMic);
+        }
+        setRawMicrophoneContext(context);
+    }
     // flush() is terminal inside the codec, so a new over resets it (§7.1 T9).
     RADEV2Engine* engine = m_engine;
     QMetaObject::invokeMethod(engine, [engine, over = ++m_over] { engine->beginTx(over); },
@@ -782,6 +795,7 @@ void RadeV2Controller::deactivate()
     m_txClockWatch.stop();
     const bool hadMicrophone = std::exchange(m_ownsTx, false);
     m_producer.reset();
+    m_hardwareMic.reset();
 
     if (m_audio) {
         // The microphone context is already revoked, queued to the audio thread that

@@ -27,6 +27,20 @@
 #include <thread>
 
 namespace AetherSDR {
+class RadeMicTestAccess {
+public:
+    static bool offer(AudioEngine& audio)
+    {
+        const auto context = audio.m_rawMicrophoneContext;
+        if (!audio.m_transmitting || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
+            return false;
+        }
+        const std::vector<float> samples(4800, 0.125f);
+        emit audio.txRawPcmReady(QByteArray(reinterpret_cast<const char*>(samples.data()),
+                                           samples.size() * sizeof(float)), context);
+        return true;
+    }
+};
 class TxTimeoutTestAccess {
 public:
     static void expire(RadioModel& radio) { radio.expireTransmitTimeout(); }
@@ -36,10 +50,10 @@ public:
     {
         return radio.txFilterFrequencyLimitMessage(100, 2900);
     }
-    static void reportInterlock(RadioModel& radio, const char* state, const char* source)
+    static void reportInterlock(RadioModel& radio, const char* state, const char* source, bool other = false)
     {
         InterlockStatusDelta d;
-        d.txClientHandle = radio.clientHandle();
+        d.txClientHandle = radio.clientHandle() + (other ? 1 : 0);
         d.state = QString::fromLatin1(state);
         d.source = QString::fromLatin1(source);
         d.txAllowed = QStringLiteral("1");
@@ -66,10 +80,16 @@ public:
     void yield() { report(opened, WaveformSessionEvent::Kind::Yielded); }
     void timeOutTail() { report(opened, WaveformSessionEvent::Kind::ReadyToUnkey); }
     int transmitBlocks{0};
+    bool heard{false};
     void submitWaveformAudio(const QString&, WaveformAudioPath path,
-                             const std::vector<float>&) override
+                             const std::vector<float>& block) override
     {
-        if (path == WaveformAudioPath::Transmit) { ++transmitBlocks; }
+        if (path == WaveformAudioPath::Transmit) {
+            ++transmitBlocks;
+            for (float sample : block) {
+                if (sample != 0) { heard = true; }
+            }
+        }
     }
 
     RadioCapabilities capabilities() const override
@@ -693,6 +713,43 @@ private slots:
 
     // The radio keeps RF up in UNKEY_REQUESTED while its packets are answered, so
     // the over must end there and not at READY.
+    void hardwareMicrophone()
+    {
+        for (const char* source : {"MIC", "RCA", "ACC", "SW"}) {
+            Bench b;
+            connect(&b.radio.transmitModel(), &TransmitModel::moxChanged,
+                    &b.audio, &AudioEngine::setTransmitting);
+            const bool local = QByteArray(source) == "SW";
+            if (local) { b.key(); }
+            b.interlock("PTT_REQUESTED", source);
+            b.interlock("TRANSMITTING", source);
+            QTest::qWait(30);
+            for (int i = 0; i < 6; ++i) {
+                QVERIFY(RadeMicTestAccess::offer(b.audio));
+                for (int j = 0; j < 18; ++j) {
+                    emit b.backend->waveformTxClock(b.backend->opened, 128, false);
+                }
+                QTest::qWait(10);
+            }
+            QTRY_VERIFY(b.backend->heard);
+            QCOMPARE(b.backend->keys, local ? 1 : 0);
+            b.interlock("UNKEY_REQUESTED", source);
+            QCoreApplication::processEvents();
+            QVERIFY(!RadeMicTestAccess::offer(b.audio));
+        }
+        Bench b;
+        b.audio.setTransmitting(true);
+        TxTimeoutTestAccess::reportInterlock(b.radio, "TRANSMITTING", "MIC", true);
+        QCoreApplication::processEvents();
+        QVERIFY(!RadeMicTestAccess::offer(b.audio));
+        b.interlock("TRANSMITTING", "MIC");
+        QCoreApplication::processEvents();
+        QVERIFY(RadeMicTestAccess::offer(b.audio));
+        TxTimeoutTestAccess::reportInterlock(b.radio, "TRANSMITTING", "MIC", true);
+        QCoreApplication::processEvents();
+        QVERIFY(!RadeMicTestAccess::offer(b.audio));
+    }
+
     void anUnkeyFromTheRadioEndsTheOver_data()
     {
         QTest::addColumn<QByteArray>("source");
@@ -835,7 +892,7 @@ private slots:
         QTest::addColumn<bool>("keyed");
         QTest::newRow("held") << QString() << true;
         QTest::newRow("a relay takes its time") << QStringLiteral("delay") << true;
-        for (const char* what : {"released", "stopped", "inhibited", "inhibited last", "receive-only mode"}) {
+        for (const char* what : {"moved", "returned", "expired", "temporary", "released", "stopped", "inhibited", "inhibited last", "receive-only mode"}) {
             QTest::newRow(what) << QString::fromLatin1(what) << false;
         }
     }
@@ -857,7 +914,16 @@ private slots:
         b.key();
         b.interlock("UNKEY_REQUESTED");  // the radio repeats it
         QVERIFY(b.keyed());
-        if (meanwhile == QLatin1String("delay")) {
+        if (meanwhile == "expired") {
+            QTest::qSleep(1300);
+        } else if (meanwhile == "temporary") {
+            b.radio.setPanTransmitInhibited(*pan.panId, true, "test");
+            b.radio.setPanTransmitInhibited(*pan.panId, false, {});
+        } else if (meanwhile == "returned" || meanwhile == "moved") {
+            b.reportMode(0, "USB", 100, 2800);
+            if (meanwhile == "moved") { b.setTxSlice(1); }
+            b.reportMode(meanwhile == "moved" ? 1 : 0, "RAD2", 800, 2200);
+        } else if (meanwhile == QLatin1String("delay")) {
             b.interlock("UNKEY_DELAY");
         } else if (meanwhile == QLatin1String("released")) {
             b.unkey();

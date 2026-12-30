@@ -271,6 +271,7 @@ public:
     bool  isOperatorTransmitting() const { return m_operatorTransmitting; }
     // What is keyed is PTT for a live microphone, here or at the radio: not a program's
     // or a recording's own audio, nor CW or another keyer.
+    bool ownedHardwarePtt() const;
     bool  pttForMicrophone() const;
     QStringList antennaList() const { return m_antList; }
     QString antennaAlias(const QString& token) const;
@@ -2688,6 +2689,8 @@ private:
     quint64 m_txCommandEpoch{0};
     // A key-on held until the radio has finished the over before it; see setTransmitImpl().
     struct DeferredKeyOn {
+        QPointer<SliceModel> slice;
+        qint64 expiresMs;
         TxCoordinator::Operation operation;
         quint64 commandEpoch;
         TransmitModel::PttSource source;
