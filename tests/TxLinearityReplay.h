@@ -5,7 +5,6 @@
 //
 //   signal -> DaxIqModel::feedRawIqPacket -> DaxIqWorker -> DaxIqChannelLease
 //          -> TxLinearityModel -> LiveMonitor / IqStreamCapture -> snapshot
-//   audio  -> TxAudioTap (what AudioEngine feeds) -> LiveMonitor -> snapshot
 //
 // Time moves only in frame(), 1/30 s a call, so the same input always gives the
 // same pictures. A page or applet is shown by giving it `model`:
@@ -27,7 +26,6 @@
 #include "PanControlTestFixture.h"
 #include "TxLinearityTestSignals.h"
 
-#include "core/txlinearity/TxAudioTap.h"
 #include "models/BandPlanManager.h"
 #include "models/DaxIqModel.h"
 #include "models/MeterModel.h"
@@ -55,8 +53,6 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     const QString pan = QStringLiteral("0x40000001");
     qint64 nowMs = 1'770'000'000'000;
     double frameFractionMs = 0.0;
-    std::shared_ptr<AetherSDR::txlin::TxAudioTap> tap = std::make_shared<AetherSDR::txlin::TxAudioTap>();
-    bool aetherTxInPath = true;
     bool metersAlive = true;
     bool acceptTune = true;
     bool confirmUnkey = true;
@@ -74,7 +70,7 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     AetherSDR::TxLinearityModel model{radio};
 
     // `stepped` false: the real threads and timers, in real time.
-    // `automatic` false: the operator asked for AetherTX's own output, so the
+    // `automatic` false: the operator chose no sampler input, so the
     // feedback waits for connectFeedback().
     explicit TxLinearityReplay(bool stepped = true, bool automatic = false) : m_stepped(stepped)
     {
@@ -129,16 +125,14 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
 
         bandPlan.setSegmentsForTest({{14.0, 14.35, {}, {}, {}}});
         model.setBandPlan(&bandPlan);
-        model.setAudioTap(tap);
-        model.setAetherTxInPath([this] { return aetherTxInPath; });
         if (m_stepped) {
             model.setStepped([this] { return nowMs; });
         }
         if (!automatic) {
             model.disconnectFeedback();
+            clear();
+            txCommands.clear();
         }
-        clear();
-        txCommands.clear();
     }
 
     // The operator's click, and the radio's answers to it.
@@ -224,16 +218,6 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         }
     }
 
-    void feedAudio(const double* mono, std::size_t count)
-    {
-        std::vector<std::int16_t> stereo(2 * count);
-        for (std::size_t i = 0; i < count; ++i) {
-            stereo[2 * i] = stereo[2 * i + 1] =
-                std::int16_t(std::lround(std::clamp(mono[i], -1.0, 1.0) * 32767.0));
-        }
-        tap->pushStereo(stereo.data(), int(count));
-    }
-
     void frame()
     {
         frameFractionMs += 1000.0 / 30.0;
@@ -261,16 +245,6 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     {
         for (std::size_t at = 0; at + kFrameSamples <= iq.size(); at += kFrameSamples) {
             feedIq(iq.data() + at, kFrameSamples);
-            frame();
-        }
-    }
-
-    // AetherTX's own output, real at kAudioRate.
-    void playAudio(const std::vector<double>& mono)
-    {
-        constexpr std::size_t kBlock = std::size_t(kAudioRate / 30.0);
-        for (std::size_t at = 0; at + kBlock <= mono.size(); at += kBlock) {
-            feedAudio(mono.data() + at, kBlock);
             frame();
         }
     }

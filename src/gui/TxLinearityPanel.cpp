@@ -86,7 +86,7 @@ QString db(double value)
 QString sideText(const txlin::SpillSide& side)
 {
     if (!side.valid) {
-        return QObject::tr("no room to measure");
+        return QObject::tr("not measured");
     }
     QString text = side.limitedByFloor
         ? QObject::tr("nothing above the noise (below %1 dB)").arg(db(side.shoulderDb))
@@ -471,9 +471,7 @@ void TxLinearityPanel::updateFigures()
     const txlin::LiveSnapshot& s = m_liveView->said();
     setSpoken(m_source,
               s.source == txlin::LiveSource::RadioOutput ? tr("Radio's output")
-                  : s.source == txlin::LiveSource::AetherTxOutput
-                  ? tr("AetherTX's output: says nothing about your transmitter or amplifier")
-                  : tr("Nothing is measured"));
+                  : tr("No sample from the radio"));
 
     QString status;
     if (s.state == txlin::LiveState::Collecting && s.speechSeconds > 0.0) {
@@ -554,14 +552,14 @@ void TxLinearityPanel::updateFeedback()
     for (const TxLinearityModel::FeedbackChoice& c : m_model->feedbackChoices()) {
         inputs += c.antenna;
     }
-    fill(m_feedbackChoice, QStringList{tr("None (audio only)")} + inputs, QStringList{QString()} + inputs,
+    fill(m_feedbackChoice, QStringList{tr("None")} + inputs, QStringList{QString()} + inputs,
          m_model->feedbackInput());
     const bool running = m_model->diagnostic().state == TxLinearityModel::TestState::Running;
     const bool supported = f.state != State::Unsupported && m_feedbackChoice->count() > 1;
     const QString why = running ? tr("A test is running.")
         : f.state == State::Unsupported ? f.text : tr("Open a panadapter first.");
-    setUsable(m_feedbackChoice, supported && !running, why);
     const bool onAir = m_model->transmitting();
+    setUsable(m_feedbackChoice, supported && !running && !onAir, onAir ? tr("Stop transmitting first.") : why);
     setUsable(m_outputChoice, !outputs.isEmpty() && !running && !onAir,
               running || onAir ? tr("Stop transmitting first.") : tr("Choose a transmit slice first."));
 }

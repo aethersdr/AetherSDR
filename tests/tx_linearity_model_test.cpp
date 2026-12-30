@@ -4,38 +4,15 @@
 #include "TxLinearityReplay.h"
 
 #include "core/AppSettings.h"
-#include "core/AudioEngine.h"
-#include "core/TxVoiceProcessor.h"
 #include "core/TxLinearitySettings.h"
 
 #include "models/TxController.h"
 
-#include <QBuffer>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QThread>
 
 #include <cstdio>
-
-namespace AetherSDR {
-class AudioEngineRatesTestAccess {
-public:
-    // What opening a 48 kHz stereo microphone leaves behind.
-    static void openedAt48k(AudioEngine& engine)
-    {
-        engine.m_txInputRate = 48000;
-        engine.m_txInputChannels = 2;
-        engine.m_txInputFormat = QAudioFormat::Int16;
-        engine.m_txVoiceProcessor->prepare(48000, 16384);
-    }
-    static void microphone(AudioEngine& engine, QByteArray pcm)
-    {
-        QBuffer device(&pcm);
-        device.open(QIODevice::ReadOnly);
-        engine.m_micDevice = &device;
-        engine.onTxAudioReady();
-        engine.m_micDevice = nullptr;
-    }
-};
-} // namespace AetherSDR
 
 using namespace AetherSDR;
 using namespace txlin_test;
@@ -98,16 +75,12 @@ struct Shown : TxLinearityReplay {
 void liveNeverKeys()
 {
     Shown r;
-    r.playAudio(std::vector<double>(std::size_t(24000), 0.0));
     r.key(true);
-    std::vector<double> audio;
-    for (const auto& s : voiceLike(std::size_t(8 * 24000), 24000.0, 300.0, 2700.0, 0.2, 9)) { audio.push_back(s.real()); }
-    r.playAudio(audio);
-    check(r.model.live().state == txlin::LiveState::Valid
-              && r.model.live().source == txlin::LiveSource::AetherTxOutput, "without feedback AetherTX's output is measured");
-    near(r.model.live().occupiedHz(), 2376.0, 60.0, "its bandwidth");
+    for (int i = 0; i < 30; ++i) { r.frame(); }
+    check(r.model.live().state == txlin::LiveState::Unavailable && r.model.live().source == txlin::LiveSource::None
+              && !r.model.live().reason.empty(), "without a sample from the radio nothing is measured, and it says so");
     r.key(false);
-    check(silentWire(r), "live on AetherTX's output wrote nothing to the radio");
+    check(silentWire(r), "and nothing was written to the radio");
 
     check(r.connectFeedback(), "one click sets the feedback up");
     const QStringList setup = r.backend->commands();
@@ -195,54 +168,157 @@ void feedbackStartsByItself()
     }
 }
 
-// Transmitting on one antenna and listening on another, as with an amplifier's sample.
+// Transmitting on one antenna and listening on another, as with an amplifier's
+// sample: one receiver in full duplex, given back afterwards.
 void anotherInput()
 {
     using Feedback = TxLinearityModel::FeedbackState;
-    const QString opened = QStringLiteral("0x40000009");
     QObject view;
     TxLinearityReplay r(true, true);
-    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"ant_list", "ANT1,ANT2,RX_A,RX_B"}});
-    r.model.setViewVisible(&view, true);
-    r.answerStream(0x120);
-    QStringList inputs;
-    for (const auto& c : r.model.feedbackChoices()) { inputs << c.antenna; }
-    check(inputs == QStringList({"ANT1", "ANT2", "RX_A", "RX_B"}), "every receive input of the radio can be chosen");
-
-    const auto answerCreate = [&] {
+    // The radio answers the stream requests in the order they came.
+    std::size_t answered = 0;
+    quint32 nextStream = 0x200;
+    const auto streams = [&] {
+        for (; answered < r.backend->writes.size(); ++answered) {
+            const QString command = r.backend->writes[answered].command;
+            if (command.startsWith(QLatin1String("stream create type=dax_iq"))) {
+                const quint32 id = ++nextStream;
+                r.channel = command.section(QStringLiteral("daxiq_channel="), 1).section(QLatin1Char(' '), 0, 0).toInt();
+                r.streamId = id;
+                r.backend->answer(answered, {RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x%1").arg(id, 0, 16)});
+                r.report(r.pan, int(kRate));
+            } else if (command.startsWith(QLatin1String("stream remove"))) {
+                r.radio.daxIqModel().handleStreamRemoved(command.section(QLatin1Char(' '), 2, 2).toUInt(nullptr, 0));
+            }
+            QCoreApplication::sendPostedEvents();
+        }
+    };
+    const auto next = [&] { streams(); r.clear(); answered = 0; };
+    const auto antenna = [&](const QString& a) {
+        r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", a}});
+        QCoreApplication::sendPostedEvents();
+        streams();
+    };
+    const auto sent = [&](const QString& part) {
+        const QStringList all = r.backend->commands();
+        return std::any_of(all.begin(), all.end(), [&](const QString& c) { return c.contains(part); });
+    };
+    const auto duplexAnswered = [&](bool on) {
         for (std::size_t i = r.backend->writes.size(); i-- > 0;) {
-            if (r.backend->writes[i].command.startsWith(QLatin1String("display panafall create"))) {
-                r.backend->answer(i, {RadioControlReply::Kind::Accepted, 0, QStringLiteral("%1,0x42000009").arg(opened)});
-                r.publish(opened, QStringLiteral("0x42000009"));
+            if (r.backend->writes[i].command == QStringLiteral("radio set full_duplex_enabled=%1").arg(int(on))) {
+                r.backend->answer(i);
                 QCoreApplication::sendPostedEvents();
                 return true;
             }
         }
         return false;
     };
-    const auto sent = [&](const QString& part) {
-        const QStringList all = r.backend->commands();
-        return std::any_of(all.begin(), all.end(), [&](const QString& c) { return c.contains(part); });
+    const auto stored = [&] { return TxLinearitySettings::owedReceiver(r.radio.serial()); };
+    SliceModel* slice = r.radio.txSlice();
+    const auto back = [&](const char* what) {
+        const bool asked = sent(QStringLiteral("rxant=ANT1")) && duplexAnswered(false) && !slice->audioMute();
+        antenna(QStringLiteral("ANT1"));
+        check(asked && stored().isEmpty(), what);
     };
-    r.clear();
-    check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && answerCreate(), "an input nothing listens on gets a panadapter");
-    check(sent(QStringLiteral("%1 rxant=RX_A").arg(opened)) && sent(QStringLiteral("center=14.112")), "on that input and on the transmit frequency");
-    check(!sent(QStringLiteral("slice set")) && !sent(QStringLiteral("txant")) && !sent(QStringLiteral("full_duplex"))
-              && !sent(r.pan + QStringLiteral(" rxant")) && r.txCommands.isEmpty(),
-          "the operator's own antennas stay as they are, and nothing is keyed");
-    r.status(QStringLiteral("display pan %1").arg(opened), {{"rxant", "RX_A"}, {"center", "14.112"}});
-    check(r.model.feedbackPanId() == opened && r.model.feedbackInput() == QLatin1String("RX_A"), "it becomes the feedback");
-    check(r.radio.txSlice()->txAntenna() == QLatin1String("ANT1"), "while transmitting stays on ANT1");
+    const auto borrow = [&] {
+        next();
+        const bool ok = r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && duplexAnswered(true);
+        antenna(QStringLiteral("RX_A"));
+        return ok && r.model.feedbackPanId() == r.pan && r.model.feedbackInput() == QLatin1String("RX_A");
+    };
 
-    r.clear();
-    check(r.model.chooseFeedbackInput(QStringLiteral("ANT1")), "another choice");
-    check(sent(QStringLiteral("display panafall remove %1").arg(opened)) || sent(QStringLiteral("remove %1").arg(opened)),
-          "closes the panadapter that was opened for the first");
-    check(r.model.feedbackPanId() == r.pan && !sent(QStringLiteral("remove %1").arg(r.pan)), "and uses the operator's own, which stays open");
-    r.remove(opened);
+    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"ant_list", "ANT1,ANT2,RX_A,RX_B"}});
+    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2"}});
+    r.model.setViewVisible(&view, true);
+    streams();
+    QStringList inputs;
+    for (const auto& c : r.model.feedbackChoices()) { inputs << c.antenna; }
+    check(inputs == QStringList({"ANT1", "ANT2", "RX_A", "RX_B"}), "every receive input of the radio can be chosen");
+    check(!r.radio.fullDuplexEnabled() && !slice->audioMute(), "the transmit antenna needs no full duplex");
+
+    next();
+    check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")), "another input");
+    check(sent(QStringLiteral("%1 rxant=RX_A").arg(r.pan)) && duplexAnswered(true) && r.radio.fullDuplexEnabled(),
+          "moves the operator's own receiver there, in full duplex");
+    check(!sent(QStringLiteral("create type=dax_iq")) && r.model.feedback().state == Feedback::Connecting, "and waits for it to arrive");
+    antenna(QStringLiteral("RX_A"));
+    check(!sent(QStringLiteral("panafall create")) && !sent(QStringLiteral("panadapter create")), "without a second panadapter");
+    check(slice->audioMute() && !stored().isEmpty(), "the operator does not hear themselves, and what is owed is on disk");
+    check(!sent(QStringLiteral("txant")) && r.txCommands.isEmpty() && slice->txAntenna() == QLatin1String("ANT1"),
+          "transmitting stays on ANT1, and nothing is keyed");
+    check(r.model.feedbackPanId() == r.pan && r.model.feedbackInput() == QLatin1String("RX_A"), "it becomes the feedback");
+
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_B"));
+    check(sent(QStringLiteral("rxant=RX_B")) && !sent(QStringLiteral("rxant=ANT1")) && !sent(QStringLiteral("full_duplex")),
+          "from one input to the next directly");
+    antenna(QStringLiteral("RX_B"));
+    next();
+    r.model.disconnectFeedback();
+    back("None gives antenna, full duplex and audio back");
+
+    check(borrow(), "chosen again");
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("ANT1"));
+    back("so does the transmit antenna");
+    check(r.model.feedbackInput() == QLatin1String("ANT1") && r.model.feedbackPanId() == r.pan, "which is then heard");
+
+    check(borrow(), "chosen again");
+    r.key(true);
+    next();
+    r.model.setViewVisible(&view, false);
+    check(!sent(QStringLiteral("rxant")) && !sent(QStringLiteral("full_duplex")), "closing the tab on the air changes nothing yet");
+    r.key(false);
+    back("the end of the transmission gives it back");
+    next();
+    r.model.setViewVisible(&view, true);
+    check(sent(QStringLiteral("rxant=RX_A")), "opening the tab takes the choice up again");
+    duplexAnswered(true);
+    antenna(QStringLiteral("RX_A"));
+
+    next();
+    antenna(QStringLiteral("ANT2"));
+    check(r.model.feedback().state == Feedback::NotSetUp && !sent(QStringLiteral("rxant=")) && duplexAnswered(false)
+              && !slice->audioMute(), "an antenna the operator picks elsewhere is kept");
+    antenna(QStringLiteral("ANT1"));
+
+    // A refusal, or no answer: nothing stays behind.
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    duplexAnswered(true);
+    r.model.disconnectFeedback();
+    antenna(QStringLiteral("RX_A"));   // the answers come one after the other
+    back("a change of mind before the radio answers");
+
+    // Full duplex that was on already, and audio that was muted already, stay.
+    r.radio.setFullDuplex(true);
+    slice->setAudioMute(true);
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    antenna(QStringLiteral("RX_A"));
+    r.model.disconnectFeedback();
+    check(!sent(QStringLiteral("full_duplex")) && slice->audioMute() && sent(QStringLiteral("rxant=ANT1")), "the operator's own full duplex and mute stay");
+    antenna(QStringLiteral("ANT1"));
+    r.radio.setFullDuplex(false);
+    slice->setAudioMute(false);
+
+    // A crash while it was borrowed: the next start finds the debt on disk.
+    TxLinearitySettings::setOwedReceiver(r.radio.serial(), {{"pan", r.pan}, {"input", "ANT1"}, {"antenna", "ANT2"},
+        {"fullDuplex", true}, {"muted", QJsonArray{}}});
+    {
+        TxLinearityReplay next(true, true);
+        const QStringList all = next.backend->commands();
+        check(all.contains(QStringLiteral("display pan set %1 rxant=ANT2").arg(next.pan))
+                  && all.contains(QStringLiteral("radio set full_duplex_enabled=0")) && !stored().isEmpty(),
+              "the next start asks for the operator's receiver back");
+        next.status(QStringLiteral("display pan %1").arg(next.pan), {{"rxant", "ANT2"}});
+        QCoreApplication::sendPostedEvents();
+        check(stored().isEmpty() && next.txCommands.isEmpty(), "and the radio's report settles it");
+    }
 
     // The transmit side: a setting of the slice, never while transmitting.
-    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2"}});
+    antenna(QStringLiteral("ANT1"));
+    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2"}, {"rxant", "ANT1"}});
     check(r.model.transmitOutputs() == QStringList({"ANT1", "ANT2"}) && r.model.transmitOutput() == QLatin1String("ANT1"),
           "the transmit antennas can be chosen");
     r.model.setLoadConfirmed(true);
@@ -250,17 +326,9 @@ void anotherInput()
     check(!r.model.chooseTransmitOutput(QStringLiteral("ANT2")) && r.model.transmitOutput() == QLatin1String("ANT1"), "but not on the air");
     r.key(false);
     check(!r.model.chooseTransmitOutput(QStringLiteral("RX_A")), "nor to a port that cannot transmit");
-    check(r.model.chooseTransmitOutput(QStringLiteral("ANT2")) && r.radio.txSlice()->txAntenna() == QLatin1String("ANT2")
-              && r.radio.txSlice()->rxAntenna() == QLatin1String("ANT1"), "another one leaves the receive antenna alone");
+    check(r.model.chooseTransmitOutput(QStringLiteral("ANT2")) && slice->txAntenna() == QLatin1String("ANT2")
+              && slice->rxAntenna() == QLatin1String("ANT1"), "another one leaves the receive antenna alone");
     check(!r.model.loadConfirmed() && r.txCommands.isEmpty(), "asks for the dummy load again, and keys nothing");
-    r.model.chooseTransmitOutput(QStringLiteral("ANT1"));
-
-    r.clear();
-    r.model.chooseFeedbackInput(QStringLiteral("RX_B"));
-    r.model.disconnectFeedback();
-    check(r.model.feedback().state == Feedback::NotSetUp && r.model.feedbackInput().isEmpty(), "a change of mind while it opens");
-    check(answerCreate() && sent(QStringLiteral("remove %1").arg(opened)), "leaves no panadapter behind");
-    r.model.setViewVisible(&view, false);
 }
 
 void nothingWhenHidden()
@@ -280,7 +348,6 @@ void nothingWhenHidden()
     check(during > before, "one remaining view is enough");
     r.clear();
     r.model.setViewVisible(&second, false);
-    check(!r.tap->enabled(), "hiding the last view closes the audio tap");
     check(std::any_of(r.backend->writes.begin(), r.backend->writes.end(),
                       [](const auto& w) { return w.command.startsWith(QLatin1String("stream remove")); }),
           "and gives the DAX IQ stream back");
@@ -320,31 +387,16 @@ void feedbackSurvivesHiding()
     }
 }
 
-void cwWithoutFeedback()
-{
-    Shown r;
-    r.status(QStringLiteral("slice 0"), {{"mode", "CW"}});
-    r.key(true);
-    r.playAudio(std::vector<double>(24000, 0.1));
-    check(r.model.live().source == txlin::LiveSource::None && !r.model.live().reason.empty(),
-          "CW without feedback is not called AetherTX's output");
-}
-
-// TCI, for one, supplies the transmit audio past AetherTX: the tap stays empty.
+// A receiver that delivers nothing is said so.
 void keyedWithoutSamples()
 {
-    Shown r;
-    r.key(true);
-    for (int i = 0; i < 60; ++i) { r.frame(); }
-    check(r.model.live().state == txlin::LiveState::NoSignal && !r.model.live().reason.empty(),
-          "a transmission that brings no audio at all says so");
     Shown f;
     f.connectFeedback();
     f.play(TxLinearityReplay::noise(0.5));
     f.key(true);
     f.play(voice(4.0));
     for (int i = 0; i < 60; ++i) { f.frame(); }
-    check(f.model.live().state == txlin::LiveState::NoSignal, "and so does feedback that stops arriving");
+    check(f.model.live().state == txlin::LiveState::NoSignal, "feedback that stops arriving says so");
 }
 
 // Only a test touches the tune generator, and it gives back what it found.
@@ -593,39 +645,6 @@ void packetGap()
         check(clean, "and the gaps are not measured as distortion");
     }
 }
-
-#ifndef Q_OS_MACOS
-// The operator's microphone through the real transmit path to the figures.
-void microphoneToFigures()
-{
-    Shown r;
-    AudioEngine engine;
-    engine.setHostModulation(true);
-    AudioEngineRatesTestAccess::openedAt48k(engine);
-    r.tap = engine.txLinearityTap();
-    r.model.setViewVisible(&r.view, false);
-    r.model.setAudioTap(r.tap);
-    r.model.setViewVisible(&r.view, true);
-    r.key(true);
-    constexpr int kBlock = 1600;   // 1/30 s at 48 kHz
-    const auto x = voiceLike(std::size_t(8 * 48000), 48000.0, 300.0, 2700.0, 0.1, 9);
-    for (std::size_t at = 0; at + kBlock <= x.size(); at += kBlock) {
-        QByteArray pcm(kBlock * 4, Qt::Uninitialized);
-        for (int i = 0; i < kBlock; ++i) {
-            const auto s = qint16(std::lround(x[at + std::size_t(i)].real() * 32767.0));
-            qToLittleEndian(s, pcm.data() + 4 * i);
-            qToLittleEndian(s, pcm.data() + 4 * i + 2);
-        }
-        AudioEngineRatesTestAccess::microphone(engine, pcm);
-        r.frame();
-    }
-    check(r.model.live().state == txlin::LiveState::Valid
-              && r.model.live().source == txlin::LiveSource::AetherTxOutput, "the audio engine's output reaches the figures");
-    near(r.model.live().occupiedHz(), 2376.0, 60.0, "with its bandwidth");
-    r.model.setViewVisible(&r.view, false);
-    r.model.setAudioTap({});
-}
-#endif
 
 void knownDistortion()
 {
@@ -936,7 +955,6 @@ int main(int argc, char** argv)
     anotherInput();
     nothingWhenHidden();
     feedbackSurvivesHiding();
-    cwWithoutFeedback();
     keyedWithoutSamples();
     tuneModeIsTheOperators();
     tuneModeComesBack();
@@ -946,9 +964,6 @@ int main(int argc, char** argv)
     stopInReach();
     iqRateComesBack();
     packetGap();
-#ifndef Q_OS_MACOS
-    microphoneToFigures();
-#endif
     knownDistortion();
     refusals();
     aborts();

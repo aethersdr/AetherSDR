@@ -3,7 +3,7 @@ title: "TX Linearity Check"
 slug: "/tx-linearity-check"
 description: "Watch how clean your own transmitted signal is while you talk, and measure intermodulation with a two-tone test."
 status: "Experimental"
-applies_to: ["FlexRadio", "All radios with a computer microphone (AetherTX's output only)"]
+applies_to: ["FlexRadio"]
 ---
 
 :::info[Status]
@@ -23,22 +23,14 @@ There are two views:
 
 ## Requirements
 
-- For the radio's output: a FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.
-- For AetherTX's output: a computer microphone that goes through [AetherTX](./aetherial-audio.md).
+- A FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.
 - For the two-tone test: a FlexRadio, a transmit slice in USB or LSB, and a dummy load.
 
 ## Setup
 
-### Choose what is measured
+### What is measured
 
-The line at the top always names the source. The two are never mixed.
-
-| Source | What it covers | When it is used |
-|---|---|---|
-| **Radio's output** | Your radio, and your amplifier if the feedback is taken after it | Whenever feedback is set up |
-| **AetherTX's output** | The audio leaving the app, after **Final Output**. It says nothing about your transmitter or amplifier | When there is no feedback |
-
-With **BYPASS** on, AetherTX's output is your unprocessed microphone, and that is what is shown.
+The check looks at the band around your transmission, through a receiver in the radio. It covers your radio, and your amplifier if the sample is taken after it. Without a sample from the radio nothing is shown.
 
 ### Set up feedback from the radio
 
@@ -53,11 +45,11 @@ For an amplifier with its sample connected to the radio, that is for example **A
 |---|---|
 | Your transmit antenna, such as **ANT1** | The radio's own output, with no cable |
 | A receive port, such as **RX_A** | A sample from after your amplifier |
-| **None (audio only)** | The audio leaving the app |
+| **None** | Nothing is measured, and your receiver is left alone |
 
 On a FlexRadio on your own network, opening the tab starts with your transmit antenna by itself. Over SmartLink, choose an input first.
 
-If no panadapter listens on the input you choose, the check opens one at your transmit frequency. It closes that panadapter when you choose something else. The receive antennas of your slices and full duplex stay as they are.
+When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, leave the tab or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
 
 The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed.
 
@@ -95,7 +87,7 @@ Everything should drop by 10 dB together, so the spill **relative to your signal
 
 Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay with the time they were measured.
 
-The picture shows the frequencies around you, with the two bright walls of your transmit filter. For AetherTX's own output the frequencies are on a logarithmic scale, as on the EQ. The radio's output lies on both sides of your carrier, so there they are evenly spaced.
+The picture shows the band around your carrier, with the two bright walls of your transmit filter and 10 kHz beyond each of them. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
 - **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves. White is only a label. It does not mean good or bad, at any level.
@@ -121,7 +113,7 @@ The live view gives no pass or fail. No published limit fits a voice signal, so 
 
 - **AM:** the carrier counts toward the power, so the occupied bandwidth reads narrow. The spill is the figure to watch.
 - **FM:** bandwidth and spill only.
-- **CW:** the spill around the keyed carrier, which shows key clicks. It needs feedback from the radio, because CW does not pass through AetherTX.
+- **CW:** the spill around the keyed carrier, which shows key clicks.
 - **Digital modes:** bandwidth and spill only.
 
 ## Using the two-tone test

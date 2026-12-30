@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QString>
 
 namespace AetherSDR {
@@ -9,8 +10,9 @@ namespace AetherSDR {
 //
 // Shape:
 //   {"daxChannel":int, "averages":int, "timeoutSec":int, "window":string,
-//    "maxOrder":int, "owedTuneMode":{serial:string}}
-// The last one is there only while a tune setting is owed; see owedTuneMode().
+//    "maxOrder":int, "owedTuneMode":{serial:string}, "owedReceiver":{serial:object}}
+// The last two are there only while something is owed; see owedTuneMode() and
+// owedReceiver().
 //
 // There is no legacy-flat-key migration here because this feature has never
 // shipped: the object is the only shape its settings have ever had.
@@ -55,6 +57,11 @@ struct TxLinearitySettings {
     // Empty: nothing is owed.
     static QString owedTuneMode(const QString& serial);
     static void setOwedTuneMode(const QString& serial, const QString& mode);
+
+    // The same for the operator's receiver while it listens to the sampler: its
+    // antenna, full duplex and mutes, as TxLinearityModel wrote them.
+    static QJsonObject owedReceiver(const QString& serial);
+    static void setOwedReceiver(const QString& serial, const QJsonObject& receiver);
 
     static QString rootKey();   // "TxLinearity"
 };

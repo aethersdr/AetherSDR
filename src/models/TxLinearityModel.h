@@ -103,10 +103,8 @@ public:
     explicit TxLinearityModel(RadioModel& radio, QObject* parent = nullptr);
     ~TxLinearityModel() override;
 
-    void setAudioTap(std::shared_ptr<txlin::TxAudioTap> tap) { m_monitor.setAudioTap(std::move(tap)); }
     void setBandPlan(const BandPlanManager* bandPlan) { m_bandPlan = bandPlan; }
     // Whether the computer's microphone chain is what the radio transmits.
-    void setAetherTxInPath(std::function<bool()> inPath) { m_aetherTxInPath = std::move(inPath); }
 
     // Nothing is computed and no radio stream is held unless a view is visible.
     void setViewVisible(QObject* view, bool visible);
@@ -125,13 +123,14 @@ public:
     [[nodiscard]] QString transmitOutput() const;
     bool chooseTransmitOutput(const QString& antenna);
     [[nodiscard]] bool transmitting() const;
-    // The operator's choice of a receive input. Without a panadapter there it
-    // opens one, and closes it again when another choice is made. Transmit and
-    // receive antennas of the operator's own slices stay as they are.
+    // The operator's choice of a receive input. The transmit slice's own
+    // panadapter listens there, in full duplex and with receive audio muted when
+    // that is not the transmit antenna. It all goes back when another choice is
+    // made, the last view closes or the radio is left.
     bool chooseFeedbackInput(const QString& antenna);
     [[nodiscard]] QString feedbackInput() const
-    { return m_target ? m_target->antenna : m_openingInput; }
-    // The operator wants AetherTX's own output: it no longer starts by itself.
+    { return m_target ? m_target->antenna : m_awaitedInput; }
+    // The operator wants no feedback: it no longer starts by itself.
     void disconnectFeedback();
     [[nodiscard]] QString feedbackPanId() const { return m_target ? m_target->panId : QString(); }
 
@@ -199,7 +198,7 @@ private:
     void updateLiveConfig();
     void updateKeyed();
     [[nodiscard]] QString liveUnavailable() const;
-    [[nodiscard]] std::optional<txlin::LivePassband> passband(bool audio) const;
+    [[nodiscard]] std::optional<txlin::LivePassband> passband() const;
     [[nodiscard]] QString conditions() const;
     [[nodiscard]] CorrectionState correctionState() const;
     void updateDiagnostic();
@@ -215,7 +214,6 @@ private:
     const BandPlanManager* m_bandPlan{nullptr};
     std::function<qint64()> m_clock;
     QHash<QObject*, QMetaObject::Connection> m_views;
-    std::function<bool()> m_aetherTxInPath;
 
     txlin::LiveMonitor m_monitor;
     std::shared_ptr<const txlin::LiveSnapshot> m_live;
@@ -223,18 +221,39 @@ private:
 
     Feedback m_feedback;
     void startFeedbackByItself();
-    bool openFeedbackPan(const QString& antenna);
-    void feedbackPanMoved();
-    void closeFeedbackPan();
-    void followCarrier();
+    void borrowReceiver(PanadapterModel* pan, const QString& input);
+    void returnReceiver(bool leaving = false);
+    void loadOwedReceiver();
+    void storeOwedReceiver();
+    bool askAntenna(PanadapterModel* pan, const QString& antenna);
+    void askFullDuplex(bool on);
+    void onAntennaReported(const QString& antenna);
     void noteAntennas();
     std::optional<FeedbackTarget> m_target;
     bool m_feedbackDeclined{false};   // by the operator, until they ask for it
     bool m_feedbackTried{false};      // once for each opening and each connection
-    QString m_openingInput;                    // its panadapter is on the way
-    QPointer<PanadapterModel> m_openedPan;     // opened here, so closed here
-    QTimer* m_openingDeadline{nullptr};
-    double m_followedHz{0.0};
+    QString m_chosenInput;             // taken up again when a view opens
+    QString m_awaitedInput;            // until the radio reports the receiver there
+
+    // The operator's receiver while it listens to the sampler. Stored too, so
+    // that a crash cannot leave it there.
+    struct Borrowed {
+        QString panId;
+        QString input;
+        QString antenna;           // the operator's own
+        bool fullDuplex{false};    // turned on here
+        QList<int> muted;          // slices muted here
+    };
+    std::optional<Borrowed> m_borrowed;
+    bool m_keepReceiver{false};
+    std::optional<QString> m_owedReceiverSerial;   // the radio it was read for
+
+    // Asked of the radio and not reported back yet.
+    QString m_askedAntenna;
+    QString m_askedPan;
+    std::optional<bool> m_askedFullDuplex;
+    QMetaObject::Connection m_askedConn;
+    QTimer* m_askedDeadline{nullptr};
     QStringList m_knownAntennas;
     std::unique_ptr<DaxIqChannelLease> m_lease;
     QPointer<PanadapterModel> m_feedbackPan;

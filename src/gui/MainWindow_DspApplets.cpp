@@ -219,12 +219,7 @@ void MainWindow::wireTxLinearity()
 {
     if (!m_txLinearity) {
         m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
-        m_txLinearity->setAudioTap(m_audio->txLinearityTap());
         m_txLinearity->setBandPlan(m_bandPlanMgr);
-        // RADE and DAX audio leave the microphone path before Final Output.
-        m_txLinearity->setAetherTxInPath([this] {
-            return txMicChainReady() && !m_audio->isRadeMode() && !m_audio->isDaxTxMode();
-        });
     }
     if (m_appletPanel) {
         m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());

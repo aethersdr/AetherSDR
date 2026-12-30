@@ -18,6 +18,7 @@ constexpr const char* kFieldTimeout = "timeoutSec";
 constexpr const char* kFieldWindow = "window";
 constexpr const char* kFieldMaxOrder = "maxOrder";
 constexpr const char* kFieldOwedTuneMode = "owedTuneMode";
+constexpr const char* kFieldOwedReceiver = "owedReceiver";
 
 QJsonObject stored()
 {
@@ -31,6 +32,24 @@ void store(const QJsonObject& obj)
     settings.setValue(kRootKey,
                       QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
     settings.save();
+}
+
+// What one radio is owed under `field`; null: nothing any more.
+void storeOwed(const char* field, const QString& serial, const QJsonValue& what)
+{
+    QJsonObject obj = stored();
+    QJsonObject owed = obj.value(QLatin1String(field)).toObject();
+    if (what.isNull()) {
+        owed.remove(serial);
+    } else {
+        owed[serial] = what;
+    }
+    if (owed.isEmpty()) {
+        obj.remove(QLatin1String(field));
+    } else {
+        obj[QLatin1String(field)] = owed;
+    }
+    store(obj);
 }
 
 // Read one field, keeping the caller's default when the key is absent OR
@@ -112,19 +131,17 @@ QString TxLinearitySettings::owedTuneMode(const QString& serial)
 
 void TxLinearitySettings::setOwedTuneMode(const QString& serial, const QString& mode)
 {
-    QJsonObject obj = stored();
-    QJsonObject owed = obj.value(QLatin1String(kFieldOwedTuneMode)).toObject();
-    if (mode.isEmpty()) {
-        owed.remove(serial);
-    } else {
-        owed[serial] = mode;
-    }
-    if (owed.isEmpty()) {
-        obj.remove(QLatin1String(kFieldOwedTuneMode));
-    } else {
-        obj[QLatin1String(kFieldOwedTuneMode)] = owed;
-    }
-    store(obj);
+    storeOwed(kFieldOwedTuneMode, serial, mode.isEmpty() ? QJsonValue() : QJsonValue(mode));
+}
+
+QJsonObject TxLinearitySettings::owedReceiver(const QString& serial)
+{
+    return stored().value(QLatin1String(kFieldOwedReceiver)).toObject().value(serial).toObject();
+}
+
+void TxLinearitySettings::setOwedReceiver(const QString& serial, const QJsonObject& receiver)
+{
+    storeOwed(kFieldOwedReceiver, serial, receiver.isEmpty() ? QJsonValue() : QJsonValue(receiver));
 }
 
 }  // namespace AetherSDR

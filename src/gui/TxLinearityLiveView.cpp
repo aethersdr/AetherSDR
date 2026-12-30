@@ -19,9 +19,7 @@ using txlin::LiveState;
 namespace {
 
 constexpr double kTopDb = 14.0;           // over the average's strongest 100 Hz, for loud moments
-constexpr double kReachHz = 5000.0;       // shown on each side of the filter
-constexpr double kLowestAudioHz = 20.0;   // where a scale in octaves can start
-constexpr double kAudioFootHz = 50.0;     // and where it starts for most filters
+constexpr double kReachHz = 10000.0;      // of the band, on each side of the filter
 constexpr double kReadingsHeight = 34.0;
 constexpr double kFootHeight = 15.0;      // the frequencies
 constexpr double kAxisWidth = 28.0;
@@ -79,28 +77,25 @@ bool TxLinearityLiveView::advance(qint64)
 TxLinearityLiveView::Frame TxLinearityLiveView::wantedFrame() const
 {
     Frame f = m_frame;
-    f.octaves = m_now.source == LiveSource::AetherTxOutput;
     f.filter = m_now.filterHighHz > m_now.filterLowHz;
     if (!f.filter) {
         return f;
     }
     f.filterLowHz = m_now.filterLowHz;
     f.filterHighHz = m_now.filterHighHz;
-    // Low enough to show the filter's lower wall and what lies under it.
-    const double audioFoot = std::clamp(0.5 * f.filterLowHz, kLowestAudioHz, kAudioFootHz);
     if (m_now.currentDb.size() < 2) {
-        f.lowHz = f.octaves ? audioFoot : f.filterLowHz - kReachHz;
+        f.lowHz = f.filterLowHz - kReachHz;
         f.highHz = f.filterHighHz + kReachHz;
         return f;
     }
     const double first = m_now.startHz;
     const double last = first + static_cast<double>(m_now.currentDb.size() - 1) * m_now.stepHz;
-    f.lowHz = f.octaves ? audioFoot : std::max(first, m_now.filterLowHz - kReachHz);
+    f.lowHz = std::max(first, m_now.filterLowHz - kReachHz);
     f.highHz = std::min(last, m_now.filterHighHz + kReachHz);
     if (m_now.figuresValid) {
         // A signal wider than that is shown whole.
         if (m_now.occupiedLowHz < f.lowHz || m_now.occupiedHighHz > f.highHz) {
-            f.lowHz = f.octaves ? kLowestAudioHz : first;
+            f.lowHz = first;
             f.highHz = last;
         }
         // The scale ends under the noise. It moves in steps, and only when the
@@ -136,11 +131,6 @@ QRectF TxLinearityLiveView::plot() const
 double TxLinearityLiveView::xFor(double hz) const
 {
     const QRectF f = plot();
-    if (m_frame.octaves) {
-        const double low = std::max(m_frame.lowHz, kLowestAudioHz);
-        return f.left() + f.width() * std::log(std::max(hz, low) / low)
-            / std::log(std::max(m_frame.highHz, 2.0 * low) / low);
-    }
     return f.left() + f.width() * (hz - m_frame.lowHz) / std::max(1.0, m_frame.highHz - m_frame.lowHz);
 }
 
@@ -159,8 +149,7 @@ QString TxLinearityLiveView::headline() const
     case LiveState::Idle:        return tr("Transmit to see your signal");
     case LiveState::Collecting:  return tr("Keep talking");
     case LiveState::NoSignal:
-        return m_now.source == LiveSource::RadioOutput ? tr("No signal from the radio")
-                                                       : tr("No audio to measure");
+        return tr("No signal from the radio");
     case LiveState::TooLow:      return tr("Too weak to measure");
     case LiveState::Overloaded:  return tr("Too strong to measure");
     case LiveState::NoBaseline:  return tr("Pause for a second");
@@ -211,18 +200,10 @@ void TxLinearityLiveView::paintStill(QPainter& p, const Palette& c)
         p.setPen(c.muted);
         p.drawText(QRectF(x - 24.0, f.bottom() + 1.0, 48.0, kFootHeight - 1.0), Qt::AlignCenter, text);
     };
-    if (m_frame.octaves) {
-        for (const int hz : {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
-            if (hz >= m_frame.lowHz && hz <= m_frame.highHz) {
-                mark(hz, hz >= 1000 ? QStringLiteral("%1k").arg(hz / 1000) : QString::number(hz));
-            }
-        }
-    } else {
-        const double span = m_frame.highHz - m_frame.lowHz;
-        const double tick = span > 30000.0 ? 10000.0 : span > 15000.0 ? 5000.0 : 2000.0;
-        for (double hz = std::ceil(m_frame.lowHz / tick) * tick; hz <= m_frame.highHz; hz += tick) {
-            mark(hz, std::abs(hz) < 1.0 ? tr("0 kHz") : minus(hz / 1000.0, 0));
-        }
+    const double span = m_frame.highHz - m_frame.lowHz;
+    const double tick = span > 30000.0 ? 10000.0 : span > 15000.0 ? 5000.0 : 2000.0;
+    for (double hz = std::ceil(m_frame.lowHz / tick) * tick; hz <= m_frame.highHz; hz += tick) {
+        mark(hz, std::abs(hz) < 1.0 ? tr("0 kHz") : minus(hz / 1000.0, 0));
     }
 
     // The filter's two walls.
@@ -264,13 +245,6 @@ QPolygonF TxLinearityLiveView::outline(const std::vector<float>& db) const
             continue;
         }
         const double at = std::floor((xFor(hz) - f.left()) / kColumn);
-        // In octaves the lowest points lie far apart, so the line comes in from
-        // the point before the edge.
-        if (m_frame.octaves && column < 0.0 && at > 0.0 && i > 0) {
-            const double before = std::clamp((hz - m_frame.lowHz) / m_now.stepHz, 0.0, 1.0);
-            line << QPointF(f.left(), yFor(static_cast<double>(db[i])
-                                           + before * static_cast<double>(db[i - 1] - db[i])));
-        }
         if (at != column) {
             if (column >= 0.0) {
                 line << QPointF(f.left() + column * kColumn, yFor(static_cast<double>(best)));
