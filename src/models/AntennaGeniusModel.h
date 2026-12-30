@@ -219,6 +219,7 @@ private:
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
     Q_INVOKABLE void beginAttemptAt(const QString& host, quint16 port);
     Q_INVOKABLE void onAuthTimeout();
+    Q_INVOKABLE void onGreetingTimeout();
     void processAnnouncement(const QByteArray& datagram);
     void pruneDiscoveredDevices();
     // Send a command, returns sequence number.
@@ -292,6 +293,9 @@ private:
     QString m_userAuthEndpoint;
     bool m_authCloseReported{false};
     QTimer* m_authTimer{nullptr};
+    // Bounds the wait between TCP connect and the "V<version> AG" greeting.
+    QTimer* m_greetingTimer{nullptr};
+    bool m_sawNonGreetingLine{false};
     QByteArray m_lineBuffer;
 
     // Command sequencing
