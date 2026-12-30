@@ -2894,6 +2894,13 @@ if(AETHER_BACKEND_RTL)
     target_link_libraries(rtl_usb_controls_test PRIVATE Qt6::Core)
     add_test(NAME rtl_usb_controls_test COMMAND rtl_usb_controls_test)
 
+    # rtl_tcp framing, control and read loop over an injected link; no sockets.
+    add_executable(rtl_tcp_device_test tests/rtl_tcp_device_test.cpp)
+    target_include_directories(rtl_tcp_device_test PRIVATE src)
+    target_link_libraries(rtl_tcp_device_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME rtl_tcp_device_test COMMAND rtl_tcp_device_test)
+    set_tests_properties(rtl_tcp_device_test PROPERTIES TIMEOUT 30)
+
     add_executable(rtl_runtime_settings_test tests/rtl_runtime_settings_test.cpp)
     target_include_directories(rtl_runtime_settings_test PRIVATE src tests)
     target_link_libraries(rtl_runtime_settings_test PRIVATE aethercore Qt6::Core)
@@ -11993,6 +12000,27 @@ add_test(NAME connection_panel_source_pick_test COMMAND connection_panel_source_
 set_tests_properties(connection_panel_source_pick_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The rtl_tcp server choice: its port row, endpoint identity and saved port.
+# Stops at the connect request; socket-free.
+if(AETHER_BACKEND_RTL)
+    add_executable(connection_panel_rtl_server_test
+        tests/connection_panel_rtl_server_test.cpp
+        $<TARGET_OBJECTS:aether_test_connection_panel>
+        $<TARGET_OBJECTS:aether_test_canon_window>
+        $<TARGET_OBJECTS:aether_test_persistent_dialog>
+        $<TARGET_OBJECTS:aether_test_frameless_resizer>
+        $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    )
+    target_include_directories(connection_panel_rtl_server_test PRIVATE src tests)
+    target_link_libraries(connection_panel_rtl_server_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::Widgets
+    )
+    set_target_properties(connection_panel_rtl_server_test PROPERTIES AUTOMOC ON)
+    add_test(NAME connection_panel_rtl_server_test COMMAND connection_panel_rtl_server_test)
+    set_tests_properties(connection_panel_rtl_server_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 # Leaving minimal mode after a launch in it must not draw the spectrum's first
 # QRhi frame inside the exit's resize cascade (#5915; #4363, #4990). Plain
 # widgets, offscreen, no GPU; the MainWindow ordering is read from the source,
@@ -14498,6 +14526,7 @@ endif()
 
 set(AETHER_SETTINGS_CONSUMERS
     status_bar_clock_test
+    connection_panel_rtl_server_test
     spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
