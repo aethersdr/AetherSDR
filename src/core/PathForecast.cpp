@@ -291,17 +291,19 @@ PathForecast::Target PathForecast::makeTarget(double lat, double lon, int receiv
 
 void PathForecast::addNeighbors(Target& target) const
 {
-    for (size_t i = 0; i < m_heard.size(); ++i) {
+    // No cutoff for far receivers: the trained model tells a tiny sum from none.
+    for (size_t i = 0; i < m_neighbors.size(); ++i) {
+        const Neighbor& neighbor = m_neighbors[i];
         if (static_cast<int>(i) == target.receiver) {
             continue;
         }
-        const double cosine = std::clamp(dot(target.position, m_heard[i].position), -1.0, 1.0);
+        const double cosine = std::clamp(dot(target.position, neighbor.position), -1.0, 1.0);
         const double z = std::acos(cosine) * kEarthRadiusKm / kNeighborKm;
         const double weight = std::exp(-.5 * (z * z));
         for (int w = 0; w < kWindowCount; ++w) {
             for (int b = 0; b < kBandCount; ++b) {
-                target.nearReports[w][b] += weight * m_receivers[i].windowReports[w][b];
-                target.nearExpected[w][b] += weight * m_heard[i].windowExpected[w][b];
+                target.nearReports[w][b] += weight * neighbor.reports[w][b];
+                target.nearExpected[w][b] += weight * neighbor.expected[w][b];
             }
         }
     }
@@ -433,6 +435,11 @@ bool PathForecast::readHistory(const PathForecastHistory& history,
             return fail("canceled");
         }
         m_heard[indexOf[i]] = makeTarget(place.lat, place.lon, indexOf[i]);
+    }
+    m_neighbors.reserve(m_heard.size());
+    for (size_t i = 0; i < m_heard.size(); ++i) {
+        m_neighbors.push_back({m_heard[i].position, m_receivers[i].windowReports,
+                               m_heard[i].windowExpected});
     }
     for (int w = 0; w < WeightingCount; ++w) {
         double allReports = 0.0;

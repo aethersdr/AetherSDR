@@ -6,7 +6,6 @@
 #include "PathForecastTable.h"
 #include "core/PathForecastSettings.h"
 #include "core/PathReportCollector.h"
-#include "core/SettingsPaths.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 
@@ -97,7 +96,7 @@ void PathForecastFeature::buildControls(QWidget* dialog)
 
     m_show = new QCheckBox(tr("Show forecast"), m_controls);
     m_show->setObjectName(QStringLiteral("pathForecastShow"));
-    m_show->setAccessibleName(tr("Show path forecast"));
+    m_show->setAccessibleName(m_show->text());
     m_show->setAccessibleDescription(
         tr("Colors the map by the chance that your signal is reported from there."));
     m_show->setToolTip(m_show->accessibleDescription());
@@ -356,7 +355,12 @@ void PathForecastFeature::refresh()
     m_notes->setText(PathForecastText::colors() + QStringLiteral("\n\n") + notes);
     m_historyOffer->setVisible(on && !learning.collecting && PathReportCollector::isSupported());
     m_notes->setVisible(usable);
-    m_clear->setEnabled(m_controller->destination().has_value());
+    // Without a forecast these do nothing; the text below the map says why.
+    for (QWidget* control : {static_cast<QWidget*>(m_band), static_cast<QWidget*>(m_hour),
+                             static_cast<QWidget*>(m_place), static_cast<QWidget*>(m_power)}) {
+        control->setEnabled(usable);
+    }
+    m_clear->setEnabled(usable && m_controller->destination().has_value());
 
     if (on) {
         refreshHours();
@@ -378,7 +382,7 @@ void PathForecastFeature::refresh()
     if (problem.isEmpty()) {
         problem = state == PathForecastState::Calculating && destination
             ? tr("Calculating the forecast to %1…").arg(m_placeName)
-            : PathForecastText::problem(state, SettingsPaths::pathForecastWeightsPath());
+            : PathForecastText::problem(state);
     }
     m_tablePanel->setVisible(on);
     m_legend->setVisible(usable);

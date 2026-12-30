@@ -19,6 +19,7 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr auto kSaveInterval = 5min;
+constexpr auto kPruneInterval = 6h;
 constexpr auto kMinuteCheck = 15s;  // often enough to miss no minute
 constexpr int kNoSnr = -999;  // PskReporterSpot's "not reported"
 
@@ -54,6 +55,9 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
     connect(&m_saveTimer, &QTimer::timeout, this, &PathReportCollector::save);
     m_minuteTimer.setInterval(kMinuteCheck);
     connect(&m_minuteTimer, &QTimer::timeout, this, &PathReportCollector::noteMinute);
+    connect(&m_pruneTimer, &QTimer::timeout, this, [this] { m_history.pruneFiles(); });
+    m_pruneTimer.start(kPruneInterval);
+    m_history.pruneFiles();
 }
 
 PathReportCollector::~PathReportCollector()

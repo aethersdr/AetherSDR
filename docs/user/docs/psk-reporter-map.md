@@ -46,7 +46,9 @@ When a band-conditions forecast is available, a **Band conditions** group appear
 
 **Path forecast** colors the map by the chance that your signal is reported from each place, for one band and one UTC hour. It is off by default, draws on the flat map and the globe, and never tunes or keys the radio.
 
-The trained forecast does not come with AetherSDR yet. Without it, the area below the map says which file is missing and where it belongs.
+The trained forecast does not come with AetherSDR yet. Without it, the area below the map says so and the forecast controls are dimmed. You can already keep your report history.
+
+The forecast colors lie above the city lights and below weather radar, so turn radar off where the two overlap.
 
 1. Make sure the map knows your station: enter your **Grid:** under **WSPR beacon**, or connect a radio with GPS.
 2. Tick **Show forecast**.
@@ -62,6 +64,7 @@ A dotted great-circle path runs to the destination, a headline names its best ba
 - It assumes that you transmit at least once during the hour, for about two minutes, as a WSPR beacon does. Voice needs a much stronger signal than these numbers suggest.
 - Places within 500 km of you have no forecast.
 - It learns your antenna and location from reports of your own signal. Tick **Keep my report history** in the **Reports** group to save them on this computer for 30 days, with the band, mode, time and signal of each. It also saves the minutes in which the live feed was connected and your radio transmitted, on which band and in which radio mode, so that a missing report can be told from a closed app or a silent radio. Nothing is uploaded. While the box is ticked, the PSK Reporter connection for your radio's callsign stays open when the map is closed. Showing the forecast does not turn this on. Reports you already saved are used even while it is off. The group says how many there are and how old the latest is; without any you get a general forecast.
+- Reports and damaged history files older than 30 days are deleted even while the box is not ticked, whenever AetherSDR runs.
 - If the saved history is damaged, unreadable or from a newer version, the group says so. AetherSDR never writes over such a file. A damaged one is renamed, with `.damaged-` and the time added to its name, when the first new report is saved, and a new history starts. With an unreadable or newer file, new reports are not saved. **Delete history…** removes such files too, renamed copies included.
 - It uses the solar flux and the A and K indices from **View → Propagation Conditions**. It assumes quiet conditions for values it does not have, and says so. During a geomagnetic storm (K index 5 or more) it warns that the forecast is less certain.
 

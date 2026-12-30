@@ -114,4 +114,4 @@ def far(X,aux,P0,RA,C,A,O,Or,ab,ah,T,rr,rb,rh,qr,qb,hq,qi,uq):
         if nm=='f': base=(os_+.5*C[uq])/(vs+.5); X['f_lrpath']=lr(o.sum((1,2))[qi],e.sum((1,2))[qi],1)
     for w in (1,3,24):
         v=V((age<=w)*1.); k=T-rh<=w; o=np.zeros((len(C),9)); np.add.at(o,(rr[k],rb[k]),1.); e=(v*base).sum(2); X[f'f_now{w}']=lr(o[uq][qi,qb],e[qi,qb],.5); X[f'f_nown{w}']=v.sum(2)[qi,qb]
-    H=RA.shape[1]; on=RA[qb,:,qi]; d=(np.arange(H)+1); X['f_on24']=on[:,:24].mean(1); X['f_on']=on.mean(1); X['f_age']=np.where(on.any(1),on.argmax(1)+1,999); X['f_onany24']=RA[:,:24].any(0).mean(0)[qi]
+    on=RA[qb,:,qi]; X['f_on24']=on[:,:24].mean(1); X['f_on']=on.mean(1); X['f_age']=np.where(on.any(1),on.argmax(1)+1,999); X['f_onany24']=RA[:,:24].any(0).mean(0)[qi]

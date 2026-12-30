@@ -166,17 +166,15 @@ PathForecastText::Headline PathForecastText::headline(const PathForecastTable& t
                            hour(table.firstHour + best.lastHour + 1), upTo)};
 }
 
-QString PathForecastText::problem(PathForecastState state, const QString& weightsPath)
+QString PathForecastText::problem(PathForecastState state)
 {
     switch (state) {
     case PathForecastState::NoWeights:
-        return tr("The forecast file is not installed, so there is no forecast. "
-                  "It belongs at %1.")
-            .arg(QDir::toNativeSeparators(weightsPath));
+        return tr("This version of AetherSDR comes without the trained forecast, so there is no "
+                  "forecast yet. Your report history can still be kept.");
     case PathForecastState::WrongWeights:
-        return tr("The forecast file is damaged or made for another version of AetherSDR, so it "
-                  "is not used. Replace %1.")
-            .arg(QDir::toNativeSeparators(weightsPath));
+        return tr("The trained forecast in this copy of AetherSDR is damaged or from another "
+                  "version, so it is not used. Reinstalling AetherSDR replaces it.");
     case PathForecastState::NoStation:
         return tr("The map does not know where your station is. Enter your grid under WSPR beacon, "
                   "or connect a radio with GPS.");

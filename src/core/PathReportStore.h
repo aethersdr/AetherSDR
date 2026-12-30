@@ -111,6 +111,9 @@ public:
     // false is never overwritten: the next save() first renames a damaged one,
     // and fails if it cannot be read or is from a newer version.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
+    // Deletes what is past its time from disk, reports and damaged files alike.
+    // Needs no load(), and leaves a file without old rows as it is.
+    bool pruneFiles(qint64 nowEpochSeconds, QString* error = nullptr);
     bool save(QString* error = nullptr);
     bool hasUnsaved() const { return !m_unsavedRecords.empty() || !m_unsavedCoverage.empty(); }
     const PathReportFile& file() const { return m_file; }
@@ -165,6 +168,7 @@ private:
     PathReportFile::State read(QString* error);
     bool write(QString* error);
     bool writeRows(sqlite3* db) const;
+    QStringList damagedFiles() const;
     bool keepAside(QString* error);
     template <typename Visitor>
     void visit(const QString& ownCall, int bandMeters, PathReportDirection direction,

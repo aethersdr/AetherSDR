@@ -119,6 +119,7 @@ private:
     };
 
     void handleQueryReply(const QByteArray& xml, QueryScope responseScope);
+    static QStringList mqttTopics(const QString& callsign);
     void handleMqttMessage(const QString& topic, const QByteArray& payload);
     void appendSpot(const PskReporterSpot& spot);
     static bool appendSpot(QVector<PskReporterSpot>& spots,

@@ -200,6 +200,14 @@ private:
     // Every receiver that has reported the operator, and sums over all of them.
     std::vector<Receiver> m_receivers;
     std::vector<Target> m_heard;  // same order as m_receivers
+    // The part of both that addNeighbors() reads for every pair of receivers,
+    // packed: in the full structures it is spread over many megabytes.
+    struct Neighbor {
+        Vec position;
+        Windows<double> reports{};
+        Windows<double> expected{};
+    };
+    std::vector<Neighbor> m_neighbors;
     QStringList m_receiverIds;
     std::array<std::array<double, kBandCount>, WeightingCount> m_bandRatio{};
     std::array<double, WeightingCount> m_allRatio{};

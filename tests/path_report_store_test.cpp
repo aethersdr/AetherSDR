@@ -264,6 +264,39 @@ private slots:
         QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("2"));
     }
 
+    void oldReportsLeaveTheDiskWithoutASave()
+    {
+        const QString path = m_dir.filePath("prune.db");
+        const auto damaged = [&path](const char* name, qint64 when) {
+            const QString copy = path + ".damaged-" + QLatin1String(name);
+            writeFile(copy, "x");
+            QFile file(copy);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(when),
+                                     QFileDevice::FileModificationTime));
+        };
+        constexpr qint64 day = 24 * kHour;
+        PathReportStore store(path);
+        QVERIFY(store.pruneFiles(kNow));
+        QVERIFY(!QFile::exists(path));  // and makes no file
+        store.addReport(report(kNow, QStringLiteral("Q9OLD")), kNow);
+        store.addCoverage({QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {}, kNow},
+                          kNow);
+        store.addReport(report(kNow + 5 * day), kNow + 5 * day);
+        QVERIFY(store.save());
+        damaged("old", kNow);
+        damaged("new", kNow + 5 * day);
+
+        const QByteArray before = contents(path);
+        QVERIFY(PathReportStore(path).pruneFiles(kNow + 29 * day));
+        QVERIFY(contents(path) == before);
+        QVERIFY(PathReportStore(path).pruneFiles(kNow + 31 * day));
+        QCOMPARE(sql(path, "SELECT group_concat(far_call) FROM reports"), QStringLiteral("Q1AAA"));
+        QCOMPARE(sql(path, "SELECT count(*) FROM coverage"), QStringLiteral("0"));
+        QVERIFY(!contents(path).contains("Q9OLD"));
+        QVERIFY(!QFile::exists(path + ".damaged-old") && QFile::exists(path + ".damaged-new"));
+    }
+
     void deletesEverything()
     {
         const QString path = m_dir.filePath("delete.db");

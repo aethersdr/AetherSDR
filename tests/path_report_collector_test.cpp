@@ -26,6 +26,10 @@ public:
     {
         client.handleMqttMessage(QString(), payload);
     }
+    static QStringList mqttTopics(const QString& callsign)
+    {
+        return PskReporterClient::mqttTopics(callsign);
+    }
     static void saveCache(PskReporterClient& client) { client.saveCache(); }
     static QString cacheFilePath(const PskReporterClient& client) { return client.cacheFilePath(); }
 };
@@ -131,6 +135,11 @@ int main(int argc, char** argv)
         check(!QFile::exists(PskReporterClientTestAccess::cacheFilePath(client)),
               "the map's spot cache is left alone");
     }
+
+    check(PskReporterClientTestAccess::mqttTopics(QStringLiteral("Q0AAA/P"))
+              == QStringList{QStringLiteral("pskr/filter/v2/+/+/Q0AAA.P/#"),
+                             QStringLiteral("pskr/filter/v2/+/+/+/Q0AAA.P/#")},
+          "a slash in the callsign is a dot in the feed's topics");
 
     // ---- the opt-in ---------------------------------------------------------
     {

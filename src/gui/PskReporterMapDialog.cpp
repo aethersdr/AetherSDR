@@ -513,25 +513,27 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         pskSettings().value("showActiveMonitors").toBool(true));
 
 
-    // Hidden until MainWindow hands over the collector that owns the choice.
+    // Usable once MainWindow hands over the collector that owns the choice.
     m_collectReportsCheck = new QCheckBox(tr("Keep my report history"), reportsBox);
     m_collectReportsCheck->setObjectName(QStringLiteral("pskReporterKeepHistory"));
-    m_collectReportsCheck->setAccessibleName(tr("Keep a history of who hears me"));
-    m_collectReportsCheck->setAccessibleDescription(tr(
-        "While AetherSDR runs, saves who reported your signal, on which band, in "
-        "which mode and when, for the last 30 days. It also saves when the live feed "
-        "was connected and when your radio transmitted. It uses the PSK Reporter live "
-        "feed even when this map is closed. The history stays on this computer."));
+    m_collectReportsCheck->setAccessibleName(m_collectReportsCheck->text());
+    m_collectReportsCheck->setAccessibleDescription(PathReportCollector::isSupported()
+        ? tr("While AetherSDR runs, saves who reported your signal, on which band, in "
+             "which mode and when, for the last 30 days. It also saves when the live feed "
+             "was connected and when your radio transmitted. It uses the PSK Reporter live "
+             "feed even when this map is closed. The history stays on this computer.")
+        : tr("Not available: this version of AetherSDR was built without MQTT, which the "
+             "PSK Reporter live feed needs."));
     m_collectReportsCheck->setToolTip(m_collectReportsCheck->accessibleDescription());
-    m_collectReportsCheck->hide();
+    m_collectReportsCheck->setEnabled(false);
     m_deleteHistoryButton = new QPushButton(tr("Delete history…"), reportsBox);
     m_deleteHistoryButton->setObjectName(QStringLiteral("pskReporterDeleteHistory"));
-    m_deleteHistoryButton->setAccessibleName(tr("Delete my report history"));
+    m_deleteHistoryButton->setAccessibleName(tr("Delete history"));
     m_deleteHistoryButton->setToolTip(
         tr("Delete the saved reports of your signal from this computer. Asks first."));
     m_deleteHistoryButton->setAccessibleDescription(m_deleteHistoryButton->toolTip());
     m_deleteHistoryButton->setAutoDefault(false);
-    m_deleteHistoryButton->hide();
+    m_deleteHistoryButton->setEnabled(false);
 
     m_globeCheck = new QCheckBox(tr("Globe"), reportsBox);
     m_globeCheck->setObjectName(QStringLiteral("pskReporterGlobeToggle"));
@@ -2089,7 +2091,13 @@ void PskReporterMapDialog::scheduleBeacon()
 void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector)
 {
     m_pathForecast->setCollector(collector);
-    if (collector == nullptr || !PathReportCollector::isSupported()) {
+    if (collector == nullptr) {
+        return;
+    }
+    connect(m_deleteHistoryButton, &QPushButton::clicked, collector,
+            [this, collector] { confirmDeleteHistory(collector); });
+    m_deleteHistoryButton->setEnabled(true);
+    if (!PathReportCollector::isSupported()) {
         return;
     }
     m_collectReportsCheck->setChecked(collector->isEnabled());
@@ -2097,10 +2105,7 @@ void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector
             collector, &PathReportCollector::setEnabled);
     connect(collector, &PathReportCollector::enabledChanged,
             m_collectReportsCheck, &QCheckBox::setChecked);
-    m_collectReportsCheck->show();
-    connect(m_deleteHistoryButton, &QPushButton::clicked, collector,
-            [this, collector] { confirmDeleteHistory(collector); });
-    m_deleteHistoryButton->show();
+    m_collectReportsCheck->setEnabled(true);
 }
 
 void PskReporterMapDialog::confirmDeleteHistory(PathReportCollector* collector)

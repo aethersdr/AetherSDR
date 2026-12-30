@@ -48,10 +48,5 @@ QString pathReportsPath()
     return configDir() + QStringLiteral("/path-reports.db");
 }
 
-QString pathForecastWeightsPath()
-{
-    return configDir() + QStringLiteral("/path-forecast/weights.bin");
-}
-
 } // namespace SettingsPaths
 } // namespace AetherSDR

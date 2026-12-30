@@ -1,7 +1,6 @@
 #include "PathForecastController.h"
 
 #include "core/PathReportCollector.h"
-#include "core/SettingsPaths.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -50,7 +49,7 @@ PathForecastController::PathForecastController(QObject* parent)
     });
     m_historyTimer.setSingleShot(true);
     m_historyTimer.setInterval(kHistorySettle);
-    connect(&m_historyTimer, &QTimer::timeout, this, &PathForecastController::checkInputs);
+    connect(&m_historyTimer, &QTimer::timeout, this, &PathForecastController::startForecast);
 }
 
 PathForecastController::~PathForecastController()
@@ -85,7 +84,9 @@ void PathForecastController::setCollector(PathReportCollector* collector)
     m_collector = collector;
     if (collector != nullptr) {
         connect(collector, &PathReportCollector::historyChanged, this, [this](qint64 hour) {
-            if (m_active && hour < m_issueHour && !m_historyTimer.isActive()) {
+            if (hour == 0) {
+                startForecast();  // another callsign, or the history was deleted
+            } else if (m_active && hour < m_issueHour && !m_historyTimer.isActive()) {
                 m_historyTimer.start();
             }
         });
@@ -302,7 +303,7 @@ void PathForecastController::startForecast()
 void PathForecastController::prepareForecast(PathForecastHistory past)
 {
     run(m_forecastJob,
-        [weights = m_weights, path = SettingsPaths::pathForecastWeightsPath(),
+        [weights = m_weights, path = PathForecastWeights::installedPath(),
          station = m_station, power = m_powerDbm, past = std::move(past),
          issueHour = m_issueHour,
          solar = m_conditions.solar](const std::atomic_bool* canceled) {

@@ -119,7 +119,9 @@ QImage render(const QVector<float>& chances, int columns, int rows,
             for (int i = 0; i < 4; ++i) {
                 chance += across[x].weight[i] * line[across[x].cell[i]];
             }
-            const double level = std::clamp(chance / kFullChance, 0.0, 1.0);
+            const double level = std::isfinite(chance)
+                ? std::clamp(chance / kFullChance, 0.0, 1.0)
+                : 0.0;
             QRgba64 color = shade[static_cast<size_t>(std::lround(level * (kShades - 1)))];
             color.setAlpha(static_cast<quint16>(color.alpha() * shown));
             out[x] = color.premultiplied().toArgb32();

@@ -113,7 +113,7 @@ public:
     static QString cell(int row, qint64 hour, std::optional<double> chance);
     static Headline headline(const PathForecastTable& table, const QString& place);
     // Why there is nothing to show; empty when there is.
-    static QString problem(PathForecastState state, const QString& weightsPath);
+    static QString problem(PathForecastState state);
     // What is wrong with the saved history; empty if nothing is.
     static QString file(const PathReportFile& file);
     static QString learning(const PathForecastLearning& learning, qint64 issueHour);

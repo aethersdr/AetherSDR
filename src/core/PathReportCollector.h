@@ -72,6 +72,7 @@ private:
     PskReporterClient* m_client;
     QTimer m_saveTimer;
     QTimer m_minuteTimer;
+    QTimer m_pruneTimer;  // also while collection is off
     QString m_callsign;
     bool m_enabled{false};
     bool m_transmitting{false};

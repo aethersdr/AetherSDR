@@ -137,6 +137,19 @@ private:
     sqlite3* m_db{nullptr};
 };
 
+bool deleteBefore(sqlite3* db, qint64 firstHour)
+{
+    for (const char* sql : {"DELETE FROM reports WHERE hour < ?1",
+                            "DELETE FROM coverage WHERE hour < ?1"}) {
+        Statement old(db, sql);
+        old.bind(1, firstHour);
+        if (!old.run()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // SQLite's own file beside a database that was being written. It must follow a
 // renamed or deleted database, or SQLite would apply it to the next one.
 QString journalOf(const QString& path)
@@ -351,6 +364,54 @@ void PathReportStore::prune(qint64 nowEpochSeconds)
     drop(m_unsavedCoverage, [](const auto& entry) { return entry.first.hour; });
 }
 
+QStringList PathReportStore::damagedFiles() const
+{
+    const QFileInfo info(m_filePath);
+    QStringList paths;
+    const QStringList names = info.dir().entryList(
+        {info.fileName() + QStringLiteral(".damaged-*")}, QDir::Files | QDir::Hidden);
+    for (const QString& name : names) {
+        paths << info.dir().filePath(name);
+    }
+    return paths;
+}
+
+bool PathReportStore::pruneFiles(qint64 nowEpochSeconds, QString* error)
+{
+    const qint64 firstHour = nowEpochSeconds / kSecondsPerHour - m_retentionDays * 24;
+    bool pruned = true;
+    // Renaming keeps a file's time, so this is when it was last written.
+    for (const QString& path : damagedFiles()) {
+        QFile file(path);
+        if (QFileInfo(path).lastModified().toSecsSinceEpoch() < firstHour * kSecondsPerHour
+            && !file.remove()) {
+            pruned = false;
+            setError(error, file.errorString());
+        }
+    }
+    if (!QFile::exists(m_filePath)) {
+        return pruned;
+    }
+    Database db(m_filePath, SQLITE_OPEN_READWRITE);
+    if (!db.isOpen() || db.version() != kSchemaVersion) {
+        return pruned;  // load() and save() say what is wrong with it
+    }
+    {
+        Statement old(db.get(), "SELECT EXISTS(SELECT 1 FROM reports WHERE hour < ?1)"
+                                " OR EXISTS(SELECT 1 FROM coverage WHERE hour < ?1)");
+        old.bind(1, firstHour);
+        if (old.step() == SQLITE_ROW && old.number(0) == 0) {
+            return pruned;
+        }
+    }
+    if (!db.exec("PRAGMA secure_delete=ON") || !db.exec("BEGIN IMMEDIATE")
+        || !deleteBefore(db.get(), firstHour) || !db.exec("COMMIT")) {
+        setError(error, db.error());
+        return false;
+    }
+    return pruned;
+}
+
 bool PathReportStore::clear(QString* error)
 {
     m_records.clear();
@@ -377,11 +438,7 @@ bool PathReportStore::clear(QString* error)
             doomed << m_filePath << journalOf(m_filePath);
         }
     }
-    const QStringList kept = info.dir().entryList(
-        {info.fileName() + QStringLiteral(".damaged-*")}, QDir::Files | QDir::Hidden);
-    for (const QString& name : kept) {
-        doomed << info.dir().filePath(name);
-    }
+    doomed << damagedFiles();
     bool gone = true;
     for (const QString& path : doomed) {
         QFile file(path);
@@ -580,13 +637,8 @@ bool PathReportStore::writeRows(sqlite3* db) const
             return false;
         }
     }
-    for (const char* sql : {"DELETE FROM reports WHERE hour < ?1",
-                            "DELETE FROM coverage WHERE hour < ?1"}) {
-        Statement old(db, sql);
-        old.bind(1, m_firstHour);
-        if (!old.run()) {
-            return false;
-        }
+    if (!deleteBefore(db, m_firstHour)) {
+        return false;
     }
     Statement excess(db, "DELETE FROM reports WHERE rowid IN (SELECT rowid FROM reports"
                          " ORDER BY hour DESC LIMIT -1 OFFSET ?1)");

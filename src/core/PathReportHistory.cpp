@@ -57,6 +57,16 @@ void PathReportHistory::addCoverage(const PathCoverage& coverage, qint64 nowEpoc
     });
 }
 
+void PathReportHistory::pruneFiles()
+{
+    m_thread.start([this] {
+        QString error;
+        if (!m_store.pruneFiles(QDateTime::currentSecsSinceEpoch(), &error)) {
+            qCWarning(lcPathReportFile) << "could not delete old reports:" << error;
+        }
+    });
+}
+
 QFuture<bool> PathReportHistory::clear()
 {
     return post([this] {
