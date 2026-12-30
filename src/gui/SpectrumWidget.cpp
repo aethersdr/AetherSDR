@@ -2954,8 +2954,8 @@ void SpectrumWidget::loadSettings()
     m_extendedTnf = DisplaySettings::extendedTnf();
     m_threeDSliceDepth = DisplaySettings::threeDSliceDepth();
 
-    // Background image — bundled default follows the active theme (2027 Silk Wave
-    // on AetherSDR 2027, legacy logo on AetherSDR 2026); "none" = explicitly cleared.
+    // Background image — bundled default follows the active theme (Canon Light
+    // Minimal on AetherSDR 2027, legacy logo on AetherSDR 2026); "none" = explicitly cleared.
     // Custom user paths and explicit overrides are always preserved untouched.
     const QString defaultBgPath = activeBundledDefaultBackground(this);
     QString bgPath = s.value(settingsKey("BackgroundImage"), defaultBgPath).toString();
