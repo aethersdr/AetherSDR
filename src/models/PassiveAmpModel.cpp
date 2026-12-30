@@ -620,10 +620,14 @@ void PassiveAmpModel::bindIfUnbound()
 void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
 {
     PassiveAmpConfig next = config;
-    const bool presetChanged = next.presetId != m_config.presetId;
+    // A changed preset or feedback path figure drops every band's learned gain:
+    // the path figures turn the reading into watts, so they taught it.
+    const bool dropAll = next.presetId != m_config.presetId
+        || next.feedbackPortLossDb != m_config.feedbackPortLossDb
+        || next.samplerCouplingDb != m_config.samplerCouplingDb;
     for (const QString& band : passiveAmpBandKeys()) {
         const PassiveAmpGain stored = next.storedGainForBand(band);
-        if (presetChanged || stored != m_config.storedGainForBand(band) || !next.coversBand(band)
+        if (dropAll || stored != m_config.storedGainForBand(band) || !next.coversBand(band)
             || stored.source == PassiveAmpGainSource::User) {
             next.learnedGain.remove(band);
             m_pendingLearned.remove(band);

@@ -707,8 +707,8 @@ With the figures entered, the measured output also teaches the gain: after
 a few steady readings on a band, the estimate uses that band's **measured**
 gain, saved with its date when the transmission ends. The preset's or
 datasheet gain is kept beside it, readings more than 6 dB from that figure
-are not used, and changing that gain or the preset discards what was
-learned. A gain you entered yourself is never replaced, and readings taken
+are not used, and changing that gain, the preset, the feedback port loss or
+the sampler coupling discards what was learned. A gain you entered yourself is never replaced, and readings taken
 while the drive is above the maximum input, near the maximum output or
 falling are not used.
 
