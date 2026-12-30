@@ -254,8 +254,9 @@ commands. Create a new instance to restart discovery.
     it applies in; a feature that applies in no mode is omitted.
   - Optional `receiveAudioPlayout`: `prefillMs` and `bufferCapMs`, the host
     playback prefill and queue cap the backend asks for on the primary receive
-    PCM queue. Null means host defaults. On Linux, an active Flex session
-    requests an 80 ms prefill on LAN and SmartLink with a 100 ms cap.
+    PCM queue. Null means host defaults. An active Flex session requests
+    up to 90 ms of prefill on LAN and SmartLink. A zero `bufferCapMs` leaves
+    the user's cap in effect, with one 10 ms drain interval of headroom.
     Networked Icom LAN sessions request 200 and 400 ms. This timing
     metadata grants no control.
   - Optional `radioSpeakerControl`: `authority` only, for

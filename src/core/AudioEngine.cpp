@@ -146,7 +146,7 @@ constexpr qint64 kTxPostChainEmitMinIntervalMs = 8;
 constexpr qint64 kRxPostChainEmitMinIntervalMs = 8;
 constexpr int kAutomationAudioCaptureMaxDurationMs = 15000;
 constexpr qsizetype kAutomationAudioCaptureMaxBytes = 64 * 1024 * 1024;
-constexpr qint64 kLineOutDrainIntervalMs = 10;
+constexpr int kRxDrainIntervalMs = 10;
 constexpr qint64 kLineOutMaxDrainCatchUpMs = 50;
 // WDSP/Thetis runs EMNR at 4096/4 with 48 kHz DSP audio. Geometry sweeps at
 // AetherSDR's 24 kHz RX DSP rate show that 1024/4 is the better tradeoff for
@@ -864,11 +864,22 @@ void AudioEngine::setRxBufferCapMs(int ms)
     updateSpeakerBudget();
 }
 
+int AudioEngine::receiveJitterPrefillMs() const
+{
+    const int target = m_rxJitterPrefillMs.load();
+    if (m_rxJitterCapMs.load() > 0) {
+        return target;
+    }
+    // With no transport cap, leave one drain interval of room for the
+    // batch that crosses the threshold, even after a live cap reduction.
+    return std::min(target, m_rxBufferCapMs.load() - kRxDrainIntervalMs);
+}
+
 void AudioEngine::setReceiveJitterBuffer(int prefillMs, int bufferCapMs)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
     const int target = std::clamp(prefillMs, 0, 1000);
-    const int cap = target > 0 ? std::clamp(bufferCapMs, target, 1000) : 0;
+    const int cap = target > 0 && bufferCapMs > 0 ? std::clamp(bufferCapMs, target, 1000) : 0;
     if (m_rxJitterPrefillMs.exchange(target) != target) {
         m_rxJitterPrebuffering.store(target > 0);
     }
@@ -2037,7 +2048,7 @@ AudioEngine::AudioEngine(QObject* parent)
     // with virtual audio routers like Voicemeeter).
     m_rxTimer = new QTimer(this);
     m_rxTimer->setTimerType(Qt::PreciseTimer);
-    m_rxTimer->setInterval(10);
+    m_rxTimer->setInterval(kRxDrainIntervalMs);
     m_lineOutDrainClock.start();
     connect(m_rxTimer, &QTimer::timeout, this, [this]() {
         const qint64 elapsedDrainMs = m_lineOutDrainClock.restart();
@@ -2048,8 +2059,8 @@ AudioEngine::AudioEngine(QObject* parent)
                                     std::memory_order_release);
         if (!deviceRunning) {
             if (m_lineOutCaptureEnabled) {
-                const int drainMs = static_cast<int>(std::clamp(
-                    elapsedDrainMs, kLineOutDrainIntervalMs,
+                const int drainMs = static_cast<int>(std::clamp<qint64>(
+                    elapsedDrainMs, kRxDrainIntervalMs,
                     kLineOutMaxDrainCatchUpMs));
                 drainRxAudio(audioBytesForMsAtRate(m_rxOutputRate.load(), drainMs));
             }
@@ -2193,7 +2204,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         m_rxPresentationPrebuffering.store(true,
                                            std::memory_order_relaxed);
     }
-    const int jitterPrefillMs = m_rxJitterPrefillMs.load();
+    const int jitterPrefillMs = receiveJitterPrefillMs();
     if (jitterPrefillMs > 0) {
         const qsizetype queuedBytes = m_rxBuffer.size() + queuedAudioBytes(m_rxPackets)
             + rawEquivalentAudioBytes(m_rxOutputBuffer.size()
@@ -2927,7 +2938,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     rx["buffer_peak_bytes"] = static_cast<double>(m_rxBufferPeakBytes.load());
     rx["buffer_peak_ms"] = m_rxBufferPeakMs.load();
     rx["underrun_count"] = static_cast<double>(m_rxBufferUnderrunCount.load());
-    rx["jitter_prefill_ms"] = m_rxJitterPrefillMs.load();
+    rx["jitter_prefill_ms"] = receiveJitterPrefillMs();
     rx["jitter_cap_ms"] = m_rxJitterCapMs.load();
     rx["jitter_prebuffering"] = m_rxJitterPrebuffering.load();
     QJsonObject presentation;

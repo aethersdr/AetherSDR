@@ -1504,6 +1504,7 @@ private:
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
     int mainRxBufferCapMs() const;
+    int receiveJitterPrefillMs() const;
     void updateSpeakerBudget();
     void clearMainPcmQueues();
     void resetMainPcmState(int producerRate);

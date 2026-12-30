@@ -911,15 +911,15 @@ void transitionsAndRejection()
           "replacement producer is accepted after prior lease revocation");
 }
 
-void speakerBurstRecovery()
+void speakerBurstRecovery(int capMs, int expectedPrefillMs)
 {
     constexpr int kRate = 24000;
     constexpr int kBlock = 128;
     constexpr qsizetype kPeriod = kRate / 50 * kFrameBytes;
-    constexpr int kPrefillMs = 80;
     Fixture fixture(kRate);
     fixture.engine.setRxBufferCapMs(100);
-    fixture.engine.setReceiveJitterBuffer(kPrefillMs, 100);
+    fixture.engine.setReceiveJitterBuffer(90, 0);
+    fixture.engine.setRxBufferCapMs(capMs);
     PcmProducer producer;
     producer.start(PcmPurpose::Speaker, -1, {kRate, PcmLayout::Stereo});
     for (int tick = 0; tick < 220; ++tick) {
@@ -928,10 +928,9 @@ void speakerBurstRecovery()
     check(fixture.engine.rxBufferUnderrunCount() == 0,
           "waiting for the first packet is not speaker starvation");
 
-    // Release a whole device period at a time. Keep one period queued
-    // during a 60 ms break in packet delivery.
-    constexpr int blocks = (kPrefillMs * kRate / 1000 + kBlock - 1) / kBlock;
-    constexpr qsizetype burst = blocks * kBlock * kFrameBytes;
+    // Release one device period at a time, through 80 ms at the default cap.
+    const int blocks = (expectedPrefillMs * kRate / 1000 + kBlock - 1) / kBlock;
+    const qsizetype burst = blocks * kBlock * kFrameBytes;
     const auto drain = [&](qsizetype queued) {
         AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine, burst - queued, queued);
     };
@@ -941,7 +940,7 @@ void speakerBurstRecovery()
         check(fixture.output.size() == (block + 1 == blocks ? burst : 0),
               "start only when enough complete stereo blocks are queued");
     }
-    for (int elapsed = 20; elapsed < kPrefillMs; elapsed += 20) {
+    for (int elapsed = 20; elapsed < expectedPrefillMs; elapsed += 20) {
         drain(burst - elapsed / 20 * kPeriod);
     }
     check(fixture.engine.rxBufferUnderrunCount() == 0,
@@ -959,7 +958,9 @@ void speakerBurstRecovery()
 
 void queueBudgetsAndDeviceTransitions()
 {
-    speakerBurstRecovery();
+    speakerBurstRecovery(50, 40);
+    speakerBurstRecovery(100, 90);
+    speakerBurstRecovery(400, 90);
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         fixture.engine.setReceiveJitterBuffer(200, 400);

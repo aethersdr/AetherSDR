@@ -283,24 +283,16 @@ private slots:
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         const auto lan = model.backend()->capabilities().receiveAudioPlayout;
-#ifdef Q_OS_LINUX
-        QVERIFY(lan);
-        QCOMPARE(lan->prefillMs, 80);
-        QCOMPARE(lan->bufferCapMs, 100);
-#else
-        QVERIFY(!lan);
-#endif
+        QVERIFY(lan.has_value());
+        QCOMPARE(lan->prefillMs, 90);
+        QCOMPARE(lan->bufferCapMs, 0);
         FlexWanSessionTestAccess::connect(model);
         QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
         FlexWanSessionTestAccess::connected(model, true);
         const auto wan = model.backend()->capabilities().receiveAudioPlayout;
-#ifdef Q_OS_LINUX
-        QVERIFY(wan);
-        QCOMPARE(wan->prefillMs, 80);
-        QCOMPARE(wan->bufferCapMs, 100);
-#else
-        QVERIFY(!wan);
-#endif
+        QVERIFY(wan.has_value());
+        QCOMPARE(wan->prefillMs, 90);
+        QCOMPARE(wan->bufferCapMs, 0);
         FlexWanSessionTestAccess::connected(model, false);
         QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
         FlexWanSessionTestAccess::finish(model);
