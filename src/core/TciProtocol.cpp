@@ -977,6 +977,7 @@ QString TciProtocol::cmdMicLevel(const QStringList& args, bool /*isSet*/)
     if (!m_model) return {};
     int lvl = 0;
     if (!argToInt(args, args.size() == 1 ? 0 : 1, lvl)) return {};
+    lvl = qBound(0, lvl, 100);  // echo what setMicLevel() will accept
     QMetaObject::invokeMethod(m_model, [model = m_model, lvl]() {
         model->transmitModel().setMicLevel(lvl);
     }, Qt::QueuedConnection);
@@ -1475,10 +1476,7 @@ QString TciProtocol::cmdVolume(const QStringList& args, bool /*isSet*/)
         : volumePercentFromDb(val);                          // spec dB
     m_pendingMasterVolume = pct;
 
-    // Echo in dB (round-tripped through the percent store so the echo
-    // matches what a subsequent GET would return).
-    m_pendingNotification =
-        QStringLiteral("volume:%1;").arg(volumeDbFromPercent(pct));
+    // No notification here: applying the level broadcasts `volume:N;`.
     return {};
 }
 

@@ -2131,21 +2131,18 @@ void TciServer::onTextMessage(const QString& msg)
             handleKeyerRequest(ws, *request);
         }
 
-        // If the command changed radio state, broadcast to all other clients
-        QString notification = client.protocol->pendingNotification();
+        // A SET that changed state is confirmed to every client, the sender
+        // included (docs/architecture/tci-routing-ordering.md).
+        const QString notification = client.protocol->pendingNotification();
         if (!notification.isEmpty()) {
-            for (auto& cs : m_clients) {
-                if (cs.socket != ws) {
-                    sendClientText(cs.socket, notification);
-                }
-            }
+            broadcast(notification);
         }
 
         // Master volume SET — TciProtocol owns only RadioModel, so it can't
         // touch AudioEngine directly. It stashes the requested level and we
         // forward to MainWindow via signal, mirroring the title bar slider's
-        // signal path. The notification (`volume:N;`) was already echoed
-        // above to the requesting client and broadcast to others.
+        // signal path. `volume:N;` goes to every client from there, through
+        // broadcastMasterVolume().
         int mvol = client.protocol->pendingMasterVolume();
         if (mvol >= 0) emit masterVolumeRequested(mvol);
 
