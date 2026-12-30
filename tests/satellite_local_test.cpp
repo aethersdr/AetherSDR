@@ -2,6 +2,7 @@
 // Real, public element sets (24 Dec 2026) and a made-up station.
 #define _USE_MATH_DEFINES
 #include <cmath>
+#include <limits>
 #include "core/MaidenheadLocator.h"
 #include "core/SatelliteElementsStore.h"
 #include "core/SatelliteLocal.h"
@@ -433,6 +434,15 @@ void testPublishedVectors()
           {120.0, -3935.69800083, 409.10980837, 5471.33577327, -3.374784183, -6.635211043, -1.942056221},
           {1440.0, -2777.14682335, -5663.16031708, -2462.54889123, 4.915493146, 0.123328992, -5.896495091},
           {2880.0, 1159.27802897, 5056.60175495, 4353.49418579, -5.968060341, -2.314790406, 4.230722669}}},
+        // Perigee 127 km: the only one of the three to reach the low-perigee
+        // branches (under 220 km, and under 156 km).
+        {"28350",
+         "1 28350U 04020A   06167.21788666  .16154492  76267-5  18678-3 0  8894",
+         "2 28350  64.9977 345.6130 0024870 260.7578  99.9590 16.47856722116490",
+         {{0.0, 6333.08123128, -1580.82852326, 90.69355720, 0.714634423, 3.224246550, 7.083128132},
+          {120.0, -3990.93845855, 3052.98341907, 4155.32700629, -5.909006188, -0.876307966, -5.039131404},
+          {720.0, -446.42460916, 2932.28872588, 5759.19389757, -7.561000245, 1.550975493, -1.374970885},
+          {1440.0, -4527.90871828, -723.29199041, -4527.44608319, 5.121674217, -3.909895427, -4.500218556}}},
     };
     for (const Case& c : cases) {
         satcore::Elements el{};
@@ -457,6 +467,72 @@ void testPublishedVectors()
               ran && worstKm < 1e-5 && worstKmS < 1e-8,
               QStringLiteral("worst %1 km, %2 km/s").arg(worstKm, 0, 'g', 3).arg(worstKmS, 0, 'g', 3));
     }
+}
+
+// The pass search must end whatever it is handed, and elements are only
+// good near their date.
+void testLimits()
+{
+    satcore::Orbit iss{};
+    const QVector<satcore::Elements> real = SatelliteLocal::parseElements(kTle).sets;
+    const bool ready = !real.isEmpty() && satcore::initOrbit(real[0], iss) == satcore::Fault::None;
+    const satcore::Station pole{89.0, 0.0, 0.0};        // an ISS-like orbit never rises here
+    const double from = ready ? real[0].epochUnix : 0.0;
+    const double nan = std::nan("");
+    const double inf = std::numeric_limits<double>::infinity();
+    satcore::Pass pass{};
+    bool refused = ready;
+    for (double hours : {nan, inf, -inf, 0.0, -5.0}) {
+        refused = refused && !satcore::nextPass(iss, pole, from, 5.0, hours, pass);
+    }
+    refused = refused && !satcore::nextPass(iss, pole, nan, 5.0, 24.0, pass)
+        && !satcore::nextPass(iss, pole, inf, 5.0, 24.0, pass) && !satcore::nextPass(iss, pole, from, nan, 24.0, pass);
+    check("a pass search with a NaN, infinite, zero or negative span ends, with no pass", refused);
+    check("and a search of a million hours is cut to ten days", ready && !satcore::nextPass(iss, pole, from, 5.0, 1.0e6, pass));
+
+    SatelliteLocal local;
+    local.setList(SatelliteLocal::parseList(kList));
+    local.setElements(SatelliteLocal::parseElements(kTle));
+    local.setStation(SatelliteLocal::parseStation(QStringLiteral("FN20xa")));
+    const int day = static_cast<int>(local.passes(kNow, 5.0, 24.0).passes.size());
+    check("a pass list for a NaN, infinite or negative number of hours is empty",
+          day > 0 && local.passes(kNow, 5.0, nan).passes.isEmpty() && local.passes(kNow, 5.0, inf).passes.isEmpty()
+              && local.passes(kNow, 5.0, -1.0).passes.isEmpty() && local.passes(kNow, nan, 24.0).passes.isEmpty());
+
+    // Element age. The sets are dated 24 December 2026.
+    const double epoch = real.isEmpty() ? 0.0 : real[0].epochUnix;
+    check("elements are used up to 30 days old and a day ahead, no further",
+          SatelliteLocal::elementsUsableAt(epoch, epoch + 29 * 86400.0) && !SatelliteLocal::elementsUsableAt(epoch, epoch + 31 * 86400.0)
+              && SatelliteLocal::elementsUsableAt(epoch, epoch - 0.5 * 86400.0) && !SatelliteLocal::elementsUsableAt(epoch, epoch - 2 * 86400.0)
+              && !SatelliteLocal::elementsUsableAt(nan, epoch));
+    const SatPassList late = local.passes(kNow.addDays(40), 5.0, 24.0);
+    check("forty days on there are no passes, and the list says which satellites are out of date",
+          late.passes.isEmpty() && !late.outOfDate.isEmpty() && local.passes(kNow, 5.0, 24.0).outOfDate.isEmpty(),
+          late.outOfDate.join(' '));
+    const QString key = local.passes(kNow, 5.0, 24.0).passes.value(0).key;
+    check("nor a Doppler figure", local.live(key, kNow).has_value() && !local.live(key, kNow.addDays(40)).has_value());
+    check("a satellite is found whatever the case of its key", local.live(key.toLower(), kNow).has_value());
+
+    // The same satellite twice: a good set, and one dated ten years ahead.
+    SatelliteLocal::ElementFile two;
+    two.sets = real;
+    for (satcore::Elements future : real) {
+        future.epochUnix += 3650 * 86400.0;
+        two.sets.append(future);
+    }
+    local.setElements(two);
+    const SatPassList both = local.passes(kNow, 5.0, 24.0);
+    check("a set dated years ahead does not displace a good one",
+          both.passes.size() == day && both.outOfDate.isEmpty() && both.newestEpoch.isValid()
+              && std::abs(both.newestEpoch.secsTo(kNow)) < 30 * 86400,
+          QStringLiteral("%1 passes, was %2").arg(both.passes.size()).arg(day));
+
+    const QStringList rows = QString::fromLatin1(kCsv).split('\n');
+    QString head = rows[0];
+    head.replace(QStringLiteral("BSTAR"), QStringLiteral("B_STAR"));
+    const auto broken = SatelliteLocal::parseElements((head + '\n' + rows.mid(1).join('\n')).toLatin1());
+    check("a CSV file with a column missing reports its rows as not read",
+          broken.sets.isEmpty() && broken.rejected == 5, QString::number(broken.rejected));
 }
 
 void testShippedList()
@@ -590,6 +666,24 @@ void testStore()
         write(restarted.triedPathFor(sources[0]), "2999-01-01T00:00:00Z\n");
         check("a record of a try in the future is not believed", restarted.dueSources(now.addSecs(600)).size() == 1);
     }
+    {
+        // A folder that cannot be written must not make the store forget a
+        // refusal, or download a good file again every half hour.
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        SatelliteElementsStore nowhere;
+        nowhere.setFolder(QStringLiteral("Z:/no/such/folder/\\?*|"));
+        nowhere.noteRefused(sources.last(), 403);
+        check("a refusal that cannot be written is still remembered for this run",
+              nowhere.refused(sources.last()) && !nowhere.refused(sources.first()));
+        QTemporaryDir empty;
+        SatelliteElementsStore unsaved;
+        unsaved.setFolder(empty.path());
+        unsaved.noteReceived(sources[0], now);
+        const auto due = unsaved.dueSources(now.addSecs(3600));
+        check("elements that arrived but could not be saved are not asked for again an hour later",
+              due.size() == sources.size() - 1 && due.value(0).name != sources[0].name);
+        check("but are after twelve hours", unsaved.dueSources(now.addSecs(13 * 3600)).size() == sources.size());
+    }
     check("CelesTrak is asked for CSV", std::all_of(sources.begin(), sources.end(), [](const auto& s) {
               return !s.url.host().contains("celestrak") || (s.url.query().contains("FORMAT=csv") && s.suffix == "csv");
           }));
@@ -647,6 +741,7 @@ int main(int argc, char** argv)
     testPassInProgress();
     testLive();
     testPublishedVectors();
+    testLimits();
     testShippedList();
     testStore();
     std::printf("satellite_local_test: %s (%d failed)\n", g_failed ? "FAILED" : "all checks passed", g_failed);

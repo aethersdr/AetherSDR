@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimeZone>
@@ -132,7 +133,7 @@ QVector<SatListEntry> SatelliteLocal::parseList(const QByteArray& json, QString*
     }
     const QJsonArray array = doc.isArray() ? doc.array() : doc.object().value("satellites").toArray();
     QVector<SatListEntry> list;
-    QStringList seen;
+    QSet<QString> seen;     // lower case: a user file may hold very many entries
     for (const QJsonValue& value : array) {
         const QJsonObject o = value.toObject();
         SatListEntry e;
@@ -140,10 +141,10 @@ QVector<SatListEntry> SatelliteLocal::parseList(const QByteArray& json, QString*
         if (e.key.isEmpty()) {
             return fail(tr("The satellite list has an entry with no key"));
         }
-        if (seen.contains(e.key, Qt::CaseInsensitive)) {
+        if (seen.contains(e.key.toLower())) {
             return fail(tr("The satellite list has %1 twice").arg(e.key));
         }
-        seen.append(e.key);
+        seen.insert(e.key.toLower());
         e.display = o.value("display").toString(e.key).simplified().left(24);
         e.elementsName = o.value("tle").toString().simplified();
         e.catalog = o.value("catalog").toInt();
@@ -225,6 +226,13 @@ SatelliteLocal::ElementFile SatelliteLocal::parseElements(const QByteArray& data
                                   column("ARG_OF_PERICENTER"), column("MEAN_ANOMALY"), column("BSTAR"),
                                   column("NORAD_CAT_ID")};
             const bool complete = std::all_of(std::begin(cols), std::end(cols), [](int c) { return c >= 0; });
+            if (!complete) {
+                // A column is missing: no row can be read. Say so in the count
+                // rather than report an empty file with nothing wrong.
+                for (int i = 1; i < lines.size() && out.rejected < kMaxSets; ++i) {
+                    out.rejected += lines.at(i).trimmed().isEmpty() ? 0 : 1;
+                }
+            }
             for (int i = 1; complete && i < lines.size() && out.sets.size() < kMaxSets; ++i) {
                 if (lines.at(i).trimmed().isEmpty()) {
                     continue;
@@ -350,7 +358,7 @@ void SatelliteLocal::rebuild()
         // The catalogue number is the identity. Without one, the name: exactly
         // as the element file has it, or failing that its beginning ("RS-44"
         // for "RS-44 & BREEZE-KM R/B"). Among several sets, the newest wins.
-        const satcore::Elements* best = nullptr;
+        QVector<const satcore::Elements*> found;
         int bestRank = 0;
         for (const satcore::Elements& el : m_file.sets) {
             int rank = 0;
@@ -361,18 +369,33 @@ void SatelliteLocal::rebuild()
                 rank = name.compare(entry.elementsName, Qt::CaseInsensitive) == 0 ? 2
                     : name.startsWith(entry.elementsName, Qt::CaseInsensitive) ? 1 : 0;
             }
-            if (rank > 0 && (!best || rank > bestRank || (rank == bestRank && el.epochUnix > best->epochUnix))) {
-                best = &el;
+            if (rank > bestRank) {
+                found.clear();
                 bestRank = rank;
             }
+            if (rank > 0 && rank == bestRank) {
+                found.append(&el);
+            }
         }
+        // Newest first. All of them are kept (a handful: one a source), so
+        // that a set dated in the future cannot displace a good one; which is
+        // used is decided against the clock when a pass is asked for.
+        std::sort(found.begin(), found.end(), [](const satcore::Elements* a, const satcore::Elements* b) {
+            return a->epochUnix > b->epochUnix;
+        });
         Known known;
         known.entry = entry;
-        if (!best || satcore::initOrbit(*best, known.orbit) != satcore::Fault::None) {
+        for (const satcore::Elements* el : found) {
+            satcore::Orbit orbit{};
+            if (known.orbits.size() < 8 && satcore::initOrbit(*el, orbit) == satcore::Fault::None) {
+                known.orbits.append(orbit);
+            }
+        }
+        if (known.orbits.isEmpty()) {
             m_withoutOrbit.append(entry.key);
             continue;
         }
-        newest = std::max(newest, best->epochUnix);
+        newest = std::max(newest, known.orbits.first().el.epochUnix);
         m_known.append(known);
     }
     if (newest > 0.0) {
@@ -397,21 +420,47 @@ QString SatelliteLocal::notReady() const
     return {};
 }
 
+bool SatelliteLocal::elementsUsableAt(double epochUnix, double unixNow)
+{
+    const double age = unixNow - epochUnix;     // NaN fails both comparisons
+    return age <= kMaxElementAgeDays * 86400.0 && age >= -kMaxElementAheadDays * 86400.0;
+}
+
+const satcore::Orbit* SatelliteLocal::usableOrbit(const Known& known, double unixNow)
+{
+    for (const satcore::Orbit& orbit : known.orbits) {
+        if (elementsUsableAt(orbit.el.epochUnix, unixNow)) {
+            return &orbit;
+        }
+    }
+    return nullptr;
+}
+
 SatPassList SatelliteLocal::passes(const QDateTime& now, double minElDeg, double hours) const
 {
     SatPassList state;
     state.at = now.toUTC();
-    state.newestEpoch = m_newestEpoch;
-    if (!notReady().isEmpty()) {
+    if (!notReady().isEmpty() || !now.isValid() || !std::isfinite(minElDeg) || !std::isfinite(hours)
+        || !(hours > 0.0)) {
+        state.newestEpoch = m_newestEpoch;
         return state;
     }
+    hours = std::min(hours, kMaxHours);
     const double from = unixOf(now);
     const double until = from + hours * 3600.0;
+    double newestUsed = 0.0;
     for (const Known& known : m_known) {
+        const satcore::Orbit* usable = usableOrbit(known, from);
+        if (!usable) {
+            state.outOfDate.append(known.entry.key);
+            continue;
+        }
+        const satcore::Orbit& orbit = *usable;
+        newestUsed = std::max(newestUsed, orbit.el.epochUnix);
         double t = from;
         for (int n = 0; n < kMaxPassesPerSatellite && t < until; ++n) {
             satcore::Pass found{};
-            if (!satcore::nextPass(known.orbit, *m_station, t, minElDeg, (until - t) / 3600.0, found)
+            if (!satcore::nextPass(orbit, *m_station, t, minElDeg, (until - t) / 3600.0, found)
                 || found.aosUnix >= until) {
                 break;
             }
@@ -440,7 +489,7 @@ SatPassList SatelliteLocal::passes(const QDateTime& now, double minElDeg, double
             for (int i = 0; i < kTrackPoints; ++i) {
                 const double at = found.aosUnix + (found.losUnix - found.aosUnix) * i / (kTrackPoints - 1);
                 satcore::Look where{};
-                if (satcore::look(known.orbit, *m_station, at, where) == satcore::Fault::None) {
+                if (satcore::look(orbit, *m_station, at, where) == satcore::Fault::None) {
                     p.track.append(QPointF(where.azDeg, where.elDeg));
                 }
             }
@@ -449,6 +498,9 @@ SatPassList SatelliteLocal::passes(const QDateTime& now, double minElDeg, double
             }
             t = found.losUnix + 60.0;
         }
+    }
+    if (newestUsed > 0.0) {
+        state.newestEpoch = timeOf(newestUsed);    // of the sets these passes came from
     }
     std::stable_sort(state.passes.begin(), state.passes.end(),
                      [](const SatPass& a, const SatPass& b) { return a.aos < b.aos; });
@@ -461,11 +513,13 @@ std::optional<SatLive> SatelliteLocal::live(const QString& key, const QDateTime&
         return std::nullopt;
     }
     for (const Known& known : m_known) {
-        if (known.entry.key != key) {
+        if (known.entry.key.compare(key, Qt::CaseInsensitive) != 0) {     // as the list merge compares
             continue;
         }
+        // No frequency from a set that is out of date: it would be wrong by kHz.
+        const satcore::Orbit* orbit = usableOrbit(known, unixOf(now));
         satcore::Look where{};
-        if (satcore::look(known.orbit, *m_station, unixOf(now), where) != satcore::Fault::None) {
+        if (!orbit || satcore::look(*orbit, *m_station, unixOf(now), where) != satcore::Fault::None) {
             return std::nullopt;
         }
         const double downRest = (known.entry.downKhz > 0.0 ? known.entry.downKhz : known.entry.rxKhz) * 1000.0;

@@ -88,7 +88,9 @@ struct Pass {
 };
 
 // The first pass that reaches minElDeg and ends after fromUnix, looking no
-// further ahead than searchHours. Returns false if there is none.
+// further ahead than searchHours (at most kMaxSearchHours). Returns false if
+// there is none, or if a time, the limit or the hours is not a finite number.
+constexpr double kMaxSearchHours = 240.0;
 bool nextPass(const Orbit& orbit, const Station& station, double fromUnix,
               double minElDeg, double searchHours, Pass& out);
 

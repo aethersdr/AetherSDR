@@ -1,6 +1,10 @@
-// See satcore.h. The SGP4 here follows Vallado, Crawford, Hujsak and Kelso,
-// "Revisiting Spacetrack Report #3" (2006), near-earth part, WGS-72 constants,
-// which is what two-line elements are fitted to.
+// See satcore.h. The SGP4 here is a port of the near-earth part of the
+// reference C++ code (sgp4init, sgp4) that accompanies Vallado, Crawford,
+// Hujsak and Kelso, "Revisiting Spacetrack Report #3", AIAA 2006-6753,
+// https://celestrak.org/publications/AIAA/2006-6753/ . It keeps that code's
+// names and constants (WGS-72, which is what two-line elements are fitted
+// to). The element reading, look angles, Doppler and pass search are
+// AetherSDR's. See THIRD_PARTY_LICENSES.
 #include "satcore.h"
 
 #include <cmath>
@@ -193,7 +197,6 @@ Fault initOrbit(const Elements& el, Orbit& o)
     if (!(el.ecc >= 0.0 && el.ecc < 1.0) || !(el.meanMotionRadMin > 0.0)) {
         return Fault::BadElements;
     }
-    if (kTwoPi / el.meanMotionRadMin >= 225.0) { return Fault::DeepSpace; }
     o.el = el;
     const double ecco = el.ecc;
     const double x2o3 = 2.0 / 3.0;
@@ -212,6 +215,8 @@ Fault initOrbit(const Elements& el, Orbit& o)
     const double adel = ak * (1.0 - del * del - del * (1.0 / 3.0 + 134.0 * del * del / 81.0));
     del = d1 / (adel * adel);
     o.no = el.meanMotionRadMin / (1.0 + del);
+    // The 225-minute limit is on the model's own mean motion, as in the reference code.
+    if (!(o.no > 0.0) || kTwoPi / o.no >= 225.0) { return Fault::DeepSpace; }
     o.ao = std::pow(kXke / o.no, x2o3);
     const double po = o.ao * omeosq;
     o.con42 = 1.0 - 5.0 * cosio2;
@@ -483,6 +488,13 @@ bool nextPass(const Orbit& o, const Station& st, double fromUnix, double minElDe
 {
     // 20 s steps: a pass that clears the limit for less than that is no use.
     const double step = 20.0;
+    // With a NaN or infinite end the search below would never stop for a
+    // satellite that does not rise.
+    if (!std::isfinite(fromUnix) || !std::isfinite(minElDeg) || !std::isfinite(searchHours)
+        || !(searchHours > 0.0)) {
+        return false;
+    }
+    if (searchHours > kMaxSearchHours) { searchHours = kMaxSearchHours; }
     const double end = fromUnix + searchHours * 3600.0;
     double prevT = fromUnix, prevEl = 0.0;
     if (!elevation(o, st, prevT, prevEl)) { return false; }

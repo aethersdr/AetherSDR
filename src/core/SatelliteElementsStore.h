@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QSet>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QString>
@@ -43,7 +44,10 @@ public:
     // be read is reported and leaves the shipped list as it is.
     static QVector<SatListEntry> listFrom(const QByteArray& shipped, const QByteArray& user,
                                           QString* userListError = nullptr);
-    QDateTime fetchedAt() const { return m_fetchedAt; }    // oldest source; invalid = never
+    // When the oldest copy was saved. Invalid while any source that has not
+    // refused has no copy. For showing the age; what is fetched is decided
+    // for each source by dueSources().
+    QDateTime fetchedAt() const { return m_fetchedAt; }
     QString lastError() const { return m_lastError; }
 
     // Reads the folder. Returns true if anything usable was there.
@@ -61,6 +65,9 @@ public:
     // restart does not ask again inside kRetryMinutes.
     void noteTried(const Source& source, const QDateTime& now);
     QString triedPathFor(const Source& source) const;
+    // Elements arrived from this source. Remembered for this run, so that a
+    // copy that cannot be saved is not downloaded again every kRetryMinutes.
+    void noteReceived(const Source& source, const QDateTime& now) { m_received.insert(source.name, now); }
     bool busy() const { return m_pending > 0; }
 
     // A body is accepted only if it holds at least this many readable sets:
@@ -100,6 +107,10 @@ private:
     SatelliteLocal::ElementFile m_elements;
     QDateTime m_fetchedAt;
     QHash<QString, QDateTime> m_tried;     // by source name: asked, this run
+    // Kept in memory as well as beside the cache, so that a folder that
+    // cannot be written does not make this run forget them.
+    QHash<QString, QDateTime> m_received;  // by source name: elements arrived, this run
+    QSet<QString> m_refusedNow;            // addresses that refused, this run
     QString m_lastError;
     int m_pending{0};
     bool m_gotNew{false};

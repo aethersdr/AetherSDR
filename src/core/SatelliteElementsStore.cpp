@@ -102,7 +102,13 @@ QVector<SatelliteElementsStore::Source> SatelliteElementsStore::dueSources(const
     }
     for (const Source& source : defaultSources()) {
         const QFileInfo copy(pathFor(source));
-        const QDateTime copyAt = copy.exists() ? copy.lastModified().toUTC() : QDateTime();
+        QDateTime copyAt = copy.exists() ? copy.lastModified().toUTC() : QDateTime();
+        // Elements that arrived this run count even if they could not be
+        // saved: asking again would not save them either.
+        const QDateTime received = m_received.value(source.name);
+        if (received.isValid() && (!copyAt.isValid() || received > copyAt)) {
+            copyAt = received;
+        }
         // The later of this run's try and the one a previous run recorded.
         QDateTime triedAt = m_tried.value(source.name);
         QFile record(triedPathFor(source));
@@ -123,6 +129,9 @@ QVector<SatelliteElementsStore::Source> SatelliteElementsStore::dueSources(const
 
 bool SatelliteElementsStore::refused(const Source& source) const
 {
+    if (m_refusedNow.contains(source.url.toString(QUrl::FullyEncoded))) {
+        return true;
+    }
     if (m_folder.isEmpty()) {
         return false;
     }
@@ -138,6 +147,7 @@ bool SatelliteElementsStore::refused(const Source& source) const
 
 void SatelliteElementsStore::noteRefused(const Source& source, int httpStatus)
 {
+    m_refusedNow.insert(source.url.toString(QUrl::FullyEncoded));
     if (m_folder.isEmpty()) {
         return;
     }
@@ -299,6 +309,7 @@ void SatelliteElementsStore::finished(const Source& source, QNetworkReply* reply
     } else if (outcome == Outcome::TryLater) {
         m_lastError = tr("%1 did not send orbit elements").arg(source.url.host());
     } else {
+        noteReceived(source, QDateTime::currentDateTimeUtc());
         QSaveFile file(pathFor(source));
         if (file.open(QIODevice::WriteOnly) && file.write(body) == body.size() && file.commit()) {
             m_gotNew = true;

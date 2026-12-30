@@ -58,6 +58,7 @@ struct SatPassList {
     QDateTime at;              // the time the passes were worked out for
     QDateTime newestEpoch;     // of the element sets used; invalid when there are none
     QVector<SatPass> passes;   // in order of rising
+    QStringList outOfDate;     // keys whose only element sets are too old, or dated ahead of `at'
 };
 
 // One satellite at one moment, as heard and as it must be sent to.
@@ -105,13 +106,24 @@ public:
     static constexpr int kTrackPoints = 61;
     static constexpr int kMaxPassesPerSatellite = 18;
     static constexpr int kMaxSets = 5000;
+    // Elements are a prediction that goes wrong with age: a month-old set can
+    // put a low satellite minutes out and its Doppler kHz out. A set dated
+    // ahead of the clock is a damaged file or a wrong clock.
+    static constexpr int kMaxElementAgeDays = 30;
+    static constexpr int kMaxElementAheadDays = 1;
+    static constexpr double kMaxHours = 240.0;      // longest pass list
+    // Pure: may a set with this epoch be used at `now`?
+    static bool elementsUsableAt(double epochUnix, double unixNow);
 
 private:
+    // One listed satellite with the element sets found for it, newest first.
     struct Known {
         SatListEntry entry;
-        satcore::Orbit orbit;
+        QVector<satcore::Orbit> orbits;
     };
     void rebuild();
+    // The newest set that is neither too old nor ahead of `unixNow`; null if none.
+    static const satcore::Orbit* usableOrbit(const Known& known, double unixNow);
 
     QVector<SatListEntry> m_list;
     ElementFile m_file;
