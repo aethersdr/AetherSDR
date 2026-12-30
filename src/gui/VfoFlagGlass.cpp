@@ -3,9 +3,11 @@
 #include "core/ThemeManager.h"
 
 #include <QFontMetricsF>
+#include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QRadialGradient>
 #include <QWidget>
 
@@ -54,6 +56,43 @@ void bloom(QPainter& p, const QPointF& at, double rx, double ry, const QColor& c
     p.setBrush(g);
     p.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0);
     p.restore();
+}
+
+// Deterministic static micro-frost grain tile (64x64), generated once per
+// process and tiled into the cached obsidian backdrop — zero per-frame cost.
+const QPixmap& frostGrainTile()
+{
+    static const QPixmap tile = [] {
+        constexpr int kSize = 64;
+        QImage img(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
+        quint64 rng = 0x9e3779b97f4a7c15ULL;
+        for (int y = 0; y < kSize; ++y) {
+            QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < kSize; ++x) {
+                rng ^= rng >> 12;
+                rng ^= rng << 25;
+                rng ^= rng >> 27;
+                const quint64 v = rng * 0x2545F4914F6CDD1DULL;
+                const int lum = static_cast<int>((v >> 56) & 0xff);
+                const int alpha = (lum > 128) ? ((lum - 128) / 8) : 0;
+                const int c = qRound(210.0 * alpha / 255.0);
+                const int b = qRound(255.0 * alpha / 255.0);
+                row[x] = qRgba(c, qRound(232.0 * alpha / 255.0), b, alpha);
+            }
+        }
+        return QPixmap::fromImage(img);
+    }();
+    return tile;
+}
+
+QColor blendRgb(const QColor& base, const QColor& tint, double t)
+{
+    const double k = std::clamp(t, 0.0, 1.0);
+    return QColor::fromRgbF(
+        static_cast<float>(std::lerp(base.redF(), tint.redF(), k)),
+        static_cast<float>(std::lerp(base.greenF(), tint.greenF(), k)),
+        static_cast<float>(std::lerp(base.blueF(), tint.blueF(), k)),
+        1.0f);
 }
 
 }  // namespace
@@ -183,6 +222,116 @@ void paintRim(QPainter& p, const QRectF& rect, const Palette& c, const QColor& s
     seam(6.0, 0.24);
     seam(2.0, 1.0);
     p.restore();
+}
+
+void paintObsidianCard(QPainter& p, const QRectF& rect, const Palette& c,
+                       ObsidianVariant variant, const QColor& slice, Edge edge,
+                       bool onAir, bool collapsed)
+{
+    const QRectF r = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+    if (r.width() <= 1.0 || r.height() <= 1.0) {
+        return;
+    }
+
+    p.setRenderHint(QPainter::Antialiasing, true);
+    constexpr double radius = 6.0;
+    const QPainterPath cardPath = rounded(r, radius);
+
+    // Derive obsidian surface colors from the active theme's vfoFlag palette so
+    // custom theme overrides apply seamlessly across all 5 VFO flag styles.
+    const bool frosted = (variant == ObsidianVariant::Frosted);
+    const bool anchored = (variant == ObsidianVariant::AnchoredEdge);
+    const double topAlpha = frosted ? 0.89 : (anchored ? 0.80 : 0.72);
+    const double botAlpha = frosted ? 0.93 : (anchored ? 0.86 : 0.80);
+
+    const QColor baseTop = onAir ? blendRgb(c.glassTop, c.tx, 0.16)
+                                 : blendRgb(c.glassTop, c.light, frosted ? 0.09 : 0.04);
+    const QColor baseBot = onAir ? blendRgb(c.glassBottom, c.tx, 0.10)
+                                 : c.glassBottom;
+
+    p.save();
+    p.setClipPath(cardPath);
+
+    // 1. Vertical smoked-obsidian glass fill.
+    QLinearGradient body(r.topLeft(), r.bottomLeft());
+    body.setColorAt(0.0, withAlpha(baseTop, topAlpha));
+    body.setColorAt(1.0, withAlpha(baseBot, botAlpha));
+    p.fillRect(r, body);
+
+    // 2. Variant-specific internal light / frost sheen.
+    const QColor accent = onAir ? c.tx : c.light;
+    const QColor accentHot = onAir ? c.txHot : c.lightHot;
+    if (frosted) {
+        // Pre-baked micro-frost grain + subtle diagonal satin glass sheen.
+        p.drawTiledPixmap(r, frostGrainTile());
+        QLinearGradient sheen(r.topLeft(), r.bottomRight());
+        sheen.setColorAt(0.0, withAlpha(onAir ? c.txHot : c.chromeHigh, 0.10));
+        sheen.setColorAt(0.48, withAlpha(accent, 0.0));
+        sheen.setColorAt(1.0, withAlpha(accent, 0.13));
+        p.fillRect(r, sheen);
+    } else if (anchored && edge != Edge::None) {
+        // Soft radial caustic wash spilling inward from the VFO tuning-line edge.
+        const double anchorX = (edge == Edge::Right) ? r.right() : r.left();
+        bloom(p, QPointF(anchorX, r.center().y()),
+              std::max(r.width() * 0.65, 24.0),
+              std::max(r.height() * 0.78, 24.0),
+              accent, 0.22);
+    } else {
+        // Clear Obsidian: quiet bottom caustic bounce.
+        bloom(p, QPointF(r.center().x(), r.bottom()),
+              r.width() * 0.58, std::min(72.0, r.height() * 0.55),
+              accent, onAir ? 0.22 : 0.15);
+    }
+
+    // 3. Crisp 1 px top bevel catchlight.
+    {
+        const QColor glint = withAlpha(onAir ? c.txHot : c.chromeHigh, frosted ? 0.44 : 0.48);
+        QColor clear = glint;
+        clear.setAlpha(0);
+        if (anchored && edge != Edge::None) {
+            const bool right = (edge == Edge::Right);
+            QLinearGradient topGrad(right ? r.left() : r.right(), r.top(),
+                                    right ? r.right() : r.left(), r.top());
+            topGrad.setColorAt(0.0, clear);
+            topGrad.setColorAt(0.25, clear);
+            topGrad.setColorAt(1.0, glint);
+            p.fillRect(QRectF(r.left() + 4.0, r.top() + 0.5, std::max(0.0, r.width() - 8.0), 1.0), topGrad);
+        } else {
+            QLinearGradient topGrad(r.left(), r.top(), r.right(), r.top());
+            topGrad.setColorAt(0.0, withAlpha(glint, frosted ? 0.22 : 0.0));
+            topGrad.setColorAt(0.5, glint);
+            topGrad.setColorAt(1.0, withAlpha(glint, frosted ? 0.22 : 0.0));
+            p.fillRect(QRectF(r.left() + 4.0, r.top() + 0.5, std::max(0.0, r.width() - 8.0), 1.0), topGrad);
+        }
+    }
+
+    p.restore();
+
+    // 4. Crisp 1 px cool sapphire (or TX) perimeter rim.
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(withAlpha(accent, onAir ? 0.46 : (anchored ? 0.26 : 0.32)), 1.0));
+    p.drawPath(cardPath);
+
+    // 5. Anchored Edge Glass: luminous 2 px rounded-cap accent rail along the
+    //    VFO tuning-line edge (flips left/right automatically; tints to TX on air).
+    if (anchored && edge != Edge::None) {
+        const double insetY = collapsed ? 3.5 : 5.0;
+        const double railW = collapsed ? 1.5 : 2.0;
+        const double railX = (edge == Edge::Right) ? (r.right() - railW * 0.5)
+                                                   : (r.left() + railW * 0.5);
+        if (r.height() > insetY * 2.0 + 2.0) {
+            const QColor railTop = onAir ? accentHot
+                                         : (slice.isValid() ? blendRgb(accentHot, slice, 0.35) : accentHot);
+            const QColor railBot = onAir ? withAlpha(c.tx, 0.52)
+                                         : withAlpha(slice.isValid() ? blendRgb(c.light, slice, 0.45) : c.light, 0.52);
+            QLinearGradient railGrad(QPointF(railX, r.top() + insetY),
+                                     QPointF(railX, r.bottom() - insetY));
+            railGrad.setColorAt(0.0, withAlpha(railTop, 0.95));
+            railGrad.setColorAt(1.0, railBot);
+            p.setPen(QPen(QBrush(railGrad), railW, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(railX, r.top() + insetY), QPointF(railX, r.bottom() - insetY));
+        }
+    }
 }
 
 void paintWell(QPainter& p, const QRectF& rect, const Palette& c, bool onAir)
