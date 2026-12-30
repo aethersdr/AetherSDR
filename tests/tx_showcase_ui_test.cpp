@@ -1890,6 +1890,7 @@ void TxShowcaseUiTest::theCfcShowsWhatComesOut()
     QVERIFY(std::abs(held() - before - 12.0f) < 0.5f);
 
     // On the screen: gold from the line up to the voice, and none beside it.
+    moved(0.3f);
     const QImage shot = m.view->grab().toImage();
     const auto gold = [&](double level) {
         const QColor at = shot.pixelColor((QPointF(m.view->xFor(1000.0) + 1.0, m.view->yForVoice(level))

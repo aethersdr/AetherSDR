@@ -115,6 +115,7 @@ DaxIqModel::DaxIqModel(QObject* parent)
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_worker, &DaxIqWorker::levelReady,   this, &DaxIqModel::iqLevelReady);
     connect(m_worker, &DaxIqWorker::samplesReady, this, &DaxIqModel::relayIqSamples);
+    connect(m_worker, &DaxIqWorker::gapReached, this, &DaxIqModel::iqGap);
     AetherSDR::startStreamThread(&m_workerThread);   // High QoS; see AppActivity.h
 }
 
@@ -443,6 +444,11 @@ void DaxIqModel::handleDisconnect()
         emit streamChanged(ch);
         qCDebug(lcProtocol) << "DaxIqModel: reset IQ stream ch" << ch << "on disconnect";
     }
+}
+
+void DaxIqModel::noteIqGap(int channel)
+{
+    QMetaObject::invokeMethod(m_worker, [this, channel] { emit m_worker->gapReached(channel); });
 }
 
 void DaxIqModel::feedRawIqPacket(int channel, const QByteArray& rawPayload, int sampleRate)

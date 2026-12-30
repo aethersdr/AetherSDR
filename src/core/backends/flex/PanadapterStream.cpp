@@ -1237,6 +1237,9 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         const int payloadBytes = data.size() - payloadStart - (hasTrailer ? 4 : 0);
         if (payloadBytes < 8) return;
         QByteArray payload(reinterpret_cast<const char*>(raw + payloadStart), payloadBytes);
+        if (reordered.lost > 0) {
+            emit iqPacketsLost(channel);
+        }
         emit iqDataReady(channel, payload, rate);
         return;
     }

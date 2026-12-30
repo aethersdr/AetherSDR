@@ -1590,6 +1590,12 @@ signals:
     // each slice sharing that pan without inferring anything from TX ownership.
     void panTransmitInhibitChanged(const QString& panId);
     void transmitSessionInvalidated();
+    // This client is about to close a live session. Commands still reach the
+    // radio, so whoever holds a radio setting can give it back here.
+    void aboutToDisconnect();
+    // The desktop's own TUNE control asked to stop a tune that another
+    // producer holds. It released nothing; the holder may end its own.
+    void localTuneStopUnheld();
     // The backend's RadioCapabilities changed, or a connect/disconnect edge
     // changed which backend answers; this one signal covers both. `connected`
     // lets surfaces tell "radio lacks this" from "no radio", which restores the

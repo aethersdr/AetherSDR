@@ -3420,6 +3420,8 @@ void MainWindow::wirePanStreamDaxIqSink()
     auto* ps = m_radioModel.panStream();
     if (!ps || !(m_appletPanel && m_appletPanel->daxIqApplet()))
         return;
+    connect(ps, &PanadapterStream::iqPacketsLost,
+            &m_radioModel.daxIqModel(), &DaxIqModel::noteIqGap);
     connect(ps, &PanadapterStream::iqDataReady,
             &m_radioModel.daxIqModel(), &DaxIqModel::feedRawIqPacket);
 }

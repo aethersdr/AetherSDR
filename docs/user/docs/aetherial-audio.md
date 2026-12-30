@@ -143,6 +143,11 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **AetherVoice** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [AetherVoice](#aethervoice-aethertx). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
+Below the stages, the **Linearity** tab measures how clean your transmitted
+signal is while you talk. It is not a stage: it has no checkbox or grip, is not
+saved in profiles, and never changes the audio. See
+[TX Linearity Check](./tx-linearity-check.md).
+
 ### REC / PLAY: the transmit monitor
 
 **REC** records up to 30 seconds of processed transmit audio without keying
@@ -900,6 +905,7 @@ switched by hand while bypassed counts as a manual change.
 ## See also
 
 - [TX Controls](./tx-controls.md) — the TX, Phone and P/CW applets around the chain.
+- [TX Linearity Check](./tx-linearity-check.md) — how clean your transmitted signal is.
 - [RX Controls](./rx-controls.md) — receive controls, squelch and AGC.
 - [DSP Noise Mitigation](./dsp-noise-mitigation.md) — the noise-reduction methods on AetherRX's
   AetherNR tab.

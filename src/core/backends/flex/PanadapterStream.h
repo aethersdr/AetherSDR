@@ -241,6 +241,8 @@ signals:
     // One DAX channel's RX audio as owning typed PCM.
     void daxPcmReady(int channel, const AetherSDR::PcmFrame& frame);
     void iqDataReady(int channel, const QByteArray& rawPayload, int sampleRate);
+    // Packets of this IQ channel were lost before the next iqDataReady().
+    void iqPacketsLost(int channel);
     void spectrumReady(quint32 streamId, const QVector<float>& binsDbm, qint64 emittedNs,
                        const AetherSDR::SpectrumDecodeScale& decodeScale);
     // One row of waterfall data (intensity values, Width bins).

@@ -10,6 +10,7 @@
 
 #include "MainWindow.h"
 #include "models/CquamModel.h"
+#include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -1443,6 +1444,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     buildMenuBar();
     buildUI();
+    wireTxLinearity();
     loadCenterLockSettings();
     loadViewLockSettings();
     registerShortcutActions();
@@ -2708,6 +2710,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_txLinearity.reset();
     m_cquam->deactivate();
 #ifdef HAVE_RADE
     if (m_radeSliceId >= 0)
@@ -10631,6 +10634,7 @@ void MainWindow::toggleAetherialStrip()
     if (!windowIsShowing(m_aetherialStrip) && showTxAudioPathErrorIfBlocked()) return;
     if (!m_aetherialStrip) {
         m_aetherialStrip = new AetherialAudioStrip(m_audio, this);
+        wireTxLinearity();
         // Seed the embedded EQ with the current TX filter cutoff values
         // so the dashed yellow guide lines render immediately rather than
         // waiting for the next txFilterCutoffChanged signal.

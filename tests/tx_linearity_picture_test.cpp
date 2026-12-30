@@ -1,0 +1,399 @@
+// The Linearity tab's pictures: they put a signal where it was measured, show
+// spill without judging it, move only while there is something to see, and
+// give way to Stop while the test transmits.
+#include "TestSettingsProfile.h"
+#include "TxLinearityReplay.h"
+
+#include "core/AppSettings.h"
+#include "core/txlinearity/ReferenceLimits.h"
+#include "gui/TxLinearityLiveView.h"
+#include "gui/TxLinearityPanel.h"
+#include "gui/TxLinearitySpectrumView.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QImage>
+#include <QLabel>
+#include <QPalette>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QTest>
+
+using namespace AetherSDR;
+using Replay = TxLinearityReplay;
+
+namespace {
+
+// A flat signal inside a 100 to 2900 Hz filter over a -70 dB floor, with a
+// shelf of spill above the filter.
+txlin::LiveSnapshot signal(double spillDb)
+{
+    txlin::LiveSnapshot s;
+    s.sequence = 1;
+    s.source = txlin::LiveSource::RadioOutput;
+    s.state = txlin::LiveState::Valid;
+    s.keyed = true;
+    s.startHz = -9900.0;
+    s.stepHz = 40.0;
+    s.filterLowHz = 100.0;
+    s.filterHighHz = 2900.0;
+    for (int i = 0; i < 570; ++i) {
+        const double hz = s.startHz + i * s.stepHz;
+        const bool inside = hz >= 100.0 && hz <= 2900.0;
+        const bool spill = hz > 2900.0 && hz < 5000.0;
+        s.currentDb.push_back(static_cast<float>(inside ? 0.0 : spill ? spillDb : -70.0));
+    }
+    s.averageDb = s.heldDb = s.currentDb;
+    s.baselineDb.assign(s.currentDb.size(), -70.0f);
+    s.figuresValid = true;
+    s.measuredAtMs = 1;
+    s.occupiedLowHz = 120.0;
+    s.occupiedHighHz = 2880.0;
+    s.noiseFloorDb = -70.0;
+    s.lower = {.valid = true, .limitedByFloor = true, .shoulderDb = -70.0, .shoulderHz = 100.0};
+    s.upper = {.valid = true, .shoulderDb = spillDb, .shoulderHz = 3600.0};
+    s.neededSeconds = 1.5;
+    s.speechSeconds = 3.0;
+    return s;
+}
+
+QColor pixel(const QImage& image, const QPointF& at)
+{
+    return image.pixelColor((at * image.devicePixelRatio()).toPoint());
+}
+
+template <class T>
+T* named(const QWidget& w, const char* name)
+{
+    T* const found = w.findChild<T*>(QString::fromLatin1(name));
+    Q_ASSERT(found);
+    return found;
+}
+
+Replay::Samples twoTones(double thirdOrder, double seconds = 2.0)
+{
+    auto tones = txlin_test::MemoryPolynomialPa(1.0, thirdOrder, 0.0).apply(txlin_test::twoTone(
+        std::size_t(seconds * Replay::kRate), Replay::kRate, Replay::kCarrierHz + 710.0,
+        Replay::kCarrierHz + 1900.0, 0.4));
+    txlin_test::addNoise(tones, 2e-5, 5);
+    return tones;
+}
+
+}  // namespace
+
+class TxLinearityPictureTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void everythingStandsWhereItWasMeasured();
+    void spillHasOneColorAtAnyLevel();
+    void anUntrustedSpectrumIsGray();
+    void onlyTheOperatorsSignalMovesThePicture();
+    void whatIsPrintedIsWhatWasMeasured();
+    void productsStandAtTheirLevels();
+    void aProductUnderTheNoiseGetsNoLevel();
+    void stopOutranksEverything_data();
+    void stopOutranksEverything();
+    void stopStops();
+    void closingTheViewThatStartedItEndsTheTest();
+};
+
+void TxLinearityPictureTest::everythingStandsWhereItWasMeasured()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    view.setSnapshot(signal(-35.0));
+    const QImage shot = view.grab().toImage();
+    const auto lit = [&](double hz, double db) {
+        const QColor at = pixel(shot, {view.xFor(hz), view.yFor(db)});
+        return at.red() + at.green() + at.blue();
+    };
+    QVERIFY(view.xFor(100.0) < view.xFor(2900.0) - 60.0);
+    QVERIFY(view.yFor(-60.0) > view.yFor(-20.0) + 40.0);
+    // Inside the filter up to 0 dB, above it to -35 dB, below it nothing.
+    const int nothing = lit(-3000.0, -25.0);
+    QVERIFY(lit(1500.0, -12.0) > nothing + 80);
+    QVERIFY(lit(4400.0, -42.0) > nothing + 80);
+    QVERIFY(std::abs(lit(4400.0, -25.0) - nothing) < 40);
+    QVERIFY(std::abs(lit(-3000.0, -48.0) - nothing) < 40);
+}
+
+void TxLinearityPictureTest::spillHasOneColorAtAnyLevel()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    QList<QColor> lines;
+    for (const double spill : {-55.0, -30.0, -8.0}) {
+        view.setSnapshot(signal(spill));
+        const QImage shot = view.grab().toImage();
+        // The line's own pixel: the brightest within its width.
+        QColor best = Qt::black;
+        for (double dy = -1.5; dy <= 1.5; dy += 0.5) {
+            const QColor at = pixel(shot, {view.xFor(4400.0), view.yFor(spill) + dy});
+            best = at.lightness() > best.lightness() ? at : best;
+        }
+        lines << best;
+        QVERIFY(!view.spokenState().contains(QLatin1String("limit"), Qt::CaseInsensitive));
+    }
+    for (const QColor& line : lines) {
+        // White light, neither the gold nor the red of a warning.
+        QVERIFY(std::abs(line.red() - lines.first().red()) < 12);
+        QVERIFY(std::abs(line.green() - lines.first().green()) < 12);
+        QVERIFY(std::abs(line.blue() - lines.first().blue()) < 12);
+        QVERIFY(line.blue() >= line.red());
+    }
+    // The signal itself has another.
+    const QImage shot = view.grab().toImage();
+    const QColor inside = pixel(shot, {view.xFor(1500.0), view.yFor(0.0)});
+    QVERIFY(inside.green() > inside.red() + 40);
+}
+
+void TxLinearityPictureTest::anUntrustedSpectrumIsGray()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    auto loud = signal(-20.0);
+    loud.state = txlin::LiveState::Overloaded;
+    loud.figuresValid = false;
+    view.setSnapshot(loud);
+    const QImage shot = view.grab().toImage();
+    const QColor inside = pixel(shot, {view.xFor(700.0), view.yFor(0.0)});
+    QVERIFY(inside.green() < inside.red() + 40);
+    QCOMPARE(view.spokenState(), QStringLiteral("Too strong to measure"));
+    for (const auto& [state, words] : std::initializer_list<std::pair<txlin::LiveState, QString>>{
+             {txlin::LiveState::Unavailable, QStringLiteral("Nothing to measure")},
+             {txlin::LiveState::Idle, QStringLiteral("Transmit to see your signal")},
+             {txlin::LiveState::NoSignal, QStringLiteral("No signal from the radio")},
+             {txlin::LiveState::TooLow, QStringLiteral("Too weak to measure")}}) {
+        loud.state = state;
+        view.setSnapshot(loud);
+        QCOMPARE(view.headline(), words);
+        QCOMPARE(view.isRunning(), state != txlin::LiveState::Unavailable);
+    }
+}
+
+void TxLinearityPictureTest::onlyTheOperatorsSignalMovesThePicture()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    QVERIFY(!view.isPolling());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setSnapshot(signal(-35.0));
+    view.frame(1000);
+    QVERIFY(view.isAnimating());
+    auto over = signal(-35.0);
+    over.keyed = false;
+    over.state = txlin::LiveState::Held;
+    view.setSnapshot(over);
+    view.frame(1040);
+    QVERIFY(!view.isAnimating());
+    QVERIFY(view.spokenState().startsWith(QStringLiteral("Last transmission.")));
+    view.hide();
+    QVERIFY(!view.isPolling());
+}
+
+void TxLinearityPictureTest::whatIsPrintedIsWhatWasMeasured()
+{
+    TxLinearityLiveView view;
+    view.resize(480, 260);
+    view.setSnapshot(signal(-35.0));
+    QCOMPARE(view.spokenState(),
+             QStringLiteral("99 % of the power in 2760 Hz. Spill below your filter: nothing above the noise. "
+                            "Above: \u221235 dB"));
+    auto next = signal(-20.0);
+    next.sequence = 4;   // too soon to read
+    view.setSnapshot(next);
+    QVERIFY(view.spokenState().endsWith(QStringLiteral("\u221235 dB")));
+    next.sequence = 9;
+    view.setSnapshot(next);
+    QVERIFY(view.spokenState().endsWith(QStringLiteral("\u221220 dB")));
+}
+
+void TxLinearityPictureTest::productsStandAtTheirLevels()
+{
+    Replay r;
+    TxLinearityPanel page(TxLinearityPanel::Layout::Page);
+    page.setModel(&r.model);
+    page.resize(640, 560);
+    page.show();
+    r.connectFeedback();
+    r.play(Replay::noise(1.0));
+    named<QPushButton>(page, "txLinearityOpenTest")->click();
+    named<QCheckBox>(page, "txLinearityLoadConfirmed")->click();
+    named<QPushButton>(page, "txLinearityRun")->click();
+    r.play(twoTones(-0.12));
+    QVERIFY(r.model.diagnostic().latest.has_value());
+    const auto& result = r.model.diagnostic().latest->measurement;
+    QVERIFY(result.valid);
+
+    auto* view = page.findChild<TxLinearitySpectrumView*>();
+    QVERIFY(view->isVisible());
+    const QImage shot = view->grab().toImage();
+    const auto brightness = [&](double hz, double db) {
+        const QColor at = pixel(shot, {view->xFor(hz), view->yFor(db)});
+        return at.red() + at.green() + at.blue();
+    };
+    int seen = 0;
+    for (const txlin::ImdProduct& product : result.products) {
+        if (product.limitedByNoiseFloor) {
+            continue;
+        }
+        ++seen;
+        QVERIFY(brightness(product.freqHz, product.dbcPerTone - 3.0)
+                > brightness(product.freqHz, product.dbcPerTone + 12.0) + 150);
+    }
+    QVERIFY(seen >= 2);
+    QVERIFY(view->spokenState().contains(QStringLiteral("Upper IMD3")));
+}
+
+void TxLinearityPictureTest::aProductUnderTheNoiseGetsNoLevel()
+{
+    txlin::LinearityResult result;
+    result.valid = true;
+    result.sampleRateHz = 192000.0;
+    result.binHz = 11.72;
+    result.tone1 = {true, 710.0, -10.0};
+    result.tone2 = {true, 1900.0, -10.0};
+    result.toneSpacingHz = 1190.0;
+    result.noiseFloorDb = -80.0;
+    result.products = {{.order = 3, .upper = true, .freqHz = 3090.0, .powerDb = -50.0, .dbcPerTone = -40.0}};
+    TxLinearitySpectrumView view;
+    view.resize(480, 260);
+    view.setResult(result);
+    const QPointF at(view.xFor(3090.0), view.yFor(-50.0));
+    const int drawn = pixel(view.grab().toImage(), at).lightness();
+    result.products[0].limitedByNoiseFloor = true;
+    view.setResult(result);
+    const int left = pixel(view.grab().toImage(), at).lightness();
+    QVERIFY2(drawn > left + 60, qPrintable(QStringLiteral("%1 against %2").arg(drawn).arg(left)));
+    QVERIFY(view.spokenState().contains(QStringLiteral("Upper IMD3 below the noise floor")));
+}
+
+void TxLinearityPictureTest::stopOutranksEverything_data()
+{
+    QTest::addColumn<bool>("applet");
+    QTest::addColumn<QSize>("size");
+    QTest::addColumn<bool>("onTestPage");
+    QTest::newRow("page") << false << QSize(480, 400) << true;
+    QTest::newRow("smallest page") << false << QSize(350, 320) << true;
+    QTest::newRow("largest page") << false << QSize(860, 680) << true;
+    QTest::newRow("page, live open") << false << QSize(480, 400) << false;
+    QTest::newRow("applet") << true << QSize(260, 700) << true;
+    QTest::newRow("applet, live open") << true << QSize(260, 700) << false;
+}
+
+void TxLinearityPictureTest::stopOutranksEverything()
+{
+    QFETCH(bool, applet);
+    QFETCH(QSize, size);
+    QFETCH(bool, onTestPage);
+    Replay r;
+    TxLinearityPanel other(TxLinearityPanel::Layout::Page);   // the one that starts the test
+    TxLinearityPanel panel(applet ? TxLinearityPanel::Layout::Applet : TxLinearityPanel::Layout::Page);
+    for (TxLinearityPanel* p : {&other, &panel}) {
+        p->setModel(&r.model);
+        p->resize(size);
+        p->show();
+    }
+    auto* stop = named<QPushButton>(panel, "txLinearityStop");
+    QVERIFY(!stop->isVisible());
+    if (onTestPage) {
+        named<QPushButton>(panel, "txLinearityOpenTest")->click();
+    }
+    r.connectFeedback();
+    r.play(Replay::noise(1.0));
+    named<QPushButton>(other, "txLinearityOpenTest")->click();
+    named<QCheckBox>(other, "txLinearityLoadConfirmed")->click();
+    named<QPushButton>(other, "txLinearityRun")->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
+
+    QVERIFY(stop->isVisible() && stop->isEnabled());
+    QVERIFY(stop->width() > panel.width() - 40);
+    QVERIFY(stop->height() >= 44);
+    QVERIFY(stop->mapTo(&panel, QPoint()).y() < 20);
+    QVERIFY(panel.rect().contains(QRect(stop->mapTo(&panel, QPoint()), stop->size())));
+    for (const QPushButton* button : panel.findChildren<QPushButton*>()) {
+        if (button != stop && button->isVisible()) {
+            QVERIFY(button->width() * button->height() * 2 < stop->width() * stop->height());
+        }
+    }
+    // Red, with a caption that can be read on it.
+    const QImage shot = stop->grab().toImage();
+    const QColor face = pixel(shot, {12.0, stop->height() / 2.0});
+    QVERIFY(face.red() > face.green() + 80 && face.red() > face.blue() + 80);
+
+    stop->click();
+    QVERIFY(r.txCommands.contains(QStringLiteral("transmit tune 0")));
+    QCoreApplication::sendPostedEvents();
+    r.frame();
+    QVERIFY(!stop->isVisible());
+}
+
+void TxLinearityPictureTest::stopStops()
+{
+    // The key that started the test ends it, and a scrolled column brings the
+    // button into sight.
+    Replay r;
+    QScrollArea column;
+    column.setWidgetResizable(true);
+    auto* applet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
+    column.setWidget(applet);
+    applet->setModel(&r.model);
+    column.resize(270, 200);
+    column.show();
+    QVERIFY(QTest::qWaitForWindowActive(&column));
+    r.connectFeedback();
+    r.play(Replay::noise(1.0));
+    named<QPushButton>(*applet, "txLinearityOpenTest")->click();
+    named<QCheckBox>(*applet, "txLinearityLoadConfirmed")->click();
+    auto* run = named<QPushButton>(*applet, "txLinearityRun");
+    auto* stop = named<QPushButton>(*applet, "txLinearityStop");
+    column.ensureWidgetVisible(named<QLabel>(*applet, "txLinearityProducts"));
+    run->setFocus();
+    QTest::keyClick(run, Qt::Key_Space);
+    QCoreApplication::processEvents();
+    QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
+    const QRect seen(stop->mapTo(column.viewport(), QPoint()), stop->size());
+    QVERIFY(column.viewport()->rect().contains(seen));
+    QVERIFY(stop->hasFocus());
+    QTest::keyClick(stop, Qt::Key_Space);
+    QVERIFY(r.txCommands.contains(QStringLiteral("transmit tune 0")));
+}
+
+void TxLinearityPictureTest::closingTheViewThatStartedItEndsTheTest()
+{
+    Replay r;
+    TxLinearityPanel page(TxLinearityPanel::Layout::Page);
+    TxLinearityPanel applet(TxLinearityPanel::Layout::Applet);
+    for (TxLinearityPanel* p : {&page, &applet}) {
+        p->setModel(&r.model);
+        p->show();
+    }
+    r.connectFeedback();
+    r.play(Replay::noise(1.0));
+    named<QPushButton>(page, "txLinearityOpenTest")->click();
+    named<QCheckBox>(page, "txLinearityLoadConfirmed")->click();
+    named<QPushButton>(page, "txLinearityRun")->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
+    page.hide();
+    QVERIFY(r.txCommands.contains(QStringLiteral("transmit tune 0")));
+}
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("aether-tx-linearity-picture"));
+    QApplication app(argc, argv);
+    AppSettings::instance().load();
+    // What the AetherTX window lays under the pictures: they are translucent.
+    QPalette dark = QApplication::palette();
+    dark.setColor(QPalette::Window, Qt::black);
+    QApplication::setPalette(dark);
+    DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
+    TxLinearityPictureTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "tx_linearity_picture_test.moc"

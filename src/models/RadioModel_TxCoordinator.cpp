@@ -670,6 +670,10 @@ bool RadioModel::requestProducerTune(const TxCoordinator::Request& request, bool
     }
     if (!on) {
         noteTxTimeoutRelease(request);
+        if (m_transmitModel.isTuning() && m_localTxController && m_localTxController->ownsRequest(request)
+            && !m_txCoordinator.requestIntent(request).isActivity(TxActivity::Tune)) {
+            emit localTuneStopUnheld();
+        }
     }
     bool dispatched = false;
     const TransmitModel::KeyingRoute route = producerKeyingRoute(request, TxActivity::Tune, dispatched);

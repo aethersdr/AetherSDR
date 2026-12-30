@@ -1,0 +1,823 @@
+// The linearity check through RadioModel, the DAX IQ path and TxController.
+// Socket-free: the radio is a recorder that answers the tune command.
+#include "TestSettingsProfile.h"
+#include "TxLinearityReplay.h"
+
+#include "core/AppSettings.h"
+#include "core/AudioEngine.h"
+#include "core/TxVoiceProcessor.h"
+#include "core/TxLinearitySettings.h"
+
+#include "models/TxController.h"
+
+#include <QBuffer>
+#include <QThread>
+
+#include <cstdio>
+
+namespace AetherSDR {
+class AudioEngineRatesTestAccess {
+public:
+    // What opening a 48 kHz stereo microphone leaves behind.
+    static void openedAt48k(AudioEngine& engine)
+    {
+        engine.m_txInputRate = 48000;
+        engine.m_txInputChannels = 2;
+        engine.m_txInputFormat = QAudioFormat::Int16;
+        engine.m_txVoiceProcessor->prepare(48000, 16384);
+    }
+    static void microphone(AudioEngine& engine, QByteArray pcm)
+    {
+        QBuffer device(&pcm);
+        device.open(QIODevice::ReadOnly);
+        engine.m_micDevice = &device;
+        engine.onTxAudioReady();
+        engine.m_micDevice = nullptr;
+    }
+};
+} // namespace AetherSDR
+
+using namespace AetherSDR;
+using namespace txlin_test;
+using State = TxLinearityModel::TestState;
+
+namespace {
+int failures = 0;
+void check(bool ok, const char* what)
+{
+    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what);
+    failures += !ok;
+}
+void near(double got, double want, double tolerance, const char* what)
+{
+    const bool ok = std::abs(got - want) <= tolerance;
+    std::printf("[%s] %s: %.2f, expected %.2f +/- %.2f\n", ok ? "PASS" : "FAIL", what, got, want, tolerance);
+    failures += !ok;
+}
+using Samples = TxLinearityReplay::Samples;
+constexpr double kRate = TxLinearityReplay::kRate;
+constexpr double kCarrier = TxLinearityReplay::kCarrierHz;
+
+Samples voice(double seconds, double sigma = 2e-5)
+{
+    Samples x = voiceLike(std::size_t(seconds * kRate), kRate, kCarrier + 300.0, kCarrier + 2700.0, 0.2, 3);
+    addNoise(x, sigma, 4);
+    return x;
+}
+Samples tones(double seconds, const MemoryPolynomialPa& pa, double amplitude = 0.4)
+{
+    Samples x = pa.apply(twoTone(std::size_t(seconds * kRate), kRate, kCarrier + 710.0, kCarrier + 1900.0, amplitude));
+    addNoise(x, 2e-5, 5);
+    return x;
+}
+const MemoryPolynomialPa kPa(1.0, -0.12, 0.0);
+
+txlin::ImdProduct imd3(const txlin::LinearityResult& r)
+{
+    for (const txlin::ImdProduct& p : r.products) {
+        if (p.order == 3 && p.upper) { return p; }
+    }
+    return {};
+}
+
+bool silentWire(const TxLinearityReplay& r) { return r.txCommands.isEmpty() && r.backend->writes.empty(); }
+
+struct Shown : TxLinearityReplay {
+    QObject view;
+    Shown() { model.setViewVisible(&view, true); }
+    ~Shown() { model.setViewVisible(&view, false); }
+    bool ready()
+    {
+        if (!connectFeedback()) { return false; }
+        play(noise(0.3));
+        model.setLoadConfirmed(true);
+        return model.diagnostic().state == State::Ready;
+    }
+};
+
+void liveNeverKeys()
+{
+    Shown r;
+    r.playAudio(std::vector<double>(std::size_t(24000), 0.0));
+    r.key(true);
+    std::vector<double> audio;
+    for (const auto& s : voiceLike(std::size_t(8 * 24000), 24000.0, 300.0, 2700.0, 0.2, 9)) { audio.push_back(s.real()); }
+    r.playAudio(audio);
+    check(r.model.live().state == txlin::LiveState::Valid
+              && r.model.live().source == txlin::LiveSource::AetherTxOutput, "without feedback AetherTX's output is measured");
+    near(r.model.live().occupiedHz(), 2376.0, 60.0, "its bandwidth");
+    r.key(false);
+    check(silentWire(r), "live on AetherTX's output wrote nothing to the radio");
+
+    check(r.connectFeedback(), "one click sets the feedback up");
+    const QStringList setup = r.backend->commands();
+    check(std::none_of(setup.begin(), setup.end(), [](const QString& c) {
+              return c.contains(QLatin1String("xmit")) || c.contains(QLatin1String("tune")) || c.contains(QLatin1String("full_duplex"))
+                  || c.contains(QLatin1String("rxant")) || c.contains(QLatin1String("txant"));
+          }) && r.txCommands.isEmpty(), "and touches no key, no full duplex and no antenna");
+    r.clear();
+    r.play(TxLinearityReplay::noise(2.5));
+    r.key(true);
+    r.play(voice(8.0));
+    check(r.model.live().state == txlin::LiveState::Valid
+              && r.model.live().source == txlin::LiveSource::RadioOutput, "with feedback the radio's output is measured");
+    near(r.model.live().occupiedHz(), 2376.0, 60.0, "its bandwidth");
+    r.key(false);
+    r.play(TxLinearityReplay::noise(1.0));
+    check(r.model.live().state == txlin::LiveState::Held, "the last over stays readable");
+    check(silentWire(r), "a whole live over wrote nothing to the radio");
+}
+
+void nothingWhenHidden()
+{
+    Shown r;
+    r.connectFeedback();
+    r.play(TxLinearityReplay::noise(2.5));
+    r.key(true);
+    r.play(voice(1.0));
+    const auto before = r.model.monitor().transforms();
+    check(before > 0, "a visible view computes");
+    QObject second;
+    r.model.setViewVisible(&second, true);
+    r.model.setViewVisible(&r.view, false);
+    r.play(voice(0.5));
+    const auto during = r.model.monitor().transforms();
+    check(during > before, "one remaining view is enough");
+    r.clear();
+    r.model.setViewVisible(&second, false);
+    check(!r.tap->enabled(), "hiding the last view closes the audio tap");
+    check(std::any_of(r.backend->writes.begin(), r.backend->writes.end(),
+                      [](const auto& w) { return w.command.startsWith(QLatin1String("stream remove")); }),
+          "and gives the DAX IQ stream back");
+    for (int i = 0; i < 30; ++i) { r.frame(); }
+    check(r.model.monitor().transforms() == during, "and nothing is computed any more");
+    r.model.setViewVisible(&r.view, true);
+}
+
+// Shown again, the feedback set up once comes back without another click,
+// whether or not the radio has confirmed the removal of the old stream.
+void feedbackSurvivesHiding()
+{
+    for (const int kind : {0, 1, 2}) {   // removal unconfirmed, confirmed, channel taken meanwhile
+        Shown r;
+        r.connectFeedback();
+        r.play(TxLinearityReplay::noise(0.2));
+        const int before = r.channel;
+        r.clear();
+        r.model.setViewVisible(&r.view, false);
+        const auto removed = [&r] { r.radio.daxIqModel().handleStreamRemoved(0x120); };
+        if (kind > 0) { removed(); }
+        if (kind == 2) { r.radio.daxIqModel().createStream(before); }
+        r.clear();
+        r.model.setViewVisible(&r.view, true);
+        if (kind == 0) { removed(); }
+        const bool back = r.answerStream(0x130 + quint32(kind));
+        r.play(TxLinearityReplay::noise(0.2));
+        check(back && r.model.feedback().state == TxLinearityModel::FeedbackState::Connected,
+              kind == 0 ? "feedback resumes while the old stream is still being removed"
+                  : kind == 1 ? "feedback resumes after the old stream is gone"
+                              : "feedback resumes on another channel when its own was taken");
+        check(kind == 2 ? r.channel != before : r.channel == before, "on the expected channel");
+        r.key(true);
+        r.play(voice(4.0));
+        check(r.model.live().figuresValid || r.model.live().state == txlin::LiveState::Collecting
+                  || r.model.live().state == txlin::LiveState::NoBaseline, "and is measured again");
+    }
+}
+
+void cwWithoutFeedback()
+{
+    Shown r;
+    r.status(QStringLiteral("slice 0"), {{"mode", "CW"}});
+    r.key(true);
+    r.playAudio(std::vector<double>(24000, 0.1));
+    check(r.model.live().source == txlin::LiveSource::None && !r.model.live().reason.empty(),
+          "CW without feedback is not called AetherTX's output");
+}
+
+// TCI, for one, supplies the transmit audio past AetherTX: the tap stays empty.
+void keyedWithoutSamples()
+{
+    Shown r;
+    r.key(true);
+    for (int i = 0; i < 60; ++i) { r.frame(); }
+    check(r.model.live().state == txlin::LiveState::NoSignal && !r.model.live().reason.empty(),
+          "a transmission that brings no audio at all says so");
+    Shown f;
+    f.connectFeedback();
+    f.play(TxLinearityReplay::noise(0.5));
+    f.key(true);
+    f.play(voice(4.0));
+    for (int i = 0; i < 60; ++i) { f.frame(); }
+    check(f.model.live().state == txlin::LiveState::NoSignal, "and so does feedback that stops arriving");
+}
+
+// Only a test touches the tune generator, and it gives back what it found.
+void tuneModeIsTheOperators()
+{
+    Shown r;
+    r.connectFeedback();
+    r.key(true);
+    r.play(voice(3.0));
+    r.key(false);
+    r.model.setViewVisible(&r.view, false);
+    r.model.setViewVisible(&r.view, true);
+    r.model.stopTwoToneTest();
+    check(r.tuneMode.isEmpty(), "live, hiding and showing never set the tune generator");
+    Shown two;
+    two.ready();
+    two.status(QStringLiteral("transmit"), {{"tune_mode", "two_tone"}});
+    check(two.radio.transmitModel().tuneMode() == QLatin1String("two_tone"), "the operator had chosen two tones for TUNE");
+    two.model.startTwoToneTest();
+    two.play(tones(3.0, kPa));
+    check(two.model.diagnostic().latest.has_value() && two.tuneMode == QLatin1String("two_tone"),
+          "and the test leaves that choice alone");
+}
+
+const QString kSingle = QStringLiteral("single_tone");
+const QString kTwo = QStringLiteral("two_tone");
+QString owed(const TxLinearityReplay& r) { return TxLinearitySettings::owedTuneMode(r.radio.serial()); }
+// The desktop's own TUNE button, as TxApplet presses it.
+void pressTune(TxLinearityReplay& r, bool on)
+{
+    const auto input = r.radio.localTxController()->capture(TxController::Activity::Tune);
+    if (on) { (void)input.start(); } else { input.stop(); }
+    QCoreApplication::sendPostedEvents();
+}
+
+// The next plain TUNE after a test is one carrier, however the test ended.
+void tuneModeComesBack()
+{
+    for (const bool quit : {false, true}) {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.2, kPa));
+        check(owed(r) == kSingle, "during a test the tune setting is owed, on disk");
+        r.wire.clear();
+        if (quit) { r.radio.disconnectFromRadio(); } else { r.radio.disconnectFromRadio(true); }
+        check(r.wire.value(0) == QLatin1String("transmit tune 0") && r.radioTuneMode == kSingle,
+              "disconnecting during a test unkeys and then gives one carrier back");
+        check(r.model.diagnostic().state != State::Running, "and the test is over");
+    }
+    {
+        Shown r;   // the connection is lost: nothing can be sent any more
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.2, kPa));
+        r.dropConnection();
+        check(r.radioTuneMode == kTwo && owed(r) == kSingle, "after a lost connection it stays owed");
+        r.wire.clear();
+        r.reconnect();
+        check(r.radioTuneMode == kSingle && r.wire == QStringList{kSingle}, "and the next connection gives it back");
+        QCoreApplication::sendPostedEvents();
+        check(owed(r).isEmpty(), "until the radio reports it");
+    }
+    {
+        Shown r;   // a crash: the next run of the app finds the debt on disk
+        r.dropConnection();
+        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), kSingle);
+        r.reconnect();
+        check(r.radioTuneMode == kSingle && !r.wire.isEmpty() && r.wire.value(0) == kSingle, "a debt left by a crash is paid at once");
+        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), {});
+        Shown late;   // TUNE is pressed before the radio has reported anything
+        late.echoTuneMode = false;
+        late.ready();
+        late.model.startTwoToneTest();
+        late.model.stopTwoToneTest();
+        QCoreApplication::sendPostedEvents();
+        check(owed(late) == kSingle, "without the radio's report it stays owed");
+        late.wire.clear();
+        pressTune(late, true);
+        check(late.wire == QStringList({kSingle, QStringLiteral("transmit tune 1")}), "and goes out ahead of a plain TUNE");
+        pressTune(late, false);
+        late.radio.transmitModel().setTuneMode(kTwo);
+        check(owed(late).isEmpty(), "two tones chosen elsewhere in the app end the debt");
+        late.wire.clear();
+        pressTune(late, true);
+        check(late.wire == QStringList{QStringLiteral("transmit tune 1")}, "and stay as chosen");
+        pressTune(late, false);
+    }
+    {
+        // Refused after the two tones were already asked for.
+        Shown r;
+        r.ready();
+        const auto c = QObject::connect(&r.radio.transmitModel(), &TransmitModel::controlRequested, &r.view, [&r](const TransmitControlRequest& q) {
+            if (q.field == TransmitControlRequest::Field::TuneMode && std::get<QString>(q.value) == kTwo) {
+                r.radio.transmitModel().stopTune();
+            }
+        });
+        const bool started = r.model.startTwoToneTest();
+        QObject::disconnect(c);
+        check(!started && r.model.diagnostic().state != State::Running, "a start withdrawn half way is refused");
+        check(r.wire.contains(kTwo) && r.radioTuneMode == kSingle, "and one carrier is given back");
+    }
+}
+
+void overloadedRun()
+{
+    Shown r;
+    r.transmitStatus(QStringLiteral("apd"), {{"enable", "0"}, {"configurable", "1"}});
+    r.ready();
+    r.model.startTwoToneTest();
+    Samples hot = tones(2.0, MemoryPolynomialPa(1.0, 0.0, 0.0), 3.0);
+    const double rail = std::pow(10.0, txlin::kFeedbackOverloadDbfs / 20.0);
+    for (auto& s : hot) { s = {std::clamp(s.real(), -rail, rail), std::clamp(s.imag(), -rail, rail)}; }
+    r.play(hot);
+    const auto& d = r.model.diagnostic();
+    check(d.latest && d.latest->measurement.clipped, "an overloaded run says so");
+    check(d.latest && !d.latest->measurement.valid && d.latest->measurement.products.empty()
+              && !d.latest->measurement.invalidReason.empty(), "and gives no distortion figures");
+    check(!d.correctionOff && !d.correctionOn && !d.comparison.valid, "and never enters the comparison");
+}
+
+void confirmationGoesStale()
+{
+    const auto cleared = [](const char* what, const std::function<void(Shown&)>& change, bool want = true) {
+        Shown r;
+        r.ready();
+        change(r);
+        r.frame();
+        check(r.model.loadConfirmed() == !want, what);
+        if (want && !r.radio.isTxSessionClosing()) {
+            check(!r.model.diagnostic().reason.isEmpty() && !r.model.startTwoToneTest() && r.txCommands.isEmpty(), "  with a reason, and nothing keys");
+        }
+    };
+    const auto slice = [](const char* key, const char* value) {
+        return [=](Shown& r) { r.status(QStringLiteral("slice 0"), {{key, value}}); };
+    };
+    cleared("a 200 Hz step keeps the confirmation", slice("RF_frequency", "14.1122"), false);
+    cleared("a retune ends it", slice("RF_frequency", "14.120"));
+    cleared("another band ends it", slice("RF_frequency", "7.112"));
+    cleared("another mode ends it", slice("mode", "LSB"));
+    cleared("another transmit antenna ends it", slice("txant", "ANT2"));
+    cleared("another transmit slice ends it", [](Shown& r) {
+        // Same frequency, mode and antenna: only the slice differs. The new one
+        // is up before the old one lets go, so there is always one.
+        r.status(QStringLiteral("slice 1"), {{"in_use", "1"}, {"client_handle", "0x71"}, {"RF_frequency", "14.112"},
+                                              {"mode", "USB"}, {"pan", r.pan}, {"tx", "1"}, {"txant", "ANT1"}});
+        r.status(QStringLiteral("slice 0"), {{"tx", "0"}});
+    });
+    cleared("the connection ends it", [](Shown& r) { r.dropConnection(); });
+    cleared("five minutes end it", [](Shown& r) { r.nowMs += 5 * 60 * 1000; });
+    cleared("four minutes do not", [](Shown& r) { r.nowMs += 4 * 60 * 1000; }, false);
+}
+
+void changesDuringATest()
+{
+    const auto ends = [](const char* what, const char* key, const char* value) {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.1, kPa));
+        r.status(QStringLiteral("slice 0"), {{key, value}});   // no picture in between
+        check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
+                  && r.model.diagnostic().state != State::Running, what);
+        check(!r.model.diagnostic().reason.isEmpty(), "  and says why");
+    };
+    ends("retuning ends the test at once", "RF_frequency", "14.1125");
+    ends("another mode ends it", "mode", "DIGU");
+    ends("another transmit antenna ends it", "txant", "ANT2");
+    ends("losing the transmit slice ends it", "tx", "0");
+    Shown r;
+    r.ready();
+    r.model.startTwoToneTest();
+    r.status(QStringLiteral("slice 0"), {{"xit_on", "1"}, {"xit_freq", "500"}});
+    r.play(tones(0.1, kPa));
+    check(r.model.diagnostic().state != State::Running, "and so does XIT");
+}
+
+void stopInReach()
+{
+    for (const bool starter : {true, false}) {
+        Shown r;
+        QObject other;
+        r.model.setViewVisible(&other, true);
+        r.ready();
+        r.model.startTwoToneTest(&r.view);
+        r.play(tones(0.1, kPa));
+        r.model.setViewVisible(starter ? &r.view : &other, false);
+        check((r.model.diagnostic().state == State::Running) != starter && r.txCommands.size() == (starter ? 2 : 1),
+              starter ? "closing the view that started the test stops it, with another still open"
+                      : "closing the other view does not");
+        r.model.stopTwoToneTest();
+        r.model.setViewVisible(&other, false);
+        r.model.setViewVisible(&r.view, true);
+    }
+    Shown r;
+    r.ready();
+    r.model.startTwoToneTest(&r.view);
+    r.play(tones(0.1, kPa));
+    pressTune(r, false);
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
+              && r.model.diagnostic().state != State::Running, "the lit TUNE button stops the test");
+    check(r.radioTuneMode == kSingle, "and the next TUNE is one carrier");
+    // Another producer still cannot end it: that is the transmit gate's rule.
+    Shown s;
+    s.ready();
+    s.model.startTwoToneTest(&s.view);
+    TxController remote(&s.radio);
+    remote.capture(TxController::Activity::Tune).stop();
+    check(s.model.diagnostic().state == State::Running, "another producer's stop releases only its own");
+}
+
+void iqRateComesBack()
+{
+    for (const bool lost : {false, true}) {
+        Shown r;
+        DaxIqModel& iq = r.radio.daxIqModel();
+        iq.setSampleRate(4, 48000);
+        r.connectFeedback();
+        check(r.channel == 4 && iq.requestedSampleRate(4) == 192000, "feedback uses the widest rate");
+        if (lost) { iq.handleStreamRemoved(r.streamId); QCoreApplication::sendPostedEvents(); } else { r.dropConnection(); r.reconnect(); }
+        check(iq.requestedSampleRate(4) == 48000, lost ? "a lost stream gives the operator's rate back"
+                                                       : "and so does a lost connection");
+    }
+}
+
+void packetGap()
+{
+    Shown r;
+    r.ready();
+    r.model.startTwoToneTest();
+    const auto signal = tones(6.0, kPa);
+    for (std::size_t at = 0; at + TxLinearityReplay::kFrameSamples <= signal.size(); at += TxLinearityReplay::kFrameSamples) {
+        // Half a frame is lost five times a second, as PanadapterStream reports it.
+        const bool lost = (at / TxLinearityReplay::kFrameSamples) % 6 == 5;
+        if (lost) { r.radio.daxIqModel().noteIqGap(r.channel); }
+        const std::size_t skip = lost ? 3111 : 0;
+        r.feedIq(signal.data() + at + skip, TxLinearityReplay::kFrameSamples - skip);
+        r.frame();
+    }
+    const auto& latest = r.model.diagnostic().latest;
+    check(latest && latest->measurement.valid, "a test with lost packets still finishes");
+    if (latest) {
+        near(imd3(latest->measurement).dbcPerTone, kPa.analytic(0.4)->imd3DbcPerTone(), 0.3, "IMD3");
+        bool clean = true;
+        for (const auto& p : latest->measurement.products) { clean = clean && (p.order == 3 || p.limitedByNoiseFloor); }
+        check(clean, "and the gaps are not measured as distortion");
+    }
+}
+
+#ifndef Q_OS_MACOS
+// The operator's microphone through the real transmit path to the figures.
+void microphoneToFigures()
+{
+    Shown r;
+    AudioEngine engine;
+    engine.setHostModulation(true);
+    AudioEngineRatesTestAccess::openedAt48k(engine);
+    r.tap = engine.txLinearityTap();
+    r.model.setViewVisible(&r.view, false);
+    r.model.setAudioTap(r.tap);
+    r.model.setViewVisible(&r.view, true);
+    r.key(true);
+    constexpr int kBlock = 1600;   // 1/30 s at 48 kHz
+    const auto x = voiceLike(std::size_t(8 * 48000), 48000.0, 300.0, 2700.0, 0.1, 9);
+    for (std::size_t at = 0; at + kBlock <= x.size(); at += kBlock) {
+        QByteArray pcm(kBlock * 4, Qt::Uninitialized);
+        for (int i = 0; i < kBlock; ++i) {
+            const auto s = qint16(std::lround(x[at + std::size_t(i)].real() * 32767.0));
+            qToLittleEndian(s, pcm.data() + 4 * i);
+            qToLittleEndian(s, pcm.data() + 4 * i + 2);
+        }
+        AudioEngineRatesTestAccess::microphone(engine, pcm);
+        r.frame();
+    }
+    check(r.model.live().state == txlin::LiveState::Valid
+              && r.model.live().source == txlin::LiveSource::AetherTxOutput, "the audio engine's output reaches the figures");
+    near(r.model.live().occupiedHz(), 2376.0, 60.0, "with its bandwidth");
+    r.model.setViewVisible(&r.view, false);
+    r.model.setAudioTap({});
+}
+#endif
+
+void knownDistortion()
+{
+    Shown r;
+    check(r.ready(), "feedback and confirmation make the test ready");
+    check(r.model.startTwoToneTest() && r.model.diagnostic().state == State::Running, "the click starts it");
+    check(r.txCommands == QStringList({"transmit tune 1"}), "through the tune path, once");
+    check(r.tuneMode == QLatin1String("two_tone"), "with the radio's two-tone generator");
+    check(!r.model.monitor().running(), "live pauses");
+    const auto rejected = r.model.startTwoToneTest();
+    check(!rejected && r.txCommands.size() == 1 && r.model.diagnostic().state == State::Running, "a second run is refused while one runs");
+    r.play(tones(2.0, kPa));
+    const auto& d = r.model.diagnostic();
+    check(d.latest && d.latest->measurement.valid, "the test ends with a result");
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "and has unkeyed");
+    check(r.tuneMode == QLatin1String("single_tone"), "and the next TUNE is one carrier again");
+    check(!r.radio.transmitModel().isTuning() && r.model.monitor().running(), "live resumes");
+    if (d.latest) {
+        const auto truth = kPa.analytic(0.4);
+        near(imd3(d.latest->measurement).dbcPerTone, truth->imd3DbcPerTone(), 0.3, "IMD3 from one tone");
+        near(imd3(d.latest->measurement).dbcPep, truth->imd3DbcPerTone() - 6.02, 0.3, "IMD3 from PEP");
+        check(d.latest->measurement.envelope.valid, "the drive curve is there");
+    }
+    check(!r.model.loadConfirmed() && d.state == State::CoolingDown, "the confirmation is used up and the rest period runs");
+    r.model.setLoadConfirmed(true);
+    check(!r.model.startTwoToneTest() && r.txCommands.size() == 2, "no second key-down in the rest period");
+}
+
+void refusals()
+{
+    Shown r;
+    check(!r.model.startTwoToneTest() && r.txCommands.isEmpty() && !r.model.diagnostic().reason.isEmpty(), "no feedback: refused, with a reason");
+    r.ready();
+    r.model.setLoadConfirmed(false);
+    check(!r.model.startTwoToneTest() && r.txCommands.isEmpty() && !r.model.diagnostic().reason.isEmpty(), "no confirmation: refused");
+    r.model.setLoadConfirmed(true);
+    r.status(QStringLiteral("slice 0"), {{"mode", "CW"}});
+    check(!r.model.startTwoToneTest() && r.model.diagnostic().state == State::Unavailable, "CW: refused");
+    r.status(QStringLiteral("slice 0"), {{"mode", "USB"}});
+    r.transmitStatus(QStringLiteral("transmit"), {{"hi", "1500"}});
+    check(!r.model.startTwoToneTest(), "a filter that cuts a tone: refused");
+    r.transmitStatus(QStringLiteral("transmit"), {{"hi", "2900"}});
+    r.key(true);
+    check(!r.model.startTwoToneTest() && r.txCommands.isEmpty(), "already transmitting: refused");
+    r.key(false);
+    r.model.setLoadConfirmed(true);
+    r.bandPlan.setSegmentsForTest({{14.0, 14.10, {}, {}, {}}});
+    check(!r.model.startTwoToneTest() && r.txCommands.isEmpty(), "outside the band plan: refused");
+    r.bandPlan.setSegmentsForTest({{14.0, 14.35, {}, {}, {}}});
+    r.radio.setPanTransmitInhibited(r.pan, true, QStringLiteral("Test inhibit"));
+    r.model.setLoadConfirmed(true);
+    const bool started = r.model.startTwoToneTest();
+    check(!started && r.txCommands.isEmpty(), "the transmit gate's refusal keys nothing");
+    check(r.model.diagnostic().state != State::Running && r.model.diagnostic().remainingMs == 0
+              && r.model.diagnostic().cooldownMs == 0, "and starts no timer");
+    check(!r.model.diagnostic().reason.isEmpty(), "and is shown");
+    std::printf("[INFO] gate refusal: %s\n", qPrintable(r.model.diagnostic().reason));
+}
+
+// Runs a started test for up to `seconds` with `between` before each picture,
+// and returns the reason it ended.
+template<class F>
+QString abortedBy(Shown& r, double seconds, const Samples& signal, F between)
+{
+    if (!r.ready() || !r.model.startTwoToneTest()) { return QStringLiteral("not started"); }
+    const std::size_t frames = std::size_t(seconds * 30.0);
+    for (std::size_t i = 0; i < frames && r.model.diagnostic().state == State::Running; ++i) {
+        between(int(i));
+        if (!signal.empty()) {
+            r.feedIq(signal.data() + (i * TxLinearityReplay::kFrameSamples) % (signal.size() - TxLinearityReplay::kFrameSamples),
+                     TxLinearityReplay::kFrameSamples);
+        }
+        r.frame();
+    }
+    if (r.model.diagnostic().state == State::Running) { return QStringLiteral("still running"); }
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "  keyed once and unkeyed once");
+    check(!r.model.diagnostic().latest, "  without a result");
+    check(r.tuneMode == QLatin1String("single_tone"), "  and TUNE is one carrier again");
+    return r.model.diagnostic().reason;
+}
+
+void aborts()
+{
+    // Noise only: never finishes by itself, so each interlock has to end it.
+    const auto carrierless = tones(1.0, kPa);
+    const auto say = [](const char* what, const QString& why, const char* want) {
+        std::printf("[INFO] %s: %s\n", what, qPrintable(why));
+        check(why.contains(QLatin1String(want), Qt::CaseInsensitive), what);
+    };
+    {
+        Shown r;
+        say("zeros end the test", abortedBy(r, 5.0, Samples(std::size_t(kRate)), [](int) {}), "zeros");
+    }
+    {
+        Shown r;
+        say("lost feedback ends the test", abortedBy(r, 5.0, {}, [](int) {}), "feedback stream");
+    }
+    {
+        Shown r;
+        say("high SWR ends the test", abortedBy(r, 5.0, carrierless, [&r](int) { r.swr = 3.0; }), "SWR");
+    }
+    {
+        Shown r;
+        say("the radio leaving transmit ends the test",
+            abortedBy(r, 5.0, carrierless, [&r](int i) { if (i == 2) { r.radioTuning(false); } }), "transmission");
+    }
+    {
+        // One stale stamp per picture: the production meter model has stopped.
+        Shown r;
+        r.metersAlive = false;
+        TxLinearitySettings slow = TxLinearitySettings::load();
+        const TxLinearitySettings normal = slow;
+        slow.averages = 64;
+        slow.save();
+        say("missing transmit meters end the test", abortedBy(r, 9.0, carrierless, [](int) {}), "meters");
+        Shown late;
+        // They arrive for a third of a second, then only the radio's stamp ages.
+        const qint64 start = late.nowMs;
+        say("meters that stop end the test", abortedBy(late, 9.0, carrierless, [&late](int i) {
+            if (i >= 10) {
+                late.metersAlive = false;
+                late.radio.meterModel().setLastSwrUpdateMsForTest(
+                    QDateTime::currentMSecsSinceEpoch() - (i - 9) * 1000 / 30);
+            }
+        }), "meters");
+        near(double(late.nowMs - start), 2650.0, 200.0, "two seconds after the last one, ms");
+        normal.save();
+    }
+    {
+        Shown r;
+        TxLinearitySettings slow = TxLinearitySettings::load();
+        const TxLinearitySettings normal = slow;
+        slow.averages = 64;
+        slow.timeoutSec = 2;
+        slow.save();
+        const qint64 start = r.nowMs;
+        say("the time limit ends the test", abortedBy(r, 9.0, carrierless, [](int) {}), "time limit");
+        near(double(r.nowMs - start), 2300.0 , 150.0, "at the time limit, ms after the 0.3 s of setup");
+        normal.save();
+    }
+    const auto vital = [](Shown& r, const char* name, const char* unit, qint16 raw) {
+        MeterDef def;
+        def.index = 3;
+        def.source = QStringLiteral("RAD");
+        def.name = QString::fromLatin1(name);
+        def.unit = QString::fromLatin1(unit);
+        r.radio.meterModel().defineMeter(def);
+        return [&r, raw](int) { r.radio.meterModel().updateValues({3}, {raw}); };
+    };
+    {
+        Shown r;
+        say("a hot PA ends the test", abortedBy(r, 5.0, carrierless, vital(r, "PATEMP", "degC", 80 * 64)), "temperature");
+    }
+    {
+        Shown r;
+        say("a sagging supply ends the test", abortedBy(r, 5.0, carrierless, vital(r, "+13.8A", "Volts", 10 * 256)), "supply");
+    }
+    for (const bool pa : {true, false}) {
+        Shown r;
+        TxLinearitySettings slow = TxLinearitySettings::load();
+        const TxLinearitySettings normal = slow;
+        slow.averages = 64;
+        slow.save();
+        const auto feed = pa ? vital(r, "PATEMP", "degC", 40 * 64) : vital(r, "+13.8A", "Volts", 13 * 256);
+        feed(0);
+        say(pa ? "a PA temperature that stops reporting ends the test" : "and so does the supply voltage",
+            abortedBy(r, 9.0, carrierless, [&](int i) {
+                if (i < 20) { feed(i); } else if (i == 20) { QThread::msleep(MeterModel::kVitalsFreshMs + 50); }   // stamped in real time
+            }), "stopped reporting");
+        normal.save();
+    }
+    {
+        TxLinearityReplay r;
+        QObject view;
+        r.model.setViewVisible(&view, true);
+        r.connectFeedback();
+        r.play(TxLinearityReplay::noise(0.3));
+        r.model.setLoadConfirmed(true);
+        r.model.startTwoToneTest();
+        emit r.radio.connectionStateChanged(false);
+        check(r.txCommands.value(1) == QLatin1String("transmit tune 0"), "losing the radio stops the test");
+    }
+    {
+        PanControlFixture bare;
+        bool keyed = false;
+        {
+            txlin::TxLinearityController controller;
+            txlin::IqStreamCapture capture(1.0, "test");
+            controller.setCaptureSource(&capture);
+            controller.setKeyRequest([&keyed](bool on) { keyed = on; return txlin::TxLinearityController::KeyResult{true, {}}; });
+            controller.setTelemetryProvider([] { return txlin::TxLinearityController::TelemetrySnapshot{}; });
+            controller.safety().confirmDummyLoad();
+            txlin::RunRequest request;
+            request.tone1Hz = 14.1e6;
+            request.tone2Hz = 14.101e6;
+            request.captureReady = true;
+            request.allocations = {{14.0e6, 14.35e6}};
+            check(controller.startRun(request, {}) && keyed, "a controller keys");
+        }
+        check(!keyed, "and its destruction unkeys");
+    }
+    {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.model.setViewVisible(&r.view, false);
+        check(r.txCommands.value(1) == QLatin1String("transmit tune 0"), "hiding the Stop button stops the test");
+        check(r.model.diagnostic().reason.isEmpty(), "as the operator's own stop, not as a fault");
+        check(r.tuneMode == QLatin1String("single_tone"), "and TUNE is one carrier again");
+        r.model.setViewVisible(&r.view, true);
+    }
+    {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.model.disconnectFeedback();
+        check(r.txCommands.value(1) == QLatin1String("transmit tune 0"), "dropping the feedback stops the test");
+    }
+    {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.remove(r.pan);
+        check(r.txCommands.value(1) == QLatin1String("transmit tune 0")
+                  && r.model.feedback().state == TxLinearityModel::FeedbackState::NotSetUp, "closing the feedback panadapter stops the test");
+    }
+    {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", "RX_A"}});
+        check(r.txCommands.value(1) == QLatin1String("transmit tune 0")
+                  && r.model.feedback().state == TxLinearityModel::FeedbackState::NotSetUp, "and so does another antenna");
+    }
+}
+
+void correction()
+{
+    Shown r;
+    check(!r.model.diagnostic().correction.available && !r.model.diagnostic().correction.text.isEmpty(), "no predistortion: said so");
+    r.transmitStatus(QStringLiteral("apd"), {{"enable", "0"}, {"configurable", "1"}});
+    r.ready();
+    const auto run = [&](const MemoryPolynomialPa& pa) {
+        r.model.setLoadConfirmed(true);
+        if (!r.model.startTwoToneTest()) { return false; }
+        r.play(tones(2.0, pa));
+        for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
+        return r.model.diagnostic().latest.has_value();
+    };
+    check(run(kPa) && !r.model.diagnostic().comparison.valid, "off alone is no comparison");
+    const auto sent = r.txCommands.size();
+    check(r.model.setCorrectionEnabled(true) && r.txCommands.size() == sent, "switching it on does not key");
+    r.transmitStatus(QStringLiteral("apd"), {{"enable", "1"}, {"configurable", "1"}, {"equalizer_active", "0"}});
+    run(kPa);
+    check(!r.model.diagnostic().comparison.valid, "on but not correcting is no comparison");
+    r.transmitStatus(QStringLiteral("apd"), {{"enable", "1"}, {"configurable", "1"}, {"equalizer_active", "1"}});
+    const MemoryPolynomialPa better(1.0, -0.03, 0.0);
+    run(better);
+    const auto& c = r.model.diagnostic().comparison;
+    check(c.valid && c.imd3Db.has_value(), "off and on give a comparison");
+    if (c.imd3Db) {
+        near(*c.imd3Db, better.analytic(0.4)->imd3DbcPerTone() - kPa.analytic(0.4)->imd3DbcPerTone(), 0.3, "IMD3 change");
+    }
+    check(!c.imd7Db.has_value(), "a product under the noise is not quoted");
+}
+
+void realThreads()
+{
+    TxLinearityReplay r(/*stepped=*/false);
+    QObject view;
+    r.model.setViewVisible(&view, true);
+    int pictures = 0;
+    QObject::connect(&r.model, &TxLinearityModel::liveChanged, &view, [&pictures] { ++pictures; });
+    r.connectFeedback();
+    r.play(TxLinearityReplay::noise(1.0));
+    r.key(true);
+    r.play(voice(4.0));
+    check(r.model.live().state == txlin::LiveState::Valid, "the analysis thread delivers a live result");
+    near(r.model.live().occupiedHz(), 2376.0, 60.0, "its bandwidth");
+    check(pictures > 60 && pictures < 220, "at no more than 30 pictures a second");
+    r.key(false);
+    r.model.setLoadConfirmed(true);
+    check(r.model.startTwoToneTest(), "a test starts on the real timer");
+    const auto signal = tones(1.0, kPa);
+    for (int i = 0; i < 4 && r.model.diagnostic().state == State::Running; ++i) { r.play(signal); }
+    check(r.model.diagnostic().latest && r.model.diagnostic().latest->measurement.valid, "and its thread delivers the result");
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "after one key-down");
+    r.model.setViewVisible(&view, false);
+}
+
+void unsupported()
+{
+    RadioModel radio;
+    TxLinearityModel model(radio);
+    check(model.diagnostic().state == State::Unavailable && !model.diagnostic().reason.isEmpty(), "no radio: explained");
+    check(!model.startTwoToneTest() && !model.connectFeedback(QStringLiteral("0x40000001")), "and nothing starts");
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("aether-tx-linearity-model"));
+    QCoreApplication app(argc, argv);
+    DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
+    AppSettings::instance().load();
+    liveNeverKeys();
+    nothingWhenHidden();
+    feedbackSurvivesHiding();
+    cwWithoutFeedback();
+    keyedWithoutSamples();
+    tuneModeIsTheOperators();
+    tuneModeComesBack();
+    overloadedRun();
+    confirmationGoesStale();
+    changesDuringATest();
+    stopInReach();
+    iqRateComesBack();
+    packetGap();
+#ifndef Q_OS_MACOS
+    microphoneToFigures();
+#endif
+    knownDistortion();
+    refusals();
+    aborts();
+    correction();
+    realThreads();
+    unsupported();
+    std::printf("%s\n", failures ? "FAILED" : "ok");
+    return failures ? 1 : 0;
+}
