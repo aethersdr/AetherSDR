@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include "core/LogManager.h"
 #include "core/backends/rtl/RtlSdrUsbDevice.h"
+#include <QScopeGuard>
 #include <aether_wdsp.h>
 #include <chrono>
 
@@ -62,6 +63,7 @@ void RtlSdrWorker::startReading()
 {
     if (isRunning()) { return; }
     m_stopRequested = false;
+    if (m_device) { m_device->attachReader(this); }
     start();
 }
 
@@ -299,6 +301,7 @@ void RtlSdrWorker::run()
 {
     (void)wdspPortThreadAllocationSequence();
     if (!m_device) { emit readError(QStringLiteral("Device handle is null")); return; }
+    const auto release = qScopeGuard([this] { m_device->releaseReader(); });
     while (!m_stopRequested.load(std::memory_order_acquire)) {
         if (m_command.load(std::memory_order_acquire) == Command::Hardware) {
             applyHardware();
@@ -314,7 +317,9 @@ void RtlSdrWorker::run()
         m_readerRunning.store(false, std::memory_order_release);
         if (m_stopRequested.load(std::memory_order_acquire)) { break; }
         if (m_command.load(std::memory_order_acquire) == Command::Hardware) { continue; }
-        emit readError(QStringLiteral("RTL-SDR acquisition ended unexpectedly (%1)").arg(rc));
+        const QString reason = m_device->readErrorText(rc);
+        emit readError(reason.isEmpty()
+            ? QStringLiteral("RTL-SDR acquisition ended unexpectedly (%1)").arg(rc) : reason);
         break;
     }
     m_readerRunning.store(false, std::memory_order_release);

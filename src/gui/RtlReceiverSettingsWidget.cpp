@@ -96,7 +96,7 @@ RtlReceiverSettingsWidget::RtlReceiverSettingsWidget(RadioModel& model, QWidget*
         "The squelch measurement stays unchanged.\n\n"
         "Receive meters can be disabled to reduce CPU use; RF levels then show unavailable. Reception, squelch and audio continue.\n\n"
         "Accepted settings are saved per reported device serial. Dongles reporting the same serial share settings; "
-        "devices without a serial use settings for this session only."), this);
+        "devices without a serial, and dongles on an rtl_tcp server, use settings for this session only."), this);
     explanation->setWordWrap(true);
     layout->addWidget(explanation);
     layout->addStretch();
@@ -268,16 +268,25 @@ void RtlReceiverSettingsWidget::renderStatus()
     m_controls->setEnabled(usable);
     m_controls->setAccessibleDescription(usable ? QString() : tr("Connect a supported RTL receiver and wait for confirmed settings."));
     m_identity->setText(tr("Device serial: %1").arg(m_confirmed.value(QStringLiteral("serial"), tr("unavailable")).toString()));
-    m_applied->setText(usable ? tr("Applied: %1 ppm; IQ DC suppression %2")
+    // An rtl_tcp server never answers, so "applied" would claim too much.
+    const bool confirmed = m_confirmed.value(QStringLiteral("confirmedByDevice"), true).toBool();
+    m_applied->setText(usable ? (confirmed ? tr("Applied: %1 ppm; IQ DC suppression %2")
+                                           : tr("Sent: %1 ppm; IQ DC suppression %2"))
         .arg(m_confirmed.value(QStringLiteral("ppm")).toInt())
         .arg(m_confirmed.value(QStringLiteral("dcSuppression")).toBool() ? tr("on") : tr("off"))
         : tr("Applied corrections unavailable."));
     QStringList lines;
     if (!usable) { lines << tr("Waiting for a connected receiver's confirmed settings."); }
     else {
+        const QString rateWarning = m_confirmed.value(QStringLiteral("sampleRateWarning")).toString();
+        if (!rateWarning.isEmpty()) { lines << rateWarning; }
+        if (!confirmed) {
+            lines << tr("Settings sent, not confirmed: this RTL-SDR server does not report what the dongle applied.");
+        }
         if (m_ppmTimer->isActive()) { lines << tr("Frequency correction will apply after this adjustment."); }
         if (m_ppmRequest || m_dcRequest || m_metersRequest || m_confirmed.value(QStringLiteral("pending")).toBool()) {
-            lines << tr("Applying request; the applied values above remain in use until confirmation.");
+            lines << (confirmed ? tr("Applying request; the applied values above remain in use until confirmation.")
+                                : tr("Sending request to the RTL-SDR server."));
         }
         lines << (m_confirmed.value(QStringLiteral("saved")).toBool()
             ? tr("Applied settings saved for this device.")

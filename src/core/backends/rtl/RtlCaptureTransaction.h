@@ -10,6 +10,15 @@
 
 namespace AetherSDR::rtl {
 
+// What is known of the path to the dongle. USB reads its settings back; an
+// rtl_tcp server only streams.
+struct RtlLinkStatus {
+    bool confirmsSettings = true;
+    int rateMismatch = 0;               // -1 slower than requested, 1 faster
+    std::uint32_t measuredRateHz = 0;   // 0 until measured
+    bool operator==(const RtlLinkStatus&) const = default;
+};
+
 class RtlCaptureTransaction final {
 public:
     enum class Mode { Am, Sam, Fm, Fmn, Wfm, Usb, Lsb, Cw, Cwr };

@@ -3604,7 +3604,11 @@ elseif(RTLSDR_FOUND AND RTL_FFTW3F_FOUND)
         src/core/backends/rtl/RtlSdrWorker.cpp
         src/core/backends/rtl/RtlSdrWorker.h
         src/core/backends/rtl/RtlSdrDdc.cpp
-        src/core/backends/rtl/RtlSdrDdc.h)
+        src/core/backends/rtl/RtlSdrDdc.h
+        src/core/backends/rtl/RtlTcpDevice.cpp
+        src/core/backends/rtl/RtlTcpDevice.h
+        src/core/backends/rtl/RtlTcpPacer.h
+        src/core/backends/rtl/RtlTcpStreamClock.h)
 elseif(RTLSDR_FOUND AND NOT RTL_FFTW3F_FOUND)
     message(STATUS "RTL-SDR ... disabled — librtlsdr found but fftw3f missing. Install fftw3f (e.g. libfftw3-dev), or configure with -DENABLE_RTL=OFF.")
 else()
