@@ -7,8 +7,6 @@
 #include "ClientLevelMeter.h"
 #include "StageLight.h"
 
-class QHBoxLayout;
-
 // The controls of AetherTX's stage pages, drawn in the light of their pictures
 // (StageView). Each is the control AetherRX and the docked applets use, with
 // its own paintEvent() and nothing else: same values, mouse, keys and
@@ -96,8 +94,8 @@ namespace stagelight {
 
 // For checkable buttons on a page's toolbar.
 void styleToggle(QWidget* button);
-// A row of knobs that share the page's width.
-QHBoxLayout* makeKnobRow();
+// The app's slider style with a visible keyboard focus.
+void styleSlider(QWidget* slider);
 
 }  // namespace stagelight
 

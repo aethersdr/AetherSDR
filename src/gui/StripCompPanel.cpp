@@ -94,7 +94,11 @@ StripCompPanel::StripCompPanel(AudioEngine* engine, QWidget* parent, StageLook l
     m_ceiling->setToolTip(
         "Limiter ceiling: the peak level the brickwall will not let the "
         "compressor output exceed.");
-    applyPrimarySliderStyle(m_ceiling);
+    if (light) {
+        stagelight::styleSlider(m_ceiling);
+    } else {
+        applyPrimarySliderStyle(m_ceiling);
+    }
     toolbar->addWidget(m_ceiling);
 
     m_ceilingValue = new QLabel;

@@ -3,9 +3,9 @@
 #include "CompView.h"
 #include "MeterSmoother.h"
 #include "StageLight.h"
+#include "Theme.h"
 #include "core/ThemeManager.h"
 
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
@@ -52,7 +52,7 @@ void drawLevel(QPainter& p, const Palette& c, double x, double top, double botto
     drawLightBar(p, QPointF(x, bottom), QPointF(x, levelY), color, 3.0);
 }
 
-// A handle across the track, with its caret on the left.
+// A handle across the track.
 void drawHandle(QPainter& p, const Palette& c, double x, double y, bool focused)
 {
     QRadialGradient glow(QPointF(x, y), 15.0);
@@ -61,10 +61,14 @@ void drawHandle(QPainter& p, const Palette& c, double x, double y, bool focused)
     p.setPen(Qt::NoPen);
     p.setBrush(glow);
     p.drawEllipse(QPointF(x, y), 15.0, 15.0);
-    p.setPen(QPen(focused ? c.ink : c.accent, focused ? 2.0 : 1.4));
+    p.setPen(QPen(c.accent, 1.4));
     p.setBrush(c.hot);
     p.drawRoundedRect(QRectF(x - 9.0, y - 3.0, 18.0, 6.0), 3.0, 3.0);
     p.setBrush(Qt::NoBrush);
+    if (focused) {
+        p.setPen(QPen(c.ink, 2.0));
+        p.drawRoundedRect(QRectF(x - 13.0, y - 7.0, 26.0, 14.0), 7.0, 7.0);
+    }
 }
 
 void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double textWidth,
@@ -92,12 +96,12 @@ void styleToggle(QWidget* button)
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
 }
 
-QHBoxLayout* makeKnobRow()
+void styleSlider(QWidget* slider)
 {
-    auto* row = new QHBoxLayout;
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(4);
-    return row;
+    applyPrimarySliderStyle(slider);
+    ThemeManager::instance().applyStyleSheet(slider, primarySliderStyleTemplate() + QStringLiteral(
+        "QSlider::handle:horizontal:focus { width: 10px; height: 10px; margin: -5px 0; "
+        "background: {{color.canon.cyan}}; border: 2px solid {{color.canon.ink}}; border-radius: 7px; }"));
 }
 
 }  // namespace stagelight

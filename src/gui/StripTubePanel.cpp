@@ -172,7 +172,11 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent, StageLook l
     m_dryWet->setToolTip(
         "Dry/Wet: how much of the saturated signal is blended back over "
         "the clean one. 100 % is fully saturated.");
-    applyPrimarySliderStyle(m_dryWet);
+    if (light) {
+        stagelight::styleSlider(m_dryWet);
+    } else {
+        applyPrimarySliderStyle(m_dryWet);
+    }
     toolbar->addWidget(m_dryWet, light ? 1 : 0);
 
     m_dryWetValue = new QLabel;
