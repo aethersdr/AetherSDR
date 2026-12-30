@@ -645,7 +645,8 @@ void RadeV2Controller::deactivate()
     m_producer.reset();
 
     if (m_audio) {
-        m_audio->setRawMicrophoneContext({});
+        // The microphone context is already revoked, queued to the audio thread that
+        // reads it: every path that ends an over does so.
         m_audio->setRadeMode(false);
         if (m_engine) { disconnect(m_audio, &AudioEngine::txRawPcmReady, m_engine, nullptr); }
     }
