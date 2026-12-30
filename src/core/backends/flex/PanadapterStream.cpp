@@ -236,7 +236,7 @@ bool PanadapterStream::start(RadioConnection* conn)
     const FlexLanEndpoint endpoint{conn ? conn->radioAddress() : QHostAddress(),
         conn ? conn->localAddress() : QHostAddress(), conn ? conn->sessionLocalBindAddress() : QHostAddress(),
         conn ? conn->explicitLocalBindAddress() : QHostAddress(),
-        conn && conn->bindMode() == RadioBindMode::Explicit, conn && conn->isSyntheticDemo()};
+        conn && conn->bindMode() == RadioBindMode::Explicit};
     return start(endpoint);
 }
 
@@ -246,9 +246,7 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
     restartSpeakerBinding();
 
     if (endpoint.synthetic) {
-        // Demo radio: nothing to bind or generate. SimBackend produces the demo's audio
-        // and FFT from one NoiseMixer over the IRadioBackend seam (RFC #4288 Route A),
-        // so this stream stays idle; RadioModel still harvests it as a normal pan stream.
+        // An in-memory LAN test transport must never bind UDP.
         return true;
     }
 
@@ -326,7 +324,7 @@ bool PanadapterStream::rebindToEphemeralPort(RadioConnection* conn)
     const FlexLanEndpoint endpoint{conn ? conn->radioAddress() : QHostAddress(),
         conn ? conn->localAddress() : QHostAddress(), conn ? conn->sessionLocalBindAddress() : QHostAddress(),
         conn ? conn->explicitLocalBindAddress() : QHostAddress(),
-        conn && conn->bindMode() == RadioBindMode::Explicit, conn && conn->isSyntheticDemo()};
+        conn && conn->bindMode() == RadioBindMode::Explicit};
     return rebindToEphemeralPort(endpoint);
 }
 

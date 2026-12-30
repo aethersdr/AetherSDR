@@ -895,8 +895,8 @@ void RadioModel::setupBackend(const QString& family)
             m_panStream   = sim->panStream();    // non-owning; SimBackend owns it
             m_flexBackend = nullptr;             // no Flex alias in demo mode
             // Do NOT wire the PanadapterStream render signals here. The demo's spectrum
-            // producer is the seam (SimBackend::onAudioTick -> spectrumFrameReady, wired
-            // below); also wiring the stream's tickSyntheticDemo feed interleaves two
+            // producer is the seam (SimBackend::spectrumFrameReady, wired
+            // below); also wiring a second render feed interleaves two
             // generators into panFeed* and makes the noise floor jump. m_panStream is still
             // vended because many call sites dereference it.
         }
@@ -914,15 +914,9 @@ void RadioModel::setupBackend(const QString& family)
     connect(m_backend.get(), &IRadioBackend::spectrumFrameReady, this,
             [this, generation](int panId, const QByteArray& frame, const SpectrumCoverage& coverage) {
         if (generation == m_backendReceiverGeneration) {
+            m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
             onBackendSpectrumFrame(panId, frame, coverage);
         }
-    });
-    // Liveness stamps, on the arrival edge rather than anywhere downstream: a
-    // frame that arrives and is then discarded still proves the link is alive,
-    // and that is the question these answer.
-    connect(m_backend.get(), &IRadioBackend::spectrumFrameReady, this,
-            [this](int, const QByteArray&) {
-        m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
     });
     wireBackendPcm();
     wireBackendWaveformSessions();
@@ -1529,8 +1523,6 @@ void RadioModel::wireStatusIngress(quint64 generation)
                 [this, generation](const StreamStatusDelta& stream) {
             if (generation == m_backendReceiverGeneration) { applyStreamStatus(stream); }
         });
-    } else if (auto* sim = dynamic_cast<SimBackend*>(m_backend.get())) {
-        m_statusIngress = sim->statusIngress();
     }
     if (!m_statusIngress) { return; }
     // The ingress dies with its backend; the re-check covers a message
@@ -1692,10 +1684,8 @@ void RadioModel::wireBackendReceiverState()
         }
         auto* pan = resolveBackendPan(panId);
         if (!pan && !hasCommandPlane()) {
-            // Materialise one pane per backend pan id for a wire-less backend (HL2): no
-            // Flex `display pan` status creates one. A command transport is different: a backend
-            // that vends its own RadioConnection (the demo's Route A SimBackend) claims pans
-            // from its wire status, and a neutral twin would be a ghost pane (#4671).
+            // Demo already publishes an owned display for this ID. Only
+            // index-based backends need a neutral display here.
             pan = ensureOwnedPanadapter(neutralPanIdString(panIdx));
             if (pan)
                 pan->setWaterfallId(neutralWfIdString(panIdx));
@@ -7899,20 +7889,10 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     }
     m_backendNonFiniteSpectrumPans.remove(panId);
 
-    // Prefer the real pan's stream id; fall back to the neutral synthetic base only
-    // when no PanadapterModel resolves. A pan claimed over a wire (the demo,
-    // 0x40000000) never matches the neutral id, so its frames would be dropped as
-    // unmatched and the neutral consumers (adaptive RX filter, S-history markers)
-    // would receive nothing.
+    // Use the model stream ID when the backend owns its displays.
     quint32 streamId = kNeutralPanStreamIdBase + static_cast<quint32>(panId);
-    // The backend's OWN pan for this index first. A backend that claims its
-    // pans over a wire (the demo's Route A) keys m_panadapters by the WIRE
-    // id ("0x40000001"), which the neutral synthesis below can never
-    // produce — so before the multi-pan demo every demo row fell through to
-    // resolvePan()'s active-pan fallback, which is wrong the moment a second
-    // pan exists: every receiver's rows drew into whichever pane was active.
-    // The index↔backend-id pair is allocated by neutralPanIndexFor() when
-    // the pan's geometry first crosses the seam, which precedes any row.
+    // Geometry establishes the backend ID for each index before rows arrive.
+    // Falling back to the active pan here would mix multi-pan feeds.
     PanadapterModel* pan = nullptr;
     const QString backendPanId = m_backendPanIdByIndex.value(panId);
     if (!backendPanId.isEmpty())
@@ -11100,11 +11080,8 @@ PanadapterModel* RadioModel::resolveBackendPan(const QString& backendPanId)
     // and misroute every pan-addressed update. Flex pan ids are the model keys.
     if (m_flexBackend)
         return resolvePan(backendPanId);
-    // A backend that vends its own RadioConnection (demo Route A) also uses wire pan
-    // ids as model keys. Exact lookup, not resolvePan(): the active-pan fallback
-    // would misroute an edge that outruns the wire claim. A miss drops the geometry;
-    // ordering relies on SimBackend's 150 ms delay before emitInitialState(), so do
-    // not shorten it (#4671).
+    // Demo publishes its display identity before geometry. An exact lookup
+    // prevents a stale geometry change from being applied to the active pan.
     if (hasCommandPlane())
         return panadapter(normalizePanadapterId(backendPanId));
     return panadapter(neutralPanIdString(neutralPanIndexFor(backendPanId)));
@@ -12971,6 +12948,7 @@ void RadioModel::retireObservationSession()
     // are dropped too: a rebuilt backend's ingress numbers its epochs from
     // zero again. Setup entities lose their write authority here.
     m_observationSessionOpen = false;
+    m_lastSpectrumMs = 0;
     m_pendingDisplayObservations.clear();
     m_displayObservationQueue.clear();
     retireSetupObservations();

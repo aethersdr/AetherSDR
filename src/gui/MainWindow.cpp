@@ -7827,12 +7827,6 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
         }, Qt::QueuedConnection);
     }
 
-    // Demo ANF / NB / VFO / mode forwarding: no longer wired here. Both ends
-    // are SimBackend's own objects (its synthetic RadioConnection back into
-    // itself), so the wiring moved into SimBackend's constructor where the
-    // pair lives and dies together (M0, #5263) — this site used to rewire it
-    // per backend swap behind a dynamic_cast.
-
     // Spectrum seam (RFC #4288 Route A) is not rendered here:
     // RadioModel::onBackendSpectrumFrame re-emits it on the neutral panFeed path
     // that wireDiscovery() renders, which also feeds the adaptive RX filter and

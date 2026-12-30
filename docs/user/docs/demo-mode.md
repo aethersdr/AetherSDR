@@ -73,10 +73,10 @@ The **Fault Injection** row lets you see how AetherSDR handles trouble without r
 | Button | Effect |
 |--------|--------|
 | **High SWR** | Reports a high SWR |
-| **Drop Slice** | Removes the slice |
+| **Drop Slice** | Removes the slice and stops its audio until you reconnect |
 | **Stall Scope** | Stops the spectrum stream |
 | **Disconnect** | Drops the connection |
-| **Malformed** | Injects a malformed message |
+| **Malformed** | Reports an invalid frequency. The VFO stays put and the reported frequency is unknown until the next valid report. |
 | **Clear** | Clears injected faults |
 
 ## Troubleshooting
