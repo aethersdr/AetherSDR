@@ -150,6 +150,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -9899,6 +9900,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10068,6 +10071,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())

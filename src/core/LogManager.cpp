@@ -150,6 +150,9 @@ LogManager::LogManager()
         {"aether.network",    "External Services", "Failed requests to external services (update check, QRZ, maps, propagation, radar), once per service, host, error and HTTP status, with TLS errors and the TLS backend in use; URLs are logged as scheme://host only"},
         {"aether.qrz",        "QRZ Lookup",   "QRZ.com callsign lookups: session, cache, CW callsign spotting, photos"},
         {"aether.clock",      "AetherClock",  "WWV/WWVB time-signal decoder: state transitions, per-second alignment, frame decodes, voter verdicts"},
+        // Declared in several files; one toggle covers them all. Per-decode and per-stage lines
+        // are Debug, so they show only with the box ticked; start, stop and errors always appear.
+        {"aether.ft8ft4",     "FT8/FT4",      "FT8/FT4 tool: decoder start/stop and errors, per-decode and per-stage lines"},
         {"aether.hl2",        "Hermes-Lite 2", "HL2 backend: band changes, J16 companion-filter selection, LNA gain, and radio health telemetry"},
         // aether.hl2.tx: TX telemetry (radio DSIQ FIFO depth + underflow/overflow, the
         // signal that separates "audio wrong" from "audio never arrived") and, from

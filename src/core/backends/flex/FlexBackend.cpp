@@ -1030,6 +1030,7 @@ RadioCapabilities FlexBackend::capabilities() const
     }
     caps.hasAmCarrierLevel = true;
     caps.voxControl = RadioCapabilities::VoxControl{/*hasDelay*/ true};
+    caps.radioBandStack = RadioCapabilities::RadioBandStack{};
     caps.txMonitorControl = RadioCapabilities::TxMonitorControl{};
     caps.lineoutControl = RadioCapabilities::LineoutControl{};
     // The radio stores "Show TX in Waterfall" and echoes it in transmit status.
