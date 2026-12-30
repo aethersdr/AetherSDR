@@ -723,6 +723,9 @@ private slots:
                     QToolTip::showText(QCursor::pos(), QStringLiteral("card"));   // as AetherMap shows it
                 });
         QVERIFY(viewport->rect().adjusted(150, 150, -150, -150).contains(dot()));
+        QVector<QPointF> places;
+        connect(&map, &MapView::mapClicked, this,
+                [&places](double lat, double lon) { places.append({lon, lat}); });
 
         QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, dot());
         QCoreApplication::processEvents();
@@ -737,6 +740,8 @@ private slots:
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, dot() + QPoint(100, 100));
         QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "Only the left button, and only on a marker");
+        QCOMPARE(places.size(), 1);
+        places.clear();
 
         // The marker follows the drag, so it is under the pointer at the end; the way back is a drag too.
         const auto drag = [viewport](QPoint from, const QList<QPoint>& through) {
@@ -763,6 +768,7 @@ private slots:
         QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, dot());
         QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "A release far from its press is not a click, even with no move between");
+        QVERIFY2(places.isEmpty(), "Marker clicks and drags choose no place");
 
         // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
         const auto doubleClick = [viewport](Qt::MouseButton button, QPoint at) {
@@ -787,6 +793,28 @@ private slots:
         doubleClick(Qt::LeftButton, dot());
         QTest::qWait(50);
         QCOMPARE(clicked.size(), 1);
+
+        // One world copy to the east, a place still has its own longitude.
+        QTest::qWait(600);
+        const QPointF east = flat->getProjection()->geoToProj(QGV::GeoPos(30, 140))
+            + QPointF(flat->getProjection()->boundaryProjRect().width(), 0);
+        flat->cameraTo(QGVCameraActions(flat).moveTo(east));
+        QTest::qWait(600);
+        places.clear();
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, flat->geoView()->mapFromScene(east));
+        QCOMPARE(places.size(), 1);
+        QVERIFY(std::abs(places.first().x() - 140) < 1 && std::abs(places.first().y() - 30) < 1);
+
+        // AetherMap reports a click only when it was not the start of a zoom.
+        MapDisplayWidget display;
+        int chosen = 0;
+        connect(&display, &MapDisplayWidget::mapClicked, this, [&chosen] { ++chosen; });
+        emit display.m_flatView->mapClicked(10, 20);
+        emit display.m_flatView->mapDoubleClicked();
+        QTest::qWait(QApplication::doubleClickInterval() + 100);
+        QCOMPARE(chosen, 0);
+        emit display.m_flatView->mapClicked(10, 20);
+        QTRY_COMPARE(chosen, 1);
     }
 
     void partialHistoryRetriesMissingOriginal_data()

@@ -1792,6 +1792,9 @@ set(GUI_SOURCES
     src/gui/map/MapMarkerBatchItem.cpp
     src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp
+    src/gui/map/PathForecastHeat.cpp
+    src/gui/map/PathForecastPathItem.cpp
+    src/gui/map/PathForecastRoute.cpp
     src/gui/map/MapTerminatorItem.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp
     src/gui/map/WeatherRadarSource.cpp

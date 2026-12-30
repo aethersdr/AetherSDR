@@ -398,6 +398,15 @@ cartographic palette; selecting the light app theme does not turn an explicitly
 enabled dark map light. These tokens affect only basemap images, not data
 overlays, attribution, or window chrome.
 
+## Path forecast
+
+AetherMap's path forecast has three tokens. `color.map.forecast.ramp` is a linear
+gradient from no chance (0) to a chance of 60 percent or more (1); the map, the
+table, and the legend share it. The alpha of each stop is how much of the map
+shows through, so the low end stays clear or faint. `color.map.forecast.route` is
+the dotted path to the destination and `color.map.forecast.destination` the ring
+around it; `color.background.0` outlines both.
+
 ### Waterfall time markers
 
 `color.waterfall.timeMarker.foreground` is the pale gray-blue foreground for
