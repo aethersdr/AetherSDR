@@ -1020,8 +1020,8 @@ TxCoordinator::Completion RadioModel::trackTxQueue(const TxCoordinator::Operatio
 bool RadioModel::cwTextHeldByOther(const TxCoordinator::Request& request) const
 {
     return QThread::currentThread() == thread() && hasRadioSideCwKeyer() && !m_cwxModel.practiceMode()
-        && m_txCoordinator.hasOtherIntents(m_txOperation, m_txCoordinator.requestIntent(request),
-                                           static_cast<unsigned>(TxActivity::Cwx));
+        && m_txCoordinator.hasForeignIntents(m_txOperation, &request,
+                                             static_cast<unsigned>(TxActivity::Cwx));
 }
 
 bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const QString& text,

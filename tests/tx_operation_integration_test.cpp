@@ -3745,6 +3745,27 @@ void producerCwxQueue()
     check(!queued.permitsDispatch(TxCoordinator::monotonicMs()),
           "producer teardown immediately fences queued CW before owner-thread cleanup");
     completion.finish();
+
+    // A logger that does not wait for the stop_morse reply: the stop is still
+    // queued, so its own old text must not count as another sender's.
+    Fixture g;
+    std::vector<TxCoordinator::Completion> held; // dropping one ends its text
+    g.backend->cwTextQueueWriter = [&](bool, const auto&, const auto& done) {
+        held.push_back(done);
+    };
+    RigctlProtocol impatient(&g.radio);
+    check(impatient.handleLine(QStringLiteral("b OLD")).contains(QStringLiteral("RPRT 0")),
+          "rigctld queues CW text on an idle radio");
+    QCoreApplication::processEvents();
+    check(impatient.handleLine(QStringLiteral("\\stop_morse")).contains(QStringLiteral("RPRT 0"))
+              && impatient.handleLine(QStringLiteral("b NEXT")).contains(QStringLiteral("RPRT 0")),
+          "a client's own unstopped CW text does not reject its next send");
+    QCoreApplication::processEvents();
+    check(held.size() == 2,
+          "text sent right after stop_morse still reaches the radio");
+    for (auto& done : held) {
+        done.finish();
+    }
 }
 
 void practiceCwxStaysOffTheAir()

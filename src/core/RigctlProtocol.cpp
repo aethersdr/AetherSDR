@@ -1906,8 +1906,8 @@ QString RigctlProtocol::cmdSendMorse(const QString& text)
     };
     // Another sender holds the radio's CW text queue: let the model refuse it
     // now, so the logger hears RIG_ERJCTED rather than a success.
-    if (m_model->cwTextHeldByOther(request) && !send()) {
-        return rprt(-9);
+    if (m_model->cwTextHeldByOther(request)) {
+        return send() ? rprt(0) : rprt(-9);
     }
     QMetaObject::invokeMethod(m_model, send, Qt::QueuedConnection);
     return rprt(0);
