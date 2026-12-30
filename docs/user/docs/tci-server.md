@@ -312,7 +312,7 @@ Notes:
 - The server also broadcasts which slice has focus in the GUI, plus DSP, squelch, RIT/XIT and TX power when they change.
 - Opening a slice announces `rx_enable:<trx>,true;` and its `tx_enable` permission. Closing a slice sends `tx_enable:<trx>,false;` and `rx_enable:<trx>,false;` after approximately 500 ms. A band-change recreation within that window keeps its receiver number and sends no close notifications; surviving receivers keep their numbers. TX permission still follows ownership, mode, and panadapter inhibits. `trx_count` is not re-sent.
 - Malformed arguments (for example to `volume:` or `modulation:`) are rejected, never applied to slice 0.
-- A command that changes a setting is confirmed to the client that sent it as well as to the other clients.
+- A command that changes a setting is announced to every client, including the one that sent it. For most settings this is sent before the radio has accepted the change, so read the setting back if you need to be sure.
 - A `vfo:` confirmation reports the frequency the radio actually reached.
 - `tx_enable:<trx>,true;` means that receiver may request PTT. It is not the
   current TX-slice assignment: AetherSDR routes a PTT request when it arrives,
