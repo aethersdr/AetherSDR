@@ -785,15 +785,25 @@ private slots:
     }
 
     // The wait for the codec holds the main thread, and every unkey timer with it.
+    void leavingRad2WithAStalledCodecUnkeys_data()
+    {
+        QTest::addColumn<bool>("moved");
+        QTest::newRow("RAD2 over") << false;
+        QTest::newRow("transmit moved to the other slice") << true;
+    }
     void leavingRad2WithAStalledCodecUnkeys()
     {
+        QFETCH(bool, moved);
         Bench b;
         b.key();
+        if (moved) { b.setTxSlice(1); }
+        QVERIFY(b.keyed());
+        const int unkeysBefore = b.backend->unkeys;
         StalledCodec stall(*b.controller);
         bool unkeyedWhileStalled = false;
         std::thread later([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-            unkeyedWhileStalled = b.backend->unkeys > 0;
+            unkeyedWhileStalled = b.backend->unkeys > unkeysBefore;
             stall.resume();
         });
         b.controller->deactivate();
