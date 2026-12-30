@@ -475,8 +475,10 @@ void TxLinearityPanel::updateFigures()
             : tr("not shown for this mode"));
         setSpoken(m_floor, tr("%1 dB: weaker spill cannot be seen").arg(db(s.noiseFloorDb)));
     }
-    if (s.events.empty()) {
-        setSpoken(m_events, s.figuresValid ? tr("none in the last 10 s") : none);
+    if (!s.figuresValid) {
+        setSpoken(m_events, none);
+    } else if (s.events.empty()) {
+        setSpoken(m_events, tr("none in the last 10 s"));
     } else {
         const txlin::SplatterEvent& e = s.events.back();
         setSpoken(m_events, tr("%1 in the last 10 s, newest %2 dB %3 your filter")

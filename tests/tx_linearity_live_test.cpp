@@ -201,19 +201,25 @@ void badInput()
     check(!unknown.snap.figuresValid, "without knowing the other signals there is no figure");
 }
 
-void bursts()
+// A voice with 100 ms of wide noise at `atSeconds`, only above the filter.
+std::vector<std::complex<double>> voiceWithBurst(double seconds, double atSeconds)
 {
-    const std::size_t n = std::size_t(6.0 * kRate);
+    const std::size_t n = std::size_t(seconds * kRate);
     auto x = voiceLike(n, kRate, kCarrier + 300.0, kCarrier + 2700.0, 0.2, 31);
     addNoise(x, kNoise, 32);
-    // 100 ms of wide noise during the word at 5 s, only above the filter.
-    const std::size_t at = std::size_t(5.3 * kRate);
+    const std::size_t at = std::size_t(atSeconds * kRate);
     const auto burst = voiceLike(std::size_t(0.5 * kRate), kRate, kCarrier + 3500.0, kCarrier + 6000.0, 0.05, 33);
     const std::size_t length = std::size_t(0.1 * kRate);
     for (std::size_t i = 0; i < length; ++i) {
         x[at + i] += (0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * double(i) / double(length)))
             * burst[std::size_t(0.2 * kRate) + i];
     }
+    return x;
+}
+
+void bursts()
+{
+    const auto x = voiceWithBurst(6.0, 5.3);   // during the word at 5 s
     Rig rig;
     rig.analyzer.configure(feedback());
     rig.feed(silence(2.5, kNoise, 34));
@@ -223,6 +229,30 @@ void bursts()
     check(rig.snap.events.size() == 1 && rig.snap.events[0].upper, "one burst is one event, on the right side");
     if (!rig.snap.events.empty()) {
         near(double(rig.snap.events[0].atMs - start), 5330.0, 150.0, "at the right time, in ms");
+    }
+
+    // The same burst just after, and just before, the receiver is overloaded.
+    for (const double overloadAt : {4.9, 5.8}) {
+        const bool before = overloadAt > 5.3;
+        Rig over;
+        over.analyzer.configure(feedback());
+        over.feed(silence(2.5, kNoise, 34));
+        over.analyzer.setKeyed(true);
+        auto loud = voiceWithBurst(9.0, 5.3);
+        const std::size_t at = std::size_t(overloadAt * kRate);
+        loud[at] = 10.0;
+        const auto part = [&loud](double from, double to) {
+            return std::vector<std::complex<double>>(loud.begin() + std::ptrdiff_t(from * kRate),
+                                                     loud.begin() + std::ptrdiff_t(to * kRate));
+        };
+        over.feed(part(0.0, 5.7));
+        check(over.snap.events.size() == (before ? 1u : 0u),
+              before ? "a burst counts until the overload" : "no burst counts during an overload");
+        over.feed(part(5.7, 6.2));
+        check(over.snap.state == LiveState::Overloaded && over.snap.events.empty(),
+              "and none is shown while the signal is too strong");
+        over.feed(part(6.2, 9.0));
+        check(over.snap.state == LiveState::Valid && over.snap.events.empty(), "nor does one come back after it");
     }
 }
 

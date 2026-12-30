@@ -99,7 +99,7 @@ A gray spectrum with a few words over it means that it can't be measured; the li
 | **Below your filter**, **Above your filter** | The strongest spill just outside your transmit filter, and the total in the next 3 kHz, both compared with your signal |
 | **Peak and average** | How far your peaks stand above your average power |
 | **Noise floor** | Weaker spill than this cannot be seen. "Nothing above the noise" means exactly that, not that there is none |
-| **Splatter bursts** | Short jumps of the spill, kept for 10 seconds |
+| **Splatter bursts** | Short jumps of the spill, kept for 10 seconds. An overload of the feedback receiver clears them, and none are counted until it is over |
 
 Other stations don't count. The check listens on the port before you transmit and leaves out what was already there.
 

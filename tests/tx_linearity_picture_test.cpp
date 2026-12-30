@@ -96,6 +96,7 @@ private slots:
     void onlyTheOperatorsSignalMovesThePicture();
     void whatIsPrintedIsWhatWasMeasured();
     void theFiguresBesideItAgree();
+    void burstsGoWithTheFigures();
     void productsStandAtTheirLevels();
     void aProductUnderTheNoiseGetsNoLevel();
     void stopOutranksEverything_data();
@@ -254,6 +255,38 @@ void TxLinearityPictureTest::theFiguresBesideItAgree()
         }
     }
     QVERIFY2(seen.size() > 3, qPrintable(QStringLiteral("%1 widths; %2").arg(seen.size()).arg(view->headline())));
+}
+
+void TxLinearityPictureTest::burstsGoWithTheFigures()
+{
+    Replay r;
+    TxLinearityPanel page(TxLinearityPanel::Layout::Page);
+    page.setModel(&r.model);
+    page.resize(480, 400);
+    page.show();
+    r.connectFeedback();
+    r.play(Replay::noise(2.5));
+    r.key(true);
+    const auto* bursts = named<QLabel>(page, "txLinearityEvents");
+    QCOMPARE(bursts->text(), QStringLiteral("--"));
+    // Speech, and 100 ms of wide noise over the filter near its end.
+    auto x = txlin_test::voiceLike(std::size_t(6.0 * Replay::kRate), Replay::kRate,
+                                   Replay::kCarrierHz + 300.0, Replay::kCarrierHz + 2700.0, 0.2, 31);
+    txlin_test::addNoise(x, 2e-5, 32);
+    const auto wide = txlin_test::voiceLike(std::size_t(0.5 * Replay::kRate), Replay::kRate,
+                                            Replay::kCarrierHz + 3500.0, Replay::kCarrierHz + 6000.0, 0.05, 33);
+    for (std::size_t i = 0; i < std::size_t(0.1 * Replay::kRate); ++i) {
+        const double fade = 0.5 - 0.5 * std::cos(20.0 * std::numbers::pi * double(i) / Replay::kRate);
+        x[std::size_t(5.3 * Replay::kRate) + i] += fade * wide[std::size_t(0.2 * Replay::kRate) + i];
+    }
+    r.play(x);
+    QVERIFY2(bursts->text().startsWith(QStringLiteral("1 in the last 10 s, newest")), qPrintable(bursts->text()));
+
+    // The feedback goes silent: no figures, so no bursts either, though they
+    // are a second old.
+    r.play(Replay::Samples(std::size_t(1.0 * Replay::kRate)));
+    QVERIFY(!r.model.live().figuresValid && !r.model.live().events.empty());
+    QCOMPARE(bursts->text(), QStringLiteral("--"));
 }
 
 void TxLinearityPictureTest::productsStandAtTheirLevels()

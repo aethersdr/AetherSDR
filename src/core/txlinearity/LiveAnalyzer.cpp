@@ -327,8 +327,10 @@ void LiveAnalyzer::processHop(std::int64_t nowMs)
         m_zeroSec = 0.0;
         if (m_config.source == LiveSource::RadioOutput
             && toDb(m_hopRawPeak) > kOverloadDbfs) {
-            // The receiver bends too, so nothing in this frame is evidence.
+            // The receiver bends too, so nothing in this frame is evidence,
+            // and bursts from just before it are not worth more.
             m_overloadUntilMs = nowMs + kConditionHoldMs;
+            m_events.clear();
             m_fill = 0;
         } else {
             processFrame(nowMs);
@@ -415,7 +417,8 @@ void LiveAnalyzer::noteSplatter(bool upper, double spill, double reference, cons
                                 std::int64_t nowMs)
 {
     const bool audio = m_config.source == LiveSource::AetherTxOutput;
-    if (double(m_speechFrames) * hopSeconds() < kNeededSpeechSec || reference <= 0.0
+    if (nowMs < m_overloadUntilMs
+        || double(m_speechFrames) * hopSeconds() < kNeededSpeechSec || reference <= 0.0
         || (!base && !audio)) {
         return;
     }
