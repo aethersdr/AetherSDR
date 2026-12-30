@@ -218,6 +218,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_askedAntenna.clear();
             m_askedFullDuplex.reset();
             m_freeing.reset();
+            m_freeingDeadline->stop();
             m_askedDeadline->stop();
             m_feedbackTried = false;
             clearTestResults();
@@ -233,7 +234,6 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_askedDeadline->setInterval(5000);
     connect(m_askedDeadline, &QTimer::timeout, this, [this] {
         const QString input = std::exchange(m_awaitedInput, QString());
-        m_freeing.reset();
         if (!input.isEmpty()) {
             m_chosenInput.clear();
             returnReceiver();
@@ -242,6 +242,16 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         }
         m_askedAntenna.clear();
         m_askedFullDuplex.reset();
+    });
+    m_freeingDeadline = new QTimer(this);
+    m_freeingDeadline->setSingleShot(true);
+    m_freeingDeadline->setInterval(3000);
+    connect(m_freeingDeadline, &QTimer::timeout, this, [this] {
+        m_freeing.reset();   // what is still there now is somebody's
+        onFreeing();
+    });
+    connect(&m_radio.daxIqModel(), &DaxIqModel::streamChanged, this, [this](int channel) {
+        if (m_freeing && m_freeing->channel == channel) { onFreeing(); }
     });
     connect(&m_radio, &RadioModel::panadapterAdded, this, [this] {
         loadOwedReceiver();
@@ -495,7 +505,7 @@ QList<TxLinearityModel::FeedbackChoice> TxLinearityModel::feedbackChoices() cons
                     && !hearsCarrier(pan->centerMhz(), *slice))) {
                 continue;
             }
-            const bool free = ours || pan->daxiqChannel() == 0 || isFreeing(*pan);
+            const bool free = ours || !isTaken(*pan);
             const int rank = (ours ? 4 : 0) + (free ? 2 : 0) + (slice && pan->panId() == slice->panId() ? 1 : 0);
             if (rank <= best) {
                 continue;
@@ -582,7 +592,7 @@ bool TxLinearityModel::chooseFeedbackInput(const QString& antenna)
     m_feedbackDeclined = false;
     m_feedbackTried = true;
     m_chosenInput = antenna;
-    if (pan->daxiqChannel() != 0 && !isFreeing(*pan)) {
+    if (isTaken(*pan)) {
         return connectFeedback(pan->panId());   // says why it cannot
     }
     borrowReceiver(pan, antenna);
@@ -617,27 +627,41 @@ bool TxLinearityModel::connectAwaited()
     return true;
 }
 
+// Ours until both the panadapter's channel and our stream are gone.
 bool TxLinearityModel::isFreeing(const PanadapterModel& pan) const
 {
-    return m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == pan.daxiqChannel();
+    return m_freeing && m_freeing->panId == pan.panId()
+        && (pan.daxiqChannel() == m_freeing->channel
+            || m_radio.daxIqModel().stream(m_freeing->channel).exists);
+}
+
+bool TxLinearityModel::isFreeingAny() const
+{
+    const PanadapterModel* pan = m_freeing ? m_radio.panadapter(m_freeing->panId) : nullptr;
+    return pan && isFreeing(*pan);
+}
+
+bool TxLinearityModel::isTaken(const PanadapterModel& pan) const
+{
+    return pan.daxiqChannel() != 0
+        && !(m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == pan.daxiqChannel());
 }
 
 void TxLinearityModel::awaitFreed(PanadapterModel* pan)
 {
     disconnect(m_freeingConn);
-    m_freeing.reset();
-    if (pan->daxiqChannel() != m_target->channel) {
-        return;
-    }
-    m_freeing = Freeing{pan->panId(), pan->daxiqChannel()};
-    m_askedDeadline->start();
+    m_freeing = Freeing{pan->panId(), m_target->channel};
+    m_freeingDeadline->start();
     m_freeingConn = connect(pan, &PanadapterModel::daxiqChannelChanged, this, [this] {
-        disconnect(m_freeingConn);
-        m_freeing.reset();
-        connectAwaited();
-        startFeedbackByItself();
-        emit feedbackChanged();
+        if (m_freeing) { onFreeing(); }
     });
+}
+
+void TxLinearityModel::onFreeing()
+{
+    connectAwaited();
+    startFeedbackByItself();
+    emit feedbackChanged();
 }
 
 // Transmit on one antenna, listen on another: the radio's full duplex. What the
@@ -824,9 +848,6 @@ void TxLinearityModel::onAntennaReported(const QString& antenna)
         storeOwedReceiver();   // the operator's receiver is back
     }
     connectAwaited();
-    if (m_freeing) {
-        m_askedDeadline->start();
-    }
 }
 
 // Waits for a panadapter on the transmit antenna, a free channel and a pause.
@@ -834,7 +855,7 @@ void TxLinearityModel::onAntennaReported(const QString& antenna)
 void TxLinearityModel::startFeedbackByItself()
 {
     const SliceModel* slice = m_radio.txSlice();
-    if (!active() || m_target || m_borrowed || m_freeing || !m_awaitedInput.isEmpty() || m_feedbackTried || m_feedbackDeclined || !slice
+    if (!active() || m_target || m_borrowed || isFreeingAny() || !m_awaitedInput.isEmpty() || m_feedbackTried || m_feedbackDeclined || !slice
         || m_feedback.state != FeedbackState::NotSetUp || (m_radio.isWan() && m_chosenInput.isEmpty())
         || m_radio.isRadioTransmitting() || freeChannel() == 0) {
         return;
@@ -869,7 +890,9 @@ bool TxLinearityModel::connectFeedback(const QString& panId)
     if (!pan) {
         return false;
     }
-    if (pan->daxiqChannel() != 0) {
+    if (isTaken(*pan)) {
+        qCWarning(lcTransmit) << "TX linearity: pan" << panId << "is on IQ channel" << pan->daxiqChannel()
+                              << "and its stream exists:" << m_radio.daxIqModel().stream(pan->daxiqChannel()).exists;
         setFeedback(FeedbackState::NotSetUp,
                     tr("DAX IQ channel %1 already uses the panadapter on %2. Set its IQ channel to None first.")
                         .arg(pan->daxiqChannel()).arg(pan->rxAntenna()));
@@ -951,6 +974,8 @@ bool TxLinearityModel::acquireFeedback()
     m_capture = std::make_unique<txlin::IqStreamCapture>(
         kIqFullScale, QStringLiteral("%1 on %2").arg(m_radio.model(), m_target->antenna).toStdString());
     m_controller.setCaptureSource(m_capture.get());
+    m_freeing.reset();
+    m_freeingDeadline->stop();
     setFeedback(FeedbackState::Connecting, tr("Waiting for the feedback stream."));
     qCInfo(lcTransmit) << "TX linearity: feedback requested from pan" << m_target->panId
                        << "antenna" << m_target->antenna << "IQ channel" << m_target->channel;

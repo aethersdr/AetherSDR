@@ -224,7 +224,10 @@ private:
     void startFeedbackByItself();
     void borrowReceiver(PanadapterModel* pan, const QString& input);
     [[nodiscard]] bool isFreeing(const PanadapterModel& pan) const;
+    [[nodiscard]] bool isFreeingAny() const;
     void awaitFreed(PanadapterModel* pan);
+    void onFreeing();
+    [[nodiscard]] bool isTaken(const PanadapterModel& pan) const;
     bool connectAwaited();
     void watchMute(SliceModel* slice);
     void keepMuted(int sliceId);
@@ -241,12 +244,14 @@ private:
     QString m_chosenInput;             // taken up again when a view opens
     QString m_awaitedInput;            // until the radio reports the receiver there
     QString m_awaitedPan;
-    // Our IQ channel, given back but not yet reported free by the radio.
+    // The IQ channel given back last. The radio may report the panadapter on it
+    // once more after "free", until the stream is gone. Kept for a few seconds.
     struct Freeing {
         QString panId;
         int     channel{0};
     };
     std::optional<Freeing> m_freeing;
+    QTimer* m_freeingDeadline{nullptr};
     QMetaObject::Connection m_freeingConn;
 
     // The operator's receiver while it listens to the sampler. Stored too, so

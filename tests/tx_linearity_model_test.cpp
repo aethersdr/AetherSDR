@@ -296,22 +296,42 @@ void anotherInput()
         QCoreApplication::sendPostedEvents();
         streams();
     };
-    for (const bool channelFirst : {false, true}) {
+    // It also says "free", then the old channel once more, then "free", because
+    // each change of the stream repeats the panadapter's channel.
+    const QList<QStringList> orders{{"free", "again", "free", "gone", "RX_A"}, {"RX_A", "free", "again", "free", "gone"},
+        {"free", "RX_A", "again", "gone", "free"}, {"free", "again", "RX_A", "gone", "free"}, {"gone", "RX_A", "free"}};
+    for (const QStringList& order : orders) {
         next();
         check(r.model.chooseFeedbackInput(QStringLiteral("ANT1")), "the transmit antenna is heard");
         streams();
-        channel(r.channel);
+        const int ours = r.channel;
+        const quint32 stream = r.streamId;
+        channel(ours);
         next();
+        const auto say = [&](int n) {
+            r.status(QStringLiteral("display pan %1").arg(r.pan), {{"daxiq_channel", QString::number(n)}});
+        };
         check(r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::Connecting
                   && r.model.feedbackInput() == QLatin1String("RX_A"), "another input is taken at the first try");
         duplexAnswered(true);
-        channelFirst ? channel(0) : antenna(QStringLiteral("RX_A"));
-        check(r.model.feedbackPanId().isEmpty() && r.model.feedbackInput() == QLatin1String("RX_A"), "after both answers");
-        channelFirst ? antenna(QStringLiteral("RX_A")) : channel(0);
-        check(r.model.feedbackPanId() == r.pan && r.model.feedbackInput() == QLatin1String("RX_A"), "it is connected");
+        bool early = false;
+        for (const QString& step : order) {
+            early = early || !r.model.feedbackPanId().isEmpty()
+                || r.model.feedbackInput() != QLatin1String("RX_A");
+            if (step == QLatin1String("free")) { say(0); }
+            else if (step == QLatin1String("again")) { say(ours); }
+            else if (step == QLatin1String("gone")) { r.radio.daxIqModel().handleStreamRemoved(stream); }
+            else { r.status(QStringLiteral("display pan %1").arg(r.pan), {{"rxant", step}}); }
+            QCoreApplication::sendPostedEvents();
+        }
+        check(!early && r.model.feedbackPanId() == r.pan && r.model.feedbackInput() == QLatin1String("RX_A"),
+              qPrintable(QStringLiteral("connected after ") + order.join(QStringLiteral(", "))));
+        streams();
+        channel(r.channel);
         r.model.disconnectFeedback();
         duplexAnswered(false);
         antenna(QStringLiteral("ANT1"));
+        channel(0);
     }
     channel(2);
     check(!r.model.chooseFeedbackInput(QStringLiteral("RX_A")) && r.model.feedback().state == Feedback::NotSetUp,
