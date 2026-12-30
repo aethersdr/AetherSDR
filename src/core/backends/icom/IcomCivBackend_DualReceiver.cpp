@@ -366,6 +366,13 @@ void IcomCivBackend::sendDualConnectReadBurst()
 void IcomCivBackend::pollDualReceivers()
 {
     if (!m_session || !m_connected || m_dualRestoring) { return; }
+    // The connect burst consumes the first poll. Count completed polls
+    // here so global DPD readback stays independent of the receiver slots.
+    if (m_dualControlPollPhase % 3 == 1 && m_model->hasTransmit
+        && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport != DpdSupportState::Unavailable) {
+        queueRead(cmdReadDpd(m_session->civAddress()), "dpd", IcomCivScheduler::Priority::Maintenance);
+    }
     const std::uint8_t address = m_session->civAddress();
     const auto read = [this](const std::vector<std::uint8_t>& frame) {
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
@@ -424,12 +431,6 @@ void IcomCivBackend::pollDualReceivers()
         }
         for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
             queueRead(cmdReadTuneOffset(address, sub), {},
-                      IcomCivScheduler::Priority::Maintenance);
-        }
-        if (m_model->hasTransmit
-            && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
-            && m_dpdSupport != DpdSupportState::Unavailable) {
-            queueRead(cmdReadDpd(address), "dpd",
                       IcomCivScheduler::Priority::Maintenance);
         }
     }

@@ -373,6 +373,20 @@ void testSupportedFlagshipsLifecycle(std::uint8_t modelId, const char* label)
               "unavailable firmware does not keep polling 16 67");
     }
 
+    {
+        IcomCivBackend backend;
+        IcomCivBackendTestAccess::prepare(backend, modelId, bus);
+        IcomCivBackendTestAccess::inject(backend, makeDpdReply(bus, {0x00}));
+        // Identification has already run the first control poll. Count two
+        // complete cycles independently of receiver visibility or level reads.
+        for (int phase = 2; phase <= 7; ++phase) {
+            IcomCivBackendTestAccess::resetScheduler(backend);
+            IcomCivBackendTestAccess::pollDual(backend);
+            check(IcomCivBackendTestAccess::hasQueuedDpdRead(backend) == (phase == 2 || phase == 5),
+                  "confirmed DPD is read every third dual-receiver poll");
+        }
+    }
+
     // 2. Malformed replies rejected; valid readback confirms support; ACK != confirmation;
     //    forced OFF and write FA converge without retrying; front-panel & mode changes sync.
     {
