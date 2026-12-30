@@ -396,7 +396,7 @@ Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
 never gave it a runner (cancelled with no steps); any other result fails it.
 `macos-runner-retry.yml` re-runs starved jobs, at most twice per run. For `main`
 and PRs by people with write access, a starved job may also run on a backup Mac
-(`macos-backup.yml`); its `macOS backup` status is informational. Signed
+or the Mac farm (`macos-backup.yml`); its `macOS backup` status is informational. Signed
 commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
