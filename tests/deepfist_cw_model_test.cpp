@@ -51,6 +51,15 @@ bool reentrantLifecycle()
         || network.requests != 0) { return false; }
     QObject::disconnect(cancel);
     model.stop();
+    // The cancel outlives stop(): starting again waits for Retry.
+    model.start();
+    pump(30);
+    if (model.preparing() || !model.canRetry() || !model.status().contains("canceled")
+        || network.requests != 0) { return false; }
+    model.retry();
+    if (!waitFor([&] { return network.requests > 0 && model.canRetry(); })) { return false; }
+    model.stop();
+    network.requests = 0;
     const auto stop = QObject::connect(&model, &DeepFistCwModel::statusChanged,
         &model, [&](const QString& status) {
             if (status.contains("Checking")) { model.stop(); }
@@ -118,11 +127,16 @@ bool contract(const QByteArray& validDirectory)
     pump(50);
     if (!model.status().contains("canceled") || model.preparing() || !model.canRetry()) { return false; }
     model.stop();
+    model.start();
+    pump(30);
+    if (!model.status().contains("canceled") || model.preparing() || !model.canRetry()) { return false; }
+    model.stop();
     // A correctly-sized but corrupt model must fail before ONNX parses it.
     QFile file(directory.filePath("deepfist.onnx"));
     if (!file.open(QIODevice::WriteOnly) || !file.resize(13051998)) { return false; }
     file.close();
     model.start();
+    model.retry();
     if (!waitFor([&] { return model.status().contains("unavailable"); })) { return false; }
     model.stop();
     // When the real bundle is available, independently corrupt each file while

@@ -65,7 +65,7 @@ public slots:
     // every kSpectrumRowEveryNFrames frames, each addressed by its index.
     // The audio stays single-scene: every demo pan is a view of the same
     // antenna, so the mix is computed once and only the emission fans out.
-    void setPanIndices(const QList<int>& indices);
+    void setPanIndices(const QList<int>& indices, quint64 revision = 0);
 
 signals:
     // 24 kHz stereo float32, the format AudioEngine::feedAudioData() eats.
@@ -74,12 +74,13 @@ signals:
     // `session` is the value startSession() was given, so the backend can
     // drop a row a previous session queued, as the PcmFrame epoch does for
     // audio (#6084).
-    void spectrumFrameReady(int panId, quint64 session, const QByteArray& bins);
+    void spectrumFrameReady(int panId, quint64 session, const QByteArray& bins, quint64 revision);
 
 private:
     friend struct SimReceiveContractTestAccess;
     PcmProducer m_speakerPcm;
     PcmProducer m_slicePcm;
+    quint64 m_panRevision{0};
     quint64 m_session{0};   // stamps spectrum rows; set by startSession()
     void onTick();
     void updateBirdieFromVfo();

@@ -141,10 +141,6 @@ The table shows the current TX profile's values and follows the radio while it's
 | **SmartLink** | Pinned SmartLink certificates. See [SmartLink Setup](./smartlink-setup.md). |
 | **QRZ & Callsigns** | QRZ.com account and lookup cache. See [Callsign Lookup](./callsign-lookup.md). |
 
-## Known issues
-
-- On macOS, opening the **Audio** page for the first time can send the Preferences window behind the main window ([#6277](https://github.com/aethersdr/AetherSDR/issues/6277)).
-
 ## Troubleshooting
 
 ### A page you expect is missing

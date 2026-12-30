@@ -45,6 +45,8 @@ Connects to a DX cluster node over telnet (DX Spider, AR-Cluster, CC Cluster, Go
 
 On a GoCluster node, AetherSDR recognizes the server from its login banner and removes the grid, confidence and path symbols from the end of each spot, so the comment reads `FT8 -12 dB` rather than `FT8 -12 dB > FN31 V`. The console still shows the full line. A node whose operator has removed "GoCluster" from the banner keeps those symbols in the comment.
 
+If a logged-in Cluster or RBN server sends nothing for 5 minutes, AetherSDR sends `sh/time`; with no reply within 60 seconds, it drops the link and reconnects. A server that never reaches login isn't checked.
+
 ### RBN (Reverse Beacon Network)
 
 Skimmer spots from the Reverse Beacon Network, over the same telnet protocol.
@@ -151,7 +153,7 @@ Spots from the [FT8 receiver](./ft8-receiver.md) running on the radio, read over
 
 ### FreeDV (FreeDV Reporter)
 
-Connects to the FreeDV QSO Reporter (`qso.freedv.org`) and spots active FreeDV stations in real time. When it connects, the server replays every active station, so spots appear at once. Spots show the mode and grid square in the Comment column.
+Connects to the FreeDV QSO Reporter (`qso.freedv.org`) and spots active FreeDV stations in real time. When it connects, the server sends the stations already online. A spot appears when a station starts to transmit, or when another station reports hearing it. Spots show the mode and grid square in the Comment column.
 
 - **Spot Color** — default dark orange `#FF8C00`; lifetime 120 s
 - **Station Reporting** group:

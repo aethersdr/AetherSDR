@@ -49,6 +49,7 @@ bool SliceModel::filterPolarityUsbFamily(const QString& mode)
 {
     return mode == "USB" || mode == "DIGU"
         || mode == "FDV" || mode == "FDVU"   // FlexLib USB-family (FDV incl.)
+        || mode == "RAD2"                    // RADE V2: DIGU underneath
         || mode == "NT";                     // NAVTEX: USB-family digital (v4.2.18)
 }
 
@@ -112,6 +113,24 @@ bool SliceModel::refuseOffThread(const char* setter) const
     }
     qWarning().noquote() << "SliceModel: refused off-thread" << setter << "on slice" << m_id;
     return true;
+}
+
+void SliceModel::setCquamEnabled(bool enabled)
+{
+    if (m_cquamEnabled == enabled) {
+        return;
+    }
+    m_cquamEnabled = enabled;
+    emit cquamEnabledChanged(enabled);
+}
+
+void SliceModel::setCquamPilotLocked(bool locked)
+{
+    if (m_cquamPilotLocked == locked) {
+        return;
+    }
+    m_cquamPilotLocked = locked;
+    emit cquamPilotLockedChanged(locked);
 }
 
 void SliceModel::setFrequency(double mhz)
@@ -178,6 +197,9 @@ void SliceModel::tuneAndRecenter(double mhz)
 
 void SliceModel::setMode(const QString& mode)
 {
+#ifndef AETHER_ENABLE_RADE_V2
+    if (mode == QLatin1String("RAD2")) { return; }
+#endif
     if (refuseOffThread(__func__)) { return; }
     if (confirmsControls()) {
         emit modeChangeRequested(mode);
@@ -1666,6 +1688,13 @@ void SliceModel::setAudioMute(bool mute)
         }
         return;
     }
+    if (m_decodedAudioReplacement) {
+        if (m_decodedAudioMute != mute) {
+            m_decodedAudioMute = mute;
+            emit audioMuteChanged(mute);
+        }
+        return;
+    }
 
     if (confirmsControls()) {
         ++m_audioIntentRevisions[1];
@@ -1680,6 +1709,26 @@ void SliceModel::setAudioMute(bool mute)
             emit audioMuteChanged(audioMute());
         }
     }, [this, mute] { emit receiveAudioRequested({SliceAudioRequest::Field::Mute, int(mute)}); });
+}
+
+void SliceModel::setDecodedAudioReplacement(bool active)
+{
+    if (refuseOffThread(__func__) || active == m_decodedAudioReplacement) { return; }
+    m_decodedAudioReplacement = active;
+    if (active) {
+        m_decodedAudioMute = m_audioMute;
+        if (!m_audioMute) {
+            m_audioMute = true;
+            emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
+                                        SliceAudioRequest::Origin::ExternalReceiveSuppression});
+        }
+        return;
+    }
+    // An external receiver keeps the radio muted and restores it itself.
+    if (!m_externalReceiveAudioReplacement && m_audioMute != m_decodedAudioMute) {
+        m_audioMute = m_decodedAudioMute;
+        emit receiveAudioRequested({SliceAudioRequest::Field::Mute, int(m_audioMute)});
+    }
 }
 
 void SliceModel::setExternalReceiveAudioReplacementMute(bool active,
@@ -2012,8 +2061,17 @@ void SliceModel::applyChanges(const SliceDelta& d)
             const QString restoreMode = !m_modeBeforeDigitalVoice.isEmpty()
                 ? m_modeBeforeDigitalVoice
                 : (previousMode.has_value() ? descriptor.underlyingMode : m_mode);
+            DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
             QString error;
-            if (!DigitalVoiceModeRegistry::instance().claimSlice(
+            if (!descriptor.requiresLocalHelper
+                && !registry.isModeActive(incomingMode.value())) {
+                // Not ours yet (a slice restored while our registration is still
+                // unanswered), or another client's. The mode is the radio's to
+                // report, so it stands. Whoever activates the mode applies this
+                // report again to claim the slice.
+                registry.releaseSlice(m_id);
+                if (!previousMode.has_value()) { m_modeBeforeDigitalVoice = restoreMode; }
+            } else if (!registry.claimSlice(
                     incomingMode.value(), m_id, restoreMode, &error)) {
                 qWarning().noquote()
                     << "SliceModel: radio reported conflicting digital-voice slice:"
@@ -2144,8 +2202,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         if (mute != m_audioMute) {
             const bool previousVisibleMute = audioMute();
             m_audioMute = mute;
-            if (m_externalReceiveAudioReplacement
-                && m_externalReceiveFlexAudioSuppressed && !m_audioMute) {
+            if (((m_externalReceiveAudioReplacement && m_externalReceiveFlexAudioSuppressed)
+                 || m_decodedAudioReplacement) && !m_audioMute) {
                 m_audioMute = true;
                 emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
                                             SliceAudioRequest::Origin::ExternalReceiveSuppression});
@@ -2163,8 +2221,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         // audio is actually playing. FLEX may persist audio_mute in a band-
         // stack entry; the handoff path above prevents our Kiwi-only mute from
         // becoming that persisted value (#4209).
-        if (m_externalReceiveAudioReplacement
-            && m_externalReceiveFlexAudioSuppressed) {
+        if ((m_externalReceiveAudioReplacement && m_externalReceiveFlexAudioSuppressed)
+            || m_decodedAudioReplacement) {
             emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
                                         SliceAudioRequest::Origin::ExternalReceiveSuppression});
             if (!alive) {

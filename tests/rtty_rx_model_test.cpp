@@ -66,6 +66,13 @@ QVector<float> rtty(const QVector<int>& codes, bool swapped, double tailSeconds 
     return samples;
 }
 
+// A carrier already on at the start: fldigi's filters filling up can print one character
+// (see rtty_decoder_pcm_test).
+bool copiedAfterStart(const QString& text, const QString& expected)
+{
+    return text.endsWith(expected) && text.size() <= expected.size() + 1;
+}
+
 }
 
 int main(int argc, char** argv)
@@ -181,14 +188,15 @@ int main(int argc, char** argv)
         fldigi.stop();
         return text;
     };
-    check(copy({{QStringLiteral("lowercase"), true}}, 2125, 170) == QStringLiteral("ryry"),
+    check(copiedAfterStart(copy({{QStringLiteral("lowercase"), true}}, 2125, 170), QStringLiteral("ryry")),
           "fldigi: its settings, set before the selection, reach it");
-    check(copy({}, 2125, 170, {27, 17}, QStringLiteral("\"")) == QStringLiteral("\"")
-              && copy({{QStringLiteral("ita2Figures"), true}}, 2125, 170, {27, 17}, QStringLiteral("+"))
-                  == QStringLiteral("+"),
+    check(copiedAfterStart(copy({}, 2125, 170, {27, 17}, QStringLiteral("\"")), QStringLiteral("\""))
+              && copiedAfterStart(
+                  copy({{QStringLiteral("ita2Figures"), true}}, 2125, 170, {27, 17}, QStringLiteral("+")),
+                  QStringLiteral("+")),
           "fldigi: US-TTY figures by default, ITA2 when set");
-    check(copy({}, 2125, 170, QVector<int>(12, 10), QString(12, QLatin1Char('R')), true)
-              == QString(12, QLatin1Char('R')),
+    check(copiedAfterStart(copy({}, 2125, 170, QVector<int>(12, 10), QString(12, QLatin1Char('R')), true),
+                           QString(12, QLatin1Char('R'))),
           "fldigi: setting unchanged tones does not restart it mid-signal");
     check(copy({}, 2210, 850).endsWith(QStringLiteral("RYRY")),
           "fldigi: a tone above 3000 Hz is decoded where the slice puts it");

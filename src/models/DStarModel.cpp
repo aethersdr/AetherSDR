@@ -1309,7 +1309,7 @@ bool DStarModel::registrationVerified() const
 
 int DStarModel::activeSliceId() const
 {
-    return DigitalVoiceModeRegistry::instance().activeSliceId();
+    return DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
 }
 
 bool DStarModel::helperAvailable() const

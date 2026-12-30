@@ -97,15 +97,15 @@ public:
                                                qint64 maxFrames = kQsoPlaybackMaxFrames,
                                                bool prefixOnly = false) const;
 
-    // Answers "does the connected backend demodulate in-process?"
-    // (IRadioBackend::ownsRxAudio) for the start policy. A CALLBACK, not a
-    // cached bool, deliberately: it is read fresh on every start, so a backend
-    // swap cannot leave a stale flag behind — and a stale flag failing open is
-    // the exact shape of #4629. Unset (the default) reads as false, which is
-    // right for a Flex and for no radio at all.
-    void setBackendOwnsRxAudioProvider(std::function<bool()> provider)
+    // Read live at each start. A backend swap can change whether the
+    // demodulated bus requires PC Audio. An unset provider fails closed.
+    void setCanRecordWithoutPcAudioProvider(std::function<bool()> provider)
     {
-        m_backendOwnsRxAudio = std::move(provider);
+        m_canRecordWithoutPcAudio = std::move(provider);
+    }
+    void setProcessedRxAvailableProvider(std::function<bool()> provider)
+    {
+        m_processedRxAvailable = std::move(provider);
     }
 
     // Answers "can the radio record on its own side?"
@@ -167,6 +167,7 @@ public slots:
     // Observes current speaker metadata even while stopped or TX-gated. The
     // observed block advances the replay cursor but is never replayed at start.
     void feedRxFrame(const AetherSDR::PcmFrame& frame);
+    void feedProcessedRxFrame(const AetherSDR::PcmFrame& frame);
     void feedCwAudio(const QByteArray& pcm);
 
     // TX state tracking (connect to TransmitModel::moxChanged)
@@ -236,6 +237,8 @@ private:
     void releasePlaybackSink(bool stop, bool playedToEnd);
     void endPlayback(bool playedToEnd);
 
+    void acceptRxFrame(const PcmFrame& frame, bool processed);
+
     enum class PcmSource { None, TypedRx, LegacyRx, Voice, Cw };
     void feedFixedPcm(const QByteArray& pcm, PcmSource source);
     bool selectPcmSegment(PcmSource source, PcmFormat format,
@@ -251,6 +254,9 @@ private:
     // Latches the 'ignoring a second speaker producer' warning to once per
     // selected source, since RX frames arrive continuously.
     bool     m_foreignSourceWarned{false};
+    bool     m_recordProcessedRx{true};
+    bool     m_rxTapProcessed{false};
+    std::function<bool()> m_processedRxAvailable;
     std::optional<QsoRecordingFormat> m_fileFormat;
     PcmSource m_pcmSource{PcmSource::None};
     PcmFrame m_pcmEpoch;
@@ -319,9 +325,9 @@ private:
     // Installed before test threads start; unset in production.
     std::function<void()> m_beforePcmWriteForTest;
 
-    // See setBackendOwnsRxAudioProvider(). Null until MainWindow installs it,
+    // See setCanRecordWithoutPcAudioProvider(). Null until MainWindow installs it,
     // and null reads as false — the Flex answer, and the safe one.
-    std::function<bool()> m_backendOwnsRxAudio;
+    std::function<bool()> m_canRecordWithoutPcAudio;
     // See setRadioSideRecordingReachableProvider(). Null reads as true.
     std::function<bool()> m_radioSideRecordingReachable;
 

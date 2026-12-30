@@ -162,11 +162,6 @@ The DCD input suits interfaces such as the HaliKey Serial, whose ring contact is
 
 Volume Up/Down, here and on the RC-28, step the same level as the **Master Volume** encoder action.
 
-## Known issues
-
-- After an upgrade, a Griffin PowerMate can stop working until **Enable HID encoders / StreamDeck+** is ticked ([#3357](https://github.com/aethersdr/AetherSDR/issues/3357)).
-- A USB-serial PTT switch can stop working after a while until the port is closed and opened again ([#5124](https://github.com/aethersdr/AetherSDR/issues/5124)).
-
 ## Troubleshooting
 
 ### An RC-28, PowerMate, Shuttle or Stream Deck+ does nothing

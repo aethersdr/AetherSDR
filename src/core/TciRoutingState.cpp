@@ -172,10 +172,11 @@ int TciRoutingState::resolvePttSlice(int rxSliceId, const QVector<TciSliceEndpoi
     return rxSliceId;
 }
 
-bool TciRoutingState::setSplitRequested(bool enabled)
+bool TciRoutingState::setSplitRequested(bool enabled, int requesterRxSliceId)
 {
     const bool changed = m_splitRequested != enabled;
     m_splitRequested = enabled;
+    m_splitRequesterRxSliceId = enabled ? requesterRxSliceId : -1;
     return changed;
 }
 
@@ -203,12 +204,17 @@ void TciRoutingState::removeSlice(int sliceId)
         m_txSliceId = -1;
         m_owner = TxRouteOwner::None;
         m_splitRequested = false;
+        m_splitRequesterRxSliceId = -1;
+    } else if (sliceId == m_splitRequesterRxSliceId) {
+        m_splitRequested = false;
+        m_splitRequesterRxSliceId = -1;
     }
 }
 
 void TciRoutingState::reset()
 {
     m_splitRequested = false;
+    m_splitRequesterRxSliceId = -1;
     m_rxSliceId = -1;
     m_txSliceId = -1;
     m_owner = TxRouteOwner::None;

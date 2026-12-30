@@ -34,8 +34,10 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
+#include "WaterfallScrollback.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
+#include "WaterfallValue.h"
 
 class QVariantAnimation;
 class QSoundEffect;
@@ -695,6 +697,14 @@ public:
     bool  wfBlankerEnabled()   const { return m_wfBlankerEnabled; }
     float wfBlankerThreshold() const { return m_wfBlankerThreshold; }
     int   wfBlankerMode()      const { return m_wfBlankerMode; }
+
+    // Waterfall scrollback (#8077). On keeps history as 8-bit levels; off keeps
+    // only the screen, as 16-bit values, so black level, gain and palette apply
+    // to every visible row.
+    void setWfScrollbackEnabled(bool on);
+    void setWfScrollbackMinutes(int minutes);
+    bool wfScrollbackEnabled() const { return m_wfScrollback.enabled; }
+    int  wfScrollbackMinutes() const { return m_wfScrollback.minutes; }
     void setShowBandPlan(bool on) { setBandPlanFontSize(on ? 6 : 0); }
     void setBandPlanFontSize(int pt) {
         if (m_bandPlanFontSize == pt) return;
@@ -805,9 +815,6 @@ public:
     float fftLineWidth() const         { return m_fftLineWidth; }
     int   fftSmoothing() const         { return m_fftSmoothing; }
     int   fftDecombHz() const          { return m_fftDecombHz; }
-    // FFT Smooth + De-comb applied to a whole pan frame of `spanHz`, exactly as
-    // the main trace is shaped, so the mini-pan magnifies the same trace.
-    void shapeFftTraceForMirror(QVector<float>& bins, double spanHz) const;
     int   fftAverage() const           { return m_fftAverage; }
     int   fftFps() const               { return m_fftFps; }
     bool  fftWeightedAvg() const       { return m_fftWeightedAvg; }
@@ -1551,6 +1558,7 @@ private:
         QVector<double> visibleRowBwMhz;
         QVector<double> visibleSupplementalCenterMhz;
         QVector<double> visibleSupplementalBwMhz;
+        WaterfallValue::VisibleRows visibleValues;
         WaterfallHistoryBuffer waterfallHistory;
         WaterfallHistoryBuffer waterfallSupplementalHistory;
         QVector<qint64> historyTimestamps;
@@ -1561,6 +1569,7 @@ private:
         QVector<double> historyRowBwMhz;
         QVector<double> historySupplementalCenterMhz;
         QVector<double> historySupplementalBwMhz;
+        QVector<WaterfallValue::RowScale> historyRowScales;
         bool live{true};
         int rowsSinceRateChange{0};
         QVector<quint8> prevTileLevels;
@@ -1610,6 +1619,8 @@ private:
     const WaterfallStreamState* activeKiwiWaterfallStateConst() const;
     bool beginWaterfallStreamWrite(bool kiwiStream);
     void endWaterfallStreamWrite(bool kiwiStream, bool visibleStream);
+    // Exactly one of intensityData and values.primary is set, matching
+    // m_wfScrollback.enabled.
     void appendHistoryRow(
         const quint8* intensityData,
         qint64 timestampMs,
@@ -1617,7 +1628,8 @@ private:
         double frameBandwidthMhz = -1.0,
         const quint8* supplementalIntensityData = nullptr,
         double supplementalCenterMhz = -1.0,
-        double supplementalBandwidthMhz = -1.0);
+        double supplementalBandwidthMhz = -1.0,
+        const WaterfallValue::RowSamples& values = {});
     void appendDssHistoryRow(const QVector<float>& binsDbm,
                              double frameCenterMhz = -1.0,
                              double frameBandwidthMhz = -1.0,
@@ -1672,7 +1684,22 @@ private:
         bool startScrollAnimation = true,
         const QRgb* supplementalRowData = nullptr,
         double supplementalCenterMhz = -1.0,
-        double supplementalBandwidthMhz = -1.0);
+        double supplementalBandwidthMhz = -1.0,
+        const WaterfallValue::RowSamples& values = {});
+    QString wfScrollbackSettingsKey() const;
+    void saveWfScrollback();
+    void applyWfScrollbackEnabled(bool on);
+    WaterfallHistoryBuffer::Format waterfallHistoryFormat() const;
+    int minimumWaterfallHistoryRows() const;
+    void trimWaterfallHistory();
+    void discardParkedWaterfallHistory();
+    // Redraw the 16-bit rows after a black level, gain or range change.
+    void refreshWaterfallValueLevels();
+    WaterfallValue::Controls waterfallValueControls() const;
+    WaterfallValue::CodeWindow waterfallValueWindow(
+        const WaterfallValue::RowScale& scale) const;
+    WaterfallValue::RowScale tileRowScale() const;
+    const QVector<QRgb>& waterfallValuePalette() const;
     QVector<WaterfallTimeMarker> visibleWaterfallTimeMarkers(qreal height) const;
     void prepareWaterfallTimeMarkerAtlas(const QVector<WaterfallTimeMarker>& markers);
     void drawWaterfallTimeMarkers(QPainter& painter, const QRect& rect);
@@ -1807,6 +1834,7 @@ private:
     QRgb kiwiSdrLevelToRgb(float level) const;
     QRgb intensityToRgb(float intensity) const;  // for native waterfall tiles
     float dbmToWaterfallLevel(float dbm) const;
+    WaterfallLevelMap::Window kiwiSdrWaterfallRange() const;
     float kiwiSdrWaterfallLevel(float level) const;
     float intensityToWaterfallLevel(float intensity) const;
     QRgb waterfallLevelToRgb(float level) const;
@@ -2167,6 +2195,12 @@ private:
     QVector<double> m_wfVisibleRowBwMhz;
     QVector<double> m_wfVisibleSupplementalCenterMhz;
     QVector<double> m_wfVisibleSupplementalBwMhz;
+    // The 16-bit form of the visible rows, at the same ring positions. Empty
+    // while scrollback is on.
+    WaterfallValue::VisibleRows m_wfVisibleValues;
+    mutable QVector<QRgb> m_wfValuePalette;
+    mutable quint64 m_wfValuePaletteToken{0};
+    WaterfallScrollback::Settings m_wfScrollback;
     WaterfallHistoryBuffer m_waterfallHistory;
     WaterfallHistoryBuffer m_waterfallSupplementalHistory;
     QTimer* m_resizeBufferSettleTimer{nullptr};
@@ -2183,21 +2217,24 @@ private:
     int    m_wfHistoryWriteRow{0};
     int    m_wfHistoryRowCount{0};
     int    m_wfHistoryOffsetRows{0};
+    // Rows kept to redraw the tallest waterfall this widget has had.
+    mutable int m_wfRedrawRows{0};
     // Per-row frequency frame: each history row records the center/bandwidth it
     // was captured at (parallel to m_wfHistoryTimestamps). Pixel history is a
-    // lazy, chunked 8-bit normalized-intensity ring rather than an eager RGB32
-    // image. rebuildWaterfallViewport remaps and colorizes only visible rows.
+    // lazy, chunked ring rather than an eager RGB32 image: 8-bit levels with
+    // scrollback on, 16-bit values (scaled by m_wfHistoryRowScales) with it off.
+    // rebuildWaterfallViewport remaps and colorizes only visible rows.
     QVector<double> m_wfHistoryRowCenterMhz;
     QVector<double> m_wfHistoryRowBwMhz;
     QVector<double> m_wfHistorySupplementalCenterMhz;
     QVector<double> m_wfHistorySupplementalBwMhz;
+    QVector<WaterfallValue::RowScale> m_wfHistoryRowScales;
     bool   m_wfLive{true};
     bool   m_draggingTimeScale{false};
     bool   m_draggingTimeScaleRate{false};
     int    m_timeScaleDragStartY{0};
     int    m_timeScaleDragStartOffsetRows{0};
     int    m_timeScaleDragStartRatePercent{1};
-    static constexpr qint64 kWaterfallHistoryMs = 20LL * 60LL * 1000LL;
 
     // True while native waterfall tile data (PCC 0x8004) is arriving on the
     // expected cadence.  RX uses paced FFT-derived rows only as a stale-native
@@ -2438,6 +2475,9 @@ private:
     int   m_wfBlankerRingCount{0};
     QVector<quint8> m_wfLastGoodLevels;
     QVector<quint8> m_wfLastGoodSupplementalLevels;
+    QVector<quint16> m_wfLastGoodValues;
+    QVector<quint16> m_wfLastGoodSupplementalValues;
+    WaterfallValue::RowScale m_wfLastGoodScale;
     WaterfallBlankerFrameBundle m_wfLastGoodFrames;
     int  m_bandPlanFontSize{6};  // 0 = off
     bool m_bandPlanShowSpots{true};
@@ -2645,6 +2685,23 @@ private:
     double m_wfFrameReferenceCenterMhz{0.0};
     QVector<float> m_wfFrameUpload;  // RGBA32F staging, four floats per row
 
+    // 16-bit waterfall resources, built only while scrollback is off. They
+    // replace the color textures; the frame texture and UBO are shared.
+    QRhiGraphicsPipeline* m_wfValuePipeline{nullptr};
+    QRhiShaderResourceBindings* m_wfValueSrb{nullptr};
+    QRhiTexture* m_wfValueTex{nullptr};               // R16
+    QRhiTexture* m_wfSupplementalValueTex{nullptr};   // R16
+    QRhiTexture* m_wfValueWindowTex{nullptr};         // RGBA32F, 1 x rows
+    QRhiTexture* m_wfValuePaletteTex{nullptr};
+    QRhiSampler* m_wfValuePaletteSampler{nullptr};
+    QRhiTexture* m_wfValueSrbFrameTex{nullptr};  // frame texture m_wfValueSrb binds
+    quint64 m_wfValuePaletteTexToken{0};
+    bool m_wfValueWindowDirty{true};
+    bool m_wfValuePathActive{false};
+    bool m_wfValuePathFailed{false};
+    QString m_wfValueFallbackReason;
+    QVector<float> m_wfValueWindowUpload;
+
     // Overlay GPU resources (QPainter → QImage → texture). Screen-space
     // chrome and frequency-anchored markers use separate textures so only the
     // latter is remapped during a pan/zoom preview.
@@ -2757,6 +2814,11 @@ private:
 
     bool initWaterfallPipeline();
     void releaseWaterfallFramePipelineResources();
+    void releaseWaterfallValueResources();
+    bool createWaterfallValueResources();
+    bool updateWaterfallValuePath();
+    void uploadWaterfallValueRows(QRhiResourceUpdateBatch* batch);
+    void uploadWaterfallValueMapping(QRhiResourceUpdateBatch* batch);
     void reportRhiFailure(const QString& reason);
     void clearRhiFailure();
     void initOverlayPipeline();

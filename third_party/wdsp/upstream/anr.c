@@ -130,11 +130,13 @@ void xanr (ANR a, int position)
 				y += a->w[j] * a->d[idx];
 				sigma += a->d[idx] * a->d[idx];
 			}
-			// AetherSDR patch 27: 2.2.0 lowered this floor from 1e-10 to 1e-30.
-			// While the delay line still holds the channel's start-up ramp,
-			// sigma is that small, the normalized step grows by 1e20 and the
-			// weights diverge (output 12x input in the first block).
-			inv_sigp = 1.0 / (sigma + 1e-10);
+			// AetherSDR patch 27: the current sample's energy joins the
+			// normalization. While the delay line still holds the near-zero
+			// samples ahead of a minimum-phase bandpass's onset, sigma alone
+			// lets one update drive the weights far out; this bounds the step
+			// relative to the signal at any level, so a weak signal still
+			// adapts as fast as 2.2.0's 1e-30 floor lets it (TAPR #12).
+			inv_sigp = 1.0 / (sigma + a->d[a->in_idx] * a->d[a->in_idx] + 1e-30);
 			error = a->d[a->in_idx] - y;
 
 			a->out_buff[2 * i + 0] = y;

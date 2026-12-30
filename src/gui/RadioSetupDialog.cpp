@@ -23,6 +23,7 @@
 #include "models/XvtrPolicy.h"
 #include "TxAudioPathPolicy.h"
 #include "core/AppSettings.h"
+#include "core/QsoRecordingSettings.h"
 #include "core/AutomationBridgeSettings.h"
 #ifdef HAVE_HIDAPI
 #include "core/HidEncoderManager.h"
@@ -6691,6 +6692,16 @@ QWidget* RadioSetupDialog::buildAudioTab()
         autoRow->addWidget(timeoutSpin);
         recLayout->addLayout(autoRow);
 
+        auto* processedCheck = new QCheckBox(tr("Record audio after noise reduction and AetherRX"));
+        processedCheck->setObjectName(QStringLiteral("recordProcessedRx"));
+        processedCheck->setChecked(QsoRecordingSettings::processedRx());
+        processedCheck->setToolTip(tr("Client-side recordings use the received audio after this "
+                                      "app's noise reduction and AetherRX processing. Turn off to "
+                                      "record it unprocessed. Applies to the next recording."));
+        connect(processedCheck, &QCheckBox::toggled, this,
+                [](bool on) { QsoRecordingSettings::setProcessedRx(on); });
+        recLayout->addWidget(processedCheck);
+
         vbox->addWidget(recGroup);
     }
 
@@ -8292,6 +8303,14 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             "Signal source routed to this cable");
         return combo;
     };
+    auto makeSourceDetailCombo = [](const QString& objectName) {
+        auto* combo = new GuardedComboBox;
+        combo->setObjectName(objectName);
+        combo->setAccessibleName("Cable source antenna or slice");
+        combo->setAccessibleDescription(
+            "Antenna port or slice letter this cable's source follows");
+        return combo;
+    };
     // Map source display name → protocol value
     auto sourceToProto = [](const QString& display) -> QString {
         if (display == "TX Pan")        return "tx_pan";
@@ -8310,6 +8329,32 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         if (proto == "rx_ant")        return 5;
         if (proto == "ordinal_slice") return 6;
         return 0;  // None
+    };
+
+    // A status refills the page; it must not replace what is being typed. A
+    // screen reader enters text through setText(), which clears isModified(), so
+    // text that differs from the value last shown is an edit too.
+    static constexpr char kShownValue[] = "usbCableShownValue";
+    const auto edited = [](const QLineEdit* edit) {
+        const QVariant shown = edit->property(kShownValue);
+        return edit->isModified() || (shown.isValid() && edit->text() != shown.toString());
+    };
+    const auto typing = [edited](const QLineEdit* edit) {
+        return edit && edit->hasFocus() && edited(edit);
+    };
+    const auto refill = [typing](QLineEdit* edit, const QString& text) {
+        if (typing(edit)) { return; }
+        edit->setText(text);
+        edit->setProperty(kShownValue, edit->text());
+    };
+    // Qt emits editingFinished for a refilled box that nobody edited. Sending it
+    // would write the shown, rounded value over the one the radio holds.
+    const auto onEdited = [this, edited](QLineEdit* edit, const auto& send) {
+        connect(edit, &QLineEdit::editingFinished, this, [edited, edit, send] {
+            if (!edited(edit)) { return; }
+            edit->setProperty(kShownValue, edit->text());
+            send(edit->text());
+        });
     };
 
     struct SerialWidgets {
@@ -8505,6 +8550,8 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     QCheckBox* catEnabledCheck;
     QLabel*    catStatusLabel;
     QComboBox* catSourceCombo;
+    QComboBox* catSourceDetail;
+    QLabel*    catSourceDetailLabel;
     QCheckBox* catAutoReportCheck;
     SerialWidgets catSerialWidgets;
     QComboBox* catTypeCombo;
@@ -8532,8 +8579,12 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         sg->addWidget(new QLabel("Source:"), 0, 0);
         catSourceCombo = makeSourceCombo();
         sg->addWidget(catSourceCombo, 0, 1);
+        catSourceDetailLabel = new QLabel("Antenna/Slice:");
+        sg->addWidget(catSourceDetailLabel, 1, 0);
+        catSourceDetail = makeSourceDetailCombo("catSourceDetail");
+        sg->addWidget(catSourceDetail, 1, 1);
         catAutoReportCheck = new QCheckBox("Auto Report");
-        sg->addWidget(catAutoReportCheck, 1, 0, 1, 2);
+        sg->addWidget(catAutoReportCheck, 2, 0, 1, 2);
         vbox->addWidget(srcGroup);
 
         vbox->addStretch();
@@ -8546,6 +8597,8 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     QCheckBox* bcdEnabledCheck;
     QLabel*    bcdStatusLabel;
     QComboBox* bcdSourceCombo;
+    QComboBox* bcdSourceDetail;
+    QLabel*    bcdSourceDetailLabel;
     QComboBox* bcdTypeCombo;
     QComboBox* bcdPolarityCombo;
     QComboBox* bcdCableTypeCombo;
@@ -8584,6 +8637,10 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         bg->addWidget(new QLabel("Source:"), 2, 0);
         bcdSourceCombo = makeSourceCombo();
         bg->addWidget(bcdSourceCombo, 2, 1);
+        bcdSourceDetailLabel = new QLabel("Antenna/Slice:");
+        bg->addWidget(bcdSourceDetailLabel, 3, 0);
+        bcdSourceDetail = makeSourceDetailCombo("bcdSourceDetail");
+        bg->addWidget(bcdSourceDetail, 3, 1);
         vbox->addWidget(bcdGroup);
 
         vbox->addStretch();
@@ -8663,6 +8720,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         addRow("Source:", bitWidgets.source);
 
         bitWidgets.sourceDetail = new QComboBox;
+        bitWidgets.sourceDetail->setObjectName("bitSourceDetail");
         bitWidgets.sourceDetail->setEditable(true);
         bitWidgets.sourceDetailLabel = addRow("Antenna/Slice:", bitWidgets.sourceDetail);
 
@@ -8723,20 +8781,52 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         bitWidgets.highFreq->setVisible(isFreqRange);
         bitWidgets.highFreqLabel->setVisible(isFreqRange);
     };
-    auto refreshBitSourceDetail = [bitWidgets, sourceToProto, this]() {
-        const QString proto = sourceToProto(bitWidgets.source->currentText());
+    auto populateSourceDetail = [sourceToProto, this](QComboBox* source, QComboBox* detail,
+                                                      QLabel* label) {
+        const QString proto = sourceToProto(source->currentText());
         const bool needsDetail = (proto == "tx_ant" || proto == "rx_ant" || proto == "ordinal_slice");
-        bitWidgets.sourceDetail->setVisible(needsDetail);
-        bitWidgets.sourceDetailLabel->setVisible(needsDetail);
-        if (!needsDetail) return;
-        QSignalBlocker blocker(bitWidgets.sourceDetail);
-        bitWidgets.sourceDetail->clear();
+        detail->setVisible(needsDetail);
+        label->setVisible(needsDetail);
+        if (!needsDetail) { return; }
+        QSignalBlocker blocker(detail);
+        detail->clear();
         if (proto == "ordinal_slice") {
-            for (int i = 0; i < m_model->maxSlices(); ++i)
-                bitWidgets.sourceDetail->addItem(QString::number(i));
+            // The radio names slices by letter and refuses an index.
+            for (int i = 0; i < m_model->maxSlices(); ++i) {
+                detail->addItem(QString(QChar('A' + i)));
+            }
         } else {
-            bitWidgets.sourceDetail->addItems(m_model->knownAntennaTokens());
+            QStringList ports = m_model->knownAntennaTokens();
+            if (proto == "tx_ant") {
+                QStringList transmitPorts;
+                for (const SliceModel* slice : m_model->slices()) {
+                    if (slice) { transmitPorts += slice->txAntennaList(); }
+                }
+                // Flex names its receive-only ports RX_A, RX_B, ...
+                ports.removeIf([&transmitPorts](const QString& port) {
+                    return port.startsWith(QLatin1String("RX"), Qt::CaseInsensitive)
+                        && !transmitPorts.contains(port);
+                });
+            }
+            detail->addItems(ports);
         }
+    };
+    auto refreshBitSourceDetail = [bitWidgets, populateSourceDetail]() {
+        populateSourceDetail(bitWidgets.source, bitWidgets.sourceDetail,
+                             bitWidgets.sourceDetailLabel);
+    };
+    auto refreshCableSourceDetail = [cableModel, editors, sourceToProto, populateSourceDetail](
+                                        int page, QComboBox* source, QComboBox* detail, QLabel* label) {
+        populateSourceDetail(source, detail, label);
+        const UsbCable cable = cableModel->cables().value((*editors)[page].first);
+        const QString proto = sourceToProto(source->currentText());
+        QString value;
+        if (proto == "tx_ant")             { value = cable.sourceTxAnt; }
+        else if (proto == "rx_ant")        { value = cable.sourceRxAnt; }
+        else if (proto == "ordinal_slice") { value = cable.sourceSlice; }
+        QSignalBlocker blocker(detail);
+        if (!value.isEmpty() && detail->findText(value) < 0) { detail->addItem(value); }
+        detail->setCurrentIndex(value.isEmpty() ? -1 : detail->findText(value));
     };
     refreshBitOutputVisibility();
     refreshBitSourceDetail();
@@ -8758,23 +8848,33 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
                        blk9(bitWidgets.pttDependent), blk10(bitWidgets.pttDelay),
                        blk11(bitWidgets.txDelay);
 
+        const bool typingDetail = typing(bitWidgets.sourceDetail->lineEdit());
+
         bitWidgets.enabled->setChecked(bit.enabled);
         bitWidgets.source->setCurrentIndex(protoToSource(bit.source));
         bitWidgets.output->setCurrentText(bit.output.isEmpty() ? "band" : bit.output);
-        bitWidgets.band->setText(bit.band);
-        bitWidgets.lowFreq->setText(QString::number(bit.lowFreqMhz, 'f', 3));
-        bitWidgets.highFreq->setText(QString::number(bit.highFreqMhz, 'f', 3));
+        refill(bitWidgets.band, bit.band);
+        refill(bitWidgets.lowFreq, QString::number(bit.lowFreqMhz, 'f', 3));
+        refill(bitWidgets.highFreq, QString::number(bit.highFreqMhz, 'f', 3));
         bitWidgets.polarity->setCurrentIndex(bit.activeHigh ? 0 : 1);
         bitWidgets.pttDependent->setChecked(bit.pttDependent);
-        bitWidgets.pttDelay->setValue(bit.pttDelayMs);
-        bitWidgets.txDelay->setValue(bit.txDelayMs);
+        if (!typing(bitWidgets.pttDelay->findChild<QLineEdit*>())) {
+            bitWidgets.pttDelay->setValue(bit.pttDelayMs);
+        }
+        if (!typing(bitWidgets.txDelay->findChild<QLineEdit*>())) {
+            bitWidgets.txDelay->setValue(bit.txDelayMs);
+        }
 
         refreshBitOutputVisibility();
+        if (typingDetail) { return; }
         refreshBitSourceDetail();
         QString detailValue;
         if (bit.source == "tx_ant")           detailValue = bit.sourceTxAnt;
         else if (bit.source == "rx_ant")      detailValue = bit.sourceRxAnt;
         else if (bit.source == "ordinal_slice") detailValue = bit.sourceSlice;
+        // Select the entry too: Qt activates one that only matches the text when
+        // the box loses focus, and that would be sent as a pick.
+        bitWidgets.sourceDetail->setCurrentIndex(bitWidgets.sourceDetail->findText(detailValue));
         bitWidgets.sourceDetail->setCurrentText(detailValue);
     };
 
@@ -8925,6 +9025,13 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         }
         const UsbCable cable = cableModel->cables().value(sn);
         const QString& t = cable.type;
+        // A status that predates a newer edit would undo it on the page. The
+        // pending request brings the current one.
+        const int shown = stack->currentIndex();
+        if (m_model->usbCableStatusPending()
+            && (*editors)[shown] == CableEditor{sn, cable.lifetime}) {
+            return;
+        }
 
         if (t == "cat") {
             (*editors)[1] = {sn, cable.lifetime};
@@ -8934,11 +9041,12 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             QSignalBlocker b6(catSerialWidgets.speed), b7(catSerialWidgets.data),
                            b8(catSerialWidgets.parity), b9(catSerialWidgets.stop),
                            b10(catSerialWidgets.flow);
-            catNameEdit->setText(cable.name);
+            refill(catNameEdit, cable.name);
             catEnabledCheck->setChecked(cable.enabled);
             catStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(catStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
             catSourceCombo->setCurrentIndex(protoToSource(cable.source));
+            refreshCableSourceDetail(1, catSourceCombo, catSourceDetail, catSourceDetailLabel);
             catAutoReportCheck->setChecked(cable.autoReport);
             catTypeCombo->setCurrentIndex(protoToTypeIndex(t));
 
@@ -8952,11 +9060,12 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             stack->setCurrentIndex(2);
             QSignalBlocker b1(bcdNameEdit), b2(bcdEnabledCheck), b3(bcdSourceCombo),
                            b4(bcdTypeCombo), b5(bcdPolarityCombo), b6(bcdCableTypeCombo);
-            bcdNameEdit->setText(cable.name);
+            refill(bcdNameEdit, cable.name);
             bcdEnabledCheck->setChecked(cable.enabled);
             bcdStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(bcdStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
             bcdSourceCombo->setCurrentIndex(protoToSource(cable.source));
+            refreshCableSourceDetail(2, bcdSourceCombo, bcdSourceDetail, bcdSourceDetailLabel);
             if (t == "vbcd") bcdTypeCombo->setCurrentIndex(1);
             else if (t == "bcd_vbcd") bcdTypeCombo->setCurrentIndex(2);
             else bcdTypeCombo->setCurrentIndex(0);
@@ -8966,7 +9075,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             (*editors)[3] = {sn, cable.lifetime};
             stack->setCurrentIndex(3);
             QSignalBlocker b1(bitNameEdit), b2(bitEnabledCheck), b3(bitTypeCombo);
-            bitNameEdit->setText(cable.name);
+            refill(bitNameEdit, cable.name);
             bitEnabledCheck->setChecked(cable.enabled);
             bitStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(bitStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
@@ -8983,7 +9092,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             QSignalBlocker b4(ptSerialWidgets.speed), b5(ptSerialWidgets.data),
                            b6(ptSerialWidgets.parity), b7(ptSerialWidgets.stop),
                            b8(ptSerialWidgets.flow);
-            ptNameEdit->setText(cable.name);
+            refill(ptNameEdit, cable.name);
             ptEnabledCheck->setChecked(cable.enabled);
             ptStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(ptStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
@@ -8999,7 +9108,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             stack->setCurrentIndex(5);
             QSignalBlocker b1(ldpaNameEdit), b2(ldpaEnabledCheck), b3(ldpaTypeCombo),
                            b4(ldpaBandCombo), b5(ldpaPreampCheck), b6(ldpaSourceCombo);
-            ldpaNameEdit->setText(cable.name);
+            refill(ldpaNameEdit, cable.name);
             ldpaEnabledCheck->setChecked(cable.enabled);
             ldpaStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(ldpaStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
@@ -9015,7 +9124,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             (*editors)[6] = {sn, cable.lifetime};
             stack->setCurrentIndex(6);
             QSignalBlocker b1(unconfiguredNameEdit), b2(unconfiguredTypeCombo);
-            unconfiguredNameEdit->setText(cable.name);
+            refill(unconfiguredNameEdit, cable.name);
             unconfiguredStatusLabel->setText(cable.present ? "Plugged In" : "Unplugged");
             setTone(unconfiguredStatusLabel, cable.present ? Tone::Ok : Tone::Hint);
             unconfiguredTypeCombo->setCurrentIndex(-1);
@@ -9077,20 +9186,29 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     });
 
     // ── Wire property edits → commands ──────────────────────────────────
+    auto wireSourceCombos = [this, sendEditor, sourceToProto, refreshCableSourceDetail](
+                                int page, QComboBox* source, QComboBox* detail, QLabel* label) {
+        connect(source, &QComboBox::currentTextChanged, this, [=](const QString& text) {
+            sendEditor(page, UsbField::Source, sourceToProto(text));
+            refreshCableSourceDetail(page, source, detail, label);
+        });
+        connect(detail, &QComboBox::currentTextChanged, this, [=](const QString& text) {
+            if (text.isEmpty()) { return; }
+            const QString proto = sourceToProto(source->currentText());
+            if (proto == "tx_ant")             { sendEditor(page, UsbField::SourceTxAntenna, text); }
+            else if (proto == "rx_ant")        { sendEditor(page, UsbField::SourceRxAntenna, text); }
+            else if (proto == "ordinal_slice") { sendEditor(page, UsbField::SourceSlice, text); }
+        });
+    };
     // CAT
     auto sendCatProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(1, field, val);
     };
-    connect(catNameEdit, &QLineEdit::editingFinished, this, [catNameEdit, sendCatProp]() {
-        sendCatProp(UsbField::Name, catNameEdit->text());
-    });
+    onEdited(catNameEdit, [sendCatProp](const QString& text) { sendCatProp(UsbField::Name, text); });
     connect(catEnabledCheck, &QCheckBox::toggled, this, [sendCatProp](bool on) {
         sendCatProp(UsbField::Enabled, on ? "1" : "0");
     });
-    connect(catSourceCombo, &QComboBox::currentTextChanged, this,
-            [sendCatProp, sourceToProto](const QString& text) {
-        sendCatProp(UsbField::Source, sourceToProto(text));
-    });
+    wireSourceCombos(1, catSourceCombo, catSourceDetail, catSourceDetailLabel);
     connect(catAutoReportCheck, &QCheckBox::toggled, this, [sendCatProp](bool on) {
         sendCatProp(UsbField::AutoReport, on ? "1" : "0");
     });
@@ -9106,9 +9224,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     auto sendBcdProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(2, field, val);
     };
-    connect(bcdNameEdit, &QLineEdit::editingFinished, this, [bcdNameEdit, sendBcdProp]() {
-        sendBcdProp(UsbField::Name, bcdNameEdit->text());
-    });
+    onEdited(bcdNameEdit, [sendBcdProp](const QString& text) { sendBcdProp(UsbField::Name, text); });
     connect(bcdEnabledCheck, &QCheckBox::toggled, this, [sendBcdProp](bool on) {
         sendBcdProp(UsbField::Enabled, on ? "1" : "0");
     });
@@ -9121,19 +9237,14 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             [sendBcdProp](int idx) {
         sendBcdProp(UsbField::ActiveHigh, idx == 0 ? "active_high" : "active_low");
     });
-    connect(bcdSourceCombo, &QComboBox::currentTextChanged, this,
-            [sendBcdProp, sourceToProto](const QString& text) {
-        sendBcdProp(UsbField::Source, sourceToProto(text));
-    });
+    wireSourceCombos(2, bcdSourceCombo, bcdSourceDetail, bcdSourceDetailLabel);
     wireTypeCombo(bcdCableTypeCombo);
 
     // Whole-cable identity and enable settings stay distinct from bit settings.
     auto sendBitProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(3, field, val);
     };
-    connect(bitNameEdit, &QLineEdit::editingFinished, this, [bitNameEdit, sendBitProp]() {
-        sendBitProp(UsbField::Name, bitNameEdit->text());
-    });
+    onEdited(bitNameEdit, [sendBitProp](const QString& text) { sendBitProp(UsbField::Name, text); });
     connect(bitEnabledCheck, &QCheckBox::toggled, this, [sendBitProp](bool on) {
         sendBitProp(UsbField::Enabled, on ? "1" : "0");
     });
@@ -9151,28 +9262,33 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         sendBitFieldProp(UsbField::Source, sourceToProto(text));
         refreshBitSourceDetail();
     });
-    connect(bitWidgets.sourceDetail, &QComboBox::currentTextChanged, this,
-            [sendBitFieldProp, sourceToProto, bitWidgets](const QString& text) {
+    const auto sendBitDetail = [sendBitFieldProp, sourceToProto, bitWidgets](const QString& text) {
         if (text.isEmpty()) return;
         const QString proto = sourceToProto(bitWidgets.source->currentText());
         if (proto == "tx_ant") sendBitFieldProp(UsbField::SourceTxAntenna, text);
         else if (proto == "rx_ant") sendBitFieldProp(UsbField::SourceRxAntenna, text);
         else if (proto == "ordinal_slice") sendBitFieldProp(UsbField::SourceSlice, text);
+    };
+    // Keystrokes wait for Return, a pick or focus leaving; a set value goes now.
+    connect(bitWidgets.sourceDetail, &QComboBox::currentTextChanged, this,
+            [sendBitDetail, bitWidgets](const QString& text) {
+        if (!bitWidgets.sourceDetail->lineEdit()->isModified()) { sendBitDetail(text); }
+    });
+    connect(bitWidgets.sourceDetail, &QComboBox::textActivated, this, sendBitDetail);
+    connect(bitWidgets.sourceDetail->lineEdit(), &QLineEdit::editingFinished, this,
+            [sendBitDetail, bitWidgets]() {
+        if (bitWidgets.sourceDetail->lineEdit()->isModified()) {
+            sendBitDetail(bitWidgets.sourceDetail->currentText());
+        }
     });
     connect(bitWidgets.output, &QComboBox::currentTextChanged, this,
             [sendBitFieldProp, refreshBitOutputVisibility](const QString& text) {
         sendBitFieldProp(UsbField::Output, text);
         refreshBitOutputVisibility();
     });
-    connect(bitWidgets.band, &QLineEdit::editingFinished, this, [sendBitFieldProp, bitWidgets]() {
-        sendBitFieldProp(UsbField::Band, bitWidgets.band->text());
-    });
-    connect(bitWidgets.lowFreq, &QLineEdit::editingFinished, this, [sendBitFieldProp, bitWidgets]() {
-        sendBitFieldProp(UsbField::LowFrequencyMhz, bitWidgets.lowFreq->text());
-    });
-    connect(bitWidgets.highFreq, &QLineEdit::editingFinished, this, [sendBitFieldProp, bitWidgets]() {
-        sendBitFieldProp(UsbField::HighFrequencyMhz, bitWidgets.highFreq->text());
-    });
+    onEdited(bitWidgets.band, [sendBitFieldProp](const QString& text) { sendBitFieldProp(UsbField::Band, text); });
+    onEdited(bitWidgets.lowFreq, [sendBitFieldProp](const QString& text) { sendBitFieldProp(UsbField::LowFrequencyMhz, text); });
+    onEdited(bitWidgets.highFreq, [sendBitFieldProp](const QString& text) { sendBitFieldProp(UsbField::HighFrequencyMhz, text); });
     connect(bitWidgets.polarity, &QComboBox::currentTextChanged, this,
             [sendBitFieldProp](const QString& text) {
         sendBitFieldProp(UsbField::ActiveHigh, text == "High" ? "active_high" : "active_low");
@@ -9199,9 +9315,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     auto sendPtProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(4, field, val);
     };
-    connect(ptNameEdit, &QLineEdit::editingFinished, this, [ptNameEdit, sendPtProp]() {
-        sendPtProp(UsbField::Name, ptNameEdit->text());
-    });
+    onEdited(ptNameEdit, [sendPtProp](const QString& text) { sendPtProp(UsbField::Name, text); });
     connect(ptEnabledCheck, &QCheckBox::toggled, this, [sendPtProp](bool on) {
         sendPtProp(UsbField::Enabled, on ? "1" : "0");
     });
@@ -9211,9 +9325,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     auto sendLdpaProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(5, field, val);
     };
-    connect(ldpaNameEdit, &QLineEdit::editingFinished, this, [ldpaNameEdit, sendLdpaProp]() {
-        sendLdpaProp(UsbField::Name, ldpaNameEdit->text());
-    });
+    onEdited(ldpaNameEdit, [sendLdpaProp](const QString& text) { sendLdpaProp(UsbField::Name, text); });
     connect(ldpaEnabledCheck, &QCheckBox::toggled, this, [sendLdpaProp](bool on) {
         sendLdpaProp(UsbField::Enabled, on ? "1" : "0");
     });
@@ -9234,10 +9346,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     auto sendUnconfiguredProp = [sendEditor](UsbField field, const QString& val) {
         sendEditor(6, field, val);
     };
-    connect(unconfiguredNameEdit, &QLineEdit::editingFinished, this,
-            [unconfiguredNameEdit, sendUnconfiguredProp]() {
-        sendUnconfiguredProp(UsbField::Name, unconfiguredNameEdit->text());
-    });
+    onEdited(unconfiguredNameEdit, [sendUnconfiguredProp](const QString& text) { sendUnconfiguredProp(UsbField::Name, text); });
     wireTypeCombo(unconfiguredTypeCombo);
     connect(unconfiguredRemoveBtn, &QPushButton::clicked, this, [cableModel, cableList]() {
         auto* item = cableList->currentItem();
@@ -9250,6 +9359,14 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     connect(ptSerialWidgets.parity, &QComboBox::currentTextChanged, this, [sendPtProp](const QString& val) { sendPtProp(UsbField::Parity, val); });
     connect(ptSerialWidgets.stop, &QComboBox::currentTextChanged, this, [sendPtProp](const QString& val) { sendPtProp(UsbField::StopBits, val); });
     connect(ptSerialWidgets.flow, &QComboBox::currentTextChanged, this, [sendPtProp](const QString& val) { sendPtProp(UsbField::FlowControl, val); });
+
+    bitWidgets.pttDelay->setKeyboardTracking(false);
+    bitWidgets.txDelay->setKeyboardTracking(false);
+    // A finished edit is no longer being typed, even while it keeps focus.
+    // Connected last, after the handlers above have read the text.
+    for (QLineEdit* edit : stack->findChildren<QLineEdit*>()) {
+        connect(edit, &QLineEdit::editingFinished, edit, [edit] { edit->setModified(false); });
+    }
 
     // Initial populate
     refreshList();

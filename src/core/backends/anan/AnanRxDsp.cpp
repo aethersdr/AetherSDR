@@ -212,8 +212,12 @@ void AnanRxDsp::setAgcFixedGain(double fixedGainDb)
 
 void AnanRxDsp::setAudioMuted(bool muted)
 {
-    if (m_audioMuted && !muted)
+    if (m_audioMuted && !muted) {
         armMeterSettle();
+        m_unmuteFade.start();
+    } else if (muted) {
+        m_unmuteFade.cancel();
+    }
     m_audioMuted = muted;
     if (m_channel)
         m_channel->setNoiseBlankerHold(muted);
@@ -385,6 +389,9 @@ void AnanRxDsp::processIqBlock(const std::vector<std::complex<float>>& iq)
                 m_i[n] = m_iqBuffer[consumed + n].real();
                 m_q[n] = m_iqBuffer[consumed + n].imag();
             }
+            if (m_unmuteFade.active())
+                m_unmuteFade.apply(m_i.data(), m_q.data(), block,
+                                   m_config.inputSampleRateHz);
         }
         consumed += block;
 

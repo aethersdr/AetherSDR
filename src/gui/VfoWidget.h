@@ -341,12 +341,14 @@ public:
     // for non-split slices, both-sides for split pairs (#2761).
     bool onLeft() const { return m_lastOnLeft; }
 
-#ifdef HAVE_RADE
+// Display only. The label says whose status it is: RAD2, or the FreeDV waveform
+// running on the radio.
+#ifdef HAVE_RADE_V2
     void setRadeActive(bool on, const QString& label = QStringLiteral("RADE"));
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
-    void setRadeCallsign(const QString& callsign);
+    void setRadeTuneHint(int direction);
 #endif
 
 Q_SIGNALS:
@@ -357,9 +359,7 @@ Q_SIGNALS:
     void lockToggled(bool locked);
     // Client-side DSP signals deleted with the buttons — overlay menu
     // and AetherDSP applet handle those toggles directly now.
-#ifdef HAVE_RADE
-    void radeActivated(bool on, int sliceId);
-#endif
+    void cquamToggled(bool on, int sliceId);
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
@@ -635,6 +635,10 @@ private:
     void syncTabStackHeightToCurrentPage();
     void relayoutToCurrentContent();
     QPushButton* m_sqlBtn{nullptr};
+    QPushButton* m_cquamBtn{nullptr};
+    QLabel*      m_cquamStatusLabel{nullptr};
+    void updateCquamBadge();
+    void refreshCquamAvailability();
     QPointer<RxApplet> m_rxApplet;       // mirrored only while this VFO's slice is active
     QLabel*      m_sqlValueLbl{nullptr}; // captured during buildUI() for syncSqlVisuals
     // Apply the current SqlMode from m_rxApplet to the VfoWidget's SQL
@@ -806,6 +810,9 @@ private:
     // (NRS/RNN/NRF) — one place so setSlice/syncFromSlice/setHasExtendedDsp
     // can't drift on the mode gate. Caller must hold a valid m_slice. (#2177)
     void updateExtendedDspVisibility();
+    QList<std::pair<QPushButton*, RadioCapabilities::RadioNoiseFilterControl::Filter>>
+        noiseFilterButtons() const;
+    bool noiseFilterOn(RadioCapabilities::RadioNoiseFilterControl::Filter filter) const;
     bool usesTransmitFrequencyCheck() const;
     void configureRepeaterReverseControl();
     void configureFmToneControls();
@@ -910,13 +917,14 @@ private:
     // DAX tab
     QComboBox* m_daxCmb{nullptr};
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
-    QWidget* m_radeInfoRow{nullptr};        // info row: callsign + SNR + offset
-    QLabel*  m_radeCallsignLabel{nullptr};  // hidden until EOO received
+    QLabel*  m_radeTuneHintLabel{nullptr}; // freq row: ← / → mistune arrow (RAD2 only)
+    QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};
+    int      m_radeTuneHint{0};
     QString  m_radeLabel{"RADE"};          // badge prefix: "RADE" or "FreeDV"
 #endif
 

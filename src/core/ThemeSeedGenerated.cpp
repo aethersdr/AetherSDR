@@ -158,6 +158,11 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.log.warning", QString("#f0a35e"));
     m_tokens.insert("color.map.darkBackground", QString("#18212b"));
     m_tokens.insert("color.map.darkDetail", QString("#c8d8e8"));
+    m_tokens.insert("color.map.snr.faint", QString("#e5484d"));
+    m_tokens.insert("color.map.snr.fair", QString("#e8c81a"));
+    m_tokens.insert("color.map.snr.good", QString("#8fcf2a"));
+    m_tokens.insert("color.map.snr.strong", QString("#2fb344"));
+    m_tokens.insert("color.map.snr.weak", QString("#f08a24"));
     m_tokens.insert("color.meter.bar.fill", QString("#405060"));
     {
         ThemeGradient g;
@@ -172,6 +177,28 @@ void ThemeManager::seedGeneratedDefaults()
     }
     m_tokens.insert("color.meter.crst", QString("#ff4d4d"));
     m_tokens.insert("color.meter.gainReduction", QString("#f2c14e"));
+    m_tokens.insert("color.meter.multiscale.caution", QString("#e8d23a"));
+    m_tokens.insert("color.meter.multiscale.good", QString("#35c46a"));
+    m_tokens.insert("color.meter.multiscale.ink", QString("#f2f2ee"));
+    m_tokens.insert("color.meter.multiscale.needle", QString("#ff2a20"));
+    m_tokens.insert("color.meter.multiscale.needleAlc", QString("#ffffff"));
+    m_tokens.insert("color.meter.multiscale.needleCompression", QString("#35c8ff"));
+    m_tokens.insert("color.meter.multiscale.needleCurrent", QString("#ff6ad5"));
+    m_tokens.insert("color.meter.multiscale.needlePower", QString("#ffa62b"));
+    m_tokens.insert("color.meter.multiscale.needleSwr", QString("#3fe07f"));
+    m_tokens.insert("color.meter.multiscale.needleVoltage", QString("#a98bff"));
+    m_tokens.insert("color.meter.multiscale.onLight.caution", QString("#6e4600"));
+    m_tokens.insert("color.meter.multiscale.onLight.good", QString("#0f5226"));
+    m_tokens.insert("color.meter.multiscale.onLight.ink", QString("#1c1a17"));
+    m_tokens.insert("color.meter.multiscale.onLight.needle", QString("#16130f"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleAlc", QString("#16130f"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleCompression", QString("#07426b"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleCurrent", QString("#820c60"));
+    m_tokens.insert("color.meter.multiscale.onLight.needlePower", QString("#7d2e00"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleSwr", QString("#0c4d20"));
+    m_tokens.insert("color.meter.multiscale.onLight.needleVoltage", QString("#46209a"));
+    m_tokens.insert("color.meter.multiscale.onLight.over", QString("#8e1410"));
+    m_tokens.insert("color.meter.multiscale.over", QString("#ff4a3d"));
     m_tokens.insert("color.meter.peak", QString("#e6f0fa"));
     m_tokens.insert("color.meter.pivot.fill", QString("#050509"));
     m_tokens.insert("color.meter.pivot.glow", QString("#ffb060"));
@@ -259,6 +286,12 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.text.label", QString("#506070"));
     m_tokens.insert("color.text.primary", QString("#c8d8e8"));
     m_tokens.insert("color.text.secondary", QString("#8ea8c0"));
+    m_tokens.insert("color.titlebar.applet.glyph", QString("#c8d8e8"));
+    m_tokens.insert("color.titlebar.applet.glyph.disabled", QString("#5ac8d8e8"));
+    m_tokens.insert("color.titlebar.applet.glyph.hover", QString("#ffffff"));
+    m_tokens.insert("color.titlebar.applet.link.direct", QString("#4dd87a"));
+    m_tokens.insert("color.titlebar.applet.link.offline", QString("#ff8080"));
+    m_tokens.insert("color.titlebar.applet.link.relayed", QString("#ffb84d"));
     m_tokens.insert("color.titlebar.background", QString("#eb0d1624"));
     m_tokens.insert("color.titlebar.bloomBrand", QString("#3d1c7aff"));
     m_tokens.insert("color.titlebar.bloomTab", QString("#362b88ff"));

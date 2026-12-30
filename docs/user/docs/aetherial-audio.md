@@ -196,7 +196,9 @@ the same path as the record and play buttons on the VFO flag.
 Right-click **PLAY** for **TX Playback**, which transmits the last client-side
 recording on the active slice. Select it again to stop. Playback is capped at
 the idle timeout set in the recording settings (**Settings → Radio Setup... → Audio**), and the
-transmitter is released if anything refuses or the radio disconnects.
+transmitter is released if anything refuses or the radio disconnects. It doesn't
+transmit while the TX slice is in [RAD2](./rade-digital-voice.md), which sends only
+the microphone.
 
 ### BYPASS
 
@@ -539,12 +541,6 @@ after every change.
 | Tube | Model B, Drive 12, Dry/Wet 60 % |
 | Exciter | Odd, high Air 12, high Mix 40 % |
 | Reverb | Off |
-
-## Known issues
-
-- With the default AetherTX chain, transmit output can be well below the radio's rated power, and reaching full PEP needs a high **Trim** ([#2876](https://github.com/aethersdr/AetherSDR/issues/2876)).
-- Turning on **RN2** in AetherTX can sharply reduce your transmit audio level and RF output ([#4859](https://github.com/aethersdr/AetherSDR/issues/4859)).
-- With **Mic source** set to **PC**, transmit audio can be silent after startup until you switch the source to **BAL** and back to **PC** ([#5442](https://github.com/aethersdr/AetherSDR/issues/5442)).
 
 ## Troubleshooting
 

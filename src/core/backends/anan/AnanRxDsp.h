@@ -19,6 +19,7 @@
 #include "core/backends/anan/AnanPanAnalyzer.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/dsp/WdspProcessTally.h"
+#include "core/dsp/WdspUnmuteFade.h"
 
 #include <QMap>
 
@@ -193,6 +194,7 @@ private:
     WdspProcessTally m_processTally;
 
     bool m_audioMuted = false;
+    WdspUnmuteFade m_unmuteFade;
     WdspSMeterTap m_meterTap;
     void armMeterSettle() noexcept
     {

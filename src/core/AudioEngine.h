@@ -83,6 +83,8 @@ class CwSidetoneGenerator;
 class MacNRFilter;
 #endif
 
+class SpeakerFrameQueue;
+
 // AudioEngine handles audio playback (RX) and capture (TX).
 // RX: typed producer PCM reaches feedPcmFrame() at its declared 24/48 kHz rate
 // (legacy byte input and Kiwi routes are 24 kHz); per-source processing precedes
@@ -198,7 +200,7 @@ public:
     // still uses this as an output pan after stereo-preserving client DSP.
     void setRxPan(int panValue);
     int  rxPan() const { return m_rxPan.load(); }
-    void  setRxBufferCapMs(int ms) { m_rxBufferCapMs.store(qBound(50, ms, 1000)); }
+    void  setRxBufferCapMs(int ms);
     int   rxBufferCapMs() const { return m_rxBufferCapMs.load(); }
     void setReceiveJitterBuffer(int prefillMs, int bufferCapMs);
     void setReceivePresentationDelays(
@@ -212,6 +214,8 @@ public:
     bool isMuted() const       { return m_muted.load(); }
     void setMuted(bool m);
     bool isRxStreaming() const { return m_audioSink != nullptr; }
+    // True while the local RX sink can play. Safe to read from any thread.
+    bool isRxOutputOpen() const { return m_rxOutputOpen.load(); }
     bool voiceProcessorRunning() const;
     bool isTxStreaming() const { return m_audioSource != nullptr; }
     // The last TX capture start found no audio input device at all (#7078).
@@ -299,6 +303,11 @@ public:
     int  txInputBytesPerSample() const { return txInputIsFloat32() ? 4 : 2; }
     bool txInputNormalizationTo48k() const;
     bool txRadeResamplingTo24k() const { return m_radeTxNeedsResample; }
+    bool rxRecordingFeedAvailable() const
+    {
+        return m_rxProcessingRunning.load(std::memory_order_acquire)
+            && !m_recordingFeedHeld.load(std::memory_order_acquire);
+    }
     bool rxOutputResamplingActive() const { return m_rxOutputRate.load() != m_rxProducerRate.load(); }
     QJsonArray audioEndpointDiagnostics() const;
     QJsonObject startAutomationAudioCapture(int durationMs,
@@ -364,7 +373,8 @@ public:
     // the two never interleave on the one TX stream (#7827).
     void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
-    // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
+    // Plays audio decoded on this computer (C-QUAM; float32 stereo, 24 kHz)
+    // mixed over the radio's receive audio.
     void feedDecodedSpeech(const QByteArray& pcm);
 
     // Client-side NR2 (spectral noise reduction)
@@ -831,6 +841,12 @@ public:
         return m_tncRxTapEnabled.load(std::memory_order_relaxed);
     }
 
+    // Thread-safe input from the model owner. Device work stays on this
+    // object's thread and the delivery queue outlives a reentrant close.
+    std::weak_ptr<SpeakerFrameQueue> speakerPlayback() const { return m_speakerQueue; }
+    void postSpeakerFrame(const PcmFrame& frame);
+    void setSpeakerPlaybackMuted(bool muted);
+
 public slots:
     void setLineOutCaptureEnabled(bool enabled);
     // Legacy internal/playback ingress: native float32 stereo at 24 kHz.
@@ -860,6 +876,8 @@ signals:
     void lineOutPcmReady(const AetherSDR::PcmFrame& frame, bool transmitting);
     void rxStarted();
     void rxStopped();
+    // The local RX sink opened or closed (PC Audio, device loss, shutdown).
+    void rxOutputOpenChanged(bool open);
     void levelChanged(float rms);  // audio level for VU meter, 0.0–1.0
     // Linear post-NR / pre-NR block RMS on the main RX path (1.0 = passthrough,
     // 0.0 = fully suppressed), the same for every NR method. `active` is false when
@@ -882,7 +900,8 @@ signals:
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
     //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
-    //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
+    //   sendModemTxAudio -> Microphone (on a host-modulating radio: AX.25, voice
+    //                       keyer, TX playback; no client-side mic gain)
     //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
@@ -911,7 +930,7 @@ signals:
     // from the audio thread; receivers should connect via Qt::AutoConnection
     // (which becomes queued across threads) so feedAudio() lands on the
     // decoder's thread.  Format: 24 kHz stereo float32 — same as the
-    // RX panStream::pcmFrameReady() path so CwDecoder::feedAudio()
+    // RX demodulated mix so CwDecoder::feedAudio()
     // accepts it without a separate adapter.
     void txDecodeAudioReady(const QByteArray& pcm24kStereoFloat);
     // `channels` is carried explicitly (#4489) rather than left for a consumer
@@ -942,6 +961,7 @@ signals:
                                              const QByteArray& pcmFloat,
                                              int sampleRate,
                                              int channels);
+    void rxRecordingPcmReady(const AetherSDR::PcmFrame& frame);
     void receivePresentationOutputAudioReady(const QString& source,
                                              const QString& sourceId,
                                              const QByteArray& pcmStereoFloat,
@@ -973,6 +993,7 @@ signals:
     void daxTxModeChanged(bool on);
     void mutedChanged(bool muted);                          // local audio output mute state
     void inputDeviceChanged();
+    void micCaptureDeviceChanged();
     void outputDeviceChanged();
     void txBypassChanged(bool on);                          // master TX BYPASS state
     void rxBypassChanged(bool on);                          // master RX BYPASS state
@@ -1225,6 +1246,9 @@ private:
     // write and the device byte budget use this (#7616). Atomic: the bridge's
     // endpoint snapshot reads it.
     std::atomic<int> m_rxDeviceChannels{2};
+    std::atomic<bool> m_rxOutputOpen{false};
+    void setRxOutputOpen(bool open);
+    bool m_rxSinkReopening{false};
     // RX was asked for and not deliberately stopped, so a device change
     // retries an open that failed (#7616).
     bool m_rxStreamWanted{false};
@@ -1361,7 +1385,8 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // separate 24k→device rate for RADE decoded speech
+    std::unique_ptr<Resampler> m_decodedRxResampler;   // decoded-overlay 24k→device rate, left
+    std::unique_ptr<Resampler> m_decodedRxResamplerR;  // ... right (C-QUAM stereo)
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump
@@ -1456,12 +1481,16 @@ private:
     QElapsedTimer m_lastDaxRadioChannelLog;
     std::unique_ptr<Resampler> m_txResampler;  // RADE e.g. 48k -> 24k (lazy init)
 
+    friend class RadeMicTestAccess;
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
     friend class AudioEngineMicCapturePeakTestAccess;
     void captureLineOutAudio(const QByteArray& pcm, int sampleRate);
     void resetLineOutCapture();
     PcmProducer m_lineOutProducer;
+    PcmProducer m_recordingProducer;
+    std::atomic<bool> m_rxProcessingRunning{false};
+    std::atomic<bool> m_recordingFeedHeld{false};
     bool m_lineOutCaptureEnabled{false};
     bool m_lineOutProducerStarted{false};
     int m_lineOutDeviceRate{0};
@@ -1476,7 +1505,13 @@ private:
     bool mainPcmSourceOwnsDisplay() const;
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
-    void resetMainPcmState(int producerRate, bool rebuildDsp = true);
+    int mainRxBufferCapMs() const;
+    int receiveJitterPrefillMs() const;
+    void updateSpeakerBudget();
+    void clearMainPcmQueues();
+    void resetMainPcmState(int producerRate);
+    void resetMainPcmDspHistory();
+    bool m_mainPcmResetPending{};
     void flushRxDevice();
     void setRxDeviceRate(int rate);
     bool prepareMainPcmDsp();
@@ -1696,7 +1731,7 @@ private:
     std::deque<QByteArray> m_kiwiSdrRxPackets;  // whole Kiwi packets for NR2 packet-mode
     QByteArray    m_rxOutputBuffer;  // post-DSP speaker audio at output device rate
     QByteArray    m_kiwiSdrOutputBuffer;  // post-DSP Kiwi speaker audio at output device rate
-    QByteArray    m_radeRxBuffer;  // decoded RADE speech at output device rate
+    QByteArray    m_decodedRxBuffer;  // decoded overlay audio at output device rate
     std::atomic<bool> m_kiwiSdrAudioEnabled{false};
     bool m_legacyKiwiDspInitializationPending{false};
     QFutureSynchronizer<void> m_dspInitializationTasks;
@@ -1723,6 +1758,8 @@ private:
     std::atomic<qsizetype> m_rxBufferPeakBytes{0};
     std::atomic<double>    m_rxBufferMs{0.0};
     std::atomic<double>    m_rxBufferPeakMs{0.0};
+    // An empty speaker counts once, after playback and before the next write.
+    std::atomic<bool>      m_rxUnderrunArmed{false};
     std::atomic<quint64>   m_rxBufferUnderrunCount{0};
     std::atomic<int>       m_rxBufferSampleRate{DEFAULT_SAMPLE_RATE};
     std::atomic<int>       m_rxPlaybackQueuedMs{0};
@@ -1767,6 +1804,7 @@ private:
 private:
     // Per-consumer replay cursors for the two typed PCM ingress slots. Data,
     // not slots — kept out of the `private slots:` block above deliberately.
+    std::shared_ptr<SpeakerFrameQueue> m_speakerQueue;
     PcmFrameGate m_pcmIngress;
     PcmFrameGate m_kiwiPcmIngress;
 };

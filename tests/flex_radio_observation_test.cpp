@@ -140,6 +140,16 @@ private slots:
         QVERIFY(f.model.staticGateway().isEmpty());
     }
 
+    // A Flex's RTTY Mark default must not reach the next radio's slices (#8169).
+    void rttyMarkDefaultEndsWithTheRadio()
+    {
+        Fixture f;
+        f.report("radio", {{"rtty_mark_default", "2295"}});
+        QCOMPARE(f.model.rttyMarkDefault(), 2295);
+        FlexRadioStatusTestPeer::reset(f.model);
+        QCOMPARE(f.model.rttyMarkDefault(), 2125);
+    }
+
     void clientUpdatesAndDiscoveryPrecedence()
     {
         Fixture f;
@@ -295,22 +305,24 @@ private slots:
         f.model.disconnectFromRadio();
     }
 
-    // Demo keeps its own radio-global values but takes the oscillator,
-    // client and static-network reports its synthetic wire sends.
-    void demoRelaysOscillatorButNotRadioGlobals()
+    void demoReportsItsOwnOscillatorAndIdentity()
     {
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("sim")));
-        auto* sim = qobject_cast<SimBackend*>(model.backend());
-        QVERIFY(sim);
-        const QString nickname = model.nickname();
-        sim->statusIngress()->deliverForTest(CommandParser::parseLine(
-            QStringLiteral("S00000042|radio oscillator state=tcxo setting=tcxo locked=1 tcxo_present=1")));
-        sim->statusIngress()->deliverForTest(CommandParser::parseLine(QStringLiteral("S00000042|radio nickname=wire")));
-        QCOMPARE(model.oscState(), QString("tcxo"));
-        QCOMPARE(model.oscSetting(), QString("tcxo"));
+        QVERIFY(!FlexRadioStatusTestPeer::hasIngress(model));
+        RadioInfo info;
+        info.serial = SimBackend::demoSerial();
+        info.family = SimBackend::familyName();
+        info.model = SimBackend::demoModelName();
+        info.address = QHostAddress::LocalHost;
+        info.port = 4992;
+        model.connectToRadio(info);
+        QTRY_VERIFY(model.isConnected());
+        QCOMPARE(model.oscState(), QStringLiteral("tcxo"));
+        QCOMPARE(model.oscSetting(), QStringLiteral("tcxo"));
         QVERIFY(model.oscLocked());
-        QCOMPARE(model.nickname(), nickname);
+        QCOMPARE(model.nickname(), QStringLiteral("Demo Simulator"));
+        model.disconnectFromRadio();
     }
 
     void queuedWanCallbackRejectsDestroyedTransport()

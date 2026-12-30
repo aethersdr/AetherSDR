@@ -232,14 +232,15 @@ void TciApplet::buildUI()
     auto* lineOutConsentRow = new QHBoxLayout;
     lineOutConsentRow->setContentsMargins(4, 1, 4, 2);
     m_lineOutPcAudioOffConsent = new QCheckBox(
-        tr("Line Out with PC Audio off\n(mutes radio outputs)"), this);
+        tr("Line Out (PC Audio off)\n(mutes radio outputs)"), this);
     m_lineOutPcAudioOffConsent->setObjectName(QStringLiteral("tciLineOutPcAudioOffConsent"));
     m_lineOutPcAudioOffConsent->setAccessibleName(
         tr("Allow Line Out with PC Audio off; mutes radio outputs"));
     m_lineOutPcAudioOffConsent->setAccessibleDescription(tr(
         "When PC Audio is off, Line Out is silent by default. When enabled, Line Out keeps "
         "the radio audio stream open and mutes the radio speaker, headphone and line-out "
-        "outputs while a TCI client is recording. Off by default."));
+        "outputs while a TCI client is recording. Does not enable MON or include TX audio. "
+        "Off by default."));
     m_lineOutPcAudioOffConsent->setToolTip(m_lineOutPcAudioOffConsent->accessibleDescription());
     m_lineOutPcAudioOffConsent->setEnabled(false);
     applyCanonSheet(m_lineOutPcAudioOffConsent, [] {
@@ -436,7 +437,7 @@ void TciApplet::setRadioModel(RadioModel* model)
     updateHl2HardwareRow();
 
     // Slice → DAX channel mapping drives both DAX and TCI RX indicators.
-    // TCI RX1-8 carry the same DAX channels (PanadapterStream::daxPcmReady
+    // TCI RX1-8 carry the same DAX channels (DaxReceive
     // fans out to both DaxBridge and TciServer), so reuse the DAX channel
     // assignments for the slice letters here. The TCI receiver (trx) index is
     // NOT capped at 4: trx is a positional slice index bounded by

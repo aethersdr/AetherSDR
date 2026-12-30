@@ -112,6 +112,9 @@ public:
     bool reconnectRecommended(const QString& id) const;
 
     QString assignedProfileForSlice(int sliceId) const;
+    // C-QUAM decode for whichever Kiwi profile serves this slice, now or when
+    // one is assigned later (#176).
+    void setCquamEnabledForSlice(int sliceId, bool enabled);
     int assignedSliceForProfile(const QString& id) const;
     QString profilePassword(const QString& id) const;
     bool isProfilePasswordLoaded(const QString& id) const;
@@ -181,6 +184,7 @@ signals:
     void audioSourceRemoved(const QString& id);
     void decodedAudioReady(const QString& id, const QByteArray& pcm24kStereoFloat);
     void pcmFrameReady(const QString& id, const AetherSDR::PcmFrame& frame);
+    void cquamPilotLockChanged(int sliceId, bool locked);
     void waterfallRowReady(const QString& id, const QString& panId,
                            const QVector<float>& binsDbm,
                            double lowFreqMhz, double highFreqMhz,
@@ -226,6 +230,7 @@ private:
     QHash<QString, QString> m_waterfallDetails;
     QHash<QString, KiwiSdrWaterfallDisplayRange> m_waterfallDisplayRanges;
     QHash<int, QString> m_sliceAssignments;
+    QSet<int> m_cquamSlices;
     QHash<QString, QString> m_profilePasswords;
     QHash<QString, quint64> m_profilePasswordRevisions;
     struct PendingPasswordStore {

@@ -4,6 +4,7 @@
 
 #include "core/TxVoiceModeGate.h"
 #include "core/backends/hl2/Hl2ModeVocabulary.h"
+#include "models/ModeVocabulary.h"
 
 #include <QMap>
 
@@ -29,7 +30,7 @@ int main()
 {
     const QStringList& known = hl2::knownModeStrings();
     // Exercise the HL2 list and a capability fixture that also blocks AM, DSB and FM.
-    const QStringList rxOnlyTxa{"SAM", "WBFM", "WFM", "DRM"};
+    const QStringList rxOnlyTxa{"SAM", "WBFM", "WFM", "DRM", "RTTY"};
     const QStringList rxOnlyRestricted = rxOnlyTxa + QStringList{"AM", "DSB", "FM", "NFM"};
 
     struct Row { bool txa; bool restricted; };
@@ -41,6 +42,7 @@ int main()
         {"DIGU", {false, false}}, {"DIGL", {false, false}},
         {"SAM", {false, false}},  {"DRM", {false, false}},
         {"WBFM", {false, false}}, {"WFM", {false, false}},
+        {"RTTY", {false, false}},
     };
     check(known.size() == rows.size(), "one row per known mode, none extra");
 
@@ -74,7 +76,7 @@ int main()
     // Outside the HL2's vocabulary: data modes by any name, other radios' voice
     // modes (AME, FMN) and things that are not modes at all.
     for (const QString& mode : {QString(), QString(" "), QString("USB "), QString("SSB"),
-                                QString("RTTY"), QString("FT8"), QString("FT4"),
+                                QString("FT8"), QString("FT4"),
                                 QString("JT65"), QString("WSPR"), QString("PSK31"),
                                 QString("DFM"), QString("DSTR"), QString("FDV"),
                                 QString("FDVU"), QString("RADE"), QString("FREEDV"),
@@ -85,6 +87,16 @@ int main()
             check(!txVoiceStagesAllowed(mode, s, true, known, rxOnlyTxa),
                   "unknown \"" + mode + "\" refused, source " + QString::number(int(s)));
     }
+    // An analog voice mode classed as DAX TX mutes the mic: carrier only.
+    for (const QString& mode : known) {
+        if (isAnalogVoiceMode(mode)) {
+            check(!isDaxTxMode(mode), mode + " transmits from the mic, not DAX");
+        }
+    }
+    for (const char* mode : {"DIGU", "DIGL", "RTTY", "DFM", "NT"}) {
+        check(isDaxTxMode(QString::fromLatin1(mode)), QString(mode) + " transmits from DAX");
+    }
+
     // A source added without a decision here is refused, not assumed voice.
     check(!txVoiceStagesAllowed("USB", static_cast<TxAudioSource>(99), true, known, rxOnlyTxa),
           "an unknown source is refused");

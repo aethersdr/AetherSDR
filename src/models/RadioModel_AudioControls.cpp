@@ -40,42 +40,64 @@ void RadioModel::resetAudioControls()
     }
 }
 
-void RadioModel::applyIqStreamDelta(const AudioStreamDelta& delta)
+void RadioModel::retireDaxStream(quint32 id)
 {
-    const quint32 streamId = delta.streamId;
-    const auto leave = [this, streamId] {
-        if (m_panStream) { m_panStream->unregisterIqStream(streamId); }
-        m_daxIqModel.handleStreamRemoved(streamId);
-    };
-    // Any removed stream leaves the registry, whatever its type.
-    if (delta.removed) {
-        leave();
-        qCDebug(lcDax) << "RadioModel: unregistered removed DAX IQ stream" << "0x" + QString::number(streamId, 16);
+    m_nudgedDaxStreams.remove(id);
+    if (m_daxReceive) {
+        m_daxReceive->unregisterDaxStream(id);
+        m_daxReceive->unregisterIqStream(id);
+    }
+    m_daxIqModel.handleStreamRemoved(id);
+}
+
+void RadioModel::applyDaxStreamDelta(const AudioStreamDelta& delta)
+{
+    const quint32 id = delta.streamId;
+    if (!id || !m_daxReceive) { return; }
+    const auto it = m_audioStreams.constFind(id);
+    if (delta.removed || delta.invalidOwner || delta.orphaned) {
+        retireDaxStream(id);
         return;
     }
-    if (delta.kind != AudioStreamKind::Iq) { return; }
-    // A stream with no owner of its own (no field, 0x0, or one that does not
-    // parse) is taken as ours, unless it is a dead orphan at 0.0.0.0.
-    const bool ours = delta.clientHandle ? *delta.clientHandle == ourClientHandle() : !delta.orphaned;
-    if (!ours) {
-        leave();
-        qCDebug(lcDax) << "RadioModel: ignoring DAX IQ stream for another client"
-                       << "stream=0x" + QString::number(streamId, 16);
+    if (it == m_audioStreams.cend()) { return; }
+    const AudioStreamIdentity identity = it.value();
+    if (identity.kind != AudioStreamKind::DaxReceive && identity.kind != AudioStreamKind::Iq) { return; }
+    if (identity.owner && identity.owner != ourClientHandle()) {
+        retireDaxStream(id);
         return;
     }
-    m_daxIqModel.applyStreamDelta(delta);
-    // panStream is null on a backend that carries its own IQ; there is no
-    // VITA-49 stream to register against.
-    const int ch = delta.channel.value_or(0);
-    if (streamId && ch >= 1 && ch <= 4 && m_panStream
-        && m_daxIqModel.stream(ch).exists && m_daxIqModel.stream(ch).streamId == streamId) {
-        m_panStream->registerIqStream(streamId, ch);
+    const int channel = identity.channel;
+    if (channel < 1 || channel > 8) { return; }
+    if (identity.kind == AudioStreamKind::Iq) {
+        if (channel > DaxIqModel::NUM_CHANNELS) { return; }
+        AudioStreamDelta report = delta;
+        report.channel = channel;
+        m_daxIqModel.applyStreamDelta(report);
+        const auto& stream = m_daxIqModel.stream(channel);
+        if (m_daxReceive && stream.exists && stream.streamId == id) {
+            m_daxReceive->registerIqStream(id, channel, stream.panId, stream.sampleRate);
+        }
+        return;
+    }
+
+    // Only our own allocation may need the legacy one-shot binding nudge.
+    // The reply can precede status on WAN. A transient empty slice echo
+    // must never turn a reassertion into an unbind/rebind loop.
+    const bool managed = m_daxReceive->registerDaxStream(id, channel);
+    if (!managed || delta.sliceBound.value_or(!delta.channel || delta.kind != AudioStreamKind::DaxReceive) || m_nudgedDaxStreams.contains(id)
+        || !isConnected() || !m_backend) { return; }
+    for (auto* slice : slices()) {
+        if (slice && slice->daxChannel() == channel && sliceMayBelongToUs(slice->sliceId())) {
+            m_nudgedDaxStreams.insert(id);
+            m_backend->requestSliceControl(slice->sliceId(), {SliceControlRequest::Field::DaxChannel, channel});
+            break;
+        }
     }
 }
 
 void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
 {
-    if (delta.removed || delta.invalidOwner) {
+    if (delta.removed || delta.invalidOwner || delta.orphaned) {
         m_audioStreams.remove(delta.streamId);
         m_audioRetirements.insert(delta.streamId, ++m_audioRetirementSerial);
         if (m_audioRetirements.size() > 256) {
@@ -97,6 +119,8 @@ void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
     } else if ((delta.kind && *delta.kind != stream->kind)
         || (delta.clientHandle && stream->owner != 0 && *delta.clientHandle != stream->owner)
         || (delta.channel && stream->channel != 0 && *delta.channel != stream->channel)) {
+        const bool wasDax = stream->kind == AudioStreamKind::DaxReceive || stream->kind == AudioStreamKind::Iq;
+        if (delta.kind && *delta.kind != stream->kind) { stream->channel = 0; }
         stream->incarnation = ++m_audioRetirementSerial;
         m_audioRetirements.insert(delta.streamId, m_audioRetirementSerial);
         if (m_audioRetirements.size() > 256) {
@@ -105,6 +129,12 @@ void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
         }
         for (const auto& pending : m_audioPending) {
             if (pending->request.streamId == delta.streamId) { pending->request.guard.revoke(); }
+        }
+        if (wasDax) {
+            const quint64 revision = stream->incarnation;
+            retireDaxStream(delta.streamId);
+            stream = m_audioStreams.find(delta.streamId);
+            if (stream == m_audioStreams.end() || stream->incarnation != revision) { return; }
         }
     }
     if (delta.kind) { stream->kind = *delta.kind; }
@@ -260,7 +290,7 @@ ReceiveDispatch RadioModel::requestPanIqBinding(PanadapterModel* pan, int channe
 void RadioModel::reassertSliceAudio(SliceModel* source)
 {
     if (source && m_backend && controlSessionCurrent(controlSession()) && slice(source->sliceId()) == source
-        && sliceMayBelongToUs(source->sliceId()) && !source->audioMute() && !source->externalReceiveReplacementActive()) {
+        && sliceMayBelongToUs(source->sliceId()) && !source->flexAudioMute() && !source->audioMute() && !source->externalReceiveReplacementActive()) {
         m_backend->requestSliceAudio(source->sliceId(), {SliceAudioRequest::Field::Mute, 0});
     }
 }

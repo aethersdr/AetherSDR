@@ -51,7 +51,7 @@ SSTV and other modes.
 | Control | Options |
 |---|---|
 | Mark freq | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz |
-| Shift | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz |
+| Shift | 45, 50, 75, 85, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz |
 | Baud | **45.45**, 50, 75, 100, 110, 150, 300 |
 | REV | Swap mark and space, for a station sending mark on the lower RF tone (default off) |
 | Decoder | **AetherSDR** (`aethersdr`), fldigi (`fldigi`), DeepRTTY (`deeprtty`, builds with ONNX Runtime) |

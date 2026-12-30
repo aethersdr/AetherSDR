@@ -29,6 +29,48 @@
   "split": "",
   "confidence": "high"
  },
+ "core/backends/WaveformSession.h": {
+  "tag": "universal",
+  "note": "Seam vocabulary for a client-hosted waveform: the spec with its validation, the open/close/TX-step request, lifecycle events and the passband block. No wire text; FlexBackend encodes it and capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/RadeV2Controller.h": {
+  "tag": "universal",
+  "note": "RADE V2 (RAD2) lifecycle and transmit sequence over the generic hosted-waveform seam (WaveformSessionRequest, waveformSessionEvent). No wire text, no vendor include; capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformProvider.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR Waveform API control plane: waveform create/set/remove and the create reply's stream ids.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformRxPacer.h": {
+  "tag": "vendor(flex)",
+  "note": "Paces a hosted waveform's decoded audio to one packet per rx_stream_in packet. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformSilenceGate.h": {
+  "tag": "vendor(flex)",
+  "note": "Zeroes the pauses in a hosted waveform's decoded audio, which the radio otherwise amplifies. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformStream.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR waveform VITA-49 passband UDP: FlexLib PCCs, stream ids, packet counters.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformTransport.h": {
+  "tag": "vendor(flex)",
+  "note": "One client-hosted SmartSDR waveform: provider, stream and the synthesized end-of-over TX clock. Owned by FlexBackend.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RigExpertHidTransport.h": {
   "tag": "peripheral(rigexpert)",
   "note": "Independent Stick Pro HID instrument transport; no radio backend, audio or transceiver commands. USB proof of concept under RFC #6471.",
@@ -691,7 +733,7 @@
  },
  "core/PgxlConnection.h": {
   "tag": "peripheral(4o3a)",
-  "note": "Direct TCP client (port 9008) for the external 4O3A Power Genius XL (PGXL) amplifier \u2014 TELEMETRY-ONLY (statusUpdated: state/power/SWR/current/temp/\u2026); it has no operate/standby command. PGXL operate/standby is relayed through the radio (RadioModel::setAmpOperate \u2192 'amplifier set <handle> operate=\u2026'), which is also the only path for remote/SmartLink. So this header is a genuine local direct-transport peripheral(4o3a); the amp's radio-relay control lives in RadioModel (radio-side) and should split into a generic AmpModel + Flex relay behind FlexBackend \u2014 see #4094.",
+  "note": "Direct TCP client (port 9008) for the external 4O3A Power Genius XL (PGXL) amplifier: telemetry (statusUpdated: state/power/SWR/current/temp/\u2026) and the amplifier's own stored configuration (requestConfig, used by the setup window); it has no operate/standby command. PGXL operate/standby is relayed through the radio (RadioModel::setAmpOperate \u2192 'amplifier set <handle> operate=\u2026'), which is also the only path for remote/SmartLink. So this header is a genuine local direct-transport peripheral(4o3a); the amp's radio-relay control lives in RadioModel (radio-side) and should split into a generic AmpModel + Flex relay behind FlexBackend \u2014 see #4094.",
   "split": "",
   "confidence": "high"
  },
@@ -737,9 +779,9 @@
   "split": "",
   "confidence": "high"
  },
- "core/RADEEngine.h": {
-  "tag": "universal",
-  "note": "Engine-side RADE/FreeDV digital-voice codec (PCM in/out, EOO, sync/SNR); DAX mentions are just audio plumbing",
+ "core/QsoRecordingSettings.h": {
+  "tag": "ui-support",
+  "note": "Client-side persistence for the QSO recorder's processed-RX choice (one nested AppSettings object, Principle V); no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1091,6 +1133,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/AntennaGeniusSettingsFile.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Reads and writes the settings file of 4O3A's Antenna Genius utility for the setup window. Same precedent as models/AntennaGeniusModel.h; no radio awareness. A peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/antenna-genius-settings-file.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/BandDefs.h": {
   "tag": "universal",
   "note": "Static ARRL band plan table (edges, default freq/mode, GEN/WWV); canonical band-plan data, no vendor ties.",
@@ -1113,6 +1161,18 @@
   "tag": "universal",
   "note": "Plain-text CW keyer intent: typed WPM/delay/QSK, macro and send/erase requests, batch cancellation and bounded speed-echo bookkeeping. Command encoding and queue-reply decoding live below the seam; legacy CWX status parsing remains.",
   "split": "",
+  "confidence": "high"
+ },
+ "models/CquamModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Runs C-QUAM AM stereo for one slice: picks the IQ source, owns the decoder and DAX IQ lease, and holds the radio muted only while decoded stereo replaces it. The GUI's only C-QUAM touchpoint",
+  "split": "Slice routing, decoder ownership and mute policy = core-profile; DAX IQ and pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+},
+"models/DaxIqChannelLease.h": {
+  "tag": "mixed(flex)",
+  "note": "Holds one Flex DAX IQ channel for a client-side decoder: stream create/remove with revision guard, typed pan binding, IQ forwarding; reaches DaxIqModel through RadioModel",
+  "split": "Lease lifecycle and IQ forwarding shape = core-profile; DAX IQ stream and pan binding = flex. Command encoding is behind IRadioBackend.",
   "confidence": "high"
  },
  "models/DaxIqModel.h": {
@@ -1495,7 +1555,7 @@
  },
  "core/backends/sim/DemoRadioConstants.h": {
   "tag": "vendor(sim)",
-  "note": "Backend-only Demo identity, synthetic Flex waterfall rate and pan span; shared compatibility data, not a general engine API.",
+  "note": "Backend-only Demo identity, waterfall rate and pan span; shared compatibility data, not a general engine API.",
   "split": "",
   "confidence": "high"
  },
@@ -1573,7 +1633,7 @@
  },
  "core/MiniPanSettings.h": {
   "tag": "ui-support",
-  "note": "Client-side persistence for the mini-pan applet span; UI configuration, not radio-owned state or a daemon protocol resource.",
+  "note": "Client-side persistence for the mini-pan applet's span and display settings; UI configuration, not radio-owned state or a daemon protocol resource.",
   "split": "",
   "confidence": "high"
  },
@@ -1781,6 +1841,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RttyTxModel.h": {
+  "tag": "universal",
+  "note": "The RTTY pane's transmitter (#7814): typed text and settings in, sent text and state out. Keys through RadioModel's producer request as the RTTY activity; route, modulator and pacing stay private. No widget or vendor dependency.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/DecoderAudioModel.h": {
   "tag": "mixed(flex)",
   "note": "Selected-receiver fixed24 decoder PCM and bounded delivery, independent of speaker controls. Native ingress uses normalized typed slice frames; the compatibility DAX lane uses RadioModel's existing stream and holder registry.",
@@ -1808,6 +1874,12 @@
  "core/SpectrumDecodeScale.h": {
   "tag": "universal",
   "note": "Immutable sample decode aperture and local generation carried through the existing spectrum feed. No commands, vendor types or backend access; queued observations retain the scale that produced their levels.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/dsp/SpectrumTemporalAverage.h": {
+  "tag": "ui-support",
+  "note": "Temporal averaging of the frames the mini-pan draws, with its own FFT AVG setting; pure DSP on the drawn trace, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1885,7 +1957,7 @@
  },
  "core/GeneratedAudioTransmitter.h": {
   "tag": "universal",
-  "note": "Keys the transmitter, paces one finite block of generated audio in real time and unkeys, over an abstract TxAudioRoute rather than any vendor stream class. Shared by the client-side voice keyer (RFC #4214); works over any radio's TX audio path, same precedent as core/ClientQuindarTone.h. Tagged universal on its surface, not its prose: the header names dax_tx three times, but only in comments explaining that a Flex route must create a stream before the keyed edge while HL2 and Icom bypass DAX entirely (txAudioBypassesDax, #4812) - the route abstraction exists precisely to keep that difference out of this class. No Flex type, verb or wire format appears in the interface; the vendor half lives in the route implementations.",
+  "note": "Keys the transmitter, paces generated audio in real time - one finite block, or a live source (GeneratedAudioSource, RFC #7814) until it ends - and unkeys, over an abstract TxAudioRoute rather than any vendor stream class. Shared by the client-side voice keyer (RFC #4214); works over any radio's TX audio path, same precedent as core/ClientQuindarTone.h. Tagged universal on its surface, not its prose: the header names dax_tx three times, but only in comments explaining that a Flex route must create a stream before the keyed edge while HL2 and Icom bypass DAX entirely (txAudioBypassesDax, #4812) - the route abstraction exists precisely to keep that difference out of this class. No Flex type, verb or wire format appears in the interface; the vendor half lives in the route implementations.",
   "split": "",
   "confidence": "high"
  },
@@ -1928,6 +2000,12 @@
  "models/Kat500TxController.h": {
   "tag": "peripheral(elecraft)",
   "note": "Engine-owned external tuner sequence through typed RadioModel and captured TX input; KAT500 remains an independent peripheral. No vendor radio wire or GUI dependency.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TgxlTxController.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Engine-owned direct-only TGXL carrier-first tune coordinator through typed RadioModel and captured TX input; TGXL remains an independent peripheral. No vendor radio wire or GUI dependency.",
   "split": "",
   "confidence": "high"
  },

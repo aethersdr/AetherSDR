@@ -238,6 +238,11 @@ void reorderTelemetry()
         }, Qt::BlockingQueuedConnection);
         drain();
     };
+    backend->selectReceiveAudioStream(0x04000008);
+    publish(true);
+    check(radio.packetTotalCount() == 0, "a disconnected backend cannot resume speaker delivery");
+    // Exercise the worker's reorder counters independently of a live session.
+    stream->selectSpeakerStream(0x04000008);
     publish(true);
     FlexReceiveDataTestAccess::resetScore(radio);
     publish(false);
@@ -323,9 +328,11 @@ int main(int argc, char** argv)
             FlexReceiveDataTestAccess::meters(*stream);
         }, Qt::BlockingQueuedConnection);
     };
+    check(radio.dataLiveness().spectrumMs < 0, "no Flex spectrum before delivery");
     produce(1);
     check(spectrum.empty() && waterfall.empty(), "worker does not emit model or seam frames directly");
     drain();
+    check(radio.dataLiveness().spectrumMs >= 0, "typed Flex delivery starts spectrum liveness");
     check(spectrum.size() == 1 && waterfall.size() == 1 && black.size() == 1,
           "one actual decoder delivery per plane, with no synthesized duplicate");
     check(legacySpectrum.empty() && legacyWaterfall.empty() && legacyMeters.empty(),
@@ -397,11 +404,13 @@ int main(int argc, char** argv)
     produce(7);
     drain();
     check(spectrum.size() == 1, "a late disconnect does not retire the newer session's receive data");
+    check(radio.dataLiveness().spectrumMs >= 0, "a replacement session reports its own spectrum");
     FlexReceiveDataTestAccess::endingDisconnect(radio);
     stream->registerPanStream(pan); stream->registerWfStream(wf);
     produce(8);
     drain();
     check(spectrum.size() == 1, "the session that ends retires its receive data");
+    check(radio.dataLiveness().spectrumMs < 0, "retired Flex frames cannot refresh liveness");
     std::cout << "flex_receive_path_test: " << failures << " failures\n";
     return failures ? 1 : 0;
 }

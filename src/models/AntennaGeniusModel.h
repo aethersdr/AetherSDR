@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -67,7 +68,8 @@ struct AgPortStatus {
 //   Response: R<seq>|<hex_code>|<body>   (R<seq>|| ends a multi-line response)
 //   Status:   S0|<object> key=val ...     (async after `sub port all` / `sub relay`)
 // Commands used: antenna list, band list, port get <id>,
-// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, ping (keep-alive).
+// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, sub antenna,
+// ping (keep-alive).
 class AntennaGeniusModel : public QObject {
     Q_OBJECT
 
@@ -95,11 +97,20 @@ public:
     // Getters
     bool isConnected()   const { return m_connected; }
     bool isConnecting() const;
+    // The operator chose Disconnect, and nothing has asked to connect since.
+    bool disconnectedByOperator() const { return m_operatorDisconnected; }
     bool isAuthBlocked() const { return authBlockedForTarget(m_attemptEndpoint); }
     bool isAuthBlockedFor(const QString& host, quint16 port) const;
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Made up for a connection by address, until the device names its own.
+    static bool isPlaceholderSerial(const QString& serial);
+    // Whether a device just discovered may be connected without being asked for.
+    bool mayAutoConnect(const AgDeviceInfo& info) const;
+    // Whose applet belongs on screen, now that `found` was discovered or, with
+    // none, a device was lost. The device in use comes first. Empty: no change.
+    std::optional<AgDeviceInfo> appletDevice(const std::optional<AgDeviceInfo>& found = {}) const;
     QString peerAddress() const;
     quint16 peerPort() const;
     // The host asked for on the current attempt: a name or a literal address.
@@ -125,8 +136,30 @@ public:
     bool splitRxTxMode() const;
     void setSplitRxTxMode(bool split);
 
-    // Set auto-mode for a port.
+    // Raw configuration access for the setup window. `reply` runs exactly once
+    // while `context` lives: code 0 is success, a positive code is the device's
+    // error, kConfigNoReply a timeout or a lost link, kConfigBadReply a reply
+    // whose status cannot be read. `list` commands answer over several lines
+    // closed by an empty one; the others answer with one.
+    static constexpr int kConfigNoReply = -1;
+    static constexpr int kConfigBadReply = -2;
+    using ConfigReply = std::function<void(int code, const QStringList& lines)>;
+    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
+    // Re-read the antenna and band tables after a configuration change.
+    void reloadConfiguration();
+    bool isTransmitting() const { return m_portA.transmitting || m_portB.transmitting; }
+
+    // Let the device detect a port's band source, or stop it doing so.
     void setAutoMode(int portId, bool on);
+    // What steers a port's band: "AUTO", "FLEX", "BCD", "P2P" or "MANUAL",
+    // which keeps the band shown. Refused while the port transmits, or before
+    // its first status, because another band can mean another antenna.
+    void setBandSource(int portId, const QString& source);
+    // Steer a port by hand to a band, 0 for none; Port A then follows the
+    // radio's band. Refused as above.
+    void setManualBand(int portId, int bandId);
+    // The device has reported this port since connecting.
+    bool portStatusKnown(int portId) const;
 
     // Check if an antenna has TX or RX permission for a given band.
     bool canTxOnBand(int antennaId, int bandId) const;
@@ -149,8 +182,11 @@ public:
 signals:
     void deviceDiscovered(const AgDeviceInfo& info);
     void deviceLost(const QString& serial);
+    void deviceChanged(const QString& serial);  // a known one announced a new name or address
     void connected();
     void disconnected();
+    void operatorDisconnected();  // Disconnect was clicked, connected or not
+    void pingAnswered();
     void authCodeRequired(quint64 attempt);
     void authCodeAccepted(const QString& code);
     void enteredAuthCodeDiscarded();
@@ -183,6 +219,9 @@ private:
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
     Q_INVOKABLE void beginAttemptAt(const QString& host, quint16 port);
     Q_INVOKABLE void onAuthTimeout();
+    Q_INVOKABLE void onGreetingTimeout();
+    void processAnnouncement(const QByteArray& datagram);
+    void pruneDiscoveredDevices();
     // Send a command, returns sequence number.
     int sendCommand(const QString& cmd);
 
@@ -219,7 +258,8 @@ private:
                            bool saveRx, bool saveTx, bool clearBandMemory = false);
     void recallBandAntennas(int portId, int bandId);
     bool antennaInUseByOtherPort(int portId, int antennaId) const;
-    bool refuseSelectionWhileTransmitting(int portId);
+    bool refuseSelectionWhileTransmitting(int portId, const QString& message = {});
+    bool refuseSteering(int portId, const QString& whileTransmitting);
     AgPortStatus selectionState(int portId) const;
     void finishInitialPortStatus();
     void retryInitialStatus();
@@ -231,6 +271,7 @@ private:
     // UDP discovery
     QUdpSocket* m_udpSocket{nullptr};
     QList<AgDeviceInfo> m_discoveredDevices;
+    QHash<QString, int> m_silentChecks;   // serial → checks since it announced itself
     QTimer* m_discoveryTimeout{nullptr};  // prune stale devices
     QTimer* m_retryTimer{nullptr};        // retry bind if port busy
 
@@ -252,7 +293,10 @@ private:
     QString m_userAuthEndpoint;
     bool m_authCloseReported{false};
     QTimer* m_authTimer{nullptr};
-    QString m_lineBuffer;
+    // Bounds the wait between TCP connect and the "V<version> AG" greeting.
+    QTimer* m_greetingTimer{nullptr};
+    bool m_sawNonGreetingLine{false};
+    QByteArray m_lineBuffer;
 
     // Command sequencing
     int m_nextSeq{1};
@@ -263,6 +307,18 @@ private:
         QStringList lines;
     };
     QMap<int, PendingResponse> m_pending;
+
+    struct ConfigRequest {
+        quint64 id{0};
+        bool list{false};
+        QStringList lines;
+        QPointer<QObject> context;
+        ConfigReply reply;
+    };
+    void finishConfigRequest(int seq, int code);
+    void failConfigRequests();
+    QHash<int, ConfigRequest> m_configRequests;
+    quint64 m_nextConfigRequestId{0};
 
     // State
     QList<AgAntennaInfo> m_antennas;
@@ -297,6 +353,8 @@ private:
     int m_initialStatusRetryCount{0};
     int m_initialStatusRetryLimit{3};
     QTimer* m_portInitWatchdog{nullptr};
+    QTimer* m_bandListRetry{nullptr};
+    int m_bandListRetries{0};
 
     // Previous band per port (for detecting band changes)
     int m_prevBandA{-1};
@@ -310,6 +368,8 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
+    int m_unansweredPings{0};    // pings sent since the last byte arrived
+    bool m_pingAnswered{false};  // on this connection
 
     // Auto-reconnect
     bool    m_autoReconnect{false};
@@ -317,6 +377,7 @@ private:
     // automatically" (ShackSwitch and Antenna Genius keep separate toggles).
     bool reconnectAllowed() const;
     bool    m_deliberateDisconnect{false};
+    bool    m_operatorDisconnected{false};  // until something asks for a connection again
     QTimer* m_reconnectTimer{nullptr};
     std::optional<AgDeviceInfo> m_deferredShackSwitch;
 

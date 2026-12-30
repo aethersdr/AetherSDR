@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 
 #include "AppletPanel.h"
 #include "KiwiSdrApplet.h"
@@ -573,6 +574,8 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
         setActiveSliceInternal(sliceId, false);
     }
 
+    // Likewise C-QUAM's Flex-path mute: restore it before the snapshot below.
+    m_cquam->releaseFlex(sliceId);
     // A Monitor TX hold's temporary mute must not become the "previous" Flex
     // mute Kiwi restores on removal, or the receiver comes back silent. (#2242)
     endSplitMonitorForSlice(sliceId, /*deferWrites=*/false);
@@ -613,6 +616,7 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
     updateKiwiSdrVirtualTrackingForSlice(slice);
     updateKiwiSdrVirtualAudioControlsForSlice(slice);
     updateKiwiSdrVirtualReceiverControlsForSlice(slice);
+    m_cquam->reroute(sliceId);
     syncActiveSliceSquelchLineToSpectrums();
     syncActiveSliceAutoSquelchToSpectrums();
     syncFlexRxPanToAudioEngine();
@@ -676,6 +680,7 @@ void MainWindow::clearKiwiSdrVirtualAntennaForSlice(int sliceId)
     if (m_kiwiSdrManager) {
         m_kiwiSdrManager->clearSliceAssignment(sliceId);
     }
+    m_cquam->reroute(sliceId);
     syncFlexRxPanToAudioEngine();
     syncActiveSliceSquelchLineToSpectrums();
     syncActiveSliceAutoSquelchToSpectrums();
@@ -1928,13 +1933,9 @@ bool MainWindow::kiwiSdrTransmitMuteRequired() const
     // other clients) — the latch masks it only during our own unkey tail.
     // The latch clause lives in KiwiSdrTxMutePolicy.h so the unit test
     // exercises the production predicate rather than a copy.
-    bool txActive = AetherSDR::kiwiSdrTxMuteRequiredForLatch(
+    return AetherSDR::kiwiSdrTxMuteRequiredForLatch(
         m_kiwiSdrTxMuteLatch, tx.isTransmitting() || tx.isTuning(),
         m_radioModel.isRadioTransmitting());
-#ifdef HAVE_RADE
-    txActive = txActive || m_radeEooPending;
-#endif
-    return txActive;
 }
 
 void MainWindow::syncKiwiSdrTransmitMute()
@@ -2023,6 +2024,10 @@ void MainWindow::wireKiwiSdr()
                 spectrum ? spectrum->wfLineDuration() : 100,
                 BandSettings::bandForFrequency(slice->frequency()),
                 m_radioModel.transmitModel().cwPitch());
+        });
+        connect(m_kiwiSdrManager, &KiwiSdrManager::cquamPilotLockChanged,
+                this, [this](int sliceId, bool locked) {
+            m_cquam->setExternalPilotLocked(sliceId, locked);
         });
         if (m_audio) {
             connect(m_kiwiSdrManager, &KiwiSdrManager::pcmFrameReady,
@@ -2445,6 +2450,20 @@ void MainWindow::refreshKiwiSdrWaterfallAvailability()
 void MainWindow::syncKiwiSdrAppletWaterfallState()
 {
     refreshKiwiSdrAppletReceivers();
+}
+
+// C-QUAM (#176) reaches the KiwiSDR manager only from this file.
+void MainWindow::setKiwiCquamEnabled(int sliceId, bool on)
+{
+    if (m_kiwiSdrManager) {
+        m_kiwiSdrManager->setCquamEnabledForSlice(sliceId, on);
+    }
+}
+
+bool MainWindow::kiwiServesSlice(int sliceId) const
+{
+    return m_kiwiSdrManager
+        && !m_kiwiSdrManager->assignedProfileForSlice(sliceId).isEmpty();
 }
 
 } // namespace AetherSDR

@@ -9,7 +9,8 @@ const QStringList& txMeterItems()
 {
     static const QStringList items{
         QStringLiteral("Power"), QStringLiteral("SWR"),
-        QStringLiteral("Level"), QStringLiteral("Compression")};
+        QStringLiteral("Level"), QStringLiteral("Compression"),
+        QStringLiteral("ALC"), QStringLiteral("Id"), QStringLiteral("Vd")};
     return items;
 }
 
@@ -47,6 +48,8 @@ QString encode(const Snapshot& settings)
     standard.insert(QStringLiteral("peakHoldEnabled"), settings.peakHoldEnabled);
     standard.insert(QStringLiteral("peakDecayRate"), settings.peakDecayRate);
     standard.insert(QStringLiteral("faceTheme"), normalizeFaceTheme(settings.faceTheme));
+    standard.insert(QStringLiteral("multiScale"), settings.multiScale);
+    standard.insert(QStringLiteral("allNeedles"), settings.allNeedles);
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), kVersion);
@@ -111,6 +114,8 @@ Snapshot decode(const QByteArray& encoded, QString* error,
         settings.faceTheme = normalizeFaceTheme(
             standard.value(QStringLiteral("faceTheme")).toString());
     }
+    settings.multiScale = standard.value(QStringLiteral("multiScale")).toBool(false);
+    settings.allNeedles = standard.value(QStringLiteral("allNeedles")).toBool(false);
     return settings;
 }
 

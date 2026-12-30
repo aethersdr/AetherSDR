@@ -2,6 +2,7 @@
 
 #include "RadioSettingsIdentity.h"
 
+#include <array>
 #include <QObject>
 #include <QUdpSocket>
 #include <QTimer>
@@ -11,6 +12,23 @@
 #include <QHostAddress>
 
 namespace AetherSDR {
+
+// A dongle shared over the network by an rtl_tcp server. The protocol reports
+// no serial number, so the endpoint is the dongle's settings identity: the
+// transport is recorded separately from the settings key.
+struct RtlTcpEndpoint {
+    static constexpr quint16 kDefaultPort = 1234;
+    // The stream costs 16 bits per sample, so a network dongle starts narrower
+    // than a USB one: 16 Mbit/s instead of 38.
+    static constexpr quint32 kDefaultSampleRateHz = 1'000'000;
+    static constexpr std::array<quint32, 5> kSampleRatesHz{
+        250'000, 1'000'000, 1'536'000, 2'000'000, 2'400'000};
+
+    static QString identity(const QString& host, quint16 port)
+    {
+        return QStringLiteral("tcp:%1:%2").arg(host.toLower()).arg(port);
+    }
+};
 
 enum class RadioBindMode : quint8 {
     Auto,
@@ -95,6 +113,9 @@ struct RadioInfo {
     QString bands;
     RadioBindSettings bindSettings;
     QHostAddress sessionBindAddress;
+    // Receive sample rate the operator chose for this connection; 0 leaves it to
+    // the backend.
+    quint32 requestedSampleRateHz{0};
 
     // Connected GUI client info (from discovery broadcast)
     QStringList guiClientStations;
@@ -138,6 +159,9 @@ class RadioDiscovery : public QObject {
 public:
     static constexpr quint16 DISCOVERY_PORT  = 4992;
     static constexpr int STALE_TIMEOUT_MS   = 5000;  // radio considered gone after 5s
+    // A radio first heard at a tailnet address is listed only after this long, so
+    // the once-a-second LAN broadcast gets the chance to name it first (#8192).
+    static constexpr int TAILNET_HOLD_MS    = 1500;
     static constexpr int BIND_RETRY_MS      = 2000;  // retry interval when bind fails
     static constexpr int MAX_BIND_RETRIES   = 15;    // give up after 30s (15 × 2s)
     static constexpr int REBIND_INTERVAL_MS = 5000;  // re-bind interval until first packet received
@@ -173,7 +197,10 @@ private:
     friend class RadioDiscoveryParserTest;
 #endif
     RadioInfo parseDiscoveryPacket(const QByteArray& data) const;
+    void handleAnnouncement(const RadioInfo& info, qint64 now);
+    bool yieldsToLanAddress(const RadioInfo& info, qint64 now);
     void upsertRadio(const RadioInfo& info);
+    void removeStale(qint64 now);
 
     QUdpSocket        m_socket;
     QTimer            m_staleTimer;
@@ -187,6 +214,10 @@ private:
 
     // Track last-seen time per serial for staleness detection
     QMap<QString, qint64> m_lastSeen;
+    // Per serial: when it was last announced at a LAN address, and when an
+    // unlisted radio was first announced at a tailnet one (#8192).
+    QMap<QString, qint64> m_lastLanSeen;
+    QMap<QString, qint64> m_tailnetHeldSince;
 };
 
 } // namespace AetherSDR

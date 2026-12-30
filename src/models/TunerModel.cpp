@@ -27,6 +27,11 @@ void TunerModel::setHandle(const QString& handle)
     if (m_handle == handle) return;
     bool wasPres = isPresent();
     resetModeSource();
+    // The variant described the tuner this handle named. A radio that only went
+    // away leaves that same tuner on a live direct link.
+    if (!m_handle.isEmpty() && !(handle.isEmpty() && hasDirectConnection())) {
+        m_oneByThree = false;
+    }
     m_handle = handle;
     bool nowPres = isPresent();
     if (!nowPres) {
@@ -78,6 +83,11 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if ((d.handle && m_handle != *d.handle)
         || (d.serialNum && !m_serialNum.isEmpty() && m_serialNum != *d.serialNum)) {
         resetModeSource();
+        // Naming a tuner that had no handle yet does not replace it.
+        if (m_oneByThree && !d.oneByThree && !m_handle.isEmpty()) {
+            m_oneByThree = false;   // it described the previous tuner
+            changed = true;
+        }
     }
     if (d.operate) {
         m_reportedOperate = *d.operate;
@@ -174,8 +184,19 @@ void TunerModel::applyDirectState(const QMap<QString, QString>& kvs)
     delta.relayC1 = readInt(QStringLiteral("relayC1"), 255);
     delta.relayL = readInt(QStringLiteral("relayL"), 255);
     delta.relayC2 = readInt(QStringLiteral("relayC2"), 255);
-    delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    // On an SO2R tuner antA is the Antenna Genius antenna, not the ANT 1-3 switch.
+    if (hasAntennaSwitch()) {
+        delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    }
     applyChanges(delta);
+}
+
+void TunerModel::clearAntennaIfNoSwitch()
+{
+    if (m_directConn && m_directConn->isThreeWay() == false && m_antennaA != -1) {
+        m_antennaA = -1;
+        emit antennaAChanged(m_antennaA);
+    }
 }
 
 void TunerModel::clearTuning()
@@ -392,6 +413,9 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn) {
         disconnect(m_directConn, nullptr, this, nullptr);
         emit antennaNamesChanged(QString(), QString(), QString());
+        if (m_handle.isEmpty()) {
+            m_oneByThree = false;   // kept only for the link being detached
+        }
         if (m_directConn->isConnected() && m_antennaA != -1) {
             m_antennaA = -1;
             emit antennaAChanged(m_antennaA);
@@ -418,6 +442,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
             m_maxPower = 0.0f;
             if (m_handle.isEmpty()) {
                 resetModeSource();
+                m_oneByThree = false;   // no relay left to vouch for the next tuner
             }
             m_directPresence = false;
             if (m_antennaA != -1) {
@@ -432,16 +457,22 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         });
         connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
-        // it was this client that asked for the tune.
+        // it was this client that asked for the tune. Emit alertReceived for
+        // every non-empty frame so rapid identical completions are not dropped.
         connect(m_directConn, &TgxlConnection::alertChanged, this,
                 [this](const QString& text) {
-            if (m_alert == text) return;
-            m_alert = text;
-            emit alertChanged(m_alert);
+            if (m_alert != text) {
+                m_alert = text;
+                emit alertChanged(m_alert);
+            }
+            if (!text.isEmpty()) {
+                emit alertReceived(text);
+            }
         });
         connect(m_directConn, &TgxlConnection::antennaNamesChanged,
                 this, &TunerModel::antennaNamesChanged);
         connect(m_directConn, &TgxlConnection::variantChanged, this, [this](bool) {
+            clearAntennaIfNoSwitch();
             emit stateChanged();
         });
         // Clear a stale alert on disconnect — it describes a tuner we can no
@@ -462,6 +493,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 m_havePortInfo = false;
                 m_portA = {};
                 m_portB = {};
+                m_activePort = 1;
                 emit portsChanged();
             }
         });
@@ -479,22 +511,56 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 [this](const QMap<QString, QString>& kvs) {
             applyDirectState(kvs);
             if (kvs.contains(QStringLiteral("modeA"))
-                || kvs.contains(QStringLiteral("modeB"))) {
+                || kvs.contains(QStringLiteral("modeB"))
+                || kvs.contains(QStringLiteral("freqA"))
+                || kvs.contains(QStringLiteral("freqB"))) {
                 auto readPort = [&kvs](QChar side) {
                     TunerPortInfo p;
-                    p.live = kvs.value(QStringLiteral("mode%1").arg(side)) == QLatin1String("1");
+                    bool modeOk = false;
+                    const int mode = kvs.value(QStringLiteral("mode%1").arg(side)).toInt(&modeOk);
+                    p.mode = (modeOk && mode >= 0) ? mode : 0;
                     p.source = kvs.value(QStringLiteral("flex%1").arg(side));
-                    p.freqKhz = kvs.value(QStringLiteral("freq%1").arg(side)).toDouble();
+                    bool freqOk = false;
+                    const double freqKhz = kvs.value(QStringLiteral("freq%1").arg(side)).toDouble(&freqOk);
+                    p.freqKhz = (freqOk && std::isfinite(freqKhz) && freqKhz > 0.0) ? freqKhz : 0.0;
+                    // modeX==1 is Flex LAN integration. Non-Flex band sources
+                    // (e.g. CAT/CI-V) report a different modeX while still
+                    // supplying a live freqX in kHz.
+                    p.live = (p.mode == 1) || p.freqKhz > 0.0;
                     p.ptt = kvs.value(QStringLiteral("ptt%1").arg(side)) == QLatin1String("1");
+                    p.bypassed = kvs.value(QStringLiteral("bypass%1").arg(side)) == QLatin1String("1");
                     return p;
                 };
                 const TunerPortInfo a = readPort(QLatin1Char('A'));
                 const TunerPortInfo b = readPort(QLatin1Char('B'));
+                int activePort = m_activePort;
+                if (const auto it = kvs.constFind(QStringLiteral("active")); it != kvs.cend()) {
+                    bool ok = false;
+                    const int parsed = it->toInt(&ok);
+                    if (ok && (parsed == 1 || parsed == 2)) {
+                        activePort = parsed;
+                    }
+                }
                 const bool first = !m_havePortInfo;
-                if (first || a != m_portA || b != m_portB) {
+                if (first || a != m_portA || b != m_portB || activePort != m_activePort) {
                     m_portA = a;
                     m_portB = b;
+                    m_activePort = activePort;
                     m_havePortInfo = true;
+                    qCDebug(lcTuner) << "TunerModel: direct ports"
+                                     << "active=" << m_activePort
+                                     << "A(mode=" << a.mode
+                                     << "band=" << kvs.value(QStringLiteral("bandA"))
+                                     << "freqKhz=" << a.freqKhz
+                                     << "byp=" << a.bypassed
+                                     << "flex=" << (a.source.trimmed().isEmpty() ? "empty" : "set")
+                                     << "ptt=" << a.ptt << ")"
+                                     << "B(mode=" << b.mode
+                                     << "band=" << kvs.value(QStringLiteral("bandB"))
+                                     << "freqKhz=" << b.freqKhz
+                                     << "byp=" << b.bypassed
+                                     << "flex=" << (b.source.trimmed().isEmpty() ? "empty" : "set")
+                                     << "ptt=" << b.ptt << ")";
                     emit portsChanged();
                 }
                 // The direct status carries keying for both ports too, so the
@@ -512,6 +578,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn && m_directConn->isConnected()) {
         // An already-handshaken replacement sent its names before we subscribed.
         m_directConn->sendCommand(QStringLiteral("antenna read"));
+        clearAntennaIfNoSwitch();
     }
     emit stateChanged();
 }

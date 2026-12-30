@@ -9,11 +9,11 @@ enum class DaxTxRequestReason {
     HostedDaxBridge,
     ExplicitOwnership,
     TciTxAudio,
-    RadeModemTx,
     AetherModemAx25Tx,
     WsprBeacon,
     RxPlaybackTx,
     ClientVoiceKeyerTx,
+    RttyTx,
     ExternalDaxRouteOnly,
     GenericAudioRecreate
 };
@@ -50,11 +50,11 @@ inline QString daxTxRequestReasonName(DaxTxRequestReason reason)
     case DaxTxRequestReason::HostedDaxBridge:     return QStringLiteral("hosted_dax_bridge");
     case DaxTxRequestReason::ExplicitOwnership:   return QStringLiteral("operator_ownership");
     case DaxTxRequestReason::TciTxAudio:          return QStringLiteral("tci_tx_audio");
-    case DaxTxRequestReason::RadeModemTx:         return QStringLiteral("rade_modem_tx");
     case DaxTxRequestReason::AetherModemAx25Tx:   return QStringLiteral("aethermodem_ax25_tx");
     case DaxTxRequestReason::WsprBeacon:           return QStringLiteral("wspr_beacon");
     case DaxTxRequestReason::RxPlaybackTx:         return QStringLiteral("rx_playback_tx");
     case DaxTxRequestReason::ClientVoiceKeyerTx:   return QStringLiteral("client_voice_keyer_tx");
+    case DaxTxRequestReason::RttyTx:               return QStringLiteral("rtty_tx");
     case DaxTxRequestReason::ExternalDaxRouteOnly:return QStringLiteral("external_dax_route_only");
     case DaxTxRequestReason::GenericAudioRecreate:return QStringLiteral("generic_audio_recreate");
     }
@@ -151,19 +151,12 @@ inline DaxTxPolicyDecision evaluateDaxTxPolicy(const DaxTxPolicyContext& context
         // Always allow regardless of platform / hosted-DAX availability. (#2276)
         return {true, QStringLiteral("tci_creates_own_dax_tx_stream")};
 
-    case DaxTxRequestReason::RadeModemTx:
-        // RADE encodes the mic waveform itself and sends VITA-49 packets
-        // directly via sendModemTxAudio() — exactly like TCI, it never
-        // touches Windows audio devices.  SmartSDR DAX2 owning the audio
-        // device layer is irrelevant: the radio's dax_tx stream slot is
-        // independent and AetherSDR must register its own.
-        return {true, QStringLiteral("rade_sends_vita49_directly")};
-
     case DaxTxRequestReason::AetherModemAx25Tx:
         // AetherModem generates an AX.25 AFSK waveform internally and sends
         // VITA-49 packets directly via AudioEngine::sendModemTxAudio(). Like
-        // RADE/TCI, it does not claim a Windows audio device, so it needs its
-        // own dax_tx stream even on platforms where external DAX owns devices.
+        // TCI, it does not claim a Windows audio device: SmartSDR DAX2 owns
+        // the devices, not the radio's dax_tx stream slot, so AetherSDR must
+        // register its own (#2343).
         return {true, QStringLiteral("aethermodem_sends_vita49_directly")};
 
     case DaxTxRequestReason::WsprBeacon:
@@ -184,6 +177,12 @@ inline DaxTxPolicyDecision evaluateDaxTxPolicy(const DaxTxPolicyContext& context
         // modems above. No OS DAX audio device is involved, so it registers
         // its own dax_tx stream on every platform.
         return {true, QStringLiteral("voice_keyer_sends_vita49_directly")};
+    case DaxTxRequestReason::RttyTx:
+        // The RTTY pane makes its AFSK in this client and sends it through
+        // AudioEngine::sendModemTxAudio(), as the voice keyer does. No OS DAX
+        // audio device is involved, so it registers its own dax_tx stream on
+        // every platform.
+        return {true, QStringLiteral("rtty_sends_vita49_directly")};
 
     case DaxTxRequestReason::ExternalDaxRouteOnly:
         if (context.mode == DaxTxMode::ExternalDax2) {

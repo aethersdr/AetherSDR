@@ -58,6 +58,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
         if (confirmationElapsed(m_belowUnityStartedAtMs,
                                 effectiveTimestampMs)) {
             m_displayedSwr = maximumDisplayedSwr;
+            m_overRange = true;
             m_hasReading = true;
             clearTimedConfirmations();
         } else {
@@ -71,6 +72,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
             // still present. Safety-significant rises remain immediate even
             // while forward power is below the relative envelope threshold.
             m_displayedSwr = rawSwr;
+            m_overRange = false;
             m_lowSwrCandidateSamples = 0;
             clearTimedConfirmations();
         } else if (m_hasReading && rawSwr < m_displayedSwr) {
@@ -82,6 +84,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
             if (confirmationElapsed(m_lowPowerRecoveryStartedAtMs,
                                     effectiveTimestampMs)) {
                 m_displayedSwr = rawSwr;
+                m_overRange = false;
                 m_hasReading = true;
                 clearTimedConfirmations();
             } else {
@@ -105,6 +108,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
         ++m_lowSwrCandidateSamples;
         if (m_lowSwrCandidateSamples >= kLowSwrConfirmationSamples) {
             m_displayedSwr = rawSwr;
+            m_overRange = false;
             m_hasReading = true;
             m_lowSwrCandidateSamples = 0;
         } else {
@@ -112,6 +116,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
         }
     } else {
         m_displayedSwr = rawSwr;
+        m_overRange = false;
         m_hasReading = true;
         m_lowSwrCandidateSamples = 0;
         clearTimedConfirmations();
@@ -123,6 +128,7 @@ RadioSwrValidityFilter::Result RadioSwrValidityFilter::update(
         minimumForwardPower,
         held,
         m_hasReading,
+        m_overRange,
     };
 }
 
@@ -145,6 +151,7 @@ void RadioSwrValidityFilter::clearTimedConfirmations()
 void RadioSwrValidityFilter::reset()
 {
     m_displayedSwr = 1.0f;
+    m_overRange = false;
     m_forwardEnvelopeWatts = 0.0f;
     m_lastTimestampMs = -1;
     clearTimedConfirmations();

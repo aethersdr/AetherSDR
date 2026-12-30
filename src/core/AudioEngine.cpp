@@ -1,7 +1,9 @@
 #include "AudioEngine.h"
+#include "core/SpeakerFrameQueue.h"
 #include "TxChainLatency.h"
 #include "RxChainRunner.h"
 #include "RxClientEffects.h"
+#include <QScopeGuard>
 #include <QSignalBlocker>
 #include "core/backends/RadioCapabilities.h"
 #include "AppSettings.h"
@@ -70,6 +72,7 @@
 #include <QFileInfo>
 #include <QMediaDevices>
 #include <QMetaObject>
+#include <QScopeGuard>
 #include <QAudioDevice>
 #include <QDir>
 #include <QDateTime>
@@ -143,7 +146,7 @@ constexpr qint64 kTxPostChainEmitMinIntervalMs = 8;
 constexpr qint64 kRxPostChainEmitMinIntervalMs = 8;
 constexpr int kAutomationAudioCaptureMaxDurationMs = 15000;
 constexpr qsizetype kAutomationAudioCaptureMaxBytes = 64 * 1024 * 1024;
-constexpr qint64 kLineOutDrainIntervalMs = 10;
+constexpr int kRxDrainIntervalMs = 10;
 constexpr qint64 kLineOutMaxDrainCatchUpMs = 50;
 // WDSP/Thetis runs EMNR at 4096/4 with 48 kHz DSP audio. Geometry sweeps at
 // AetherSDR's 24 kHz RX DSP rate show that 1024/4 is the better tradeoff for
@@ -781,7 +784,7 @@ void AudioEngine::updateRxBufferStats()
 
     const qsizetype total =
         flexRawBytes + kiwiSdrRawBytes + flexOutputBytes + kiwiSdrOutputBytes
-        + m_radeRxBuffer.size() + externalTotal;
+        + m_decodedRxBuffer.size() + externalTotal;
     m_rxBufferBytes.store(total);
     m_rxBufferPeakBytes.store(std::max(m_rxBufferPeakBytes.load(), total));
 
@@ -791,7 +794,7 @@ void AudioEngine::updateRxBufferStats()
     const double totalDurationMs =
         durationMs(flexRawBytes, m_rxProducerRate.load())
         + durationMs(kiwiSdrRawBytes, DEFAULT_SAMPLE_RATE)
-        + durationMs(flexOutputBytes + kiwiSdrOutputBytes + m_radeRxBuffer.size(), outputRate)
+        + durationMs(flexOutputBytes + kiwiSdrOutputBytes + m_decodedRxBuffer.size(), outputRate)
         + externalDurationMs;
     m_rxBufferMs.store(totalDurationMs);
     m_rxBufferPeakMs.store(std::max(m_rxBufferPeakMs.load(), totalDurationMs));
@@ -842,15 +845,46 @@ AudioEngine::receivePresentationAudioQueues() const
     return queues;
 }
 
+int AudioEngine::mainRxBufferCapMs() const
+{
+    return std::max({m_rxBufferCapMs.load(), m_rxJitterCapMs.load(),
+                     m_flexReceivePresentationDelayMs.load() + 100,
+                     (kiwiSdrAudioActive() || anyExternalKiwiAudioEnabled()) ? kKiwiSdrBufferCapMs : 0});
+}
+
+void AudioEngine::updateSpeakerBudget()
+{
+    m_speakerQueue->setPlaybackBudgetMs(mainRxBufferCapMs());
+}
+
+void AudioEngine::setRxBufferCapMs(int ms)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_rxBufferCapMs.store(qBound(50, ms, 1000));
+    updateSpeakerBudget();
+}
+
+int AudioEngine::receiveJitterPrefillMs() const
+{
+    const int target = m_rxJitterPrefillMs.load();
+    if (m_rxJitterCapMs.load() > 0) {
+        return target;
+    }
+    // With no transport cap, leave one drain interval of room for the
+    // batch that crosses the threshold, even after a live cap reduction.
+    return std::min(target, m_rxBufferCapMs.load() - kRxDrainIntervalMs);
+}
+
 void AudioEngine::setReceiveJitterBuffer(int prefillMs, int bufferCapMs)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
     const int target = std::clamp(prefillMs, 0, 1000);
-    const int cap = target > 0 ? std::clamp(bufferCapMs, target, 1000) : 0;
+    const int cap = target > 0 && bufferCapMs > 0 ? std::clamp(bufferCapMs, target, 1000) : 0;
     if (m_rxJitterPrefillMs.exchange(target) != target) {
         m_rxJitterPrebuffering.store(target > 0);
     }
     m_rxJitterCapMs.store(cap);
+    updateSpeakerBudget();
 }
 
 void AudioEngine::setReceivePresentationDelays(
@@ -871,6 +905,11 @@ void AudioEngine::setReceivePresentationDelays(
                                                   std::memory_order_relaxed);
 
     std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+    updateSpeakerBudget();
+    m_recordingFeedHeld.store(previousFlex > 0 || flexDelay > 0, std::memory_order_release);
+    const auto releaseRecordingFeed = qScopeGuard([this, flexDelay] {
+        m_recordingFeedHeld.store(flexDelay > 0, std::memory_order_release);
+    });
     m_externalKiwiReceivePresentationDelaySourceId = externalKiwiDelayId;
     m_externalKiwiReceivePresentationDelayMs = kiwiDelay;
 
@@ -946,7 +985,7 @@ void AudioEngine::resetReceivePresentationAudioBuffers()
     m_kiwiSdrRxBuffer.clear();
     m_kiwiSdrRxPackets.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
 
     const bool flexPrebuffer =
         m_flexReceivePresentationDelayMs.load(std::memory_order_relaxed) > 0;
@@ -1851,6 +1890,8 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientQuindarTone(std::make_unique<ClientQuindarTone>())
     , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>())
 {
+    m_speakerQueue = std::make_shared<SpeakerFrameQueue>(this,
+        [this](const PcmFrame& frame) { feedPcmFrame(frame); });
     // Recorder-sidetone generator: always enabled at a fixed, audible level and
     // centre pan so a Client-Side QSO recording captures the operator's sent
     // CW/CWX regardless of the audible monitor's volume/enable state (#2539).
@@ -1869,7 +1910,7 @@ AudioEngine::AudioEngine(QObject* parent)
                 return;
             if (frames <= 0 || sampleRateHz <= 0) return;
             // CwDecoder::feedAudio expects 24 kHz stereo float32 — the
-            // same shape PanadapterStream::pcmFrameReady() carries on
+            // same shape the demodulated mix carries on
             // the RX side.  Decimate 48→24 by averaging consecutive
             // pairs; the sidetone is a single sine well below 12 kHz
             // so the cheap two-tap LPF is sufficient for ggmorse.  For
@@ -2007,16 +2048,19 @@ AudioEngine::AudioEngine(QObject* parent)
     // with virtual audio routers like Voicemeeter).
     m_rxTimer = new QTimer(this);
     m_rxTimer->setTimerType(Qt::PreciseTimer);
-    m_rxTimer->setInterval(10);
+    m_rxTimer->setInterval(kRxDrainIntervalMs);
     m_lineOutDrainClock.start();
     connect(m_rxTimer, &QTimer::timeout, this, [this]() {
         const qint64 elapsedDrainMs = m_lineOutDrainClock.restart();
         retireInvalidPcmSources();
-        if (!m_audioSink || !m_audioDevice || !m_audioDevice->isOpen()
-            || m_audioSink->state() == QAudio::StoppedState) {
+        const bool deviceRunning = m_audioSink && m_audioDevice && m_audioDevice->isOpen()
+            && m_audioSink->state() != QAudio::StoppedState;
+        m_rxProcessingRunning.store(deviceRunning || m_lineOutCaptureEnabled,
+                                    std::memory_order_release);
+        if (!deviceRunning) {
             if (m_lineOutCaptureEnabled) {
-                const int drainMs = static_cast<int>(std::clamp(
-                    elapsedDrainMs, kLineOutDrainIntervalMs,
+                const int drainMs = static_cast<int>(std::clamp<qint64>(
+                    elapsedDrainMs, kRxDrainIntervalMs,
                     kLineOutMaxDrainCatchUpMs));
                 drainRxAudio(audioBytesForMsAtRate(m_rxOutputRate.load(), drainMs));
             }
@@ -2043,7 +2087,10 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes)
 
 void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedBytes)
 {
-    retireInvalidPcmSources();
+    if (retireInvalidPcmSources()) {
+        // The device was flushed after the caller sampled its queue.
+        playbackQueuedBytes = 0;
+    }
     if ((!m_audioDevice || !m_audioDevice->isOpen()) && !m_lineOutCaptureEnabled) {
         return;
     }
@@ -2094,16 +2141,19 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         }
         trimRxSourceBuffers(sourceMaxBufBytes, RxDspSource::KiwiSdr, source.get());
     }
-    if (m_radeRxBuffer.size() > outputMaxBufBytes) {
-        m_radeRxBuffer.remove(0, m_radeRxBuffer.size() - outputMaxBufBytes);
+    if (m_decodedRxBuffer.size() > outputMaxBufBytes) {
+        m_decodedRxBuffer.remove(0, m_decodedRxBuffer.size() - outputMaxBufBytes);
     }
 
+    if (playbackQueuedBytes > 0) {
+        m_rxUnderrunArmed.store(true, std::memory_order_relaxed);
+    }
     if (freeBytes > 0 && m_rxBuffer.isEmpty()
         && m_rxPackets.empty()
         && m_kiwiSdrRxBuffer.isEmpty() && m_kiwiSdrRxPackets.empty()
         && m_rxOutputBuffer.isEmpty()
         && m_kiwiSdrOutputBuffer.isEmpty()
-        && m_radeRxBuffer.isEmpty()
+        && m_decodedRxBuffer.isEmpty()
         && !anyExternalKiwiBufferQueued()) {
         if (anyKiwiAudio) {
             m_kiwiSdrPrebuffering.store(true, std::memory_order_relaxed);
@@ -2112,7 +2162,8 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                     source->prebuffering = true;
                 }
             }
-        } else if (m_rxJitterPrefillMs.load() <= 0 && playbackQueuedBytes <= 0) {
+        } else if (m_rxJitterPrefillMs.load() <= 0 && playbackQueuedBytes <= 0
+                   && m_rxUnderrunArmed.exchange(false, std::memory_order_relaxed)) {
             m_rxBufferUnderrunCount.fetch_add(1);
         }
         if (flexPresentationDelayMs > 0) {
@@ -2153,13 +2204,14 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         m_rxPresentationPrebuffering.store(true,
                                            std::memory_order_relaxed);
     }
-    const int jitterPrefillMs = m_rxJitterPrefillMs.load();
+    const int jitterPrefillMs = receiveJitterPrefillMs();
     if (jitterPrefillMs > 0) {
         const qsizetype queuedBytes = m_rxBuffer.size() + queuedAudioBytes(m_rxPackets)
             + rawEquivalentAudioBytes(m_rxOutputBuffer.size()
                 + std::max(qsizetype{0}, playbackQueuedBytes), sampleRate, m_rxProducerRate.load());
         const qsizetype reservedBytes = audioBytesForMsAtRate(m_rxProducerRate.load(), flexPresentationDelayMs);
-        if (queuedBytes <= reservedBytes && !m_rxJitterPrebuffering.exchange(true)) {
+        if (queuedBytes <= reservedBytes && !m_rxJitterPrebuffering.exchange(true)
+            && m_rxUnderrunArmed.exchange(false, std::memory_order_relaxed)) {
             m_rxBufferUnderrunCount.fetch_add(1);
         }
         if (queuedBytes >= reservedBytes + audioBytesForMsAtRate(m_rxProducerRate.load(), jitterPrefillMs)) {
@@ -2177,7 +2229,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     // (e.g. after screensaver/idle on Windows with USB audio). (#1361)
     if (m_audioSink && freeBytes == 0 && (!m_rxBuffer.isEmpty()
                            || !m_rxPackets.empty()
-                           || !m_radeRxBuffer.isEmpty()
+                           || !m_decodedRxBuffer.isEmpty()
                            || !m_kiwiSdrRxBuffer.isEmpty()
                            || !m_kiwiSdrRxPackets.empty()
                            || !m_rxOutputBuffer.isEmpty()
@@ -2210,7 +2262,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         && m_rxBuffer.isEmpty()
         && m_rxPackets.empty()
         && m_rxOutputBuffer.isEmpty()
-        && m_radeRxBuffer.isEmpty()
+        && m_decodedRxBuffer.isEmpty()
         && m_kiwiSdrOutputBuffer.isEmpty()
         && m_kiwiSdrRxBuffer.isEmpty()
         && m_kiwiSdrRxPackets.empty()
@@ -2455,7 +2507,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     qsizetype len = (freeBytes / frameBytes) * frameBytes;
     len = std::min(len, std::max({m_rxOutputBuffer.size(),
                                   aggregateKiwiOutputBytes,
-                                  m_radeRxBuffer.size()}));
+                                  m_decodedRxBuffer.size()}));
     len = (len / frameBytes) * frameBytes;
     if (len > 0)
     {
@@ -2542,7 +2594,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                     source, sourceId, pcm, sampleRate);
             }
         };
-        if (m_radeRxBuffer.isEmpty() && aggregateKiwiOutputBytes <= 0) {
+        if (m_decodedRxBuffer.isEmpty() && aggregateKiwiOutputBytes <= 0) {
             // Fast path: no decoded overlay active -- write the
             // already-processed RX output directly.
             chunk = m_rxOutputBuffer.left(len);
@@ -2550,7 +2602,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
             applyFlexTxGate(chunk);
             emitOutputSource(QStringLiteral("flex"), QString(), chunk,
                              presentationPausedForTx);
-        } else if (m_rxOutputBuffer.isEmpty() && m_radeRxBuffer.isEmpty()
+        } else if (m_rxOutputBuffer.isEmpty() && m_decodedRxBuffer.isEmpty()
                    && kiwiOutputBytes > 0 && externalKiwiOutputBytes <= 0) {
             // Fast path: only Kiwi decoded audio is active.
             chunk = m_kiwiSdrOutputBuffer.left(len);
@@ -2559,7 +2611,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                              presentationPausedForTx);
         } else {
             // Mix path: add post-DSP Flex, every post-DSP Kiwi stream,
-            // and decoded RADE sample-wise at the output device rate.
+            // and decoded overlay audio sample-wise at the output device rate.
             chunk = QByteArray(len, '\0');
             auto* out = reinterpret_cast<float*>(chunk.data());
             int activeOutputSources = 0;
@@ -2690,20 +2742,20 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                                  sourceChunk, !gateOpen);
             }
 
-            const qsizetype radeTake = (std::min(len, m_radeRxBuffer.size()) / floatBytes) * floatBytes;
-            if (radeTake > 0) {
-                const auto* rade = reinterpret_cast<const float*>(m_radeRxBuffer.constData());
-                const qsizetype radeSamples = radeTake / floatBytes;
+            const qsizetype decodedTake = (std::min(len, m_decodedRxBuffer.size()) / floatBytes) * floatBytes;
+            if (decodedTake > 0) {
+                const auto* decoded = reinterpret_cast<const float*>(m_decodedRxBuffer.constData());
+                const qsizetype decodedSamples = decodedTake / floatBytes;
                 bool sourceActive = false;
-                for (qsizetype i = 0; i < radeSamples; ++i) {
+                for (qsizetype i = 0; i < decodedSamples; ++i) {
                     sourceActive = sourceActive
-                        || std::fabs(rade[i]) > kOutputSilenceThreshold;
-                    out[i] += rade[i];
+                        || std::fabs(decoded[i]) > kOutputSilenceThreshold;
+                    out[i] += decoded[i];
                 }
                 if (sourceActive) {
                     ++activeOutputSources;
                 }
-                m_radeRxBuffer.remove(0, radeTake);
+                m_decodedRxBuffer.remove(0, decodedTake);
             }
 
             // Single gain/clamp pass after all sources are mixed. Use
@@ -2741,6 +2793,9 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
             len = m_audioDevice->write(chunk);
         }
         if (len > 0) {
+            if (m_audioDevice && m_audioDevice->isOpen()) {
+                m_rxUnderrunArmed.store(true, std::memory_order_relaxed);
+            }
             const qsizetype capturedBytes =
                 alignedStereoFloatBytes(
                     std::min<qsizetype>(len, chunk.size()));
@@ -2799,6 +2854,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
 
 AudioEngine::~AudioEngine()
 {
+    m_speakerQueue->close();
     ShutdownTrace destructorTrace("audio.destructor");
     {
         ShutdownTrace trace("audio.dsp_initialization.join");
@@ -2882,7 +2938,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     rx["buffer_peak_bytes"] = static_cast<double>(m_rxBufferPeakBytes.load());
     rx["buffer_peak_ms"] = m_rxBufferPeakMs.load();
     rx["underrun_count"] = static_cast<double>(m_rxBufferUnderrunCount.load());
-    rx["jitter_prefill_ms"] = m_rxJitterPrefillMs.load();
+    rx["jitter_prefill_ms"] = receiveJitterPrefillMs();
     rx["jitter_cap_ms"] = m_rxJitterCapMs.load();
     rx["jitter_prebuffering"] = m_rxJitterPrebuffering.load();
     QJsonObject presentation;
@@ -4116,7 +4172,7 @@ bool AudioEngine::startRxStream()
     m_kiwiSdrRxPackets.clear();
     m_rxOutputBuffer.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
     for (const auto& source : m_externalKiwiSources) {
         if (!source) {
             continue;
@@ -4158,6 +4214,7 @@ bool AudioEngine::startRxStream()
 
 bool AudioEngine::openRxSink(int producerRate)
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     ++m_rxSinkGeneration;
     m_rxZombieTickCount = 0;
     m_rxStaleTickCount = 0;
@@ -4165,7 +4222,18 @@ bool AudioEngine::openRxSink(int producerRate)
     const bool opened = m_rxSinkOpener
         ? m_rxSinkOpener(producerRate) : openRxSinkDevice(producerRate);
     m_rxSinkProducerRate = opened ? producerRate : 0;
+    setRxOutputOpen(opened);
     return opened;
+}
+
+void AudioEngine::setRxOutputOpen(bool open)
+{
+    if (m_rxSinkReopening) {
+        return;
+    }
+    if (m_rxOutputOpen.exchange(open) != open) {
+        emit rxOutputOpenChanged(open);
+    }
 }
 
 bool AudioEngine::openRxSinkDevice(int producerRate)
@@ -4321,8 +4389,9 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
         m_rxResampler.reset();
         m_rxResamplerR.reset();
     }
-    if (m_radeRxResampler && static_cast<int>(m_radeRxResampler->dstRate()) != m_rxOutputRate.load()) {
-        m_radeRxResampler.reset();
+    if (m_decodedRxResampler && static_cast<int>(m_decodedRxResampler->dstRate()) != m_rxOutputRate.load()) {
+        m_decodedRxResampler.reset();
+        m_decodedRxResamplerR.reset();
     }
 
     // Guard against the audio backend silently stopping the sink after idle/sleep
@@ -4334,6 +4403,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
             return;
         }
         m_audioDevice = nullptr;
+        setRxOutputOpen(false);
         if (!m_audioSink) {
             return;   // intentional stop (stopRxStream nulls this)
         }
@@ -4429,6 +4499,13 @@ void AudioEngine::applyPendingRxSinkRate()
     // Only the speaker changes format. Dedicated CW/Quindar sinks and their
     // timers remain live; setRxDeviceRate expires old device-domain queues.
     const int previousRate = m_rxSinkProducerRate;
+    // Listeners see the outcome, not the close inside the reopen: C-QUAM would
+    // otherwise unmute the radio and mute it again.
+    m_rxSinkReopening = true;
+    const auto report = qScopeGuard([this] {
+        m_rxSinkReopening = false;
+        setRxOutputOpen(m_rxSinkProducerRate != 0);
+    });
     closeRxSink();
     if (openRxSink(pending->producerRate)) {
         return;
@@ -4536,7 +4613,7 @@ void AudioEngine::stopRxStream()
     m_kiwiSdrRxPackets.clear();
     m_rxOutputBuffer.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
     for (const auto& source : m_externalKiwiSources) {
         if (!source) {
             continue;
@@ -4562,11 +4639,13 @@ void AudioEngine::stopRxStream()
 
 void AudioEngine::closeRxSink()
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     resetLineOutCapture();
     ++m_rxSinkGeneration;
     m_pendingRxSinkRate.reset();
     m_rxSinkProducerRate = 0;
     m_audioDevice = nullptr;
+    setRxOutputOpen(false);
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {
@@ -4878,6 +4957,7 @@ QByteArray AudioEngine::resampleStereo(const QByteArray& pcm,
 
 void AudioEngine::flushRxDevice()
 {
+    m_rxUnderrunArmed.store(false, std::memory_order_relaxed);
     if (!m_audioSink) {
         return;
     }
@@ -4904,37 +4984,29 @@ void AudioEngine::flushRxDevice()
 bool AudioEngine::prepareMainPcmDsp()
 {
     const int rate = m_rxProducerRate.load();
-    m_nr2.reset();
-    m_rn2.reset();
-    if (m_nr2Enabled) {
+    if (m_nr2Enabled && !m_nr2) {
         m_nr2 = createNr2Filter(QStringLiteral("main RX"),
             m_mainSourceLegacyNr2.load(), rate);
         if (m_nr2) {
             applyNr2Settings(*m_nr2);
         }
     }
-    if (m_rn2Enabled) {
+    if (m_rn2Enabled && !m_rn2) {
         m_rn2 = createRn2Filter(QStringLiteral("main RX"), rate);
     }
 #ifdef HAVE_SPECBLEACH
-    m_nr4.reset();
-    if (m_nr4Enabled) {
+    if (m_nr4Enabled && !m_nr4) {
         m_nr4 = createNr4Filter(QStringLiteral("main RX"), rate);
         if (m_nr4) {
             applyNr4SettingsFromAppSettings(*m_nr4);
         }
     }
 #endif
-    // NnrFilter is bound to its rate at construction (WDSP re-plans its FFTs
-    // and re-reads both models on a rate change), so rebuild rather than reset.
-    m_nnr.reset();
-    m_kiwiSdrNnr.reset();
-    if (m_nnrEnabled) {
+    if (m_nnrEnabled && !m_nnr) {
         m_nnr = createNnrFilter(QStringLiteral("main RX"), nnrMainRxSlot(), rate);
     }
 #ifdef HAVE_DFNR
-    m_dfnr.reset();
-    if (m_dfnrEnabled) {
+    if (m_dfnrEnabled && !m_dfnr) {
         m_dfnr = createDfnrFilter(QStringLiteral("main RX"), rate);
         if (m_dfnr) {
             applyDfnrSettingsFromAppSettings(*m_dfnr);
@@ -4942,8 +5014,7 @@ bool AudioEngine::prepareMainPcmDsp()
     }
 #endif
 #ifdef HAVE_NVIDIA_AFX
-    m_nvAfx.reset();
-    if (m_nvAfxEnabled) {
+    if (m_nvAfxEnabled && !m_nvAfx) {
         m_nvAfx = createNvAfxFilter(QStringLiteral("main RX"), rate);
         if (m_nvAfx) {
             m_nvAfx->setIntensity(NvidiaBnrSettings::intensity());
@@ -4951,12 +5022,11 @@ bool AudioEngine::prepareMainPcmDsp()
     }
 #endif
 #ifdef __APPLE__
-    m_mnr.reset();
-    if (m_mnrEnabled) {
+    if (m_mnrEnabled && !m_mnr) {
         m_mnr = createMnrFilter(QStringLiteral("main RX"), rate);
     }
 #endif
-    return (!m_nr2Enabled || m_nr2) && (!m_rn2Enabled || m_rn2)
+    return (!m_nr2Enabled || m_nr2) && (!m_rn2Enabled || m_rn2) && (!m_nnrEnabled || m_nnr)
 #ifdef HAVE_SPECBLEACH
         && (!m_nr4Enabled || m_nr4)
 #endif
@@ -4982,9 +5052,41 @@ bool AudioEngine::mainPcmSourceOwnsDisplay() const
     return m_mainPcmFrame && m_mainPcmFrame->current();
 }
 
-void AudioEngine::resetMainPcmState(int producerRate, bool rebuildDsp)
+void AudioEngine::resetMainPcmDspHistory()
 {
-    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    if (m_nr2Enabled && m_nr2) {
+        m_nr2->reset();
+    }
+    if (m_rn2Enabled && m_rn2) {
+        m_rn2->clearState();
+    }
+#ifdef HAVE_SPECBLEACH
+    if (m_nr4Enabled && m_nr4) {
+        m_nr4->reset();
+    }
+#endif
+#ifdef HAVE_DFNR
+    if (m_dfnrEnabled && m_dfnr) {
+        m_dfnr->reset();
+    }
+#endif
+    if (m_nnrEnabled && m_nnr) {
+        m_nnr->reset();
+    }
+#ifdef __APPLE__
+    if (m_mnrEnabled && m_mnr) {
+        m_mnr->reset();
+    }
+#endif
+#ifdef HAVE_NVIDIA_AFX
+    if (m_nvAfxEnabled && m_nvAfx) {
+        m_nvAfx->reset();
+    }
+#endif
+}
+
+void AudioEngine::clearMainPcmQueues()
+{
     m_rxBuffer.clear();
     m_rxPackets.clear();
     m_rxOutputBuffer.clear();
@@ -4992,29 +5094,52 @@ void AudioEngine::resetMainPcmState(int producerRate, bool rebuildDsp)
     m_nr2Output.clear();
     m_rxResampler.reset();
     m_rxResamplerR.reset();
-    m_rxProducerRate.store(producerRate);
-    m_clientEqRx->prepare(producerRate);
-    m_clientGateRx->prepare(producerRate);
-    m_clientCompRx->prepare(producerRate);
-    m_clientTubeRx->prepare(producerRate);
-    m_clientPuduRx->prepare(producerRate);
     {
         std::lock_guard<std::mutex> tapLock(m_clientEqTapMutex);
         std::fill(std::begin(m_clientEqTapRx), std::end(m_clientEqTapRx), 0.0f);
         m_clientEqTapRxWrite = 0;
     }
-    // Only a PRODUCER-rate change invalidates these filters — they are built
-    // for the producer domain and never see the device rate. Rebuilding costs a
-    // model load (DFNR measures ~450 ms), so a caller that has not moved the
-    // producer rate keeps them, history included: the stream behind them did
-    // not change, and dropping their state would inject an NR transient.
-    // Withholding on failed preparation is enforced per call in
-    // processMixedRxAudioData(), not by a flag here.
-    if (rebuildDsp && !prepareMainPcmDsp()) {
+    m_rxPresentationPrebuffering.store(m_flexReceivePresentationDelayMs.load() > 0);
+}
+
+void AudioEngine::resetMainPcmState(int producerRate)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    clearMainPcmQueues();
+    m_mainPcmResetPending = false;
+    const bool rateChanged = m_rxProducerRate.exchange(producerRate) != producerRate;
+    m_recordingProducer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
+    m_clientEqRx->prepare(producerRate);
+    m_clientGateRx->prepare(producerRate);
+    m_clientCompRx->prepare(producerRate);
+    m_clientTubeRx->prepare(producerRate);
+    m_clientPuduRx->prepare(producerRate);
+#ifdef HAVE_SPECBLEACH
+    // A noise-profile reset alone does not flush the spectral overlap.
+    m_nr4.reset();
+#endif
+    if (rateChanged) {
+        m_nr2.reset();
+        m_rn2.reset();
+        m_nnr.reset();
+        m_kiwiSdrNnr.reset();
+#ifdef HAVE_DFNR
+        m_dfnr.reset();
+#endif
+#ifdef HAVE_NVIDIA_AFX
+        m_nvAfx.reset();
+#endif
+#ifdef __APPLE__
+        m_mnr.reset();
+#endif
+    } else {
+        resetMainPcmDspHistory();
+    }
+    // Retry an enabled filter that failed to initialize on the previous epoch.
+    if (!prepareMainPcmDsp()) {
         qCWarning(lcAudio) << "AudioEngine: enabled RX processing could not prepare at"
                           << producerRate << "Hz; withholding this source";
     }
-    m_rxPresentationPrebuffering.store(m_flexReceivePresentationDelayMs.load() > 0);
     updateRxBufferStats();
 }
 
@@ -5024,7 +5149,10 @@ bool AudioEngine::retireInvalidPcmSources()
     bool retired = false;
     if (m_mainPcmFrame && !m_mainPcmFrame->current()) {
         m_mainPcmFrame.reset();
-        resetMainPcmState(DEFAULT_SAMPLE_RATE);
+        clearMainPcmQueues();
+        // Flush audio immediately. Reset the filters once, when the next
+        // producer supplies its rate. A DFNR reset reloads the model.
+        m_mainPcmResetPending = true;
         retired = true;
     }
     if (m_legacyKiwiPcmFrame && !m_legacyKiwiPcmFrame->current()) {
@@ -5072,8 +5200,9 @@ void AudioEngine::setRxDeviceRate(int rate)
     m_rxOutputBuffer.clear();
     m_rxResampler.reset();
     m_rxResamplerR.reset();
-    m_radeRxBuffer.clear();
-    m_radeRxResampler.reset();
+    m_decodedRxBuffer.clear();
+    m_decodedRxResampler.reset();
+    m_decodedRxResamplerR.reset();
     m_kiwiSdrOutputBuffer.clear();
     m_kiwiSdrRxResampler.reset();
     m_kiwiSdrRxResamplerR.reset();
@@ -5086,6 +5215,16 @@ void AudioEngine::setRxDeviceRate(int rate)
         source->rxResamplerR.reset();
     }
     updateRxBufferStats();
+}
+
+void AudioEngine::postSpeakerFrame(const PcmFrame& frame)
+{
+    m_speakerQueue->push(frame);
+}
+
+void AudioEngine::setSpeakerPlaybackMuted(bool muted)
+{
+    m_speakerQueue->mute(muted);
 }
 
 void AudioEngine::feedPcmFrame(const PcmFrame& frame)
@@ -5192,10 +5331,10 @@ void AudioEngine::feedAudioData(const QByteArray& pcm)
     if (m_mainPcmFrame && m_mainPcmFrame->current()) {
         return; // typed producer already owns the intended speaker route
     }
-    if (m_rxProducerRate.load() != DEFAULT_SAMPLE_RATE) {
-        resetMainPcmState(DEFAULT_SAMPLE_RATE);
-    }
     if (pcm.size() >= 2 * static_cast<qsizetype>(sizeof(float))) {
+        if (m_mainPcmResetPending || m_rxProducerRate.load() != DEFAULT_SAMPLE_RATE) {
+            resetMainPcmState(DEFAULT_SAMPLE_RATE);
+        }
         requestRxSinkRate();
     }
     captureAutomationAudio(QStringLiteral("raw"), QStringLiteral("flex"),
@@ -5329,6 +5468,7 @@ void AudioEngine::setKiwiSdrAudioEnabled(bool on)
         }
         m_kiwiSdrPrebuffering.store(on && !kiwiSdrAudioTransmitMuted(),
                                     std::memory_order_relaxed);
+        updateSpeakerBudget();
         updateRxBufferStats();
     }
     if (on) {
@@ -5369,6 +5509,7 @@ void AudioEngine::setKiwiSdrAudioSourceEnabled(const QString& sourceId, bool on)
                 || !source->txResumeDeadline.hasExpired())) {
             source->txGateGain = 0.0f;
         }
+        updateSpeakerBudget();
         updateRxBufferStats();
     }
     if (on) {
@@ -5416,6 +5557,7 @@ void AudioEngine::setKiwiSdrAudioSourceMuted(const QString& sourceId,
                 || !source->txResumeDeadline.hasExpired())) {
             source->txGateGain = 0.0f;
         }
+        updateSpeakerBudget();
         updateRxBufferStats();
     }
     if (!muted) {
@@ -5456,6 +5598,7 @@ void AudioEngine::setKiwiSdrAudioTransmitMuted(bool muted)
     m_kiwiSdrPrebuffering.store(
         !muted && m_kiwiSdrAudioEnabled.load(std::memory_order_relaxed),
         std::memory_order_relaxed);
+    updateSpeakerBudget();
     updateRxBufferStats();
 }
 
@@ -5548,6 +5691,7 @@ void AudioEngine::removeKiwiSdrAudioSource(const QString& sourceId)
         // no retained lease remains to retire this source's submitted audio.
         flushRxDevice();
         qCDebug(lcKiwiSdrAudio).noquote() << "Audio source removed" << id;
+        updateSpeakerBudget();
         updateRxBufferStats();
     }
 }
@@ -5556,9 +5700,6 @@ void AudioEngine::resetRxChainStateForSourceSwitch()
 {
     std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
 
-    if (m_legacyKiwiClientEffects) {
-        m_legacyKiwiClientEffects->reset();
-    }
     m_rxResampler.reset();
     m_rxResamplerR.reset();
     m_rxPackets.clear();
@@ -5596,64 +5737,8 @@ void AudioEngine::resetRxChainStateForSourceSwitch()
     if (m_clientPuduRx) {
         m_clientPuduRx->reset();
     }
-    if (m_nr2Enabled && m_nr2) {
-        m_nr2->reset();
-    }
-    if (m_nr2Enabled && m_kiwiSdrNr2) {
-        m_kiwiSdrNr2->reset();
-    }
-    if (m_rn2Enabled && m_rn2) {
-        m_rn2->reset();
-    }
-    if (m_rn2Enabled && m_kiwiSdrRn2) {
-        m_kiwiSdrRn2->reset();
-    }
-#ifdef HAVE_SPECBLEACH
-    if (m_nr4Enabled && m_nr4) {
-        m_nr4->reset();
-    }
-    if (m_nr4Enabled && m_kiwiSdrNr4) {
-        m_kiwiSdrNr4 = createNr4Filter(QStringLiteral("Kiwi epoch"));
-        if (m_kiwiSdrNr4) {
-            applyNr4SettingsFromAppSettings(*m_kiwiSdrNr4);
-        }
-    }
-#endif
-#ifdef HAVE_DFNR
-    if (m_dfnrEnabled && m_dfnr) {
-        m_dfnr->reset();
-    }
-    if (m_dfnrEnabled && m_kiwiSdrDfnr) {
-        m_kiwiSdrDfnr->reset();
-    }
-#endif
-    if (m_nnrEnabled && m_nnr) {
-        m_nnr->reset();
-    }
-    if (m_nnrEnabled && m_kiwiSdrNnr) {
-        m_kiwiSdrNnr->reset();
-    }
-#ifdef HAVE_DFNR
-#endif
-#ifdef __APPLE__
-    if (m_mnrEnabled && m_mnr) {
-        m_mnr->reset();
-    }
-    if (m_mnrEnabled && m_kiwiSdrMnr) {
-        m_kiwiSdrMnr->reset();
-    }
-#endif
-#ifdef HAVE_NVIDIA_AFX
-    if (m_nvAfxEnabled && m_nvAfx) {
-        m_nvAfx->reset();
-    }
-    if (m_nvAfxEnabled && m_kiwiSdrNvAfx) {
-        m_kiwiSdrNvAfx = createNvAfxFilter(QStringLiteral("Kiwi epoch"));
-        if (m_kiwiSdrNvAfx) {
-            m_kiwiSdrNvAfx->setIntensity(NvidiaBnrSettings::intensity());
-        }
-    }
-#endif
+    resetMainPcmDspHistory();
+    resetLegacyKiwiDspState();
 }
 
 void AudioEngine::processRxAudioData(const QByteArray& pcm, bool emitTncTap,
@@ -5681,13 +5766,10 @@ void AudioEngine::processRxAudioData(const QByteArray& pcm, bool emitTncTap,
 
     const int producerRate = targetBuffer == RxAudioBuffer::Main
         ? m_rxProducerRate.load() : DEFAULT_SAMPLE_RATE;
-    const int presentationDelay = targetBuffer == RxAudioBuffer::Main
-        ? m_flexReceivePresentationDelayMs.load() : m_kiwiReceivePresentationDelayMs.load();
-    const qsizetype cap = audioBytesForMsAtRate(producerRate,
-        std::max({m_rxBufferCapMs.load(),
-            targetBuffer == RxAudioBuffer::Main ? m_rxJitterCapMs.load() : 0, presentationDelay + 100,
-            (targetBuffer == RxAudioBuffer::KiwiSdr || kiwiSdrAudioActive()
-             || anyExternalKiwiAudioEnabled()) ? kKiwiSdrBufferCapMs : 0}));
+    const int capMs = targetBuffer == RxAudioBuffer::Main ? mainRxBufferCapMs()
+        : std::max({m_rxBufferCapMs.load(), m_kiwiReceivePresentationDelayMs.load() + 100,
+                    kKiwiSdrBufferCapMs});
+    const qsizetype cap = audioBytesForMsAtRate(producerRate, capMs);
     if (targetBuffer == RxAudioBuffer::Main
         && m_nr2Enabled.load(std::memory_order_relaxed)) {
         std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
@@ -5825,6 +5907,29 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             2);
     }
 
+    bool recordingFed = source != RxDspSource::Main || externalSource
+        || !mainPcmSourceOwnsDisplay()
+        || m_recordingFeedHeld.load(std::memory_order_acquire);
+    const auto feedRecording = [this, &recordingFed](const QByteArray& data) {
+        if (recordingFed) {
+            return;
+        }
+        recordingFed = true;
+        // A filter still filling its block (NNR) hands back an empty block:
+        // nothing to record, and no raw audio in its place.
+        const qsizetype sampleCount = data.size() / static_cast<qsizetype>(sizeof(float));
+        if (sampleCount <= 0) {
+            return;
+        }
+        QVector<float> samples(sampleCount);
+        std::memcpy(samples.data(), data.constData(),
+                    static_cast<std::size_t>(sampleCount) * sizeof(float));
+        if (const auto frame = m_recordingProducer.produce(std::move(samples))) {
+            emit rxRecordingPcmReady(*frame);
+        }
+    };
+    const auto recordUnprocessed = qScopeGuard([&] { feedRecording(pcm); });
+
     // feedAudioData() handles all remote_audio_rx paths: SSB/CW/digital on any
     // pan, and the zero-filled frames the radio sends for muted slices
     // (audio_mute=1 zeroes the payload; it does NOT suppress packets).
@@ -5840,7 +5945,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             *m_clientCompRx, *m_clientTubeRx, *m_clientPuduRx);
     }
     auto writeAudio = [this, source, externalSource, sourcePan, auxiliaryEffects,
-                       txPresentationGated, bypassRxChainForTx](
+                       txPresentationGated, bypassRxChainForTx, &feedRecording](
                           const QByteArray& data,
                           bool applyOutputPan = false) {
         if ((!m_audioDevice || !m_audioDevice->isOpen()) && !m_lineOutCaptureEnabled) return;
@@ -5871,6 +5976,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         const QByteArray* stageSource = runRxChain(
             m_rxChainPacked.load(std::memory_order_acquire), data, chainModules,
             m_rxChainScratch, bypassRxChainForTx, &postEqSource);
+        feedRecording(*stageSource);
 
         // Tap post-EQ audio into the ring buffer for the editor's FFT
         // analyzer. Runs whether EQ is active or bypassed — the tap shows the
@@ -8909,8 +9015,15 @@ void AudioEngine::publishMicCaptureDevice(const QAudioDevice& dev)
 {
     m_micCapturePeak = 0.0f;
     m_micCaptureMs = 0.0;
-    const QMutexLocker lock(&m_micCaptureDeviceMutex);
-    m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    bool changed = false;
+    {
+        const QMutexLocker lock(&m_micCaptureDeviceMutex);
+        changed = m_micCaptureDevice.id != dev.id();
+        m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    }
+    if (changed) {
+        emit micCaptureDeviceChanged();
+    }
 }
 
 AudioEngine::MicCaptureDevice AudioEngine::micCaptureDevice() const
@@ -10395,8 +10508,8 @@ void AudioEngine::setRadeMode(bool on)
     if (on) {
         // Voice no longer advances RADE's 24 kHz SRC, so discard its history on the audio
         // thread between callbacks, keeping setRadeMode() synchronous. Best-effort only:
-        // never return early on failure, or m_radeMode would disagree with the
-        // DIGU/dax=1 setup activateRADE() continues with, keying up with no waveform.
+        // never return early on failure, or m_radeMode would disagree with
+        // RadeV2Controller, which would key up with no microphone audio.
         QThread* const ownerThread = thread();
         if (ownerThread && ownerThread != QThread::currentThread()) {
             if (!ownerThread->isRunning()) {
@@ -10422,14 +10535,8 @@ void AudioEngine::setRadeMode(bool on)
         }
     }
     m_radeMode.store(on, std::memory_order_release);
-    // RADE TX: onTxAudioReady() emits txRawPcmReady and returns; RADEEngine encodes
-    // and sends via sendModemTxAudio() -> buildVitaTxPacket() -> dax_tx. The radio
-    // modulates dax_tx only when dax=1 (set by activateRADE() via DIGU/DIGL ->
-    // updateDaxTxMode()). Do NOT emit daxRouteRequested(0) here: dax=0 selects the
-    // physical mic and discards every dax_tx packet.
-    if (!on) {
-        m_radeRxBuffer.clear();
-    }
+    // While on, onTxAudioReady() emits txRawPcmReady and returns: RADEV2Engine
+    // encodes the microphone and the waveform stream carries it to the radio.
     clearTxAccumulators();
 }
 
@@ -10441,17 +10548,20 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Host-modulated modem and playback audio bypass the strip and the
-        // MIC slider. These blocks carry passesStrip false, so they bypass
-        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
-        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
+        // On a host-modulating radio three producers reach this arm: AX.25
+        // packet, the client-side voice keyer (#6292) and TX playback of a
+        // receive recording (#5913). RADE never does: RAD2 runs only on a Flex.
+        // None gets client-side mic gain (an IC-9700 on LAN MOD input still
+        // sets their level with the MIC slider, in the radio). The blocks
+        // carry passesStrip false, so they bypass the strip and the
+        // modulator's voice stages. AX.25 keeps its fixed kTxAfskAmplitude.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
         return;
     }
 
-    // The modem producers (AX.25, RADE, voice keyer, TX playback) are counted
+    // The modem producers (AX.25, voice keyer, TX playback) are counted
     // with the rest of the DAX path (#4640).
     if (!float32pcm.isEmpty()) { m_daxTxFeed.noteBlock(); }
     if (!m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
@@ -10498,9 +10608,9 @@ void AudioEngine::finishModemTxAudio(quint64 token, const TxCoordinator::Context
 
 void AudioEngine::setMicrophoneContext(const TxCoordinator::Context& context)
 {
-    // Deliberately unguarded, unlike setHostMicrophoneContext and
-    // setRawMicrophoneContext: this setter is also the teardown path, and an
-    // empty context is how a caller revokes authority. A permitsDispatch()
+    // Deliberately unguarded, unlike setHostMicrophoneContext: this setter is
+    // also the teardown path, and an empty context is how a caller revokes
+    // authority. A permitsDispatch()
     // check here would make revocation a silent no-op. selectTxContext()
     // re-validates on every block, so nothing downstream trusts this value.
     if (!m_microphoneContext.sameContext(context)) {
@@ -10528,9 +10638,8 @@ void AudioEngine::setHostMicrophoneContext(const TxCoordinator::Context& context
 
 void AudioEngine::setRawMicrophoneContext(const TxCoordinator::Context& context)
 {
-    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
-    }
+    // Unguarded for the same reason as setMicrophoneContext: an empty context
+    // revokes. The tap checks permitsDispatch() on every block.
     if (!m_rawMicrophoneContext.sameContext(context) && m_txResampler) {
         m_txResampler->reset();
     }
@@ -11115,20 +11224,41 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
 {
     if (!m_audioDevice || !m_audioDevice->isOpen()) return;
 
-    // Decoded RADE speech goes into its own output-rate buffer. The drain
-    // timer mixes it with m_rxOutputBuffer sample-wise so both are heard
-    // simultaneously without doubling the fill rate. A dedicated resampler
-    // preserves the filter state independently from the main RX output
-    // resampler used by processMixedRxAudioData().
-    if (m_rxOutputRate.load() != DEFAULT_SAMPLE_RATE) {
-        if (!m_radeRxResampler)
-            m_radeRxResampler = std::make_unique<Resampler>(24000, m_rxOutputRate.load());
+    // Decoded overlay audio (C-QUAM stereo) has its own output-rate buffer,
+    // mixed with m_rxOutputBuffer by the drain timer.
+    // L and R are resampled separately: processStereoToStereo() downmixes,
+    // which would collapse C-QUAM stereo to mono.
+    const int outRate = m_rxOutputRate.load();
+    if (outRate != DEFAULT_SAMPLE_RATE) {
+        if (!m_decodedRxResampler || !m_decodedRxResamplerR) {
+            m_decodedRxResampler = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+            m_decodedRxResamplerR = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+        }
+        const int frames = static_cast<int>(pcm.size() / (2 * static_cast<int>(sizeof(float))));
+        if (frames <= 0) {
+            return;
+        }
         const auto* src = reinterpret_cast<const float*>(pcm.constData());
-        m_radeRxBuffer.append(
-            m_radeRxResampler->processStereoToStereo(
-                src, pcm.size() / (2 * static_cast<int>(sizeof(float)))));
+        std::vector<float> left(static_cast<size_t>(frames));
+        std::vector<float> right(static_cast<size_t>(frames));
+        for (int i = 0; i < frames; ++i) {
+            left[static_cast<size_t>(i)] = src[2 * i];
+            right[static_cast<size_t>(i)] = src[2 * i + 1];
+        }
+        const QByteArray outL = m_decodedRxResampler->process(left.data(), frames);
+        const QByteArray outR = m_decodedRxResamplerR->process(right.data(), frames);
+        const qsizetype n = std::min(outL.size(), outR.size()) / static_cast<qsizetype>(sizeof(float));
+        QByteArray stereo(n * 2 * static_cast<qsizetype>(sizeof(float)), Qt::Uninitialized);
+        const auto* l = reinterpret_cast<const float*>(outL.constData());
+        const auto* r = reinterpret_cast<const float*>(outR.constData());
+        auto* dst = reinterpret_cast<float*>(stereo.data());
+        for (qsizetype i = 0; i < n; ++i) {
+            dst[2 * i] = l[i];
+            dst[2 * i + 1] = r[i];
+        }
+        m_decodedRxBuffer.append(stereo);
     } else {
-        m_radeRxBuffer.append(pcm);
+        m_decodedRxBuffer.append(pcm);
     }
 }
 

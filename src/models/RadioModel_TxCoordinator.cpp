@@ -132,7 +132,7 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
         return false;
     }
     if (intent.pending()) { return true; }
-    if ((intent.isActivity(TxActivity::Mox) || intent.isActivity(TxActivity::CwPtt))
+    if ((holdsPtt(intent) || intent.isActivity(TxActivity::CwPtt))
         && (hasOtherPttHolds(operation, intent)
             || m_txCoordinator.hasOtherIntents(operation, intent,
                                                static_cast<unsigned>(TxActivity::Atu), false))) {
@@ -183,7 +183,8 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
     // owning UI/input callback has already returned; the engine retains each
     // admitted request until its terminal cleanup is consumed.
     for (const TxActivity activity : {TxActivity::Cwx, TxActivity::CwKey, TxActivity::CwPtt,
-                                      TxActivity::Atu, TxActivity::Tune, TxActivity::Mox}) {
+                                      TxActivity::Atu, TxActivity::Tune, TxActivity::Mox,
+                                      TxActivity::Rtty}) {
         for (const auto& request : requests) {
             if (!radio) {
                 return;
@@ -197,7 +198,7 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
             case TxActivity::CwPtt: (void)requestProducerCw(request, false, true); break;
             case TxActivity::Atu: (void)requestProducerAtu(request, false); break;
             case TxActivity::Tune: (void)requestProducerTune(request, false); break;
-            case TxActivity::Mox: abortProducerPtt(request, source); break;
+            case TxActivity::Mox: case TxActivity::Rtty: abortProducerPtt(request, source); break;
             case TxActivity::VoiceKeyer: case TxActivity::Navtex: break;
             }
         }
@@ -205,16 +206,20 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
 }
 
 bool RadioModel::requestProducerPttOn(const TxCoordinator::Request& request,
-                                     TransmitModel::PttSource source)
+                                     TransmitModel::PttSource source, TxActivity activity)
 {
-    if (QThread::currentThread() != thread()) {
+    if (QThread::currentThread() != thread()
+        || !(static_cast<unsigned>(activity) & kPttActivities)) {
         return false;
     }
     bool engaged = false;
     ++m_txKeyDownDepth;
-    const auto keyDown = qScopeGuard([this] { --m_txKeyDownDepth; });
-    m_transmitModel.requestPttOn(source, [this, request]() -> TransmitModel::KeyingPermit {
-        if (!beginTxActivity(TxActivity::Mox, &request)) {
+    const auto keyDown = qScopeGuard([this, outer = std::exchange(m_keyDownRequest, &request)] {
+        --m_txKeyDownDepth;
+        m_keyDownRequest = outer;
+    });
+    m_transmitModel.requestPttOn(source, [this, request, activity]() -> TransmitModel::KeyingPermit {
+        if (!beginTxActivity(activity, &request)) {
             return {};
         }
         const TxCoordinator::Operation operation = m_txCoordinator.requestOperation(request);
@@ -238,7 +243,7 @@ void RadioModel::requestProducerPttOff(const TxCoordinator::Request& request,
     }
     noteTxTimeoutRelease(request);
     const TxCoordinator::Intent bound = m_txCoordinator.requestIntent(request);
-    if (!bound.isActivity(TxActivity::Mox)) {
+    if (!holdsPtt(bound)) {
         if (!bound.pending()) {
             (void)m_txCoordinator.closeRequest(request);
         }
@@ -251,7 +256,7 @@ void RadioModel::requestProducerPttOff(const TxCoordinator::Request& request,
     const TxCoordinator::Operation operation = m_txCoordinator.requestOperation(request);
     if (hasOtherPttHolds(operation, intent)) {
         endLocalTxActivity(intent);
-        m_txRequested = activeTxActivities() & static_cast<unsigned>(TxActivity::Mox);
+        m_txRequested = activeTxActivities() & kPttActivities;
         return;
     }
     const QPointer<RadioModel> receiver(this);
@@ -294,7 +299,7 @@ void RadioModel::abortProducerPtt(const TxCoordinator::Request& request,
     // the teardown of a key the latch just refused.
     noteTxTimeoutRelease(request);
     const TxCoordinator::Intent bound = m_txCoordinator.requestIntent(request);
-    if (!bound.isActivity(TxActivity::Mox)) {
+    if (!holdsPtt(bound)) {
         if (!bound.pending()) {
             (void)m_txCoordinator.closeRequest(request);
         }
@@ -312,6 +317,70 @@ void RadioModel::abortProducerPtt(const TxCoordinator::Request& request,
         // A new contributor or connection can never inherit this cleanup.
         requestTransmitStop(operation);
     }
+}
+
+QString RadioModel::rttyInterruptedMessage()
+{
+    return tr("The RTTY transmission was ended by another transmit control. Key again to transmit.");
+}
+
+bool RadioModel::stopRttyTransmit(const QString& why)
+{
+    if (QThread::currentThread() != thread()
+        || !m_txCoordinator.hasOtherIntents(m_txOperation, {},
+                                            static_cast<unsigned>(TxActivity::Rtty), false)) {
+        return false;
+    }
+    // Exclusive (beginTxActivity()), so the operation is the RTTY over's alone.
+    m_rttyEndReason = why;
+    requestTransmitStop(m_txOperation);
+    return true;
+}
+
+bool RadioModel::afterRttyEnds(std::function<void()> apply, const QString& why)
+{
+    if (m_afterRtty.empty() && !stopRttyTransmit(why)) {
+        return false;
+    }
+    m_afterRtty.push_back(std::move(apply));
+    if (m_interlockState.isEmpty()) {
+        runAfterRtty();   // no interlock reports to wait for
+        return true;
+    }
+    if (m_afterRtty.size() == 1) {
+        // The settled report normally comes within a second of the unkey. If
+        // something else holds transmit, the change goes out as it would have.
+        constexpr int kLimitMs = 1500;
+        QTimer::singleShot(kLimitMs, this, [this, ticket = ++m_afterRttyTicket] {
+            if (ticket == m_afterRttyTicket) {
+                runAfterRtty();
+            }
+        });
+    }
+    return true;
+}
+
+void RadioModel::runAfterRtty()
+{
+    ++m_afterRttyTicket;
+    const QPointer<RadioModel> alive(this);
+    const auto waiting = std::exchange(m_afterRtty, {});
+    const bool refresh = std::exchange(m_refreshAfterRtty, false);
+    for (const std::function<void()>& apply : waiting) {
+        if (alive) {
+            apply();
+        }
+    }
+    if (alive && refresh) {
+        // A status sent during the wait may have put the old values back, and a
+        // Flex does not echo a tune to the client that sent it.
+        (void)requestSliceInventoryRefresh();
+    }
+}
+
+bool RadioModel::endRttyFor(const TxCoordinator::Request* request)
+{
+    return !(request && m_txCoordinator.isIndependentRequest(*request)) && stopRttyTransmit();
 }
 
 bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Request* request,
@@ -338,6 +407,20 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
         return false;
     }
     if (request && !m_txCoordinator.acceptsRequest(*request)) {
+        return false;
+    }
+    if (activity == TxActivity::Rtty) {
+        const TxCoordinator::Intent own = request ? m_txCoordinator.requestIntent(*request)
+            : TxCoordinator::Intent{};
+        if (m_txCoordinator.hasOtherIntents(m_txOperation, own)) {
+            emitInterlockNotification(tr("RTTY waits for the current transmission to end."),
+                                      QStringLiteral("rtty-waits"));
+            return false;
+        }
+    } else if (endRttyFor(request)) {
+        // The other source is refused as well: the radio returns to receive
+        // before it transmits, on a key-down made after the RTTY over ended.
+        emitInterlockNotification(rttyInterruptedMessage(), QStringLiteral("rtty-interrupted"));
         return false;
     }
     const unsigned services = static_cast<unsigned>(TxActivity::VoiceKeyer)
@@ -397,6 +480,13 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
         }
         return false;
     }
+    // A radio that answers nothing until its list is ready would act on the
+    // key up to 40 s late. Releases do not pass here.
+    if (m_ntpListState == NtpListState::Waiting) {
+        emitInterlockNotification(tr("Transmit is unavailable until the radio has sent its NTP sources."),
+                                  QStringLiteral("tx-ntp-list"));
+        return false;
+    }
     if (!m_backend || !refuseKeyOnTransmitIncapableBackend()
         || !refuseKeyInReceiveOnlyMode()) {
         return false;
@@ -410,7 +500,7 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
     }
     const QString gate = activity == TxActivity::Tune || activity == TxActivity::Atu
         ? QStringLiteral("tune-start")
-        : activity == TxActivity::Mox ? QStringLiteral("xmit")
+        : (static_cast<unsigned>(activity) & kPttActivities) ? QStringLiteral("xmit")
         : activity == TxActivity::VoiceKeyer ? QStringLiteral("dvk")
         : activity == TxActivity::Navtex ? QStringLiteral("navtex") : QStringLiteral("cw-key");
     if (transmitStartBlockedByInhibit(gate)) {
@@ -791,6 +881,17 @@ unsigned RadioModel::activeTxActivities() const
     return m_txCoordinator.activeActivities(m_txOperation);
 }
 
+bool RadioModel::pttForMicrophone() const
+{
+    // None of ours at all is PTT at the radio. The source is then an earlier key's, or one
+    // that was refused.
+    const unsigned activities = activeTxActivities();
+    if (activities == 0) { return true; }
+    const TransmitModel::PttSource source = m_transmitModel.activePttSource();
+    return (activities & static_cast<unsigned>(TxActivity::Mox)) != 0
+        && source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr;
+}
+
 // A TUNE this client admitted and still holds. A tune state decoded off the
 // radio alone is not one, so live tune power neither reaches it nor hides its
 // drop notice.
@@ -806,7 +907,7 @@ bool RadioModel::hasOtherPttHolds(const TxCoordinator::Operation& operation,
     // A CW element/text queue is not a manual PTT hold. In semi-break-in it
     // only rides an already-held carrier; swallowing MOX-off for it strands
     // the latch because its eventual key-up/text drain never releases MOX.
-    constexpr unsigned kHoldingActivities = static_cast<unsigned>(TxActivity::Mox)
+    constexpr unsigned kHoldingActivities = kPttActivities
         | static_cast<unsigned>(TxActivity::CwPtt) | static_cast<unsigned>(TxActivity::Tune);
     return m_txCoordinator.hasOtherIntents(operation, excluded, kHoldingActivities, false);
 }
@@ -934,7 +1035,9 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
     if (QThread::currentThread() != thread()) {
         return false;
     }
-    if (macroIndex < 0 || macroIndex > 12 || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
+    const auto& storedMacros = backendCapabilities().cwStoredMacrosControl;
+    const int maxMacros = (isConnected() && storedMacros) ? storedMacros->slotCount : 12;
+    if (macroIndex < 0 || macroIndex > maxMacros || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
         if (!m_hostCwText || !m_hostCwText->hasTextFor(request)) {
             abortProducerCwx(request);
         }
@@ -1223,16 +1326,31 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     }
     const RadioCapabilities caps = backendCapabilities();
     if (!caps.cwTextControl) {
+        // Host keyers play local macros without a radio memory store.
+        if (!caps.hasRadioSideCwKeyer && caps.hostCwKeyingControl
+            && request.field == CwTextRequest::Field::SaveMacro) {
+            return ReceiveDispatch::LocalOnly;
+        }
         // Existing native text adapters dispatch once through TextSender. Their
         // speed setting retains TransmitModel's typed hold-delay policy.
         if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
+        if (request.field == CwTextRequest::Field::SaveMacro
+            || request.field == CwTextRequest::Field::RefreshMacros) {
+            if (!caps.cwStoredMacrosControl) { return ReceiveDispatch::Unsupported; }
+            const auto session = m_cwxSessionValid;
+            const RadioControlFence permitted = [session, current] {
+                return session->load(std::memory_order_acquire) && (!current || current());
+            };
+            return m_backend->requestCwTextControl(request, {{}, false}, permitted);
+        }
         if (request.field == CwTextRequest::Field::Speed) {
             if (request.origin == CwTextRequest::Origin::Operator) {
                 m_transmitModel.setCwSpeed(request.value);
             }
             return ReceiveDispatch::LocalOnly;
         }
-        if (request.keys() || request.field == CwTextRequest::Field::Clear
+        if (request.field == CwTextRequest::Field::Send
+            || request.field == CwTextRequest::Field::Clear
             || request.field == CwTextRequest::Field::Erase) { return ReceiveDispatch::LocalOnly; }
         return ReceiveDispatch::Unsupported;
     }
@@ -1592,6 +1710,9 @@ void RadioModel::resetTxOperations()
     m_cwInputSession.fetch_add(1, std::memory_order_release);
     m_cwInputNotBefore = std::chrono::steady_clock::now();
     m_transmitModel.cancelPttRelease();
+    m_afterRtty.clear();
+    m_refreshAfterRtty = false;
+    ++m_afterRttyTicket;
     m_txCoordinator.reset();
     m_cwxModel.resetDrainWatch();
     m_localTxIntents.clear();

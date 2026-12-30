@@ -10,6 +10,7 @@
 #include "gui/VfoWidget.h"
 #include "models/RadioModel.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
 #include <QImage>
@@ -62,6 +63,44 @@ private slots:
         bar->setReading({});
         QCOMPARE(bar->accessibleDescription(), QString());
         QCOMPARE(bar->sizeHint().width(), 0);
+    }
+
+    // Beside the duplex badge the bar gives up its width and its text, keeps
+    // its reading, and comes back unchanged (#7702).
+    void tuningIndicatorSuppressedBesideDuplexBadge()
+    {
+        using State = TuningIndicatorModel::State;
+        VfoWidget vfo;
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        QVERIFY(bar);
+        TuningIndicatorModel::Reading reading;
+        reading.state = State::Centered;
+        bar->setReading(reading);
+        const int shownWidth = bar->sizeHint().width();
+        QVERIFY(shownWidth > 0);
+        QCOMPARE(bar->toolTip(), QStringLiteral("centered"));
+
+        bar->setSuppressed(true);
+        QVERIFY(!bar->isShown());
+        QCOMPARE(bar->sizeHint().width(), 0);
+        QCOMPARE(bar->toolTip(), QString());
+        QCOMPARE(bar->accessibleDescription(), QString());
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(bar);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->text(QAccessible::Value), QString());
+
+        // A reading that arrives while suppressed is kept, not shown.
+        reading.state = State::Off;
+        reading.offsetHz = 40;
+        bar->setReading(reading);
+        QCOMPARE(bar->sizeHint().width(), 0);
+        QCOMPARE(bar->toolTip(), QString());
+
+        bar->setSuppressed(false);
+        QVERIFY(bar->isShown());
+        QCOMPARE(bar->sizeHint().width(), shownWidth);
+        QCOMPARE(bar->toolTip(), QStringLiteral("tuned 40 Hz high"));
+        QCOMPARE(bar->accessibleDescription(), bar->toolTip());
     }
 
     void tuningIndicatorRttyText()

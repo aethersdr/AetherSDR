@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <utility>
 
 #include <QDateTime>
 #include <QHash>
@@ -29,6 +31,7 @@
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/FlexReceiveData.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/MemoryWireCodec.h"
 #include "core/backends/flex/FlexKvCarry.h"
 #include "models/ModelCapabilities.h"
@@ -62,7 +65,15 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeReceiveData();
     m_networkThread = new QThread(this);
     m_networkThread->setObjectName("PanadapterStream");
-    m_panStream = new PanadapterStream(nullptr, m_receiveData);   // no parent — moved to thread
+    m_speaker = std::make_shared<SpeakerFrameQueue>(this, [this](const PcmFrame& frame) {
+        if (isConnected() && !connectionClosing()) {
+            emit audioFrameReady(frame);
+        }
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::Delivery::Model, [](quint64 lost) {
+        qCWarning(lcAudio) << "Flex RX dropped" << lost
+                           << "audio blocks before recording and decoding";
+    });
+    m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
@@ -141,6 +152,9 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_lanSession.get(), &FlexLanSession::connected, this, &IRadioBackend::connected);
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this] {
         retireReceiveData();
+        // Rule 6: the waveform's Closed is the last thing it reports, and it
+        // precedes disconnected().
+        closeWaveformSession(QStringLiteral("radio disconnected"));
         clearExtensionHandles();
         m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
@@ -155,8 +169,34 @@ FlexBackend::FlexBackend(QObject* parent)
     });
 }
 
+void FlexBackend::selectReceiveAudioStream(quint32 streamId)
+{
+    // A late allocation or status cannot reopen the independent device
+    // path during teardown. Zero must always revoke, even in the destructor.
+    if (streamId && (!isConnected() || connectionClosing())) {
+        streamId = 0;
+    }
+    m_panStream->selectSpeakerStream(streamId);
+}
+
+bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    m_panStream->setSpeakerPlayback(std::move(playback));
+    return true;
+}
+
+DaxReceive* FlexBackend::daxReceive() const
+{
+    return m_panStream;
+}
+
 FlexBackend::~FlexBackend()
 {
+    // While the command path still exists: the transport's teardown sends
+    // `waveform remove` through it.
+    closeWaveformSession({}, /*report=*/false);
+    m_speaker->close();
+    selectReceiveAudioStream(0);
     m_wanSession.reset();
     m_lanSession.reset();
     m_receiveData->close();
@@ -498,6 +538,7 @@ void FlexBackend::setSetupCommandSinkForTest(
     std::function<bool(const QString&, const RadioSetupCompletion&)> sink)
 {
     m_setupSink = std::move(sink);
+    m_ntpListSink = m_setupSink;
     m_setupEntitySink = {}; // Encoding fixtures use the setup fallback.
 }
 
@@ -734,8 +775,13 @@ RadioCapabilities FlexBackend::capabilities() const
         {QStringLiteral("SAM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}, 50};
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
+    caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
-    caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
+    // Flex can deliver 5 ms blocks in bursts. Allow for an 80 ms gap
+    // plus one 10 ms speaker drain interval on either transport.
+    if (connectionSession() && !connectionClosing()) {
+        caps.receiveAudioPlayout = ReceiveAudioPlayout{90, 0};
+    }
     caps.dspParameterReset = std::nullopt;
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // unknown coverage including transverters
@@ -849,6 +895,23 @@ RadioCapabilities FlexBackend::capabilities() const
     // The LMS/FFT family is base Flex firmware, not an 8000-series extra —
     // every radio with hasRadioSideDsp below also has NRL/ANFL/ANFT.
     caps.hasLmsNoiseFilters = true;
+    // An unlicensed FLEX-6500 (4.3.16, noise_reduction enabled=0) accepts
+    // lms_nr and lms_anf and refuses anft with 50004001. NRS, RNN and NRF are
+    // SmartSDR+ features in FlexRadio's v4.0.1 release notes; no unlicensed
+    // 8000-series radio has been tried.
+    {
+        using Filter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+        const QString licensed = QStringLiteral("noise_reduction");
+        RadioCapabilities::RadioNoiseFilterControl filters;
+        filters.requiredLicenseFeature = {
+            {Filter::Nrl, {}}, {Filter::Anfl, {}}, {Filter::Anft, licensed}};
+        if (mc.hasExtendedDsp()) {
+            filters.requiredLicenseFeature.insert(Filter::Nrs, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Rnn, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Nrf, licensed);
+        }
+        caps.radioNoiseFilterControl = filters;
+    }
     // CW audio peaking filter is base Flex firmware (`slice set <n> apf=`).
     caps.hasAudioPeakingFilter = true;
     // A Flex notches with TNFs, which are pinned to absolute frequencies and
@@ -1014,6 +1077,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.cwTextControl = CwTextControl{{CwField::Send, CwField::SendMacro,
         CwField::SaveMacro, CwField::Speed, CwField::Delay, CwField::Qsk,
         CwField::Erase, CwField::Clear}, CwTextControl::Completion::RadioCharacterIndex};
+    caps.cwStoredMacrosControl = CwStoredMacrosControl{12, 0, false, true, true, true};
     // Carrier edges use FlexCwControls. CW text uses the radio's CWX buffer.
     caps.hostCwKeyingControl = std::nullopt;
     caps.cwTextMinWpm = 5;
@@ -1031,6 +1095,17 @@ RadioCapabilities FlexBackend::capabilities() const
     if (firmwareAtLeast(QVersionNumber(4, 3, 16)) && mc.platform != RadioPlatform::Unknown
         && !isKnownNonWfpPlatform(mc.platform)) {
         caps.waveformEnvControl = RadioCapabilities::WaveformEnvControl{};
+    }
+    // A client-hosted waveform (`waveform create` on this connection, its
+    // streams as UDP to the radio), on a LAN session only, which includes a VPN
+    // to the radio's network. LAN-only is a deliberate trade-off (design doc §6
+    // decision 11). Over SmartLink the radio accepts the registration and offers
+    // the mode, but sends no waveform data down SmartLink's UDP path (measured on
+    // a FLEX-8400, §16 Q12), so the mode is not offered there. No platform is
+    // excluded: the D-STAR helper uses the same API from a PC against every
+    // SmartSDR platform.
+    if (!m_wanMode) {
+        caps.waveformHost = RadioCapabilities::WaveformHost{1};
     }
     // The radio's own NTP time sources (FlexLib 4.3.16.42034 NtpSource.cs). FlexLib
     // gates them on no platform: Radio.cs:2348 sends `sub ntp_sources all` on
@@ -1115,6 +1190,7 @@ void FlexBackend::disconnectRadio()
 
 void FlexBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    selectReceiveAudioStream(0);
     if (m_wanMode) { m_wanSession->disconnectRadio(request); return; }
     const quint32 keepaliveSequence = m_sequenceProvider ? m_sequenceProvider() : 0;
     const quint32 sequence = request.receiveStreamId && m_sequenceProvider ? m_sequenceProvider() : 0;

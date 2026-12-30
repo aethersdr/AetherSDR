@@ -337,17 +337,31 @@ Bundled at third_party/mosquitto/
   Source:  https://github.com/eclipse/mosquitto
 
 
-8. RADAE — Radio Autoencoder
------------------------------
-Bundled at third_party/radae/
+8. RADE V2 — FreeDV Radio Autoencoder codec and text channel
+------------------------------------------------------------
+Bundled at third_party/radae_v2/ (codec) and third_party/radae_v2_text/
+(callsign text channel)
 
+  Codec (rade_c v2.0.0):
   Copyright (c) 2026 Peter B Marks
+  Copyright (C) 2024-2025 David Rowe
+  Copyright (c) 2022 Amazon
+  Copyright (C) 2026 Mooneer Salem
   License: BSD-2-Clause
-  Source:  https://github.com/drowe67/radae
+  Source:  https://github.com/freedv/rade_c
+
+  KISS FFT (inside the codec):
+  Copyright (c) 2003-2010, Mark Borgerding
+  License: BSD-3-Clause
+
+  Text channel (freedv-backend v2.0.0):
+  Copyright (c) 2026 Mooneer Salem
+  License: BSD-2-Clause
+  Source:  https://github.com/freedv/freedv-backend
 
 
-9. opus-rade — Opus Codec (RADE variant)
------------------------------------------
+9. Opus — Opus Codec 1.6.1
+--------------------------
 Bundled at third_party/opus-rade/
 
   Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
@@ -355,7 +369,7 @@ Bundled at third_party/opus-rade/
                       CSIRO, Gregory Maxwell, Mark Borgerding,
                       Erik de Castro Lopo, Mozilla, Amazon
   License: BSD-3-Clause
-  Source:  https://github.com/nicoboss/opus-rade
+  Source:  https://opus-codec.org/
 
 
 10. DeepFilterNet — Deep Noise Suppression
@@ -1005,7 +1019,7 @@ the gcc-16.2.0 source into packaging/linux/gcc-runtime/.
              https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0
 
 
-44. fldigi — the RTTY receive path (ported code in-binary)
+44. fldigi — the RTTY receive and transmit paths (ported code in-binary)
 -------------------------------------------------------------------------------
 The "fldigi" RTTY receive decoder (src/core/FldigiRttyDemod.{h,cpp}) is a C++
 port of fldigi's RTTY receiver: rtty.cxx (restart, rx_process, rx, decode_char,
@@ -1013,6 +1027,12 @@ baudot_dec, Metric), fftfilt.cxx (the fast-convolution filters and their RTTY
 shape), the waterfall's power spectrum that Metric reads, and misc.h helpers.
 The receive settings are fldigi's. The character score, LOCKED and the user
 interface are AetherSDR's.
+
+The RTTY modulator (src/core/FldigiRttyMod.{h,cpp}) is a C++ port of fldigi's
+sound-card RTTY transmitter: rtty.cxx (nco, send_symbol, send_stop,
+flush_stream, send_char, send_idle, tx_process, baudot_enc, Oscillator,
+SymbolShaper), modem.cxx (the soft start and stop) and misc.h (rcos). The
+Baudot tables of both (src/core/FldigiRttyTables.h) are fldigi's.
 
   Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, Stefan Fendt,
              DL1SMF, and Stelios Bounanos, M0GLD (2007-2010); it originated
@@ -1062,3 +1082,16 @@ on first use of the DeepRTTY decoder from the e04/DeepRTTY repository at commit
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+
+46. OpenSSL — TLS and cryptography libraries (macOS)
+-------------------------------------------------------------------------------
+scripts/setup/setup-macos-deps.sh builds OpenSSL 3.5.10 from upstream source.
+Both DMGs carry libssl.3.dylib and libcrypto.3.dylib in Contents/Frameworks
+for Qt's TLS plugin. The local installer also stages the pair when needed.
+The license ships as Contents/Resources/OpenSSL-LICENSE.txt.
+
+  Copyright: Copyright (c) 1998-2026 The OpenSSL Project Authors
+             Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
+  License:   Apache-2.0
+  Source:    https://github.com/openssl/openssl/releases/tag/openssl-3.5.10

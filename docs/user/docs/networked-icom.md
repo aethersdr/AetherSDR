@@ -133,6 +133,8 @@ WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 
 
 Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The radio's CI-V keyer sends the text. In CW mode the radio transmits it when **BK-IN** is on or the radio is already transmitting.
 
+**Setup** shows the radio's [eight CW memories](./cwx-panel.md#icom-cw-memories) (**M1–M8**, mapped to **F1–F8**). Each editor stays dimmed until the radio reports its text. A memory longer than 30 characters is shown in full and is read-only. **CWK** cannot send it.
+
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
 The **Pitch**, **Speed**, and **Breakin** controls on the **P/CW** applet use the radio's CW settings. On the receive-only IC-7110, **Pitch** adjusts the receive tone from 300 to 900 Hz in 5 Hz steps.
@@ -222,6 +224,7 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 
 ### IC-9700
 
+- AetherSDR receives mono audio from the IC-9700. The **L/R** balance slider is dimmed in both the **RX** applet and the slice flag's **Audio** tab.
 - The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **FM**, **DFM**, **DIGU** and **DIGL** for the radio.
 - Three bands with their own power ceilings (100 / 75 / 10 W).
 - CTCSS (TX and RX), DTCS, dial-lock sync, supply voltage, PA drain current, continuous compression and LAN MOD level. The **COMP** slider runs 0–100, with a numeric readout.
@@ -239,6 +242,12 @@ Each pan uses its radio's native 689-bin scope, with the same frequency edges
 for spectrum and waterfall. Opening SUB preserves MAIN's selected scope mode
 and both receiver frequencies. Reopening SUB retains its last scope mode.
 
+With **CI-V Transceive** enabled, AetherSDR follows the tuning knob once the
+radio confirms which receiver is moving. When you stop, AetherSDR checks both
+receivers again. Without recent Transceive updates, it checks the frequency
+and mode every two seconds for MAIN and active SUB, and every four seconds
+for an inactive SUB.
+
 Closing SUB removes its local audio and returns MAIN's default monitor to both
 speakers. If opening SUB enabled Dualwatch, closing it turns Dualwatch off after
 radio confirmation. A Dualwatch setting explicitly enabled by the operator is
@@ -252,8 +261,10 @@ reading their contents before any write. A second move made before the radio
 shows the first is handled as on the other models: each pan keeps the latest
 window you asked for until the radio shows it or the wait runs out. Normal
 disconnect waits for readback of the saved presets and selections before
-closing the transport. A lost connection cannot guarantee that restoration
-reaches the radio.
+closing the transport. The wait ends when there are no more replies to
+expect, after five seconds without a matching reply, or after twelve seconds
+in total. If the connection drops or the wait times out, some presets or
+selections may remain changed.
 
 The IC-7851 profile targets the modern 689-bin / 200-unit format documented in
 the firmware 1.40/1.41 supplements. CI-V identity does not provide an exact
@@ -345,13 +356,15 @@ radio never reported as transmitting.
 - Arbitrary extra receivers or panadapters beyond the model’s fixed hardware.
 - Anything a model has not been proven to support: those controls are hidden, dimmed with a reason, or refuse with a notice.
 
-## Known issues
-
-- On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
-- In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
-
 ## Troubleshooting
+
+### The IC-9700 panadapter shows a flat line near the bottom
+
+On a quiet band the radio can send a full sweep of zeros. The panadapter leaves
+5 dB below the scope's lowest level so the trace stays visible. Check the RF gain,
+preamp and scope reference level on the radio. If the trace changes when you
+adjust the reference level, the scope is still streaming. The IC-9700’s dBm
+scale remains an estimate.
 
 ### The radio is currently in use by another client
 

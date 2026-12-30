@@ -124,6 +124,7 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
         {"DIGU", "digu"},  {"DIGL", "digl"},
         {"RTTY", "rtty"},  {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
+        {"RAD2", "digu"},
     };
     return map.value(mode.toUpper(), "usb");
 }
@@ -344,10 +345,12 @@ int TciProtocol::txSliceTrxOrNone(RadioModel* model)
     return -1;
 }
 
-bool TciProtocol::txOnOtherSlice(const RadioModel* model, const SliceModel* rx)
+bool TciProtocol::splitActive(int trx) const
 {
-    const SliceModel* tx = model ? model->txSlice() : nullptr;
-    return rx && tx && tx != rx;
+    if (trx == 0 && m_mainSplitQuery) {
+        return m_mainSplitQuery();
+    }
+    return m_routingState && m_routingState->splitRequested();
 }
 
 int TciProtocol::txTrx() const
@@ -432,9 +435,11 @@ QString TciProtocol::generateInitBurst()
             const long long hz = mhzToHz(s->frequency());
             burst += QStringLiteral("vfo:%1,0,%2;").arg(trx).arg(hz);
             SliceModel* txVfo = sliceForVfo(trx, 1);
-            // GUI split: the TX slice is trx 0's VFO B (see TciServer::publishMainSplit).
-            if (trx == 0 && (!txVfo || txVfo == s) && txOnOtherSlice(m_model, s)) {
-                txVfo = m_model->txSlice();
+            // GUI split: the TX slice is trx 0's VFO B (see TciServer::mainVfoB).
+            if (trx == 0 && (!txVfo || txVfo == s) && splitActive(0)) {
+                if (SliceModel* tx = m_model->txSlice()) {
+                    txVfo = tx;
+                }
             }
             const long long txHz = mhzToHz(txVfo ? txVfo->frequency() : s->frequency());
             burst += QStringLiteral("vfo:%1,1,%2;").arg(trx).arg(txHz);
@@ -470,10 +475,8 @@ QString TciProtocol::generateInitBurst()
             // tciSupport.py, SplitThreadSafeValue.get() + extract_current_vfo.)
             burst += QStringLiteral("split_enable:%1,%2;")
                          .arg(trx)
-                         .arg((m_routingState && m_routingState->splitRequested())
-                                      || (trx == 0 && txOnOtherSlice(m_model, s))
-                                 ? QStringLiteral("true")
-                                 : QStringLiteral("false"));
+                         .arg(splitActive(trx) ? QStringLiteral("true")
+                                               : QStringLiteral("false"));
 
             // Lock
             burst += QStringLiteral("lock:%1,%2;")
@@ -822,6 +825,13 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // already takes for unrecognised commands.
         return {};
     }
+    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
+    const QString mode = s->mode();
+    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
+        && smartsdrToTci(mode) == args[1].toLower()) {
+        sdrMode = mode;
+    }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
     }, Qt::QueuedConnection);
@@ -1132,16 +1142,9 @@ QString TciProtocol::cmdSplitEnable(const QStringList& args, bool isSet)
     int trx = 0;
     if (!argToInt(args, 0, trx) || trx < 0)
         return {};
-    auto* s = sliceForTrx(trx);
     if (!isSet) {
-        bool split = m_routingState && m_routingState->splitRequested();
-
-        // A split made in the GUI is just as real; without a routing state
-        // every receiver reports it, as before.
-        if ((trx == 0 || !m_routingState) && txOnOtherSlice(m_model, s)) {
-            split = true;
-        }
-        return QStringLiteral("split_enable:%1,%2;").arg(trx).arg(split ? "true" : "false");
+        return QStringLiteral("split_enable:%1,%2;")
+                   .arg(trx).arg(splitActive(trx) ? "true" : "false");
     }
 
     if (args.size() < 2)

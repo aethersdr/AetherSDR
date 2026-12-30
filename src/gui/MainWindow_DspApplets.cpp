@@ -276,7 +276,7 @@ void MainWindow::wireMicInputLevel()
         m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed(),
                                          {deviceId, deviceName, session});
     });
-    connect(m_audio, &AudioEngine::inputDeviceChanged, m_micInputLevel,
+    connect(m_audio, &AudioEngine::micCaptureDeviceChanged, m_micInputLevel,
             &MicInputLevelController::captureDeviceChanged);
     connect(m_micInputLevel, &MicInputLevelController::noticeWithdrawn, this, [this] {
         if (m_panStack) {
@@ -585,7 +585,9 @@ void MainWindow::wireDspApplets()
             // The Level gauge shows what the S-meter's Level face shows
             // (MeterModel::transmitLevelFaceValue): MICPEAK where the radio
             // publishes no MIC meter (HL2).
-            if (m_radioModel.transmitModel().micSelection() != "PC")
+            // RADE sends the PC mic, metered below, whatever the selection.
+            if (m_radioModel.transmitModel().micSelection() != "PC"
+                && !(m_audio && m_audio->isRadeMode()))
                 m_appletPanel->phoneCwApplet()->updateMeters(
                     m_radioModel.meterModel().transmitLevelFaceValue(micLevel, micPeak),
                     compLevel, micPeak, 0.0f);

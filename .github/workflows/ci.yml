@@ -781,6 +781,10 @@ jobs:
   # Apple Silicon runner only; Intel coverage remains release-time-only.
   check-macos:
     runs-on: macos-15
+    permissions:
+      contents: read
+      statuses: read
+      actions: read
 
     # One place each for the two versions this job pins, and for the deployment
     # target. MACOS_DEPLOYMENT_TARGET is consumed by setup-qtkeychain.sh and
@@ -793,9 +797,35 @@ jobs:
       MACOS_DEPLOYMENT_TARGET: '14.4'
 
     steps:
+      # While this job waited for a hosted Mac, a maintainer's Mac may have run
+      # the same build and tests on this PR's head (macos-backup.yml). A pass
+      # there counts here, so the job ends at once and frees one of the few
+      # hosted Macs. The status must come from a finished, successful run of that
+      # workflow on its own branch; anything else, an API error included,
+      # builds as usual. main always builds, because its runs save the caches.
+      - name: Accept a pass from the backup Mac
+        id: backup
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          url=$(gh api "$api/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "macOS backup")][0]
+            | select(.state == "success" and .creator.login == "github-actions[bot]") | .target_url') || exit 0
+          run=${url##*/}
+          [[ "$run" =~ ^[0-9]+$ ]] || exit 0
+          from=$(gh api "$api/actions/runs/$run" --jq '"\(.path) \(.event) \(.head_branch) \(.conclusion)"') || exit 0
+          if [ "$from" = ".github/workflows/macos-backup.yml workflow_dispatch macos-backup success" ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Built and tested on the backup Mac::$url"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.backup.outputs.passed != 'true'
 
       - name: Install dependencies via Homebrew
+        if: steps.backup.outputs.passed != 'true'
         # Mirrors macos-dmg.yml's apple-silicon path — which no longer takes Qt
         # from Homebrew, so neither does this. Leaving qt@6 here would put the
         # per-PR macOS check on a rolling Qt (Homebrew 6.11.x today) while the
@@ -812,6 +842,7 @@ jobs:
       # the entry is written once and then just restored. Saved from main only;
       # see "Compiler-cache strategy" below.
       - name: Restore Qt
+        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-qt-mac
         with:
@@ -900,8 +931,9 @@ jobs:
 
       - name: Install Qt LTS via aqtinstall
         if: >-
-          steps.cache-qt-mac.outputs.cache-hit != 'true'
-          || steps.qt-verify-mac.outputs.complete != 'true'
+          steps.backup.outputs.passed != 'true'
+          && (steps.cache-qt-mac.outputs.cache-hit != 'true'
+          || steps.qt-verify-mac.outputs.complete != 'true')
         run: |
           set -o pipefail
           # aqt goes in a venv, and is pinned: it is the tool that decides what
@@ -917,6 +949,7 @@ jobs:
 
       # Separate from the install so it also runs on a cache hit.
       - name: Export Qt environment
+        if: steps.backup.outputs.passed != 'true'
         run: |
           set -o pipefail
           QT_ROOT="${{ github.workspace }}/Qt/$QT_VERSION/macos"
@@ -948,6 +981,7 @@ jobs:
       # install Qt" is not sufficient. CMAKE_PREFIX_PATH below still includes
       # $(brew --prefix) for fftw/portaudio/hidapi.
       - name: Assert no Homebrew Qt is discoverable
+        if: steps.backup.outputs.passed != 'true'
         run: |
           set -o pipefail
           if brew list --formula 2>/dev/null | grep -qE '^(qt|qt@[0-9]+|qtbase)$'; then
@@ -963,6 +997,7 @@ jobs:
           echo "No Homebrew Qt present; the aqt tree at $QT_ROOT is the only one."
 
       - name: Restore DeepFilterNet3
+        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-deepfilter
         with:
@@ -970,10 +1005,11 @@ jobs:
           key: deepfilter-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup/setup-deepfilter.sh') }}
 
       - name: Setup DeepFilterNet3 (DFNR)
-        if: steps.cache-deepfilter.outputs.cache-hit != 'true'
+        if: steps.backup.outputs.passed != 'true' && steps.cache-deepfilter.outputs.cache-hit != 'true'
         run: bash scripts/setup/setup-deepfilter.sh
 
       - name: Restore qtkeychain
+        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-qtkeychain-mac
         with:
@@ -993,10 +1029,11 @@ jobs:
       # Build it from source against the same aqt Qt the DMG uses, and pair it
       # with REQUIRE_KEYCHAIN=ON at configure so a regression is a red run.
       - name: Setup qtkeychain (SmartLink credential persistence)
-        if: steps.cache-qtkeychain-mac.outputs.cache-hit != 'true'
+        if: steps.backup.outputs.passed != 'true' && steps.cache-qtkeychain-mac.outputs.cache-hit != 'true'
         run: bash scripts/setup/setup-qtkeychain.sh
 
       - name: Set up ccache
+        if: steps.backup.outputs.passed != 'true'
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-ci
@@ -1019,7 +1056,20 @@ jobs:
           # the lighter macOS configuration that is the smallest of the three.
           save: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Identify the compiler for ccache
+        if: steps.backup.outputs.passed != 'true'
+        # The build compiles through /usr/bin/c++, a macOS stub that starts the real
+        # compiler. ccache-action's default (compiler_check=content) hashes the
+        # stub, which changes with macOS and not with the compiler. Use the
+        # compiler's own version, so Macs on different macOS releases share
+        # objects. Keep in step with macos-backup.yml.
+        run: |
+          v="$(xcrun clang --version | sed -n 1p)"
+          case "$v" in *"(clang-"*) ;; *) echo "::error::unexpected compiler version: $v"; exit 1 ;; esac
+          echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
+
       - name: Ensure offline Metal toolchain
+        if: steps.backup.outputs.passed != 'true'
         # Build-time ASR kernel compilation (#4535) needs the offline Metal
         # compiler at configure. Xcode 16 bundles it (probe succeeds, no-op);
         # Xcode 26 ships it as a separate download, so this step keeps the job
@@ -1029,6 +1079,7 @@ jobs:
             sudo xcodebuild -downloadComponent MetalToolchain
 
       - name: Configure
+        if: steps.backup.outputs.passed != 'true'
         run: |
           # pipefail so the tee below can't mask a cmake failure — GitHub's
           # default bash is -e without it. The Linux build job cannot do this
@@ -1055,6 +1106,7 @@ jobs:
       # framework-layout probe. Homebrew Qt was carrying this leg; the pin
       # exposed that, which is exactly what a guard is for.
       - name: Assert GPU spectrum rendering actually enabled
+        if: steps.backup.outputs.passed != 'true'
         run: |
           grep -q "GPU spectrum rendering enabled" configure.log || {
             echo "ERROR: -DAETHER_GPU_SPECTRUM=ON but CMake disabled it. Relevant output:"
@@ -1064,18 +1116,22 @@ jobs:
           grep "GPU spectrum rendering enabled" configure.log
 
       - name: Build Opus (RADE dependency)
+        if: steps.backup.outputs.passed != 'true'
         run: cmake --build build --target build_opus -j$(sysctl -n hw.ncpu)
 
       # Builds aether_non_test_targets plus the two gate tests run below, on
       # PRs and main alike. Each ctest -R selection also needs its executable
       # in the target list so CTest can find it.
       - name: Build
+        if: steps.backup.outputs.passed != 'true'
         run: cmake --build build -j$(sysctl -n hw.ncpu) --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
 
       - name: Run macOS MNR regression test
+        if: steps.backup.outputs.passed != 'true'
         run: ctest --test-dir build -R '^mac_nr_filter_test$' --no-tests=error --output-on-failure
 
       - name: Run ASR GPU probe test (#4535 regression)
+        if: steps.backup.outputs.passed != 'true'
         # arm64 runner = Apple Silicon: exercises the real Metal device init and
         # embedded precompiled-metallib load on every PR. On the pre-#4553 code
         # this call could invoke the runtime shader compiler and hang.
@@ -1091,6 +1147,7 @@ jobs:
         run: ctest --test-dir build -R asr_gpu_probe_test -V --no-tests=error
 
       - name: Compile ASR Metal kernels with the Intel-DMG flag set
+        if: steps.backup.outputs.passed != 'true'
         # This job passes no CMAKE_OSX_DEPLOYMENT_TARGET, so it always takes the
         # metal3.1 branch of the ASR precompile logic. macos-dmg.yml builds the
         # Intel DMG at 13.0, which takes the other branch — metal3.0 plus the

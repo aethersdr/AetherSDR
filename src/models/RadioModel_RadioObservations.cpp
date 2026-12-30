@@ -23,6 +23,9 @@ void RadioModel::resetRadioObservations()
     m_staticNetmask.clear();
     m_staticGateway.clear();
     m_hasStaticIp = false;
+    // A Flex reports its RTTY Mark default on connect. Another radio's slices
+    // must not take a 2125 Hz Mark for a band-change reset to that default.
+    m_rttyMarkDefault = 2125;
     // Neither the reference nor the static address carries into the next radio.
     const QPointer<RadioModel> alive(this);
     emit oscillatorChanged();
