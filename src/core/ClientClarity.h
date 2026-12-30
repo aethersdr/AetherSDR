@@ -114,6 +114,10 @@ public:
     // is not in it.
     int latencyFrames() const noexcept;
 
+    // Audio thread: how far back the oldest audio in the last process()'s output
+    // reaches, in frames. 0 while the stage passes the audio on.
+    int contentDelayFrames() const noexcept { return m_contentDelay; }
+
     // The largest SSB-envelope sample since the last call, in dBFS, after the
     // output ceiling (-120 when nothing has been processed).
     float takeEnvelopePeakDb() noexcept;
@@ -204,6 +208,7 @@ private:
     // Audio thread.
     std::uint64_t m_appliedVersion{0};
     bool m_running{false};      // the enabled state last seen
+    int m_contentDelay{0};
     bool m_streamStart{true};   // no sample since prepare() or reset()
     int m_fill{0};              // samples until m_active's output is good
     int m_wet{0};               // 0 (dry) .. kCrossfadeSamples (processed)

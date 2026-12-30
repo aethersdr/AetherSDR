@@ -2194,9 +2194,9 @@ void MainWindow::wireRadioModel()
                             << "radeActive=" << (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive())
                             << "deferringSetTransmitting=" << radeDefer;
             if (!radeDefer)
-                m_audio->setTransmitting(tx);
+                m_audio->setTransmitting(tx, tx && m_radioModel.txKeyedByVox());
 #else
-            m_audio->setTransmitting(tx);
+            m_audio->setTransmitting(tx, tx && m_radioModel.txKeyedByVox());
 #endif
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)

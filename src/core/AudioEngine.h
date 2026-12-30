@@ -358,7 +358,9 @@ public:
     QJsonObject daxTxFeedDiagnostics() const;
     // TciServer hands over its worker's counters so one read covers both layers.
     void setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters> counters);
-    void setTransmitting(bool tx);
+    // `byVox`: the voice itself keyed the radio, so the words before the key-down
+    // belong to the over.
+    void setTransmitting(bool tx, bool byVox = false);
     // Silences the mic ahead of the TX chain while still keyed (TX off delay
     // past its audio window). Quindar is generated later, so it still airs.
     void setTxMicHeld(bool held) { m_txMicHeld.store(held, std::memory_order_release); }
@@ -1406,6 +1408,8 @@ private:
     std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX
     std::atomic<bool>  m_txMicHeld{false};
+    std::atomic<bool>  m_keyedByVox{false};
+    quint32 m_voiceTxEdgeSeen{0};  // audio thread: m_micCaptureTxEdge at the last voice block
     std::atomic<bool>  m_radioTransmitting{false}; // true when radio is in TX (any owner)
     std::atomic<bool>  m_opusTxEnabled{false}; // Opus TX encoding for SmartLink
     std::unique_ptr<class OpusCodec> m_opusTxCodec; // lazy-init on first TX with Opus

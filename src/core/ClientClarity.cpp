@@ -418,6 +418,7 @@ void ClientClarity::adoptPending() noexcept
 
 void ClientClarity::process(float* interleaved, int frames, int channels, bool bypass) noexcept
 {
+    m_contentDelay = 0;
     if (!interleaved || frames <= 0 || channels < 1 || channels > 2) {
         return;
     }
@@ -494,6 +495,10 @@ void ClientClarity::process(float* interleaved, int frames, int channels, bool b
             --m_fill;
         } else {
             m_wet = std::clamp(m_wet + (enabled ? 1 : -1), 0, kCrossfadeSamples);
+        }
+        if (m_wet > 0) {
+            m_contentDelay = std::max({m_contentDelay, m_active->latencyFrames(),
+                                       m_nextMix > 0 && m_next ? m_next->latencyFrames() : 0});
         }
         if (m_wet == kCrossfadeSamples) {
             peak = std::max(peak, m_gain * std::sqrt(z.re * z.re + z.im * z.im));

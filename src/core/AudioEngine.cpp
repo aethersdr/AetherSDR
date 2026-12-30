@@ -10395,6 +10395,14 @@ void AudioEngine::onTxAudioReady()
     // Radio-authoritative mode/passband filtering remains downstream.
     // Both routes return the same transport Int16 in `data`, so every tap,
     // monitor, meter and the Opus encoder below are untouched by this branch.
+    const quint32 txEdge = m_micCaptureTxEdge.load(std::memory_order_acquire);
+    const bool keyDown = txEdge != m_voiceTxEdgeSeen
+        && m_transmitting.load(std::memory_order_acquire)
+        && !m_keyedByVox.load(std::memory_order_relaxed);
+    m_voiceTxEdgeSeen = txEdge;
+    if (keyDown) {
+        m_txVoiceProcessor->noteKeyDown();
+    }
     const bool voiceProcessed = capturedFloat32
         ? m_txVoiceProcessor->processCapturedFloat32(data)
         : m_txVoiceProcessor->processCapturedInt16(data);
@@ -10445,6 +10453,13 @@ void AudioEngine::onTxAudioReady()
     accumulatePcMicMeterInt16Stereo(data);
 
     emitScopeFromInt16Stereo(data, DEFAULT_SAMPLE_RATE, true);
+
+    // From here on it is for the radio, which gets nothing said before the key-down.
+    if (keyDown && m_txVoiceProcessor->holdsAudioFromBeforeKeyDown()) {
+        m_opusTxAccumulator.clear();
+        m_opusTxPacer.clear();
+    }
+    m_txVoiceProcessor->muteBeforeKeyDown(data);
 
     // Local monitor/recorder/meter delivery above is independent of transport
     // authority. Retain the capture's context through buffering and pacing.
@@ -10916,9 +10931,10 @@ void AudioEngine::clearTxAccumulators()
     m_accumulatorContext = {};
 }
 
-void AudioEngine::setTransmitting(bool tx)
+void AudioEngine::setTransmitting(bool tx, bool byVox)
 {
     if (m_transmitting == tx) return;
+    m_keyedByVox.store(byVox, std::memory_order_relaxed);
     m_transmitting = tx;
     refreshMultibandOnAir();
     m_micCaptureTxEdge.fetch_add(1, std::memory_order_acq_rel);

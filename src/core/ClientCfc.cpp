@@ -254,6 +254,11 @@ int ClientCfc::latencyFrames() const noexcept
     return m_activeFftSize.load(std::memory_order_relaxed);
 }
 
+int ClientCfc::tailFrames() const noexcept
+{
+    return std::max(latencyFrames(), fftSize());
+}
+
 float ClientCfc::inputPeakDb() const noexcept
 {
     return m_inputPeakDb.load(std::memory_order_relaxed);
