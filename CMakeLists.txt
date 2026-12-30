@@ -1723,6 +1723,7 @@ set(GUI_SOURCES
     src/gui/OutputView.cpp
     src/gui/EqView.cpp
     src/gui/ExciterView.cpp
+    src/gui/ReverbView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp

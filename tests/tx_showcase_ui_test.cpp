@@ -9,6 +9,7 @@
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/ClientPudu.h"
+#include "core/ClientReverb.h"
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
 #include "core/ClientQuindarTone.h"
@@ -20,10 +21,12 @@
 #include "gui/EqView.h"
 #include "gui/ExciterView.h"
 #include "gui/OutputView.h"
+#include "gui/ReverbView.h"
 #include "gui/StripCompPanel.h"
 #include "gui/StripEqPanel.h"
 #include "gui/StripFinalOutputPanel.h"
 #include "gui/StripPuduPanel.h"
+#include "gui/StripReverbPanel.h"
 #include "gui/StripTubePanel.h"
 #include "gui/TubeView.h"
 
@@ -278,6 +281,21 @@ struct Exciter {
     }
 };
 
+struct Reverb {
+    AudioEngine audio;
+    ClientReverb& dsp{*audio.clientReverbTx()};
+    StripReverbPanel page{&audio};
+    ReverbView* view{page.findChild<ReverbView*>()};
+    Reverb()
+    {
+        dsp.prepare(kRate);
+        dsp.setEnabled(true);
+        page.syncControlsFromEngine();
+        view->setMotionPreference(Qt::MotionPreference::NoPreference);
+        page.resize(500, 400);
+    }
+};
+
 // The knob a screen reader calls `name`.
 ClientCompKnob* knobNamed(const QWidget& page, const QString& name)
 {
@@ -326,6 +344,10 @@ private slots:
     void theExcitersControlsAreTheSame();
     void bodyAndClarityCanBeTunedInThePicture();
     void theExciterRestsAndSleeps();
+    void theRoomFadesAsTheReverbDoes();
+    void everySettingShapesTheRoom();
+    void theReverbsControlsAreTheSame();
+    void theReverbRestsAndSleeps();
 };
 
 // Every test starts from the defaults.
@@ -343,6 +365,7 @@ void TxShowcaseUiTest::init()
     AppSettings::instance().remove(QStringLiteral("ClientFinalLimiterTx"));
     AppSettings::instance().remove(QStringLiteral("QuindarEnabled"));
     AppSettings::instance().remove(QStringLiteral("StripPuduPanelGeometry"));
+    AppSettings::instance().remove(QStringLiteral("StripReverbPanelGeometry"));
 }
 
 void TxShowcaseUiTest::aetherRxKeepsItsLook()
@@ -1182,6 +1205,166 @@ void TxShowcaseUiTest::theExciterRestsAndSleeps()
     e.page.hide();
     QVERIFY(!e.view->isPolling());
     for (const auto* timer : e.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+        QVERIFY(!timer->isActive());
+    }
+}
+
+void TxShowcaseUiTest::theRoomFadesAsTheReverbDoes()
+{
+    Reverb r;
+    r.dsp.setDecayS(1.5f);
+    r.dsp.setDamping(0.0f);
+    r.dsp.setPreDelayMs(20.0f);
+    r.dsp.setMix(0.5f);
+    r.view->syncSettings();
+    qint64 now = 1000;
+    quint32 seed = 1;
+    const auto run = [&](float amplitude, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            // Noise: a tone would beat in the reverb instead of fading evenly.
+            std::vector<float> block(1584 * 2);
+            for (std::size_t f = 0; f < 1584; ++f) {
+                seed = seed * 1664525u + 1013904223u;
+                block[f * 2] = block[f * 2 + 1] =
+                    amplitude * (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f);
+            }
+            r.dsp.process(block.data(), 1584, 2);
+            r.view->frame(now += StageView::kFrameMs);
+        }
+    };
+    run(0.3f, 200);
+    ReverbLive live;
+    QVERIFY(r.dsp.readLive(live));
+    // The reverb's level over the last 320 ms.
+    const auto ringing = [&] {
+        double power = 0.0;
+        for (const ReverbLive::Hop& hop : live.recent) {
+            power += std::pow(10.0, static_cast<double>(hop.reverbDb) / 10.0);
+        }
+        return 10.0 * std::log10(power);
+    };
+    double voice = 0.0;
+    double reverb = 0.0;
+    for (const ReverbLive::Hop& hop : live.recent) {
+        voice += std::pow(10.0, static_cast<double>(hop.voiceDb) / 10.0);
+        reverb += std::pow(10.0, static_cast<double>(hop.reverbDb) / 10.0);
+    }
+    const double percent = 100.0 * std::sqrt(reverb / voice);
+    QVERIFY2(std::abs(static_cast<double>(r.view->reverbPercent()) - percent) < 0.05 * percent,
+             qPrintable(QStringLiteral("%1 %2").arg(percent).arg(r.view->reverbPercent())));
+    const float held = r.view->reverbPercent();
+
+    // Silence: the light moves into the depth, and loses what the reverb does.
+    const auto loudest = [&] {
+        double most = -200.0;
+        double at = 0.0;
+        for (const double t : r.view->walls()) {
+            if (r.view->ringingDb(t) > most) {
+                most = r.view->ringingDb(t);
+                at = t;
+            }
+        }
+        return std::pair{most, at};
+    };
+    run(0.0f, 9);
+    QVERIFY(r.dsp.readLive(live));
+    const double heardThen = ringing();
+    const auto seenThen = loudest();
+    run(0.0f, 15);
+    QVERIFY(r.dsp.readLive(live));
+    const double heard = heardThen - ringing();
+    const double seen = seenThen.first - loudest().first;
+    QVERIFY2(heard > 15.0 && std::abs(heard - seen) < 3.0,
+             qPrintable(QStringLiteral("%1 %2").arg(heard).arg(seen)));
+    QVERIFY(std::abs(loudest().second - seenThen.second - 15 * 0.033) < 0.06);
+    QVERIFY(r.view->ringingDb(0.1) < -100.0);
+    // The number is the voice's: a pause leaves it alone.
+    QCOMPARE(r.view->reverbPercent(), held);
+}
+
+void TxShowcaseUiTest::everySettingShapesTheRoom()
+{
+    Reverb r;
+    r.dsp.setSize(0.0f);
+    r.dsp.setPreDelayMs(0.0f);
+    r.dsp.setDecayS(1.0f);
+    r.page.syncControlsFromEngine();
+    const double near = r.view->walls().front();
+    const double pitch = r.view->walls()[1] - near;
+    const double end = r.view->walls().back();
+    QVERIFY(std::abs(near * 1000.0 - static_cast<double>(r.dsp.firstEchoMs())) < 0.01);
+    QVERIFY(std::abs(pitch * 1000.0 - static_cast<double>(r.dsp.echoSpacingMs())) < 0.01);
+    QVERIFY(end > 0.7 && end <= 1.0 + near);
+
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Size")), Qt::Key_End);
+    QVERIFY(std::abs((r.view->walls()[1] - r.view->walls()[0]) / pitch - 2.0) < 0.01);
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Pre-delay")), Qt::Key_End);
+    QVERIFY(std::abs(r.view->walls().front() - 2.0 * near - 0.1) < 0.001);
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Decay")), Qt::Key_End);
+    QVERIFY(r.view->walls().back() > 2.0);
+
+    play(r.dsp, 0.3f, 300, 300.0);
+    r.view->frame(1000);
+    const double before = r.view->ringingDb(0.15);
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Mix")), Qt::Key_End);
+    QVERIFY(r.view->ringingDb(0.15) > before + 10.0);
+
+    const auto picture = [&] { return r.view->grab().toImage(); };
+    knobNamed(r.page, QStringLiteral("Damping"))->setFocus();
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Damping")), Qt::Key_Home);
+    const QImage bright = picture();
+    QTest::keyClick(knobNamed(r.page, QStringLiteral("Damping")), Qt::Key_End);
+    QVERIFY(picture() != bright);
+}
+
+void TxShowcaseUiTest::theReverbsControlsAreTheSame()
+{
+    Reverb r;
+    struct Knob {
+        const char* name;
+        float least;
+        float most;
+        float normal;
+        float (ClientReverb::*get)() const noexcept;
+    };
+    const Knob knobs[] = {
+        {"Size", 0.0f, 1.0f, 0.5f, &ClientReverb::size},
+        {"Decay", 0.3f, 5.0f, 1.2f, &ClientReverb::decayS},
+        {"Damping", 0.0f, 1.0f, 0.5f, &ClientReverb::damping},
+        {"Pre-delay", 0.0f, 100.0f, 20.0f, &ClientReverb::preDelayMs},
+        {"Mix", 0.0f, 1.0f, 0.15f, &ClientReverb::mix},
+    };
+    for (const Knob& k : knobs) {
+        ClientCompKnob* knob = knobNamed(r.page, QLatin1String(k.name));
+        QVERIFY2(knob, k.name);
+        QVERIFY(knob->focusPolicy() & Qt::TabFocus);
+        QTest::keyClick(knob, Qt::Key_End);
+        QCOMPARE((r.dsp.*k.get)(), k.most);
+        QTest::keyClick(knob, Qt::Key_Home);
+        QCOMPARE((r.dsp.*k.get)(), k.least);
+        QTest::mouseDClick(knob, Qt::LeftButton);
+        QVERIFY2(std::abs((r.dsp.*k.get)() - k.normal) < 1e-3f, k.name);
+    }
+    QCOMPARE(r.page.findChildren<ClientCompKnob*>().size(), 5);
+}
+
+void TxShowcaseUiTest::theReverbRestsAndSleeps()
+{
+    Reverb r;
+    r.dsp.setDecayS(0.3f);
+    r.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&r.page));
+    QTRY_VERIFY((play(r.dsp, 0.3f, 33), r.view->isAnimating()));
+    QTRY_VERIFY(!r.view->isAnimating());
+    QCOMPARE(r.view->spokenState(), QStringLiteral("No audio"));
+    r.dsp.setEnabled(false);
+    QTRY_VERIFY(!r.view->isPolling());
+    QCOMPARE(r.view->spokenState(), QStringLiteral("Reverb off"));
+    r.dsp.setEnabled(true);
+    QTRY_VERIFY(r.view->isPolling());
+    r.page.hide();
+    QVERIFY(!r.view->isPolling());
+    for (const auto* timer : r.page.findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
         QVERIFY(!timer->isActive());
     }
 }

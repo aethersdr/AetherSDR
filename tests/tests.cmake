@@ -13695,6 +13695,7 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/ClientPuduApplet.cpp
     src/gui/ClientPuduEditor.cpp
     src/gui/ExciterView.cpp
+    src/gui/ReverbView.cpp
     src/gui/ClientEqFftAnalyzer.cpp
     src/gui/StripPuduPanel.cpp
     src/gui/PooDooLogo.cpp
@@ -14166,6 +14167,7 @@ add_executable(tx_aether_voice_ui_test
     src/gui/OutputView.cpp
     src/gui/EqView.cpp
     src/gui/ExciterView.cpp
+    src/gui/ReverbView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
@@ -14208,6 +14210,7 @@ add_executable(tx_showcase_ui_test
     src/gui/OutputView.cpp
     src/gui/EqView.cpp
     src/gui/ExciterView.cpp
+    src/gui/ReverbView.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/PooDooLogo.cpp
     src/gui/StageControls.cpp
@@ -14217,6 +14220,7 @@ add_executable(tx_showcase_ui_test
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/StripPuduPanel.cpp
+    src/gui/StripReverbPanel.cpp
     src/gui/StripTubePanel.cpp
     src/gui/TubeView.cpp
     $<TARGET_OBJECTS:aether_test_resources>

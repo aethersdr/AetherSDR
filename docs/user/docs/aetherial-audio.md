@@ -508,6 +508,13 @@ Freeverb room reverb. Reverb trades intelligibility for size, so it ships
 | **PreDly** | 0 to 100 ms | Gap before the tail starts |
 | **Mix** | 0 to 100 % | Dry/wet blend |
 
+The picture is a look into the room. Your voice lights the opening, and every
+sound travels inward from there, wall by wall, until it has faded. The times on
+the floor say how long after you spoke. **PreDly** moves the first wall back,
+**Size** sets how far apart the walls stand, **Decay** how deep the room is,
+**Damp** how fast the light turns dull, and **Mix** how bright it is. The number
+is the level of the reverb as a percentage of your voice.
+
 **Example: subtle broadcast space.** Size 35 %, Decay 0.8 s, Damp 70 %,
 PreDly 15 ms, Mix 8 %. Keep the reverb last in the chain; a compressor after
 it squashes the tail. Pre-delay adds directly to the delay of the wet signal,
