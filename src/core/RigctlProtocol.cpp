@@ -1897,9 +1897,19 @@ QString RigctlProtocol::cmdSendMorse(const QString& text)
         m_cwxRequest = m_txProducer.request();
     }
     const TxCoordinator::Request request = m_cwxRequest;
-    QMetaObject::invokeMethod(m_model, [model = m_model, text, request]() {
-        model->requestProducerCwx(request, text);
-    }, Qt::QueuedConnection);
+    const auto send = [model = m_model, text, request]() {
+        const bool sent = model->requestProducerCwx(request, text);
+        if (!sent) {
+            qCWarning(lcCat) << "rigctld: send_morse text was not sent";
+        }
+        return sent;
+    };
+    // Another sender holds the radio's CW text queue: let the model refuse it
+    // now, so the logger hears RIG_ERJCTED rather than a success.
+    if (m_model->cwTextHeldByOther(request) && !send()) {
+        return rprt(-9);
+    }
+    QMetaObject::invokeMethod(m_model, send, Qt::QueuedConnection);
     return rprt(0);
 }
 

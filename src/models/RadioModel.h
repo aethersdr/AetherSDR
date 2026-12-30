@@ -1179,6 +1179,9 @@ public:
     bool requestProducerCwx(const TxCoordinator::Request& request, const QString& text,
                             std::function<void()> admitted = {}, int macroIndex = 0, bool live = false);
     void abortProducerCwx(const TxCoordinator::Request& request);
+    // True while the radio's CW text queue holds another sender's text, so
+    // this request's would be refused. False off the model's thread.
+    bool cwTextHeldByOther(const TxCoordinator::Request& request) const;
     // True while the CWX text going to the radio was sent under this request,
     // not the operator's or another producer's, and no radio-side macro may
     // still be queued ahead of it.

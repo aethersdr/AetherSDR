@@ -3713,9 +3713,20 @@ void producerCwxQueue()
           "scoped CW text retains its original producer through queued handoff");
     const qsizetype before = f.commands.size();
     const TxCoordinator::Request competitor = f.radio.registerTxProducer().request();
+    QStringList refusals;
+    QObject::connect(&f.radio, &RadioModel::interlockNotificationRequested, &f.radio,
+        [&](const QString&, const QString& key, const QString&) { refusals << key; });
+    check(f.radio.cwTextHeldByOther(competitor) && !f.radio.cwTextHeldByOther(request),
+          "the CW text queue is busy for other senders only");
+    RigctlProtocol logger(&f.radio);
+    check(logger.handleLine(QStringLiteral("b OTHER")).contains(QStringLiteral("RPRT -9"))
+              && f.commands.size() == before,
+          "rigctld rejects CW text while another sender's is keying");
     check(!f.radio.requestProducerCwx(competitor, QStringLiteral("OTHER"))
               && !competitor.valid() && f.commands.size() == before,
           "another CW producer cannot replace or append to a live queue");
+    check(refusals.contains(QStringLiteral("cw-text-refused:busy")),
+          "a CW text refusal for a busy queue is announced");
     completion.finish();
     check(!queued.permitsDispatch(TxCoordinator::monotonicMs()),
           "scoped CW handoff completes only after its terminal writer returns");

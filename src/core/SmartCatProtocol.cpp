@@ -1094,7 +1094,13 @@ QString SmartCatProtocol::cmdKY(const QString& arg)
         if (!m_cwxRequest.valid()) {
             m_cwxRequest = m_txProducer.request();
         }
-        m_model->requestProducerCwx(m_cwxRequest, text);
+        const bool busy = m_model->cwTextHeldByOther(m_cwxRequest);
+        if (!m_model->requestProducerCwx(m_cwxRequest, text)) {
+            qCWarning(lcCat) << "SmartCAT: KY text was not sent";
+            if (busy) {
+                return "?;";
+            }
+        }
     }
     return {};
 }

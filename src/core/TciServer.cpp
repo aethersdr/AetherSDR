@@ -6554,7 +6554,12 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
     }
 
     const std::optional<TxCoordinator::Request> request = cwTextRequestFor(client.data(), message.input);
-    if (request && model->requestProducerCwx(*request, message.text) && self && client) {
+    if (!request) {
+        return;
+    }
+    if (!model->requestProducerCwx(*request, message.text)) {
+        qCWarning(lcCat) << "TCI: cw_msg from a client was not sent";
+    } else if (self && client) {
         noteCwTextAdmitted(client.data(), message.counts);
     }
 }
@@ -6605,7 +6610,9 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
             return;
         }
         const TciCwCounts before = cwCountsOf(*model);
-        if (model->requestProducerCwx(request, send.text) && server && client) {
+        if (!model->requestProducerCwx(request, send.text)) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb << "from a client was not sent";
+        } else if (server && client) {
             server->noteCwTextAdmitted(client.data(), before);
         }
     }, Qt::QueuedConnection);

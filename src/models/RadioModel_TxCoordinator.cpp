@@ -465,6 +465,13 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
         // Replacing another producer's latch/context would silently transfer
         // ownership; a new caller must submit fresh intent after it finishes.
         if (m_txCoordinator.hasOtherIntents(m_txOperation, previous, static_cast<unsigned>(activity))) {
+            if (activity == TxActivity::Cwx) {
+                qCWarning(lcProtocol) << "RadioModel: CW text refused — another sender's CW text is being sent";
+                const SliceModel* tx = txSlice();
+                emitInterlockNotification(tr("CW text refused: another sender's CW text is being sent."),
+                                          QStringLiteral("cw-text-refused:busy"),
+                                          tx ? tx->panId() : QString());
+            }
             return false;
         }
     }
@@ -1009,6 +1016,13 @@ TxCoordinator::Completion RadioModel::trackTxQueue(const TxCoordinator::Operatio
     });
 }
 
+
+bool RadioModel::cwTextHeldByOther(const TxCoordinator::Request& request) const
+{
+    return QThread::currentThread() == thread() && hasRadioSideCwKeyer() && !m_cwxModel.practiceMode()
+        && m_txCoordinator.hasOtherIntents(m_txOperation, m_txCoordinator.requestIntent(request),
+                                           static_cast<unsigned>(TxActivity::Cwx));
+}
 
 bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const QString& text,
                                    std::function<void()> onAdmitted, int macroIndex, bool live)

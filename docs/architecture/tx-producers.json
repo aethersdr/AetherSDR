@@ -19,6 +19,7 @@
     "canBindGrantedPtt",
     "captureDaxTxMedia",
     "captureTxMedia",
+    "cwTextHeldByOther",
     "cwxTextFrom",
     "noteDaxTxInput",
     "noteTxInputReleased",
@@ -105,6 +106,7 @@
       ],
       "calls": [
         "abortProducerCwx",
+        "cwTextHeldByOther",
         "noteTxInputReleased",
         "requestProducerCwx",
         "setProducerTransmit",
@@ -146,6 +148,7 @@
       ],
       "calls": [
         "abortProducerCwx",
+        "cwTextHeldByOther",
         "noteTxInputReleased",
         "requestProducerCwx",
         "setProducerTransmit"
