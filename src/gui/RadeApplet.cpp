@@ -49,7 +49,6 @@ RadeApplet::RadeApplet(QWidget* parent)
         statusRow->setSpacing(4);
 
         m_statusLabel = new QLabel;
-        m_statusLabel->setAccessibleName(tr("RADE status"));
         m_statusLabel->setTextFormat(Qt::RichText);
         ThemeManager::instance().applyStyleSheet(m_statusLabel,
             "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
