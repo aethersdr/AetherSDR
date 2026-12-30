@@ -2992,7 +2992,7 @@ QWidget* RadioSetupDialog::buildTxTab()
             edit->setAccessibleName(tr("TX Off Delay (milliseconds)"));
             const QString tip = tr(
                 "Keeps transmitting this many ms (0-%1) after you release PTT in "
-                "voice modes, so the end of your last word is not cut off. 0 = off.\n"
+                "voice modes, to give the end of your last word time to go out. 0 = off.\n"
                 "With the PC mic, your mic stays live for the first %2 ms and the rest "
                 "of the delay is silent.\n"
                 "With a mic on the radio (MIC, BAL, LINE, ACC), AetherSDR cannot mute it: "

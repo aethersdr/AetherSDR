@@ -121,11 +121,15 @@ DAX, CAT or WSPR) with the PC mic in a voice mode, the hold becomes
 
 `max(off delay, min(off delay, 300 ms) + tail)`
 
-capped at 200 ms of tail. The mic is silent once the operator's own part is over,
-at once when there is none: `AudioEngine::setTxMicHeld()` zeroes the captured
-audio ahead of the chain, which flushes the stage. A Quindar outro follows the
-hold. A second press drops the hold and gives the mic back; the radio never
-unkeyed.
+capped at 200 ms of tail. The tail covers this stage only. On a Hermes-Lite 2 the
+backend's own microphone-to-EP2 delay (about 96 ms, measured against hpsdrsim) is
+not held for, with the stage on or off; the user guide tells operators to set a
+100 ms off delay when the last word is cut.
+
+The mic is silent once the operator's own part is over, at once when there is
+none: `AudioEngine::setTxMicHeld()` zeroes the captured audio ahead of the
+chain, which flushes the stage. A Quindar outro follows the hold. A second press
+drops the hold and gives the mic back; the radio never unkeyed.
 
 Every local stop cancels the hold and unkeys in the same call
 (`cancelPttRelease()`). The rest of this holds only for a hold that carries a

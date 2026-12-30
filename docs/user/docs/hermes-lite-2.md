@@ -205,6 +205,23 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 
 > **Upgrading from an older version:** the transmit queue adds about 43 ms of audio delay and can discard about 43 ms more audio when you release PTT. The shorter voice filter partly offsets the start delay: one HL2 tone measurement showed about 12 ms more leading silence overall. Allow the audio to finish before releasing PTT; external digital-mode timing must accommodate the queue delay.
 
+### Releasing PTT
+
+AetherSDR prepares an HL2's transmit audio on your computer, and with the PC mic
+that audio runs about 0.1 s behind your voice. When you release PTT, the radio
+unkeys at once and about the last 90 ms of your voice is not sent. This happens
+with [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) on or off:
+AetherSDR holds transmit about 60 ms longer while AetherVoice is working, but
+that covers only the delay AetherVoice adds.
+
+If the end of your last word is cut, set **TX Off Delay (ms):** in
+**Settings → Radio Setup... → Transmit** to **100**. In a test with a simulated
+HL2, that kept the radio keyed long enough for the audio already in AetherSDR to
+go out, with AetherVoice on and off. A microphone or sound system that adds its own
+delay can need more. Your PC mic stays live during the 100 ms. The setting
+applies to voice modes and to PTT that AetherSDR handles, and to every radio you
+use on this computer; see [TX off delay](./tx-controls.md#tx-off-delay).
+
 ## TX proc: the radio's voice stages
 
 The HL2's modulator has voice stages of its own. The **TX proc** applet appears in the applet panel when an HL2 is connected. Every stage is off until you switch it on, so an HL2 transmits as before until you do.
@@ -288,7 +305,7 @@ AetherSDR remembers **PureSignal** on or off, **Auto**, **Auto-attenuate feedbac
 - The status-bar **CWX**, **DVK** and **FDX** toggles are hidden: the HL2 has no radio-side CW text keyer, voice keyer or full duplex. rigctld CW text is keyed by AetherSDR instead.
 - FM repeater duplex and CTCSS encode.
 - Line out and headphone controls: the **Line Out:** and **Headphone:** rows under **Settings → Radio Setup... → Audio → Radio Audio Outputs** are dimmed. A codec board's speaker level is under **HL2 Hardware**.
-- Transmit timings. The fields under **Settings → Radio Setup... → Transmit → Timings (in ms)** are dimmed: "Unavailable: this radio does not accept transmit timings from here. No delay or timeout set here is applied." The transmit time-out that applies is **Transmit time-out (this computer)** on the same page; see [Transmit time-out](./tx-controls.md#transmit-time-out).
+- Transmit timings. The fields under **Settings → Radio Setup... → Transmit → Timings (in ms)** (other than **TX Off Delay (ms):**, which AetherSDR applies itself) are dimmed: "Unavailable: this radio does not accept transmit timings from here. No delay or timeout set here is applied." The transmit time-out that applies is **Transmit time-out (this computer)** on the same page; see [Transmit time-out](./tx-controls.md#transmit-time-out).
 - Controls the HL2 cannot honor are dimmed with their reason, or refuse with a notice.
 
 ## Troubleshooting
