@@ -46,6 +46,8 @@ public:
     const PathReportFile& file() const { return m_file; }
     // Deletes the saved history; collection goes on if it is on.
     QFuture<bool> deleteHistory();
+    // Emits historyChanged(0) if another running copy of the app deleted it.
+    void lookForDeletion();
     // What the forecast may learn from the saved history, also while collection
     // is off. Only collected reports ever change the file.
     QFuture<PathReportHistory::Known> forecastHistory(double ownLat, double ownLon,
@@ -57,7 +59,8 @@ public:
 
 signals:
     void enabledChanged(bool enabled);
-    // The hour of the new report, since the Unix epoch; 0 for a new callsign.
+    // The hour of the new report, since the Unix epoch; 0 for a new callsign
+    // or a deletion.
     void historyChanged(qint64 hour);
     void fileChanged();  // saving began to fail or to work, or a file was kept aside
 
@@ -77,6 +80,7 @@ private:
     QTimer m_saveTimer;
     QTimer m_minuteTimer;
     QTimer m_pruneTimer;  // also while collection is off
+    std::optional<qint64> m_deletion;  // the last one seen
     QString m_callsign;
     bool m_enabled{false};
     bool m_transmitting{false};

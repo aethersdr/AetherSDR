@@ -29,8 +29,11 @@ public:
     // reading the history never changes the file.
     QFuture<PathReportFile> save();
     // Deletes what is past its time from disk, whether or not anything is
-    // collected, and says what is wrong with the file, if anything.
+    // collected, and says what is wrong with the file, if anything. Reads none
+    // of the reports.
     QFuture<PathReportFile> check();
+    // A number that changes when any running copy of the app deletes the history.
+    QFuture<qint64> deletion();
     // Deletes everything saved so far; false if a file could not be removed.
     QFuture<bool> clear();
     // See PathReportStore::forecastHistory(). An empty callsign means the one in

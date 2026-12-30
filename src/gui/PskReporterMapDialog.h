@@ -50,8 +50,6 @@ public:
                          PathForecastLayerModel* pathForecast, QWidget* parent = nullptr);
     ~PskReporterMapDialog() override;
 
-    // Shows the opt-in for the path forecast's report history.
-
     // Every way the window closes ends here: the close button and the window
     // manager (through QDialog::closeEvent()), Escape and Ctrl+W (through
     // reject(), which sends no close event), and MainWindow quitting. Public,

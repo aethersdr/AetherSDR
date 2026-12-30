@@ -9,9 +9,9 @@
 #include <map>
 #include <optional>
 
-struct sqlite3;
-
 namespace AetherSDR {
+
+class SqliteFile;
 
 enum class PathReportDirection {
     HeardByFar = 0,  // the far station reported the operator
@@ -69,8 +69,8 @@ struct PathHourActivity {
 struct PathReportFile {
     enum class State { Good, Damaged, Unreadable, Newer };
 
-    State state{State::Good};  // as it was loaded
-    QString keptAs;            // the name a damaged file now has
+    State state{State::Good};  // of the file in use
+    QString keptAs;            // the name of a damaged file that a new one replaced
     bool saveFailed{false};    // the last save
 
     bool operator==(const PathReportFile&) const = default;
@@ -81,7 +81,9 @@ struct PathReportFile {
 // The reports are kept in memory, and saved in an SQLite file of their own. The
 // file is open only during a call, and a save adds only what was newly observed,
 // so two running copies of the app can share it. Each deletion gets a number in
-// the file: a copy that finds a new one drops what it knew from before.
+// the file. A copy looks at it before it takes anything in, so what it holds
+// when it finds a new number is from before that deletion, and is dropped. No
+// clock can tell: reports carry the time of their signal, not of their arrival.
 class PathReportStore {
 public:
     enum class AddResult { Rejected, Duplicate, Merged, Added };
@@ -104,15 +106,18 @@ public:
     bool addCoverage(const PathCoverage& coverage, qint64 nowEpochSeconds);
     void prune(qint64 nowEpochSeconds);
     // Deletes the history from memory and from disk, damaged copies included.
-    bool clear(qint64 nowEpochSeconds, QString* error = nullptr);
+    bool clear(QString* error = nullptr);
     int size() const { return static_cast<int>(m_records.size()); }
 
     // Adds what is saved. A missing file is an empty history. A file that returns
     // false is never overwritten: the next save() first renames a damaged one,
     // and fails if it cannot be read or is from a newer version.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
+    // Before load(): what is wrong with the file, as far as its header tells.
+    void inspectFile(QString* error = nullptr);
     // Notices that another copy of the app deleted the history.
     void refresh();
+    qint64 deletion() const { return m_deletion; }  // the last one known; 0: none
     // Deletes what is past its time from disk, reports and damaged files alike.
     // Needs no load(), and leaves a file without old rows as it is.
     bool pruneFiles(qint64 nowEpochSeconds, QString* error = nullptr);
@@ -156,12 +161,6 @@ private:
         std::optional<int> bestSnrDb;
     };
 
-    // One minute of a record: a deletion may fall within its hour.
-    struct ReportKey {
-        Key key;
-        int minute{0};
-        bool operator<(const ReportKey& other) const;
-    };
     struct CoverageKey {
         qint64 hour{0};
         int kind{0};
@@ -177,12 +176,12 @@ private:
     AddResult merge(const Key& key, const Value& value);
     bool inRange(qint64 epochSeconds, qint64 nowEpochSeconds) const;
     PathReportFile::State read(QString* error);
-    bool readRows(sqlite3* db);
-    // False if the file cannot say. Drops what a deletion covers.
-    bool reconcile(sqlite3* db, bool* deleted);
+    bool readRows(SqliteFile& db);
+    // False if the file cannot say. Drops everything if there was a deletion.
+    bool reconcile(SqliteFile& db);
     bool write(QString* error);
     bool recover(QString* error);
-    bool writeRows(sqlite3* db) const;
+    bool writeRows(SqliteFile& db) const;
     QStringList damagedFiles() const;
     bool keepAside(QString* error);
     template <typename Visitor>
@@ -193,10 +192,12 @@ private:
     int m_retentionDays;
     int m_maxRecords;
     std::map<Key, Value> m_records;
-    std::map<ReportKey, Value> m_unsavedReports;  // only what was newly observed
+    std::map<Key, Value> m_unsavedReports;  // only what was newly observed
     std::map<CoverageKey, quint64> m_unsavedCoverage;  // minutes, as in Value
     bool m_rewrite{false};   // the file was damaged: save every record again
-    qint64 m_deletion{0};    // the last one this copy knows; 0: none
+    bool m_loaded{false};
+    bool m_reread{false};    // what is in memory lacks the rows of the file
+    qint64 m_deletion{0};
     qint64 m_firstHour{0};   // older ones go; set by prune()
     QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
     QHash<QString, QString> m_modes;  // likewise

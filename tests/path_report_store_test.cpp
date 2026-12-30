@@ -1,10 +1,10 @@
 #include "TestSettingsProfile.h"
 #include "core/PathReportStore.h"
+#include "core/SqliteFile.h"
 
 #include <QFile>
 #include <QtTest>
 
-#include <sqlite3.h>
 
 #include <cmath>
 #include <limits>
@@ -34,20 +34,17 @@ void writeFile(const QString& path, const QByteArray& bytes)
 // Runs SQL on the file and returns the first column of the first row.
 QString sql(const QString& path, const char* text)
 {
-    sqlite3* db = nullptr;
-    QString first;
-    const auto take = [](void* out, int, char** columns, char**) {
-        if (static_cast<QString*>(out)->isNull()) {
-            *static_cast<QString*>(out) = QString::fromUtf8(columns[0] ? columns[0] : "NULL");
-        }
-        return 0;
-    };
-    if (sqlite3_open(path.toUtf8().constData(), &db) != SQLITE_OK
-        || sqlite3_exec(db, text, take, &first, nullptr) != SQLITE_OK) {
-        first = QStringLiteral("error: ") + QString::fromUtf8(sqlite3_errmsg(db));
+    SqliteFile db(path, SqliteFile::Mode::CreateIfMissing);
+    SqliteStatement statement(db, text);
+    switch (statement.step()) {
+    case SqliteStatement::Step::Row:
+        return statement.text(0);
+    case SqliteStatement::Step::Done:
+        return {};
+    case SqliteStatement::Step::Failed:
+        break;
     }
-    sqlite3_close(db);
-    return first;
+    return QStringLiteral("error: ") + db.error();
 }
 
 QByteArray contents(const QString& path)
@@ -264,41 +261,74 @@ private slots:
         QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("2"));
     }
 
+    void aDeletionReachesOtherCopiesOfTheApp_data()
+    {
+        // Seconds from the deletion to the time that reports carry: the arrival
+        // counts, not that time.
+        QTest::addColumn<int>("before");
+        QTest::addColumn<int>("after");
+        QTest::newRow("a minute apart") << -60 << 60;
+        QTest::newRow("within one minute") << 0 << 20;
+        QTest::newRow("sender's clock ahead") << 300 << 20;
+        QTest::newRow("sender's clock behind") << -20 << -300;
+    }
+
     void aDeletionReachesOtherCopiesOfTheApp()
     {
-        const QString path = m_dir.filePath("generation.db");
-        const auto heard = [](qint64 when, int snr) {
-            PathReport made = report(when);
+        QFETCH(int, before);
+        QFETCH(int, after);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("generation.db");
+        const auto take = [](PathReportStore& store, int offset, int snr) {
+            PathReport made = report(kNow + offset);
             made.snrDb = snr;
-            return made;
-        };
-        const auto connected = [](qint64 when) {
-            return PathCoverage{QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0, {}, when};
+            store.addReport(made, kNow);
+            QVERIFY(store.addCoverage({QStringLiteral("Q0AAA"), PathCoverage::Kind::Connected, 0,
+                                       {}, kNow + offset}, kNow));
         };
         PathReportStore first(path);
-        first.addReport(heard(kNow, -10), kNow);
+        take(first, before, -10);
         QVERIFY(first.save());
         PathReportStore second(path);
-        QVERIFY(second.load(kNow));
-        second.addReport(report(kNow, QStringLiteral("Q9PEND")), kNow);
-        second.addCoverage(connected(kNow), kNow);
         PathReportStore reader(path);
-        QVERIFY(reader.load(kNow));
+        QVERIFY(second.load(kNow) && reader.load(kNow));
+        take(second, before, -5);
+        QCOMPARE(reader.size(), 1);
 
-        QVERIFY(first.clear(kNow));
-        second.addReport(heard(kNow + 60, -23), kNow + 60);
-        second.addCoverage(connected(kNow + 60), kNow + 60);
+        QVERIFY(first.clear());
+        reader.refresh();
+        QCOMPARE(reader.size(), 0);
+        PathReportStore idle(path);  // saves what it took in before the deletion
+        QVERIFY(idle.load(kNow));
+        take(idle, before, -5);
+        QVERIFY(first.clear());
+        QVERIFY(idle.save());
+        QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("0"));
+        QCOMPARE(sql(path, "SELECT count(*) FROM coverage"), QStringLiteral("0"));
+
+        take(second, after, -23);
         QVERIFY(second.save());
+        QCOMPARE(second.size(), 1);
         QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("1"));
         QCOMPARE(sql(path, "SELECT snr FROM reports"), QStringLiteral("-23"));
         QCOMPARE(sql(path, "SELECT minutes & (minutes - 1) FROM reports"), QStringLiteral("0"));
         QCOMPARE(sql(path, "SELECT minutes & (minutes - 1) FROM coverage"), QStringLiteral("0"));
-        QCOMPARE(second.size(), 1);
+    }
 
-        QCOMPARE(reader.size(), 1);
-        QVERIFY(first.clear(kNow + 120));
-        reader.refresh();
-        QCOMPARE(reader.size(), 0);
+    void aDeletionReachesACopyThatRepairedTheFile()
+    {
+        const QString path = m_dir.filePath("repaired.db");
+        writeFile(path, "no database at all");
+        PathReportStore first(path);
+        QVERIFY(!first.load(kNow));
+        first.addReport(report(kNow), kNow);
+        QVERIFY(first.save());
+        QCOMPARE(first.file().state, PathReportFile::State::Good);
+        QVERIFY(!first.file().keptAs.isEmpty());
+        PathReportStore second(path);
+        QVERIFY(second.load(kNow) && second.clear());
+        first.refresh();
+        QCOMPARE(first.size(), 0);
     }
 
     void twoCopiesRepairOneDamagedFile()
@@ -376,7 +406,7 @@ private slots:
         QVERIFY(store.save());
         QVERIFY(contents(path).contains("Q9SECRET"));
         store.addReport(report(kNow), kNow);
-        QVERIFY(store.clear(kNow));
+        QVERIFY(store.clear());
         QCOMPARE(store.size(), 0);
         QVERIFY(!store.hasUnsaved());
         QVERIFY(!contents(path).contains("Q9SECRET") && !contents(path).contains("Q0AAA"));
@@ -390,7 +420,7 @@ private slots:
 
         writeFile(path, "no database at all");
         QVERIFY(!store.load(kNow));
-        QVERIFY(store.clear(kNow));
+        QVERIFY(store.clear());
         QVERIFY(!contents(path).contains("no database"));
         QCOMPARE(sql(path, "SELECT count(*) FROM reports"), QStringLiteral("0"));
         QCOMPARE(store.file(), PathReportFile{});

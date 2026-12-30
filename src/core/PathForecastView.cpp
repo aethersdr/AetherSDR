@@ -194,13 +194,10 @@ QString PathForecastText::file(const PathReportFile& file)
 {
     switch (file.state) {
     case PathReportFile::State::Damaged: {
-        const QString what = tr("Your saved report history is damaged and is not used.");
-        const QString kept = file.keptAs.isEmpty()
-            ? tr("The file is left as it is.")
-            : tr("The file is kept as %1, and a new history was started.").arg(file.keptAs);
-        return what + QLatin1Char(' ') + kept
-            + (file.saveFailed ? QLatin1Char(' ') + tr("New reports could not be saved.")
-                               : QString());
+        const QString what = tr("Your saved report history is damaged and is not used. The file "
+                                "is left as it is.");
+        return file.saveFailed ? what + QLatin1Char(' ') + tr("New reports could not be saved.")
+                               : what;
     }
     case PathReportFile::State::Unreadable:
         return tr("Your saved report history could not be read. The file is left as it is, and "
@@ -211,7 +208,15 @@ QString PathForecastText::file(const PathReportFile& file)
     case PathReportFile::State::Good:
         break;
     }
-    return file.saveFailed ? tr("New reports could not be saved.") : QString();
+    QStringList sentences;
+    if (!file.keptAs.isEmpty()) {
+        sentences << tr("Your saved report history was damaged. The file is kept as %1, and a new "
+                        "history was started.").arg(file.keptAs);
+    }
+    if (file.saveFailed) {
+        sentences << tr("New reports could not be saved.");
+    }
+    return sentences.join(QLatin1Char(' '));
 }
 
 QString PathForecastText::learning(const PathForecastLearning& learning, qint64 issueHour)

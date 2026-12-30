@@ -15731,6 +15731,7 @@ add_test(NAME path_forecast_model_test COMMAND path_forecast_model_test)
 add_executable(path_report_store_test
     tests/path_report_store_test.cpp
     src/core/PathReportStore.cpp
+    src/core/SettingsDatabase.cpp
     src/core/SettingsPaths.cpp
 )
 target_include_directories(path_report_store_test PRIVATE src tests)
@@ -15741,7 +15742,7 @@ add_test(NAME path_report_store_test COMMAND path_report_store_test)
 # The opt-in collector: off by default, own signal only, choice persisted.
 add_executable(path_report_collector_test tests/path_report_collector_test.cpp)
 target_include_directories(path_report_collector_test PRIVATE src tests)
-target_link_libraries(path_report_collector_test PRIVATE aethercore aether_sqlite3 Qt6::Core Qt6::Test)
+target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
 
 # The history file's own thread: order, saving at the end, damaged files (NO sockets).

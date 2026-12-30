@@ -64,8 +64,18 @@ QFuture<PathReportFile> PathReportHistory::check()
         if (!m_store.pruneFiles(QDateTime::currentSecsSinceEpoch(), &error)) {
             qCWarning(lcPathReportFile) << "could not delete old reports:" << error;
         }
-        load();
+        if (!m_loaded) {
+            m_store.inspectFile(&error);
+        }
         return m_store.file();
+    });
+}
+
+QFuture<qint64> PathReportHistory::deletion()
+{
+    return post([this] {
+        m_store.refresh();
+        return m_store.deletion();
     });
 }
 
@@ -73,7 +83,7 @@ QFuture<bool> PathReportHistory::clear()
 {
     return post([this] {
         QString error;
-        const bool cleared = m_store.clear(QDateTime::currentSecsSinceEpoch(), &error);
+        const bool cleared = m_store.clear(&error);
         if (!cleared) {
             qCWarning(lcPathReportFile) << "could not delete the report history:" << error;
         }

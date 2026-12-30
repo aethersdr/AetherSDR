@@ -90,6 +90,7 @@ PathForecastLayerModel::PathForecastLayerModel(RadioModel* radio, const QString&
         if (currentHour() != m_issueHour) {
             startForecast();
         }
+        m_collector->lookForDeletion();
     });
     m_historyTimer.setSingleShot(true);
     m_historyTimer.setInterval(kHistorySettle);

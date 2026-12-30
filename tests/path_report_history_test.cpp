@@ -104,7 +104,7 @@ private slots:
             history.add(report(1, m_now), m_now);
             file = history.save().result();
         }
-        QCOMPARE(file.state, state);
+        QCOMPARE(file.state, PathReportFile::State::Good);
         QVERIFY(!file.saveFailed && !file.keptAs.isEmpty());
         QCOMPARE(files().size(), 2);
         QVERIFY(contents(m_dir->filePath(file.keptAs)) == bytes);

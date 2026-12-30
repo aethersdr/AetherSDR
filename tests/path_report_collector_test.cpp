@@ -3,6 +3,7 @@
 #include "core/AppSettings.h"
 #include "core/PathReportCollector.h"
 #include "core/PskReporterClient.h"
+#include "core/SqliteFile.h"
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -10,8 +11,6 @@
 #include <QDateTime>
 #include <QFile>
 #include <QTemporaryDir>
-
-#include <sqlite3.h>
 
 #include <cstdio>
 #include <utility>
@@ -188,20 +187,22 @@ int main(int argc, char** argv)
         collector.setTransmitting(false);
     }
     {
-        sqlite3* db = nullptr;
+        SqliteFile db(live, SqliteFile::Mode::Existing);
         QString rows;
-        const auto take = [](void* out, int, char** columns, char**) {
-            *static_cast<QString*>(out) += QString::fromUtf8(columns[0]) + QLatin1Char(';');
-            return 0;
+        const auto read = [&db, &rows](const char* sql) {
+            SqliteStatement select(db, sql);
+            auto step = select.step();
+            for (; step == SqliteStatement::Step::Row; step = select.step()) {
+                rows += select.text(0) + QLatin1Char(';');
+            }
+            return step == SqliteStatement::Step::Done;
         };
-        const bool read = sqlite3_open(live.toUtf8().constData(), &db) == SQLITE_OK
-            && sqlite3_exec(db, "SELECT band || ' ' || direction || ' ' || own_call || ' ' ||"
-                                " far_call || ' ' || mode || ' ' || snr || ' ' || locator"
-                                " FROM reports ORDER BY mode", take, &rows, nullptr) == SQLITE_OK
-            && sqlite3_exec(db, "SELECT DISTINCT kind || ' ' || band || ' ' || own_call || ' ' ||"
-                                " mode FROM coverage", take, &rows, nullptr) == SQLITE_OK;
-        sqlite3_close(db);
-        check(read && rows == QStringLiteral("20 0 Q0AAA Q1AAA FT4 -5 IO91WM;"
+        const bool complete =
+            read("SELECT band || ' ' || direction || ' ' || own_call || ' ' || far_call || ' ' ||"
+                 " mode || ' ' || snr || ' ' || locator FROM reports ORDER BY mode")
+            && read("SELECT DISTINCT kind || ' ' || band || ' ' || own_call || ' ' || mode"
+                    " FROM coverage");
+        check(complete && rows == QStringLiteral("20 0 Q0AAA Q1AAA FT4 -5 IO91WM;"
                                              "20 0 Q0AAA Q1AAA FT8 -5 IO91WM;1 20 Q0AAA DIGU;"),
               "reports and transmissions reach the file, and an unconnected feed is not claimed");
     }
@@ -229,10 +230,7 @@ int main(int argc, char** argv)
     // ---- a file this version cannot use --------------------------------------
     {
         const QString newer = dir.filePath(QStringLiteral("newer.db"));
-        sqlite3* db = nullptr;
-        sqlite3_open(newer.toUtf8().constData(), &db);
-        sqlite3_exec(db, "PRAGMA user_version=99", nullptr, nullptr, nullptr);
-        sqlite3_close(db);
+        SqliteFile(newer, SqliteFile::Mode::CreateIfMissing).exec("PRAGMA user_version=99");
         PathReportCollector off(newer);
         int told = 0;
         QObject::connect(&off, &PathReportCollector::fileChanged, [&told] { ++told; });
@@ -248,6 +246,23 @@ int main(int argc, char** argv)
         off.deleteHistory();
         check(waitFor(2) && off.file() == PathReportFile{},
               "deleting it takes the warning back");
+
+        int deletions = 0;
+        QObject::connect(&off, &PathReportCollector::historyChanged,
+                         [&deletions](qint64 hour) { deletions += hour == 0; });
+        const auto look = [&] {
+            deletions = 0;
+            off.lookForDeletion();
+            for (int i = 0; i < 20; ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                QThread::msleep(5);
+            }
+            return deletions;
+        };
+        look();
+        check(look() == 0, "a deletion is told once");
+        PathReportStore(newer).clear();
+        check(look() == 1, "the deletion by another copy of the app is noticed");
     }
 
     // ---- kept reports while collection is off --------------------------------

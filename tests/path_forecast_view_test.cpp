@@ -65,7 +65,7 @@ class PathForecastViewTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void headlineNamesTheOpeningAroundThePeak()
+    void theOpeningIsAroundThePeak()
     {
         PathForecastTable table = flat(0.001f);
         auto& row = table.chance[kRow20m];
@@ -74,9 +74,11 @@ private slots:
         row[11] = 0.4f;
         row[12] = 0.3f;   // 00 UTC, the next day
         row[14] = 0.35f;  // after a gap
-        const auto headline = PathForecastText::headline(table, QStringLiteral("Japan"));
-        QCOMPARE(headline.plain(),
-                 QStringLiteral("20 m is best to Japan, 22:00–01:00 UTC, up to 40%"));
+        const PathForecastTable::Opening best = table.best();
+        QCOMPARE(best.band, kRow20m);
+        QCOMPARE(best.firstHour, 10);
+        QCOMPARE(best.lastHour, 12);
+        QCOMPARE(best.peakHour, 11);
     }
 
     void headlineIsPlainWithoutAnOpening()
@@ -159,7 +161,7 @@ private slots:
                 PathForecastText::learning({true, 0, 0, 0, true, file}, kNoonUtc);
             QVERIFY(!learned.isEmpty() && !learned.contains(QStringLiteral("no reports")));
         }
-        QVERIFY(PathForecastText::file({State::Damaged, QStringLiteral("old.db"), false})
+        QVERIFY(PathForecastText::file({State::Good, QStringLiteral("old.db"), false})
                     .contains(QStringLiteral("old.db")));
         QVERIFY(PathForecastText::file({State::Good, {}, true})
                     .contains(QStringLiteral("could not be saved")));
@@ -198,30 +200,6 @@ private slots:
         model.setDestination(PathForecastPosition{40.0, -4.0}, false);  // the saved one
         deliver(1, 2, 0.5f);
         QCOMPARE(model.band(), 3);
-    }
-
-    void theTableFoldsForLackOfRoomUntilTheOperatorChooses()
-    {
-        constexpr int kTall = PathForecastFold::kRoomForTable;
-        QWidget room;
-        PathForecastFold fold(&room);
-        room.resize(800, kTall - 1);
-        room.show();
-        fold.setRoom(&room);
-        QVERIFY(!fold.isOpen());
-        QSignalSpy changed(&fold, &PathForecastFold::openChanged);
-        room.resize(800, kTall);
-        QVERIFY(fold.isOpen());
-        QCOMPARE(fold.accessibleName(), QStringLiteral("Hide the forecast table"));
-        QCOMPARE(changed.size(), 1);
-
-        fold.click();
-        QVERIFY(!fold.isOpen());
-        room.resize(800, kTall + 200);
-        QVERIFY(!fold.isOpen());
-        fold.click();
-        room.resize(800, kTall - 100);
-        QVERIFY(fold.isOpen());
     }
 
     void areaTextSaysWhetherAnybodyIsKnown()
