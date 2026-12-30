@@ -774,6 +774,11 @@ void TxChainSettingsTest::theLastWordAirsInsideTheHoldAndNothingAfterIt()
     engine.setTxVoiceMode(true);
     engine.clientCfcTx()->setEnabled(fftSize > 0);
     engine.clientCfcTx()->setFftSize(std::max(fftSize, 2048));
+    // The whole delay, without gains: the defaults hold back a steady tone.
+    engine.clientCfcTx()->setBands({{200.0f, 0.0f, 0.0f}, {4000.0f, 0.0f, 0.0f}});
+    engine.clientCfcTx()->setPrecompDb(0.0f);
+    engine.clientCfcTx()->setPostEqEnabled(false);
+    engine.clientCfcTx()->setPostGainDb(0.0f);
     engine.clientCfcTx()->reset();
     engine.setClientClarityTxEnabled(aetherVoice);
     engine.setClientClarityTxPercent(0);  // the whole delay, without the test network's gains
@@ -1045,7 +1050,7 @@ void TxChainSettingsTest::cfcSettingsRejectMalformedAndClampRanges()
     ClientCfc* cfc = engine.clientCfcTx();
     QCOMPARE(cfc->fftSize(), ClientCfc::kMaxFftSize);
     QCOMPARE(cfc->precompDb(), ClientCfc::kMaxPrecompDb);
-    QCOMPARE(cfc->postGainDb(), -ClientCfc::kMaxPostGainDb);
+    QCOMPARE(cfc->postGainDb(), ClientCfc::kMinPostGainDb);
     QVERIFY(!cfc->isEnabled());  // "yes" is not a bool
     const std::vector<ClientCfc::Band> expected{{ClientCfc::kMinHz, ClientCfc::kMaxCompDb, -ClientCfc::kMaxEqDb},
                                                 {ClientCfc::kMaxHz, 0.0f, ClientCfc::kMaxEqDb}};
@@ -1055,6 +1060,14 @@ void TxChainSettingsTest::cfcSettingsRejectMalformedAndClampRanges()
     AppSettings::instance().setValue("ClientCfcTx", QStringLiteral(R"({"fftSize":1024})"));
     AudioEngine older;
     QCOMPARE(older.clientCfcTx()->fftSize(), 2048);
+
+    // The ends of the narrower ranges before Pre-comp 36 and Post -40 dB.
+    AppSettings::instance().setValue(
+        "ClientCfcTx", QStringLiteral(R"({"precompDb":20,"postGainDb":-20,"postEq":false})"));
+    AudioEngine narrower;
+    QCOMPARE(narrower.clientCfcTx()->precompDb(), 20.0f);
+    QCOMPARE(narrower.clientCfcTx()->postGainDb(), -20.0f);
+    QVERIFY(!narrower.clientCfcTx()->postEqEnabled());
 }
 
 int main(int argc, char** argv)

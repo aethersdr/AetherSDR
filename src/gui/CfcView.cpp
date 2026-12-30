@@ -3,6 +3,7 @@
 #include "core/ThemeManager.h"
 
 #include <QFontMetricsF>
+#include <QLineF>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QResizeEvent>
@@ -143,9 +144,8 @@ double CfcView::limitDb(double hz) const
 
 double CfcView::quietDb(double hz) const
 {
-    const double after = m_set.postEq ? static_cast<double>(m_set.postDb)
-            + m_curve->interpolate(hz, ClientCfcCurveWidget::Curve::PostEq)
-                                      : 0.0;
+    const double after = static_cast<double>(m_set.postDb)
+        + (m_set.postEq ? m_curve->interpolate(hz, ClientCfcCurveWidget::Curve::PostEq) : 0.0);
     return after - limitDb(hz);
 }
 
@@ -410,14 +410,21 @@ void CfcView::paintLive(QPainter& p, const Palette& c)
         QLinearGradient light(0.0, f.top(), 0.0, f.bottom());
         light.setColorAt(0.0, withAlpha(c.accent, 0.5));
         light.setColorAt(1.0, withAlpha(c.accent, 0.1));
-        between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
+                between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
         between(in, kept, withAlpha(c.peak, 0.85));
-        p.setPen(QPen(withAlpha(c.accent, 0.9), 1.2));
-        p.drawPolyline(kept);
-        p.setPen(QPen(withAlpha(c.bright, 0.18), 5.0));
-        p.drawPolyline(out);
-        p.setPen(QPen(c.bright, 2.0));
-        p.drawPolyline(out);
+        // Line by line: one stroke along a spectrum's many points costs several
+        // times as much. Opaque, so that the joints don't show.
+        const auto trace = [&p](const QPolygonF& points, const QColor& color, double width) {
+            QList<QLineF> lines;
+            lines.reserve(points.size());
+            for (qsizetype i = 1; i < points.size(); ++i) {
+                lines << QLineF(points[i - 1], points[i]);
+            }
+            p.setPen(QPen(color, width, Qt::SolidLine, Qt::SquareCap));
+            p.drawLines(lines);
+        };
+        trace(kept, c.accent, 1.2);
+        trace(out, c.bright, 2.0);
     }
     QPen dashes(withAlpha(lit ? c.ink : c.muted, 0.9), 1.3);
     dashes.setDashPattern({4.0, 3.0});

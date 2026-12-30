@@ -147,28 +147,33 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     // In the order the voice meets them.
     auto* row = new QHBoxLayout;
     row->setSpacing(6);
-    const auto makeKnob = [](const QString& label, float lo, float hi) {
+    const auto makeKnob = [](const QString& label, float lo, float hi, float reset) {
         auto* k = new LightKnob(label);
         k->setMinimumWidth(60);
         k->setMaximumWidth(80);
         k->setCenterLabelMode(true);
         k->setRange(lo, hi);
-        k->setDefault(0.0f);
+        k->setDefault(reset);
         k->setValueFromNorm([lo, hi](float n) { return lo + n * (hi - lo); });
         k->setNormFromValue([lo, hi](float v) { return (v - lo) / (hi - lo); });
         k->setLabelFormat([](float v) { return QString::number(v, 'f', 1) + " dB"; });
         return k;
     };
-    m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb);
-    m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb);
+    m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb,
+                         ClientCfc::kDefaultPrecompDb);
     m_precomp->setToolTip(tr("Lowers the dashed line at every pitch alike, so that more of the voice "
                              "is held back"));
+    m_postGain = makeKnob(tr("Post"), ClientCfc::kMinPostGainDb, ClientCfc::kMaxPostGainDb,
+                          ClientCfc::kDefaultPostGainDb);
+    const QString postNote = tr("Gain after the compression and the post-EQ");
+    m_postGain->setToolTip(postNote);
+    m_postGain->setAccessibleDescription(postNote);
     m_postEq = new QPushButton(tr("Post-EQ"));
     m_postEq->setCheckable(true);
     m_postEq->setFixedHeight(22);
     stagelight::styleToggle(m_postEq);
     m_postEq->setMinimumWidth(64);
-    m_postEq->setToolTip(tr("Apply the post-EQ curve and the Post gain after compression"));
+    m_postEq->setToolTip(tr("Apply the post-EQ curve after compression"));
     row->addWidget(m_precomp);
     row->addWidget(m_postEq);
     row->addWidget(m_postGain);
@@ -296,12 +301,6 @@ void StripCfcPanel::syncControlsFromEngine()
         m_postEq->setChecked(cfc->postEqEnabled());
         m_fft->setValue(fftIndex(cfc->fftSize()));
     }
-    // Adjustable either way, so it can be set before Post-EQ is turned on.
-    const QString note = cfc->postEqEnabled()
-        ? tr("Gain after the post-EQ")
-        : tr("Gain after the post-EQ; takes effect when Post-EQ is on");
-    m_postGain->setToolTip(note);
-    m_postGain->setAccessibleDescription(note);
     updateFftLabel(cfc->fftSize());
     if (m_curve->selectedBand() < 0) {
         m_curve->setSelectedBand(0);
@@ -380,7 +379,7 @@ void StripCfcPanel::refreshPicture()
     m_view->syncSettings();
     refreshHold();
     m_precomp->setLit(on);
-    m_postGain->setLit(on && cfc->postEqEnabled());
+    m_postGain->setLit(on);
 }
 
 void StripCfcPanel::updateFftLabel(int fftSize)

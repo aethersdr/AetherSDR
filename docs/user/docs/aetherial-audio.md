@@ -373,11 +373,11 @@ move that band's threshold, and click a part to see its settings below, with
 the same number under **Held**.
 
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
-50 %, where it starts, the loudest syllables come down by a few dB, and at 100 %
-the bands work at their full settings. The settings it starts with keep the
-average loudness of ordinary speech about the same, so turning **Amount** up
-makes your voice more even, not louder. Quiet sounds come up a little, the high
-bands most. They suit a microphone that peaks around −6 dB.
+50 %, where it starts, loud and soft in each band come about 1 dB closer together,
+and at 100 % the bands work at their full settings. The settings it starts with
+keep the average loudness and the peaks of ordinary speech about the same, so
+turning **Amount** up makes your voice more even, not louder. Quiet sounds and
+room noise come up a little, by 1 to 2.5 dB at 50 %.
 
 | Control | Range | What it does |
 |---|---|---|
@@ -386,10 +386,10 @@ bands most. They suit a microphone that peaks around −6 dB.
 | **Low / Low-mid** | 80 to 500 Hz | Where the first band ends. Starts at 250 Hz |
 | **Low-mid / High-mid** | 400 to 2000 Hz | Starts at 900 Hz |
 | **High-mid / High** | 1500 to 5000 Hz | Starts at 2400 Hz, so the top band has work to do in an ordinary SSB filter. Raise it for eSSB |
-| **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress |
-| **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above |
-| **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go |
-| **Makeup** (per band) | −12 to +12 dB | The band's level after compression |
+| **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress. Starts at −38, −32, −40 and −46 dB, low to high |
+| **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above. Starts at 3:1 |
+| **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go. Starts at 30, 20, 12 and 8 ms, and 300, 220, 180 and 140 ms |
+| **Makeup** (per band) | −12 to +12 dB | The band's level after compression. Starts at 5.5, 5.5, 6 and 7 dB |
 | **Bypass** (per band) | On / Off | Leaves the band as it is |
 | **Solo** (per band) | On / Off | For listening only, see below |
 
@@ -401,7 +401,8 @@ set, and Multiband adds no delay.
 processed voice live, so press **REC**, talk, and listen with **PLAY**; nothing
 is transmitted. While a solo is on, a bright bar over the picture says so and the
 parts you don't hear go dark. If you do key up with a solo on, every band goes out
-all the same, and the picture says that instead. Solo ends when you leave the page, and it is never saved.
+all the same, and the picture says that instead. Solo ends when you leave the
+page, and it is never saved.
 
 **Pitfall:** makeup raises room noise along with your voice. Switch RN2 on ahead
 of it, and use the Compressor after it lightly, or leave it off.
@@ -423,24 +424,26 @@ found no gain, and CFC driven hard made speech harder to understand. If you use
 On a Hermes-Lite 2 the radio has its own CFC in **TX proc**. Only one of the two
 runs, never both (see [who runs each function](./hermes-lite-2.md)).
 
-The picture shows two curves over frequency. White is **compression** (filled
-points, 0 to 20 dB): how far quiet sound comes up at each pitch. Mint is
-**post-EQ** (hollow points, −20 to +20 dB, gray and dashed while Post-EQ is off).
-While you talk:
+The upper picture shows the result, low pitches left and high ones right:
 
-- **Cyan**, in the lower half, is your voice. It has its own scale, 60 dB from the
-  bottom to the 0 dB line.
-- The **pale light** above it is what the compression curve and **Pre-comp** make
-  of it. The 0 dB line is the ceiling: it does not get louder than that.
-- **Gold** hanging from the white curve is the part of the lift being held back
-  because your voice reached the ceiling there. The number is the most at any
-  pitch. No gold means the CFC is only lifting, like an equalizer.
+- **Cyan** is your voice going in, **mint** what comes out, on the same scale.
+- The **dashed line** is where holding back starts. What rises over it is held
+  back, in **gold**. Under it your voice is only moved up or down, so mint runs
+  beside cyan.
+- The line on top says the same in numbers: the most being held back right now at
+  any pitch, and how far quiet sound between 300 Hz and 3 kHz is moved.
+
+The two curves below set that. White is **compression** (filled points, 0 to
+20 dB): the higher it is at a pitch, the lower the dashed line above, and the more
+is held back there. **Pre-comp** brings the whole line down. Mint is **post-EQ**
+(hollow points, −20 to +20 dB, gray and dashed while Post-EQ is off): it turns what
+comes out up or down at each pitch, and **Post** does so at every pitch.
 
 - **Drag a point** to move its band in frequency, and that curve up or down.
   A band can't pass its neighbors.
 - **Double-click** empty space to add a band (up to ten); **right-click** a point
   and choose **Remove band** to remove one (at least two stay).
-- Under the picture, **Band** picks a band, and the fields beside it type its
+- Under the curves, **Band** picks a band, and the fields beside it type its
   values exactly. **+** adds a band and **−** removes the picked one, so
   everything here works from the keyboard too.
 
@@ -454,9 +457,9 @@ the curves are straight lines in frequency.
 | **Compression** (per band) | 0 to 20 dB | Compression at that frequency |
 | **Post-EQ** (per band) | −20 to +20 dB | Post-EQ at that frequency, applied after compression when **Post-EQ** is on |
 | **Frequency** (per band) | 10 to 9990 Hz | Where the band sits |
-| **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
-| **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default off |
-| **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
+| **Pre-comp** | 0 to 36 dB | Compression added at every frequency alike |
+| **Post-EQ** | On / Off | Applies the post-EQ curve after the compression. Off, the voice is brighter with the starting settings. Default on |
+| **Post** | −40 to +20 dB | Gain after everything else, with Post-EQ on or off |
 | **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
 **FFT size and delay.** CFC analyzes your voice in blocks, and every block costs
@@ -477,17 +480,24 @@ AetherVoice's 60 ms adds to it). 2048 resolves voice bands well;
 go larger only for very narrow, low-frequency shaping. Changing the size while
 you talk crossfades to the new size with no gap.
 
-The first time you turn CFC on, it starts from WDSP's own transmit profile:
-compression 0, 5, 10, 10 and 5 dB at 200 Hz, 1 kHz, 2 kHz, 3 kHz and 4 kHz, with
-a +7 dB post-EQ (Post-EQ itself off). Below the ceiling that lifts 2 to 3 kHz by
-about 10 dB, a bright sound. For a milder start, halve the four points.
+The first time you turn CFC on, it starts from settings tuned on speech:
 
-**Example: a little presence without boom.** Pre-comp 0. Compression 0 dB at 200 Hz,
-2 dB at 1 kHz, 5 dB at 2 kHz and 3 kHz, 3 dB at 4 kHz. Leave Post-EQ off. Record
-a phrase with **REC** and compare against **BYPASS**. If the voice gets gritty,
-lower the 2–3 kHz points before touching anything else.
+| | 200 Hz | 600 Hz | 1200 Hz | 2200 Hz | 3500 Hz |
+|---|---|---|---|---|---|
+| **Compression** | 0 dB | 0 dB | 5 dB | 7 dB | 8 dB |
+| **Post-EQ** | +3.5 dB | +3.5 dB | −2 dB | −4.5 dB | −5.5 dB |
 
-**Pitfall:** CFC raises quiet sound, so room noise between words rises with it.
+with **Pre-comp** 28 dB, **Post-EQ** on and **Post** −29 dB. Pre-comp lifts your
+voice to the ceiling, where the compression works, and **Post** takes the lift back
+out. They bring loud and soft in the lows and mids about 2 dB closer together at a
+normal microphone level, at about the same average loudness. On a very quiet
+microphone they hardly act, and on a hot one they hold back more.
+
+If you change **Pre-comp**, move **Post** the other way to keep the loudness.
+Double-click either knob to return it to its starting value.
+
+**Pitfall:** CFC raises quiet sound, so room noise between words rises with it, by
+1 to 2.5 dB with the starting settings and by 3 to 4 dB together with Multiband's.
 Switch RN2 on ahead of it, and keep the Compressor after it gentle.
 
 ### Compressor

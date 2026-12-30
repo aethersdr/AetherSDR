@@ -26,11 +26,11 @@ float finiteOr(float v, float fallback) noexcept
 
 std::vector<ClientCfc::Band> ClientCfc::defaultBands()
 {
-    return {{200.0f, 0.0f, 7.0f},
-            {1000.0f, 5.0f, 7.0f},
-            {2000.0f, 10.0f, 7.0f},
-            {3000.0f, 10.0f, 7.0f},
-            {4000.0f, 5.0f, 7.0f}};
+    return {{200.0f, 0.0f, 3.5f},
+            {600.0f, 0.0f, 3.5f},
+            {1200.0f, 5.0f, -2.0f},
+            {2200.0f, 7.0f, -4.5f},
+            {3500.0f, 8.0f, -5.5f}};
 }
 
 int ClientCfc::snapFftSize(int size) noexcept
@@ -174,7 +174,7 @@ void ClientCfc::bumpVersion() noexcept
 
 void ClientCfc::setPrecompDb(float db) noexcept
 {
-    m_precompDb.store(std::clamp(finiteOr(db, 0.0f), 0.0f, kMaxPrecompDb),
+    m_precompDb.store(std::clamp(finiteOr(db, kDefaultPrecompDb), 0.0f, kMaxPrecompDb),
                       std::memory_order_relaxed);
     bumpVersion();
 }
@@ -197,7 +197,7 @@ bool ClientCfc::postEqEnabled() const noexcept
 
 void ClientCfc::setPostGainDb(float db) noexcept
 {
-    m_postGainDb.store(std::clamp(finiteOr(db, 0.0f), -kMaxPostGainDb, kMaxPostGainDb),
+    m_postGainDb.store(std::clamp(finiteOr(db, kDefaultPostGainDb), kMinPostGainDb, kMaxPostGainDb),
                        std::memory_order_relaxed);
     bumpVersion();
 }
@@ -297,6 +297,7 @@ void ClientCfc::applyParameters(AetherCfc* block) noexcept
         return;
     }
     const int count = m_bandCount.load(std::memory_order_relaxed);
+    const bool postEq = m_postEq.load(std::memory_order_relaxed);
     std::array<double, kMaxBands> hz{};
     std::array<double, kMaxBands> comp{};
     std::array<double, kMaxBands> eq{};
@@ -304,11 +305,14 @@ void ClientCfc::applyParameters(AetherCfc* block) noexcept
         const auto base = static_cast<std::size_t>(i) * 3;
         hz[static_cast<std::size_t>(i)] = m_bandValues[base + 0].load(std::memory_order_relaxed);
         comp[static_cast<std::size_t>(i)] = m_bandValues[base + 1].load(std::memory_order_relaxed);
-        eq[static_cast<std::size_t>(i)] = m_bandValues[base + 2].load(std::memory_order_relaxed);
+        if (postEq) {
+            eq[static_cast<std::size_t>(i)] = m_bandValues[base + 2].load(std::memory_order_relaxed);
+        }
     }
     aether_cfc_set_profile(block, count, hz.data(), comp.data(), eq.data());
     aether_cfc_set_precomp_db(block, m_precompDb.load(std::memory_order_relaxed));
-    aether_cfc_set_post_eq(block, m_postEq.load(std::memory_order_relaxed) ? 1 : 0);
+    // Post-EQ off is a flat curve: the block applies the post gain with its curve.
+    aether_cfc_set_post_eq(block, 1);
     aether_cfc_set_post_gain_db(block, m_postGainDb.load(std::memory_order_relaxed));
 }
 

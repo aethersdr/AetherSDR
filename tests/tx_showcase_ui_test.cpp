@@ -382,6 +382,7 @@ struct Cfc {
         dsp.setBands({{200.0f, 0.0f, 7.0f}, {1000.0f, 5.0f, 7.0f}, {2000.0f, 10.0f, 7.0f},
                       {3000.0f, 10.0f, 7.0f}, {4000.0f, 5.0f, 7.0f}});
         dsp.setPrecompDb(0.0f);
+        dsp.setPostGainDb(0.0f);
         dsp.setPostEqEnabled(false);
         dsp.setFftSize(ClientCfc::kMinFftSize);
         dsp.setEnabled(true);
@@ -1913,11 +1914,13 @@ void TxShowcaseUiTest::theCfcShowsWhatComesOut()
     QVERIFY(*std::min_element(live.gainDb.begin(), live.gainDb.end()) < -1.0f);
     QVERIFY(held() < 0.05f);
 
+    // Post counts without Post-EQ, too.
     m.dsp.setPrecompDb(0.0f);
+    m.dsp.setPostEqEnabled(false);
     m.dsp.setPostGainDb(-20.0f);
     m.page.syncControlsFromEngine();
-    moved(0.02f);
-    QVERIFY(m.view->spokenState().startsWith(QStringLiteral("Quiet sound lowered by 14 dB.")));
+    QVERIFY(std::abs(moved(0.02f) + 10.0) < 0.5);
+    QVERIFY(m.view->spokenState().startsWith(QStringLiteral("Quiet sound lowered by 10 dB.")));
 }
 
 void TxShowcaseUiTest::theCfcsControlsAreTheSame()
@@ -1977,7 +1980,7 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
     }
     QCOMPARE(static_cast<int>(m.dsp.bands().size()), ClientCfc::kMaxBands);
 
-    const auto turn = [&](const QString& name, float low, float high,
+    const auto turn = [&](const QString& name, float low, float high, float start,
                           const std::function<float()>& now) {
         auto* knob = knobNamed(m.page, name);
         QVERIFY(knob);
@@ -1986,10 +1989,11 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
         QTest::keyClick(knob, Qt::Key_Home);
         QCOMPARE(now(), low);
         QTest::mouseDClick(knob, Qt::LeftButton);
-        QCOMPARE(now(), 0.0f);
+        QCOMPARE(now(), start);
     };
-    turn(QStringLiteral("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb, [&] { return m.dsp.precompDb(); });
-    turn(QStringLiteral("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb,
+    turn(QStringLiteral("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb, ClientCfc::kDefaultPrecompDb,
+         [&] { return m.dsp.precompDb(); });
+    turn(QStringLiteral("Post"), ClientCfc::kMinPostGainDb, ClientCfc::kMaxPostGainDb, ClientCfc::kDefaultPostGainDb,
          [&] { return m.dsp.postGainDb(); });
     auto* postEq = m.button(QStringLiteral("Post-EQ"));
     QVERIFY(!m.dsp.postEqEnabled());
