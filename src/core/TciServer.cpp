@@ -4164,7 +4164,10 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     connect(slice, &SliceModel::filterChanged, this,
             [this, slice, last = initialFilter](int lo, int hi) mutable {
         const FilterReport current{m_trxMap.trxForSlice(m_model, slice), lo, hi, slice->userFilterEpoch()};
-        if (last == current) {
+        // Only radio-owned filter presets (Icom FIL slots) repeat on mode
+        // polls. Continuous filters such as Flex keep every confirmation.
+        if (last == current && m_model
+            && !m_model->radioFilterControl(slice->sliceId()).presets.isEmpty()) {
             return;
         }
         last = current;
