@@ -226,6 +226,30 @@ int main(int argc, char** argv)
                   && !store.hasUnsaved(), "nothing is left, and nothing was noted while off");
     }
 
+    // ---- a file this version cannot use --------------------------------------
+    {
+        const QString newer = dir.filePath(QStringLiteral("newer.db"));
+        sqlite3* db = nullptr;
+        sqlite3_open(newer.toUtf8().constData(), &db);
+        sqlite3_exec(db, "PRAGMA user_version=99", nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+        PathReportCollector off(newer);
+        int told = 0;
+        QObject::connect(&off, &PathReportCollector::fileChanged, [&told] { ++told; });
+        const auto waitFor = [&told](int count) {
+            for (int i = 0; i < 500 && told < count; ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                QThread::msleep(10);
+            }
+            return told == count;
+        };
+        check(waitFor(1) && off.file().state == PathReportFile::State::Newer,
+              "a newer file is reported while collection is off");
+        off.deleteHistory();
+        check(waitFor(2) && off.file() == PathReportFile{},
+              "deleting it takes the warning back");
+    }
+
     // ---- kept reports while collection is off --------------------------------
     {
         const qint64 now = QDateTime::currentSecsSinceEpoch();

@@ -129,7 +129,9 @@ void PathReportCollector::noteMinute()
 QFuture<bool> PathReportCollector::deleteHistory()
 {
     return m_history.clear().then(this, [this](bool cleared) {
-        m_file = {};
+        if (cleared) {
+            setFile({});
+        }
         emit historyChanged(0);
         return cleared;
     });
