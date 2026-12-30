@@ -2,6 +2,7 @@
 
 #include "PathForecastHistory.h"
 
+#include <QHash>
 #include <QString>
 #include <QVector>
 
@@ -52,7 +53,9 @@ public:
 
     static constexpr int kDefaultRetentionDays = 30;
     static constexpr int kMaxRetentionDays = 90;
-    static constexpr int kDefaultMaxRecords = 100'000;
+    // 28 days of 600 records in every hour. A station heard by 250 others on
+    // two bands for 14 hours a day needs less than half.
+    static constexpr int kDefaultMaxRecords = 400'000;
 
     explicit PathReportStore(QString filePath = defaultFilePath(),
                              int retentionDays = kDefaultRetentionDays,
@@ -69,8 +72,13 @@ public:
     // Replaces the contents. A missing file is an empty history. A damaged file
     // returns false and the next save() replaces it; a file that cannot be read
     // or is from a newer version returns false and is never overwritten.
+    // Earlier builds call a file over 32 MiB damaged, so save() leaves out the
+    // oldest records that do not fit.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
     bool save(QString* error = nullptr);
+
+    // The operator's callsign in the newest record; empty without records.
+    QString latestOwnCall() const;
 
     // Records with fromHour <= hour < toHour, oldest first.
     QVector<PathHourRecord> records(const QString& ownCall, int bandMeters,
@@ -101,7 +109,8 @@ private:
         std::optional<int> bestSnrDb;
     };
 
-    static bool normalize(Key& key, Value& value);
+    bool normalize(Key& key, Value& value);
+    QString callFrom(const QString& text);
     AddResult merge(const Key& key, const Value& value);
     template <typename Visitor>
     void visit(const QString& ownCall, int bandMeters, PathReportDirection direction,
@@ -111,6 +120,7 @@ private:
     int m_retentionDays;
     int m_maxRecords;
     std::map<Key, Value> m_records;
+    QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
     bool m_dirty{false};
     bool m_saveBlocked{false};
 };

@@ -2,6 +2,9 @@
 #include "core/PathReportStore.h"
 
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtTest>
 
 #include <cmath>
@@ -115,6 +118,25 @@ private slots:
         QCOMPARE(again.size(), 0);
         QVERIFY(again.save());
         QVERIFY(again.load(kNow));
+
+        // A row as the first builds wrote it, and what they need to read back.
+        writeFile(path, QStringLiteral("{\"records\":[[%1,20,0,\"Q0AAA\",\"Q1AAA/P\",\"8000000000000f1\","
+                                       "null,\"JO59JW\"]],\"version\":1}").arg(kNowHour).toUtf8());
+        QVERIFY(again.load(kNow));
+        QCOMPARE(again.latestOwnCall(), QStringLiteral("Q0AAA"));
+        again.addReport(report(kNow - kHour), kNow);
+        QVERIFY(again.save());
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(saved.readAll()).object();
+        QCOMPARE(root.value("version").toInt(), 1);
+        const QJsonArray rows = root.value("records").toArray();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows[0].toArray(),
+                 (QJsonArray{kNowHour, 20, 0, "Q0AAA", "Q1AAA/P", "8000000000000f1",
+                             QJsonValue::Null, "JO59JW"}));
+        QCOMPARE(rows[1].toArray(),
+                 (QJsonArray{kNowHour - 1, 20, 0, "Q0AAA", "Q1AAA", "40000000", -10, "JO59"}));
 
         const QByteArray newer = "{\"version\":2,\"records\":{}}";
         writeFile(path, newer);

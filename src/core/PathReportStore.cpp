@@ -10,7 +10,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
 #include <QSaveFile>
 
 #include <algorithm>
@@ -33,23 +32,45 @@ constexpr quint64 kMinuteMask = (quint64{1} << 60) - 1;
 constexpr std::array<int, 11> kBands{160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6};
 constexpr std::array<int, 9> kForecastBands{80, 60, 40, 30, 20, 17, 15, 12, 10};
 constexpr int kRowFields = 8;
+constexpr int kMaxKnownCalls = 20'000;
 
 QString normalizedCall(const QString& call)
 {
     // Receive-only stations report under free-form names, so this checks the
     // characters rather than the shape of a callsign.
-    static const QRegularExpression pattern(
-        QStringLiteral("\\A(?=.*[A-Z])[A-Z0-9][A-Z0-9/_-]{2,19}\\z"));
     const QString upper = call.trimmed().toUpper();
-    return pattern.match(upper).hasMatch() ? upper : QString();
+    if (upper.size() < 3 || upper.size() > 20) {
+        return {};
+    }
+    bool hasLetter = false;
+    for (qsizetype i = 0; i < upper.size(); ++i) {
+        const QChar c = upper.at(i);
+        const bool letter = c >= u'A' && c <= u'Z';
+        const bool digit = c >= u'0' && c <= u'9';
+        const bool mark = i > 0 && (c == u'/' || c == u'_' || c == u'-');
+        if (!letter && !digit && !mark) {
+            return {};
+        }
+        hasLetter = hasLetter || letter;
+    }
+    return hasLetter ? upper : QString();
 }
 
 QString normalizedLocator(const QString& locator)
 {
-    static const QRegularExpression pattern(
-        QStringLiteral("\\A[A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2}(?:[A-X]{2})?)?)?\\z"));
     const QString upper = locator.trimmed().toUpper();
-    return pattern.match(upper).hasMatch() ? upper.left(6) : QString();
+    if (upper.size() < 4 || upper.size() > 10 || upper.size() % 2 != 0) {
+        return {};
+    }
+    // Pairs of letters and digits in turn; only the first letters end at R.
+    for (qsizetype i = 0; i < upper.size(); ++i) {
+        const bool digits = i / 2 % 2 == 1;
+        const QChar last = digits ? u'9' : (i < 2 ? u'R' : u'X');
+        if (upper.at(i) < (digits ? u'0' : u'A') || upper.at(i) > last) {
+            return {};
+        }
+    }
+    return upper.left(6);
 }
 
 void setError(QString* error, const QString& text)
@@ -80,10 +101,26 @@ QString PathReportStore::defaultFilePath()
     return SettingsPaths::pathReportsPath();
 }
 
+QString PathReportStore::callFrom(const QString& text)
+{
+    const auto known = m_calls.constFind(text);
+    if (known != m_calls.constEnd()) {
+        return *known;
+    }
+    const QString call = normalizedCall(text);
+    if (!call.isEmpty()) {
+        if (m_calls.size() >= kMaxKnownCalls) {
+            m_calls.clear();
+        }
+        m_calls.insert(text, call);
+    }
+    return call;
+}
+
 bool PathReportStore::normalize(Key& key, Value& value)
 {
-    key.ownCall = normalizedCall(key.ownCall);
-    key.farCall = normalizedCall(key.farCall);
+    key.ownCall = callFrom(key.ownCall);
+    key.farCall = callFrom(key.farCall);
     value.locator = normalizedLocator(value.locator);
     const bool snrOk = !value.bestSnrDb
         || (*value.bestSnrDb >= kMinSnrDb && *value.bestSnrDb <= kMaxSnrDb);
@@ -229,18 +266,28 @@ bool PathReportStore::save(QString* error)
     if (!m_dirty) {
         return true;
     }
-    QJsonArray rows;
-    for (const auto& [key, value] : m_records) {
-        rows.append(QJsonArray{
-            key.hour, key.bandMeters, static_cast<int>(key.direction), key.ownCall,
-            key.farCall, QString::number(value.minutes, 16),
-            value.bestSnrDb ? QJsonValue(*value.bestSnrDb) : QJsonValue(QJsonValue::Null),
-            value.locator});
+    // Written by hand, newest first: this runs every few minutes, and building
+    // a QJsonDocument takes much longer. The texts hold only characters that
+    // JSON does not escape; see normalize().
+    constexpr qsizetype kMaxRowBytes = 128;
+    QByteArray bytes = "{\"version\":" + QByteArray::number(kSchemaVersion) + ",\"records\":[";
+    bytes.reserve(std::min<qint64>(kMaxFileBytes, qint64{64} * size() + kMaxRowBytes));
+    const char* separator = "";
+    for (auto it = m_records.crbegin(); it != m_records.crend(); ++it) {
+        if (bytes.size() > kMaxFileBytes - 2 * kMaxRowBytes) {
+            break;
+        }
+        const auto& [key, value] = *it;
+        bytes += separator;
+        bytes += '[' + QByteArray::number(key.hour) + ',' + QByteArray::number(key.bandMeters)
+            + ',' + QByteArray::number(static_cast<int>(key.direction)) + ",\""
+            + key.ownCall.toLatin1() + "\",\"" + key.farCall.toLatin1() + "\",\""
+            + QByteArray::number(value.minutes, 16) + "\","
+            + (value.bestSnrDb ? QByteArray::number(*value.bestSnrDb) : QByteArray("null"))
+            + ",\"" + value.locator.toLatin1() + "\"]";
+        separator = ",";
     }
-    const QByteArray bytes =
-        QJsonDocument(QJsonObject{{QStringLiteral("version"), kSchemaVersion},
-                                  {QStringLiteral("records"), rows}})
-            .toJson(QJsonDocument::Compact);
+    bytes += "]}";
 
     if (!QDir().mkpath(QFileInfo(m_filePath).absolutePath())) {
         setError(error, QStringLiteral("cannot create the settings folder"));
@@ -254,6 +301,11 @@ bool PathReportStore::save(QString* error)
     }
     m_dirty = false;
     return true;
+}
+
+QString PathReportStore::latestOwnCall() const
+{
+    return m_records.empty() ? QString() : m_records.crbegin()->first.ownCall;
 }
 
 template <typename Visitor>
