@@ -2,7 +2,9 @@
 
 #include "core/ThemeManager.h"
 
+#include <QLineF>
 #include <QLinearGradient>
+#include <QList>
 #include <QPainter>
 #include <QPen>
 
@@ -85,6 +87,17 @@ void drawLightBar(QPainter& p, const QPointF& foot, const QPointF& top, const QC
     light.setColorAt(0.0, withAlpha(color, 0.30 * strength));
     light.setColorAt(1.0, withAlpha(color, strength));
     p.fillRect(bar(width), light);
+}
+
+void drawTrace(QPainter& p, const QPolygonF& line, const QColor& color, double width)
+{
+    QList<QLineF> segments;
+    segments.reserve(line.size());
+    for (qsizetype i = 1; i < line.size(); ++i) {
+        segments << QLineF(line[i - 1], line[i]);
+    }
+    p.setPen(QPen(color, width, Qt::SolidLine, Qt::SquareCap));
+    p.drawLines(segments);
 }
 
 }  // namespace AetherSDR::stagelight

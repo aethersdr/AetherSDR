@@ -3,7 +3,6 @@
 #include "core/ThemeManager.h"
 
 #include <QFontMetricsF>
-#include <QLineF>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QResizeEvent>
@@ -34,7 +33,8 @@ protected:
 
 namespace {
 
-constexpr float kFloorDb = -50.0f;  // the foot of the picture, under its 0
+constexpr double kTopDb = -6.0;      // one tone at full scale is 0; speech stays under this
+constexpr float kFloorDb = -70.0f;
 constexpr float kQuietDb = -120.0f;  // what lies under it may still be lifted into it
 constexpr double kSaidHeight = 18.0;  // what the stage does, in a line on top
 constexpr double kHeadHeight = 17.0;  // the curves' own key, over them
@@ -104,7 +104,7 @@ double CfcView::yForGain(double db) const
 double CfcView::yForVoice(double db) const
 {
     const QRectF f = result();
-    return f.top() + f.height() * std::clamp(db / static_cast<double>(kFloorDb), 0.0, 1.0);
+    return f.top() + f.height() * std::clamp((db - kTopDb) / (static_cast<double>(kFloorDb) - kTopDb), 0.0, 1.0);
 }
 
 std::size_t CfcView::pointAt(double hz)
@@ -302,7 +302,7 @@ void CfcView::paintStill(QPainter& p, const Palette& c)
         p.setPen(c.muted);
         p.drawText(QRectF(0.0, y - 7.0, f.left() - 5.0, 14.0), Qt::AlignRight | Qt::AlignVCenter, text);
     };
-    for (const int db : {-20, -40}) {
+    for (const int db : {-20, -40, -60}) {
         level(yForVoice(db), QStringLiteral("\u2212%1").arg(-db), false);
     }
     level(yForGain(20.0), QStringLiteral("+20"), false);
@@ -413,19 +413,8 @@ void CfcView::paintLive(QPainter& p, const Palette& c)
         light.setColorAt(1.0, withAlpha(c.accent, 0.1));
                 between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
         between(in, kept, withAlpha(c.peak, 0.85));
-        // Line by line: one stroke along a spectrum's many points costs several
-        // times as much. Opaque, so that the joints don't show.
-        const auto trace = [&p](const QPolygonF& points, const QColor& color, double width) {
-            QList<QLineF> lines;
-            lines.reserve(points.size());
-            for (qsizetype i = 1; i < points.size(); ++i) {
-                lines << QLineF(points[i - 1], points[i]);
-            }
-            p.setPen(QPen(color, width, Qt::SolidLine, Qt::SquareCap));
-            p.drawLines(lines);
-        };
-        trace(kept, c.accent, 1.2);
-        trace(out, c.bright, 2.0);
+        drawTrace(p, kept, c.accent, 1.2);
+        drawTrace(p, out, c.bright, 2.0);
     }
     QPen dashes(withAlpha(lit ? c.ink : c.muted, 0.9), 1.3);
     dashes.setDashPattern({4.0, 3.0});

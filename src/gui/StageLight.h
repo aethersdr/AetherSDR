@@ -29,4 +29,8 @@ void drawLight(QPainter& p, const QPolygonF& line, const QBrush& brush, const QC
 void drawLightBar(QPainter& p, const QPointF& foot, const QPointF& top, const QColor& color,
                   double width, double strength = 1.0);
 
+// A line through a spectrum's many points, segment by segment: one stroke along
+// them costs several times as much. With an opaque color the joints don't show.
+void drawTrace(QPainter& p, const QPolygonF& line, const QColor& color, double width);
+
 }  // namespace AetherSDR::stagelight
