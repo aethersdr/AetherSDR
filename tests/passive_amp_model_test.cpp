@@ -504,6 +504,8 @@ void ceilingGain()
     PassiveAmpConfig learned = referenceConfig();
     learned.learnedGain.insert(band, {13.0, PassiveAmpGainSource::Measured, QDate()});
     bindModel(model, now, learned);
+    // setConfig directly, with the preset kept. Through the form a nominal or
+    // maximum edit also leaves the preset, which drops every band's learned gain.
     PassiveAmpConfig edit = model.config();
     edit.nominalWatts = 90.0;
     model.setConfig(edit);
@@ -521,6 +523,50 @@ void ceilingGain()
     edit.presetId = QStringLiteral("other-preset");
     model.setConfig(edit);
     report("reset: a changed preset drops the learned gains", model.config().learnedGain.isEmpty());
+    // The path figures turn the feedback reading into watts: a corrected one
+    // drops what the old one taught, on every band.
+    for (const char* field : {"port loss", "sampler coupling"}) {
+        edit = model.config();
+        edit.learnedGain.insert(band, {13.5, PassiveAmpGainSource::Measured, QDate()});
+        edit.learnedGain.insert(QStringLiteral("20m"), {13.0, PassiveAmpGainSource::Measured, QDate()});
+        model.setConfig(edit);
+        const bool premise = model.config().learnedGain.size() == 2;
+        edit = model.config();
+        if (QLatin1String(field) == QLatin1String("port loss")) {
+            edit.feedbackPortLossDb = edit.feedbackPortLossDb.value_or(0.0) + 1.0;
+        } else {
+            edit.samplerCouplingDb = edit.samplerCouplingDb.value_or(55.0) + 1.0;
+        }
+        model.setConfig(edit);
+        report((std::string("reset: a changed ") + field + " drops every learned gain").c_str(),
+               premise && model.config().learnedGain.isEmpty(),
+               num(static_cast<double>(model.config().learnedGain.size())));
+    }
+}
+
+// The reviewer's case: a 4 dB stored gain (10 W nominal, 12.5 W maximum) and
+// ten calibrated windows at -1 dB, inside the 6 dB window. A gain at or below
+// 0 dB is invalid, so nothing is learned or written.
+void learnerNeverWritesInvalidGain()
+{
+    const QString band = QStringLiteral("40m");
+    qint64 now = 0;
+    PassiveAmpConfig c = referenceConfig();
+    c.defaultGain.db = 4.0;
+    c.nominalWatts = 10.0;
+    c.maxOutputWatts = 12.5;
+    PassiveAmpModel model;
+    bindModel(model, now, c);
+    report("guard: premise, the 4 dB configuration is valid",
+           model.config().invalidReason().isEmpty() && near(model.config().gainForBand(band).db, 4.0),
+           model.config().invalidReason().toStdString());
+    QSignalSpy writes(&model, &PassiveAmpModel::configChanged);
+    feedOver(model, now, 4.0, -1.0, 10);
+    endOver(model, now);
+    report("guard: a learned gain at or below 0 dB is never written",
+           writes.isEmpty() && model.config().learnedGain.isEmpty()
+           && model.config().invalidReason().isEmpty(),
+           num(model.config().gainForBand(band).db));
 }
 
 // The reviewer's drift: each session learns 5.5 dB under where it started, and
@@ -1180,6 +1226,7 @@ int main(int argc, char** argv)
     meterFeedsModel();
     gainLearner();
     modelLearnsGain();
+    learnerNeverWritesInvalidGain();
     learnerSessionDrift();
     learnerWritesOncePerOver();
     ceilingGain();
