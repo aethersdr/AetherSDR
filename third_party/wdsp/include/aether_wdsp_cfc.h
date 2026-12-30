@@ -45,8 +45,10 @@ int aether_cfc_compression_db(AetherCfc* cfc, float* out, int points);
 /* The same frame as aether_cfc_compression_db()'s last reading, at `points`
    frequencies spaced evenly in octaves from lowHz to highHz: the strongest
    input there in dB, 0 being the level the compressor limits to, and the most
-   compression in dB. Returns 0 and writes nothing if the arguments are
-   unusable. */
+   compression in dB. Where the points are closer together than the analysis
+   can tell apart, those in between lie on the line from one bin to the next;
+   over Nyquist there is nothing, -120 dB. Returns 0 and writes nothing if the
+   arguments are unusable. */
 int aether_cfc_live_bands(AetherCfc* cfc, double lowHz, double highHz, float* inputDb,
                           float* compressionDb, int points);
 

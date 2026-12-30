@@ -429,7 +429,8 @@ found no gain, and CFC driven hard made speech harder to understand. If you use
 On a Hermes-Lite 2 the radio has its own CFC in **TX proc**. Only one of the two
 runs, never both (see [who runs each function](./hermes-lite-2.md)).
 
-The upper picture shows the result, low pitches left and high ones right:
+The upper picture shows the result, low pitches left and high ones right, from
+20 Hz to 20 kHz as on the EQ page:
 
 - **Cyan** is your voice going in, **mint** what comes out, on the same scale.
 - The **dashed line** is where holding back starts. What rises over it is held

@@ -54,7 +54,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
-    static constexpr int kBars = 66;   // eight to an octave
+    static constexpr int kBars = 80;   // eight to an octave
     enum class Mark { None, Body, Clarity };
 
     struct Settings {

@@ -16,7 +16,6 @@ namespace AetherSDR {
 namespace {
 
 constexpr double kMinAxisHz = 20.0;
-constexpr double kMaxAxisHz = 12000.0;
 constexpr double kAxisDb = 20.0;
 constexpr double kHitRadius = 8.0;
 constexpr double kPointRadius = 5.0;
@@ -61,6 +60,12 @@ void ClientCfcCurveWidget::setSelectedBand(int index)
     emit selectedBandChanged(index);
 }
 
+void ClientCfcCurveWidget::setHighestHz(double hz)
+{
+    m_highestHz = hz;
+    update();
+}
+
 QRectF ClientCfcCurveWidget::plotRect() const
 {
     return QRectF(rect()).adjusted(34.0, 8.0, -8.0, -20.0);
@@ -69,8 +74,8 @@ QRectF ClientCfcCurveWidget::plotRect() const
 double ClientCfcCurveWidget::freqToX(double hz) const
 {
     const QRectF r = plotRect();
-    const double t = std::log(std::clamp(hz, kMinAxisHz, kMaxAxisHz) / kMinAxisHz)
-                     / std::log(kMaxAxisHz / kMinAxisHz);
+    const double t = std::log(std::clamp(hz, kMinAxisHz, m_highestHz) / kMinAxisHz)
+                     / std::log(m_highestHz / kMinAxisHz);
     return r.left() + t * r.width();
 }
 
@@ -78,7 +83,7 @@ double ClientCfcCurveWidget::xToFreq(double x) const
 {
     const QRectF r = plotRect();
     const double t = std::clamp((x - r.left()) / r.width(), 0.0, 1.0);
-    return kMinAxisHz * std::pow(kMaxAxisHz / kMinAxisHz, t);
+    return kMinAxisHz * std::pow(m_highestHz / kMinAxisHz, t);
 }
 
 double ClientCfcCurveWidget::dbToY(double db) const
@@ -275,7 +280,14 @@ bool ClientCfcCurveWidget::addBand(double atHz)
     if (static_cast<int>(m_bands.size()) >= ClientCfc::kMaxBands) {
         return false;
     }
-    const double hz = std::round(atHz);
+    // The axis may go on past the highest band there can be.
+    const double hz = std::clamp(std::round(atHz), static_cast<double>(ClientCfc::kMinHz),
+                                 static_cast<double>(ClientCfc::kMaxHz));
+    if (std::any_of(m_bands.begin(), m_bands.end(), [hz](const ClientCfc::Band& b) {
+            return static_cast<double>(b.hz) == hz;
+        })) {
+        return false;
+    }
     ClientCfc::Band band{static_cast<float>(hz),
                          static_cast<float>(interpolate(hz, Curve::Compression)),
                          static_cast<float>(interpolate(hz, Curve::PostEq))};

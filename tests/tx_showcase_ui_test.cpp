@@ -443,6 +443,7 @@ private slots:
     void soloIsUnmistakable();
     void theMultibandRestsAndSleeps();
     void theCfcShowsWhatComesOut();
+    void theVoiceShowsFromEndToEnd();
     void theCfcsControlsAreTheSame();
     void bothCfcCurvesCanBeDragged();
     void theCfcRestsAndSleeps();
@@ -2008,9 +2009,15 @@ void TxShowcaseUiTest::theCfcShowsWhatComesOut()
     moved(0.3f);
     const QImage shot = m.view->grab().toImage();
     const auto gold = [&](double level) {
-        const QColor at = shot.pixelColor((QPointF(m.view->xFor(1000.0) + 1.0, m.view->yForVoice(level))
-                                           * shot.devicePixelRatio()).toPoint());
-        return at.red() > at.blue() + 40;
+        // One tone is a spike, so within a pixel of it.
+        const QPoint at = (QPointF(m.view->xFor(1000.0), m.view->yForVoice(level)) * shot.devicePixelRatio()).toPoint();
+        for (const int beside : {-1, 0, 1}) {
+            const QColor color = shot.pixelColor(at + QPoint(beside, 0));
+            if (color.red() > color.blue() + 40) {
+                return true;
+            }
+        }
+        return false;
     };
     QVERIFY(m.view->yForVoice(-20.0) > m.view->yForVoice(-10.0) + 15.0);
     QVERIFY(gold(-15.0));  // clear of the mint line at -19
@@ -2049,6 +2056,69 @@ void TxShowcaseUiTest::theCfcShowsWhatComesOut()
         moved(0.02f, 2);
         QVERIFY2(m.view->spokenState().startsWith(words), qPrintable(m.view->spokenState()));
     }
+}
+
+void TxShowcaseUiTest::theVoiceShowsFromEndToEnd()
+{
+    // A tone near each end of what is heard shows where it is, on both pages
+    // that draw the voice pitch by pitch.
+    Cfc m;
+    m.dsp.setBands({{200.0f, 6.0f, 0.0f}, {5000.0f, 6.0f, 0.0f}});
+    m.page.syncControlsFromEngine();
+    m.page.show();
+    Exciter e;
+    e.page.show();
+    Multiband b;
+    b.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page) && QTest::qWaitForWindowExposed(&e.page));
+    QVERIFY(m.view->xFor(20.0) < m.view->xFor(25.0) && m.view->xFor(15000.0) < m.view->xFor(20000.0));
+    qint64 now = 1000;
+    for (const double hz : {25.0, 15000.0}) {
+        double phase = 0.0;
+        for (int i = 0; i < 40; ++i) {
+            std::vector<float> block(1584 * 2);
+            for (std::size_t f = 0; f < 1584; ++f) {
+                block[f * 2] = block[f * 2 + 1] = static_cast<float>(0.05 * std::sin(phase));
+                phase += 2.0 * std::numbers::pi * hz / kRate;
+            }
+            std::vector<float> same = block;
+            std::vector<float> bands = block;
+            m.dsp.process(block.data(), 1584, 2);
+            e.dsp.process(same.data(), 1584, 2);
+            m.view->frame(now += 33);
+            e.view->frame(now);
+            b.dsp.process(bands.data(), 1584, 2);
+            b.view->frame(now);
+        }
+        // As loud as it is, there and nowhere else, and moved as far as shown.
+        const float level = m.view->voiceDb(hz);
+        QVERIFY2(level > -32.0f && level < -24.0f, qPrintable(QStringLiteral("%1 Hz: %2").arg(hz).arg(level)));
+        QVERIFY(m.view->voiceDb(hz < 100.0 ? 100.0 : 10000.0) < level - 25.0f);
+        QVERIFY(m.view->voiceDb(hz < 100.0 ? 50.0 : 14000.0) < level - 3.0f);  // one bin on
+        QVERIFY(m.view->voiceDb(1000.0) < level - 25.0f);
+        const float gain = m.dsp.outputPeakDb() - m.dsp.inputPeakDb();
+        QVERIFY2(std::abs(m.view->outputDb(hz) - level - gain) < 0.3f, qPrintable(QString::number(gain)));
+        QVERIFY(e.view->voiceDb(hz) > -40.0f);
+        QVERIFY(e.view->voiceDb(1000.0) < e.view->voiceDb(hz) - 25.0f);
+        // The outer bands have no outer edge.
+        const int band = hz < 100.0 ? 0 : 3;
+        QVERIFY2(b.view->voiceDb(band) > -32.0f && b.view->voiceDb(3 - band) < b.view->voiceDb(band) - 20.0f,
+                 qPrintable(QStringLiteral("%1 %2").arg(b.view->voiceDb(band)).arg(b.view->voiceDb(3 - band))));
+
+        // On the screen: lit at the tone, dark beside it.
+        const QImage shot = m.view->grab().toImage();
+        const auto light = [&](double at) {
+            return shot.pixelColor((QPointF(m.view->xFor(at), m.view->yForVoice(static_cast<double>(level) - 8.0))
+                                    * shot.devicePixelRatio()).toPoint()).lightnessF();
+        };
+        QVERIFY(light(hz) > light(700.0) + 0.05f);
+    }
+
+    // The axis goes on past the highest band there can be.
+    QVERIFY(m.view->curve()->addBand(15000.0));
+    QCOMPARE(m.view->curve()->bands().back().hz, ClientCfc::kMaxHz);
+    QCOMPARE(m.dsp.bands().back().hz, ClientCfc::kMaxHz);
+    QVERIFY(!m.view->curve()->addBand(12000.0));
 }
 
 void TxShowcaseUiTest::theCfcsControlsAreTheSame()

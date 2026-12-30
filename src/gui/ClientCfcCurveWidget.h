@@ -25,6 +25,8 @@ public:
     const std::vector<ClientCfc::Band>& bands() const { return m_bands; }
     void setPostEqActive(bool active);
     bool isPostEqActive() const { return m_postEqActive; }
+    // Where the axis ends; it starts at 20 Hz.
+    void setHighestHz(double hz);
     void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
     int selectedBand() const { return m_selected; }
     void setSelectedBand(int index);
@@ -64,6 +66,7 @@ private:
     std::vector<ClientCfc::Band> m_bands;
     bool m_postEqActive{false};
     bool m_readOnly{false};
+    double m_highestHz{12000.0};
     int m_selected{-1};
     int m_dragBand{-1};
     Curve m_dragCurve{Curve::Compression};

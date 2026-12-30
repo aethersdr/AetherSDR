@@ -13,8 +13,8 @@ using namespace stagelight;
 
 namespace {
 
-constexpr double kLowHz = 40.0;
-constexpr double kHighHz = 12000.0;
+constexpr double kLowHz = 20.0;
+constexpr double kHighHz = 20000.0;
 constexpr float kFloorDb = -70.0f;   // a bar's foot
 constexpr float kFullDb = -10.0f;    // and its full height
 constexpr float kVoiceDb = -50.0f;   // quieter is a pause, not a voice
@@ -227,12 +227,15 @@ void ExciterView::paintStill(QPainter& p, const Palette& c)
 
     small.setPixelSize(9);
     p.setFont(small);
-    for (const int hz : {50, 100, 200, 500, 1000, 2000, 5000, 10000}) {
+    for (const int hz : {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
         const double x = xFor(hz);
         p.setPen(QPen(withAlpha(c.line, 0.7), 1.0));
         p.drawLine(QPointF(x, f.top() + 20.0), QPointF(x, f.bottom()));
         p.setPen(c.muted);
-        p.drawText(QRectF(x - 20.0, f.bottom() + 2.0, 40.0, 12.0), Qt::AlignCenter,
+        // Those at the ends stay whole inside the picture.
+        const int side = hz == 20 ? Qt::AlignLeft : hz == 20000 ? Qt::AlignRight : Qt::AlignHCenter;
+        const double left = hz == 20 ? f.left() : hz == 20000 ? f.right() - 40.0 : x - 20.0;
+        p.drawText(QRectF(left, f.bottom() + 2.0, 40.0, 12.0), side | Qt::AlignVCenter,
                    hz >= 1000 ? QStringLiteral("%1k").arg(hz / 1000) : QString::number(hz));
     }
     drawKeys(p, c, {0.0, 0.0, static_cast<double>(width()), kTopInset - 3.0},

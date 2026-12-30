@@ -26,9 +26,9 @@ namespace AetherSDR {
 // the compression at kPoints frequencies, evenly spaced in octaves. Written
 // while setCompressionDisplayEnabled() is on.
 struct CfcLive {
-    static constexpr int kPoints = 64;
-    static constexpr float kLowHz = 50.0f;
-    static constexpr float kHighHz = 10000.0f;
+    static constexpr int kPoints = 84;  // eight to an octave
+    static constexpr float kLowHz = 20.0f;
+    static constexpr float kHighHz = 20000.0f;
 
     std::uint32_t frames{0};                 // counts analysis frames
     float frameMs{0.0f};                     // the time between them

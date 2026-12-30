@@ -195,17 +195,28 @@ int aether_cfc_live_bands(AetherCfc* a, double lowHz, double highHz, float* inpu
     const double half = sqrt(step);
     double centerHz = lowHz;
     for (int i = 0; i < points; i++, centerHz *= step) {
-        /* The bins nearer this point than its neighbors, at least one. */
-        int from = (int)ceil(centerHz / half / binHz);
-        int to = (int)floor(centerHz * half / binHz);
+        const double center = centerHz / binHz;
+        if (center > a->bins - 1) {
+            inputDb[i] = -120.0f;
+            compressionDb[i] = 0.0f;
+            continue;
+        }
+        /* The bins nearer this point than its neighbors. */
+        const int from = (int)ceil(center / half);
+        int to = (int)floor(center * half);
         if (to < from) {
-            from = to = (int)floor(centerHz / binHz + 0.5);
+            /* None: between two bins. */
+            const int below = (int)center;
+            const double part = center - below;
+            const double lowDb = 10.0 * log10(fmax(a->binPower[below], 1e-12));
+            const double highDb = 10.0 * log10(fmax(a->binPower[below + 1], 1e-12));
+            inputDb[i] = (float)(lowDb + part * (highDb - lowDb));
+            compressionDb[i] =
+                (float)fmax(a->binDb[below] + part * (a->binDb[below + 1] - a->binDb[below]), 0.0);
+            continue;
         }
         if (to > a->bins - 1) {
             to = a->bins - 1;
-        }
-        if (from > to) {
-            from = to;
         }
         double power = 1e-12;
         double most = 0.0;

@@ -52,6 +52,7 @@ CfcView::CfcView(QWidget* parent)
 {
     setToolTip(tr("Cyan is your voice going in, mint is what comes out. Sound under the dashed "
                   "line is moved by the gains alone. What rises over the line is held back, in gold."));
+    m_curve->setHighestHz(static_cast<double>(CfcLive::kHighHz));
     m_curve->setToolTip(tr("Compression: the higher this curve, the lower the dashed line above, and "
                            "the more is held back at that pitch. Pre-comp does the same at every pitch.\n"
                            "Post-EQ: turns what comes out up or down at each pitch, and Post does it "
@@ -260,7 +261,7 @@ QString CfcView::spokenState() const
     return quiet + QLatin1Char(' ')
         + tr("Loud sound held back by up to %1 dB, at %2")
               .arg(static_cast<double>(m_number), 0, 'f', 1)
-              .arg(hz >= 1000.0 ? tr("%1 kHz").arg(hz / 1000.0, 0, 'f', 1)
+              .arg(hz >= 995.0 ? tr("%1 kHz").arg(hz / 1000.0, 0, 'f', 1)
                                 : tr("%1 Hz").arg(qRound(hz / 10.0) * 10));
 }
 
@@ -287,7 +288,7 @@ void CfcView::paintStill(QPainter& p, const Palette& c)
     p.setBrush(withAlpha(c.ground, 0.55));
     p.setPen(Qt::NoPen);
     p.drawRect(g);
-    for (const int hz : {50, 100, 200, 500, 1000, 2000, 5000, 10000}) {
+    for (const int hz : {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
         const double x = xFor(hz);
         p.setPen(QPen(withAlpha(c.line, 0.7), 1.0));
         p.drawLine(QPointF(x, f.top()), QPointF(x, f.bottom()));
@@ -411,7 +412,7 @@ void CfcView::paintLive(QPainter& p, const Palette& c)
         QLinearGradient light(0.0, f.top(), 0.0, f.bottom());
         light.setColorAt(0.0, withAlpha(c.accent, 0.5));
         light.setColorAt(1.0, withAlpha(c.accent, 0.1));
-                between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
+        between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
         between(in, kept, withAlpha(c.peak, 0.85));
         drawTrace(p, kept, c.accent, 1.2);
         drawTrace(p, out, c.bright, 2.0);
@@ -419,8 +420,6 @@ void CfcView::paintLive(QPainter& p, const Palette& c)
     QPen dashes(withAlpha(lit ? c.ink : c.muted, 0.9), 1.3);
     dashes.setDashPattern({4.0, 3.0});
     p.setPen(dashes);
-    limit.prepend(QPointF(f.left(), yForVoice(limitDb(20.0))));
-    limit.append(QPointF(f.right(), yForVoice(limitDb(12000.0))));
     p.drawPolyline(limit);
 
     // The result in a line, in the colors of the picture.
