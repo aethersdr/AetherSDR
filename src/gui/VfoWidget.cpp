@@ -502,44 +502,35 @@ static QString glassSheet(QString sheet)
     static const std::pair<const char*, const char*> kExchange[] = {
         {"border-radius: 2px", "border-radius: 5px"},
         {"border-radius: 3px", "border-radius: 5px"},
-        {"background-color: #604000", "background: #604000"},
+        {"background-color: ", "background: "},
         // resting
-        {"background: #1a2a3a", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 rgba(150,190,235,62), stop:0.49 rgba(90,130,180,34),"
-            "stop:0.5 rgba(20,40,72,60), stop:1 rgba(60,110,175,62))"},
-        {"background: {{color.background.1}}", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 rgba(150,190,235,62), stop:0.49 rgba(90,130,180,34),"
-            "stop:0.5 rgba(20,40,72,60), stop:1 rgba(60,110,175,62))"},
-        {"1px solid #304050", "1px solid rgba(157,182,210,95)"},
-        {"1px solid {{color.background.2}}", "1px solid rgba(157,182,210,95)"},
-        {"color: #c8d8e8", "color: #d8ecff"},
-        {"1px solid #0090e0", "1px solid #cce6ff"},
-        {"background: #203040", "background: rgba(150,190,235,70)"},
+        {"background: #1a2a3a", "background: {{color.vfoFlag.key}}"},
+        {"background: {{color.background.1}}", "background: {{color.vfoFlag.key}}"},
+        {"1px solid #304050", "1px solid {{color.vfoFlag.line}}"},
+        {"1px solid {{color.background.2}}", "1px solid {{color.vfoFlag.line}}"},
+        {"color: #c8d8e8", "color: {{color.vfoFlag.ink}}"},
+        {"1px solid #0090e0", "1px solid {{color.vfoFlag.lightHot}}"},
+        {"background: #203040", "background: {{color.vfoFlag.keyHover}}"},
         // on: green, blue, amber, red
-        {"background: #1a6030", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 #2f9a58, stop:0.49 #1b7440, stop:0.5 #125c30, stop:1 #1f8048)"},
-        {"1px solid #20a040", "1px solid #8ff0b4"},
-        {"background: #006040", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 #2f9a58, stop:0.49 #1b7440, stop:0.5 #125c30, stop:1 #1f8048)"},
-        {"color: #00ff88", "color: #ffffff"},
-        {"1px solid #00a060", "1px solid #8ff0b4"},
-        {"background: #007050", "background: #2f9a58"},
-        {"background: #0070c0", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 #3f8cf0, stop:0.49 #1f66cc, stop:0.5 #1552ac, stop:1 #2470d8)"},
-        {"background: #604000", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 #8a5e10, stop:0.49 #684400, stop:0.5 #533500, stop:1 #744c00)"},
-        {"color: #ffb800", "color: #ffd970"},
-        {"1px solid #906000", "1px solid #ffc850"},
-        {"background: #6a2020", "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 #a83434, stop:0.49 #7c1c1c, stop:0.5 #641212, stop:1 #8a2020)"},
-        {"1px solid #a04040", "1px solid #ff9a8a"},
-        {"color: {{color.accent.danger}}", "color: #ffffff"},
-        // off limits
-        {"background-color: #1a1a2a", "background: rgba(20,36,60,90)"},
-        {"1px solid #2a3040", "1px solid rgba(157,182,210,40)"},
+        {"background: #1a6030", "background: {{color.vfoFlag.keyGreen}}"},
+        {"1px solid #20a040", "1px solid {{color.vfoFlag.keyGreenEdge}}"},
+        {"background: #006040", "background: {{color.vfoFlag.keyGreen}}"},
+        {"color: #00ff88", "color: {{color.vfoFlag.inkHot}}"},
+        {"1px solid #00a060", "1px solid {{color.vfoFlag.keyGreenEdge}}"},
+        {"background: #007050", "background: {{color.vfoFlag.keyGreen}}"},
+        {"background: #0070c0", "background: {{color.vfoFlag.keyBlue}}"},
+        {"background: #604000", "background: {{color.vfoFlag.keyAmber}}"},
+        {"color: #ffb800", "color: {{color.vfoFlag.keyAmberInk}}"},
+        {"1px solid #906000", "1px solid {{color.vfoFlag.keyAmberEdge}}"},
+        {"background: #6a2020", "background: {{color.vfoFlag.keyRed}}"},
+        {"1px solid #a04040", "1px solid {{color.vfoFlag.keyRedEdge}}"},
+        {"color: {{color.accent.danger}}", "color: {{color.vfoFlag.inkHot}}"},
+        // unavailable
+        {"background: #1a1a2a", "background: {{color.vfoFlag.keyOff}}"},
+        {"1px solid #2a3040", "1px solid {{color.vfoFlag.lineDim}}"},
         // readouts
         {"background: #0a0a18", "background: {{color.vfoFlag.wellTop}}"},
-        {"1px solid #1e2e3e", "1px solid rgba(157,182,210,80)"},
+        {"1px solid #1e2e3e", "1px solid {{color.vfoFlag.line}}"},
     };
     for (const auto& [flat, lit] : kExchange) {
         sheet.replace(QLatin1String(flat), QLatin1String(lit));
@@ -555,15 +546,16 @@ static QString tabSheet(TabLook look, bool glass)
         return look == TabLook::Active ? kTabLblActive
             : look == TabLook::DspActive ? kTabLblDspActive : kTabLblNormal;
     }
-    const QString ink = look == TabLook::Active ? QStringLiteral("#cce6ff")
-        : look == TabLook::DspActive ? QStringLiteral("#6fe39a") : QStringLiteral("#a3b8d1");
-    const QString line = look == TabLook::Active ? QStringLiteral("#3d9cff")
-        : look == TabLook::DspActive ? QStringLiteral("#35c46a") : QStringLiteral("transparent");
-    return QStringLiteral(
+    const char* ink = look == TabLook::Active ? "lightHot" : look == TabLook::DspActive ? "tabOnInk" : "inkDim";
+    const QString line = look == TabLook::Active ? QStringLiteral("{{color.vfoFlag.tabLine}}")
+        : look == TabLook::DspActive ? QStringLiteral("{{color.vfoFlag.tabOnLine}}")
+                                     : QStringLiteral("transparent");
+    return ThemeManager::instance().resolve(QStringLiteral(
         "QPushButton { background: transparent; border: none; border-bottom: 2px solid %1;"
-        " color: %2; font-size: 12px; font-weight: 600; padding: 3px 0; }"
-        "QPushButton:hover { color: #ffffff; }"
-        "QPushButton:focus { outline: none; border-bottom: 2px solid #cce6ff; }").arg(line, ink);
+        " color: {{color.vfoFlag.%2}}; font-size: 12px; font-weight: 600; padding: 3px 0; }"
+        "QPushButton:hover { color: {{color.vfoFlag.inkHot}}; }"
+        "QPushButton:focus { outline: none; border-bottom: 2px solid {{color.vfoFlag.lightHot}}; }")
+        .arg(line, QLatin1String(ink)));
 }
 
 static const QString kDisabledBtn =
@@ -4247,10 +4239,15 @@ void VfoWidget::applyFrequencySize()
         " font-family: {{font.family.freq}};"
         " font-weight: bold; padding: 0 2px 0 0; }").arg(qRound(22 * scale)));
     if (m_collapsedFreqLabel) {
-        theme.applyStyleSheet(m_collapsedFreqLabel, QStringLiteral(
-            "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
-            " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
-            " padding: 1px 4px; }").arg(qRound(14 * scale)));
+        theme.applyStyleSheet(m_collapsedFreqLabel, (m_glass
+            ? QStringLiteral(
+                "QLabel { background: {{color.vfoFlag.pill}}; border: 1px solid {{color.vfoFlag.chromeMid}};"
+                " border-radius: 6px; color: {{color.vfoFlag.digitTop}}; font-size: %1px; font-weight: bold;"
+                " padding: 1px 6px; }")
+            : QStringLiteral(
+                "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
+                " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+                " padding: 1px 4px; }")).arg(qRound(14 * scale)));
     }
 
     updateFrequencyGeometry();
@@ -4515,15 +4512,15 @@ void VfoWidget::applyGlass()
     const auto flat = [](const char* color) {
         return kFlatBtn + QStringLiteral("QPushButton { color: %1; }").arg(QLatin1String(color));
     };
-    ThemeManager::instance().applyStyleSheet(m_rxAntBtn, flat(m_glass ? "#8cc4ff" : "#4488ff"));
-    ThemeManager::instance().applyStyleSheet(m_txAntBtn, flat(m_glass ? "#ff8a7a" : "#ff4444"));
-    m_dbmLabel->setStyleSheet(QStringLiteral(
+    ThemeManager::instance().applyStyleSheet(m_rxAntBtn, flat(m_glass ? "{{color.vfoFlag.rxAntenna}}" : "#4488ff"));
+    ThemeManager::instance().applyStyleSheet(m_txAntBtn, flat(m_glass ? "{{color.vfoFlag.txAntenna}}" : "#ff4444"));
+    ThemeManager::instance().applyStyleSheet(m_dbmLabel, QStringLiteral(
         "QLabel { background: transparent; border: none; color: %1; font-size: 11px; }")
-        .arg(m_glass ? QStringLiteral("#cce6ff") : QStringLiteral("#6888a0")));
+        .arg(m_glass ? QStringLiteral("{{color.vfoFlag.lightHot}}") : QStringLiteral("#6888a0")));
     for (QLabel* separator : std::as_const(m_tabSeparators)) {
-        separator->setStyleSheet(QStringLiteral(
+        ThemeManager::instance().applyStyleSheet(separator, QStringLiteral(
             "QLabel { background: transparent; border: none; color: %1; font-size: %2px; padding: 0; }")
-            .arg(m_glass ? QStringLiteral("rgba(157, 182, 210, 70)")
+            .arg(m_glass ? QStringLiteral("{{color.vfoFlag.line}}")
                          : QStringLiteral("rgba(255, 255, 255, 192)"))
             .arg(m_glass ? 11 : 13));
     }
@@ -4594,8 +4591,8 @@ void VfoWidget::paintGlassGround(QPainter& p)
     vfoglass::paintWell(p, QRectF(6.0, readout.top(), width() - 12.0, readout.height()), c, onAir);
     vfoglass::paintGem(p, QRectF(m_sliceBadge->geometry()).adjusted(0, 1, 0, -1), slice, 0.45, 5.0);
     if (m_slice && m_slice->isTxSlice()) {
-        vfoglass::paintGem(p, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? QColor(0xff, 0x2a, 0x1c)
-                                                          : QColor(0xcc, 0x10, 0x10),
+        vfoglass::paintGem(p, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? c.txGemHot
+                                                          : c.txGem,
                            onAir ? 1.0 : 0.45, 5.0);
     }
 }
@@ -4639,7 +4636,7 @@ void VfoWidget::paintEvent(QPaintEvent* event)
             vfoglass::paintGem(p, letter, SliceColorManager::instance().activeColor(
                 SliceLabel::displayColorIndex(id, name)), 0.45, 5.0);
             if (isTx) {
-                vfoglass::paintGem(p, tx, QColor(0xcc, 0x10, 0x10), 0.45, 4.0);
+                vfoglass::paintGem(p, tx, c.txGem, 0.45, 4.0);
             }
             QFont badge = p.font();
             badge.setPixelSize(11);
@@ -4649,7 +4646,7 @@ void VfoWidget::paintEvent(QPaintEvent* event)
             SliceLabel::drawSliceBadge(p, letter.toRect(), id, name);
             badge.setPixelSize(10);
             p.setFont(badge);
-            p.setPen(isTx ? QColor(Qt::white) : c.chromeMid);
+            p.setPen(isTx ? c.inkHot : c.chromeMid);
             p.drawText(tx, Qt::AlignCenter, QStringLiteral("TX"));
             return;
         }
@@ -6160,13 +6157,13 @@ void VfoWidget::updateTxBadgeStyle(bool isTx)
 {
     if (m_glass) {
         // The gem behind it is painted with the flag.
-        m_txBadge->setStyleSheet(isTx
-            ? QStringLiteral("QPushButton { background: transparent; color: #ffffff; border: none;"
+        ThemeManager::instance().applyStyleSheet(m_txBadge, isTx
+            ? QStringLiteral("QPushButton { background: transparent; color: {{color.vfoFlag.inkHot}}; border: none;"
                              " font-size: 12px; font-weight: 800; padding: 0; }")
-            : QStringLiteral("QPushButton { background: rgba(140,180,225,22); color: #a3b8d1;"
-                             " border: 1px solid rgba(157,182,210,90); border-radius: 5px; margin: 1px 0;"
+            : QStringLiteral("QPushButton { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
+                             " border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px; margin: 1px 0;"
                              " font-size: 11px; font-weight: 700; padding: 0; }"
-                             "QPushButton:hover { color: #ffffff; border-color: #cce6ff; }"));
+                             "QPushButton:hover { color: {{color.vfoFlag.inkHot}}; border-color: {{color.vfoFlag.lightHot}}; }"));
         m_glassBelow = {};
         update();
         return;

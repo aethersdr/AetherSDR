@@ -319,6 +319,29 @@ code must not follow a dark theme's inversion.
 | `color.qr.dark` | `#000000` | QR code modules (Remote Access sign-in) |
 | `color.qr.light` | `#ffffff` | QR code ground and quiet zone |
 
+### VFO flag (`color.vfoFlag.*`)
+
+The glass flag, drawn when a theme sets `style.chrome` to `2027`. Other themes
+carry the tokens so a derived theme can use them, but paint the flat flag.
+
+| Token | Role |
+|---|---|
+| `color.vfoFlag.glassTop`, `.glassMid`, `.glassBottom` | the pane, top to bottom. Translucent, so the panadapter shows through |
+| `color.vfoFlag.chromeHigh`, `.chromeMid`, `.chromeLow`, `.chromeHorizon` | the rim, and the beads beside the flag |
+| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point |
+| `color.vfoFlag.over` | the meter past S9 |
+| `color.vfoFlag.tx`, `.txHot` | the same light while transmitting |
+| `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |
+| `color.vfoFlag.digitTop`, `.digitMid`, `.digitBottom`, `.digitGhost` | lit segments, top to bottom, and the unlit ones |
+| `color.vfoFlag.ink`, `.inkDim`, `.inkHot` | text at rest, quiet, and on a lit button |
+| `color.vfoFlag.line`, `.lineDim` | edges at rest and when unavailable |
+| `color.vfoFlag.rxAntenna`, `.txAntenna` | antenna names |
+| `color.vfoFlag.txGem`, `.txGemHot` | the TX badge, assigned and on the air |
+| `color.vfoFlag.tabLine`, `.tabOnLine`, `.tabOnInk` | the open tab, and a closed DSP tab with something running |
+| `color.vfoFlag.key`, `.keyHover`, `.keyOff` | a button at rest (gradient), hovered and unavailable |
+| `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients); `Edge` and `Ink` variants go with them |
+| `color.vfoFlag.pill` | the frequency beside a collapsed flag (gradient) |
+
 ### Slice indicators
 
 | Token | Canonical | Notes |

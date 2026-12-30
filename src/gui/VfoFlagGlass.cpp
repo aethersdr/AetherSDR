@@ -95,6 +95,9 @@ Palette paletteFor(const QWidget* widget)
     c.digitMid = token("digitMid");
     c.digitBottom = token("digitBottom");
     c.digitGhost = token("digitGhost");
+    c.txGem = token("txGem");
+    c.txGemHot = token("txGemHot");
+    c.inkHot = token("inkHot");
     return c;
 }
 

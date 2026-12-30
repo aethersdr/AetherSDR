@@ -368,10 +368,88 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.vfoFlag.glassBottom", QString("#e6040914"));
     m_tokens.insert("color.vfoFlag.glassMid", QString("#dc0c1930"));
     m_tokens.insert("color.vfoFlag.glassTop", QString("#d4203656"));
+    m_tokens.insert("color.vfoFlag.ink", QString("#d8ecff"));
+    m_tokens.insert("color.vfoFlag.inkDim", QString("#a3b8d1"));
+    m_tokens.insert("color.vfoFlag.inkHot", QString("#ffffff"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#3e96beeb")});
+        g.stops.append({0.49, QColor("#225a82b4")});
+        g.stops.append({0.5, QColor("#3c142848")});
+        g.stops.append({1.0, QColor("#3e3c6eaf")});
+        m_tokens.insert("color.vfoFlag.key", QVariant::fromValue(g));
+    }
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#8a5e10")});
+        g.stops.append({0.49, QColor("#684400")});
+        g.stops.append({0.5, QColor("#533500")});
+        g.stops.append({1.0, QColor("#744c00")});
+        m_tokens.insert("color.vfoFlag.keyAmber", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyAmberEdge", QString("#ffc850"));
+    m_tokens.insert("color.vfoFlag.keyAmberInk", QString("#ffd970"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#3f8cf0")});
+        g.stops.append({0.49, QColor("#1f66cc")});
+        g.stops.append({0.5, QColor("#1552ac")});
+        g.stops.append({1.0, QColor("#2470d8")});
+        m_tokens.insert("color.vfoFlag.keyBlue", QVariant::fromValue(g));
+    }
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#2f9a58")});
+        g.stops.append({0.49, QColor("#1b7440")});
+        g.stops.append({0.5, QColor("#125c30")});
+        g.stops.append({1.0, QColor("#1f8048")});
+        m_tokens.insert("color.vfoFlag.keyGreen", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyGreenEdge", QString("#8ff0b4"));
+    m_tokens.insert("color.vfoFlag.keyHover", QString("#4696beeb"));
+    m_tokens.insert("color.vfoFlag.keyOff", QString("#168cb4e1"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#a83434")});
+        g.stops.append({0.49, QColor("#7c1c1c")});
+        g.stops.append({0.5, QColor("#641212")});
+        g.stops.append({1.0, QColor("#8a2020")});
+        m_tokens.insert("color.vfoFlag.keyRed", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyRedEdge", QString("#ff9a8a"));
     m_tokens.insert("color.vfoFlag.light", QString("#2b88ff"));
     m_tokens.insert("color.vfoFlag.lightHot", QString("#cce6ff"));
+    m_tokens.insert("color.vfoFlag.line", QString("#5f9db6d2"));
+    m_tokens.insert("color.vfoFlag.lineDim", QString("#289db6d2"));
     m_tokens.insert("color.vfoFlag.over", QString("#ff5463"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#e6243a5c")});
+        g.stops.append({0.49, QColor("#e6122038")});
+        g.stops.append({0.5, QColor("#eb0a1526")});
+        g.stops.append({1.0, QColor("#eb101f38")});
+        m_tokens.insert("color.vfoFlag.pill", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.rxAntenna", QString("#8cc4ff"));
+    m_tokens.insert("color.vfoFlag.tabLine", QString("#3d9cff"));
+    m_tokens.insert("color.vfoFlag.tabOnInk", QString("#6fe39a"));
+    m_tokens.insert("color.vfoFlag.tabOnLine", QString("#35c46a"));
     m_tokens.insert("color.vfoFlag.tx", QString("#ff3a28"));
+    m_tokens.insert("color.vfoFlag.txAntenna", QString("#ff8a7a"));
+    m_tokens.insert("color.vfoFlag.txGem", QString("#cc1010"));
+    m_tokens.insert("color.vfoFlag.txGemHot", QString("#ff2a1c"));
     m_tokens.insert("color.vfoFlag.txHot", QString("#ffd2b8"));
     m_tokens.insert("color.vfoFlag.wellBottom", QString("#081428"));
     m_tokens.insert("color.vfoFlag.wellTop", QString("#01040a"));

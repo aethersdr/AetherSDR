@@ -20,6 +20,7 @@ struct Palette {
     QColor tx, txHot;          // on the air
     QColor wellTop, wellBottom;
     QColor digitTop, digitMid, digitBottom, digitGhost;
+    QColor txGem, txGemHot, inkHot;
 };
 
 [[nodiscard]] bool isEnabled(const QWidget* widget);
