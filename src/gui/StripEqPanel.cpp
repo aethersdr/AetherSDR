@@ -6,6 +6,7 @@
 #include "ClientEqOutputFader.h"
 #include "ClientEqParamRow.h"
 #include "ComboStyle.h"
+#include "LightCombo.h"
 #include "EditorFramelessTitleBar.h"
 #include "EqView.h"
 #include "core/AppSettings.h"
@@ -135,13 +136,13 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         const char* const nameStyle = light
             ? "QLabel { color: {{color.canon.inkSoft}}; font-size: 10px; font-weight: 600; }"
             : "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }";
-        const auto styleCombo = [light](QComboBox* combo) {
-            AetherSDR::applyComboStyle(combo, light ? QStringLiteral(
-                "QComboBox { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}};"
-                " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px;"
-                " font-size: 10px; padding: 1px 2px 1px 6px; }"
-                "QComboBox:hover { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
-                "QComboBox:focus { border: 2px solid {{color.canon.ink}}; }") : QString());
+        const auto newCombo = [light]() -> QComboBox* {
+            if (light) {
+                return new LightCombo(nullptr, 10);
+            }
+            auto* combo = new QComboBox;
+            AetherSDR::applyComboStyle(combo);
+            return combo;
         };
 
         // Reference curve overlay — paints one of several target curves
@@ -152,7 +153,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         AetherSDR::ThemeManager::instance().applyStyleSheet(refLbl, nameStyle);
         row->addWidget(refLbl);
 
-        auto* refCombo = new QComboBox;
+        auto* refCombo = newCombo();
         for (const QString& id : ClientEqCurveWidget::referenceCurveIds())
             refCombo->addItem(id, id);
         refCombo->setFixedHeight(24);
@@ -164,7 +165,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
             "• Shure 444 — broadcast-style desk mic, gentler boost\n"
             "• Heil HC-5 — modern dynamic SSB element\n"
             "Used as a visual target while you adjust EQ bands.");
-        styleCombo(refCombo);
 
         const QString savedRef = AppSettings::instance()
             .value("ClientEqReferenceCurve", "Off").toString();
@@ -188,7 +188,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         AetherSDR::ThemeManager::instance().applyStyleSheet(smoothingLbl, nameStyle);
         row->addWidget(smoothingLbl);
 
-        auto* smoothingCombo = new QComboBox;
+        auto* smoothingCombo = newCombo();
         smoothingCombo->addItem("Off (1/96)", 96);
         smoothingCombo->addItem("1/24",       24);
         smoothingCombo->addItem("1/12",       12);
@@ -199,7 +199,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
             "Fractional-octave smoothing applied to the analyzer trace.\n"
             "Lower fraction = smoother (1/3 = most, 1/96 = off).\n"
             "Affects display only — EQ math is unchanged.");
-        styleCombo(smoothingCombo);
 
         const int savedFraction = AppSettings::instance()
             .value("ClientEqSmoothingFraction", "96").toInt();
@@ -256,7 +255,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
 
         // Global filter-family selector — applies to HP/LP cascade math.
         // Shelves and peaks keep their native 2nd-order topology.
-        m_familyCombo = new QComboBox;
+        m_familyCombo = newCombo();
         m_familyCombo->addItem("Butterworth",
             static_cast<int>(ClientEq::FilterFamily::Butterworth));
         m_familyCombo->addItem("Chebyshev",
@@ -272,7 +271,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
             "• Chebyshev — steeper transition, 1 dB passband ripple\n"
             "• Bessel — linear phase, gentler rolloff\n"
             "• Elliptic — steepest transition, ripple in both bands");
-        styleCombo(m_familyCombo);
         connect(m_familyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int idx) {
             ClientEq* eq = (m_path == ClientEqApplet::Path::Rx)

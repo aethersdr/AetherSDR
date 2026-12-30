@@ -1754,6 +1754,7 @@ set(GUI_SOURCES
     src/gui/MultibandView.cpp
     src/gui/ReverbView.cpp
     src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/TubeView.cpp

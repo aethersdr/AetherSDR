@@ -3322,6 +3322,7 @@ add_executable(aethertx_control_accessibility_test
     src/gui/ClientLevelMeter.cpp
     src/gui/OutputView.cpp
     src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/ClientEqCurveWidget.cpp
@@ -13310,6 +13311,7 @@ set_tests_properties(tx_linearity_model_test PROPERTIES TIMEOUT 120)
 
 add_executable(tx_linearity_panel_test
     tests/tx_linearity_panel_test.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/TxLinearityLiveView.cpp
@@ -13332,6 +13334,7 @@ set_tests_properties(tx_linearity_panel_test PROPERTIES
 # test transmits.
 add_executable(tx_linearity_picture_test
     tests/tx_linearity_picture_test.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/TxLinearityLiveView.cpp
@@ -13814,6 +13817,7 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/CompView.cpp
     src/gui/OutputView.cpp
     src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/TubeView.cpp
@@ -14313,6 +14317,7 @@ add_executable(tx_aether_voice_ui_test
     src/gui/MultibandView.cpp
     src/gui/ReverbView.cpp
     src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/TubeView.cpp
@@ -14362,6 +14367,7 @@ add_executable(tx_showcase_ui_test
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/PooDooLogo.cpp
     src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/StripCompPanel.cpp

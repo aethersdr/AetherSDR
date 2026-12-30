@@ -161,7 +161,9 @@ QLabel {
 
 ### Combo Boxes
 
-All combo boxes **must** use the shared style from `src/gui/ComboStyle.h`:
+AetherTX's pages use `LightCombo` (`src/gui/LightCombo.h`), which draws its own field
+and list. All other combo boxes **must** use the shared style from
+`src/gui/ComboStyle.h`:
 
 ```cpp
 #include "ComboStyle.h"

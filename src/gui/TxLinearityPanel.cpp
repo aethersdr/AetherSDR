@@ -6,13 +6,12 @@
 #include "TxLinearityReport.h"
 #include "TxLinearitySpectrumView.h"
 #include "TxPowerBar.h"
-#include "ComboStyle.h"
+#include "LightCombo.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 #include "models/TxLinearityModel.h"
 
 #include <QAccessible>
-#include <QAbstractItemView>
 #include <QComboBox>
 #include <QEvent>
 #include <QHBoxLayout>
@@ -21,7 +20,6 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
-#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -76,15 +74,15 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     setObjectName(compact ? QStringLiteral("txLinearityApplet") : QStringLiteral("txLinearityPage"));
     setAccessibleName(tr("Transmit linearity"));
     applyCanonSheet(this, [] { return QStringLiteral(
-        "QPushButton, QComboBox { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
+        "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
         "QPushButton { font-weight: 600; padding: 3px 6px; }"
-        "QPushButton:hover, QComboBox:hover { border-color: {{color.canon.cyan}}; }"
-        "QPushButton:focus, QComboBox:focus { border: 2px solid {{color.canon.ink}}; padding: 2px 8px; }"
+        "QPushButton:hover { border-color: {{color.canon.cyan}}; }"
+        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; }"
         "QPushButton:focus { padding: 2px 5px; }"
         "QCheckBox { color: {{color.canon.ink}}; font-size: 11px; }"
         "QCheckBox:focus { text-decoration: underline; }"
-        "QPushButton:disabled, QComboBox:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
+        "QPushButton:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
         " border-color: {{color.canon.line}}; }"
         "QPushButton#txLinearityCorrection:checked { color: {{color.canon.onAccent}};"
         " background: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
@@ -252,24 +250,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
         QLabel* text = label(foot, name);
         text->setText(name);
         text->setWordWrap(false);
-        auto* combo = new QComboBox(foot);
-        applyComboStyle(combo, QStringLiteral(
-            "QComboBox { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
-            " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px;"
-            " padding: 3px 2px 3px 9px; }"
-            "QComboBox:hover { border-color: {{color.canon.cyan}}; }"
-            "QComboBox:focus { border: 2px solid {{color.canon.ink}}; padding: 2px 1px 2px 8px; }"
-            "QComboBox:disabled { color: {{color.canon.muted}}; border-color: {{color.canon.line}}; }"
-            "QComboBox QAbstractItemView { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
-            " border: 1px solid {{color.canon.lineHi}}; padding: 0; outline: none; }"
-            "QComboBox QAbstractItemView::item { min-height: 22px; padding: 0 8px; }"
-            "QComboBox QAbstractItemView::item:selected { background: {{color.canon.cyan}};"
-            " color: {{color.canon.onAccent}}; }"));
-        // The open list: lines that follow the style sheet, and a frame that is
-        // not left white.
-        combo->setItemDelegate(new QStyledItemDelegate(combo));
-        ThemeManager::instance().applyStyleSheet(combo->view()->parentWidget(), QStringLiteral(
-            "background: {{color.canon.nested}}; border: none;"));
+        auto* combo = new LightCombo(foot);
         combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         combo->setMinimumContentsLength(6);
         combo->setObjectName(objectName);

@@ -17,6 +17,10 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTextBrowser>
+#include <QWheelEvent>
+#include <QTest>
+#include <QSignalSpy>
+#include <QListView>
 
 #include <cstdio>
 
@@ -138,6 +142,39 @@ int main(int argc, char** argv)
     refresh();
     check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
     save(page, "power-lp100a");
+
+    // The open list is AetherTX's own, and the keyboard works in it.
+    page.activateWindow();
+    source->setFocus();
+    QSignalSpy chosen(source, &QComboBox::activated);
+    QTest::keyClick(source, Qt::Key_F4);
+    QWidget* popup = QApplication::activePopupWidget();
+    check(popup && popup->objectName() == QLatin1String("aetherComboPopup") && !source->view()->isVisible(), "the list opens, and it is not the platform's");
+    if (popup) {
+        auto* list = popup->findChild<QListView*>();
+        check(list && list->currentIndex().row() == 2 && list->accessibleName() == source->accessibleName(), "on the choice in use, with its name");
+        refresh();
+        refresh();
+        save(*popup, "combo-open");
+        QTest::keyClick(list, Qt::Key_Up);
+        QTest::keyClick(list, Qt::Key_Escape);
+        check(!popup->isVisible() && chosen.isEmpty() && source->currentIndex() == 2, "Escape leaves it as it was");
+        source->showPopup();
+        QTest::keyClick(list, Qt::Key_Up);
+        QTest::keyClick(list, Qt::Key_Return);
+        check(!popup->isVisible() && chosen.size() == 1 && source->currentIndex() == 1
+                  && r.model.powerSource() == TxLinearityModel::PowerSource::Amplifier, "Return takes the pointed one");
+        source->showPopup();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(list->model()->index(2, 0)).center());
+        check(!popup->isVisible() && chosen.size() == 2 && source->currentIndex() == 2, "and so does a click");
+        source->showPopup();
+        source->setEnabled(false);
+        check(!popup->isVisible(), "a list that is dimmed closes");
+        source->setEnabled(true);
+        QWheelEvent wheel(QPointF(5, 5), source->mapToGlobal(QPointF(5, 5)), {}, {0, 120}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(source, &wheel);
+        check(source->currentIndex() == 2, "the wheel over a closed one changes nothing");
+    }
     source->setCurrentIndex(0);
     emit source->activated(0);
 
