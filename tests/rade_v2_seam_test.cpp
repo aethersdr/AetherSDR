@@ -116,6 +116,21 @@ private:
     void wireAsTheAppDoes();
     void key();
     void unkey();
+    // The engine's counters belong to its thread, so they are read there.
+    int queuedTxSamples()
+    {
+        int samples = 0;
+        QMetaObject::invokeMethod(m_engine, [&] { samples = m_engine->queuedTxSamples(); },
+                                  Qt::BlockingQueuedConnection);
+        return samples;
+    }
+    RADEV2Engine::Stats engineStats()
+    {
+        RADEV2Engine::Stats stats;
+        QMetaObject::invokeMethod(m_engine, [&] { stats = m_engine->stats(); },
+                                  Qt::BlockingQueuedConnection);
+        return stats;
+    }
 
     FlexWaveformTransport* m_transport = nullptr;
     RADEV2Engine*          m_engine    = nullptr;
@@ -199,7 +214,7 @@ void RadeV2SeamTest::micAudioCrossesTheThreadBoundaryAndReachesTheWire() {
 
     QMetaObject::invokeMethod(m_engine, [this]() { m_engine->feedTxAudio(micAudio(400)); },
                               Qt::BlockingQueuedConnection);
-    QTRY_VERIFY_WITH_TIMEOUT(m_engine->queuedTxSamples() > 0, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(queuedTxSamples() > 0, 2000);
 
     const quint64 before = m_transport->stream()->stats().emitted;
 
@@ -212,10 +227,10 @@ void RadeV2SeamTest::micAudioCrossesTheThreadBoundaryAndReachesTheWire() {
 
     // If the metatypes were unresolvable, every one of these queued hops would
     // have been dropped with a runtime warning and this count would be zero.
-    QVERIFY2(m_engine->stats().txTicks > 0,
+    QVERIFY2(engineStats().txTicks > 0,
              "no clock ticks reached the engine — the queued connection across "
              "the thread boundary is not delivering");
-    QVERIFY2(m_engine->stats().txSteps > 0, "the codec never ran a TX step");
+    QVERIFY2(engineStats().txSteps > 0, "the codec never ran a TX step");
 }
 
 void RadeV2SeamTest::theTailIsEmittedBeforeTheTransmitterIsReleased() {
@@ -233,7 +248,7 @@ void RadeV2SeamTest::theTailIsEmittedBeforeTheTransmitterIsReleased() {
 
     for (int i = 0; i < 40; ++i)
         m_transport->stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
-    QTRY_VERIFY_WITH_TIMEOUT(m_engine->stats().txTicks >= 30, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(engineStats().txTicks >= 30, 3000);
 
     // From here the radio sends NOTHING, which is what it does at unkey
     // (§7.1 T2). Watch every tick issued from now on.
@@ -284,8 +299,8 @@ void RadeV2SeamTest::theTailIsEmittedBeforeTheTransmitterIsReleased() {
                  "being driven by the transport, so this test is measuring the "
                  "radio rather than the drain mechanism (§7.1 T3)");
 
-    QCOMPARE(m_engine->queuedTxSamples(), 0);
-    QVERIFY(m_engine->stats().txTailSamples > 0);
+    QCOMPARE(queuedTxSamples(), 0);
+    QVERIFY(engineStats().txTailSamples > 0);
 }
 
 void RadeV2SeamTest::unkeyIsNeverAnnouncedWhileTheTailIsStillQueued() {
@@ -297,7 +312,7 @@ void RadeV2SeamTest::unkeyIsNeverAnnouncedWhileTheTailIsStillQueued() {
                               Qt::BlockingQueuedConnection);
     for (int i = 0; i < 40; ++i)
         m_transport->stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
-    QTRY_VERIFY_WITH_TIMEOUT(m_engine->stats().txTicks >= 30, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(engineStats().txTicks >= 30, 3000);
 
     QSignalSpy unkeySpy(m_transport, &FlexWaveformTransport::readyToUnkey);
     unkey();
@@ -305,14 +320,14 @@ void RadeV2SeamTest::unkeyIsNeverAnnouncedWhileTheTailIsStillQueued() {
     // Sample repeatedly through the drain: at no point while samples remain
     // queued may the release have been announced.
     for (int i = 0; i < 40 && unkeySpy.isEmpty(); ++i) {
-        if (m_engine->queuedTxSamples() > 0)
+        if (queuedTxSamples() > 0)
             QVERIFY2(unkeySpy.isEmpty(),
                      "readyToUnkey() fired with modulated audio still queued — "
                      "the carrier would drop mid-EOO");
         QTest::qWait(2);
     }
     QTRY_VERIFY_WITH_TIMEOUT(unkeySpy.count() == 1, 3000);
-    QCOMPARE(m_engine->queuedTxSamples(), 0);
+    QCOMPARE(queuedTxSamples(), 0);
 }
 
 QTEST_MAIN(RadeV2SeamTest)
