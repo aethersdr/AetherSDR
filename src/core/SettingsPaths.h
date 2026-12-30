@@ -30,6 +30,9 @@ QString quarantineDir();
 // <configDir>/path-reports.json
 QString pathReportsPath();
 
+// The trained path forecast: <configDir>/path-forecast/weights.bin
+QString pathForecastWeightsPath();
+
 } // namespace SettingsPaths
 
 } // namespace AetherSDR

@@ -1440,6 +1440,9 @@ set(CORE_SOURCES
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
     src/core/PathForecast.cpp
+    src/core/PathForecastSettings.cpp
+    src/core/PathForecastView.cpp
+    src/core/PathForecastWeights.cpp
     src/core/PathForecastModel.cpp
     src/core/PathReportCollector.cpp
     src/core/PathReportStore.cpp

@@ -1,0 +1,126 @@
+#pragma once
+
+#include "PathForecast.h"
+#include "PathForecastSettings.h"
+#include "PropForecastClient.h"
+
+#include <QCoreApplication>
+#include <QList>
+#include <QString>
+
+#include <optional>
+
+namespace AetherSDR {
+
+struct DxccEntity;
+
+// The solar values the forecast runs on, and which of them were really known.
+struct PathForecastConditions {
+    // Quiet values, used for whatever is missing. Ap 7 and ap 6 are the ones
+    // the forecast's own climatology runs on.
+    static constexpr PathForecastSolar kQuiet{100.0, 7.0, 6.0};
+    static constexpr double kStormK = 5.0;
+
+    PathForecastSolar solar{kQuiet};
+    bool f107Known{false};
+    bool dailyApKnown{false};
+    double latestK{-1.0};  // negative: unknown
+
+    bool storm() const { return latestK >= kStormK; }
+    bool operator==(const PathForecastConditions& other) const;
+
+    // WWV gives the solar flux, the A index of the day before (the daily Ap)
+    // and the last 3-hour K, which the standard Kp table turns into the 3-hour
+    // ap. `current` counts only while the client is polling.
+    static PathForecastConditions from(const PropForecast& current, bool polling,
+                                       const PropForecastDetail& detail);
+};
+
+// What the forecast could learn from.
+struct PathForecastLearning {
+    bool collecting{false};
+    int reports{0};  // one station, one band, one hour counts once
+    int days{0};     // UTC days with any report
+
+    bool operator==(const PathForecastLearning&) const = default;
+
+    static PathForecastLearning from(const PathForecastHistory& history, bool collecting);
+};
+
+// One destination, every band, 24 hours.
+struct PathForecastTable {
+    static constexpr int kBands = PathForecast::kBandCount;
+    static constexpr int kHours = 24;
+    // Below this no hour is called an opening.
+    static constexpr double kLowestOpening = 0.03;
+    // An opening lasts while the chance stays above this share of its peak.
+    static constexpr double kOpeningShare = 0.6;
+
+    struct Opening {
+        int band{0};       // row
+        int firstHour{0};  // column
+        int lastHour{0};   // column, inclusive
+        int peakHour{0};
+        double chance{0.0};
+    };
+
+    qint64 firstHour{0};  // hours since the Unix epoch, column 0
+    std::array<std::array<float, kHours>, kBands> chance{};  // 0-1
+
+    Opening best() const;  // around the highest chance, however low
+
+    // The one place that decides which number a cell and the headline show. To
+    // show something better than the forecast for some paths and lead times,
+    // such as a plain average on a well-watched path, choose it per cell here.
+    // Empty if canceled or if the place or an hour is invalid.
+    static std::optional<PathForecastTable> forDestination(
+        const PathForecast& forecast, const PathForecastPosition& place, qint64 firstHour,
+        const std::atomic_bool* cancel = nullptr);
+};
+
+enum class PathForecastState {
+    Off,
+    NoWeights,
+    WrongWeights,
+    NoStation,
+    Calculating,
+    NoDestination,
+    TooClose,
+    Ready
+};
+
+// Every sentence the layer shows. No widgets, so the words can be tested.
+class PathForecastText {
+    Q_DECLARE_TR_FUNCTIONS(PathForecastText)
+
+public:
+    struct Headline {
+        QString what;
+        QString when;
+        QString plain() const;  // one line, for screen readers
+    };
+
+    static constexpr double kLowestPercent = 0.01;  // below: "under 1%"
+
+    static QString band(int row);
+    static QString hour(qint64 hour);          // "22:00"
+    static QString percent(double chance);     // "38%", "under 1%"
+    static QString cell(int row, qint64 hour, std::optional<double> chance);
+    static Headline headline(const PathForecastTable& table, const QString& place);
+    // Why there is nothing to show; empty when there is.
+    static QString problem(PathForecastState state, const QString& weightsPath);
+    static QString learning(const PathForecastLearning& learning);
+    static QString conditions(const PathForecastConditions& conditions);
+    static QString meaning(double powerDbm);
+};
+
+namespace PathForecastPlaces {
+// "PM95", "PM95uq", "35.7, 139.7" or "35.7 139.7".
+std::optional<PathForecastPosition> parse(const QString& text);
+QString locator(const PathForecastPosition& place);
+// The country's name if the place is clearly nearest to that country's center,
+// otherwise the locator.
+QString name(const PathForecastPosition& place, const QList<DxccEntity>& countries);
+} // namespace PathForecastPlaces
+
+} // namespace AetherSDR

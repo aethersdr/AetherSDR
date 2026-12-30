@@ -1,12 +1,10 @@
 #include "PathReportCollector.h"
 
-#include "AppSettings.h"
+#include "PathForecastSettings.h"
 #include "PskReporterClient.h"
 #include "models/BandSettings.h"
 
 #include <QDateTime>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLoggingCategory>
 
 #include <chrono>
@@ -22,16 +20,6 @@ using namespace std::chrono_literals;
 
 constexpr auto kSaveInterval = 5min;
 constexpr int kNoSnr = -999;  // PskReporterSpot's "not reported"
-
-// All path forecast settings live in one object under one key.
-const QString kSettingsKey = QStringLiteral("PathForecast");
-const QString kCollectField = QStringLiteral("CollectReports");
-
-QJsonObject readSettings()
-{
-    const QString json = AppSettings::instance().value(kSettingsKey, QString()).toString();
-    return QJsonDocument::fromJson(json.toUtf8()).object();
-}
 
 int bandMeters(qint64 frequencyHz)
 {
@@ -55,7 +43,7 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
     : QObject(parent)
     , m_store(std::move(filePath))
     , m_client(new PskReporterClient(this))
-    , m_enabled(isSupported() && readSettings().value(kCollectField).toBool(false))
+    , m_enabled(isSupported() && PathForecastSettings::collectReports())
 {
     m_client->setHttpPollingEnabled(false);
     m_client->setCacheEnabled(false);
@@ -87,11 +75,7 @@ void PathReportCollector::setEnabled(bool enabled)
         return;
     }
     m_enabled = enabled;
-    QJsonObject settings = readSettings();
-    settings.insert(kCollectField, enabled);
-    AppSettings::instance().setValue(
-        kSettingsKey, QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
-    AppSettings::instance().save();
+    PathForecastSettings::setCollectReports(enabled);
     restart();
     emit enabledChanged(enabled);
 }
