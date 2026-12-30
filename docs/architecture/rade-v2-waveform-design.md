@@ -2878,6 +2878,15 @@ Opus patch, compiled by each platform's compiler and linker.
     backup Mac. `717110c1b` and `9929f86b6` have not been built there.
   - Windows at `ce3c46703`, after the tests were trimmed (§13): the app builds, and the seven remaining
     test files plus `stored_control_routing_test` pass, 8 of 8.
+- **After the fixes of §10.36, at `9929f86b6`:**
+  - Linux (Debian 13, GCC 16.2, Qt 6.12): with V2 on, 1,272 of 1,285 pass, 11 skipped, 2 fail; with V2 off, 1,267 of
+    1,280 pass, 11 skipped, the same 2 fail. They are `theme_editor_dialog_test` and `vfo_frequency_size_test`, which
+    also fail on plain `main`. The six `RAD2` test programs pass under the address and undefined-behaviour
+    sanitizers, and in 120 of 120 repeated runs, 60 of them under load. Under the thread sanitizer,
+    `rade_v2_seam_test` misses its time limits in two cases, as before these fixes, and the other five pass. Its
+    reports were compared with the last run's by the code involved, not each read; the four that were new are
+    not real races.
+  - Windows: the same six programs pass, 156 of 156 by Qt's count. The full suite and V2 off were not run.
 - **V2 off again, Windows, at `6833d4b5b`:** of the two failures, `freedv_reporter_message_test` also
   fails on plain `main` (below). `voice_keyer_radio_test` failed on a file another test had left in a
   voice keyer slot, and passes with the file removed.
