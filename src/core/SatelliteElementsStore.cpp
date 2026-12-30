@@ -60,6 +60,67 @@ QString SatelliteElementsStore::refusalPathFor(const Source& source) const
     return QDir(m_folder).filePath(QStringLiteral("elements-%1.refused").arg(source.name));
 }
 
+QString SatelliteElementsStore::triedPathFor(const Source& source) const
+{
+    return QDir(m_folder).filePath(QStringLiteral("elements-%1.tried").arg(source.name));
+}
+
+void SatelliteElementsStore::noteTried(const Source& source, const QDateTime& now)
+{
+    m_tried.insert(source.name, now);
+    if (m_folder.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(m_folder);
+    QSaveFile file(triedPathFor(source));
+    const QByteArray body = now.toUTC().toString(Qt::ISODate).toUtf8() + "\n";
+    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size() || !file.commit()) {
+        qWarning() << "SatelliteElementsStore: could not record the try in" << m_folder;
+    }
+}
+
+bool SatelliteElementsStore::fetchDue(bool refused, const QDateTime& copyAt, const QDateTime& triedAt,
+                                      const QDateTime& now)
+{
+    if (refused) {
+        return false;
+    }
+    if (copyAt.isValid() && copyAt.secsTo(now) < kRefreshHours * 3600) {
+        return false;       // this one is still fresh, whatever the others are
+    }
+    if (triedAt.isValid() && triedAt.secsTo(now) < kRetryMinutes * 60) {
+        return false;       // the sources ask not to be hammered
+    }
+    return true;
+}
+
+QVector<SatelliteElementsStore::Source> SatelliteElementsStore::dueSources(const QDateTime& now) const
+{
+    QVector<Source> due;
+    if (m_folder.isEmpty()) {
+        return due;
+    }
+    for (const Source& source : defaultSources()) {
+        const QFileInfo copy(pathFor(source));
+        const QDateTime copyAt = copy.exists() ? copy.lastModified().toUTC() : QDateTime();
+        // The later of this run's try and the one a previous run recorded.
+        QDateTime triedAt = m_tried.value(source.name);
+        QFile record(triedPathFor(source));
+        if (record.open(QIODevice::ReadOnly)) {
+            const QDateTime written = QDateTime::fromString(
+                QString::fromLatin1(record.readLine(64).trimmed()), Qt::ISODate);
+            // A time in the future is a damaged record or a changed clock: not believed.
+            if (written.isValid() && written <= now && (!triedAt.isValid() || written > triedAt)) {
+                triedAt = written;
+            }
+        }
+        if (fetchDue(refused(source), copyAt, triedAt, now)) {
+            due.append(source);
+        }
+    }
+    return due;
+}
+
 bool SatelliteElementsStore::refused(const Source& source) const
 {
     if (m_folder.isEmpty()) {
@@ -189,26 +250,30 @@ void SatelliteElementsStore::refreshIfDue(const QDateTime& now)
     if (m_folder.isEmpty() || m_pending > 0) {
         return;
     }
-    if (m_fetchedAt.isValid() && m_fetchedAt.secsTo(now) < kRefreshHours * 3600) {
+    const QVector<Source> due = dueSources(now);
+    if (due.isEmpty()) {
         return;
     }
-    if (m_lastTry.isValid() && m_lastTry.secsTo(now) < kRetryMinutes * 60) {
-        return;     // the sources ask not to be hammered
-    }
-    m_lastTry = now;
     m_lastError.clear();
     m_gotNew = false;
     QDir().mkpath(m_folder);
-    for (const Source& source : defaultSources()) {
-        if (refused(source)) {
-            continue;
-        }
+    for (const Source& source : due) {
+        // Asked: not again inside kRetryMinutes this run, even if neither the
+        // copy nor the record of the try can be written.
+        m_tried.insert(source.name, now);
         QNetworkRequest request(source.url);
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AetherSDR"));
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                              QNetworkRequest::NoLessSafeRedirectPolicy);
         QNetworkReply* reply = m_nam.get(request);
         ++m_pending;
+        // Stop a reply that is too long while it arrives, not after all of it
+        // is in memory. finished() then sees a network error: try later.
+        connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64 total) {
+            if (received > kMaxBytes || total > kMaxBytes) {
+                reply->abort();
+            }
+        });
         connect(reply, &QNetworkReply::finished, this, [this, source, reply]() { finished(source, reply); });
     }
 }
@@ -221,6 +286,9 @@ void SatelliteElementsStore::finished(const Source& source, QNetworkReply* reply
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray body = networkError ? QByteArray() : reply->read(kMaxBytes + 1);
     const Outcome outcome = outcomeOf(networkError, status, body);
+    if (outcome == Outcome::TryLater) {
+        noteTried(source, QDateTime::currentDateTimeUtc());
+    }
     if (outcome == Outcome::Refused) {
         noteRefused(source, status);
         m_gotNew = true;    // read the folder again: this source no longer makes a fetch due
@@ -234,6 +302,7 @@ void SatelliteElementsStore::finished(const Source& source, QNetworkReply* reply
         QSaveFile file(pathFor(source));
         if (file.open(QIODevice::WriteOnly) && file.write(body) == body.size() && file.commit()) {
             m_gotNew = true;
+            QFile::remove(triedPathFor(source));
         } else {
             m_lastError = tr("Could not save orbit elements in %1").arg(m_folder);
         }

@@ -93,7 +93,8 @@ void testStation()
     const QStringList bad{QString(), QStringLiteral("FM1"), QStringLiteral("ZZ19"), QStringLiteral("FM19zz"),
                           QStringLiteral("FM1x"), QStringLiteral("95, 10"), QStringLiteral("10, 200"),
                           QStringLiteral("10"), QStringLiteral("a, b"), QStringLiteral("1, 2, 3"),
-                          QStringLiteral("FM19la52aa99")};
+                          QStringLiteral("FM19la52aa99"), QStringLiteral("nan, 5"), QStringLiteral("5, nan"),
+                          QStringLiteral("inf, 5"), QStringLiteral("5, -inf")};
     bool none = true;
     for (const QString& s : bad) {
         if (SatelliteLocal::parseStation(s)) { none = false; std::printf("   accepted: '%s'\n", qPrintable(s)); }
@@ -140,6 +141,43 @@ void testElements()
     check("OMM in CSV is read, with a catalogue number over 99999", csv.sets.size() == 5 && csv.rejected == 0
               && csv.sets.last().catalog > 99999,
           QStringLiteral("%1 read, %2 rejected").arg(csv.sets.size()).arg(csv.rejected));
+    {
+        // Numbers that are not numbers. QString::toDouble reads "nan" and
+        // "inf" without complaint, and a NaN passes any "out of range" test.
+        const QStringList rows = QString::fromLatin1(kCsv).split('\n');
+        const auto with = [&rows](int column, const QString& value) {
+            QStringList fields = rows[1].split(',');
+            fields[column] = value;
+            return SatelliteLocal::parseElements((rows[0] + '\n' + fields.join(',') + '\n').toLatin1());
+        };
+        check("the row used for this is good as it stands", with(0, "X").sets.size() == 1);
+        bool refused = true;
+        // MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY, BSTAR
+        for (int column : {3, 4, 5, 6, 7, 8, 14}) {
+            for (const char* value : {"nan", "inf", "-inf"}) {
+                const auto got = with(column, value);
+                if (!got.sets.isEmpty() || got.rejected != 1) {
+                    refused = false;
+                    std::printf("   accepted: column %d = %s\n", column, value);
+                }
+            }
+        }
+        check("a set with nan or inf in any element is refused", refused);
+        bool epochs = true;
+        for (const char* value : {"2026-12-24T01:12:53.5e300", "2026-12-24T01:12:53.nan", "2026-12-24T01:12:53.",
+                                  "2026-12-24T01:12:53.-5", "2026-12-24T01:12", "2026-12-24"}) {
+            if (!with(2, value).sets.isEmpty()) {
+                epochs = false;
+                std::printf("   accepted epoch: %s\n", value);
+            }
+        }
+        check("an epoch whose fraction is not plain digits is refused", epochs);
+        // 2026-03-08 02:30 does not exist on a clock in the US: read as UTC it is an ordinary time.
+        const auto spring = with(2, "2026-03-08T02:30:00.250000Z");
+        check("an epoch is read as UTC, also in an hour that local clocks skip",
+              spring.sets.size() == 1 && std::abs(spring.sets[0].epochUnix - 1772937000.25) < 1e-3,
+              spring.sets.isEmpty() ? QString() : QString::number(spring.sets[0].epochUnix, 'f', 3));
+    }
     bool same = tle.sets.size() == 4 && csv.sets.size() >= 4;
     for (int i = 0; same && i < 4; ++i) {
         const auto& a = tle.sets[i];
@@ -516,6 +554,41 @@ void testStore()
         check("and nothing is requested", !restarted.busy());
         QFile::remove(restarted.refusalPathFor(celestrak));
         check("deleting the record lets it be asked once more", !restarted.refused(celestrak));
+    }
+    {
+        // Each source is asked for by its own copy's age: a fresh copy is
+        // never downloaded again because another source is missing or old.
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const QDateTime none;
+        using Store = SatelliteElementsStore;
+        check("a source with no copy, or an old one, is due",
+              Store::fetchDue(false, none, none, now) && Store::fetchDue(false, now.addSecs(-13 * 3600), none, now));
+        check("a fresh copy is not due, nor a refused source",
+              !Store::fetchDue(false, now.addSecs(-11 * 3600), none, now) && !Store::fetchDue(true, none, none, now));
+        check("a source that failed is left alone for 30 minutes",
+              !Store::fetchDue(false, none, now.addSecs(-29 * 60), now) && Store::fetchDue(false, none, now.addSecs(-31 * 60), now));
+
+        QTemporaryDir folder;
+        Store down;
+        down.setFolder(folder.path());
+        check("an empty folder: every source is due", down.dueSources(now).size() == sources.size());
+        for (int i = 1; i < sources.size(); ++i) {
+            write(down.pathFor(sources[i]), kCsv);
+        }
+        const auto due = down.dueSources(now);
+        check("one source missing: only that one is asked, the fresh copies are left alone",
+              due.size() == 1 && due.value(0).name == sources[0].name && down.load() && !down.fetchedAt().isValid(),
+              QString::number(due.size()));
+        down.noteTried(sources[0], now);
+        check("after it fails nothing is due for half an hour", down.dueSources(now.addSecs(600)).isEmpty()
+                  && down.dueSources(now.addSecs(31 * 60)).size() == 1);
+        Store restarted;
+        restarted.setFolder(folder.path());
+        check("and a restart does not get round that", restarted.dueSources(now.addSecs(600)).isEmpty()
+                  && restarted.dueSources(now.addSecs(31 * 60)).size() == 1);
+        check("twelve hours on, all are due again", restarted.dueSources(now.addSecs(13 * 3600)).size() == sources.size());
+        write(restarted.triedPathFor(sources[0]), "2999-01-01T00:00:00Z\n");
+        check("a record of a try in the future is not believed", restarted.dueSources(now.addSecs(600)).size() == 1);
     }
     check("CelesTrak is asked for CSV", std::all_of(sources.begin(), sources.end(), [](const auto& s) {
               return !s.url.host().contains("celestrak") || (s.url.query().contains("FORMAT=csv") && s.suffix == "csv");

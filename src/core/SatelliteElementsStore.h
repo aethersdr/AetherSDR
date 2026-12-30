@@ -3,6 +3,7 @@
 #include "SatelliteLocal.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QString>
@@ -47,8 +48,19 @@ public:
 
     // Reads the folder. Returns true if anything usable was there.
     bool load();
-    // Downloads when the copies are older than kRefreshHours (or absent).
+    // Downloads each source whose own copy is older than kRefreshHours (or
+    // absent). A source with a fresh copy is left alone whatever the others do.
     void refreshIfDue(const QDateTime& now);
+    // Pure: is one source to be asked now? `copyAt` is when its copy was
+    // saved and `triedAt` when it was last asked without success; either may
+    // be invalid (no copy, never failed).
+    static bool fetchDue(bool refused, const QDateTime& copyAt, const QDateTime& triedAt, const QDateTime& now);
+    // The sources refreshIfDue(now) would ask. Reads the folder, sends nothing.
+    QVector<Source> dueSources(const QDateTime& now) const;
+    // A try that brought no elements. Written beside the cache, so that a
+    // restart does not ask again inside kRetryMinutes.
+    void noteTried(const Source& source, const QDateTime& now);
+    QString triedPathFor(const Source& source) const;
     bool busy() const { return m_pending > 0; }
 
     // A body is accepted only if it holds at least this many readable sets:
@@ -87,7 +99,7 @@ private:
     QString m_folder;
     SatelliteLocal::ElementFile m_elements;
     QDateTime m_fetchedAt;
-    QDateTime m_lastTry;
+    QHash<QString, QDateTime> m_tried;     // by source name: asked, this run
     QString m_lastError;
     int m_pending{0};
     bool m_gotNew{false};

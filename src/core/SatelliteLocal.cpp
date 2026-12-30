@@ -39,18 +39,25 @@ std::optional<double> ommEpoch(QString text)
     const int dot = text.indexOf(QLatin1Char('.'));
     double fraction = 0.0;
     if (dot >= 0) {
-        bool ok = false;
-        fraction = QStringLiteral("0%1").arg(text.mid(dot)).toDouble(&ok);
-        if (!ok) {
+        // Digits only: toDouble would also take an exponent ("5e300"), "nan"
+        // and "inf", and a set with such an epoch would win as the newest.
+        const QString digits = text.mid(dot + 1);
+        if (digits.isEmpty() || digits.size() > 12
+            || !std::all_of(digits.begin(), digits.end(), [](QChar c) { return c >= QLatin1Char('0') && c <= QLatin1Char('9'); })) {
             return std::nullopt;
         }
+        fraction = QStringLiteral("0.%1").arg(digits).toDouble();
         text.truncate(dot);
     }
-    QDateTime t = QDateTime::fromString(text, QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
+    // Read as UTC from the start. Read as local time and relabelled, an hour
+    // that the local clock skips in spring would be invalid or moved.
+    if (text.size() != 19) {
+        return std::nullopt;        // yyyy-MM-ddTHH:mm:ss, nothing shorter or with an offset
+    }
+    const QDateTime t = QDateTime::fromString(text + QLatin1Char('Z'), Qt::ISODate);
     if (!t.isValid()) {
         return std::nullopt;
     }
-    t.setTimeZone(QTimeZone::UTC);
     return static_cast<double>(t.toSecsSinceEpoch()) + fraction;
 }
 
@@ -278,7 +285,8 @@ std::optional<satcore::Station> SatelliteLocal::parseStation(const QString& inpu
         bool okLon = false;
         const double lat = parts.value(0).trimmed().toDouble(&okLat);
         const double lon = parts.value(1).trimmed().toDouble(&okLon);
-        if (parts.size() != 2 || !okLat || !okLon || std::abs(lat) > 90.0 || std::abs(lon) > 180.0) {
+        // Written as "in range" so that a NaN, for which every comparison is false, fails.
+        if (parts.size() != 2 || !okLat || !okLon || !(std::abs(lat) <= 90.0) || !(std::abs(lon) <= 180.0)) {
             return std::nullopt;
         }
         return satcore::Station{lat, lon, 0.0};

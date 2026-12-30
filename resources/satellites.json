@@ -3,6 +3,7 @@
   "Satellites the SAT applet lists, and how each is worked.",
   "Orbit elements say where a satellite is; this file says what it is called in them and which frequencies, modes and tone to use.",
   "To change or add one without editing this file, put an entry with the same 'key' in satellites.json in the settings folder; \"hidden\": true takes one off the list.",
+  "An entry there replaces the whole shipped entry, so copy every field of the one you are changing: a field left out is empty, not inherited.",
   "Fields: key, display, tle (name in the element files) or catalog (NORAD number), downlink_khz, uplink_khz, rx_khz (receive-only signal), down_mode, up_mode, xpdr (NOR or REV), tone_hz (0 = none), note, source."
  ],
  "satellites": [

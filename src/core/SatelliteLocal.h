@@ -103,7 +103,7 @@ public:
     std::optional<SatLive> live(const QString& key, const QDateTime& now) const;
 
     static constexpr int kTrackPoints = 61;
-    static constexpr int kMaxPassesPerSatellite = 12;
+    static constexpr int kMaxPassesPerSatellite = 18;
     static constexpr int kMaxSets = 5000;
 
 private:

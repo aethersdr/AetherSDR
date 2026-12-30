@@ -162,7 +162,12 @@ Fault fromFields(const char* name, int catalog, double epochUnix, double meanMot
                  double ecc, double inclDeg, double raanDeg, double argpDeg,
                  double meanAnomDeg, double bstar, Elements& out)
 {
-    if (!(ecc >= 0.0 && ecc < 1.0) || !(meanMotionRevDay > 0.0) || catalog <= 0) {
+    // Every comparison with a NaN is false, so "not in range" alone lets one
+    // through, and an infinite mean motion is "above zero".
+    if (!(ecc >= 0.0 && ecc < 1.0) || !(meanMotionRevDay > 0.0) || catalog <= 0
+        || !std::isfinite(epochUnix) || !std::isfinite(meanMotionRevDay) || !std::isfinite(inclDeg)
+        || !std::isfinite(raanDeg) || !std::isfinite(argpDeg) || !std::isfinite(meanAnomDeg)
+        || !std::isfinite(bstar)) {
         return Fault::BadElements;
     }
     std::memset(&out, 0, sizeof out);
