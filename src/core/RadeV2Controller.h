@@ -6,6 +6,7 @@
 #include "core/TxCoordinator.h"
 #include "models/TransmitModel.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -74,6 +75,9 @@ signals:
     // An over was stopped because the radio did not ask for its audio.
     void overNotClocked();
 
+    // The codec could not start on a slice in RAD2, which goes back to the mode it had.
+    void codecFailed();
+
     // The codec is running on sliceId. Fired before the raw-mic tap is enabled,
     // so the GUI can start mic capture first.
     void engaged(int sliceId);
@@ -102,7 +106,12 @@ private:
     void checkTxClock();
     void watchTxClock();
     void leaveForeignRad2();
+    void leaveWithoutCodec(int sliceId);
     void beginOver();
+    void adoptTransmission();
+    void onInterlock(const QString& state);
+    bool carrierUp() const;
+    void cancelCodecOver();
     void holdUnkey();
     void onReadyToUnkey();
     void cancelOver(const QString& reason);
@@ -117,6 +126,9 @@ private:
 
     RADEV2Engine* m_engine{nullptr};  // lives on m_thread; deleted when it finishes
     QThread* m_thread{nullptr};
+    // A codec that did not stop in time. It deletes itself if it ever does, and no other
+    // is started before then.
+    QPointer<QThread> m_wedged;
     int m_sliceId{-1};
     bool m_registering{false};
     bool m_registered{false};
@@ -127,7 +139,14 @@ private:
     // the operator keys again. m_codecOver is the last one it has begun.
     quint64 m_over{0};
     quint64 m_codecOver{0};
-    bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
+    // The radio has reported TRANSMITTING since the current or last over began.
+    bool m_radioKeyed{false};
+    // The radio reports an unkey some time after we send it, which can be after the
+    // operator has keyed again.
+    bool m_unkeyReported{true};   // since the current or last over began
+    bool m_lateUnkeyDue{false};   // the next report belongs to the over before
+    bool m_unkeySwallowed{false}; // it was taken for that, and the radio is still unkeying
+    QElapsedTimer m_overEnded;
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.
     TransmitModel::PttRelease m_pttRelease;
@@ -137,7 +156,8 @@ private:
     QTimer m_unkeyDeadline;
     std::optional<TxCoordinator::Producer> m_producer;
 
-    // Runs from the keying to the unkey, while the radio's clock drives the over.
+    // Runs from the keying to the unkey, while the radio's clock drives the over, and
+    // whenever the RAD2 slice transmits with no over open.
     QTimer m_txClockWatch{this};
     bool m_txClockSeen{false};
     int m_txClockMisses{0};

@@ -67,6 +67,11 @@ constexpr int kTxLeadTicks = 9;
 // One modem frame, 40 ms.
 constexpr int kFrameSamples = RADEV2Engine::kWaveformRateHz / 25;
 
+// The most that may wait for the radio, 200 ms, before new speech is left out. The rest of
+// the over and the end-of-over then take at most about 410 ms, inside the host's 500, with
+// room for one hole.
+constexpr int kMaxQueuedSamples = 5 * kFrameSamples;
+
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
 
 }  // namespace
@@ -242,6 +247,7 @@ void RADEV2Engine::stop() {
     qCDebug(lcRadeV2Codec) << "stopped";
 }
 
+bool  RADEV2Engine::isAvailable() { return true; }
 bool  RADEV2Engine::isActive() const { return m_rade != nullptr; }
 bool  RADEV2Engine::isSynced() const { return m_synced; }
 float RADEV2Engine::snrDb() const    { return m_snrDb; }
@@ -427,7 +433,8 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
 // TX
 // ───────────────────────────────────────────────────────────────────────────
 
-void RADEV2Engine::beginTx() {
+void RADEV2Engine::beginTx(quint64 over) {
+    emit txBegun(over);
     if (!m_rade) return;
 
     m_txActive   = true;
@@ -482,8 +489,8 @@ void RADEV2Engine::feedTxAudio(const QByteArray& stereo24k) {
 
     m_txSpeech16k.reserve(m_txSpeech16k.size() + size_t(nMono));
     for (int k = 0; k < nMono; ++k)
-        m_txSpeech16k.push_back(
-            qint16(std::clamp(mf[k] * 32768.0f, -32768.0f, 32767.0f)));
+        m_txSpeech16k.push_back(std::isfinite(mf[k])
+            ? qint16(std::clamp(mf[k] * 32768.0f, -32768.0f, 32767.0f)) : qint16(0));
 
     encodePendingFeatures(/*drain=*/false);
 }
@@ -516,6 +523,15 @@ void RADEV2Engine::encodePendingFeatures(bool drain) {
 
     while (int(m_txFeatAccum.size()) >= nFeat
            || (drain && !m_txFeatAccum.empty())) {
+        // Speech that comes late, all at once, or that the radio did not ask for would wait
+        // here for the rest of the over, and then hold up the end-of-over until the unkey
+        // is forced without it. Left out before it is modulated, 40 ms of it costs only
+        // itself.
+        if (!drain && int(m_txOut24k.size()) >= kMaxQueuedSamples) {
+            m_txFeatAccum.erase(m_txFeatAccum.begin(), m_txFeatAccum.begin() + nFeat);
+            m_stats.txLateSteps++;
+            continue;
+        }
         std::vector<float> featIn(size_t(nFeat), 0.0f);
         const int take = std::min<int>(nFeat, int(m_txFeatAccum.size()));
         std::copy(m_txFeatAccum.begin(), m_txFeatAccum.begin() + take, featIn.begin());
@@ -679,6 +695,10 @@ void RADEV2Engine::serveTick(int samples) {
         const quint64 ticks     = m_stats.txTicks - m_overStart.txTicks;
         const quint64 leadIn    = m_stats.txLeadInTicks - m_overStart.txLeadInTicks;
         const quint64 underruns = m_stats.txUnderruns - m_overStart.txUnderruns;
+        const quint64 late      = m_stats.txLateSteps - m_overStart.txLateSteps;
+        if (late > 0) {
+            qCWarning(lcRadeV2Codec) << "tx left out" << late * 40 << "ms of late speech";
+        }
         if (m_stats.txSteps == m_overStart.txSteps) {
             qCWarning(lcRadeV2Codec) << "tx got no microphone audio in" << ticks
                                      << "ticks — only the end-of-over was sent";
@@ -860,6 +880,7 @@ bool RADEV2Engine::start() {
 }
 
 void  RADEV2Engine::stop() {}
+bool  RADEV2Engine::isAvailable() { return false; }
 bool  RADEV2Engine::isActive() const { return false; }
 bool  RADEV2Engine::isSynced() const { return false; }
 float RADEV2Engine::snrDb() const    { return 0.0f; }
@@ -870,7 +891,7 @@ QString RADEV2Engine::versionString() { return {}; }
 void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>&) {}
 void RADEV2Engine::onTxClockTick(int, bool) {}
 void RADEV2Engine::feedTxAudio(const QByteArray&) {}
-void RADEV2Engine::beginTx() {}
+void RADEV2Engine::beginTx(quint64 over) { emit txBegun(over); }
 void RADEV2Engine::endTx() { emit txTailQueued(); emit txTailComplete(); }
 void RADEV2Engine::cancelTx() { emit txTailQueued(); emit txTailComplete(); }
 void RADEV2Engine::setTxCallsign(const QString&) {}

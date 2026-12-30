@@ -3079,21 +3079,6 @@ const SliceModel* TciServer::pttSliceSnapshot(TciClient* client, int trx) const
     return m_model->slice(route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
 }
 
-bool TciServer::sendsOnlyPcMicrophone(const SliceModel* slice)
-{
-#ifdef AETHER_ENABLE_RADE_V2
-    // Only while this program provides the mode: in another program's RAD2 the
-    // radio's own transmit audio, which a client can feed, is what gets sent.
-    if (!slice || !DigitalVoiceModeRegistry::instance().isModeActive(DigitalVoiceModeId::RadeV2)) {
-        return false;
-    }
-    return DigitalVoiceModeRegistry::modeForRadioMode(slice->mode()) == DigitalVoiceModeId::RadeV2;
-#else
-    Q_UNUSED(slice);
-    return false;
-#endif
-}
-
 bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const
 {
     if (request.source == QStringLiteral("dax") || request.source == QStringLiteral("tci")) {
@@ -3288,7 +3273,8 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     // TCI PTT is answered below: refusing its repeat here would end its over.
     if (request.transmitting && wantsAudio && m_tciPttClient != client) {
         const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
-        if (sendsOnlyPcMicrophone(txSlice)) {
+        if (txSlice
+            && DigitalVoiceModeRegistry::instance().sendsOnlyPcMicrophone(txSlice->mode())) {
             const QString mode = txSlice->mode();
             const QString name = clientDisplayName(client);
             qCWarning(lcCat).noquote() << "TCI PTT: trx" << request.trx << "declined -" << mode

@@ -874,6 +874,17 @@ unsigned RadioModel::activeTxActivities() const
     return m_txCoordinator.activeActivities(m_txOperation);
 }
 
+bool RadioModel::pttForMicrophone() const
+{
+    // None of ours at all is PTT at the radio. The source is then an earlier key's, or one
+    // that was refused.
+    const unsigned activities = activeTxActivities();
+    if (activities == 0) { return true; }
+    const TransmitModel::PttSource source = m_transmitModel.activePttSource();
+    return (activities & static_cast<unsigned>(TxActivity::Mox)) != 0
+        && source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr;
+}
+
 // A TUNE this client admitted and still holds. A tune state decoded off the
 // radio alone is not one, so live tune power neither reaches it nor hides its
 // drop notice.

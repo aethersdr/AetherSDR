@@ -62,6 +62,7 @@
 #include "models/DaxReceiveModel.h"
 #include "models/RttyTxModel.h"
 #include "models/SliceModel.h"
+#include "models/TunerModel.h"
 
 #include <QCoreApplication>
 #include <QMessageBox>
@@ -631,7 +632,7 @@ void MainWindow::onRadeV2Engaged(int sliceId)
         connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
                 applet, &RadeApplet::setRadeFreqOffset);
         // textDecoded(QString, float) into setRadeCallsign(QString): Qt drops the
-        // confidence. V1 feeds the same slot from its EOO frame.
+        // confidence.
         connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
                 applet, &RadeApplet::setRadeCallsign);
     }
@@ -902,14 +903,23 @@ void MainWindow::startFreeDvReporting(int sliceId)
                 const TransmitModel& txm = m_radioModel.transmitModel();
                 const SliceModel* slice = m_radioModel.slice(sliceId);
                 if (tx && (txm.isTuning() || txm.atuStatus() == ATUStatus::InProgress
-                           || !slice || !slice->isTxSlice()))
+                           || m_radioModel.tunerModel().isTuning()
+                           || !m_radioModel.pttForMicrophone() || !slice || !slice->isTxSlice()))
                     return;
                 QMetaObject::invokeMethod(m_freedvClient, [this, tx] {
                     m_freedvClient->reportTxState(tx);
                 });
             });
 
+    const auto updateBlanked = [this](bool tx) {
+        const bool blanked = tx && !m_radioModel.fullDuplexEnabled();
+        QMetaObject::invokeMethod(m_freedvClient, [this, blanked] {
+            m_freedvClient->setReceiveBlanked(blanked);
+        });
+    };
+    updateBlanked(m_radioModel.isRadioTransmitting());
     m_freedvReportConns
+        << connect(&m_radioModel, &RadioModel::radioTransmittingChanged, this, updateBlanked)
         << connect(m_radeV2.get(), &RadeV2Controller::snrChanged,
                    m_freedvClient, &FreeDvClient::updateRxSnr, Qt::QueuedConnection)
         << connect(m_radeV2.get(), &RadeV2Controller::syncChanged,

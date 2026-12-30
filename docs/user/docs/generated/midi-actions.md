@@ -254,6 +254,7 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | Mode RTTY | `global.modeRTTY` | Trigger |   |   |
 | Mode FDVU | `global.modeFDVU` | Trigger |   |   |
 | Mode FDVL | `global.modeFDVL` | Trigger |   |   |
+| Mode RAD2 | `global.modeRAD2` | Trigger |   |   |
 
 ## Band
 

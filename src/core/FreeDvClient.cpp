@@ -571,6 +571,7 @@ void FreeDvClient::enableReporting(const QString& callsign, const QString& grid,
     m_myFreqMhz          = freqMhz;
     m_myMessage          = message;
     m_transmitting       = false;
+    m_receiveBlanked     = false;
     m_rxCallsign.clear();
     m_reportingEnabled   = true;
     m_snrTimer->start();
@@ -671,8 +672,15 @@ void FreeDvClient::reportTxState(bool transmitting)
     sendTxReport();
 }
 
+void FreeDvClient::setReceiveBlanked(bool blanked)
+{
+    m_receiveBlanked = blanked;
+}
+
 void FreeDvClient::updateRxSnr(float snrDb)
 {
+    // Measured before the radio transmitted, delivered after.
+    if (m_transmitting || m_receiveBlanked) return;
     m_lastSnr = snrDb;
 }
 
@@ -690,7 +698,7 @@ void FreeDvClient::updateRxSynced(bool synced)
 
 void FreeDvClient::updateRxText(const QString& text)
 {
-    if (!m_reportingEnabled) return;
+    if (!m_reportingEnabled || m_transmitting || m_receiveBlanked) return;
     if (!isReportableCallsign(text)) {
         qCDebug(lcDxCluster) << "FreeDvClient: received text is not a callsign, not reported:"
                              << text;
@@ -712,7 +720,7 @@ void FreeDvClient::onSnrTimer()
     if (!m_radeSynced) return;
     // The receiver gets no audio while we transmit, so its sync can stay up
     // through the over.
-    if (m_transmitting) return;
+    if (m_transmitting || m_receiveBlanked) return;
     // Sync is enough, with an empty callsign until one decodes, as freedv-gui
     // reports it. A mistuned signal can hold V2 sync and be reported too, but
     // waiting for a callsign hid weak stations that were being received.

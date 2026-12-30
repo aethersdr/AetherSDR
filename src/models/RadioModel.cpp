@@ -4022,7 +4022,8 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
     if (mode == QStringLiteral("LSB") || mode == QStringLiteral("DIGL")) {
         txLowMhz = carrierMhz - highHz / 1.0e6;
         txHighMhz = carrierMhz - lowHz / 1.0e6;
-    } else if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")) {
+    } else if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")
+               || mode == QStringLiteral("RAD2")) {
         txLowMhz = carrierMhz + lowHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
     } else if (mode == QStringLiteral("AM") || mode == QStringLiteral("SAM")) {
@@ -5869,11 +5870,28 @@ bool RadioModel::setProducerTransmit(const TxCoordinator::Request& request, bool
     return accepted;
 }
 
+QString RadioModel::micOnlyModeRefusal() const
+{
+    const SliceModel* slice = txSlice();
+    if (!slice || !DigitalVoiceModeRegistry::instance().sendsOnlyPcMicrophone(slice->mode())) {
+        return {};
+    }
+    return tr("%1 sends only the microphone. To send other audio, choose another mode.")
+        .arg(slice->mode());
+}
+
 bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
                                 const TxCoordinator::Request* request, bool alreadyClosing)
 {
     if (QThread::currentThread() != thread()) {
         return false;
+    }
+    if (tx && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr)) {
+        // A recording, packet or a program's audio would be replaced by the room.
+        if (const QString why = micOnlyModeRefusal(); !why.isEmpty()) {
+            emitInterlockNotification(why, QStringLiteral("mic-only-mode"), txSlice()->panId());
+            return false;
+        }
     }
     // Only producers that feed this client's own dax_tx stream wait for it.
     // CAT keys without supplying audio. With radio DAX enabled, the selected

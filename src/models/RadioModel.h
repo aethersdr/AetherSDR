@@ -269,6 +269,9 @@ public:
     // tune), false for TCI-hardware, DAX, and CW transmits. See
     // operatorTransmitChanged().
     bool  isOperatorTransmitting() const { return m_operatorTransmitting; }
+    // What is keyed is PTT for a live microphone, here or at the radio: not a program's
+    // or a recording's own audio, nor CW or another keyer.
+    bool  pttForMicrophone() const;
     QStringList antennaList() const { return m_antList; }
     QString antennaAlias(const QString& token) const;
     QString antennaDisplayName(const QString& token,
@@ -2716,6 +2719,8 @@ private:
                                                   TxActivity activity, bool& dispatched);
     bool dispatchTuneIntent(bool on, const TxCoordinator::Request* request = nullptr);
     bool dispatchAtuIntent(bool start, const TxCoordinator::Request* request = nullptr);
+    // Why a recording, a keyer or a program cannot be sent in the mode of the TX slice, or empty.
+    QString micOnlyModeRefusal() const;
     bool setTransmitImpl(bool tx, TransmitModel::PttSource source,
                          const TxCoordinator::Request* request, bool alreadyClosing = false);
     void endLocalTxActivity(const TxCoordinator::Intent& intent);

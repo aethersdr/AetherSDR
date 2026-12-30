@@ -825,6 +825,13 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // already takes for unrecognised commands.
         return {};
     }
+    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
+    const QString mode = s->mode();
+    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
+        && smartsdrToTci(mode) == args[1].toLower()) {
+        sdrMode = mode;
+    }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
     }, Qt::QueuedConnection);

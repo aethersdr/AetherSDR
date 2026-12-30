@@ -208,7 +208,7 @@ signals:
     // One packet's worth of demodulated passband, already conjugated (§7.1 X2)
     // and ready for the modem. 128 complex samples at 24 kHz in the measured
     // case, but the size is whatever arrived — nothing downstream should assume
-    // a fixed block.
+    // a fixed block. A packet the network lost is a block of silence.
     void rxPassband(const std::vector<std::complex<float>>& block);
 
     // First accepted packet after a (re)registration. The point where the

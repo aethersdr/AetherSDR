@@ -1590,6 +1590,11 @@ void MainWindow::wireRadioModel()
                      "when that program disconnects.")
                 : tr("RAD2 is available."), 15000);
         });
+        connect(m_radeV2.get(), &RadeV2Controller::codecFailed, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 could not start, so the slice left it. Restart AetherSDR if this happens "
+                   "again."), 15000);
+        });
         connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
             statusBar()->showMessage(
                 tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "

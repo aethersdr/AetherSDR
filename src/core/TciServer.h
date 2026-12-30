@@ -486,7 +486,6 @@ private:
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
     // The slice a key-up for trx would transmit on now, or null.
     const SliceModel* pttSliceSnapshot(TciClient* client, int trx) const;
-    static bool sendsOnlyPcMicrophone(const SliceModel* slice);
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
     void promoteTxSliceAndContinue(int sliceId, std::function<void(bool)> continuation);

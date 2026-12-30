@@ -178,6 +178,17 @@ bool DigitalVoiceModeRegistry::isModeActive(DigitalVoiceModeId id) const
     return m_activeModes.contains(id);
 }
 
+bool DigitalVoiceModeRegistry::sendsOnlyPcMicrophone(const QString& radioMode) const
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    return modeForRadioMode(radioMode) == DigitalVoiceModeId::RadeV2
+        && isModeActive(DigitalVoiceModeId::RadeV2);
+#else
+    Q_UNUSED(radioMode);
+    return false;
+#endif
+}
+
 int DigitalVoiceModeRegistry::activeSliceId() const
 {
     QMutexLocker locker(&m_mutex);

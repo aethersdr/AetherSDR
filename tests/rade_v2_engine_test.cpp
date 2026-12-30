@@ -98,6 +98,7 @@ private slots:
     void tailCarriesTheEooAndTheFlushedFilterMemory();   // §7.1 T9 (1) + (2)
     void tailCompletesOnlyWhenTheQueueHasGoneOut();      // §7.1 T9 (3)
     void aSecondOverStillTransmits();                    // flush() is terminal
+    void aBacklogLeavesTimeForTheEndOfOver();
     void cancelAnswersAndDropsTheTail();                 // §7.1 T8
     void rxDecodesTheAnalyticSignalTheRadioSends();
 
@@ -158,13 +159,13 @@ void RadeV2EngineTest::txProducesModemAudioPacedByTheClock() {
             [&blocks](const std::vector<float>& b) { blocks.push_back(b); });
 
     e.beginTx();
-    e.feedTxAudio(micAudio(480));
+    e.feedTxAudio(micAudio(240));
 
     // Encoding is driven by mic audio arriving, not by the clock: the queue has
     // to be standing ready when the radio asks, because §7.1 T1 means the radio
     // asks on its own schedule and does not wait.
     QVERIFY2(e.queuedTxSamples() > 0,
-             "no modulated audio queued after 480 ms of mic input");
+             "no modulated audio queued after 240 ms of mic input");
 
     const int queued = e.queuedTxSamples();
     int served = 0;
@@ -185,7 +186,7 @@ void RadeV2EngineTest::txProducesModemAudioPacedByTheClock() {
     // samples.
     const int emitted = int(blocks.size()) * RADEV2Engine::kEmitBlockSamples;
     QVERIFY(emitted >= queued);
-    QVERIFY(e.stats().txSteps >= 10);
+    QVERIFY(e.stats().txSteps >= 4);
 }
 
 void RadeV2EngineTest::anOverHasNoHolesOnceItStarts_data() {
@@ -261,7 +262,7 @@ void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
 void RadeV2EngineTest::aLateMicrophoneCostsWholeFrames_data() {
     QTest::addColumn<int>("pauseMs");
     QTest::addColumn<bool>("endInHole");
-    for (const int pause : {80, 100, 130, 400}) {
+    for (const int pause : {80, 100, 130}) {
         QTest::addRow("%d ms pause", pause) << pause << false;
         QTest::addRow("%d ms pause, over ended in it", pause) << pause << true;
     }
@@ -456,6 +457,20 @@ void RadeV2EngineTest::aSecondOverStillTransmits() {
             e.onTxClockTick(RADEV2Engine::kEmitBlockSamples, true);
         QCOMPARE(tailSpy.count(), 1);
     }
+}
+
+// The host forces the unkey 500 ms after the drain starts, and an end-of-over that still
+// waits behind late speech is lost.
+void RadeV2EngineTest::aBacklogLeavesTimeForTheEndOfOver() {
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    e.beginTx();
+    e.feedTxAudio(micAudio(2000));
+    QVERIFY(e.stats().txLateSteps > 0);
+    e.endTx();
+    QVERIFY(e.stats().txTailSamples > 0);
+    QVERIFY2(e.queuedTxSamples() < RADEV2Engine::kWaveformRateHz * 450 / 1000,
+             qPrintable(QString::number(e.queuedTxSamples())));
 }
 
 void RadeV2EngineTest::cancelAnswersAndDropsTheTail() {

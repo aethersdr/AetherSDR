@@ -19,9 +19,11 @@
 // transmitter.
 
 #include <algorithm>
+#include <complex>
 #include <vector>
 
 #include <QSignalSpy>
+#include <QThread>
 #include <QtEndian>
 #include <QtTest>
 
@@ -123,6 +125,11 @@ private slots:
     void theGateLeavesSpeechAlone();
     void steadySendsOnePacketPerPacketReceived();
     void everyOverStartsWithAReserve();
+    void keyingAgainAddsNoDelay();
+    void aStallCostsOnlyWhatTheRadioFilledWithSilence();
+    void sendingAgainAfterFailuresLosesNothingMore();
+    void aStallInTheTailAsksForNothingTwice();
+    void aLostPacketIsReplacedBySilence();
 };
 
 void FlexWaveformTransportTest::wiresOnlyInboundStreamIds() {
@@ -397,15 +404,17 @@ void FlexWaveformTransportTest::everyOverStartsWithAReserve() {
     connect(&t, &FlexWaveformTransport::txClockTick, &t,
             [&t] { t.submitModulatedAudio(std::vector<float>(128, 0.1f)); });
 
-    for (int over = 0; over < 2; ++over) {
+    for (int over = 0; over < 3; ++over) {
         const quint64 before = t.stream()->stats().emitted;
+        QTest::qWait(60);  // the radio has stopped asking since the last over
+        // PTT at the radio: it can ask before we know of it.
+        if (over == 2) { t.stream()->ingest(txClockDatagram(0), QHostAddress::LocalHost); }
         t.beginTx();
-        QTest::qWait(20);
         QCOMPARE(t.stream()->stats().emitted, before);
 
         for (int i = 0; i < 4; ++i)
             t.stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
-        QTRY_COMPARE(t.stream()->stats().emitted, before + 15 + 4);
+        QCOMPARE(t.stream()->stats().emitted, before + 15 + 4);
 
         QByteArray order;
         for (int i = 0; i < 19; ++i) {
@@ -417,6 +426,131 @@ void FlexWaveformTransportTest::everyOverStartsWithAReserve() {
         QCOMPARE(order, QByteArray("000000000000000AAAA"));
         t.cancelTx(QStringLiteral("end of over"));
     }
+}
+
+// The radio still holds the last reserve. A second one on top would delay everything
+// after it, and each quick re-key would add another 80 ms.
+void FlexWaveformTransportTest::keyingAgainAddsNoDelay() {
+    FlexWaveformTransport t;
+    inject(t);
+    t.setRadioAddress(QHostAddress::LocalHost);
+    QVERIFY(t.start(testSpec(), kPort));
+    connect(&t, &FlexWaveformTransport::txClockTick, &t,
+            [&t] { t.submitModulatedAudio(std::vector<float>(128, 0.1f)); });
+    int count = 0;
+    for (int over = 0; over < 3; ++over) {
+        t.beginTx();
+        for (int i = 0; i < 4; ++i)
+            t.stream()->ingest(txClockDatagram(count++), QHostAddress::LocalHost);
+        t.cancelTx(QStringLiteral("keyed again"));
+    }
+    QCOMPARE(t.stream()->stats().emitted, quint64(15 + 12));
+}
+
+// This thread held up for longer than the reserve: the radio plays silence, then the
+// requests and the codec's answers arrive all at once. Sent whole, they would delay the
+// rest of the over by as much.
+void FlexWaveformTransportTest::aStallCostsOnlyWhatTheRadioFilledWithSilence() {
+    bool sending = true;
+    FlexWaveformTransport t;
+    inject(t);
+    t.stream()->setPacketSinkForTest([&sending](const QByteArray&) { return sending; });
+    t.setRadioAddress(QHostAddress::LocalHost);
+    QVERIFY(t.start(testSpec(), kPort));
+    int count = 0;
+    const auto request = [&] {
+        t.stream()->ingest(txClockDatagram(count++), QHostAddress::LocalHost);
+    };
+    const auto answer = [&t] { t.submitModulatedAudio(std::vector<float>(128, 0.1f)); };
+    const auto sent = [&t] { return t.stream()->stats().emitted; };
+
+    t.beginTx();
+    request();
+    answer();
+    QCOMPARE(sent(), quint64(16));  // what the radio holds now
+    for (int i = 0; i < 37; ++i) { request(); }
+    for (int i = 0; i < 37; ++i) { answer(); }
+    // 16 of the 37 were played from the queue and 21 were silence. The queue is full again.
+    QCOMPARE(sent(), quint64(16 + 16));
+    for (int i = 0; i < 10; ++i) { request(); answer(); }
+    QCOMPARE(sent(), quint64(32 + 10));
+
+    // Sends that fail empty the queue too, and nothing was late then.
+    sending = false;
+    for (int i = 0; i < 100; ++i) { request(); answer(); }
+    sending = true;
+    for (int i = 0; i < 10; ++i) { request(); answer(); }
+    QCOMPARE(sent(), quint64(42 + 15 + 10));
+}
+
+// The codec is on its own thread, so an answer is usually still on its way when the radio
+// asks again. That must not read as late once sending works again.
+void FlexWaveformTransportTest::sendingAgainAfterFailuresLosesNothingMore() {
+    bool sending = true;
+    FlexWaveformTransport t;
+    inject(t);
+    t.stream()->setPacketSinkForTest([&sending](const QByteArray&) { return sending; });
+    t.setRadioAddress(QHostAddress::LocalHost);
+    QVERIFY(t.start(testSpec(), kPort));
+    int count = 0;
+    const auto step = [&](int times) {
+        for (int i = 0; i < times; ++i) {
+            t.stream()->ingest(txClockDatagram(count++), QHostAddress::LocalHost);
+            t.submitModulatedAudio(std::vector<float>(128, 0.1f));
+        }
+    };
+    t.beginTx();
+    t.stream()->ingest(txClockDatagram(count++), QHostAddress::LocalHost);  // one ahead
+    step(10);
+    QCOMPARE(t.stream()->stats().emitted, quint64(15 + 10));
+    sending = false;
+    step(100);
+    sending = true;
+    // The reserve again, less the answer on its way.
+    step(50);
+    QCOMPARE(t.stream()->stats().emitted, quint64(25 + 14 + 50));
+}
+
+// The radio had not stopped: its requests were only waiting for this thread. The codec has
+// been asked for them once already, by our own clock.
+void FlexWaveformTransportTest::aStallInTheTailAsksForNothingTwice() {
+    FlexWaveformTransport t;
+    inject(t);
+    t.setRadioAddress(QHostAddress::LocalHost);
+    QVERIFY(t.start(testSpec(), kPort));
+    t.setTailTimeoutMs(5000);
+    int made = 0, ticks = 0;
+    connect(&t, &FlexWaveformTransport::txClockTick, &t, [&](int, bool synthesized) {
+        ++ticks;
+        if (synthesized) { ++made; }
+    });
+    t.beginTx();
+    t.stream()->ingest(txClockDatagram(0), QHostAddress::LocalHost);
+    t.requestEndTx();
+    QThread::msleep(200);
+    QTRY_VERIFY(made >= 30);
+    const int asked = ticks;
+    for (int i = 1; i <= made; ++i)
+        t.stream()->ingest(txClockDatagram(i), QHostAddress::LocalHost);
+    QCOMPARE(ticks, asked);
+    t.stream()->ingest(txClockDatagram(made + 1), QHostAddress::LocalHost);
+    QCOMPARE(ticks, asked + 1);
+}
+
+// The receiver keeps time by counting samples. One packet short, it loses its sync.
+void FlexWaveformTransportTest::aLostPacketIsReplacedBySilence() {
+    FlexWaveformTransport t;
+    inject(t);
+    t.setRadioAddress(QHostAddress::LocalHost);
+    t.stream()->setSettleMs(0);
+    QVERIFY(t.start(testSpec(), kPort));
+    std::size_t samples = 0;
+    connect(&t, &FlexWaveformTransport::rxPassband, &t,
+            [&samples](const std::vector<std::complex<float>>& block) { samples += block.size(); });
+    // 16 and 17 are lost, and 17 turns up later.
+    for (const int count : {13, 14, 15, 18, 19, 17, 20})
+        t.stream()->ingest(txClockDatagram(count, kRxStreamIn), QHostAddress::LocalHost);
+    QCOMPARE(samples, std::size_t(8 * 128));
 }
 
 QTEST_MAIN(FlexWaveformTransportTest)

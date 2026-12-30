@@ -79,6 +79,11 @@ public:
     void releaseSlice(int sliceId);
 
     bool isModeActive(DigitalVoiceModeId id) const;
+    // Whether transmit in radioMode sends this PC's microphone whatever keyed it, so a
+    // program's or a recording's own audio cannot go out. Only while this program
+    // provides the mode: in another program's RAD2 the radio's own transmit audio, which
+    // a client can feed, is what gets sent.
+    bool sendsOnlyPcMicrophone(const QString& radioMode) const;
     // The slice in any digital-voice mode, or -1.
     int activeSliceId() const;
     // The slice in this mode, or -1, also when another mode has the slice.

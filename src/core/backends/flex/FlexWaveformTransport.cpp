@@ -1,6 +1,7 @@
 #include "core/backends/flex/FlexWaveformTransport.h"
 
 
+#include <algorithm>
 #include <utility>
 
 #include <QElapsedTimer>
@@ -33,6 +34,11 @@ constexpr int    kDefaultTailTimeoutMs = 500;   // EOO is ~120 ms; backstop only
 // ours, so the reserve never grows by itself. Answers ran up to 49 ms late when the
 // main thread was busy. The over starts, and the unkey completes, later by this much.
 constexpr int    kTxReserveTicks = 15;
+// A packet from the radio asks for 128 samples. No tick to the codec is larger than this.
+constexpr int    kMaxTickSamples = 8 * kSamplesPerTick;
+// With no receive packet for this long, the slice left the mode or we transmitted, and the
+// decoded audio still waiting is from before that.
+constexpr int    kRxStaleMs      = 500;
 static_assert(FlexWaveformStream::kRxSampleRateHz == WaveformSpec::kSampleRateHz,
               "the seam promises the rate the stream carries");
 }  // namespace
@@ -49,7 +55,31 @@ struct FlexWaveformTransport::Private {
     QElapsedTimer drainClock;     // paces the synthesized ticks; restarted by real ones
     QElapsedTimer drainDeadline;  // started once per drain; nothing restarts it
     qint64        ticksEmitted = 0;
+    // Synthesized ticks that a late packet from the radio may still ask for again.
+    qint64        ticksAhead = 0;
     bool          txReserveOwed = false;  // from beginTx() to the over's first tick
+    // What the radio has queued to play, in packets: one less for each request, one more
+    // for each packet sent. Requests can reach us late and all at once, so it is only right
+    // once we have caught up with them.
+    int           radioQueued = 0;
+    // Ticks the codec has not answered yet.
+    int           answersDue = 0;
+    // Of those, the ones the radio has already filled with silence. As many of the oldest
+    // are dropped, or the rest of the over, and the unkey, would be later by them.
+    int           answersLate = 0;
+    // This over's, for its line in the log.
+    quint64       txSent = 0;
+    quint64       txFailed = 0;
+    quint64       txDropped = 0;
+
+    bool sendTx(const std::vector<float>& mono) {
+        const bool sent = stream->emitTxReturn(mono);
+        ++(sent ? txSent : txFailed);
+        if (sent) ++radioQueued;
+        return sent;
+    }
+
+    QElapsedTimer rxClock;        // since the radio's last receive packet
     int           tailTimeoutMs = kDefaultTailTimeoutMs;
 
     FlexWaveformSilenceGate silenceGate;
@@ -164,16 +194,38 @@ void FlexWaveformTransport::beginTx() {
     // §7.1 T2 — nothing flows until the radio starts it. Entering Voice here is
     // a statement of intent; the first real tick still comes from the radio.
     d->txReserveOwed = true;
+    d->answersDue = 0;
+    d->answersLate = 0;
+    d->ticksAhead = 0;
+    d->txSent = d->txFailed = d->txDropped = 0;
     setTxState(TxState::Voice);
     qCDebug(lcFlexWaveformTx) << "tx begin";
 }
 
 void FlexWaveformTransport::onTxClockPacket(int samples) {
+    const bool answering = d->txState == TxState::Voice || d->txState == TxState::Draining;
+    // After a pause the radio has stopped and started again, with nothing queued. During an
+    // over the pause was this thread's, and the count still holds.
+    if ((!answering || d->txReserveOwed)
+        && (!d->radioClock.isValid() || d->radioClock.elapsed() >= kRadioQuietMs)) {
+        d->radioQueued = 0;
+    }
+    d->radioClock.start();
+    if (d->txState == TxState::Draining && d->ticksAhead > 0) {
+        // Not quiet after all, only heard late: this thread was held up. This packet has
+        // been counted, and has had its tick, already.
+        --d->ticksAhead;
+        d->drainClock.restart();
+        d->ticksEmitted = 0;
+        return;
+    }
+    const bool ranDry = d->radioQueued == 0;
+    if (!ranDry) --d->radioQueued;
+
     // Between overs nothing is answered. The radio holds UNKEY_REQUESTED, with RF
     // up, for as long as it gets audio back, so an over that ended without its tail
     // must not go on being fed.
-    if (d->txState != TxState::Voice && d->txState != TxState::Draining) return;
-    d->radioClock.start();
+    if (!answering) return;
 
     // A real tick during Draining is the normal case, not the exception: PTT is
     // held until the tail is out, so the radio is still keyed and still asking.
@@ -185,12 +237,24 @@ void FlexWaveformTransport::onTxClockPacket(int samples) {
         d->ticksEmitted = 0;
     }
 
-    if (std::exchange(d->txReserveOwed, false)) {
-        const std::vector<float> silence(kSamplesPerTick, 0.0f);
-        for (int i = 0; i < kTxReserveTicks; ++i) { d->stream->emitTxReturn(silence); }
+    if (std::exchange(d->txReserveOwed, false) || (ranDry && d->txState == TxState::Voice)) {
+        // What the radio holds and what the codec still has to send it. Keyed again before
+        // the radio stopped, it holds some of the last reserve.
+        int ahead = d->radioQueued + d->answersDue - d->answersLate;
+        if (ranDry && ahead > kTxReserveTicks) {
+            // Everything is only late. The radio plays silence for this packet, so one
+            // answer has lost its place.
+            ++d->answersLate;
+        } else if (ahead < kTxReserveTicks) {
+            // The start of the over, or sends have failed.
+            const std::vector<float> silence(kSamplesPerTick, 0.0f);
+            while (ahead < kTxReserveTicks && d->sendTx(silence)) { ++ahead; }
+        }
     }
 
-    emit txClockTick(samples > 0 ? samples : kSamplesPerTick, /*synthesized=*/false);
+    ++d->answersDue;
+    emit txClockTick(samples > 0 ? std::min(samples, kMaxTickSamples) : kSamplesPerTick,
+                     /*synthesized=*/false);
 }
 
 void FlexWaveformTransport::requestEndTx() {
@@ -223,6 +287,9 @@ void FlexWaveformTransport::requestEndTx() {
     // inbound stopped.
     // ─────────────────────────────────────────────────────────────────────
     setTxState(TxState::Draining);
+    // The end-of-over goes out whole, late or not: the far end looks for it.
+    d->answersLate = 0;
+    d->ticksAhead = 0;
     d->ticksEmitted = 0;
     d->drainClock.start();
     d->drainDeadline.start();
@@ -256,6 +323,9 @@ void FlexWaveformTransport::driveDrain() {
     const qint64 owed = static_cast<qint64>(d->drainClock.elapsed() / kTickMs) - d->ticksEmitted;
     for (qint64 i = 0; i < owed; ++i) {
         d->ticksEmitted++;
+        d->ticksAhead++;
+        d->answersDue++;
+        if (d->radioQueued > 0) d->radioQueued--;
         emit txClockTick(kSamplesPerTick, /*synthesized=*/true);
         if (d->txState != TxState::Draining) return;   // codec finished mid-burst
     }
@@ -272,20 +342,17 @@ void FlexWaveformTransport::finishDrain(const char* why) {
     qCDebug(lcFlexWaveformTx) << "drain finished:" << why << "— safe to unkey";
 
     // §10.19 — what we EMIT decodes and what comes off the air does not, so the
-    // damage is downstream of this socket. `emitFailed` counts sends that never
-    // left, and a lost packet is a hole in the radio's playout that nothing on
-    // our side would otherwise reveal. It has been counted since the first over
-    // and read by nobody, which is exactly how txUnderruns hid.
+    // damage is downstream of this socket. A send that never left is a hole in the
+    // radio's playout that nothing on our side would otherwise reveal.
     //
     // Logged as a warning only when non-zero: a clean over should not add noise
     // to the log, but a dirty one must not stay quiet.
-    const auto s = d->stream->stats();
-    if (s.emitFailed > 0) {
-        qCWarning(lcFlexWaveformTx).nospace()
-            << "tx emit failures " << s.emitFailed << " of " << s.emitted
-            << " packets — each is a gap in the radio's playout";
+    if (d->txFailed > 0 || d->txDropped > 0) {
+        qCWarning(lcFlexWaveformTx) << "tx sent" << d->txSent << "packets;" << d->txFailed
+                                    << "could not be sent," << d->txDropped
+                                    << "were dropped as too late — each is a gap in the signal";
     } else {
-        qCInfo(lcFlexWaveformTx) << "tx emitted" << s.emitted << "packets, 0 send failures";
+        qCInfo(lcFlexWaveformTx) << "tx sent" << d->txSent << "packets without a gap";
     }
 
     emit readyToUnkey();
@@ -301,8 +368,9 @@ void FlexWaveformTransport::cancelTx(const QString& reason) {
     setTxState(TxState::Cancelled);
     qCWarning(lcFlexWaveformTx) << "tx cancelled:" << reason;
     emit txCancelled(reason);
-    emit readyToUnkey();
+    // Before the signal that lets the next over start.
     setTxState(TxState::Idle);
+    emit readyToUnkey();
 }
 
 void FlexWaveformTransport::submitDecodedAudio(const std::vector<float>& mono) {
@@ -315,6 +383,11 @@ void FlexWaveformTransport::submitDecodedAudio(const std::vector<float>& mono) {
 // The radio's receive packets are its sample clock: 128 samples in is room for
 // 128 samples out.
 void FlexWaveformTransport::onRxClock(int samples) {
+    if (d->rxClock.isValid() && d->rxClock.elapsed() >= kRxStaleMs) {
+        d->rxPacer.clear();
+        d->silenceGate.reset();
+    }
+    d->rxClock.start();
     if (samples > 0) d->stream->emitRxReturn(d->rxPacer.pull(static_cast<std::size_t>(samples)));
 }
 
@@ -322,7 +395,13 @@ void FlexWaveformTransport::submitModulatedAudio(const std::vector<float>& mono)
     if (mono.empty()) return;
     // §7.1 T8, and audio that was on its way here when the over ended.
     if (d->txState != TxState::Voice && d->txState != TxState::Draining) return;
-    d->stream->emitTxReturn(mono);
+    if (d->answersDue > 0) --d->answersDue;
+    if (d->answersLate > 0) {
+        --d->answersLate;
+        ++d->txDropped;
+        return;
+    }
+    d->sendTx(mono);
 }
 
 }  // namespace AetherSDR

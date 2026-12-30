@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <utility>
@@ -11,6 +12,7 @@
 #include <QLoggingCategory>
 #include <QNetworkDatagram>
 #include <QUdpSocket>
+#include <QVariant>
 #include <QtEndian>
 
 namespace AetherSDR {
@@ -29,6 +31,19 @@ inline float beFloat(const char* p) {
     std::memcpy(&bits, p, sizeof(bits));
     return std::bit_cast<float>(qFromBigEndian<quint32>(bits));
 }
+
+inline float finiteOrZero(float f) { return std::isfinite(f) ? f : 0.0f; }
+
+// The adaptive default on Windows holds about a third of a second of this stream. A main
+// thread held up for longer than that would lose packets, each a gap the modem has to ride
+// out. The kernel can grant less; see PanadapterStream::applyReceiveBufferSize().
+constexpr int kReceiveBufferBytes = 1024 * 1024;
+// The count has 4 bits. Up to this many missing packets are a gap; more is a packet that
+// came late or twice.
+constexpr int kMaxGapPackets = 12;
+// After a pause this long, we transmitted or the slice left the mode, and the count says
+// nothing about what is missing.
+constexpr int kRxPauseMs = 500;
 
 // Append one big-endian float32.
 inline void putBeFloat(char* p, float f) {
@@ -62,6 +77,8 @@ struct FlexWaveformStream::Private {
     bool announcedLive = false;
 
     int lastCount = -1;           // §7.1 E3, per-stream 4-bit rolling
+    QElapsedTimer rxClock;        // since the last receive packet
+    bool sendFailing = false;     // a run of failed sends is logged once
     Stats stats;
 
     std::vector<std::complex<float>> block;   // reused, not reallocated
@@ -70,6 +87,7 @@ struct FlexWaveformStream::Private {
         sawFirstPacket = false;
         announcedLive = false;
         lastCount = -1;
+        sendFailing = false;
         settleClock.invalidate();
     }
 };
@@ -104,6 +122,7 @@ quint16 FlexWaveformStream::open(quint16 preferredPort) {
         d->socket = nullptr;
         return 0;
     }
+    d->socket->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, kReceiveBufferBytes);
     d->port = d->socket->localPort();
     connect(d->socket, &QUdpSocket::readyRead,
             this, &FlexWaveformStream::readPending);
@@ -188,8 +207,9 @@ int FlexWaveformStream::decodeRxPayload(const char* payload, int payloadBytes,
     out.reserve(out.size() + static_cast<size_t>(pairs));
     for (int i = 0; i < pairs; ++i) {
         const char* p = payload + i * 8;
-        const float a = beFloat(p);
-        const float b = beFloat(p + 4);
+        // A value that is not a number would stay in the resampler's filter.
+        const float a = finiteOrZero(beFloat(p));
+        const float b = finiteOrZero(beFloat(p + 4));
         // ─────────────────────────────────────────────────────────────────
         // §7.1 X2 — CONJUGATE. The minus sign is not a typo.
         //
@@ -279,9 +299,14 @@ bool FlexWaveformStream::emitOn(quint32 streamId, std::span<const float> mono) {
     const qint64 sent = d->socket->writeDatagram(pkt, d->radioAddr, kVitaOutPort);
     if (sent != pkt.size()) {
         d->stats.emitFailed++;
-        qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size()
-                                    << d->socket->error() << d->socket->errorString();
+        if (!std::exchange(d->sendFailing, true)) {
+            qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size()
+                                        << d->socket->error() << d->socket->errorString();
+        }
         return false;
+    }
+    if (std::exchange(d->sendFailing, false)) {
+        qCInfo(lcFlexWaveformRx) << "sending again," << d->stats.emitFailed << "packets lost so far";
     }
     d->stats.emitted++;
     return true;
@@ -346,18 +371,21 @@ void FlexWaveformStream::ingest(const QByteArray& data, const QHostAddress& send
         return;
     }
 
-    // §7.1 E3 — per-stream 4-bit rolling count. Tracked because a gap here
-    // is the difference between "the modem is failing" and "the network is
-    // dropping packets", and those have nothing to do with each other.
+    // §7.1 E3 — per-stream 4-bit rolling count. A receiver keeps time by counting
+    // samples, so a missing packet moves everything after it and costs it its sync, where
+    // the same 5 ms of silence does not.
+    if (d->rxClock.isValid() && d->rxClock.elapsed() >= kRxPauseMs) d->lastCount = -1;
+    d->rxClock.start();
+    int missing = 0;
     if (d->lastCount >= 0) {
-        const int expected = (d->lastCount + 1) & 0x0F;
-        if (hdr.packetCount != expected) {
+        missing = (hdr.packetCount - d->lastCount - 1) & 0x0F;
+        if (missing != 0) {
             d->stats.sequenceGaps++;
-            qCDebug(lcFlexWaveformRx) << "sequence gap: expected" << expected
+            qCDebug(lcFlexWaveformRx) << "sequence gap: expected" << ((d->lastCount + 1) & 0x0F)
                                 << "got" << hdr.packetCount;
         }
+        if (missing > kMaxGapPackets) return;
     }
-    d->lastCount = hdr.packetCount;
 
     d->block.clear();
     const int n = decodeRxPayload(data.constData() + hdr.payloadOffset,
@@ -367,6 +395,7 @@ void FlexWaveformStream::ingest(const QByteArray& data, const QHostAddress& send
         return;
     }
 
+    d->lastCount = hdr.packetCount;
     d->stats.accepted++;
     d->stats.samples += static_cast<quint64>(n);
 
@@ -374,6 +403,10 @@ void FlexWaveformStream::ingest(const QByteArray& data, const QHostAddress& send
         d->announcedLive = true;
         qCDebug(lcFlexWaveformRx) << "stream live," << n << "samples/packet";
         emit rxStreamLive();
+    }
+    if (missing > 0) {
+        const std::vector<std::complex<float>> silence(static_cast<size_t>(n));
+        for (int i = 0; i < missing; ++i) emit rxPassband(silence);
     }
     emit rxPassband(d->block);
 }
