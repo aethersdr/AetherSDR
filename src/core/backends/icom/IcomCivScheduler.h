@@ -134,6 +134,7 @@ public:
 
     void setLinkMetrics(int rttMs, int jitterMs) noexcept;
     [[nodiscard]] int readTimeoutMs() const noexcept { return m_readTimeoutMs; }
+    [[nodiscard]] bool hasReadInFlight(std::uint8_t replyCmd) const noexcept;
     [[nodiscard]] int pipelinedReadGapMs() const noexcept;
     [[nodiscard]] int pipelinedReadGapMs(Priority priority) const noexcept;
     // Zero means ready now. -1 means there is no timed wakeup until state changes.

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <span>
 #include <QTimer>
 #include <QEventLoop>
@@ -461,7 +462,14 @@ void IcomCivBackend::flushDualTransceiveTrailingRead()
     const bool mode = std::exchange(m_dualTransceiveTrailingMode, false);
     if (!freq && !mode) { return; }
     if (!m_connected || !m_session || m_dualRestoring || !hasDualReceivers()) { return; }
-    queueDualTransceiveReads(freq, mode, /*bothReceivers=*/true, nowMs());
+    // An already dispatched probe may predate the last knob step. Keep one
+    // trailing request per command until it can no longer coalesce with that probe.
+    const bool deferFreq = freq && m_civScheduler.hasReadInFlight(0x25);
+    const bool deferMode = mode && m_civScheduler.hasReadInFlight(0x26);
+    if (deferFreq || deferMode) {
+        scheduleDualTransceiveTrailingRead(deferFreq, deferMode);
+    }
+    queueDualTransceiveReads(freq && !deferFreq, mode && !deferMode, /*bothReceivers=*/true, nowMs());
 }
 
 void IcomCivBackend::handleDualTransceiveFrame(const CivFrame& frame)
@@ -470,6 +478,14 @@ void IcomCivBackend::handleDualTransceiveFrame(const CivFrame& frame)
     const qint64 now = nowMs();
     const bool isFreq = frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kReadFreq;
     const bool isMode = frame.cmd == cmd::kSetModeTrx || frame.cmd == cmd::kReadMode;
+    std::optional<std::uint64_t> hz;
+    if (frame.cmd == cmd::kSetFreqTrx) {
+        hz = decodeFreqExact(frame.data, m_model->freqBytes);
+        if (!hz || (m_model->tuningMinHz > 0 && *hz < m_model->tuningMinHz)
+            || (m_model->tuningMaxHz > 0 && *hz > m_model->tuningMaxHz)) {
+            return;
+        }
+    }
     if (frame.to == kBroadcastAddress
         && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx)) {
         m_lastTransceiveAtMs = now;
@@ -479,12 +495,7 @@ void IcomCivBackend::handleDualTransceiveFrame(const CivFrame& frame)
     }
 
     if (isFreq) {
-        if (frame.cmd == cmd::kSetFreqTrx) {
-            const auto hz = decodeFreq(frame.data);
-            if (!hz || (m_model->tuningMinHz > 0 && *hz < m_model->tuningMinHz)
-                || (m_model->tuningMaxHz > 0 && *hz > m_model->tuningMaxHz)) {
-                return;
-            }
+        if (hz) {
             if (m_dualTransceiveReceiver && m_dualTransceiveLastFreqAtMs
                 && now - *m_dualTransceiveLastFreqAtMs > kDualTransceiveLockExpiryMs) {
                 m_dualTransceiveReceiver.reset();
@@ -1342,7 +1353,9 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
                     m_dualTransceiveReceiver = rx;
                     if (!m_dualRecentTransceiveFreqs.empty()) {
                         const auto& latest = m_dualRecentTransceiveFreqs.back();
-                        if (latest.gen > *matchedTransceiveGen && latest.frequencyHz != reported) {
+                        if (latest.gen > *matchedTransceiveGen
+                            && latest.gen > state.freqReadDispatchedGen
+                            && latest.frequencyHz != reported) {
                             const auto absDiff = [](std::uint64_t a, std::uint64_t b) {
                                 return a > b ? a - b : b - a;
                             };

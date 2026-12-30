@@ -239,6 +239,12 @@ Each pan uses its radio's native 689-bin scope, with the same frequency edges
 for spectrum and waterfall. Opening SUB preserves MAIN's selected scope mode
 and both receiver frequencies. Reopening SUB retains its last scope mode.
 
+With **CI-V Transceive** enabled, AetherSDR follows the tuning knob once the
+radio confirms which receiver is moving. When you stop, AetherSDR checks both
+receivers again. Without recent Transceive updates, it checks the frequency
+and mode every two seconds for MAIN and active SUB, and every four seconds
+for an inactive SUB.
+
 Closing SUB removes its local audio and returns MAIN's default monitor to both
 speakers. If opening SUB enabled Dualwatch, closing it turns Dualwatch off after
 radio confirmation. A Dualwatch setting explicitly enabled by the operator is
