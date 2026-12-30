@@ -8641,8 +8641,15 @@ void RadioModel::requestRadioInfo()
             const SessionRadioInfo& info = *reply.info;
             const RadioDelta& radio = info.radio;
             if (radio.model) {
+                const bool changed = *radio.model != m_model;
                 m_model = *radio.model;
                 if (m_declaredMaxSlices <= 0) { m_maxSlices = maxSlicesForModel(m_model); }
+                // A reconnect can learn the model here before a status update.
+                // IQ rate choices depend on this identity even without a new stream.
+                if (changed) {
+                    publishCapabilities(isConnected());
+                    if (!current()) { return; }
+                }
             }
             if (radio.nickname) { m_nickname = *radio.nickname; }
             if (radio.region) { m_region = *radio.region; }
