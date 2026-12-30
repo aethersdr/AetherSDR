@@ -82,7 +82,7 @@ QList<QWidget*> PathForecastFeature::tabOrder() const
 
 void PathForecastFeature::buildControls(QWidget* dialog)
 {
-    m_controls = new QGroupBox(tr("Path forecast"), dialog);
+    m_controls = new QGroupBox(tr("Path forecast (experimental)"), dialog);
     // The notes stay out of the form: QFormLayout keeps the old height of a
     // wrapped label when its text grows.
     auto* section = new QVBoxLayout(m_controls);

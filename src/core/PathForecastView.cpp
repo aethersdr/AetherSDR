@@ -299,15 +299,20 @@ QString PathForecastText::area(const PathForecastTable& table)
 QString PathForecastText::colors()
 {
     return tr("The colors show the chance that a station within %1 km reports you in that hour, "
-              "if someone there is listening. Trained on WSPR beacons: voice needs a much stronger "
+              "if someone there is listening. Experimental: trained on WSPR beacons and not yet "
+              "checked on FT8, so read the percentages as a guide. Voice needs a much stronger "
               "signal.")
         .arg(static_cast<int>(PathForecast::kAreaKm));
 }
 
 QString PathForecastText::power(double dbm, bool fromBeacon)
 {
-    return fromBeacon ? tr("Calculated for %1, the power set for the WSPR beacon.").arg(watts(dbm))
-                      : tr("Calculated for %1, set here.").arg(watts(dbm));
+    const QString power = fromBeacon
+        ? tr("Calculated for %1, the power set for the WSPR beacon.").arg(watts(dbm))
+        : tr("Calculated for %1, set here.").arg(watts(dbm));
+    return power + QLatin1Char(' ')
+        + tr("It assumes that you transmit during the hour, as a WSPR beacon does: at least once, "
+             "for about two minutes.");
 }
 
 std::optional<PathForecastPosition> PathForecastPlaces::parse(const QString& text)
