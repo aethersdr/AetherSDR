@@ -95,6 +95,7 @@ public:
     static QString familyName();
 
     // Idle compatibility stream for existing DAX consumers.
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
     // The synthetic RX worker, so sim_backend_test can inject a spectrum row
     // into the forward on the owner thread (#6084).

@@ -3468,9 +3468,7 @@ public:
             }
         }
 
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         for (int channel = 1; channel <= DaxIqModel::NUM_CHANNELS; ++channel) {
             server.onIqDataReady(channel, rawPayload, 96000);
         }
@@ -3573,9 +3571,7 @@ public:
 
         // One payload on that one channel feeds both receivers, each stamped
         // with its own receiver index.
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         server.onIqDataReady(1, rawPayload, 48000);
         for (int i = 0; i < 100 && h.frames.size() < 2; ++i) {
             spin(10);
@@ -3722,6 +3718,29 @@ public:
         if (!fixture.backend->commands().contains(
                 QStringLiteral("stream create type=dax_iq daxiq_channel=1"))) {
             std::printf("      receiver wedged: no create after restart\n");
+            return false;
+        }
+        if (!server.ownsIqChannel(1)) {
+            std::printf("      restarted TCI lost the replacement creation revision\n");
+            return false;
+        }
+        const RadioControlCompletion replacement = fixture.backend->writes.back().completion;
+        replacement({RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x20000101")});
+        server.stop();
+        if (model.daxIqModel().createPending(1) || !model.daxIqModel().createStream(1)) {
+            std::printf("      an accepted create without status blocked reuse after stop\n");
+            return false;
+        }
+        PanControlFixture competing;
+        publishIqSlices(competing, 1);
+        TciServer other(&competing.radio);
+        if (!competing.radio.daxIqModel().createStream(1)) {
+            std::printf("      competing owner did not queue its request\n");
+            return false;
+        }
+        competing.clear();
+        if (other.ensureIqStream(0) || !competing.backend->commands().isEmpty()) {
+            std::printf("      TCI borrowed another pending creation\n");
             return false;
         }
         return true;

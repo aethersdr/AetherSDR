@@ -32,6 +32,7 @@
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
 #include "core/backends/DaxTxStream.h"
+#include "core/backends/DaxReceive.h"
 #include "core/NetworkMtuPolicy.h"  // networkMtuParam(); Radio Setup's MTU range
 #include "core/LocalMemoryBank.h"   // memory channels for a radio that has none
 #include "core/DigitalVoiceWaveformTelemetry.h"
@@ -153,13 +154,10 @@ public:
     // through PanadapterStream. Null before the first connect.
     IRadioBackend*    backend()     { return m_backend.get(); }
 
-    // DAX channel holds, null-safe: backends that carry their own IQ (HL2,
-    // KiwiSDR) have no PanadapterStream, so panStream() is null. Callers must
-    // go through these rather than dereference panStream(). Returns false when
-    // there is no stream.
-    bool acquireDaxChannel(int channel, PanadapterStream::DaxConsumer who);
-    void releaseDaxChannel(int channel, PanadapterStream::DaxConsumer who);
-    void releaseAllDaxChannels(PanadapterStream::DaxConsumer who);
+    DaxReceive* daxReceive() const { return m_daxReceive; }
+    bool acquireDaxChannel(int channel, DaxConsumer who, const QObject* subscriber = nullptr);
+    void releaseDaxChannel(int channel, DaxConsumer who, const QObject* subscriber = nullptr);
+    void releaseAllDaxChannels(DaxConsumer who, const QObject* subscriber = nullptr);
 
     // Sub-models owned by RadioModel (main thread). (#502)
     MeterModel&       meterModel()       { return m_meterModel; }
@@ -184,9 +182,7 @@ public:
     NavtexModel&      navtexModel()      { return m_navtexModel; }
     UsbCableModel&    usbCableModel()    { return m_usbCableModel; }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
-    // Route our DAX IQ streams to DaxIqModel and the stream router (the
-    // desktop's DAX IQ applet turns this on; each stream makes a PipeWire pipe).
-    void enableDaxIqRegistry() { m_daxIqRegistry = true; }
+    void enableDaxIqOutputs() { m_daxIqModel.enableOutputs(); }
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
     DStarModel&        dstarModel()        { return m_dstarModel; }
     const DigitalVoiceWaveformMetrics& digitalVoiceWaveformMetrics() const;
@@ -1596,6 +1592,8 @@ public:
     void setPanNoiseFloorEnable(bool on);
 
 signals:
+    void daxReceiveChanged();
+    void daxStreamRetired(int channel, quint32 streamId);
     void radioSpeakerReportChanged();
     void cwAutoTuneIntentChanged(int sliceId);
     // RFC #5535's visibility condition, republished for the GUI. See
@@ -2045,12 +2043,9 @@ private:
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
-    // The DAX IQ registry: our IQ streams reach DaxIqModel and the VITA-49
-    // stream router; a removed or foreign one leaves both. Off until the
-    // desktop's DAX IQ applet enables it (enableDaxIqRegistry()), since an IQ
-    // stream there creates a PipeWire pipe.
-    void applyIqStreamDelta(const AudioStreamDelta& delta);
-    bool m_daxIqRegistry{false};
+    DaxReceive* m_daxReceive{};
+    void applyDaxStreamDelta(const AudioStreamDelta& delta);
+    void retireDaxStream(quint32 id);
     struct AudioStreamIdentity {
         AudioStreamKind kind;
         int channel{0};
@@ -2179,7 +2174,6 @@ private:
     // replaced the backend) the DAX stream trace and the DAX RX registry.
     void applyStreamStatus(const StreamStatusDelta& stream);
     void traceDaxStreamStatus(const StreamStatusDelta& stream);
-    void handleDaxRxStreamRegistry(const StreamStatusDelta& stream);
     bool handleRemoteAudioRxStreamStatus(const StreamStatusDelta& stream);
     void scheduleRxAudioStreamEnsure(const QString& reason);
     void logRemoteAudioRxSummary(const QString& reason) const;

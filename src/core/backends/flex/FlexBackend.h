@@ -63,6 +63,7 @@ public:
     // valid for the backend's lifetime. RadioModel grabs these post-construction
     // and its connection()/panStream() getters delegate to them.
     RadioConnection*  connection() const { return m_connection; }
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
 
     // Every Flex wire line reaches the model through this status ingress: one

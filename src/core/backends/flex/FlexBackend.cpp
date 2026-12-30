@@ -185,6 +185,11 @@ bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
     return true;
 }
 
+DaxReceive* FlexBackend::daxReceive() const
+{
+    return m_panStream;
+}
+
 FlexBackend::~FlexBackend()
 {
     // While the command path still exists: the transport's teardown sends

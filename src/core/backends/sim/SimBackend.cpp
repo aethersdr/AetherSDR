@@ -57,6 +57,11 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     m_networkThread->start();
 }
 
+DaxReceive* SimBackend::daxReceive() const
+{
+    return m_panStream;
+}
+
 SimBackend::~SimBackend()
 {
     m_session.phase = Session::Phase::Closing;

@@ -918,6 +918,7 @@ void RadioModel::setupBackend(const QString& family)
             onBackendSpectrumFrame(panId, frame, coverage);
         }
     });
+    m_daxReceive = m_backend ? m_backend->daxReceive() : nullptr;
     wireBackendPcm();
     wireBackendWaveformSessions();
 
@@ -1279,47 +1280,32 @@ void RadioModel::setupBackend(const QString& family)
     // early return, because transport and backend signals interleaved
     // below are still needed by such a backend.
 
-    // Centralized DAX RX channel ownership (#3305): PanadapterStream decides
-    // WHEN a dax_rx stream must exist (refcounted acquire/release from the
-    // bridge/TCI); RadioModel is the command plane that makes it so.
-    if (m_panStream)
-    connect(m_panStream, &PanadapterStream::daxStreamCreateNeeded,
-            this, [this, generation](int ch) {
-        if (generation != m_backendReceiverGeneration) return;
-        if (!isConnected()) {
-            // Dropped create (connect gap): tell the manager so the latch
-            // clears and its retry cadence re-fires — otherwise the channel
-            // wedges with createPending stuck true (the #3669 wedge class).
-            m_panStream->notifyDaxCreateFailed(ch);
-            return;
-        }
-        const QPointer<PanadapterStream> originalStream(m_panStream);
-        requestAudioStream({AudioStreamKind::DaxReceive, AudioStreamAction::Create, 0, ch},
-                [originalStream, ch](const AudioStreamReply& reply) {
-            if (!originalStream) { return; }
-            if (reply.result.kind != RadioControlReply::Kind::Accepted) {
-                qCWarning(lcDax) << "RadioModel: dax_rx stream create for channel"
-                                 << ch << "failed, code" << Qt::hex << reply.result.code << reply.result.message;
-                originalStream->notifyDaxCreateFailed(ch);
+    if (m_daxReceive) {
+        m_daxReceive->bindControl(this, [this, generation](int ch, quint64 ticket) {
+            if (generation != m_backendReceiverGeneration || !m_daxReceive
+                || !m_daxReceive->currentDaxCommand(ch, ticket)) { return; }
+            if (!isConnected()) {
+                m_daxReceive->notifyDaxCreateFailed(ch, ticket);
                 return;
             }
-            // Success needs no action here. The #1439 legacy client-
-            // registration nudge is decided in handleDaxRxStreamRegistry, when
-            // the registration status has definitively told us whether the
-            // radio auto-bound the stream (slice=<letter>) — deciding here
-            // would race that status: on WAN/SmartLink (and any firmware that
-            // binds after the create reply) the binding isn't known yet, so a
-            // reply-first ordering would fire a same-value `slice set dax=`
-            // re-assert and blip audio, the very thing the gate avoids (#4017).
+            requestAudioStream({AudioStreamKind::DaxReceive, AudioStreamAction::Create, 0, ch},
+                [this, generation, ch, ticket](const AudioStreamReply& reply) {
+                    if (generation == m_backendReceiverGeneration && m_daxReceive
+                        && reply.result.kind != RadioControlReply::Kind::Accepted) {
+                        qCWarning(lcDax) << "RadioModel: dax_rx stream create for channel"
+                                         << ch << "failed, code" << Qt::hex << reply.result.code << reply.result.message;
+                        m_daxReceive->notifyDaxCreateFailed(ch, ticket);
+                    }
+                });
+        }, [this, generation](quint32 id, int ch, quint64 ticket) {
+            if (generation == m_backendReceiverGeneration && m_daxReceive && isConnected()
+                && m_daxReceive->currentDaxCommand(ch, ticket)) {
+                requestAudioStream({AudioStreamKind::DaxReceive, AudioStreamAction::Remove, id, ch});
+            }
+        }, [this, generation](int ch, quint32 id) {
+            if (generation == m_backendReceiverGeneration) { emit daxStreamRetired(ch, id); }
         });
-    });
-    if (m_panStream)
-    connect(m_panStream, &PanadapterStream::daxStreamRemoveNeeded,
-            this, [this, generation](quint32 streamId, int ch) {
-        if (generation != m_backendReceiverGeneration) return;
-        if (!isConnected()) return;
-        requestAudioStream({AudioStreamKind::DaxReceive, AudioStreamAction::Remove, streamId, ch});
-    });
+    }
 
     connect(m_backend.get(), &IRadioBackend::connectionSessionStarting, this,
             [this, generation](quint64 epoch) {
@@ -1606,11 +1592,13 @@ void RadioModel::wireBackendReceiverState()
     });
     wireGpsSessionReceivers();
     wireStatusIngress(generation);
+    m_daxIqModel.bindReceive(m_daxReceive);
+    emit daxReceiveChanged();
     connect(m_backend.get(), &IRadioBackend::audioStreamChanged, this,
         [this, generation](const AudioStreamDelta& delta) {
             if (generation != m_backendReceiverGeneration) { return; }
             applyAudioStreamDelta(delta);
-            if (m_daxIqRegistry) { applyIqStreamDelta(delta); }
+            applyDaxStreamDelta(delta);
         });
     // The radio's answer to a transmit setting the caller waits on. Queued, so
     // an answer never lands inside the request that asked for it, and a
@@ -1948,6 +1936,8 @@ void RadioModel::teardownBackend()
     // is ~RadioModel(), and resetState() emits TX signals.
     m_transmitModel.resetPowerProvenance();
     m_transmitModel.resetPttMicOverrideReport();
+    m_daxIqModel.bindReceive(nullptr);
+    m_daxReceive = nullptr;
     m_backend.reset();
     m_wanSession = false;
     m_certificateDecision.reset();
@@ -10978,7 +10968,7 @@ bool RadioModel::handleRemoteAudioRxStreamStatus(const StreamStatusDelta& stream
     case RadioStatusOwnership::RemoteAudioRxAction::Removed:
         qCDebug(lcProtocol) << "RadioModel: owned remote_audio_rx removed"
                             << streamText;
-        // Its VITA-49 sequence tracking restarts in handleDaxRxStreamRegistry(),
+        // Its VITA-49 sequence tracking restarts in applyStreamStatus(),
         // which does that for every removed stream id.
         resetAudioStreamDiagnostics();
         logRemoteAudioRxSummary(QStringLiteral("status removed"));
@@ -11748,9 +11738,12 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     // QObject::disconnect at teardown, all checks having passed).
     dropAllSessionModelsForFamilySwitch();
     teardownBackend();
+    m_daxIqModel.handleDisconnect();
     resetGpsState();
     m_backend = std::move(backend);
     m_panStream = panStream;
+    m_daxReceive = panStream;
+    if (!m_daxReceive && m_backend) { m_daxReceive = m_backend->daxReceive(); }
     m_family = family;
     wireBackendPcm();
     wireBackendWaveformSessions();
@@ -11775,6 +11768,7 @@ void RadioModel::rebuildBackendForFamily(const QString& family)
     // new family with mismatched (or missing) command/TX/DV wiring.
     dropAllSessionModelsForFamilySwitch();
     teardownBackend();
+    m_daxIqModel.handleDisconnect();
     resetGpsState();
     setupBackend(family);
     emit backendRebuilt();
@@ -12137,7 +12131,10 @@ void RadioModel::applyStreamStatus(const StreamStatusDelta& stream)
     handleRemoteAudioRxStreamStatus(stream);
     if (generation != m_backendReceiverGeneration) { return; }
     traceDaxStreamStatus(stream);
-    handleDaxRxStreamRegistry(stream);
+    // A type-less removal also retires sequence history for non-DAX streams.
+    if (stream.object == StreamStatusDelta::Object::Stream && stream.removed && m_panStream) {
+        m_panStream->restartStreamSequence(stream.streamId);
+    }
 }
 
 void RadioModel::traceDaxStreamStatus(const StreamStatusDelta& stream)
@@ -12303,76 +12300,6 @@ void RadioModel::traceDaxStreamStatus(const StreamStatusDelta& stream)
         << QStringLiteral("tx=%1").arg(state.txKnown ? (state.tx ? QStringLiteral("1") : QStringLiteral("0"))
                                                      : QStringLiteral("?"))
         << QStringLiteral("keys=%1").arg(keys());
-}
-
-// Single registration path for dax_rx streams (#3305): every consumer used to
-// run its own raw status hook (bridge / TCI / RADE) with subtly different
-// filtering — RADE's had no client_handle check at all, so an external DAX
-// app's broadcast stream status could shadow the channel and suppress our own
-// `stream create` (state-machines.md §7.2: stream statuses go to ALL clients).
-void RadioModel::handleDaxRxStreamRegistry(const StreamStatusDelta& stream)
-{
-    if (stream.object != StreamStatusDelta::Object::Stream) return;
-    if (stream.removed) {
-        // The removed form carries no type= (state-machines.md §7.6) — route
-        // by id; a non-dax_rx id is a harmless no-op in the registry.
-        m_panStream->unregisterDaxStream(stream.streamId);
-        // Every removed stream, whatever its type (remote_audio_rx has no
-        // registration in PanadapterStream): the radio can give a re-created
-        // stream the same id, and its first packet must not be measured
-        // against the old stream's last sequence count. Restarting only on
-        // removal never hides a gap in a stream that is still flowing.
-        m_panStream->restartStreamSequence(stream.streamId);
-        // Re-arm the #1439 nudge one-shot (#4383): a genuine `stream remove`
-        // (band switch / re-create) means the next create for a reused id must
-        // be allowed to nudge again. The transient unbind echo does NOT reach
-        // here (it carries no removed form), so it cannot re-arm.
-        m_nudgedDaxStreams.remove(stream.streamId);
-        return;
-    }
-    if (stream.type != QStringLiteral("dax_rx")) return;
-    if (!streamOwnerBelongsToUs(stream.ownerReported, stream.owner, stream.ip.value_or(QString()),
-                                ourClientHandle())) {
-        qCDebug(lcDax).noquote()
-            << "RadioModel: ignoring foreign DAX RX stream"
-            << QStringLiteral("stream=%1").arg(hexId(stream.streamId))
-            << QStringLiteral("owner=%1").arg(hexId(stream.owner));
-        return;
-    }
-    const int ch = stream.daxChannel.value_or(0);
-    if (ch >= 1 && ch <= 8) {
-        m_panStream->registerDaxStream(stream.streamId, ch);
-        // #1439 legacy re-assert of `slice set dax=`, decided here because this status is
-        // where the binding is known on every transport: a non-empty slice=<letter> means
-        // the radio auto-bound it (fw >= 4.2.18). Only when it did not and a slice
-        // carries this channel. The per-stream one-shot below keeps this status-echo edge
-        // from oscillating (#3305, #4009, #4383).
-        const bool autoBound = !stream.slice.value_or(QString()).trimmed().isEmpty();
-        // One-shot gate (#4383): a re-assert of a live binding provokes the
-        // radio into a transient dax=0/dax=1 unbind→rebind, and during the
-        // unbind it re-broadcasts this stream status with an empty slice= —
-        // indistinguishable from "never auto-bound". Without a per-stream gate
-        // that echo re-enters !autoBound and fires the nudge again, forever
-        // (the ~12–15 Hz #4009 storm PR #4017 reintroduced). The stream id is
-        // constant across the whole unbind/rebind, so suppress every echo for
-        // an id we have already nudged; the set is cleared only on a real
-        // `stream remove` above, so a genuine re-create re-arms the fallback.
-        const bool alreadyNudged = m_nudgedDaxStreams.contains(stream.streamId);
-        if (!autoBound && !alreadyNudged && isConnected()) {
-            for (auto* s : slices()) {
-                if (s && s->daxChannel() == ch) {
-                    qCInfo(lcDax) << "RadioModel: dax_rx ch" << ch
-                                  << "not auto-bound — sending #1439 nudge";
-                    m_nudgedDaxStreams.insert(stream.streamId);
-                    if (m_backend) {
-                        m_backend->requestSliceControl(s->sliceId(),
-                            {SliceControlRequest::Field::DaxChannel, ch});
-                    }
-                    break;
-                }
-            }
-        }
-    }
 }
 
 void RadioModel::onStatusReceived(const QString& object,
@@ -14202,29 +14129,21 @@ QJsonObject RadioModel::troubleshootingSnapshot() const
     return snapshot;
 }
 
-bool RadioModel::acquireDaxChannel(int channel, PanadapterStream::DaxConsumer who)
+bool RadioModel::acquireDaxChannel(int channel, DaxConsumer who, const QObject* subscriber)
 {
-    if (!m_panStream) {
-        qCDebug(lcDax) << "RadioModel: no PanadapterStream — declining DAX channel"
-                       << channel << "for consumer" << static_cast<int>(who);
-        return false;
-    }
-    m_panStream->acquireDaxChannel(channel, who);
+    if (!m_daxReceive || channel < 1 || channel > 8) { return false; }
+    m_daxReceive->acquireDaxChannel(channel, who, subscriber);
     return true;
 }
 
-void RadioModel::releaseDaxChannel(int channel, PanadapterStream::DaxConsumer who)
+void RadioModel::releaseDaxChannel(int channel, DaxConsumer who, const QObject* subscriber)
 {
-    if (!m_panStream)
-        return;                       // nothing was ever held
-    m_panStream->releaseDaxChannel(channel, who);
+    if (m_daxReceive) { m_daxReceive->releaseDaxChannel(channel, who, subscriber); }
 }
 
-void RadioModel::releaseAllDaxChannels(PanadapterStream::DaxConsumer who)
+void RadioModel::releaseAllDaxChannels(DaxConsumer who, const QObject* subscriber)
 {
-    if (!m_panStream)
-        return;
-    m_panStream->releaseAllDaxChannels(who);
+    if (m_daxReceive) { m_daxReceive->releaseAllDaxChannels(who, subscriber); }
 }
 
 } // namespace AetherSDR

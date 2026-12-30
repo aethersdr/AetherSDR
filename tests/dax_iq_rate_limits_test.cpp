@@ -257,7 +257,7 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("dax-iq-rate-limits"));
     qputenv("XDG_RUNTIME_DIR", profile.path().toUtf8());
-    // Every new IQ stream builds a pipe, which loads module-pipe-source through
+    // Explicit desktop IQ output loads module-pipe-source through
     // pactl on the model's worker thread. Answer it here instead: no process is
     // launched from that thread, and the host's pactl never matters (#6726).
     static std::atomic<int> pactlCalls{0};
@@ -359,7 +359,12 @@ int main(int argc, char** argv)
     commands.clear();
     iq.setSampleRate(1,192000);
     check(commands.isEmpty(), "96 kHz model rejects pre-create 192 kHz request");
-    status(0x101,1,48000);
+    status(0x102,1,96000);
+    check(commands.isEmpty(), "a remembered preference cannot retune a passive stream");
+    iq.handleStreamRemoved(0x102);
+    check(iq.createStream(1), "an explicit owner requests IQ after reconnect");
+    commands.clear();
+    status(source->nextId,1,48000);
     check(commands.size() == 1 && qvariant_cast<AudioStreamRequest>(commands.at(0).at(0)).sampleRate == 96000,
           "new session clamps previously accepted 192 kHz intent before reapply");
     commands.clear();
@@ -455,6 +460,7 @@ int main(int argc, char** argv)
     check(rates.last().at(1).toInt() == 192000 && enables.size() == 2,
           "reconnect restores valid 192k selection");
 
+    RadioConnection replacementIdentity;
     RadioModel replacement;
     auto other = std::make_unique<RateBackend>();
     RateBackend* otherSource = other.get();
@@ -551,10 +557,13 @@ int main(int argc, char** argv)
     pendingApplet.setRadioModel(nullptr);
 
     // Profile recovery seeds the supported remembered rate before creating.
+    TxOperationIntegrationTestAccess::identity(replacement, replacementIdentity, otherSource);
+    const auto releaseReplacement = qScopeGuard([&] { TxOperationIntegrationTestAccess::release(replacement); });
+    replacementIq.enableOutputs();
     QSignalSpy recoveryCommands(&replacementIq, &DaxIqModel::controlRequested);
     replacementIq.setSampleRate(4, replacementIq.sampleRateForPreference(192000));
-    replacementIq.createStream(4);
-    replacementIq.applyStreamDelta(iqStatus(0x204, {{"daxiq_channel", "4"}, {"daxiq_rate", "48000"}}));
+    check(replacementIq.createStream(4), "profile recovery dispatches an owned stream create");
+    replacementIq.applyStreamDelta(iqStatus(otherSource->nextId, {{"daxiq_channel", "4"}, {"daxiq_rate", "48000"}}));
     bool recoveredAt96k = false;
     for (const QList<QVariant>& command : recoveryCommands) {
         recoveredAt96k = recoveredAt96k || qvariant_cast<AudioStreamRequest>(command.first()).sampleRate == 96000;

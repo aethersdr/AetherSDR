@@ -748,10 +748,13 @@ void FlexStatusIngress::decodeAudioStreamStatus(const QString& object, const QMa
         const int channel = kvs.value(channelKey).toInt(&valid);
         if (valid && channel >= 1 && channel <= (iqChannel ? 4 : 8)) { delta.channel = channel; }
     }
-    if (delta.kind == AudioStreamKind::Iq) {
+    if (kvs.contains(QStringLiteral("slice"))) {
+        delta.sliceBound = !kvs.value(QStringLiteral("slice")).trimmed().isEmpty();
+    }
+    if (delta.kind == AudioStreamKind::Iq || !delta.kind) {
         bool valid = false;
         const int rate = kvs.value(QStringLiteral("daxiq_rate")).toInt(&valid);
-        if (valid) { delta.iqRate = rate; }
+        if (valid && (rate == 24000 || rate == 48000 || rate == 96000 || rate == 192000)) { delta.iqRate = rate; }
         if (kvs.contains(QStringLiteral("pan"))) { delta.pan = kvs.value(QStringLiteral("pan")); }
         if (kvs.contains(QStringLiteral("active"))) { delta.active = kvs.value(QStringLiteral("active")) == QLatin1String("1"); }
     }

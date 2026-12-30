@@ -1038,7 +1038,7 @@ bool MainWindow::startDax()
 #ifdef HAVE_WEBSOCKETS
     nativeReceive = m_radioModel.backendCapabilities().receiveAudioExport.has_value() && tciServer();
 #endif
-    if (!nativeReceive && !m_radioModel.panStream()) {
+    if (!nativeReceive && !m_radioModel.daxReceive()) {
         qCDebug(lcDax) << "MainWindow: DAX unavailable for this backend/build";
         return false;
     }
@@ -1069,10 +1069,6 @@ bool MainWindow::startDax()
         return false;
     }
 
-    // Stream status registration now lives in ONE place —
-    // RadioModel::handleDaxRxStreamRegistry (#3305) — instead of per-consumer
-    // raw status hooks with divergent filtering.
-
     if (!nativeReceive) {
         // Acquire DAX channels only for slices with a channel assigned.
         // FlexLib creates streams on demand, not all 8 unconditionally.
@@ -1084,7 +1080,7 @@ bool MainWindow::startDax()
             m_daxSliceLastCh[s->sliceId()] = ch;
             if (ch >= 1 && ch <= 8) {
                 m_radioModel.acquireDaxChannel(
-                    ch, PanadapterStream::DaxConsumer::Bridge);
+                    ch, DaxConsumer::Bridge);
             }
         }
 
@@ -1125,11 +1121,10 @@ bool MainWindow::startDax()
                 if (s && s->daxChannel() == ch) return;  // channel hopped slices
             }
             m_radioModel.releaseDaxChannel(
-                ch, PanadapterStream::DaxConsumer::Bridge);
+                ch, DaxConsumer::Bridge);
         }));
 
-        // Wire DAX RX: PanadapterStream routes registered DAX streams here
-        connect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady,
+        m_daxBridgeAudio = m_radioModel.daxReceive()->subscribePcm(
                 m_daxBridge, [bridge = m_daxBridge](int channel, const PcmFrame& frame) {
             const QByteArray pcm = frame.legacyStereo24();
             if (!pcm.isEmpty()) {
@@ -1226,19 +1221,17 @@ void MainWindow::stopDax()
     m_daxSliceConns.clear();
     m_daxSliceLastCh.clear();
 
-    if (m_radioModel.panStream()) {
-        disconnect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady, m_daxBridge, nullptr);
-    }
+    disconnect(m_daxBridgeAudio);
     disconnect(m_daxBridge, &DaxBridge::txAudioReady,
                this, nullptr);
 
-    // Release every channel the bridge holds. PanadapterStream removes a
+    // Release every channel the bridge holds. The backend removes a
     // radio-side stream only when the LAST holder releases, so a channel TCI
     // or RADE still uses survives a bridge teardown — the #3363/#2886 failure
     // class, now enforced structurally instead of by cross-consumer peeking
     // (#3305).
     if (!receiveOnly) {
-        m_radioModel.releaseAllDaxChannels(PanadapterStream::DaxConsumer::Bridge);
+        m_radioModel.releaseAllDaxChannels(DaxConsumer::Bridge);
     }
 
     // Restore original mic selection
@@ -1272,17 +1265,12 @@ void MainWindow::wireDaxSlice(SliceModel* slice)
     }));
 }
 
-// Reconcile a slice's DAX channel change (fires on real changes from both the
-// UI setter and the radio echo) into refcounted acquire/release on
-// PanadapterStream, and NOTHING ELSE (#3305, #4009). The radio answers a
-// re-assert with a transient dax=0/dax=<ch> pair (state-machines.md §7.4), so
-// sending commands from this echo path loops. The #1439 re-assert in
-// RadioModel::handleDaxRxStreamRegistry is one-shot per stream via
-// m_nudgedDaxStreams (#4383).
+// Track demand only. Reasserting a slice binding from its echo would
+// loop on the radio's transient unbind/rebind pair (#4009).
 void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
 {
     if (!slice || !m_daxBridge) return;
-    auto* ps = m_radioModel.panStream();
+    auto* ps = m_radioModel.daxReceive();
     if (!ps) return;
 
     const int sliceId = slice->sliceId();
@@ -1293,7 +1281,7 @@ void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
     m_daxSliceLastCh[sliceId] = newCh;
 
     if (newCh >= 1 && newCh <= 8)
-        ps->acquireDaxChannel(newCh, PanadapterStream::DaxConsumer::Bridge);
+        ps->acquireDaxChannel(newCh, DaxConsumer::Bridge);
     if (oldCh >= 1 && oldCh <= 8) {
         // The Bridge's hold is per-channel, not per-slice: only release when
         // no slice references the old channel anymore (a channel can hop
@@ -1303,7 +1291,7 @@ void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
             if (s && s->daxChannel() == oldCh) { stillWanted = true; break; }
         }
         if (!stillWanted)
-            ps->releaseDaxChannel(oldCh, PanadapterStream::DaxConsumer::Bridge);
+            ps->releaseDaxChannel(oldCh, DaxConsumer::Bridge);
     }
 }
 

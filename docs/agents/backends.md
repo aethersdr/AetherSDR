@@ -270,7 +270,10 @@ The mixed speaker feed uses `IRadioBackend::audioFrameReady` on the owner
 thread. Flex selects the owned stream after allocation or restored status.
 Its UDP decoder posts one revocable frame to independent model and device
 queues. Only the model queue publishes the signal. Recording and decoding
-observe the model before playback mute. DAX and IQ remain separate.
+observe the model before playback mute. Use the optional
+`IRadioBackend::daxReceive()` endpoint for DAX RX and IQ. Subscribe on
+the consumer's thread or bind an existing thread-safe PCM queue. Passive
+IQ status does not request a rate or start desktop audio output.
 See [Flex receive data](../aetherd-flex-receive-data.md).
 
 Use exactly one device route. In `wireBackendSeam()` a successful

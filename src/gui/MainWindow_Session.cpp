@@ -3414,8 +3414,7 @@ void MainWindow::wirePanStreamTxSink()
     });
 }
 
-// TCI audio/IQ/waterfall feeds from PanadapterStream. Shared by the TCI wiring
-// and the post-swap rebind. Self-guards on HAVE_WEBSOCKETS so callers need not.
+// TCI attaches directly to the model's DAX source, including headless sessions.
 void MainWindow::wirePanStreamTciSinks()
 {
 #ifdef HAVE_WEBSOCKETS
@@ -3426,30 +3425,7 @@ void MainWindow::wirePanStreamTciSinks()
     // outlives a backend swap, which reruns this.
     connect(&m_radioModel, &RadioModel::panFeedWaterfallRowReady,
             tciServer(), &TciServer::onWaterfallRowReady, Qt::UniqueConnection);
-    auto* ps = m_radioModel.panStream();
-    if (!ps)
-        return;
-    disconnect(m_tciPcmConnection);
-    m_tciPcmConnection = connect(ps, &PanadapterStream::daxPcmReady,
-            tciServer(), tciServer()->daxPcmSink(), Qt::DirectConnection);
-    connect(ps, &PanadapterStream::iqDataReady,
-            tciServer(), &TciServer::onIqDataReady);
-    // F6 (#4448): keeps TCI's channel→TRX routing cache truthful; previously
-    // subscribed inside TciServer, which left it disconnected after a family swap.
-    connect(ps, &PanadapterStream::daxStreamUnregistered,
-            tciServer(), &TciServer::onDaxStreamUnregistered);
 #endif
-}
-
-// DAX-IQ raw-packet feed from PanadapterStream. Shared by wireDaxIq() and the
-// post-swap rebind.
-void MainWindow::wirePanStreamDaxIqSink()
-{
-    auto* ps = m_radioModel.panStream();
-    if (!ps || !(m_appletPanel && m_appletPanel->daxIqApplet()))
-        return;
-    connect(ps, &PanadapterStream::iqDataReady,
-            &m_radioModel.daxIqModel(), &DaxIqModel::feedRawIqPacket);
 }
 
 void MainWindow::rewirePanStreamAfterBackendSwap()
@@ -3464,25 +3440,15 @@ void MainWindow::rewirePanStreamAfterBackendSwap()
 
     wirePanStreamTxSink();
     wirePanStreamTciSinks();
-    wirePanStreamDaxIqSink();
 
     qCDebug(lcProtocol) << "MainWindow: re-bound PanadapterStream signals after backend swap";
 }
 
 void MainWindow::wireDaxIq()
 {
-    // DAX IQ wiring, once at construction on all platforms. Independent of the
-    // DAX audio bridge (needs only PanadapterStream and the applet), so IQ
-    // works without DAX audio and stopDax() cannot half-tear it down. The only
-    // place IQ-side wiring happens; startDax() wires only the audio bridge.
-    if (m_appletPanel && m_appletPanel->daxIqApplet() && m_radioModel.panStream()) {
-        // Our IQ streams register with DaxIqModel and the stream router in
-        // RadioModel::applyIqStreamDelta().
-        m_radioModel.enableDaxIqRegistry();
-
-        // Stream-bound: through the shared helper the post-swap rebind also calls
-        // (#4448). The daxIqModel/applet connects below survive a swap and stay.
-        wirePanStreamDaxIqSink();
+    // The engine always observes IQ. Only the desktop opens virtual devices.
+    if (m_appletPanel && m_appletPanel->daxIqApplet()) {
+        m_radioModel.enableDaxIqOutputs();
         connect(&m_radioModel.daxIqModel(), &DaxIqModel::iqLevelReady,
                 m_appletPanel->daxIqApplet(), &DaxIqApplet::setDaxIqLevel);
         connect(m_appletPanel->daxIqApplet(), &DaxIqApplet::iqEnableRequested,
