@@ -136,7 +136,7 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **Compressor** | Compressor with Drive/Phase peak-to-average (PAPR) controls and its own brickwall limiter. |
 | **Exciter** | AetherVoice™ harmonic exciter. |
 | **Reverb** | Freeverb room reverb. Off by default. |
-| **Readability** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [Readability](#readability). |
+| **Readability** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [Readability](#readability-aethertx). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
 ### REC / PLAY: the transmit monitor
@@ -460,7 +460,7 @@ PreDly 15 ms, Mix 8 %. Keep the reverb last in the chain; a compressor after
 it squashes the tail. Pre-delay adds directly to the delay of the wet signal,
 which you will notice on quick overs.
 
-### Readability
+### Readability (AetherTX)
 
 Makes your voice easier to copy through noise, without raising your peak power.
 It evens out the parts of speech that carry the words, then lifts the average
@@ -482,15 +482,17 @@ While it is on:
   wide (ESSB) audio. If the radio's transmit filter is narrower, the page says
   so: a narrower filter brings back peaks that this stage removed. AetherSDR
   does not change the filter.
-- It adds about 57 ms of delay to your transmit audio. The page shows the exact
-  figure.
+- It delays your transmit audio by the figure the page shows, a few hundredths
+  of a second. Keep the key down that much longer after your last word, or its
+  end is cut off.
 - It does the job of the Compressor's **Phase** knob, so Phase stands by and
   keeps its setting. The Compressor itself still runs if you switch it on.
   Start with it off, or with **Drive** at 0, and add it only if you hear a need.
 - Leave the radio's own speech processor (**PROC**, or **COMP** on some radios)
   off. It would process your voice a second time, so the page warns you while it
   is on. On a Hermes-Lite 2 the same goes for the radio's EQ, LVLR and CFC.
-- It works in voice modes only. With the transmit slice in a digital or CW mode
+- It works in voice modes only (it also runs in AM and FM, though it is made
+  for SSB). With the transmit slice in a digital or CW mode
   it stands by, and DAX and TCI audio never reach it.
 
 If the row reads **Not available**, a data file that comes with AetherSDR is

@@ -15,6 +15,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
+#include <QFile>
 #include <QLabel>
 #include <QPushButton>
 #include <QSlider>
@@ -51,6 +52,8 @@ private slots:
     void saysWhenTheModeKeepsItOut();
     void missingDataLocksTheControlAndSaysWhy();
     void theCompressorSaysItsPhaseStandsBy();
+    void saysWhenTheRadioCompresses();
+    void mainWindowFeedsIt();
 };
 
 void TxReadabilityUiTest::theShippedDataFileRuns()
@@ -206,6 +209,34 @@ void TxReadabilityUiTest::theCompressorSaysItsPhaseStandsBy()
     QVERIFY(notice->text().contains(QStringLiteral("Phase")));
     w.box->click();
     QVERIFY(notice->isHidden());
+}
+
+void TxReadabilityUiTest::saysWhenTheRadioCompresses()
+{
+    Window w;
+    QVERIFY(w.complete());
+    w.strip.setStageInUseByRadio(AetherialAudioStrip::Readability, QStringLiteral("COMP is on."));
+    QVERIFY(w.tab->text().contains(QStringLiteral("In use by the radio")));
+    QVERIFY(w.box->isEnabled());
+    w.tab->click();
+    QCOMPARE(w.strip.stageOwnerNotice(), QStringLiteral("COMP is on."));
+}
+
+// MainWindow needs a radio, so these are read from its source: that the calls
+// are there, not that they run.
+void TxReadabilityUiTest::mainWindowFeedsIt()
+{
+    const auto source = [](const char* path) {
+        QFile file(QStringLiteral(AETHER_SOURCE_DIR) + QLatin1String(path));
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).simplified()
+                                              : QString();
+    };
+    const QString main = source("/src/gui/MainWindow.cpp");
+    QVERIFY(main.contains(QStringLiteral("m_audio->setTxVoiceMode(txReadabilityAllowed( txMode,")));
+    const QString dsp = source("/src/gui/MainWindow_DspApplets.cpp");
+    QVERIFY(dsp.contains(QStringLiteral("m_audio->clientClarityTxRuns() ? kTxClarityMask")));
+    QVERIFY(dsp.contains(QStringLiteral("m_aetherialStrip->setRadioVoiceStages(")));
+    QVERIFY(dsp.contains(QStringLiteral("setStageInUseByRadio(AetherialAudioStrip::Readability")));
 }
 
 int main(int argc, char** argv)

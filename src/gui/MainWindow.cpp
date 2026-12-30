@@ -22,6 +22,7 @@
 
 #include "models/Ctr2ProxyModel.h"
 #include "models/CwDecodeSettings.h"
+#include "core/TxVoiceModeGate.h"
 #include "core/TxOffDelaySettings.h"
 #include "RttyDecodeSettings.h"
 #include "DisplaySettings.h"
@@ -11188,9 +11189,8 @@ void MainWindow::updateKeyerAvailability()
     // coverage the mirror needs. No TX slice (receive-only) parses as not-CW.
     if (m_audio) {
         m_audio->setTxModeCw(isCwMode(txMode));
-        // No TX slice leaves AetherTX's voice-only stage audible in REC / PLAY.
-        m_audio->setTxVoiceMode(!txSlice
-            || isVoiceTransmitMode(txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
+        m_audio->setTxVoiceMode(txReadabilityAllowed(
+            txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
     }
     // Both keyers AND a family capability into the availability that drives
     // enabled state, panel auto-hide and F1-F12 arming: the F-keys are

@@ -14154,6 +14154,8 @@ add_executable(tx_readability_ui_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_resources>
 )
+target_compile_definitions(tx_readability_ui_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(tx_readability_ui_test PRIVATE src tests)
 target_link_libraries(tx_readability_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME tx_readability_ui_test COMMAND tx_readability_ui_test)
