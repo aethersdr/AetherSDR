@@ -1477,6 +1477,8 @@ set(CORE_SOURCES
     src/models/Kxpa100RadioAssociation.h
     src/models/Kat500TxController.cpp
     src/models/Kat500TxController.h
+    src/models/TgxlTxController.cpp
+    src/models/TgxlTxController.h
     src/models/Kxpa100Model.cpp
     src/models/Kxpa100Model_Maintenance.cpp
     src/models/Kat500Model.cpp
@@ -3419,6 +3421,7 @@ if(AETHER_GPU_SPECTRUM)
             resources/shaders/texturedquad.vert
             resources/shaders/texturedquad.frag
             resources/shaders/texturedquad_rowframes.frag
+            resources/shaders/texturedquad_rowvalues.frag
             resources/shaders/overlay.vert
             resources/shaders/overlay.frag
             resources/shaders/overlay_frequency_preview.frag

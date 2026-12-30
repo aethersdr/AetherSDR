@@ -42,6 +42,7 @@
 #include "PanViewLockPolicy.h"
 #include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
+#include "WaterfallScrollback.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
@@ -73,6 +74,9 @@
 #include "models/Kxpa100RadioAssociation.h"
 #include "AtuPreTuneDialog.h"
 #include "models/Kat500TxController.h"
+#include "models/TgxlTxController.h"
+#include "core/TxKeyingMarker.h"
+#include <QPushButton>
 #include "HealthApplet.h"
 #include "ImageFileDialog.h"
 #include "MeterApplet.h"
@@ -3980,6 +3984,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
         dst->setWfBlankerEnabled(src->wfBlankerEnabled());
         dst->setWfBlankerThreshold(src->wfBlankerThreshold());
         dst->setWfBlankerMode(src->wfBlankerMode());
+        dst->setWfScrollbackMinutes(src->wfScrollbackMinutes());
+        dst->setWfScrollbackEnabled(src->wfScrollbackEnabled());
 
         // ── BACKGROUND ────────────────────────────────────────────────────
         // "none" is the persisted spelling for background-off; an empty path is
@@ -4101,6 +4107,8 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
                 dst->backgroundOpacity(), dst->freqGridSpacing(),
                 dst->backgroundFillColor(), dst->freqScaleFontPt(),
                 dst->fftSmoothing(), dst->fftDecombHz());
+            dstMenu->syncWaterfallScrollback(dst->wfScrollbackEnabled(),
+                                             dst->wfScrollbackMinutes());
         }
         ++result.cloned;
         result.held += hold ? 1 : 0;
@@ -5645,6 +5653,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     connect(menu, &SpectrumOverlayMenu::wfBlankerThresholdChanged,
             sw, &SpectrumWidget::setWfBlankerThreshold,
             Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackEnabledChanged,
+            sw, &SpectrumWidget::setWfScrollbackEnabled,
+            Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::wfScrollbackMinutesChanged,
+            sw, &SpectrumWidget::setWfScrollbackMinutes,
+            Qt::UniqueConnection);
     connect(menu, &SpectrumOverlayMenu::backgroundImageRequested,
             sw, [sw] {
         const QPointer<SpectrumWidget> spectrum(sw);
@@ -5722,6 +5736,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);
+        sw->setWfScrollbackMinutes(WaterfallScrollback::kDefaultMinutes);
+        sw->setWfScrollbackEnabled(true);
         sw->setShowCursorFreq(false);
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
@@ -5806,6 +5822,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                                   QColor(0x00, 0xe5, 0xff), 100);
         menu->syncExtraDisplaySettings(false, 1.15f, 80, 0,
                                        QColor(0x0a, 0x0a, 0x14), 8, 0, 0);
+        menu->syncWaterfallScrollback(sw->wfScrollbackEnabled(),
+                                      sw->wfScrollbackMinutes());
     });
     connect(menu, &SpectrumOverlayMenu::displaySettingsCloneRequested,
             this, [this, applet, sw] {
@@ -7421,6 +7439,61 @@ void MainWindow::wireMeters()
     // fresh, since the socket is polled at 1 Hz (#625).
     m_appletPanel->tunerApplet()->setTunerModel(&m_radioModel.tunerModel());
     m_appletPanel->tunerApplet()->setMeterModel(&m_radioModel.meterModel());
+
+    m_tgxlTxController = new TgxlTxController(&m_radioModel, &m_radioModel.tunerModel(), this);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneRequested, this, [this]() {
+        if (!m_tgxlTxController) {
+            return;
+        }
+        const std::shared_ptr<TxController> controller = m_radioModel.localTxController();
+        const TxController::Input input = controller
+            ? controller->captureProgram(TxController::Activity::Tune)
+            : TxController::Input{};
+        (void)m_tgxlTxController->start(input);
+    });
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::carrierTuneCancelRequested, this, [this]() {
+        if (m_tgxlTxController) {
+            m_tgxlTxController->cancel();
+        }
+    });
+    connect(m_tgxlTxController, &TgxlTxController::busyChanged,
+            m_appletPanel->tunerApplet(), &TunerApplet::setCarrierTuneActive);
+    connect(m_tgxlTxController, &TgxlTxController::cancelStarted,
+            m_appletPanel->tunerApplet(), &TunerApplet::notifyCarrierTuneCanceled);
+    connect(m_tgxlTxController, &TgxlTxController::noticeRaised,
+            m_appletPanel->tunerApplet(), &TunerApplet::showCarrierTuneNotice);
+    for (QPushButton* tuneBtn : m_appletPanel->tunerApplet()->tuneButtons()) {
+        registerTxKeyingAction(tuneBtn, [this](const std::shared_ptr<TxController>& controller,
+            const QString& action, const QString&) -> TxKeyingAction::Prepared {
+            auto* tuner = m_appletPanel ? m_appletPanel->tunerApplet() : nullptr;
+            if (!tuner || !controller || !controller->belongsTo(&m_radioModel)
+                || (action != QLatin1String("click") && action != QLatin1String("toggle"))) {
+                return {};
+            }
+            if (tuner->isTuneBusy()) {
+                // Fix STOP intent at preparation: if the tune finishes before
+                // the deferred action runs, this must never start a new tune.
+                const QPointer<TunerApplet> guardedTuner(tuner);
+                return [guardedTuner]() {
+                    if (guardedTuner && guardedTuner->isTuneBusy()) {
+                        guardedTuner->activateTuneControl();
+                    }
+                };
+            }
+            if (!tuner->usesCarrierTune()) {
+                // Legacy TGXL autotune (radio-relayed or TGXL-interlock PTT)
+                // has no TxController-scoped admission/revocation yet; refuse
+                // bridge starts on that path until it has an owner.
+                return {};
+            }
+            const TxController::Input input = controller->captureProgram(TxController::Activity::Tune);
+            return [this, input]() {
+                if (m_tgxlTxController) {
+                    (void)m_tgxlTxController->start(input);
+                }
+            };
+        });
+    }
 
     // ── Tuner: what is feeding port A ───────────────────────────────────
     // The TGXL's status says nothing about each port's source, so the

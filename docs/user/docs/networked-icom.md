@@ -133,6 +133,8 @@ WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 
 
 Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The radio's CI-V keyer sends the text. In CW mode the radio transmits it when **BK-IN** is on or the radio is already transmitting.
 
+**Setup** shows the radio's [eight CW memories](./cwx-panel.md#icom-cw-memories) (**M1–M8**, mapped to **F1–F8**). Each editor stays dimmed until the radio reports its text. A memory longer than 30 characters is shown in full and is read-only. **CWK** cannot send it.
+
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
 The **Pitch**, **Speed**, and **Breakin** controls on the **P/CW** applet use the radio's CW settings. On the receive-only IC-7110, **Pitch** adjusts the receive tone from 300 to 900 Hz in 5 Hz steps.
@@ -239,6 +241,12 @@ Dualwatch if needed and initializes SUB to Scroll-F.
 Each pan uses its radio's native 689-bin scope, with the same frequency edges
 for spectrum and waterfall. Opening SUB preserves MAIN's selected scope mode
 and both receiver frequencies. Reopening SUB retains its last scope mode.
+
+With **CI-V Transceive** enabled, AetherSDR follows the tuning knob once the
+radio confirms which receiver is moving. When you stop, AetherSDR checks both
+receivers again. Without recent Transceive updates, it checks the frequency
+and mode every two seconds for MAIN and active SUB, and every four seconds
+for an inactive SUB.
 
 Closing SUB removes its local audio and returns MAIN's default monitor to both
 speakers. If opening SUB enabled Dualwatch, closing it turns Dualwatch off after
@@ -349,6 +357,14 @@ radio never reported as transmitting.
 - Anything a model has not been proven to support: those controls are hidden, dimmed with a reason, or refuse with a notice.
 
 ## Troubleshooting
+
+### The IC-9700 panadapter shows a flat line near the bottom
+
+On a quiet band the radio can send a full sweep of zeros. The panadapter leaves
+5 dB below the scope's lowest level so the trace stays visible. Check the RF gain,
+preamp and scope reference level on the radio. If the trace changes when you
+adjust the reference level, the scope is still streaming. The IC-9700’s dBm
+scale remains an estimate.
 
 ### The radio is currently in use by another client
 

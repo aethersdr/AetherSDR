@@ -5805,7 +5805,7 @@ void MainWindow::buildUI()
     m_connPanel->hide();
 
     // CWX panel — left of spectrum, hidden by default
-    m_cwxPanel = new CwxPanel(&m_radioModel.cwxModel(), splitter);
+    m_cwxPanel = new CwxPanel(m_radioModel, splitter);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -8532,12 +8532,18 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_cwxIndicator->setVisible(cwx);
     }
     if (m_cwxPanel) {
+        const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+            ? *caps.cwStoredMacrosControl
+            : CwStoredMacrosControl{};
         m_cwxPanel->configureTextKeyer(
             cwKeyerName,
             connected ? caps.cwTextMinWpm : 5,
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
-            !connected || caps.cwTextHasStoredMacros);
+            !connected || caps.cwTextHasStoredMacros,
+            macroCaps.slotCount,
+            connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
+            macroCaps.supportsSpeedStep);
     }
     if (!cwx) {
         // No keyer, so no panel to show or clear the mode: leave practice here,

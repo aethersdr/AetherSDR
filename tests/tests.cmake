@@ -4153,6 +4153,22 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 
+    # Display > Scrollback on a real SpectrumWidget (#8077): the toggle restarts
+    # every stream, Off maps 16-bit rows, 3D keeps no history.
+    add_executable(waterfall_scrollback_widget_test
+        tests/waterfall_scrollback_widget_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(waterfall_scrollback_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+    add_test(NAME waterfall_scrollback_widget_test COMMAND waterfall_scrollback_widget_test)
+    set_tests_properties(waterfall_scrollback_widget_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
     # Real widget without sockets. Reads QRhi-only layer flags.
     if(AETHER_GPU_SPECTRUM)
         add_executable(overlay_layers_widget_test
@@ -6958,6 +6974,20 @@ target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
 
+# 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
+add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
+target_include_directories(waterfall_value_test PRIVATE src)
+target_compile_definitions(waterfall_value_test PRIVATE
+    WATERFALL_VALUE_SHADER_PATH="${CMAKE_SOURCE_DIR}/resources/shaders/texturedquad_rowvalues.frag")
+target_link_libraries(waterfall_value_test PRIVATE Qt6::Core Qt6::Gui)
+add_test(NAME waterfall_value_test COMMAND waterfall_value_test)
+
+# Scrollback length to kept rows, ring chunk occupancy, settings document.
+add_executable(waterfall_scrollback_test tests/waterfall_scrollback_test.cpp)
+target_include_directories(waterfall_scrollback_test PRIVATE src)
+target_link_libraries(waterfall_scrollback_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_scrollback_test COMMAND waterfall_scrollback_test)
+
 add_executable(kiwi_sdr_redirect_policy_test
     tests/kiwi_sdr_redirect_policy_test.cpp
     src/core/KiwiSdrRedirectPolicy.cpp
@@ -8450,7 +8480,7 @@ add_executable(tgxl_applet_ports_test
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_settings>
 )
-target_include_directories(tgxl_applet_ports_test PRIVATE src)
+target_include_directories(tgxl_applet_ports_test PRIVATE src tests)
 target_link_libraries(tgxl_applet_ports_test PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
 )
@@ -9613,6 +9643,7 @@ target_link_libraries(host_cw_text_engine_test PRIVATE
 add_test(NAME host_cw_text_engine_test COMMAND host_cw_text_engine_test)
 
 add_executable(cwx_panel_test
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     tests/cwx_panel_test.cpp
     src/gui/CwxPanel.cpp
     src/gui/CwxPanel.h
@@ -11810,6 +11841,14 @@ if(Qt6WebSockets_FOUND)
              COMMAND freedv_reporter_message_test)
     set_tests_properties(freedv_reporter_message_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Which of the reporter server's bundled events make a spot. No network.
+    add_executable(freedv_bulk_update_test tests/freedv_bulk_update_test.cpp)
+    target_include_directories(freedv_bulk_update_test PRIVATE src)
+    target_link_libraries(freedv_bulk_update_test PRIVATE
+        aethercore Qt6::Core Qt6::Test
+    )
+    add_test(NAME freedv_bulk_update_test COMMAND freedv_bulk_update_test)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a
@@ -13279,6 +13318,42 @@ add_test(NAME spectrum_overlay_fft_fps_bounds_test
 set_tests_properties(spectrum_overlay_fft_fps_bounds_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The Display panel's Scrollback row: layout, apply on release, dimmed state.
+# Same link set as spectrum_overlay_fft_fps_bounds_test.
+add_executable(spectrum_overlay_scrollback_test
+    tests/spectrum_overlay_scrollback_test.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
+    src/gui/FrontEndOverloadIndicator.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
+)
+target_include_directories(spectrum_overlay_scrollback_test PRIVATE src tests)
+if(DEBIAN_GPU_FIX_REQUIRED)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${DEBIAN_PRIVATE_INC}"
+        "${DEBIAN_PRIVATE_INC}/QtGui"
+    )
+endif()
+if(QT_FRAMEWORK_PRIVATE_INC)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${QT_FRAMEWORK_PRIVATE_INC}"
+        "${QT_FRAMEWORK_PRIVATE_INC}/QtGui"
+    )
+endif()
+target_link_libraries(spectrum_overlay_scrollback_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test
+)
+if(TARGET Qt6::GuiPrivate)
+    target_link_libraries(spectrum_overlay_scrollback_test PRIVATE Qt6::GuiPrivate)
+endif()
+set_target_properties(spectrum_overlay_scrollback_test PROPERTIES AUTOMOC ON)
+add_test(NAME spectrum_overlay_scrollback_test
+         COMMAND spectrum_overlay_scrollback_test)
+set_tests_properties(spectrum_overlay_scrollback_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Memory drawer containment and scrolling through the actual overlay menu.
 # Widget-only regression coverage, no backend or sockets.
 add_executable(spectrum_overlay_memory_layout_test
@@ -13863,6 +13938,13 @@ target_include_directories(kat500_tx_controls_test PRIVATE src tests)
 target_link_libraries(kat500_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME kat500_tx_controls_test COMMAND kat500_tx_controls_test)
 set_tests_properties(kat500_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Direct-only TGXL carrier-first tune coordinator (socket-free, injected transport).
+add_executable(tgxl_tx_controller_test tests/tgxl_tx_controller_test.cpp)
+target_include_directories(tgxl_tx_controller_test PRIVATE src tests)
+target_link_libraries(tgxl_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(tgxl_tx_controller_test PROPERTIES AUTOMOC ON)
+add_test(NAME tgxl_tx_controller_test COMMAND tgxl_tx_controller_test)
 
 add_executable(band_applet_test
     tests/band_applet_test.cpp
@@ -14569,6 +14651,7 @@ set(AETHER_SETTINGS_CONSUMERS
     client_display_settings_test
     client_display_pan_settings_test
     spectrum_overlay_fft_fps_bounds_test
+    spectrum_overlay_scrollback_test
     spectrum_overlay_memory_layout_test
     gui_nested_lifetime_test
     net_scheduler_modes_test

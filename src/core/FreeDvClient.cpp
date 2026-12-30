@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <chrono>
 #include <cmath>
 
@@ -445,11 +446,22 @@ void FreeDvClient::onMessageUpdate(const QJsonObject& data)
 
 void FreeDvClient::onBulkUpdate(const QJsonArray& pairs)
 {
-    m_inBulkUpdate = true;
+    // The station list comes as one bulk_update, and live events then come in small
+    // ones too. What a bundle says of a station that joins in that same bundle is
+    // its state so far; the rest is happening now.
+    QSet<QString> joining;
     for (const auto& item : pairs) {
-        QJsonArray pair = item.toArray();
+        const QJsonArray pair = item.toArray();
+        if (pair.size() >= 2 && pair[0].toString() == QLatin1String("new_connection")) {
+            joining.insert(pair[1].toObject()["sid"].toString());
+        }
+    }
+    for (const auto& item : pairs) {
+        const QJsonArray pair = item.toArray();
         if (pair.size() < 2) continue;
-        handleEvent(pair[0].toString(), pair[1].toObject());
+        const QJsonObject data = pair[1].toObject();
+        m_inBulkUpdate = joining.contains(data["sid"].toString());
+        handleEvent(pair[0].toString(), data);
     }
     m_inBulkUpdate = false;
 }

@@ -703,6 +703,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
                                        true},
         .cwTextKeyer = CwTextKeyerProfile{},
         .scope = ScopeCommandProfile{true, true, true, true, false, 4, ScopeEdgeTable::Ic9700, true},
+        // A quiet band can produce entire sweeps of zeros. Keep that trace above the plot edge.
+        .scopeFloorMarginDb = 5.0,
         .meters = MeterCalibrationProfile{
             .calibration = MeterCalibration::Ic9700,
             .currentFullScaleAmps = 20.0,
