@@ -133,6 +133,8 @@ WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 
 
 Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The radio's CI-V keyer sends the text. In CW mode the radio transmits it when **BK-IN** is on or the radio is already transmitting.
 
+**Setup** shows the radio's [eight CW memories](./cwx-panel.md#icom-cw-memories) (**M1–M8**, mapped to **F1–F8**). Each editor stays dimmed until the radio reports its text. A memory longer than 30 characters is shown in full and is read-only. **CWK** cannot send it.
+
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
 The **Pitch**, **Speed**, and **Breakin** controls on the **P/CW** applet use the radio's CW settings. On the receive-only IC-7110, **Pitch** adjusts the receive tone from 300 to 900 Hz in 5 Hz steps.

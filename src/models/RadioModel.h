@@ -550,6 +550,9 @@ public:
     bool hasCwTextKeyer() const;
     bool hasCwTextProgress() const;
     bool hasCwTextStoredMacros() const;
+    int cwTextStoredMacroCount() const;
+    int cwTextMaxMacroChars() const;
+    void requestCwStoredMacros(bool force = false);
     int cwTextMinWpm() const;
     int cwTextMaxWpm() const;
     QString cwTextValidationError(const QString& text) const;
