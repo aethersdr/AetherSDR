@@ -19,17 +19,23 @@
 #include "models/SliceModel.h"
 
 #include <QCoreApplication>
+#include <QEvent>
+#include <QPointer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QMap>
 #include <QString>
 #include <QStringList>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <ranges>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR {
@@ -55,7 +61,7 @@ public:
 
 namespace icom {
 struct IcomCivBackendTestAccess {
-    static void prepare(IcomCivBackend& backend, std::uint8_t modelId)
+    static IcomSession* prepare(IcomCivBackend& backend, std::uint8_t modelId)
     {
         backend.m_model = modelForId(modelId);
         backend.m_session = std::make_unique<IcomSession>();
@@ -77,6 +83,7 @@ struct IcomCivBackendTestAccess {
                 st.visible = true;
             }
         }
+        return backend.m_session.get();
     }
     static void teardown(IcomCivBackend& backend)
     {
@@ -157,7 +164,9 @@ QJsonObject findStage(const RadioCertification& cert, const QString& id)
 }
 
 struct TuneProofFaults {
-    bool dropAmDataOnRewrite = false;
+    bool ignoreFilters = false;
+    bool ignoreModes = false;
+    bool usbSquelchOn = false;
     bool refuseAdvertisedMode = false;
     bool oneSidedAmPassband = false;
     bool stickyCwWidthOnDigu = false;
@@ -182,7 +191,13 @@ public:
     }
 
     RadioCapabilities capabilities() const override { return m_caps; }
-    ReceiveControlPolicy receiveControlPolicy() const override { return ReceiveControlPolicy::Confirmed; }
+    ReceiveControlPolicy receiveControlPolicy() const override
+    {
+        return m_faults.ignoreFilters || m_faults.ignoreModes
+            ? ReceiveControlPolicy::Optimistic : ReceiveControlPolicy::Confirmed;
+    }
+    int modeWrites = 0;
+    int secondaryWrites = 0;
     bool isConnected() const override { return true; }
 
     void emitInitialSlice(int id, const QString& mode, int hwData = 0)
@@ -212,6 +227,15 @@ public:
 
     void setSliceMode(int sliceId, const QString& mode) override
     {
+        ++modeWrites;
+        if (sliceId != 0) { ++secondaryWrites; }
+        if (m_faults.ignoreModes) {
+            SliceDelta preview;
+            preview.mode = mode;
+            preview.modeFilterReport = SliceDelta::ModeFilterReport::Snapshot;
+            emit sliceChanged(sliceId, preview);
+            return;
+        }
         SliceState& st = m_slices[sliceId];
         const QString u = mode.toUpper();
 
@@ -228,9 +252,7 @@ public:
         const bool isRewrite = (prevMode.compare(u, Qt::CaseInsensitive) == 0);
         st.mode = u;
 
-        if (m_faults.dropAmDataOnRewrite && u == QLatin1String("AM")) {
-            st.hwData = 0;
-        } else if (!isRewrite) {
+        if (!isRewrite) {
             st.hwData = (u == QLatin1String("DIGU") || u == QLatin1String("DIGL")
                          || u == QLatin1String("DFM") || u == QLatin1String("DAM")) ? 1 : 0;
         }
@@ -246,6 +268,9 @@ public:
             st.hi = hi;
         }
 
+        if (m_faults.usbSquelchOn) {
+            st.squelchOn = u == QLatin1String("USB");
+        }
         if (m_faults.flipSquelchOnAfterDigu && prevMode == QLatin1String("DIGU")
             && u == QLatin1String("USB")) {
             st.squelchOn = true;
@@ -256,6 +281,14 @@ public:
     void setSliceFilter(int sliceId, int lowHz, int highHz) override
     {
         SliceState& st = m_slices[sliceId];
+        if (m_faults.ignoreFilters) {
+            SliceDelta preview;
+            preview.filterLow = lowHz;
+            preview.filterHigh = highHz;
+            preview.modeFilterReport = SliceDelta::ModeFilterReport::Snapshot;
+            emit sliceChanged(sliceId, preview);
+            return;
+        }
         st.lo = lowHz;
         st.hi = highHz;
         SliceDelta d;
@@ -278,7 +311,8 @@ private:
         const QString u = mode.toUpper();
         if (u == QLatin1String("USB") || u == QLatin1String("DIGU")) { return {100, 2900}; }
         if (u == QLatin1String("LSB") || u == QLatin1String("DIGL")) { return {-2900, -100}; }
-        if (u == QLatin1String("CW") || u == QLatin1String("CWL")) { return {-250, 250}; }
+        if (u == QLatin1String("CW")) { return {200, 700}; }
+        if (u == QLatin1String("CWL")) { return {-250, 250}; }
         if (u == QLatin1String("AM") || u == QLatin1String("SAM") || u == QLatin1String("DAM")) {
             if (m_faults.oneSidedAmPassband && u == QLatin1String("AM")) {
                 return {100, 2900};
@@ -343,7 +377,9 @@ void testCleanTuneStages()
 
     const QJsonObject modeMap = findStage(cert, QStringLiteral("mode-map"));
     check(!modeMap.isEmpty() && modeMap.value(QStringLiteral("concern")).toString().isEmpty(),
-          "clean backend: stageModeMap reports zero concerns (including secondary slice)");
+          "clean backend: stageModeMap reports zero concerns");
+    check(raw->secondaryWrites == 0 && radio.slice(1) && radio.slice(1)->mode() == QLatin1String("LSB"),
+          "mode probes never change or restore a secondary receiver");
 
     const QJsonObject pb = findStage(cert, QStringLiteral("passband-tuning"));
     check(!pb.isEmpty() && pb.value(QStringLiteral("concern")).toString().isEmpty(),
@@ -367,23 +403,65 @@ void testFaultInjectionDetection()
         QStringLiteral("DIGU"), QStringLiteral("DIGL"),
     };
 
-    // Fault 1: AM starts with hardware DATA=1 (AM-D), and AM rewrite drops it to 0.
-    {
+    // An unsupported restore must stop the whole tune run, including control-plane.
+    for (const auto& [mode, data] : {std::pair{QStringLiteral("AM"), 1},
+                                    std::pair{QStringLiteral("DIGU"), 2},
+                                    std::pair{QStringLiteral("DIGL"), 3}}) {
         RadioModel radio;
-        TuneProofFaults f;
-        f.dropAmDataOnRewrite = true;
-        auto backend = std::make_unique<TuneProofBackend>(modes, f);
+        auto backend = std::make_unique<TuneProofBackend>(modes);
         TuneProofBackend* raw = backend.get();
         radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
-        raw->emitInitialSlice(0, QStringLiteral("AM"), /*hwData=*/1);
+        raw->emitInitialSlice(0, mode, data);
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Tune;
+        cert.run(options);
+        check(!raw->modeWrites && radio.slice(0)->hardwareDataMode() == data
+                  && findStage(cert, QStringLiteral("control-plane")).value(QStringLiteral("status"))
+                         .toString() == QLatin1String("skipped"),
+              "unrestorable initial DATA state skips mode and control-plane writes");
+    }
 
+    {
+        RadioModel radio;
+        TuneProofFaults faults;
+        faults.ignoreFilters = true;
+        faults.usbSquelchOn = true;
+        auto backend = std::make_unique<TuneProofBackend>(modes, faults);
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("LSB"));
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertificationTestAccess::stageSquelchModeConsistency(cert);
+        const auto sql = findStage(cert, QStringLiteral("squelch-mode-consistency"));
+        check(sql.value(QStringLiteral("concern")).toString().isEmpty()
+                  && sql.value(QStringLiteral("measured")).toObject().value(QStringLiteral("transitionCheck"))
+                         .toObject().contains(QStringLiteral("skippedReason")),
+              "USB with stored squelch on is skipped even when the initial LSB gate is off");
+        RadioCertificationTestAccess::stagePassbandTuning(cert, {});
+        const auto pb = findStage(cert, QStringLiteral("passband-tuning"));
+        check(pb.value(QStringLiteral("concern")).toString().contains(QStringLiteral("INCONCLUSIVE"))
+                  && !pb.value(QStringLiteral("measured")).toObject().value(QStringLiteral("widthTuning"))
+                          .toObject().contains(QStringLiteral("monotonic")),
+              "an optimistic filter write without radio reports cannot pass the width probe");
+    }
+    {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes, TuneProofFaults{.ignoreModes = true});
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("LSB"));
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
         RadioCertificationTestAccess::stageModeMap(cert);
-        const QJsonObject modeMap = findStage(cert, QStringLiteral("mode-map"));
-        const QString concern = modeMap.value(QStringLiteral("concern")).toString();
-        check(concern.contains(QStringLiteral("lost hardware DATA state")),
-              "fault injection: stageModeMap catches initial AM-D hardware DATA loss on restore");
+        const auto stage = findStage(cert, QStringLiteral("mode-map"));
+        check(stage.value(QStringLiteral("concern")).toString().contains(QStringLiteral("INCONCLUSIVE"))
+                  && stage.value(QStringLiteral("measured")).toObject().value(QStringLiteral("modes"))
+                         .toObject().value(QStringLiteral("USB")).toObject().value(QStringLiteral("class"))
+                         .toString() == QLatin1String("inconclusive"),
+              "an optimistic mode write without radio reports cannot count as retained");
     }
 
     // Fault 2: Refused advertised mode + one-sided AM passband.
@@ -490,6 +568,7 @@ void testFaultInjectionDetection()
 void testAllIcomModelsWireAudit()
 {
     int vfoModeModelsChecked = 0;
+    QList<QPointer<icom::IcomSession>> sessions;
     for (const icom::IcomModel& model : icom::knownModels()) {
         const icom::IcomModelProfile& profile = icom::profileFor(model);
         if (!profile.supports(icom::IcomFeature::VfoMode)) {
@@ -501,7 +580,7 @@ void testAllIcomModelsWireAudit()
 
         for (int rx = 0; rx < receivers; ++rx) {
             icom::IcomCivBackend backend;
-            icom::IcomCivBackendTestAccess::prepare(backend, model.civAddress);
+            sessions.append(icom::IcomCivBackendTestAccess::prepare(backend, model.civAddress));
 
             QString lastPublishedMode;
             std::optional<int> lastPublishedHwData;
@@ -549,28 +628,32 @@ void testAllIcomModelsWireAudit()
                       "baseline #7449: rewriting published AM clears wire DATA to 00");
             }
 
-            // 3. Option A baseline proof of native RTTY / RTTY-R lossy collapse:
-            //    injecting RTTY (0x04) / RTTY-R (0x08) publishes DIGL/DIGU and
-            //    rewriting sends LSB-D / USB-D (0x00/0x01 with DATA on).
-            {
+            for (const auto native : {icom::CivMode::Rtty, icom::CivMode::RttyR}) {
+                const bool lower = native == icom::CivMode::Rtty;
+                const auto alias = lower ? icom::CivMode::Lsb : icom::CivMode::Usb;
                 lastPublishedMode.clear();
+                lastPublishedHwData.reset();
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
-                icom::IcomCivBackendTestAccess::injectVfoMode(
-                    backend, model.civAddress, rx, icom::CivMode::Rtty, 0, 1);
-                check(lastPublishedMode == QLatin1String("DIGL"),
-                      "baseline RTTY: native FSK RTTY (0x04) currently reads back as DIGL");
+                icom::IcomCivBackendTestAccess::injectVfoMode(backend, model.civAddress, rx, native, 0, 1);
+                check(lastPublishedMode == (lower ? QStringLiteral("DIGL") : QStringLiteral("DIGU"))
+                          && lastPublishedHwData == 0,
+                      "baseline native RTTY and RTTY-R read as DIGL and DIGU with DATA off");
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 backend.setSliceMode(rx, lastPublishedMode);
                 const auto written = icom::IcomCivBackendTestAccess::lastVfoModeWrite(backend, rx);
-                check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(icom::CivMode::Lsb)
+                check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(alias)
                           && written[1] >= 1,
-                      "baseline RTTY: rewriting published DIGL mutates RTTY into LSB-D on the wire");
+                      "baseline rewrite switches native RTTY and RTTY-R to sideband DATA");
             }
 
             icom::IcomCivBackendTestAccess::teardown(backend);
         }
     }
 
+    // Sessions without a worker are retired with deleteLater().
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(std::ranges::all_of(sessions, [](const auto& session) { return session.isNull(); }),
+          "all injected Icom sessions were destroyed");
     check(vfoModeModelsChecked == 7,
           "all seven VfoMode Icom models audited (IC-705, IC-7110, IC-9700, IC-7300MK2, IC-7610, IC-7760, IC-7851)");
 }

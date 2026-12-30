@@ -383,7 +383,7 @@ inline bool isCarrierStraddlingMode(std::string_view mode)
 inline PassbandGeometry classifyPassbandGeometry(std::string_view mode,
                                                  int lowHz, int highHz)
 {
-    const int width = highHz - lowHz;
+    const auto width = static_cast<long long>(highHz) - lowHz;
     if (width <= 0) {
         return PassbandGeometry::NonPositiveWidth;
     }
@@ -403,12 +403,12 @@ inline PassbandGeometry classifyPassbandGeometry(std::string_view mode,
     if (u == "USB" || u == "DIGU" || u == "FDV" || u == "FDVU" || u == "NT") {
         // Wide SSB IF filters (e.g. 3.6 kHz centered at +1500 Hz -> -300..3300)
         // can extend slightly past 0 Hz while still centered strictly above the carrier.
-        return (lowHz + highHz > 0 && highHz > 0)
+        return (static_cast<long long>(lowHz) + highHz > 0 && highHz > 0)
             ? PassbandGeometry::Valid
             : PassbandGeometry::InvertedSideband;
     }
     if (u == "LSB" || u == "DIGL" || u == "FDVL") {
-        return (lowHz + highHz < 0 && lowHz < 0)
+        return (static_cast<long long>(lowHz) + highHz < 0 && lowHz < 0)
             ? PassbandGeometry::Valid
             : PassbandGeometry::InvertedSideband;
     }
@@ -494,15 +494,14 @@ inline PassbandTransitionResult classifyPassbandTransition(
     if (classifyPassbandGeometry(toMode, toLowHz, toHighHz) != PassbandGeometry::Valid) {
         return PassbandTransitionResult::TargetInvalid;
     }
-    if (expectWider && (toHighHz - toLowHz) <= (fromHighHz - fromLowHz)) {
+    if (expectWider && (static_cast<long long>(toHighHz) - toLowHz)
+                       <= (static_cast<long long>(fromHighHz) - fromLowHz)) {
         return PassbandTransitionResult::DidNotWiden;
     }
     if (expectPolarityFlip) {
-        const bool fromPos = fromLowHz >= 0 && fromHighHz > 0;
-        const bool fromNeg = fromHighHz <= 0 && fromLowHz < 0;
-        const bool toPos = toLowHz >= 0 && toHighHz > 0;
-        const bool toNeg = toHighHz <= 0 && toLowHz < 0;
-        if (!((fromPos && toNeg) || (fromNeg && toPos))) {
+        const auto fromCenter = static_cast<long long>(fromLowHz) + fromHighHz;
+        const auto toCenter = static_cast<long long>(toLowHz) + toHighHz;
+        if (!((fromCenter > 0 && toCenter < 0) || (fromCenter < 0 && toCenter > 0))) {
             return PassbandTransitionResult::DidNotFlipPolarity;
         }
     }

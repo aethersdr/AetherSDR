@@ -1395,11 +1395,24 @@ remains available in supported modes.
 
 ### `radiocert tune`: mode map, passband tuning, squelch consistency, and protocol contracts
 
-`radiocert tune [freqMhz]` runs the receive-only control-plane proof stages (never keys the transmitter):
+`radiocert tune [freqMhz]` exercises the receive controls on slice 0 without keying.
+Other slices are read-only snapshots. If the initial hardware DATA level cannot
+be restored by a mode request (for example D2 or D3), `tune` and `all` skip the
+radio changes and still run the local mode contract audit.
 
-- `mode-map`: probes every mode advertised in `slice->modeList()` first, followed by the canonical cross-radio probe matrix (`USB`, `LSB`, `CW`, `CWU`, `CWL`, `CWR`, `AM`, `SAM`, `DAM`, `FM`, `NFM`, `DFM`, `WFM`, `DIGU`, `DIGL`, `RTTY`, `RTTYR`). For each retained mode it checks passband geometry, performs an idempotent rewrite check (`setMode(readback)` preserves both `mode` and any backend-reported `hardwareDataMode`), verifies voice/data hardware DATA separation (`USB/DIGU`, `LSB/DIGL`, `FM/DFM`, `AM/DAM`), checks initial `(mode, hardwareDataMode)` preservation on restore, and sweeps advertised modes on secondary slices when present.
-- `passband-tuning`: verifies mode-family passband transitions (`CW->DIGU` widening, `USB<->LSB` and `DIGU<->DIGL` polarity flips, carrier-straddling `AM/DAM/FM/DFM/WFM`) and narrow/wide live filter width tuning.
-- `squelch-mode-consistency`: audits squelch-mode capability policy across advertised modes and verifies `voice -> data/CW -> voice` transitions never activate squelch when it starts OFF.
+- `mode-map` probes advertised modes first, followed by common cross-radio
+  modes and aliases. It checks reported passbands, compares hardware DATA for
+  USB/DIGU, LSB/DIGL, FM/DFM and AM/DAM, and checks restoration. The rewrite
+  uses `IRadioBackend::setSliceMode()` directly because the desktop setter
+  can ignore a repeat request. A backend report alone cannot establish how
+  the radio demodulates a signal.
+- `passband-tuning` checks sideband centres, carrier-straddling filters and
+  whether DIGU kept the exact CW edges. It requests narrow and wide filters
+  and restores the reported starting edges. Missing mode or filter reports
+  are inconclusive, even when the desktop displays the requested values.
+- `squelch-mode-consistency` audits the advertised modes and checks whether
+  a voice → data/CW → voice change activates squelch. It skips this round trip
+  when squelch is already on in the selected voice mode.
 - `mode-contract-audit`: checks every advertised mode against `SliceModel::filterCarrierStraddlingFamily()`, `MemoryFields::isStorableMode()`, `ModeVocabulary`, `RigctlProtocol`, `SmartCatProtocol`, and `TciProtocol` to flag silent `"USB"` fallbacks or polarity mismatches.
 - `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
 

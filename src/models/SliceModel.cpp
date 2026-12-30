@@ -1954,8 +1954,12 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (dspParametersReported) {
         ++m_dspParametersRevision;
     }
+    using Report = SliceDelta::ModeFilterReport;
+    const bool freshMode = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::ModeOnly;
+    const bool freshWidth = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::WidthOnly;
     const bool settlingSquelch = d.mode && m_squelchRecoveryAwaitingModeReport;
     if (d.mode) {
+        if (freshMode) { ++m_receiveReportCounts.mode; }
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
         // reports may restore each edge independently, never from UI state.
@@ -1974,9 +1978,11 @@ void SliceModel::applyChanges(const SliceDelta& d)
             ? std::nullopt : d.mode;
     }
     if (d.filterLow) {
+        if (freshWidth) { ++m_receiveReportCounts.filterLow; }
         m_receiveObservation.filterLowHz = d.filterLow;
     }
     if (d.filterHigh) {
+        if (freshWidth) { ++m_receiveReportCounts.filterHigh; }
         m_receiveObservation.filterHighHz = d.filterHigh;
     }
     if (d.audioGain) {
@@ -2717,6 +2723,7 @@ void SliceModel::invalidateFrequencyObservation()
 {
     const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
+    m_hardwareDataMode.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;
