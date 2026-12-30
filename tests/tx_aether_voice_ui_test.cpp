@@ -12,6 +12,7 @@
 #include "gui/AetherialAudioStrip.h"
 #include "gui/AetherVoiceDial.h"
 #include "gui/ClientCompKnob.h"
+#include "gui/ClientCompMeter.h"
 #include "gui/StageTabBar.h"
 #include "gui/StripAetherVoicePanel.h"
 #include "gui/StripCompPanel.h"
@@ -97,6 +98,7 @@ private slots:
     void theCheckboxSwitchesTheStage();
     void theSliderSetsTheAmount();
     void theRowLooksLikeEveryOther();
+    void theMultibandIsLaidOutAsTheCompressor();
     void theRowIsNotPartOfTheChainOrder();
     void warnsAboutWhatTheRadioDoesAfterIt();
     void turnsTheRadiosProcessorOffOnlyWhenAsked();
@@ -169,6 +171,44 @@ void TxAetherVoiceUiTest::theSliderSetsTheAmount()
     w.audio.setClientClarityTxPercent(20);
     QCOMPARE(w.amount->value(), 20);
 }
+
+// Six knobs and the output meter, pixel for pixel where the Compressor has its.
+void TxAetherVoiceUiTest::theMultibandIsLaidOutAsTheCompressor()
+{
+    AudioEngine audio;
+    AetherialAudioStrip strip(&audio);
+    strip.show();
+    const auto placed = [&strip](const char* tab) {
+        strip.findChild<QPushButton*>(QString::fromLatin1(tab))->click();
+        QCoreApplication::processEvents();
+        QMap<int, QRect> knobs;
+        for (const auto* knob : strip.findChildren<ClientCompKnob*>()) {
+            if (knob->isVisible()) {
+                const QPoint at = knob->mapTo(&strip, QPoint());
+                knobs.insert(at.x(), QRect(at, knob->size()));
+            }
+        }
+        QList<QRect> all = knobs.values();
+        for (const auto* meter : strip.findChildren<ClientCompMeter*>()) {
+            if (meter->isVisible() && meter->makeupControlEnabled()) {
+                all << QRect(meter->mapTo(&strip, QPoint()), meter->size());
+            }
+        }
+        return all;
+    };
+    for (const QSize size : {QSize(600, 400), QSize(720, 480), QSize(1100, 760)}) {
+        for (const QString& notice : {QString(), QStringLiteral("PC Audio is off.")}) {
+            strip.setAudioPathNotice(notice, true);
+            strip.resize(size);
+            QCoreApplication::processEvents();
+            QCOMPARE(strip.size(), size);
+            const QList<QRect> as = placed("aetherTxTabCompressor");
+            QCOMPARE(as.size(), 7);
+            QCOMPARE(placed("aetherTxTabMultiband"), as);
+        }
+    }
+}
+
 
 // One line and the same height, whether it is on or off; the percentage is in
 // the tooltip and for a screen reader.

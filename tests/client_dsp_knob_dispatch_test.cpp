@@ -662,12 +662,21 @@ private slots:
             }
             return nullptr;
         };
-        QVERIFY(spin("High-mid ratio"));
-        spin("High-mid ratio")->setValue(4.0);
-        spin("High-mid makeup")->setValue(-2.0);
+        const auto turn = [&panel](const char* name, float value) {
+            for (auto* k : panel.findChildren<ClientCompKnob*>()) {
+                if (k->accessibleName() == QLatin1String(name)) {
+                    emit k->valueChanged(value);
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(turn("High-mid ratio", 4.0f));
+        QVERIFY(turn("High-mid makeup", -2.0f));
         QCOMPARE(mb->band(2).ratio, 4.0f);
         QCOMPARE(mb->band(2).makeupDb, -2.0f);
         QVERIFY(mb->band(1) == ClientMultiband::defaultBand(1));
+        QVERIFY(spin("Low / Low-mid crossover"));
         // Clamped by its neighbor, and shown so.
         spin("Low / Low-mid crossover")->setValue(500.0);
         spin("Low-mid / High-mid crossover")->setValue(600.0);

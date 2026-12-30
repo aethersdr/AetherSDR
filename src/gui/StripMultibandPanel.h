@@ -5,7 +5,6 @@
 #include <array>
 
 class QButtonGroup;
-class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -15,14 +14,17 @@ namespace AetherSDR {
 
 class AudioEngine;
 class ClientCompKnob;
+class CrossoverStrip;
+class LightCompMeter;
 class LightKnob;
 class MultibandView;
 
-// AetherTX page for the Multiband stage: Amount and Output, the three
-// crossovers, the picture of the four bands at work, and the threshold, ratio,
-// attack, release, makeup, bypass and solo of the band that is selected. Every
-// solo ends when the page is hidden; ClientMultiband keeps them off the air.
-// Its tab checkbox switches the stage on.
+// AetherTX page for the Multiband stage, laid out as the Compressor's: the
+// picture of the four bands at work with their crossovers under it, the output
+// meter with the output gain's handle, and one row of six knobs. Amount is for
+// all bands, the other five for the band that is chosen, as are bypass and
+// solo. Every solo ends when the page is hidden; ClientMultiband keeps them
+// off the air. Its tab checkbox switches the stage on.
 class StripMultibandPanel : public QWidget {
     Q_OBJECT
 
@@ -40,36 +42,36 @@ public:
 protected:
     void showEvent(QShowEvent* ev) override;
     void hideEvent(QHideEvent* ev) override;
+    void paintEvent(QPaintEvent* ev) override;
 
 private:
     static constexpr int kBands = 4;
+    static constexpr int kBandKnobs = 5;
 
+    // The five knobs of one band; those of the chosen one are shown.
     struct BandControls {
-        QDoubleSpinBox* threshold{nullptr};
-        QDoubleSpinBox* ratio{nullptr};
-        QDoubleSpinBox* attack{nullptr};
-        QDoubleSpinBox* release{nullptr};
-        QDoubleSpinBox* makeup{nullptr};
+        std::array<LightKnob*, kBandKnobs> knobs{};
         QPushButton* bypass{nullptr};
         QPushButton* solo{nullptr};
         QLabel* reduction{nullptr};
     };
 
-    void editBand(int band);
+    void editBand(int band, int knob, float value);
     void editCrossover(int index);
     void selectBand(int band);
     void refreshPicture();
+    void tickMeter();
 
     AudioEngine* m_audio{nullptr};
     LightKnob* m_amount{nullptr};
-    LightKnob* m_output{nullptr};
+    LightCompMeter* m_output{nullptr};
     MultibandView* m_view{nullptr};
-    std::array<QDoubleSpinBox*, kBands - 1> m_crossovers{};
+    CrossoverStrip* m_crossovers{nullptr};
     std::array<BandControls, kBands> m_bands{};
     QButtonGroup* m_choice{nullptr};
-    QStackedWidget* m_details{nullptr};
     QStackedWidget* m_switches{nullptr};
     QTimer* m_stateTimer{nullptr};
+    QTimer* m_meterTimer{nullptr};
 };
 
 }  // namespace AetherSDR

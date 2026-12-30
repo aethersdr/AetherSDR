@@ -333,6 +333,13 @@ QString widgetValue(const QWidget* w, bool* truncated = nullptr)
         return QString::number(pb->value());
     if (auto* lb = qobject_cast<const QLabel*>(w))
         return lb->text();
+    // Our own knobs and gain handles: the number a screen reader is told.
+    if (w->focusPolicy() != Qt::NoFocus) {
+        QAccessibleInterface* a = QAccessible::queryAccessibleInterface(const_cast<QWidget*>(w));
+        if (QAccessibleValueInterface* v = a ? a->valueInterface() : nullptr) {
+            return QString::number(v->currentValue().toDouble());
+        }
+    }
     return QString();  // null -> omitted from snapshot
 }
 
@@ -4971,6 +4978,12 @@ QJsonObject AutomationServer::doInvoke(const QString& target, const QString& act
             bool okD = false; const double d = effValue.toDouble(&okD);
             if (!okD) return err(QStringLiteral("setValue needs a number"));
             ds->setValue(d); done = true;
+        } else if (QAccessibleInterface* a = QAccessible::queryAccessibleInterface(w);
+                   a && a->valueInterface()) {
+            // Our own knobs and faders: what a screen reader sets.
+            bool okD = false; const double d = effValue.toDouble(&okD);
+            if (!okD) return err(QStringLiteral("setValue needs a number"));
+            a->valueInterface()->setCurrentValue(d); done = true;
         }
     } else if (action == QLatin1String("wheel")) {
         bool okNum = false;

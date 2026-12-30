@@ -5,6 +5,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/AutomationServer.h"
 #include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
@@ -36,12 +37,16 @@
 #include "gui/StripReverbPanel.h"
 #include "gui/StripTubePanel.h"
 #include "gui/TubeView.h"
+#include "core/QsoRecorder.h"
+#include "models/RadioModel.h"
 
 #include <QAccessible>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -60,6 +65,13 @@
 #include <vector>
 
 namespace AetherSDR {
+class AutomationServerTestAccess {
+public:
+    static QJsonObject request(AutomationServer& server, const QByteArray& line)
+    {
+        return server.handleLine(line, nullptr);
+    }
+};
 class AudioEngineRatesTestAccess {
 public:
     static TxVoiceProcessor& chain(AudioEngine& engine) { return *engine.m_txVoiceProcessor; }
@@ -156,10 +168,13 @@ QStringList spoken(QWidget& page)
         }
         QAccessibleInterface* a = QAccessible::queryAccessibleInterface(w);
         if (a && !a->text(QAccessible::Name).isEmpty()) {
+            // The gain on the output meter: AetherTX's says its value too.
+            const bool gain = qobject_cast<ClientCompMeter*>(w) != nullptr;
             lines << QStringLiteral("%1|%2|%3|%4|%5|%6")
                          .arg(QLatin1String(w->metaObject()->className()), w->objectName())
-                         .arg(int(a->role()))
-                         .arg(a->text(QAccessible::Name), a->text(QAccessible::Value), w->toolTip())
+                         .arg(gain ? 0 : int(a->role()))
+                         .arg(a->text(QAccessible::Name),
+                              gain ? QString() : a->text(QAccessible::Value), w->toolTip())
                 + QString::number(int(w->focusPolicy()));
         }
     }
@@ -438,6 +453,8 @@ private slots:
     void theReverbRestsAndSleeps();
     void goldIsWhatEachBandHoldsBack();
     void theMultibandsControlsAreTheSame();
+    void aCrossoverTakesANumber();
+    void theBridgeStillReachesEveryBand();
     void oneBandsSettingsAtATime();
     void crossoversAndThresholdsCanBeDragged();
     void soloIsUnmistakable();
@@ -1689,7 +1706,20 @@ void TxShowcaseUiTest::goldIsWhatEachBandHoldsBack()
         }
         const QRegularExpression said(MultibandView::bandName(band) + QStringLiteral(" ([0-9.]+) dB"));
         QVERIFY(std::abs(said.match(m.view->spokenState()).captured(1).toFloat() - expected) < 0.6f);
-        // The same in the page's own field.
+        // The meter beside it follows what comes out, output gain included.
+        const auto out = [&](float gain) {
+            m.dsp.setOutputDb(gain);
+            for (int i = 0; i < 15; ++i) {
+                play(m.dsp, 0.4f, 33, hz);
+                m.view->frame(now += 33);
+            }
+            return m.view->outputDb();
+        };
+        const float loud = out(0.0f);
+        QVERIFY2(loud < 0.0f && loud > -30.0f, qPrintable(QString::number(loud)));
+        QVERIFY(std::abs(out(-9.0f) - (loud - 9.0f)) < 0.5f);
+        out(0.0f);
+        // The same in the page's own readout.
         const auto* readout = called<QLabel>(m.page, MultibandView::bandName(band)
                                                          + QStringLiteral(" reduction"));
         QVERIFY(readout);
@@ -1734,62 +1764,180 @@ void TxShowcaseUiTest::theMultibandsControlsAreTheSame()
     Multiband m;
     QSignalSpy saved(&m.audio, &AudioEngine::clientMultibandStateChanged);
     using Mb = ClientMultiband;
-    const auto check = [&](const QString& name, float low, float high, double step,
-                           const std::function<float()>& now) {
-        auto* field = m.field(name);
-        QVERIFY2(field, qPrintable(name));
-        QCOMPARE(static_cast<float>(field->minimum()), low);
-        QCOMPARE(static_cast<float>(field->maximum()), high);
-        QCOMPARE(field->singleStep(), step);
-        QCOMPARE(static_cast<float>(field->value()), now());
-        const double before = field->value();
+    const auto turn = [&](const QString& name, float low, float high, float start, float typed,
+                          const std::function<float()>& now) {
+        auto* knob = knobNamed(m.page, name);
+        QVERIFY2(knob, qPrintable(name));
+        QVERIFY(std::abs(knob->value() - now()) < 1e-3f);
         const qsizetype saves = saved.size();
-        QTest::keyClick(field, Qt::Key_Down);
-        QVERIFY2(std::abs(static_cast<double>(now()) - (before - step)) < 1e-3, qPrintable(name));
-        QVERIFY(saved.size() > saves);
+        QTest::keyClick(knob, Qt::Key_Home);
+        QVERIFY2(std::abs(now() - low) < 1e-3f, qPrintable(name));
+        QTest::keyClick(knob, Qt::Key_End);
+        QVERIFY2(std::abs(now() - high) < 1e-3f * high + 1e-3f, qPrintable(name));
+        QTest::mouseDClick(knob, Qt::LeftButton);
+        QVERIFY2(std::abs(now() - start) < 1e-3f, qPrintable(name));
+        auto* edit = knob->findChild<QLineEdit*>();
+        edit->setText(QString::number(static_cast<double>(typed)));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QVERIFY2(std::abs(now() - typed) < 1e-3f, qPrintable(name));
+        QVERIFY(saved.size() >= saves + 4);
+        // What a screen reader and the automation bridge set.
+        auto* a11y = QAccessible::queryAccessibleInterface(knob);
+        QVERIFY(a11y && a11y->valueInterface());
+        a11y->valueInterface()->setCurrentValue(start);
+        QVERIFY(std::abs(now() - start) < 1e-3f);
     };
-    for (int i = 0; i < Mb::kCrossovers; ++i) {
-        const auto at = static_cast<std::size_t>(i);
-        check(QStringLiteral("%1 / %2 crossover").arg(MultibandView::bandName(i), MultibandView::bandName(i + 1)),
-              Mb::kMinCrossoverHz[at], Mb::kMaxCrossoverHz[at], 10.0,
-              [&, i] { return m.dsp.crossoverHz(i); });
-    }
     for (int b = 0; b < Mb::kBands; ++b) {
         const QString name = MultibandView::bandName(b);
-        check(name + QStringLiteral(" threshold"), Mb::kMinThresholdDb, Mb::kMaxThresholdDb, 1.0,
-              [&, b] { return m.dsp.band(b).thresholdDb; });
-        check(name + QStringLiteral(" ratio"), Mb::kMinRatio, Mb::kMaxRatio, 0.1,
-              [&, b] { return m.dsp.band(b).ratio; });
-        check(name + QStringLiteral(" attack"), Mb::kMinAttackMs, Mb::kMaxAttackMs, 1.0,
-              [&, b] { return m.dsp.band(b).attackMs; });
-        check(name + QStringLiteral(" release"), Mb::kMinReleaseMs, Mb::kMaxReleaseMs, 10.0,
-              [&, b] { return m.dsp.band(b).releaseMs; });
-        check(name + QStringLiteral(" makeup"), -Mb::kMaxMakeupDb, Mb::kMaxMakeupDb, 0.5,
-              [&, b] { return m.dsp.band(b).makeupDb; });
+        const Mb::Band start = Mb::defaultBand(b);
+        turn(name + QStringLiteral(" threshold"), Mb::kMinThresholdDb, Mb::kMaxThresholdDb,
+             start.thresholdDb, -33.0f, [&, b] { return m.dsp.band(b).thresholdDb; });
+        turn(name + QStringLiteral(" ratio"), Mb::kMinRatio, Mb::kMaxRatio, start.ratio, 7.0f,
+             [&, b] { return m.dsp.band(b).ratio; });
+        turn(name + QStringLiteral(" attack"), Mb::kMinAttackMs, Mb::kMaxAttackMs, start.attackMs,
+             17.0f, [&, b] { return m.dsp.band(b).attackMs; });
+        turn(name + QStringLiteral(" release"), Mb::kMinReleaseMs, Mb::kMaxReleaseMs,
+             start.releaseMs, 333.0f, [&, b] { return m.dsp.band(b).releaseMs; });
+        turn(name + QStringLiteral(" makeup"), -Mb::kMaxMakeupDb, Mb::kMaxMakeupDb,
+             start.makeupDb, -4.0f, [&, b] { return m.dsp.band(b).makeupDb; });
+        // One knob leaves the others alone.
+        const Mb::Band now = m.dsp.band(b);
+        QVERIFY(std::abs(now.ratio - start.ratio) < 1e-3f && std::abs(now.attackMs - start.attackMs) < 1e-3f);
         m.button(name + QStringLiteral(" bypass"))->click();
         QVERIFY(m.dsp.band(b).bypass);
         m.button(name + QStringLiteral(" solo"))->click();
         QVERIFY(m.dsp.solo(b));
     }
-    const auto turn = [&](const QString& name, float low, float high, float start,
-                          const std::function<float()>& now) {
-        auto* knob = knobNamed(m.page, name);
-        QVERIFY(knob);
-        QTest::keyClick(knob, Qt::Key_Home);
-        QCOMPARE(now(), low);
-        QTest::keyClick(knob, Qt::Key_End);
-        QCOMPARE(now(), high);
-        QTest::mouseDClick(knob, Qt::LeftButton);
-        QCOMPARE(now(), start);
-        auto* edit = knob->findChild<QLineEdit*>();
-        edit->setText(QStringLiteral("7"));
-        QTest::keyClick(edit, Qt::Key_Return);
-        QCOMPARE(now(), 7.0f);
-    };
-    turn(QStringLiteral("Amount"), 0.0f, 100.0f, Mb::kDefaultAmountPercent,
+    turn(QStringLiteral("Amount"), 0.0f, 100.0f, Mb::kDefaultAmountPercent, 7.0f,
          [&] { return m.dsp.amountPercent(); });
-    turn(QStringLiteral("Output"), -Mb::kMaxOutputDb, Mb::kMaxOutputDb, 0.0f,
-         [&] { return m.dsp.outputDb(); });
+
+    // The output gain, on the meter as the Compressor's makeup.
+    auto* out = m.page.findChild<ClientCompMeter*>();
+    auto* a11y = QAccessible::queryAccessibleInterface(out);
+    QVERIFY(a11y && a11y->valueInterface());
+    QCOMPARE(a11y->text(QAccessible::Name), QStringLiteral("Output"));
+    a11y->valueInterface()->setCurrentValue(99.0);
+    QCOMPARE(m.dsp.outputDb(), Mb::kMaxOutputDb);
+    QCOMPARE(a11y->text(QAccessible::Value), QStringLiteral("+12.0 dB"));
+    a11y->valueInterface()->setCurrentValue(-99.0);
+    QCOMPARE(m.dsp.outputDb(), -Mb::kMaxOutputDb);
+    QTest::keyClick(out, Qt::Key_Home);
+    QCOMPARE(m.dsp.outputDb(), 0.0f);
+    QTest::keyClick(out, Qt::Key_Up);
+    QCOMPARE(m.dsp.outputDb(), 0.5f);
+}
+
+void TxShowcaseUiTest::aCrossoverTakesANumber()
+{
+    Multiband m;
+    m.page.show();
+    m.page.activateWindow();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    auto* mid = m.field(QStringLiteral("Low-mid / High-mid crossover"));
+    QVERIFY(mid && mid->focusPolicy() & Qt::TabFocus);
+    auto* edit = mid->findChild<QLineEdit*>();
+    QCOMPARE(edit->text(), QStringLiteral("900 Hz"));
+    QVERIFY(edit->cursor().shape() == Qt::PointingHandCursor);
+    const auto typeIn = [&](const QString& text) {
+        QTest::mouseClick(edit, Qt::LeftButton);
+        QTest::keyClicks(mid, text);  // replaces what stood there
+        QTest::keyClick(mid, Qt::Key_Return);
+        return m.dsp.crossoverHz(1);
+    };
+    m.dsp.setCrossoverHz(2, 5000.0f);
+    m.page.syncControlsFromEngine();
+    for (const auto& [text, hz] : {std::pair{"700", 700.0f}, {"800 Hz", 800.0f}, {"1.2k", 1200.0f},
+                                   {"1,4k", 1400.0f}, {"1.25 kHz", 1250.0f}}) {
+        QCOMPARE(typeIn(QString::fromLatin1(text)), hz);
+        mid->clearFocus();
+    }
+    QCOMPARE(edit->text(), QStringLiteral("1.25 kHz"));
+    // Too far goes as far as it can, and shows it.
+    QCOMPARE(typeIn(QStringLiteral("9000")), ClientMultiband::kMaxCrossoverHz[1]);
+    QCOMPARE(edit->text(), QStringLiteral("2 kHz"));
+    mid->clearFocus();
+    // So does one that would run into its neighbor.
+    m.dsp.setCrossoversHz({250.0f, 900.0f, 1500.0f});
+    m.page.syncControlsFromEngine();
+    QCOMPARE(m.dsp.crossoverHz(2), 1500.0f);
+    const float nearest = typeIn(QStringLiteral("1800"));
+    QVERIFY(std::abs(nearest - 1500.0f / ClientMultiband::kMinCrossoverRatio) < 1.0f);
+    QCOMPARE(edit->text(), nearest < 1000.0f ? QStringLiteral("%1 Hz").arg(qRound(nearest))
+                                             : QStringLiteral("1 kHz"));
+    // The figure has room to be read and hit.
+    QVERIFY(edit->width() > edit->fontMetrics().horizontalAdvance(QStringLiteral("2.75 kHz")));
+    QVERIFY(edit->height() >= 16);
+    mid->clearFocus();
+    // Esc gives the old one back; nonsense changes nothing.
+    const float before = m.dsp.crossoverHz(1);
+    QTest::mouseClick(edit, Qt::LeftButton);
+    QTest::keyClicks(mid, QStringLiteral("500"));
+    QTest::keyClick(mid, Qt::Key_Escape);
+    mid->clearFocus();
+    QCOMPARE(m.dsp.crossoverHz(1), before);
+    QCOMPARE(typeIn(QStringLiteral("k")), before);
+    mid->clearFocus();
+    QCOMPARE(m.dsp.crossoverHz(1), before);
+    // What is being typed stays when something else is saved.
+    QTest::mouseClick(edit, Qt::LeftButton);
+    QTest::keyClicks(mid, QStringLiteral("5"));
+    emit m.audio.clientMultibandStateChanged();
+    QCOMPARE(edit->text(), QStringLiteral("5"));
+    QTest::keyClick(mid, Qt::Key_Escape);
+    mid->clearFocus();
+    // The arrows step it by 10 Hz.
+    mid->setFocus();
+    QTest::keyClick(mid, Qt::Key_Down);
+    QVERIFY(std::abs(m.dsp.crossoverHz(1) - (before - 10.0f)) < 1.0f);
+    // A shortened figure that is only looked at stays what it is.
+    m.dsp.setCrossoversHz({250.0f, 900.0f, 2404.0f});
+    m.page.syncControlsFromEngine();
+    auto* high = m.field(QStringLiteral("High-mid / High crossover"));
+    high->setFocus();
+    QTest::keyClick(high, Qt::Key_Return);
+    high->clearFocus();
+    QCOMPARE(m.dsp.crossoverHz(2), 2404.0f);
+    // Lines at their closest: three figures, none on another.
+    m.dsp.setCrossoversHz({500.0f, 1000.0f, 1500.0f});
+    m.dsp.setCrossoverHz(0, 500.0f);
+    m.page.resize(372, 330);
+    m.page.syncControlsFromEngine();
+    QCoreApplication::processEvents();
+    const auto place = [&](const char* name) { return m.field(QString::fromLatin1(name))->geometry(); };
+    QVERIFY(!place("Low / Low-mid crossover").intersects(mid->geometry()));
+    QVERIFY(!mid->geometry().intersects(high->geometry()));
+    QVERIFY(place("Low / Low-mid crossover").left() >= 0);
+    QVERIFY(high->geometry().right() < high->parentWidget()->width());
+}
+
+// What a script reads and sets by name.
+void TxShowcaseUiTest::theBridgeStillReachesEveryBand()
+{
+    Multiband m;
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    AutomationServer server;  // never started: no listener
+    const auto set = [&](const char* name, const char* value) {
+        return AutomationServerTestAccess::request(
+                   server, QStringLiteral(R"({"cmd":"invoke","target":"%1","action":"setValue","value":"%2"})")
+                               .arg(QLatin1String(name), QLatin1String(value)).toUtf8())
+            .value(QStringLiteral("newValue")).toString();
+    };
+    QCOMPARE(set("Low threshold", "-31.5"), QStringLiteral("-31.5"));
+    QCOMPARE(m.dsp.band(0).thresholdDb, -31.5f);
+    m.button(QStringLiteral("High band settings"))->click();  // as before, a band is set while it is shown
+    QCOMPARE(set("High release", "333"), QStringLiteral("333"));
+    QCOMPARE(m.dsp.band(3).releaseMs, 333.0f);
+    QCOMPARE(set("Output", "-4.5"), QStringLiteral("-4.5"));
+    QCOMPARE(m.dsp.outputDb(), -4.5f);
+    QCOMPARE(set("Low-mid / High-mid crossover", "1100"), QStringLiteral("1100"));
+    QCOMPARE(m.dsp.crossoverHz(1), 1100.0f);
+    const QJsonDocument tree(AutomationServerTestAccess::request(server, R"({"cmd":"dumpTree"})"));
+    for (int b = 0; b < ClientMultiband::kBands; ++b) {
+        const QString name = MultibandView::bandName(b) + QStringLiteral(" reduction");
+        QVERIFY2(tree.toJson().contains(name.toUtf8()), qPrintable(name));
+        QCOMPARE(called<QLabel>(m.page, name)->text(), QStringLiteral("0.0 dB"));
+    }
 }
 
 void TxShowcaseUiTest::oneBandsSettingsAtATime()
@@ -1800,7 +1948,7 @@ void TxShowcaseUiTest::oneBandsSettingsAtATime()
     const auto onlyShows = [&](int band) {
         for (int b = 0; b < MultibandView::kBands; ++b) {
             const QString name = MultibandView::bandName(b);
-            if (m.field(name + QStringLiteral(" threshold"))->isVisible() != (b == band)
+            if (knobNamed(m.page, name + QStringLiteral(" threshold"))->isVisible() != (b == band)
                 || m.button(name + QStringLiteral(" solo"))->isVisible() != (b == band)
                 || m.button(name + QStringLiteral(" band settings"))->isChecked() != (b == band)) {
                 return false;
@@ -1819,6 +1967,11 @@ void TxShowcaseUiTest::oneBandsSettingsAtATime()
     chosen->setFocus();
     QTest::keyClick(chosen, Qt::Key_Right);
     QVERIFY(onlyShows(2));
+    // A knob keeps the keyboard when the picture changes the band.
+    knobNamed(m.page, QStringLiteral("High-mid release"))->setFocus();
+    const QRectF low = m.view->cell(0);
+    QTest::mouseClick(m.view, Qt::LeftButton, {}, QPointF(low.center().x(), low.bottom() - 4.0).toPoint());
+    QCOMPARE(m.page.focusWidget(), knobNamed(m.page, QStringLiteral("Low release")));
 }
 
 void TxShowcaseUiTest::crossoversAndThresholdsCanBeDragged()
@@ -1846,8 +1999,7 @@ void TxShowcaseUiTest::crossoversAndThresholdsCanBeDragged()
     const auto line = [&] { return m.view->yForLevel(static_cast<double>(m.dsp.band(0).thresholdDb)); };
     m.drag({x, line()}, {x, m.view->yForLevel(-40.0)});
     QVERIFY(std::abs(m.dsp.band(0).thresholdDb + 40.0f) <= 1.0f);
-    QCOMPARE(m.field(QStringLiteral("Low threshold"))->value(),
-             static_cast<double>(m.dsp.band(0).thresholdDb));
+    QCOMPARE(knobNamed(m.page, QStringLiteral("Low threshold"))->value(), m.dsp.band(0).thresholdDb);
     m.drag({x, line()}, {x, 2000.0});
     QCOMPARE(m.dsp.band(0).thresholdDb, ClientMultiband::kMinThresholdDb);
 }

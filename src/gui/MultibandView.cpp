@@ -21,18 +21,12 @@ constexpr double kLowHz = 40.0;
 constexpr double kHighHz = 8000.0;
 constexpr double kFloorDb = -60.0;
 constexpr double kHeadHeight = 38.0;  // a band's name and number, over its cell
-constexpr double kFoot = 16.0;        // the crossovers' frequencies
+constexpr double kFoot = 6.0;         // the lines' ends; CrossoverStrip follows
 constexpr double kHeldHalfDb = 9.0;   // the held dB that use half of the height
 constexpr double kReach = 7.0;        // how near the mouse takes a line
 constexpr qint64 kFlowHoldMs = 300;
 constexpr qint64 kNumberMs = 200;
 constexpr float kNoHoldDb = 0.05f;
-
-QString hzText(double hz)
-{
-    return hz < 1000.0 ? QString::number(qRound(hz))
-                       : QStringLiteral("%1k").arg(QString::number(hz / 1000.0, 'g', 3));
-}
 
 }  // namespace
 
@@ -144,6 +138,7 @@ bool MultibandView::advance(qint64 nowMs)
         m_hops = live.hops;
         m_flowMs = nowMs;
     } else if (nowMs - m_flowMs > kFlowHoldMs) {
+        m_outputDb = -120.0f;
         return false;
     }
 
@@ -156,6 +151,13 @@ bool MultibandView::advance(qint64 nowMs)
         if (onAir != m_onAir) {
             m_onAir = onAir;
             syncSettings();
+        }
+    }
+
+    if (fresh) {
+        m_outputDb = -120.0f;
+        for (std::uint32_t i = 1; i <= std::min<std::uint32_t>(passed, MultibandLive::kHops); ++i) {
+            m_outputDb = std::max(m_outputDb, live.recent[(live.hops - i) % MultibandLive::kHops].outputDb);
         }
     }
 
@@ -200,6 +202,7 @@ bool MultibandView::advance(qint64 nowMs)
 void MultibandView::settle()
 {
     m_shown.fill({});
+    m_outputDb = -120.0f;
     emit numbersChanged();
     m_unsoloed = 0;
     if (m_onAir) {
@@ -225,7 +228,11 @@ bool MultibandView::takeSettingsChange()
     if (now == m_set) {
         return false;
     }
+    const bool moved = now.crossoverHz != m_set.crossoverHz;
     m_set = now;
+    if (moved) {
+        emit linesMoved();
+    }
     return true;
 }
 
@@ -337,7 +344,7 @@ void MultibandView::paintStill(QPainter& p, const Palette& c)
     name.setPixelSize(11);
     name.setWeight(QFont::DemiBold);
     QFont small = font();
-    small.setPixelSize(9);
+    small.setPixelSize(10);
     for (int b = 0; b < kBands; ++b) {
         const auto at = static_cast<std::size_t>(b);
         const QRectF part = cell(b);
@@ -349,9 +356,14 @@ void MultibandView::paintStill(QPainter& p, const Palette& c)
             p.setBrush(withAlpha(lit ? c.accent : c.muted, 0.07));
             p.drawRoundedRect(whole.adjusted(1.5, 0.5, -1.5, -0.5), 6.0, 6.0);
         }
-        p.setFont(name);
         const QString text = bandName(b);
-        if (QFontMetricsF(name).horizontalAdvance(text) <= whole.width() - 4.0) {
+        QFont fitted = name;  // a narrow band's name shrinks into its cell, or stays out
+        const double full = QFontMetricsF(name).horizontalAdvance(text);
+        if (full > whole.width() - 4.0) {
+            fitted.setPixelSize(std::max(9, qFloor(name.pixelSize() * (whole.width() - 4.0) / full)));
+        }
+        p.setFont(fitted);
+        if (QFontMetricsF(fitted).horizontalAdvance(text) <= whole.width() - 2.0) {
             p.setPen(!heard || !lit ? c.muted : selected ? c.accent : c.soft);
             p.drawText(QRectF(whole.left(), whole.top() + 2.0, whole.width(), 14.0),
                        Qt::AlignCenter, text);
@@ -368,17 +380,14 @@ void MultibandView::paintStill(QPainter& p, const Palette& c)
             continue;
         }
         if (m_set.bands[at].bypass) {
-            small.setPixelSize(10);
             p.setFont(small);
             p.setPen(c.muted);
             p.drawText(QRectF(whole.left(), whole.top() + 16.0, whole.width(), 20.0),
                        Qt::AlignCenter, tr("Bypassed"));
-            small.setPixelSize(9);
         }
     }
 
-    // The lines between the parts, and their frequencies.
-    p.setFont(small);
+    // The lines between the parts.
     for (int i = 0; i < ClientMultiband::kCrossovers; ++i) {
         const double x = crossoverX(i);
         p.setPen(QPen(lit ? withAlpha(c.soft, 0.75) : c.lineHi, 1.0));
@@ -390,13 +399,7 @@ void MultibandView::paintStill(QPainter& p, const Palette& c)
         p.setBrush(lit ? c.hot : c.ground);
         p.drawEllipse(QPointF(x, f.bottom()), 4.0, 4.0);
         p.setBrush(Qt::NoBrush);
-        p.setPen(lit ? c.soft : c.muted);
-        p.drawText(QRectF(x - 20.0, f.bottom() + 4.0, 40.0, 12.0), Qt::AlignCenter,
-                   hzText(static_cast<double>(m_set.crossoverHz[static_cast<std::size_t>(i)])));
     }
-    p.setPen(c.muted);
-    const double foot = f.bottom() + 4.0;
-    p.drawText(QRectF(f.left() + 2.0, foot, 40.0, 12.0), Qt::AlignLeft | Qt::AlignVCenter, tr("Hz"));
 }
 
 void MultibandView::paintLive(QPainter& p, const Palette& c)
@@ -487,6 +490,12 @@ void MultibandView::paintLive(QPainter& p, const Palette& c)
             }
         }
     }
+}
+
+void MultibandView::resizeEvent(QResizeEvent* event)
+{
+    StageView::resizeEvent(event);
+    emit linesMoved();
 }
 
 // ── Mouse ───────────────────────────────────────────────────────────────

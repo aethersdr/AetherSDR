@@ -7,6 +7,7 @@
 #include "Theme.h"
 #include "core/ThemeManager.h"
 
+#include <QAccessibleWidget>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
@@ -249,6 +250,11 @@ void LightKnob::paintEvent(QPaintEvent*)
            && QFontMetricsF(name).horizontalAdvance(label()) > 2.0 * radius - 8.0) {
         name.setPixelSize(name.pixelSize() - 1);
     }
+    // No smaller than that: a long name on a small knob is drawn narrower.
+    const double room = 2.0 * radius - 6.0;
+    if (const double wide = QFontMetricsF(name).horizontalAdvance(label()); wide > room) {
+        name.setStretch(std::max(75, qFloor(100.0 * room / wide)));
+    }
     p.setFont(name);
     p.setPen(lit ? c.soft : c.muted);
     p.drawText(ring, Qt::AlignCenter, label());
@@ -331,9 +337,59 @@ void LightThresholdFader::paintEvent(QPaintEvent*)
 
 // ── Output and makeup ───────────────────────────────────────────────────
 
+namespace {
+
+// The gain on an output meter as a slider, with its value and its range.
+class GainAccessible final : public QAccessibleWidget, public QAccessibleValueInterface {
+public:
+    explicit GainAccessible(LightCompMeter* meter)
+        : QAccessibleWidget(meter, QAccessible::Slider) {}
+
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        return type == QAccessible::ValueInterface ? static_cast<QAccessibleValueInterface*>(this)
+                                                   : QAccessibleWidget::interface_cast(type);
+    }
+    QString text(QAccessible::Text type) const override
+    {
+        return type == QAccessible::Value ? QString::asprintf("%+.1f dB", meter()->makeupDb())
+                                          : QAccessibleWidget::text(type);
+    }
+    QVariant currentValue() const override { return meter()->makeupDb(); }
+    QVariant minimumValue() const override { return meter()->lowestGainDb(); }
+    QVariant maximumValue() const override { return meter()->highestGainDb(); }
+    QVariant minimumStepSize() const override { return 0.5f; }
+    void setCurrentValue(const QVariant& value) override
+    {
+        bool ok = false;
+        const float db = value.toFloat(&ok);
+        if (ok && std::isfinite(db)) {
+            meter()->setGain(db);
+        }
+    }
+
+private:
+    LightCompMeter* meter() const { return static_cast<LightCompMeter*>(widget()); }
+};
+
+QAccessibleInterface* gainAccessible(const QString& key, QObject* object)
+{
+    if (key != QLatin1String("AetherSDR::ClientCompMeter")) {
+        return nullptr;
+    }
+    auto* const meter = dynamic_cast<LightCompMeter*>(object);
+    return meter && meter->makeupControlEnabled() ? new GainAccessible(meter) : nullptr;
+}
+
+}  // namespace
+
 LightCompMeter::LightCompMeter(Mode mode, QWidget* parent)
     : ClientCompMeter(parent)
 {
+    [[maybe_unused]] static const bool installed = [] {
+        QAccessible::installFactory(gainAccessible);
+        return true;
+    }();
     setMode(mode);
     if (mode == Mode::GainReduction) {
         // ClientCompMeter starts its peak at -120, for a reduction the most
@@ -408,12 +464,13 @@ void LightCompMeter::paintEvent(QPaintEvent*)
         drawTick(p, c, yFor(db), x + 11.0, width() - x - 11.0, Qt::AlignLeft, QString::number(db),
                  x + 4.0, x + 9.0);
     }
-    const double span = static_cast<double>(kMakeupMaxDb - kMakeupMinDb);
+    const double span = static_cast<double>(m_makeupMaxDb - m_makeupMinDb);
     const auto yForMakeup = [&](double db) {
-        return bottom - (db - static_cast<double>(kMakeupMinDb)) / span * m_barH;
+        return bottom - (db - static_cast<double>(m_makeupMinDb)) / span * m_barH;
     };
     if (makeupControlEnabled()) {
-        for (const int db : {24, 12, 0, -12}) {
+        const int step = span > 24.0 ? 12 : 6;
+        for (int db = qRound(m_makeupMaxDb); db >= qRound(m_makeupMinDb); db -= step) {
             drawTick(p, c, yForMakeup(db), 0.0, x - 13.0, Qt::AlignRight,
                      db > 0 ? QStringLiteral("+%1").arg(db) : QString::number(db), x - 10.0,
                      db == 0 ? x + 3.0 : x - 5.0);

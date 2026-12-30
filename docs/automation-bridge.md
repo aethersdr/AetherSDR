@@ -739,6 +739,9 @@ like `grab`.
 ← {"ok":true,"target":"Master volume","class":"QSlider","action":"setValue","newValue":"35"}
 ```
 
+Sliders and integer fields take a whole number, decimal fields and the DSP pages'
+knobs and gain handles any number in the control's own unit.
+
 `newValue` echoes the control's state *after* the action (same field `dumpTree`
 reports) — a free round-trip confirmation.
 

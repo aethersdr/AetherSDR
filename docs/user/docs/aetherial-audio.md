@@ -378,9 +378,14 @@ for copy, keep Multiband gentle or off.
 The picture shows your voice in its four parts, low to high. Cyan is how strong
 that part is right now. When it rises past the dashed **threshold** line, the
 band holds it back: gold comes down from the top, and the number says by how many
-dB. Drag a line between two parts to move the crossover, drag a dashed line to
-move that band's threshold, and click a part to see its settings below, with
-the same number under **Held**.
+dB. Drag a line between two parts to move the crossover, or click its frequency
+under the picture and type one (900, 900 Hz and 2.4k all work; Enter sets it,
+Esc leaves it as it was). Drag a dashed line to move that band's threshold.
+
+The knobs are laid out as on the Compressor. **Amount** is for all four bands.
+The other five are for the band you choose with the buttons under the picture or
+by clicking its part; a line leads from that button to them. The handle on the
+**Out** meter is the output level.
 
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
 50 %, where it starts, loud and soft in each band come about 1 dB closer together,
@@ -392,10 +397,10 @@ room noise come up a little, by 1 to 2.5 dB at 50 %.
 | Control | Range | What it does |
 |---|---|---|
 | **Amount** | 0 to 100 % | How much of every band's compression and makeup is applied |
-| **Output** | −12 to +12 dB | Level after the four bands are put back together |
-| **Low / Low-mid** | 80 to 500 Hz | Where the first band ends. Starts at 250 Hz |
-| **Low-mid / High-mid** | 400 to 2000 Hz | Starts at 900 Hz |
-| **High-mid / High** | 1500 to 5000 Hz | Starts at 2400 Hz, so the top band has work to do in an ordinary SSB filter. Raise it for eSSB |
+| **Out** handle | −12 to +12 dB | Level after the four bands are put back together |
+| **Low / Low-mid** crossover | 80 to 500 Hz | Where the first band ends. Starts at 250 Hz |
+| **Low-mid / High-mid** crossover | 400 to 2000 Hz | Starts at 900 Hz |
+| **High-mid / High** crossover | 1500 to 5000 Hz | Starts at 2400 Hz, so the top band has work to do in an ordinary SSB filter. Raise it for eSSB |
 | **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress. Starts at −38, −32, −40 and −46 dB, low to high |
 | **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above. Starts at 3:1 |
 | **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go. Starts at 30, 20, 12 and 8 ms, and 300, 220, 180 and 140 ms |

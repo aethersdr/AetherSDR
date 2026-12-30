@@ -1746,6 +1746,7 @@ set(GUI_SOURCES
     src/gui/OutputView.cpp
     src/gui/EqView.cpp
     src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
     src/gui/MultibandView.cpp
     src/gui/ReverbView.cpp
     src/gui/StageControls.cpp

@@ -38,6 +38,8 @@ public:
     [[nodiscard]] float heldDb(int band) const;
     // The held dB as the picture prints them.
     [[nodiscard]] float heldNumberDb(int band) const;
+    // The level after the output gain, for the meter beside it.
+    [[nodiscard]] float outputDb() const { return m_outputDb; }
     // Whether the band is in what REC and PLAY give to the operator.
     [[nodiscard]] bool isHeard(int band) const;
 
@@ -57,6 +59,8 @@ signals:
     void thresholdDragged(int band, double db);
     // The picture prints new held dB.
     void numbersChanged();
+    // The lines between the bands stand elsewhere.
+    void linesMoved();
 
 protected:
     bool advance(qint64 nowMs) override;
@@ -64,6 +68,7 @@ protected:
     bool takeSettingsChange() override;
     void paintStill(QPainter& p, const Palette& c) override;
     void paintLive(QPainter& p, const Palette& c) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -114,6 +119,7 @@ private:
     std::uint32_t m_hops{0};
     qint64 m_flowMs{0};
     qint64 m_numberMs{0};
+    float m_outputDb{-120.0f};
     int m_unsoloed{0};  // readings in a row that a solo did nothing
     bool m_onAir{false};
 };

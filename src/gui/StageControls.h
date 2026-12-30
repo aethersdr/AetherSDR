@@ -65,6 +65,10 @@ public:
     explicit LightCompMeter(Mode mode, QWidget* parent = nullptr);
     // The number under a gain reduction, which the page's picture shows too.
     void setReductionReadout(float db);
+    // As an operator would, within the range.
+    void setGain(float db) { commitMakeup(db); }
+    [[nodiscard]] float lowestGainDb() const { return m_makeupMinDb; }
+    [[nodiscard]] float highestGainDb() const { return m_makeupMaxDb; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;

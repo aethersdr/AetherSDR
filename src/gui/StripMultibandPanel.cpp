@@ -1,24 +1,28 @@
 #include "StripMultibandPanel.h"
 
+#include "CrossoverStrip.h"
 #include "EditorFramelessTitleBar.h"
 #include "MultibandView.h"
+#include "PanelTick.h"
 #include "StageControls.h"
 #include "core/AudioEngine.h"
 #include "core/ClientMultiband.h"
 #include "core/ThemeManager.h"
 
 #include <QButtonGroup>
-#include <QDoubleSpinBox>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 namespace AetherSDR {
 
@@ -31,42 +35,8 @@ constexpr const char* kWindowStyle =
     "QStackedWidget, QStackedWidget > QWidget { background: transparent; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
 
-constexpr const char* kLabelStyle =
-    "QLabel { color: {{color.canon.inkSoft}}; font-size: 10px; background: transparent; }";
-constexpr const char* kTitleStyle =
-    "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: 600; "
-    "background: transparent; }";
-
-constexpr const char* kReductionStyle =
-    "QLabel { color: {{color.meter.gainReductionText}}; font-size: 11px; font-weight: 600; "
-    "background: transparent; }";
-
 // How often the page checks whether the stage was switched.
 constexpr int kStateMs = 100;
-
-QLabel* makeLabel(const QString& text, const char* style)
-{
-    auto* label = new QLabel(text);
-    ThemeManager::instance().applyStyleSheet(label, style);
-    return label;
-}
-
-QDoubleSpinBox* makeSpin(double lo, double hi, double step, int decimals, const QString& suffix,
-                         const QString& name)
-{
-    auto* spin = new QDoubleSpinBox;
-    spin->setDecimals(decimals);
-    spin->setRange(lo, hi);
-    spin->setSingleStep(step);
-    spin->setSuffix(suffix);
-    spin->setAccessibleName(name);
-    spin->setKeyboardTracking(false);
-    spin->setMinimumWidth(56);
-    spin->setFixedHeight(22);
-    spin->setAlignment(Qt::AlignCenter);
-    stagelight::styleField(spin);
-    return spin;
-}
 
 void setUpKnob(ClientCompKnob& k, const QString& label, float lo, float hi, float initial,
                const QString& suffix, int decimals)
@@ -78,6 +48,30 @@ void setUpKnob(ClientCompKnob& k, const QString& label, float lo, float hi, floa
     k.setValueFromNorm([lo, hi](float n) { return lo + n * (hi - lo); });
     k.setNormFromValue([lo, hi](float v) { return (v - lo) / (hi - lo); });
     k.setLabelFormat([suffix, decimals](float v) { return QString::number(v, 'f', decimals) + suffix; });
+}
+
+// Even steps in proportion, as on the Compressor's Ratio, Attack and Release.
+void setProportional(ClientCompKnob& k, float lo, float hi)
+{
+    k.setValueFromNorm([lo, hi](float n) { return lo * std::pow(hi / lo, n); });
+    k.setNormFromValue([lo, hi](float v) { return std::log(std::max(v, lo) / lo) / std::log(hi / lo); });
+}
+
+constexpr int kGap = 6;      // between the parts of the page, as on the Compressor's
+// The Compressor page has its limiter's switch and ceiling at the top. The
+// picture starts there on this page; the meter keeps its place.
+constexpr int kMeterDrop = 22 + kGap;
+constexpr int kKnobGap = 4;  // and between its knobs
+
+float& valueOf(ClientMultiband::Band& band, int knob)
+{
+    switch (knob) {
+    case 0:  return band.thresholdDb;
+    case 1:  return band.ratio;
+    case 2:  return band.attackMs;
+    case 3:  return band.releaseMs;
+    default: return band.makeupDb;
+    }
 }
 
 }  // namespace
@@ -122,62 +116,57 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     , m_audio(engine)
 {
     ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
+    // The Compressor page's frame, so that the two lie on each other.
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 0, 12, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(8, 0, 8, 8);
+    root->setSpacing(kGap);
     auto* titleBar = new EditorFramelessTitleBar;
     titleBar->setTitleText(tr("Aetherial Multiband \xe2\x80\x94 TX"));
     root->addWidget(titleBar);
 
-    // The crossovers, Amount, Output: in the order the voice meets them.
-    auto* top = new QHBoxLayout;
-    top->setSpacing(8);
-    auto* crossovers = new QGridLayout;
-    crossovers->setHorizontalSpacing(6);
-    crossovers->setVerticalSpacing(3);
-    crossovers->addWidget(makeLabel(tr("Crossovers"), kTitleStyle), 0, 0, 1, 2);
-    for (int i = 0; i < ClientMultiband::kCrossovers; ++i) {
-        const auto at = static_cast<std::size_t>(i);
-        const QString name =
-            tr("%1 / %2").arg(MultibandView::bandName(i), MultibandView::bandName(i + 1));
-        m_crossovers[at] = makeSpin(ClientMultiband::kMinCrossoverHz[at],
-                                    ClientMultiband::kMaxCrossoverHz[at], 10.0, 0, tr(" Hz"),
-                                    tr("%1 crossover").arg(name));
-        m_crossovers[at]->setFixedWidth(68);
-        crossovers->addWidget(makeLabel(name, kLabelStyle), i + 1, 0);
-        crossovers->addWidget(m_crossovers[at], i + 1, 1);
-        connect(m_crossovers[at], &QDoubleSpinBox::valueChanged, this,
-                [this, i](double) { editCrossover(i); });
-    }
+    auto* body = new QHBoxLayout;
+    body->setSpacing(8);
     auto* left = new QVBoxLayout;
-    left->addStretch();
-    left->addLayout(crossovers);
-    left->addStretch();
-    m_amount = new LightKnob(QString());
-    setUpAmountKnob(*m_amount);
-    m_amount->setMain();
-    m_output = new LightKnob(QString());
-    setUpOutputKnob(*m_output);
-    m_output->setFixedWidth(80);
-    auto* right = new QHBoxLayout;
-    right->addStretch();
-    right->addWidget(m_output);
-    right->addStretch();
-    top->addLayout(left);
-    top->addWidget(m_amount, 1);
-    top->addLayout(right);
-    root->addLayout(top, 5);
-
+    left->setSpacing(kGap);
+    auto* picture = new QVBoxLayout;
+    picture->setSpacing(0);
     m_view = new MultibandView;
     m_view->setAccessibleName(tr("The four parts of your voice"));
-    root->addWidget(m_view, 8);
+    m_crossovers = new CrossoverStrip;
+    picture->addWidget(m_view, 1);
+    picture->addWidget(m_crossovers);
+    left->addLayout(picture, 1);
+
+    auto* right = new QVBoxLayout;
+    right->setContentsMargins(0, kMeterDrop, 0, 0);
+    m_output = new LightCompMeter(ClientCompMeter::Mode::Level);
+    m_output->setLabel(QStringLiteral("Out"));
+    m_output->setTickSide(ClientCompMeter::TickSide::Right);
+    m_output->setShowValueLabel(true);
+    m_output->setMakeupControlEnabled(true);
+    m_output->setMakeupRange(-ClientMultiband::kMaxOutputDb, ClientMultiband::kMaxOutputDb);
+    m_output->setAccessibleName(tr("Output"));
+    m_output->setAccessibleDescription(
+        tr("Level after the four bands are put back together, -12 to +12 dB, on the output meter. "
+           "Up and down arrows adjust by 0.5 dB, Page Up and Page Down by 3 dB, Home returns to "
+           "0 dB."));
+    m_output->setToolTip(
+        tr("Out level, and the output gain (the handle).\n"
+           "Drag or wheel to set it, double-click for 0 dB.\n"
+           "Left ticks are the gain; right ticks are the output level."));
+    m_output->setFixedWidth(72);
+    right->addWidget(m_output, 1);
 
     // One band's settings at a time, chosen here or in the picture.
     auto* choice = new QHBoxLayout;
     choice->setSpacing(4);
     m_choice = new QButtonGroup(this);
     m_switches = new QStackedWidget;
-    m_details = new QStackedWidget;
+    auto* knobs = new QHBoxLayout;
+    knobs->setSpacing(kKnobGap);
+    m_amount = new LightKnob(QString());
+    setUpAmountKnob(*m_amount);
+    knobs->addWidget(m_amount, 1);
     for (int b = 0; b < kBands; ++b) {
         BandControls& c = m_bands[static_cast<std::size_t>(b)];
         const QString name = MultibandView::bandName(b);
@@ -187,49 +176,47 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
         pick->setAccessibleName(called(tr("band settings")));
         pick->setToolTip(tr("Shows this band's settings"));
         pick->setFixedHeight(22);
-        stagelight::styleToggle(pick);
+        stagelight::styleChip(pick);
         m_choice->addButton(pick, b);
-        choice->addWidget(pick);
+        choice->addWidget(pick, 1);
 
-        c.threshold = makeSpin(ClientMultiband::kMinThresholdDb, ClientMultiband::kMaxThresholdDb, 1.0,
-                               1, tr(" dB"), called(tr("threshold")));
-        c.ratio = makeSpin(ClientMultiband::kMinRatio, ClientMultiband::kMaxRatio, 0.1, 1, tr(":1"),
-                           called(tr("ratio")));
-        c.attack = makeSpin(ClientMultiband::kMinAttackMs, ClientMultiband::kMaxAttackMs, 1.0, 0,
-                            tr(" ms"), called(tr("attack")));
-        c.release = makeSpin(ClientMultiband::kMinReleaseMs, ClientMultiband::kMaxReleaseMs, 10.0, 0,
-                             tr(" ms"), called(tr("release")));
-        c.makeup = makeSpin(-ClientMultiband::kMaxMakeupDb, ClientMultiband::kMaxMakeupDb, 0.5, 1,
-                            tr(" dB"), called(tr("makeup")));
-        auto* page = new QWidget;
-        auto* grid = new QGridLayout(page);
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(5);
-        grid->setVerticalSpacing(2);
-        int column = 0;
-        // As wide as its longest value asks for in the smallest window.
-        const auto add = [&](QDoubleSpinBox* spin, const QString& what, int width) {
-            spin->setMinimumWidth(width);
-            grid->addWidget(makeLabel(what, kLabelStyle), 0, column);
-            grid->addWidget(spin, 1, column);
-            grid->setColumnStretch(column++, width);
-            connect(spin, &QDoubleSpinBox::valueChanged, this, [this, b](double) { editBand(b); });
+        using Mb = ClientMultiband;
+        ClientMultiband::Band start = Mb::defaultBand(b);
+        struct Setting {
+            QString label;
+            QString called;
+            float lo;
+            float hi;
+            QString suffix;
+            int decimals;
+            bool proportional;
         };
-        add(c.threshold, tr("Threshold"), 64);
-        add(c.ratio, tr("Ratio"), 50);
-        add(c.attack, tr("Attack"), 54);
-        add(c.release, tr("Release"), 60);
-        add(c.makeup, tr("Makeup"), 60);
-        // What the picture shows of this band, as a number to read out.
-        c.reduction = makeLabel(QString(), kReductionStyle);
+        const std::array<Setting, kBandKnobs> settings{{
+            {tr("Threshold"), tr("threshold"), Mb::kMinThresholdDb, Mb::kMaxThresholdDb, tr(" dB"), 1, false},
+            {tr("Ratio"), tr("ratio"), Mb::kMinRatio, Mb::kMaxRatio, tr(" :1"), 2, true},
+            {tr("Attack"), tr("attack"), Mb::kMinAttackMs, Mb::kMaxAttackMs, tr(" ms"), 0, true},
+            {tr("Release"), tr("release"), Mb::kMinReleaseMs, Mb::kMaxReleaseMs, tr(" ms"), 0, true},
+            {tr("Makeup"), tr("makeup"), -Mb::kMaxMakeupDb, Mb::kMaxMakeupDb, tr(" dB"), 1, false},
+        }};
+        for (int k = 0; k < kBandKnobs; ++k) {
+            const Setting& s = settings[static_cast<std::size_t>(k)];
+            auto* knob = new LightKnob(QString());
+            setUpKnob(*knob, s.label, s.lo, s.hi, valueOf(start, k), s.suffix, s.decimals);
+            if (s.proportional) {
+                setProportional(*knob, s.lo, s.hi);
+            }
+            knob->setAccessibleLabel(called(s.called));
+            knob->setToolTip(tr("%1 of the %2 band").arg(s.label, name));
+            knob->setVisible(b == 0);
+            knobs->addWidget(knob, 1);
+            c.knobs[static_cast<std::size_t>(k)] = knob;
+            connect(knob, &ClientCompKnob::valueChanged, this,
+                    [this, b, k](float v) { editBand(b, k, v); });
+        }
+        // The number over the band in the picture, for automation.
+        c.reduction = new QLabel(this);
         c.reduction->setAccessibleName(called(tr("reduction")));
-        c.reduction->setMinimumWidth(36);
-        c.reduction->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        auto* held = makeLabel(tr("Held"), kLabelStyle);
-        held->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(held, 0, column);
-        grid->addWidget(c.reduction, 1, column);
-        m_details->addWidget(page);
+        c.reduction->hide();
 
         c.bypass = new QPushButton(tr("Bypass"));
         c.bypass->setAccessibleName(called(tr("bypass")));
@@ -240,17 +227,23 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
                               "band goes out, and solo is never saved."));
         auto* switches = new QWidget;
         auto* buttons = new QHBoxLayout(switches);
-        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setContentsMargins(4, 0, 0, 0);
         buttons->setSpacing(4);
-        buttons->addStretch();
         for (QPushButton* button : {c.bypass, c.solo}) {
             button->setCheckable(true);
             button->setFixedHeight(22);
-            stagelight::styleToggle(button);
-            buttons->addWidget(button);
+            stagelight::styleChip(button);
+            buttons->addWidget(button, 1);
         }
         m_switches->addWidget(switches);
-        connect(c.bypass, &QPushButton::toggled, this, [this, b](bool) { editBand(b); });
+        connect(c.bypass, &QPushButton::toggled, this, [this, b](bool on) {
+            if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
+                ClientMultiband::Band band = mb->band(b);
+                band.bypass = on;
+                mb->setBand(b, band);
+                m_audio->saveClientMultibandSettings();
+            }
+        });
         connect(c.solo, &QPushButton::toggled, this, [this, b](bool on) {
             if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
                 mb->setSolo(b, on);
@@ -258,11 +251,14 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
             m_view->syncSettings();
         });
     }
-    choice->addWidget(m_switches, 1);
+    choice->addWidget(m_switches, 2);
     m_switches->setFixedHeight(22);
-    m_details->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    root->addLayout(choice);
-    root->addWidget(m_details);
+    left->addLayout(choice);
+    body->addLayout(left, 1);
+    body->addLayout(right);
+    root->addLayout(body, 1);
+    root->addLayout(knobs);
+
     connect(m_choice, &QButtonGroup::idToggled, this, [this](int band, bool on) {
         if (on) {
             selectBand(band);
@@ -270,15 +266,24 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     });
     m_choice->button(0)->setChecked(true);
 
-    // Through the fields, so that both show the same and save alike.
     connect(m_view, &MultibandView::bandPicked, this,
             [this](int band) { m_choice->button(band)->setChecked(true); });
-    connect(m_view, &MultibandView::crossoverDragged, this, [this](int i, double hz) {
-        m_crossovers[static_cast<std::size_t>(i)]->setValue(hz);
+    connect(m_view, &MultibandView::linesMoved, this, [this] {
+        std::array<double, ClientMultiband::kCrossovers> x{};
+        for (int i = 0; i < ClientMultiband::kCrossovers; ++i) {
+            x[static_cast<std::size_t>(i)] = m_view->crossoverX(i);
+        }
+        m_crossovers->setLines(x);
     });
-    connect(m_view, &MultibandView::thresholdDragged, this, [this](int b, double db) {
-        m_bands[static_cast<std::size_t>(b)].threshold->setValue(db);
-    });
+    for (int i = 0; i < ClientMultiband::kCrossovers; ++i) {
+        connect(m_crossovers->field(i), &QDoubleSpinBox::valueChanged, this,
+                [this, i](double) { editCrossover(i); });
+    }
+    // Through the fields, so that both show the same and save alike.
+    connect(m_view, &MultibandView::crossoverDragged, this,
+            [this](int i, double hz) { m_crossovers->field(i)->setValue(hz); });
+    connect(m_view, &MultibandView::thresholdDragged, this,
+            [this](int b, double db) { editBand(b, 0, static_cast<float>(db)); });
 
     const auto showNumbers = [this] {
         for (int b = 0; b < kBands; ++b) {
@@ -289,20 +294,25 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     connect(m_view, &MultibandView::numbersChanged, this, showNumbers);
     showNumbers();
 
-    const auto wireKnob = [this](ClientCompKnob* knob, void (ClientMultiband::*setter)(float)) {
-        connect(knob, &ClientCompKnob::valueChanged, this, [this, setter](float v) {
-            if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
-                (mb->*setter)(v);
-                m_audio->saveClientMultibandSettings();
-            }
-        });
-    };
-    wireKnob(m_amount, &ClientMultiband::setAmountPercent);
-    wireKnob(m_output, &ClientMultiband::setOutputDb);
+    connect(m_amount, &ClientCompKnob::valueChanged, this, [this](float v) {
+        if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
+            mb->setAmountPercent(v);
+            m_audio->saveClientMultibandSettings();
+        }
+    });
+    connect(m_output, &ClientCompMeter::makeupChanged, this, [this](float v) {
+        if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
+            mb->setOutputDb(v);
+            m_audio->saveClientMultibandSettings();
+        }
+    });
 
     m_stateTimer = new QTimer(this);
     m_stateTimer->setInterval(kStateMs);
     connect(m_stateTimer, &QTimer::timeout, this, &StripMultibandPanel::refreshPicture);
+    m_meterTimer = new QTimer(this);
+    m_meterTimer->setInterval(kPanelTickMs);
+    connect(m_meterTimer, &QTimer::timeout, this, &StripMultibandPanel::tickMeter);
 
     if (m_audio) {
         m_view->setMultiband(m_audio->clientMultibandTx());
@@ -331,18 +341,21 @@ void StripMultibandPanel::syncControlsFromEngine()
         control->setValue(value);
     };
     set(m_amount, mb->amountPercent());
-    set(m_output, mb->outputDb());
+    m_output->setMakeupDb(mb->outputDb());
     for (int i = 0; i < ClientMultiband::kCrossovers; ++i) {
-        set(m_crossovers[static_cast<std::size_t>(i)], mb->crossoverHz(i));
+        // Setting what it holds would take away what is being typed.
+        CrossoverField* field = m_crossovers->field(i);
+        const double hz = std::round(static_cast<double>(mb->crossoverHz(i)));
+        if (field->value() != hz) {
+            set(field, hz);
+        }
     }
     for (int b = 0; b < kBands; ++b) {
         const BandControls& c = m_bands[static_cast<std::size_t>(b)];
-        const ClientMultiband::Band band = mb->band(b);
-        set(c.threshold, band.thresholdDb);
-        set(c.ratio, band.ratio);
-        set(c.attack, band.attackMs);
-        set(c.release, band.releaseMs);
-        set(c.makeup, band.makeupDb);
+        ClientMultiband::Band band = mb->band(b);
+        for (int k = 0; k < kBandKnobs; ++k) {
+            set(c.knobs[static_cast<std::size_t>(k)], valueOf(band, k));
+        }
         const QSignalBlocker b1(c.bypass);
         const QSignalBlocker b2(c.solo);
         c.bypass->setChecked(band.bypass);
@@ -351,16 +364,15 @@ void StripMultibandPanel::syncControlsFromEngine()
     refreshPicture();
 }
 
-void StripMultibandPanel::editBand(int band)
+void StripMultibandPanel::editBand(int band, int knob, float value)
 {
     auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr;
     if (!mb) {
         return;
     }
-    const BandControls& c = m_bands[static_cast<std::size_t>(band)];
-    mb->setBand(band, {static_cast<float>(c.threshold->value()), static_cast<float>(c.ratio->value()),
-                       static_cast<float>(c.attack->value()), static_cast<float>(c.release->value()),
-                       static_cast<float>(c.makeup->value()), c.bypass->isChecked()});
+    ClientMultiband::Band settings = mb->band(band);
+    valueOf(settings, knob) = value;
+    mb->setBand(band, settings);
     m_audio->saveClientMultibandSettings();
 }
 
@@ -371,16 +383,68 @@ void StripMultibandPanel::editCrossover(int index)
         return;
     }
     mb->setCrossoverHz(index,
-                       static_cast<float>(m_crossovers[static_cast<std::size_t>(index)]->value()));
+                       static_cast<float>(m_crossovers->field(index)->value()));
     // The save's signal shows the value that the neighbors allowed.
     m_audio->saveClientMultibandSettings();
 }
 
 void StripMultibandPanel::selectBand(int band)
 {
-    m_details->setCurrentIndex(band);
+    // The same knob of the other band keeps the keyboard.
+    int focused = -1;
+    for (const BandControls& c : m_bands) {
+        for (int k = 0; k < kBandKnobs; ++k) {
+            LightKnob* knob = c.knobs[static_cast<std::size_t>(k)];
+            if (knob->isVisible() && knob->hasFocus()) {
+                focused = k;
+            }
+        }
+    }
+    setUpdatesEnabled(false);
+    for (int b = 0; b < kBands; ++b) {
+        for (LightKnob* knob : m_bands[static_cast<std::size_t>(b)].knobs) {
+            if (b != band) {
+                knob->hide();
+            }
+        }
+    }
+    for (LightKnob* knob : m_bands[static_cast<std::size_t>(band)].knobs) {
+        knob->show();
+    }
+    setUpdatesEnabled(true);
+    if (focused >= 0) {
+        m_bands[static_cast<std::size_t>(band)].knobs[static_cast<std::size_t>(focused)]->setFocus();
+    }
     m_switches->setCurrentIndex(band);
     m_view->setSelectedBand(band);
+    update();
+}
+
+void StripMultibandPanel::paintEvent(QPaintEvent* ev)
+{
+    QWidget::paintEvent(ev);
+    // From the chosen band down to the five knobs that are its own.
+    const int band = m_view->selectedBand();
+    const auto& knobs = m_bands[static_cast<std::size_t>(band)].knobs;
+    const QWidget* chip = m_choice->button(band);
+    const stagelight::Palette c = stagelight::paletteFor(this);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(stagelight::withAlpha(m_view->isRunning() ? c.accent : c.muted, 0.8), 1.2));
+    const double top = chip->mapTo(this, QPoint(0, chip->height())).y() + 0.5;
+    const double y = knobs.front()->y() - 2.5;
+    const double x = chip->mapTo(this, chip->rect().center()).x() + 0.5;
+    const double from = knobs.front()->x() + 4.0;
+    const double to = knobs.back()->geometry().right() - 4.0;
+    p.drawLine(QPointF(x, top), QPointF(x, y));
+    p.drawLine(QPointF(std::min(from, x), y), QPointF(to, y));
+    p.drawLine(QPointF(from, y), QPointF(from, y + 3.0));
+    p.drawLine(QPointF(to, y), QPointF(to, y + 3.0));
+}
+
+void StripMultibandPanel::tickMeter()
+{
+    m_output->setValueDb(m_view->outputDb());
 }
 
 void StripMultibandPanel::refreshPicture()
@@ -393,7 +457,12 @@ void StripMultibandPanel::refreshPicture()
     m_view->setRunning(on);
     m_view->syncSettings();
     m_amount->setLit(on);
-    m_output->setLit(on);
+    for (const BandControls& c : m_bands) {
+        for (LightKnob* knob : c.knobs) {
+            knob->setLit(on);
+        }
+    }
+    update();
 }
 
 void StripMultibandPanel::showEvent(QShowEvent* ev)
@@ -401,12 +470,14 @@ void StripMultibandPanel::showEvent(QShowEvent* ev)
     QWidget::showEvent(ev);
     refreshPicture();
     m_stateTimer->start();
+    m_meterTimer->start();
 }
 
 void StripMultibandPanel::hideEvent(QHideEvent* ev)
 {
     QWidget::hideEvent(ev);
     m_stateTimer->stop();
+    m_meterTimer->stop();
     if (auto* const mb = m_audio ? m_audio->clientMultibandTx() : nullptr) {
         mb->clearSolo();
         syncControlsFromEngine();
