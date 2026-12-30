@@ -438,7 +438,7 @@ private slots:
     void crossoversAndThresholdsCanBeDragged();
     void soloIsUnmistakable();
     void theMultibandRestsAndSleeps();
-    void goldIsTheLiftThatIsHeldBack();
+    void theCfcShowsWhatComesOut();
     void theCfcsControlsAreTheSame();
     void bothCfcCurvesCanBeDragged();
     void theCfcRestsAndSleeps();
@@ -1819,64 +1819,105 @@ void TxShowcaseUiTest::theMultibandRestsAndSleeps()
 
 // ── CFC ─────────────────────────────────────────────────────────────────
 
-void TxShowcaseUiTest::goldIsTheLiftThatIsHeldBack()
+void TxShowcaseUiTest::theCfcShowsWhatComesOut()
 {
     Cfc m;
-    m.dsp.setBands({{200.0f, 10.0f, 0.0f}, {5000.0f, 10.0f, 0.0f}});
+    m.dsp.setBands({{200.0f, 10.0f, -4.0f}, {5000.0f, 10.0f, -4.0f}});
     m.page.syncControlsFromEngine();
     m.page.show();
     QVERIFY(QTest::qWaitForWindowExposed(&m.page));
     qint64 now = 1000;
-    // How far the stage lifts a tone, and what the picture says of it.
-    const auto lifted = [&](float peak, int frames = 30) {
+    // How far the stage moves a tone; the picture follows along.
+    const auto moved = [&](float peak, int frames = 30) {
         for (int i = 0; i < frames; ++i) {
             play(m.dsp, peak, 33, 1000.0);
             m.view->frame(now += 33);
         }
         return static_cast<double>(m.dsp.outputPeakDb() - m.dsp.inputPeakDb());
     };
-    const double quiet = lifted(0.02f);
-    QVERIFY(std::abs(quiet - 10.0) < 0.5);
-    QVERIFY(m.view->heldDb(1000.0) < 0.05f);
-    QCOMPARE(m.view->spokenState(), QStringLiteral("Nothing held back"));
+    const auto shown = [&] {
+        return static_cast<double>(m.view->outputDb(1000.0) - m.view->voiceDb(1000.0));
+    };
+    const auto held = [&] { return m.view->heldDb(1000.0); };
 
-    const double held = 10.0 - lifted(0.5f);
-    QVERIFY(held > 2.0);
-    QVERIFY2(std::abs(static_cast<double>(m.view->heldDb(1000.0)) - held) < 1.5,
-             qPrintable(QStringLiteral("%1 dB, not %2").arg(m.view->heldDb(1000.0)).arg(held)));
+    // Quiet: only lifted.
+    QVERIFY(std::abs(moved(0.02f) - 10.0) < 0.5);
+    QVERIFY(std::abs(shown() - 10.0) < 0.1);
+    QVERIFY(held() < 0.05f);
+    QCOMPARE(m.view->spokenState(), QStringLiteral("Quiet sound lifted by 10 dB. Nothing held back"));
+
+    // A line brought down over a voice the stage has not held yet: no gold
+    // before the stage reports some.
+    m.dsp.setPrecompDb(20.0f);
+    m.page.syncControlsFromEngine();
+    m.view->frame(now += 33);
+    QVERIFY(m.view->voiceDb(1000.0) < m.view->limitDb(1000.0));
+    m.dsp.setBands({{200.0f, 20.0f, -4.0f}, {5000.0f, 20.0f, -4.0f}});
+    m.page.syncControlsFromEngine();
+    m.view->frame(now += 33);
+    QVERIFY(m.view->voiceDb(1000.0) > m.view->limitDb(1000.0));
+    QVERIFY(held() < 0.05f);
+    m.dsp.setPrecompDb(0.0f);
+    m.dsp.setBands({{200.0f, 10.0f, -4.0f}, {5000.0f, 10.0f, -4.0f}});
+    m.page.syncControlsFromEngine();
+
+    // Loud: what is over the line stays back.
+    const double loud = moved(0.5f);
+    QVERIFY(loud < 8.0);
+    QVERIFY2(std::abs(shown() - loud) < 1.5, qPrintable(QStringLiteral("%1, not %2").arg(shown()).arg(loud)));
+    QCOMPARE(m.view->limitDb(1000.0), -10.0);
+    QVERIFY(std::abs(held() - (m.view->voiceDb(1000.0) + 10.0f)) < 0.05f);
     QVERIFY(m.view->heldDb(3000.0) < 0.05f);
-    QVERIFY(m.view->voiceDb(1000.0) > m.view->voiceDb(3000.0) + 40.0f);
     CfcLive live;
     QVERIFY(m.dsp.readLive(live));
-    QVERIFY(std::abs(m.view->heldDb(1000.0) + *std::min_element(live.gainDb.begin(), live.gainDb.end()))
-            < 0.5f);
-    QVERIFY(m.view->spokenState().endsWith(QStringLiteral("at 1.0 kHz"))
-            || m.view->spokenState().endsWith(QStringLiteral("at 980 Hz")));
-    // Gold from the curve down to there, and none below.
-    const auto gold = [&](double y) {
-        const QImage shot = m.view->grab().toImage();
-        const QColor at = shot.pixelColor((QPointF(m.view->xFor(1000.0) + 1.0, y)
+    QVERIFY(std::abs(held() + *std::min_element(live.gainDb.begin(), live.gainDb.end())) < 0.5f);
+    const QRegularExpression said(QStringLiteral("held back by up to ([0-9.]+) dB, at (1.0 kHz|980 Hz)$"));
+    QVERIFY(std::abs(said.match(m.view->spokenState()).captured(1).toFloat() - held()) < 0.3f);
+
+    // Pre-comp brings the line down and lifts as much more; Post-EQ and Post
+    // turn what comes out.
+    const float before = held();
+    m.dsp.setPrecompDb(12.0f);
+    m.dsp.setPostEqEnabled(true);
+    m.dsp.setPostGainDb(-15.0f);
+    m.page.syncControlsFromEngine();
+    const double turned = moved(0.5f);
+    QVERIFY(turned < -10.0);
+    // Held this far, a pure tone comes out a little louder than its strongest
+    // bin, whose neighbors are held less.
+    QVERIFY2(std::abs(shown() - turned) < 2.5, qPrintable(QStringLiteral("%1, not %2").arg(shown()).arg(turned)));
+    QCOMPARE(m.view->limitDb(1000.0), -22.0);
+    QVERIFY(std::abs(held() - before - 12.0f) < 0.5f);
+
+    // On the screen: gold from the line up to the voice, and none beside it.
+    const QImage shot = m.view->grab().toImage();
+    const auto gold = [&](double level) {
+        const QColor at = shot.pixelColor((QPointF(m.view->xFor(1000.0) + 1.0, m.view->yForVoice(level))
                                            * shot.devicePixelRatio()).toPoint());
         return at.red() > at.blue() + 40;
     };
-    const double edge = m.view->yForGain(10.0 - static_cast<double>(m.view->heldDb(1000.0)));
-    QVERIFY(edge > m.view->yForGain(10.0) + 8.0);
-    QVERIFY(gold(edge - 3.0));
-    QVERIFY(gold(m.view->yForGain(10.0) + 5.0));
-    QVERIFY(!gold(edge + 6.0));
+    QVERIFY(m.view->yForVoice(-20.0) > m.view->yForVoice(-10.0) + 15.0);
+    QVERIFY(gold(-15.0));  // clear of the mint line at -19
+    QVERIFY(gold(static_cast<double>(m.view->voiceDb(1000.0)) - 2.0));
+    QVERIFY(!gold(static_cast<double>(m.view->voiceDb(1000.0)) + 3.0));
+    QVERIFY(!gold(-27.0));
 
-    // Pre-comp lifts more, and so more is held.
-    const float before = m.view->heldDb(1000.0);
-    m.dsp.setPrecompDb(6.0f);
-    m.page.syncControlsFromEngine();
-    lifted(0.5f);
-    QVERIFY(std::abs(m.view->heldDb(1000.0) - before - 6.0f) < 0.5f);
+    QVERIFY(std::abs(moved(0.005f, 40) - 3.0) < 0.5);
+    QVERIFY(std::abs(shown() - 3.0) < 0.1);
 
-    // Let go, it is gone at once, though the stage's figure falls for seconds.
-    lifted(0.005f, 12);
+    // Let go, the gold is gone at once, though the stage's figure falls for
+    // seconds.
+    moved(0.5f);
+    moved(0.005f, 12);
     QVERIFY(m.dsp.readLive(live));
     QVERIFY(*std::min_element(live.gainDb.begin(), live.gainDb.end()) < -1.0f);
-    QVERIFY(m.view->heldDb(1000.0) < 0.05f);
+    QVERIFY(held() < 0.05f);
+
+    m.dsp.setPrecompDb(0.0f);
+    m.dsp.setPostGainDb(-20.0f);
+    m.page.syncControlsFromEngine();
+    moved(0.02f);
+    QVERIFY(m.view->spokenState().startsWith(QStringLiteral("Quiet sound lowered by 14 dB.")));
 }
 
 void TxShowcaseUiTest::theCfcsControlsAreTheSame()

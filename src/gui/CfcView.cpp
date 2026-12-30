@@ -1,5 +1,8 @@
 #include "CfcView.h"
 
+#include "core/ThemeManager.h"
+
+#include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QResizeEvent>
@@ -30,8 +33,12 @@ protected:
 
 namespace {
 
-constexpr float kFloorDb = -60.0f;  // the foot of the picture
-constexpr float kQuietDb = -100.0f;  // what lies under it may still be lifted into it
+constexpr float kFloorDb = -56.0f;  // the foot of the picture, under its 0
+constexpr float kQuietDb = -120.0f;  // what lies under it may still be lifted into it
+constexpr double kSaidHeight = 18.0;  // what the stage does, in a line on top
+constexpr double kHeadHeight = 17.0;  // the curves' own key, over them
+constexpr double kVoiceLowHz = 300.0;  // where the printed gain of quiet sound is taken
+constexpr double kVoiceHighHz = 3000.0;
 constexpr qint64 kFlowHoldMs = 300;
 constexpr qint64 kNumberMs = 200;
 constexpr float kNoHoldDb = 0.05f;
@@ -42,9 +49,12 @@ CfcView::CfcView(QWidget* parent)
     : StageView(parent)
     , m_curve(new LightCfcCurve(this))
 {
-    m_curve->setToolTip(tr("The white curve is how far each pitch of your voice is lifted: the pale "
-                           "light over the voice. What would rise past the 0 line is held back, "
-                           "in gold. Post-EQ is applied after it.\n"
+    setToolTip(tr("Cyan is your voice going in, mint is what comes out. Sound under the dashed "
+                  "line is moved by the gains alone. What rises over the line is held back, in gold."));
+    m_curve->setToolTip(tr("Compression: the higher this curve, the lower the dashed line above, and "
+                           "the more is held back at that pitch. Pre-comp does the same at every pitch.\n"
+                           "Post-EQ: turns what comes out up or down at each pitch, and Post does it "
+                           "at every pitch.\n"
                            "Drag a point to move its band. Double-click to add a band; right-click a "
                            "point to remove it."));
     connect(m_curve, &ClientCfcCurveWidget::bandsEdited, this, &StageView::syncSettings);
@@ -68,9 +78,16 @@ void CfcView::setCfc(ClientCfc* cfc)
 
 // ── Where things are ────────────────────────────────────────────────────
 
-QRectF CfcView::plot() const
+QRectF CfcView::result() const
 {
-    return m_curve->plotRect().translated(0.0, kTopInset);
+    const QRectF axis = m_curve->plotRect();
+    const double top = kSaidHeight + kTopInset;
+    return {axis.left(), top, axis.width(), std::max(1.0, m_curve->y() - kHeadHeight - top)};
+}
+
+QRectF CfcView::curves() const
+{
+    return m_curve->plotRect().translated(0.0, m_curve->y());
 }
 
 double CfcView::xFor(double hz) const
@@ -80,15 +97,13 @@ double CfcView::xFor(double hz) const
 
 double CfcView::yForGain(double db) const
 {
-    return m_curve->dbToY(db) + kTopInset;
+    return m_curve->dbToY(db) + m_curve->y();
 }
 
 double CfcView::yForVoice(double db) const
 {
-    const double foot = plot().bottom();
-    const double zero = yForGain(0.0);
-    // Past 0 it goes on at the same scale, into the curves' half.
-    return std::max(plot().top(), zero + (foot - zero) * std::min(db / static_cast<double>(kFloorDb), 1.0));
+    const QRectF f = result();
+    return f.top() + f.height() * std::clamp(db / static_cast<double>(kFloorDb), 0.0, 1.0);
 }
 
 std::size_t CfcView::pointAt(double hz)
@@ -104,21 +119,70 @@ float CfcView::voiceDb(double hz) const
     return m_voice[pointAt(hz)];
 }
 
-float CfcView::heldDb(double hz) const
+float CfcView::heldAt(std::size_t point) const
 {
-    return m_held[pointAt(hz)];
+    const double hz = static_cast<double>(CfcLive::pointHz(static_cast<int>(point)));
+    return std::clamp(m_voice[point] - static_cast<float>(limitDb(hz)), 0.0f, m_reported[point]);
 }
 
-double CfcView::liftDb(double hz) const
+float CfcView::heldDb(double hz) const
 {
-    return static_cast<double>(m_set.precompDb)
-        + m_curve->interpolate(hz, ClientCfcCurveWidget::Curve::Compression);
+    return heldAt(pointAt(hz));
+}
+
+float CfcView::outputDb(double hz) const
+{
+    return voiceDb(hz) - heldDb(hz) + static_cast<float>(quietDb(hz));
+}
+
+double CfcView::limitDb(double hz) const
+{
+    return -static_cast<double>(m_set.precompDb)
+        - m_curve->interpolate(hz, ClientCfcCurveWidget::Curve::Compression);
+}
+
+double CfcView::quietDb(double hz) const
+{
+    const double after = m_set.postEq ? static_cast<double>(m_set.postDb)
+            + m_curve->interpolate(hz, ClientCfcCurveWidget::Curve::PostEq)
+                                      : 0.0;
+    return after - limitDb(hz);
+}
+
+QString CfcView::quietText(bool* up, bool* down) const
+{
+    double low = 1000.0;
+    double high = -1000.0;
+    for (double hz = kVoiceLowHz; hz < kVoiceHighHz * 1.01; hz *= 1.05) {
+        const double db = quietDb(std::min(hz, kVoiceHighHz));
+        low = std::min(low, db);
+        high = std::max(high, db);
+    }
+    const int from = qRound(low);
+    const int to = qRound(high);
+    *up = from >= 0 && to > 0;
+    *down = to <= 0 && from < 0;
+    if (*up || *down) {  // the words say which way
+        const int least = std::min(std::abs(from), std::abs(to));
+        const int most = std::max(std::abs(from), std::abs(to));
+        return least == most ? QString::number(most) : tr("%1 to %2").arg(least).arg(most);
+    }
+    const auto said = [](int db) {
+        return db > 0 ? QStringLiteral("+%1").arg(db)
+            : db < 0  ? QStringLiteral("\u2212%1").arg(-db)
+                      : QStringLiteral("0");
+    };
+    if (from == to) {
+        return said(from);
+    }
+    return tr("%1 to %2").arg(said(from), said(to));
 }
 
 // ── Readings ────────────────────────────────────────────────────────────
 
 bool CfcView::advance(qint64 nowMs)
 {
+    syncSettings();  // the rule below is the settings'
     CfcLive live;
     if (!m_cfc || !m_cfc->readLive(live)) {
         return isHearing();
@@ -134,21 +198,17 @@ bool CfcView::advance(qint64 nowMs)
     for (std::size_t i = 0; i < CfcLive::kPoints; ++i) {
         if (fresh) {
             // The stage's figure falls back over seconds, as WDSP shows it.
-            // Now is what would pass the limit: the voice with its lift.
-            const double hz = static_cast<double>(CfcLive::pointHz(static_cast<int>(i)));
-            const float over = live.inputDb[i] + static_cast<float>(liftDb(hz));
-            const float held = std::clamp(over, 0.0f, std::max(0.0f, -live.gainDb[i]));
-            m_voice[i] = toward(m_voice[i], std::max(live.inputDb[i], kQuietDb), 0.7f, 0.3f);
-            m_held[i] = toward(m_held[i], held, 0.7f, 0.4f);
-            if (held < 0.01f && m_held[i] < 0.01f) {
-                m_held[i] = 0.0f;
-            }
+            // Now is what the voice has over the limit.
+            m_reported[i] = std::max(0.0f, -live.gainDb[i]);
+            m_voice[i] = toward(std::max(m_voice[i], kFloorDb - 40.0f),
+                                std::max(live.inputDb[i], kFloorDb - 40.0f), 0.7f, 0.3f);
+            const float held = heldAt(i);
             if (held > m_highest) {
                 m_highest = held;
                 m_highestAt = static_cast<int>(i);
             }
         }
-        shows = shows || m_voice[i] > kFloorDb + 0.5f || m_held[i] > kNoHoldDb;
+        shows = shows || m_voice[i] > kFloorDb + 0.5f;
     }
     // Up with the gold, down no faster than it can be read.
     if (m_highest > m_number || nowMs - m_numberMs >= kNumberMs) {
@@ -163,14 +223,14 @@ bool CfcView::advance(qint64 nowMs)
 void CfcView::settle()
 {
     m_voice.fill(kQuietDb);
-    m_held.fill(0.0f);
+    m_reported.fill(0.0f);
     m_number = m_highest = 0.0f;
 }
 
 bool CfcView::takeSettingsChange()
 {
     Settings now{m_curve->bands(), m_curve->selectedBand(), m_curve->isPostEqActive(),
-                 m_cfc ? m_cfc->precompDb() : 0.0f};
+                 m_cfc ? m_cfc->precompDb() : 0.0f, m_cfc ? m_cfc->postGainDb() : 0.0f};
     if (now == m_set) {
         return false;
     }
@@ -186,14 +246,22 @@ QString CfcView::spokenState() const
     if (!isHearing()) {
         return tr("No audio");
     }
+    bool up = false;
+    bool down = false;
+    const QString gain = quietText(&up, &down);
+    const QString quiet = (up         ? tr("Quiet sound lifted by %1 dB.")
+                               : down ? tr("Quiet sound lowered by %1 dB.")
+                                      : tr("Quiet sound moved by %1 dB."))
+                              .arg(gain);
     if (m_number < kNoHoldDb) {
-        return tr("Nothing held back");
+        return quiet + QLatin1Char(' ') + tr("Nothing held back");
     }
     const double hz = static_cast<double>(CfcLive::pointHz(m_numberAt));
-    return tr("Holds back up to %1 dB, at %2")
-        .arg(static_cast<double>(m_number), 0, 'f', 1)
-        .arg(hz >= 1000.0 ? tr("%1 kHz").arg(hz / 1000.0, 0, 'f', 1)
-                          : tr("%1 Hz").arg(qRound(hz / 10.0) * 10));
+    return quiet + QLatin1Char(' ')
+        + tr("Loud sound held back by up to %1 dB, at %2")
+              .arg(static_cast<double>(m_number), 0, 'f', 1)
+              .arg(hz >= 1000.0 ? tr("%1 kHz").arg(hz / 1000.0, 0, 'f', 1)
+                                : tr("%1 Hz").arg(qRound(hz / 10.0) * 10));
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────
@@ -201,58 +269,75 @@ QString CfcView::spokenState() const
 void CfcView::resizeEvent(QResizeEvent* event)
 {
     StageView::resizeEvent(event);
-    m_curve->setGeometry(0, kTopInset, width(), std::max(0, height() - kTopInset));
+    // The result gets the larger part; the curves stay high enough to grab.
+    const int below = std::clamp(qRound(0.38 * height()), 78, 190);
+    m_curve->setGeometry(0, height() - below, width(), below);
 }
 
 void CfcView::paintStill(QPainter& p, const Palette& c)
 {
-    const QRectF f = plot();
-    drawField(p, c, f, {f.center().x(), f.center().y()});
+    const QRectF f = result();
+    const QRectF g = curves();
+    const bool lit = isRunning();
+    drawField(p, c, f, f.center());
 
     QFont small = font();
     small.setPixelSize(9);
     p.setFont(small);
+    p.setBrush(withAlpha(c.ground, 0.55));
+    p.setPen(Qt::NoPen);
+    p.drawRect(g);
     for (const int hz : {50, 100, 200, 500, 1000, 2000, 5000, 10000}) {
         const double x = xFor(hz);
         p.setPen(QPen(withAlpha(c.line, 0.7), 1.0));
         p.drawLine(QPointF(x, f.top()), QPointF(x, f.bottom()));
+        p.drawLine(QPointF(x, g.top()), QPointF(x, g.bottom()));
         p.setPen(c.muted);
-        p.drawText(QRectF(x - 20.0, f.bottom() + 3.0, 40.0, 12.0), Qt::AlignCenter,
+        p.drawText(QRectF(x - 20.0, g.bottom() + 3.0, 40.0, 12.0), Qt::AlignCenter,
                    hz >= 1000 ? QStringLiteral("%1k").arg(hz / 1000) : QString::number(hz));
     }
-    for (const int db : {20, 10, 0, -10, -20}) {
-        const double y = yForGain(db);
-        p.setPen(QPen(withAlpha(db == 0 ? c.lineHi : c.line, db == 0 ? 1.0 : 0.6),
-                      db == 0 ? 1.4 : 1.0));
+    const auto level = [&](double y, const QString& text, bool strong) {
+        p.setPen(QPen(withAlpha(strong ? c.lineHi : c.line, strong ? 1.0 : 0.6), 1.0));
         p.drawLine(QPointF(f.left(), y), QPointF(f.right(), y));
         p.setPen(c.muted);
-        p.drawText(QRectF(0.0, y - 7.0, f.left() - 5.0, 14.0), Qt::AlignRight | Qt::AlignVCenter,
-                   db > 0 ? QStringLiteral("+%1").arg(db)
-                          : db == 0 ? tr("0 dB") : QString::number(db));
+        p.drawText(QRectF(0.0, y - 7.0, f.left() - 5.0, 14.0), Qt::AlignRight | Qt::AlignVCenter, text);
+    };
+    for (const int db : {-20, -40}) {
+        level(yForVoice(db), QStringLiteral("\u2212%1").arg(-db), false);
     }
-    drawKeys(p, c, {f.left(), 0.0, f.width(), kTopInset - 3.0},
-             {{tr("Compression"), tr("Compression"), c.ink, 2.4},
-              {tr("Held back"), tr("Held"), c.peak, 3.0},
-              {m_set.postEq ? tr("Post-EQ") : tr("Post-EQ (off)"), tr("Post-EQ"),
-               m_set.postEq ? c.bright : c.muted, 1.8},
-              {tr("Your voice"), tr("Voice"), c.accent, 3.0}});
+    level(yForGain(20.0), QStringLiteral("+20"), false);
+    level(yForGain(0.0), tr("0 dB"), true);
+    level(yForGain(-20.0), QStringLiteral("\u221220"), false);
 
-    const qreal dpr = devicePixelRatioF();
-    m_front = QPixmap((QSizeF(size()) * dpr).toSize());
-    m_front.setDevicePixelRatio(dpr);
-    m_front.fill(Qt::transparent);
-    QPainter front(&m_front);
-    front.setRenderHint(QPainter::Antialiasing);
-    front.setFont(font());
-    paintCurves(front, c);
+    drawKeys(p, c, {f.left(), kSaidHeight, f.width(), kTopInset - 3.0},
+             {{tr("Voice in"), tr("In"), c.accent, 3.0},
+              {tr("Voice out"), tr("Out"), c.bright, 3.0},
+              {tr("Held back"), tr("Held"), c.peak, 3.0},
+              {tr("Holds from here"), tr("Holds from"), c.ink, 1.4}});
+    drawKeys(p, c, {g.left(), g.top() - 6.0 - 14.0, g.width(), 14.0},
+             {{tr("Compression: where it holds"), tr("Compression"), c.ink, 2.4},
+              {m_set.postEq ? tr("Post-EQ: what comes out") : tr("Post-EQ (off)"), tr("Post-EQ"),
+               m_set.postEq ? c.bright : c.muted, 1.8}});
+
+    // The chosen band, through both parts.
+    const auto count = static_cast<int>(m_set.bands.size());
+    if (m_set.selected >= 0 && m_set.selected < count) {
+        const double x =
+            m_curve->pointFor(m_set.selected, ClientCfcCurveWidget::Curve::Compression).x();
+        p.setPen(QPen(withAlpha(lit ? c.accent : c.muted, 0.35), 1.0));
+        p.drawLine(QPointF(x, f.top()), QPointF(x, f.bottom()));
+        p.setPen(QPen(withAlpha(lit ? c.accent : c.muted, 0.6), 1.0));
+        p.drawLine(QPointF(x, g.top()), QPointF(x, g.bottom()));
+    }
+    paintCurves(p, c);
 }
 
 void CfcView::paintCurves(QPainter& p, const Palette& c) const
 {
     using Curve = ClientCfcCurveWidget::Curve;
-    const QRectF f = plot();
+    const QRectF f = curves();
     const bool lit = isRunning();
-    const QPointF down(0.0, kTopInset);
+    const QPointF down(0.0, m_curve->y());
 
     // Sampled along the axis, so that the straight lines in frequency are
     // drawn as they sound.
@@ -266,124 +351,117 @@ void CfcView::paintCurves(QPainter& p, const Palette& c) const
     };
     const QColor after = lit && m_set.postEq ? c.bright : c.muted;
     const QColor lift = lit ? c.ink : c.muted;
-
-    // The two points of the chosen band belong together.
-    const auto count = static_cast<int>(m_set.bands.size());
-    if (m_set.selected >= 0 && m_set.selected < count) {
-        const double x = m_curve->pointFor(m_set.selected, Curve::Compression).x();
-        p.setPen(QPen(withAlpha(lit ? c.accent : c.muted, 0.55), 1.0));
-        p.drawLine(QPointF(x, f.top()), QPointF(x, f.bottom()));
-    }
-
     p.setBrush(Qt::NoBrush);
-    QPen pen(after, 1.8);
+    QPen pen(after, 1.5);
     if (!m_set.postEq) {
         pen.setDashPattern({4.0, 3.0});
     }
     p.setPen(pen);
     p.drawPolyline(line(Curve::PostEq));
-    if (lit) {
-        drawLight(p, line(Curve::Compression), lift, c.accent, 2.4);
-    } else {
-        p.setPen(QPen(lift, 2.0));
-        p.drawPolyline(line(Curve::Compression));
-    }
+    p.setPen(QPen(lift, 1.8));
+    p.drawPolyline(line(Curve::Compression));
 
+    const auto count = static_cast<int>(m_set.bands.size());
     for (int i = 0; i < count; ++i) {
         const bool selected = i == m_set.selected;
-        const double radius = selected ? 5.5 : 4.2;
-        p.setPen(QPen(after, selected ? 2.4 : 1.6));
+        const double radius = selected ? 5.0 : 3.8;
+        p.setPen(QPen(after, selected ? 2.2 : 1.6));
         p.setBrush(c.ground);
         p.drawEllipse(m_curve->pointFor(i, Curve::PostEq) + down, radius, radius);
-        const QPointF at = m_curve->pointFor(i, Curve::Compression) + down;
-        if (lit) {
-            drawGlow(p, at, selected ? 1.0 : 0.6);
-        }
-        p.setPen(QPen(lit ? c.accent : c.muted, selected ? 2.4 : 1.4));
+        p.setPen(QPen(lit ? c.accent : c.muted, selected ? 2.2 : 1.4));
         p.setBrush(lit ? c.hot : c.ground);
-        p.drawEllipse(at, radius, radius);
+        p.drawEllipse(m_curve->pointFor(i, Curve::Compression) + down, radius, radius);
     }
 }
 
 void CfcView::paintLive(QPainter& p, const Palette& c)
 {
-    const QRectF f = plot();
+    const QRectF f = result();
+    const bool lit = isRunning();
+    QPolygonF limit;
+    for (int i = 0; i < CfcLive::kPoints; ++i) {
+        const double hz = static_cast<double>(CfcLive::pointHz(i));
+        limit << QPointF(xFor(hz), yForVoice(limitDb(hz)));
+    }
     if (isHearing()) {
-        QPolygonF voice;
-        QPolygonF lifted;
-        QPolygonF from;
-        QPolygonF to;
+        QPolygonF in;
+        QPolygonF kept;
+        QPolygonF out;
         for (int i = 0; i < CfcLive::kPoints; ++i) {
             const auto at = static_cast<std::size_t>(i);
             const double hz = static_cast<double>(CfcLive::pointHz(i));
-            const double x = xFor(hz);
-            const double lift = liftDb(hz);
-            voice << QPointF(x, yForVoice(static_cast<double>(m_voice[at])));
-            lifted << QPointF(x, yForVoice(static_cast<double>(m_voice[at]) + lift
-                                           - static_cast<double>(m_held[at])));
-            const double curve = lift - static_cast<double>(m_set.precompDb);
-            from << QPointF(x, yForGain(curve));
-            to << QPointF(x, yForGain(curve - static_cast<double>(m_held[at])));
+            const double x = limit[i].x();
+            const double voice = static_cast<double>(m_voice[at]);
+            const double held = static_cast<double>(heldAt(at));
+            in << QPointF(x, yForVoice(voice));
+            kept << QPointF(x, yForVoice(voice - held));
+            out << QPointF(x, yForVoice(voice - held + quietDb(hz)));
         }
-        QLinearGradient light(0.0, yForGain(0.0), 0.0, f.bottom());
-        light.setColorAt(0.0, withAlpha(c.accent, 0.55));
-        light.setColorAt(1.0, withAlpha(c.accent, 0.08));
-        QPolygonF area = voice;
-        area << QPointF(voice.last().x(), f.bottom()) << QPointF(voice.first().x(), f.bottom());
-        p.setPen(Qt::NoPen);
-        p.setBrush(light);
-        p.drawPolygon(area);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(c.accent, 1.3));
-        p.drawPolyline(voice);
-        // What the compression makes of it, in the curve's own white.
-        QPolygonF rise = lifted;
-        for (qsizetype i = voice.size(); i-- > 0;) {
-            rise << voice[i];
-        }
-        p.setPen(Qt::NoPen);
-        p.setBrush(withAlpha(c.ink, 0.13));
-        p.drawPolygon(rise);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(withAlpha(c.ink, 0.6), 1.0));
-        p.drawPolyline(lifted);
-
-        if (std::any_of(m_held.begin(), m_held.end(), [](float db) { return db > kNoHoldDb; })) {
-            QPolygonF gold = from;
-            for (qsizetype i = to.size(); i-- > 0;) {
-                gold << to[i];
+        const auto between = [&p](const QPolygonF& upper, const QPolygonF& lower, const QBrush& brush) {
+            QPolygonF area = upper;
+            for (qsizetype i = lower.size(); i-- > 0;) {
+                area << lower[i];
             }
             p.setPen(Qt::NoPen);
-            p.setBrush(withAlpha(c.peak, 0.52));
-            p.drawPolygon(gold);
+            p.setBrush(brush);
+            p.drawPolygon(area);
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(withAlpha(c.peak, 0.95), 1.6));
-            // Its edge, only where there is gold.
-            QPolygonF edge;
-            for (qsizetype i = 0; i <= to.size(); ++i) {
-                if (i < to.size() && m_held[static_cast<std::size_t>(i)] > kNoHoldDb) {
-                    edge << to[i];
-                } else if (!edge.isEmpty()) {
-                    p.drawPolyline(edge);
-                    edge.clear();
-                }
-            }
-        }
+        };
+        QLinearGradient light(0.0, f.top(), 0.0, f.bottom());
+        light.setColorAt(0.0, withAlpha(c.accent, 0.5));
+        light.setColorAt(1.0, withAlpha(c.accent, 0.1));
+        between(kept, {{kept.first().x(), f.bottom()}, {kept.last().x(), f.bottom()}}, light);
+        between(in, kept, withAlpha(c.peak, 0.85));
+        p.setPen(QPen(withAlpha(c.accent, 0.9), 1.2));
+        p.drawPolyline(kept);
+        p.setPen(QPen(withAlpha(c.bright, 0.18), 5.0));
+        p.drawPolyline(out);
+        p.setPen(QPen(c.bright, 2.0));
+        p.drawPolyline(out);
     }
-    p.drawPixmap(0, 0, m_front);
-    if (f.height() > 100.0) {
-        // A curve may run behind it.
-        const double low = static_cast<double>(CfcLive::kLowHz);
-        if (std::max(liftDb(low) - static_cast<double>(m_set.precompDb),
-                     m_curve->interpolate(low, ClientCfcCurveWidget::Curve::PostEq)) > 8.0) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(withAlpha(c.ground, 0.75));
-            p.drawRoundedRect(QRectF(f.left() + 3.0, f.top() + 3.0, 64.0, 46.0), 5.0, 5.0);
-        }
-        drawNumeral(p, c, {f.left() + 8.0, f.top() + 9.0, 90.0, 38.0},
-                    QString::number(static_cast<double>(m_number), 'f', 1), tr("dB"),
-                    tr("held back"));
-    }
+    QPen dashes(withAlpha(lit ? c.ink : c.muted, 0.9), 1.3);
+    dashes.setDashPattern({4.0, 3.0});
+    p.setPen(dashes);
+    limit.prepend(QPointF(f.left(), yForVoice(limitDb(20.0))));
+    limit.append(QPointF(f.right(), yForVoice(limitDb(12000.0))));
+    p.drawPolyline(limit);
+
+    // The result in a line, in the colors of the picture.
+    bool up = false;
+    bool down = false;
+    const QString quiet = tr("%1 dB").arg(quietText(&up, &down));
+    const QString held = tr("%1 dB").arg(static_cast<double>(m_number), 0, 'f', 1);
+    const QColor gold =
+        ThemeManager::instance().color(this, QStringLiteral("color.meter.gainReductionText"));
+    QFont words = font();
+    words.setPixelSize(12);
+    QFont numbers = words;
+    numbers.setWeight(QFont::Bold);
+    const QFontMetricsF wordMetrics(words);
+    const QFontMetricsF numberMetrics(numbers);
+    const bool brief = f.width() < 380.0;
+    const auto say = [&](const QRectF& half, const QString& what, const QString& number,
+                         const QColor& color) {
+        const double wide = wordMetrics.horizontalAdvance(what);
+        // Set for two digits, so that the words stand still beside the number.
+        const double room = std::max(numberMetrics.horizontalAdvance(number),
+                                     numberMetrics.horizontalAdvance(tr("%1 dB").arg(20.0, 0, 'f', 1)));
+        const double x = half.center().x() - 0.5 * (wide + 6.0 + room);
+        const double y = 0.5 * (half.height() + numberMetrics.capHeight()) - 1.0;
+        p.setFont(words);
+        p.setPen(lit ? c.ink : c.muted);
+        p.drawText(QPointF(x, y), what);
+        p.setFont(numbers);
+        p.setPen(lit ? color : c.muted);
+        p.drawText(QPointF(x + wide + 6.0, y), number);
+    };
+    const QRectF left(f.left(), 0.0, f.width() / 2.0, kSaidHeight);
+    say(left, brief ? tr("Loud held back") : tr("Loud parts held back"), held, m_number < kNoHoldDb ? c.muted : gold);
+    say(left.translated(left.width(), 0.0),
+        up         ? (brief ? tr("Quiet lifted") : tr("Quiet parts lifted"))
+            : down ? (brief ? tr("Quiet lowered") : tr("Quiet parts lowered"))
+                   : (brief ? tr("Quiet moved") : tr("Quiet parts moved")),
+        quiet, c.bright);
 }
 
 }  // namespace AetherSDR

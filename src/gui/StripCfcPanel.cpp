@@ -161,6 +161,8 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     };
     m_precomp = makeKnob(tr("Pre-comp"), 0.0f, ClientCfc::kMaxPrecompDb);
     m_postGain = makeKnob(tr("Post"), -ClientCfc::kMaxPostGainDb, ClientCfc::kMaxPostGainDb);
+    m_precomp->setToolTip(tr("Lowers the dashed line at every pitch alike, so that more of the voice "
+                             "is held back"));
     m_postEq = new QPushButton(tr("Post-EQ"));
     m_postEq->setCheckable(true);
     m_postEq->setFixedHeight(22);
