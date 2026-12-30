@@ -119,7 +119,22 @@ int main(int argc, char** argv)
     check(!confirm->isChecked(), "and the next test needs a new confirmation");
     std::printf("[INFO] %s\n%s\n", qPrintable(text(page, "txLinearityVerdict")), qPrintable(text(page, "txLinearityProducts")));
 
+    for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
+    r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
+    r.txCommands.clear();
+    confirm->click();
+    run->click();
+    check(r.txCommands == QStringList({"transmit tune 1"}), "a second test runs");
+    find<QPushButton>(page, "txLinearityBack")->click();
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
+              && find<QPushButton>(page, "txLinearityOpenTest")->isVisible(), "Back to live stops it");
+    for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
+    r.txCommands.clear();
+    open->click();
+    confirm->click();
+    run->click();
     page.hide();
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "closing the view that was clicked stops it too");
     check(r.model.active(), "one view left");
     applet.hide();
     check(!r.model.active(), "none left: nothing runs");

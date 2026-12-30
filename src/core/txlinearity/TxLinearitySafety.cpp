@@ -37,6 +37,10 @@ std::string abortReasonText(AbortReason reason)
     case AbortReason::FeedbackSilent:
         return "The feedback receiver delivers only zeros while transmitting, so there is nothing "
                "to measure. Choose another receiver";
+    case AbortReason::VitalsLost:
+        return "The radio stopped reporting its PA temperature or supply voltage";
+    case AbortReason::ConditionsChanged:
+        return "The frequency, mode, transmit slice or transmit antenna changed during the test";
     case AbortReason::TransmitEnded:    return "The transmission ended before the test did";
     case AbortReason::OperatorStop:     return "Stopped by the operator";
     }
@@ -161,8 +165,10 @@ PreflightResult TxLinearitySafety::preflight(std::int64_t nowMs,
     return out;
 }
 
-void TxLinearitySafety::noteRunStarted(std::int64_t nowMs)
+void TxLinearitySafety::noteRunStarted(std::int64_t nowMs, const TxTelemetry& atStart)
 {
+    m_needPaTemp = atStart.paTempC.has_value();
+    m_needSupply = atStart.supplyVolts.has_value();
     m_running = true;
     m_runStartedMs = nowMs;
     m_everRan = true;
@@ -209,6 +215,9 @@ AbortReason TxLinearitySafety::evaluate(std::int64_t nowMs,
     }
     if (telemetry.supplyVolts.has_value() && *telemetry.supplyVolts < m_limits.minSupplyVolts) {
         return AbortReason::LowSupplyVoltage;
+    }
+    if ((m_needPaTemp && !telemetry.paTempC) || (m_needSupply && !telemetry.supplyVolts)) {
+        return AbortReason::VitalsLost;
     }
     return AbortReason::None;
 }

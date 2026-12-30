@@ -114,8 +114,8 @@ The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass thr
 
 1. Set up feedback, and set the radio's Tune power to a low value.
 2. Press **Two-tone test...**.
-3. Tick the box to confirm the dummy load. It is needed again before every test.
-4. Press **Transmit test**. **Stop** ends it at once, and so does closing the view.
+3. Tick the box to confirm the dummy load. It is needed again before every test, and after five minutes or any change of frequency (more than 1 kHz), mode, transmit slice, transmit antenna or radio.
+4. Press **Transmit test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
 
 After each test there is a 30-second rest. The test ends by itself when:
 
@@ -123,14 +123,25 @@ After each test there is a 30-second rest. The test ends by itself when:
 - SWR goes above 2.0
 - the PA is hotter than 75 °C
 - the supply falls below 11 V
+- the PA temperature or supply voltage stops reporting, if the radio reported it at the start
+- the frequency, mode, transmit slice or transmit antenna changes
 - the power and SWR meters stop updating for two seconds
 - the feedback stops or contains only zeros
 - the radio leaves transmit
+
+:::warning[If the app stops responding]
+
+The time limit and the other checks run in AetherSDR. If the app hangs during a test, they cannot unkey the radio. Then only the radio's own transmit time-out, or switching the radio off, is certain to end the transmission. Set the time-out before you test: **Timeout (sec)** in **Settings → Radio Setup... → Transmit**. The page warns you while it is off.
+
+:::
+
+If a test is cut off by a lost connection, AetherSDR sets **TUNE** back to a single carrier the next time it connects to that radio.
 
 ### Read the result
 
 - **IMD3**, **IMD5** and **IMD7** are the distortion products. Each is given twice, compared with **one tone** and with **PEP** (peak envelope power). The second is always 6 dB lower. Check which one a published figure uses before you compare.
 - A product below the noise floor is never given a number.
+- If the feedback receiver was overloaded, no figures are given and the test is not used in a comparison. Add attenuation and test again.
 - **Gain at the peaks** shows how much the transmitter compresses, and its phase shift. It holds for these two tones only.
 - **The verdict** compares the products with the limits the ARRL uses for its Clean Signal Initiative: -36, -42 and -48 dB from one tone for IMD3, IMD5 and IMD7. It covers one measurement on one frequency. Only the ARRL Lab certifies equipment.
 

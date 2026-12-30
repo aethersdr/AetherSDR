@@ -4,9 +4,13 @@
 
 #include "core/txlinearity/AnalyticFilter.h"
 #include "core/txlinearity/LiveAnalyzer.h"
+#include "core/txlinearity/LiveMonitor.h"
 #include "core/txlinearity/ReferenceLimits.h"
 #include "core/txlinearity/TwoToneEnvelope.h"
 #include "core/txlinearity/TxAudioTap.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
 
 #include <chrono>
 #include <cmath>
@@ -372,10 +376,49 @@ void cost()
     std::printf("[INFO] 10 s of 192 kHz feedback at 30 pictures a second: %.0f ms, %.1f %% of one core\n", ms, ms / 100.0);
 }
 
+// The monitor on its own thread, as the app runs it: views open and close while
+// the operator retunes. Under ThreadSanitizer this covers the hand-over of the
+// configuration.
+void configHandover()
+{
+    LiveMonitor monitor;
+    double seenHigh = 0.0;
+    QObject::connect(&monitor, &LiveMonitor::snapshotReady, qApp, [&](const LiveMonitor::SnapshotPtr& s) {
+        seenHigh = s->filterHighHz;
+    });
+    const auto pictures = [&](int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms) { QCoreApplication::processEvents(QEventLoop::AllEvents, 10); }
+    };
+    LiveConfig c = feedback();
+    monitor.setConfig(c);
+    for (int i = 0; i < 20; ++i) {
+        monitor.setRunning(true);
+        monitor.submitIq(QVector<float>(4096, 0.01f), int(kRate));
+        c.passband.highHz += 10.0;
+        monitor.setConfig(c);
+        if (i % 2) { pictures(40); }
+        c.passband.highHz += 10.0;
+        monitor.setConfig(c);
+        monitor.setRunning(false);   // the last view closes right after the change
+        c.conditions = std::to_string(i);
+        if (i % 3 == 0) { monitor.setConfig(c); }
+    }
+    pictures(10);
+    seenHigh = 0.0;
+    monitor.setRunning(true);
+    pictures(300);
+    monitor.setRunning(false);
+    near(seenHigh, c.passband.highHz - kCarrier, 0.01, "a change just before the last view closes is kept for the next one");
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    QCoreApplication app(argc, argv);
+    configHandover();
     cleanAndCompressed();
     otherStation();
     badInput();

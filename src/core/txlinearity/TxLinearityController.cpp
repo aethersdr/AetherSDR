@@ -223,6 +223,8 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
         return false;
     }
 
+    const TxTelemetry atStart = m_telemetry().telemetry;
+
     // Key LAST, once every non-transmitting prerequisite has succeeded. A
     // failure after this point unkeys; a failure before it never keyed.
     const KeyResult key = m_keyRequest(true);
@@ -238,7 +240,7 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
     m_running = true;
     m_samplesSeen = m_source->samplesReceived();
     m_samplesSeenAtMs = m_keyedAtMs;
-    m_safety.noteRunStarted(m_keyedAtMs);
+    m_safety.noteRunStarted(m_keyedAtMs, atStart);
     if (!m_steppedClock) {
         m_tick->start();
     }

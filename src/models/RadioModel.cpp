@@ -4717,6 +4717,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
 
 void RadioModel::disconnectFromRadio(bool requestStandby)
 {
+    if (isConnected() && !m_txSessionClosing) { emit aboutToDisconnect(); }
     ++m_connectionIntentRevision;
     const RadioDisconnectRequest cleanup{
         m_rxAudio.streamId, RadioDisconnectRequest::Completion::Wait,

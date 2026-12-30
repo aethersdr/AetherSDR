@@ -207,7 +207,10 @@ QWidget* TxLinearityPanel::buildTestPage(bool compact)
     auto* about = label(page, tr("About this test"));
     about->setText(tr("This transmits. The radio makes the two tones itself, so they do not pass through "
                       "AetherTX: the test checks the radio and any amplifier, not the compressor, "
-                      "AetherVoice or your audio."));
+                      "AetherVoice or your audio. Stop, Back to live, closing this view and the "
+                      "TUNE button all end it. The app keeps the time limit itself: if the app "
+                      "hangs, only the radio's own transmit time-out or switching the radio off "
+                      "ends the transmission."));
     col->addWidget(about);
     m_loadConfirmed = new QCheckBox(compact ? tr("Dummy load or clear frequency")
                                             : tr("A dummy load is connected, or this frequency is clear"),
@@ -248,7 +251,12 @@ QWidget* TxLinearityPanel::buildTestPage(bool compact)
     col->addWidget(m_correction);
     col->addWidget(m_comparison);
 
-    connect(back, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(0); });
+    connect(back, &QPushButton::clicked, this, [this] {
+        if (m_model) {
+            m_model->stopTwoToneTest();   // Stop is on the page that goes away
+        }
+        m_pages->setCurrentIndex(0);
+    });
     connect(m_loadConfirmed, &QCheckBox::clicked, this, [this](bool on) {
         if (m_model) {
             m_model->setLoadConfirmed(on);
@@ -256,7 +264,7 @@ QWidget* TxLinearityPanel::buildTestPage(bool compact)
     });
     connect(m_run, &QPushButton::clicked, this, [this] {
         if (m_model) {
-            (void)m_model->startTwoToneTest();
+            (void)m_model->startTwoToneTest(this);
         }
     });
     connect(m_stop, &QPushButton::clicked, this, [this] {

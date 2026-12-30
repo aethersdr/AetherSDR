@@ -39,9 +39,10 @@ void LiveMonitor::setRunning(bool on)
     }
     m_running = on;
     if (m_tap) {
-        m_tap->setEnabled(on && m_config.source == LiveSource::AetherTxOutput);
+        m_tap->setEnabled(on && m_wanted.source == LiveSource::AetherTxOutput);
     }
     if (m_stepped) {
+        m_config = m_wanted;
         return;
     }
     if (!on) {
@@ -54,6 +55,7 @@ void LiveMonitor::setRunning(bool on)
         }
         return;
     }
+    m_config = m_wanted;   // the thread is not running yet
     m_context = new QObject;
     m_context->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_context, &QObject::deleteLater);
@@ -73,10 +75,14 @@ void LiveMonitor::setRunning(bool on)
 
 void LiveMonitor::setConfig(const LiveConfig& config)
 {
+    m_wanted = config;
     if (m_tap) {
         m_tap->setEnabled(m_running && config.source == LiveSource::AetherTxOutput);
     }
-    if (m_stepped || !m_running) {
+    if (!m_running) {
+        return;   // taken over by the next start
+    }
+    if (m_stepped) {
         m_config = config;
         return;
     }

@@ -8,7 +8,10 @@
 #include "core/TxVoiceProcessor.h"
 #include "core/TxLinearitySettings.h"
 
+#include "models/TxController.h"
+
 #include <QBuffer>
+#include <QThread>
 
 #include <cstdio>
 
@@ -231,6 +234,207 @@ void tuneModeIsTheOperators()
           "and the test leaves that choice alone");
 }
 
+const QString kSingle = QStringLiteral("single_tone");
+const QString kTwo = QStringLiteral("two_tone");
+QString owed(const TxLinearityReplay& r) { return TxLinearitySettings::owedTuneMode(r.radio.serial()); }
+// The desktop's own TUNE button, as TxApplet presses it.
+void pressTune(TxLinearityReplay& r, bool on)
+{
+    const auto input = r.radio.localTxController()->capture(TxController::Activity::Tune);
+    if (on) { (void)input.start(); } else { input.stop(); }
+    QCoreApplication::sendPostedEvents();
+}
+
+// The next plain TUNE after a test is one carrier, however the test ended.
+void tuneModeComesBack()
+{
+    for (const bool quit : {false, true}) {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.2, kPa));
+        check(owed(r) == kSingle, "during a test the tune setting is owed, on disk");
+        r.wire.clear();
+        if (quit) { r.radio.disconnectFromRadio(); } else { r.radio.disconnectFromRadio(true); }
+        check(r.wire.value(0) == QLatin1String("transmit tune 0") && r.radioTuneMode == kSingle,
+              "disconnecting during a test unkeys and then gives one carrier back");
+        check(r.model.diagnostic().state != State::Running, "and the test is over");
+    }
+    {
+        Shown r;   // the connection is lost: nothing can be sent any more
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.2, kPa));
+        r.dropConnection();
+        check(r.radioTuneMode == kTwo && owed(r) == kSingle, "after a lost connection it stays owed");
+        r.wire.clear();
+        r.reconnect();
+        check(r.radioTuneMode == kSingle && r.wire == QStringList{kSingle}, "and the next connection gives it back");
+        QCoreApplication::sendPostedEvents();
+        check(owed(r).isEmpty(), "until the radio reports it");
+    }
+    {
+        Shown r;   // a crash: the next run of the app finds the debt on disk
+        r.dropConnection();
+        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), kSingle);
+        r.reconnect();
+        check(r.radioTuneMode == kSingle && !r.wire.isEmpty() && r.wire.value(0) == kSingle, "a debt left by a crash is paid at once");
+        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), {});
+        Shown late;   // TUNE is pressed before the radio has reported anything
+        late.echoTuneMode = false;
+        late.ready();
+        late.model.startTwoToneTest();
+        late.model.stopTwoToneTest();
+        QCoreApplication::sendPostedEvents();
+        check(owed(late) == kSingle, "without the radio's report it stays owed");
+        late.wire.clear();
+        pressTune(late, true);
+        check(late.wire == QStringList({kSingle, QStringLiteral("transmit tune 1")}), "and goes out ahead of a plain TUNE");
+        pressTune(late, false);
+        late.radio.transmitModel().setTuneMode(kTwo);
+        check(owed(late).isEmpty(), "two tones chosen elsewhere in the app end the debt");
+        late.wire.clear();
+        pressTune(late, true);
+        check(late.wire == QStringList{QStringLiteral("transmit tune 1")}, "and stay as chosen");
+        pressTune(late, false);
+    }
+    {
+        // Refused after the two tones were already asked for.
+        Shown r;
+        r.ready();
+        const auto c = QObject::connect(&r.radio.transmitModel(), &TransmitModel::controlRequested, &r.view, [&r](const TransmitControlRequest& q) {
+            if (q.field == TransmitControlRequest::Field::TuneMode && std::get<QString>(q.value) == kTwo) {
+                r.radio.transmitModel().stopTune();
+            }
+        });
+        const bool started = r.model.startTwoToneTest();
+        QObject::disconnect(c);
+        check(!started && r.model.diagnostic().state != State::Running, "a start withdrawn half way is refused");
+        check(r.wire.contains(kTwo) && r.radioTuneMode == kSingle, "and one carrier is given back");
+    }
+}
+
+void overloadedRun()
+{
+    Shown r;
+    r.transmitStatus(QStringLiteral("apd"), {{"enable", "0"}, {"configurable", "1"}});
+    r.ready();
+    r.model.startTwoToneTest();
+    Samples hot = tones(2.0, MemoryPolynomialPa(1.0, 0.0, 0.0), 3.0);
+    const double rail = std::pow(10.0, txlin::kFeedbackOverloadDbfs / 20.0);
+    for (auto& s : hot) { s = {std::clamp(s.real(), -rail, rail), std::clamp(s.imag(), -rail, rail)}; }
+    r.play(hot);
+    const auto& d = r.model.diagnostic();
+    check(d.latest && d.latest->measurement.clipped, "an overloaded run says so");
+    check(d.latest && !d.latest->measurement.valid && d.latest->measurement.products.empty()
+              && !d.latest->measurement.invalidReason.empty(), "and gives no distortion figures");
+    check(!d.correctionOff && !d.correctionOn && !d.comparison.valid, "and never enters the comparison");
+}
+
+void confirmationGoesStale()
+{
+    const auto cleared = [](const char* what, const std::function<void(Shown&)>& change, bool want = true) {
+        Shown r;
+        r.ready();
+        change(r);
+        r.frame();
+        check(r.model.loadConfirmed() == !want, what);
+        if (want && !r.radio.isTxSessionClosing()) {
+            check(!r.model.diagnostic().reason.isEmpty() && !r.model.startTwoToneTest() && r.txCommands.isEmpty(), "  with a reason, and nothing keys");
+        }
+    };
+    const auto slice = [](const char* key, const char* value) {
+        return [=](Shown& r) { r.status(QStringLiteral("slice 0"), {{key, value}}); };
+    };
+    cleared("a 200 Hz step keeps the confirmation", slice("RF_frequency", "14.1122"), false);
+    cleared("a retune ends it", slice("RF_frequency", "14.120"));
+    cleared("another band ends it", slice("RF_frequency", "7.112"));
+    cleared("another mode ends it", slice("mode", "LSB"));
+    cleared("another transmit antenna ends it", slice("txant", "ANT2"));
+    cleared("another transmit slice ends it", [](Shown& r) {
+        // Same frequency, mode and antenna: only the slice differs. The new one
+        // is up before the old one lets go, so there is always one.
+        r.status(QStringLiteral("slice 1"), {{"in_use", "1"}, {"client_handle", "0x71"}, {"RF_frequency", "14.112"},
+                                              {"mode", "USB"}, {"pan", r.pan}, {"tx", "1"}, {"txant", "ANT1"}});
+        r.status(QStringLiteral("slice 0"), {{"tx", "0"}});
+    });
+    cleared("the connection ends it", [](Shown& r) { r.dropConnection(); });
+    cleared("five minutes end it", [](Shown& r) { r.nowMs += 5 * 60 * 1000; });
+    cleared("four minutes do not", [](Shown& r) { r.nowMs += 4 * 60 * 1000; }, false);
+}
+
+void changesDuringATest()
+{
+    const auto ends = [](const char* what, const char* key, const char* value) {
+        Shown r;
+        r.ready();
+        r.model.startTwoToneTest();
+        r.play(tones(0.1, kPa));
+        r.status(QStringLiteral("slice 0"), {{key, value}});   // no picture in between
+        check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
+                  && r.model.diagnostic().state != State::Running, what);
+        check(!r.model.diagnostic().reason.isEmpty(), "  and says why");
+    };
+    ends("retuning ends the test at once", "RF_frequency", "14.1125");
+    ends("another mode ends it", "mode", "DIGU");
+    ends("another transmit antenna ends it", "txant", "ANT2");
+    ends("losing the transmit slice ends it", "tx", "0");
+    Shown r;
+    r.ready();
+    r.model.startTwoToneTest();
+    r.status(QStringLiteral("slice 0"), {{"xit_on", "1"}, {"xit_freq", "500"}});
+    r.play(tones(0.1, kPa));
+    check(r.model.diagnostic().state != State::Running, "and so does XIT");
+}
+
+void stopInReach()
+{
+    for (const bool starter : {true, false}) {
+        Shown r;
+        QObject other;
+        r.model.setViewVisible(&other, true);
+        r.ready();
+        r.model.startTwoToneTest(&r.view);
+        r.play(tones(0.1, kPa));
+        r.model.setViewVisible(starter ? &r.view : &other, false);
+        check((r.model.diagnostic().state == State::Running) != starter && r.txCommands.size() == (starter ? 2 : 1),
+              starter ? "closing the view that started the test stops it, with another still open"
+                      : "closing the other view does not");
+        r.model.stopTwoToneTest();
+        r.model.setViewVisible(&other, false);
+        r.model.setViewVisible(&r.view, true);
+    }
+    Shown r;
+    r.ready();
+    r.model.startTwoToneTest(&r.view);
+    r.play(tones(0.1, kPa));
+    pressTune(r, false);
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
+              && r.model.diagnostic().state != State::Running, "the lit TUNE button stops the test");
+    check(r.radioTuneMode == kSingle, "and the next TUNE is one carrier");
+    // Another producer still cannot end it: that is the transmit gate's rule.
+    Shown s;
+    s.ready();
+    s.model.startTwoToneTest(&s.view);
+    TxController remote(&s.radio);
+    remote.capture(TxController::Activity::Tune).stop();
+    check(s.model.diagnostic().state == State::Running, "another producer's stop releases only its own");
+}
+
+void iqRateComesBack()
+{
+    for (const bool lost : {false, true}) {
+        Shown r;
+        DaxIqModel& iq = r.radio.daxIqModel();
+        iq.setSampleRate(4, 48000);
+        r.connectFeedback();
+        check(r.channel == 4 && iq.requestedSampleRate(4) == 192000, "feedback uses the widest rate");
+        if (lost) { iq.handleStreamRemoved(r.streamId); QCoreApplication::sendPostedEvents(); } else { r.dropConnection(); r.reconnect(); }
+        check(iq.requestedSampleRate(4) == 48000, lost ? "a lost stream gives the operator's rate back"
+                                                       : "and so does a lost connection");
+    }
+}
+
 void packetGap()
 {
     Shown r;
@@ -332,6 +536,7 @@ void refusals()
     r.key(true);
     check(!r.model.startTwoToneTest() && r.txCommands.isEmpty(), "already transmitting: refused");
     r.key(false);
+    r.model.setLoadConfirmed(true);
     r.bandPlan.setSegmentsForTest({{14.0, 14.10, {}, {}, {}}});
     check(!r.model.startTwoToneTest() && r.txCommands.isEmpty(), "outside the band plan: refused");
     r.bandPlan.setSegmentsForTest({{14.0, 14.35, {}, {}, {}}});
@@ -442,6 +647,20 @@ void aborts()
     {
         Shown r;
         say("a sagging supply ends the test", abortedBy(r, 5.0, carrierless, vital(r, "+13.8A", "Volts", 10 * 256)), "supply");
+    }
+    for (const bool pa : {true, false}) {
+        Shown r;
+        TxLinearitySettings slow = TxLinearitySettings::load();
+        const TxLinearitySettings normal = slow;
+        slow.averages = 64;
+        slow.save();
+        const auto feed = pa ? vital(r, "PATEMP", "degC", 40 * 64) : vital(r, "+13.8A", "Volts", 13 * 256);
+        feed(0);
+        say(pa ? "a PA temperature that stops reporting ends the test" : "and so does the supply voltage",
+            abortedBy(r, 9.0, carrierless, [&](int i) {
+                if (i < 20) { feed(i); } else if (i == 20) { QThread::msleep(MeterModel::kVitalsFreshMs + 50); }   // stamped in real time
+            }), "stopped reporting");
+        normal.save();
     }
     {
         TxLinearityReplay r;
@@ -583,6 +802,12 @@ int main(int argc, char** argv)
     cwWithoutFeedback();
     keyedWithoutSamples();
     tuneModeIsTheOperators();
+    tuneModeComesBack();
+    overloadedRun();
+    confirmationGoesStale();
+    changesDuringATest();
+    stopInReach();
+    iqRateComesBack();
     packetGap();
 #ifndef Q_OS_MACOS
     microphoneToFigures();

@@ -72,6 +72,7 @@ private:
     CaptureRing<IqBlock> m_iq{512};
     bool m_running = false;
     bool m_stepped = false;
+    LiveConfig m_wanted;   // the owner thread's copy of m_config
 
     // Everything below belongs to the analysis thread while it runs.
     QThread m_thread;

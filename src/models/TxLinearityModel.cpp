@@ -13,6 +13,7 @@
 #include "models/TxController.h"
 
 #include <QDateTime>
+#include <QScopedValueRollback>
 #include <QTimer>
 
 #include <algorithm>
@@ -32,6 +33,9 @@ constexpr double kToneHighHz = 1900.0;
 constexpr double kCwHalfWidthHz = 300.0;
 constexpr double kFmAudioHz = 3000.0;
 constexpr int kCountdownMs = 100;
+constexpr double kConfirmedSpanHz = 1000.0;   // "this frequency is clear" covers no more
+constexpr qint64 kConfirmationMs = 5 * 60 * 1000;
+const QString kTwoTone = QStringLiteral("two_tone");
 
 bool isLowerSideband(const QString& mode)
 {
@@ -108,6 +112,9 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     connect(&m_controller, &txlin::TxLinearityController::runStateChanged, this, [this](bool running) {
         if (running) {
             m_countdown->start();
+        } else {
+            m_runView = nullptr;
+            m_runContext.reset();
         }
         updateActivity();
         updateDiagnostic();
@@ -122,11 +129,15 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_countdown = new QTimer(this);
     m_countdown->setInterval(kCountdownMs);
     connect(m_countdown, &QTimer::timeout, this, [this] {
-        if (!m_controller.running()
-            && m_controller.safety().cooldownRemainingMs(m_controller.nowMs()) <= 0) {
+        checkTestContext();
+        const bool counting = m_controller.running()
+            || m_controller.safety().cooldownRemainingMs(m_controller.nowMs()) > 0;
+        if (!counting && !loadConfirmed()) {
             m_countdown->stop();
         }
-        updateDiagnostic();
+        if (counting || m_diagnostic.cooldownMs > 0) {
+            updateDiagnostic();
+        }
     });
 
     const TransmitModel& tx = m_radio.transmitModel();
@@ -137,6 +148,28 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         // Not our own stop: that clears m_keyedByUs first.
         if (!on && m_keyedByUs) {
             m_controller.noteTransmitEnded();
+        } else if (on && !m_keyedByUs) {
+            // Ahead of the TUNE command itself, which goes out after this.
+            giveTuneModeBack();
+        }
+    });
+    connect(&tx, &TransmitModel::controlRequested, this, [this](const TransmitControlRequest& request) {
+        if (request.field == TransmitControlRequest::Field::TuneMode) {
+            onTuneModeRequested(std::get<QString>(request.value));
+        }
+    });
+    connect(&tx, &TransmitModel::stateChanged, this, &TxLinearityModel::onTuneModeReported);
+    connect(&m_radio, &RadioModel::localTuneStopUnheld, this, [this] {
+        if (m_keyedByUs) {
+            stopTwoToneTest();   // the operator pressed the lit TUNE button
+        }
+    });
+    connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] {
+        // While the radio can still be told to unkey and to forget two tones.
+        const bool settled = m_tuneModeGivenBack && !m_controller.running();
+        m_controller.stopRun(txlin::AbortReason::OperatorStop);
+        if (settled) {
+            setOwedTuneMode(QString());
         }
     });
     connect(&tx, &TransmitModel::pttBlocked, this, [this](const QString& why) { m_radioRefusal = why; });
@@ -153,6 +186,10 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_controller.stopRun(txlin::AbortReason::TransmitEnded);
             dropFeedback(QString());
             clearTestResults();
+            setLoadConfirmed(false);
+            // What is owed stays stored, for the next connection to this radio.
+            m_owedSerial.reset();
+            m_owedTuneMode.clear();
         }
         refresh();
     });
@@ -191,6 +228,7 @@ void TxLinearityModel::step(double elapsedSec)
         m_controller.step();
         updateDiagnostic();
     }
+    checkTestContext();
     updateLiveConfig();
     m_monitor.step(epochMs(), elapsedSec);
 }
@@ -207,7 +245,7 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
                                      [this, view] { setViewVisible(view, false); }));
     } else {
         disconnect(m_views.take(view));
-        if (!active()) {
+        if (!active() || view == m_runView) {
             // The Stop button is gone with the view.
             m_controller.stopRun(txlin::AbortReason::OperatorStop);
         }
@@ -217,6 +255,8 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
 
 void TxLinearityModel::refresh()
 {
+    loadOwedTuneMode();
+    restoreIqRate();
     const bool supported = m_radio.isConnected() && m_radio.hasDaxStreams()
         && !m_radio.backendCapabilities().daxIqSampleRates.isEmpty();
     if (!supported) {
@@ -464,6 +504,10 @@ bool TxLinearityModel::acquireFeedback()
     };
     const auto take = [&] {
         m_target->previousRate = iq.requestedSampleRate(m_target->channel);
+        if (m_iqRateDebt && m_iqRateDebt->channel == m_target->channel) {
+            m_target->previousRate = m_iqRateDebt->rate;
+            m_iqRateDebt.reset();
+        }
         iq.setSampleRate(m_target->channel, iq.sampleRateForPreference(kIqRate));
         if (m_lease->acquire(m_target->panId, bind)) {
             return true;
@@ -542,11 +586,28 @@ void TxLinearityModel::releaseFeedback()
     if (held && m_feedbackPan && m_radio.panadapter(m_target->panId) == m_feedbackPan) {
         m_radio.requestPanIqBinding(m_feedbackPan, 0);
     }
-    if (held && m_target->previousRate > 0) {
-        m_radio.daxIqModel().setSampleRate(m_target->channel, m_target->previousRate);
+    if (m_target->previousRate > 0) {
+        m_iqRateDebt = IqRateDebt{m_target->channel, m_target->previousRate};
+        restoreIqRate();
     }
     m_lease->release();
     m_feedbackPan = nullptr;
+}
+
+void TxLinearityModel::restoreIqRate()
+{
+    if (!m_iqRateDebt) {
+        return;
+    }
+    DaxIqModel& iq = m_radio.daxIqModel();
+    const int now = iq.requestedSampleRate(m_iqRateDebt->channel);
+    if (now == 0 || iq.sampleRateForPreference(m_iqRateDebt->rate) != m_iqRateDebt->rate) {
+        return;   // without a radio there are no rates to choose from; the next one brings them
+    }
+    if (now == iq.sampleRateForPreference(kIqRate)) {   // else the operator chose another meanwhile
+        iq.setSampleRate(m_iqRateDebt->channel, m_iqRateDebt->rate);
+    }
+    m_iqRateDebt.reset();
 }
 
 void TxLinearityModel::dropFeedback(const QString& why)
@@ -650,8 +711,12 @@ bool TxLinearityModel::toneFrequencies(double& lowHz, double& highHz) const
 
 void TxLinearityModel::setLoadConfirmed(bool confirmed)
 {
-    if (confirmed) {
+    m_confirmedFor = confirmed ? testContext() : std::nullopt;
+    if (m_confirmedFor) {
+        m_confirmedAtMs = m_controller.nowMs();
         m_controller.safety().confirmDummyLoad();
+        watchTestContext();
+        m_countdown->start();
     } else {
         m_controller.safety().clearDummyLoadConfirmation();
     }
@@ -659,8 +724,66 @@ void TxLinearityModel::setLoadConfirmed(bool confirmed)
     updateDiagnostic();
 }
 
-bool TxLinearityModel::startTwoToneTest()
+std::optional<TxLinearityModel::TestContext> TxLinearityModel::testContext() const
 {
+    const SliceModel* slice = m_radio.txSlice();
+    if (!m_radio.isConnected() || !slice) {
+        return std::nullopt;
+    }
+    return TestContext{m_radio.serial(), slice->sliceId(), slice->mode(), slice->txAntenna(),
+                       carrierHz(*slice)};
+}
+
+// The poll in checkTestContext() finds everything; these only make it prompt.
+void TxLinearityModel::watchTestContext()
+{
+    for (const QMetaObject::Connection& c : std::as_const(m_contextConns)) {
+        disconnect(c);
+    }
+    m_contextConns.clear();
+    const SliceModel* slice = m_radio.txSlice();
+    if (!slice) {
+        return;
+    }
+    m_contextConns = {
+        connect(slice, &SliceModel::frequencyChanged, this, &TxLinearityModel::checkTestContext),
+        connect(slice, &SliceModel::modeChanged, this, &TxLinearityModel::checkTestContext),
+        connect(slice, &SliceModel::txAntennaChanged, this, &TxLinearityModel::checkTestContext),
+        connect(slice, &SliceModel::txSliceChanged, this, &TxLinearityModel::checkTestContext),
+    };
+}
+
+void TxLinearityModel::checkTestContext()
+{
+    const bool running = m_controller.running();
+    if (!running && !loadConfirmed()) {
+        return;
+    }
+    const std::optional<TestContext>& was = running ? m_runContext : m_confirmedFor;
+    const std::optional<TestContext> now = testContext();
+    const double span = running ? 1.0 : kConfirmedSpanHz;
+    const bool same = was && now && was->serial == now->serial && was->sliceId == now->sliceId
+        && was->mode == now->mode && was->antenna == now->antenna
+        && std::abs(was->carrierHz - now->carrierHz) <= span;
+    if (running) {
+        if (!same) {
+            m_controller.stopRun(txlin::AbortReason::ConditionsChanged);
+        }
+        return;
+    }
+    const bool expired = m_controller.nowMs() - m_confirmedAtMs >= kConfirmationMs;
+    if (!same || expired) {
+        setLoadConfirmed(false);
+        m_refusal = expired ? tr("The confirmation is more than five minutes old. Confirm again")
+                            : tr("The frequency, mode, transmit slice or transmit antenna changed. "
+                                 "Confirm again");
+        updateDiagnostic();
+    }
+}
+
+bool TxLinearityModel::startTwoToneTest(QObject* view)
+{
+    checkTestContext();
     m_refusal.clear();
     m_radioRefusal.clear();
     m_diagnostic.warnings.clear();
@@ -723,7 +846,13 @@ bool TxLinearityModel::startTwoToneTest()
     m_runConditions = conditions() + QLatin1Char('|') + QString::number(tx.tunePower());
     m_runCorrection = correctionState();
     m_diagnostic.averages = 0;
+    m_runContext = testContext();
     if (!m_controller.startRun(request, config)) {
+        return false;
+    }
+    m_runView = view;
+    checkTestContext();   // keying lets the radio's answers in
+    if (!m_controller.running()) {
         return false;
     }
     // The radio may have dropped the key while it was being admitted.
@@ -739,25 +868,92 @@ void TxLinearityModel::stopTwoToneTest()
     m_controller.stopRun(txlin::AbortReason::OperatorStop);
 }
 
+void TxLinearityModel::loadOwedTuneMode()
+{
+    if (!m_radio.isConnected() || m_radio.isTxSessionClosing() || m_radio.serial() == m_owedSerial) {
+        return;
+    }
+    m_owedSerial = m_radio.serial();
+    m_owedTuneMode = TxLinearitySettings::owedTuneMode(*m_owedSerial);
+    m_tuneModeGivenBack = false;
+    m_twoToneAnswered = false;
+    m_twoToneReported = m_radio.transmitModel().tuneMode() == kTwoTone;
+    giveTuneModeBack();
+}
+
+void TxLinearityModel::setOwedTuneMode(const QString& mode)
+{
+    if (mode == m_owedTuneMode) {
+        return;
+    }
+    m_owedTuneMode = mode;
+    m_tuneModeGivenBack = false;
+    m_twoToneAnswered = false;
+    m_twoToneReported = false;
+    TxLinearitySettings::setOwedTuneMode(m_radio.serial(), mode);
+}
+
+void TxLinearityModel::giveTuneModeBack()
+{
+    // While the session closes the request would be dropped: it stays owed.
+    if (m_owedTuneMode.isEmpty() || !m_radio.isConnected() || m_radio.isTxSessionClosing()) {
+        return;
+    }
+    const QScopedValueRollback<bool> ours(m_settingTuneMode, true);
+    m_radio.transmitModel().setTuneMode(m_owedTuneMode);
+    m_tuneModeGivenBack = true;
+}
+
+void TxLinearityModel::onTuneModeRequested(const QString& mode)
+{
+    if (!m_settingTuneMode) {
+        setOwedTuneMode(QString());   // chosen elsewhere in the app
+    } else if (mode == kTwoTone && m_owedTuneMode.isEmpty()) {
+        // An operator who had chosen two tones anyway is owed nothing.
+        const QString before = m_radio.transmitModel().tuneMode();
+        if (before != kTwoTone) {
+            setOwedTuneMode(before);
+        }
+    } else if (mode == kTwoTone) {
+        m_tuneModeGivenBack = false;
+        m_twoToneAnswered = false;
+    }
+}
+
+void TxLinearityModel::onTuneModeReported()
+{
+    if (m_owedTuneMode.isEmpty()) {
+        return;
+    }
+    if (m_radio.transmitModel().tuneMode() == kTwoTone) {
+        m_twoToneReported = true;
+        if (!m_keyedByUs && !m_twoToneAnswered) {
+            m_twoToneAnswered = true;
+            giveTuneModeBack();
+        }
+    } else if (m_twoToneReported && m_tuneModeGivenBack && !m_keyedByUs) {
+        setOwedTuneMode(QString());   // the radio has it back
+    }
+}
+
 txlin::TxLinearityController::KeyResult TxLinearityModel::key(bool on)
 {
-    TransmitModel& tx = m_radio.transmitModel();
     if (on) {
         // A producer of its own: this test can end only what it started, and a
         // new click never inherits an old request.
         m_txController = std::make_shared<TxController>(&m_radio, TransmitModel::PttSource::Tune);
         const TxController::Input input = m_txController->capture(TxController::Activity::Tune);
         m_keyedByUs = true;
-        m_previousTuneMode = tx.tuneMode();
-        if (input.start(/*twoTone=*/true)) {
-            return {true, {}};
+        {
+            const QScopedValueRollback<bool> ours(m_settingTuneMode, true);
+            if (input.start(/*twoTone=*/true)) {
+                return {true, {}};
+            }
         }
         m_keyedByUs = false;
         m_txController->invalidate();
         m_txController.reset();
-        if (!tx.isTuning() && tx.tuneMode() != m_previousTuneMode) {
-            tx.setTuneMode(m_previousTuneMode);
-        }
+        giveTuneModeBack();
         return {false, m_radioRefusal};
     }
     m_keyedByUs = false;
@@ -766,11 +962,7 @@ txlin::TxLinearityController::KeyResult TxLinearityModel::key(bool on)
         input.stop();
         m_txController->invalidate();   // releases whatever a refused stop left
         m_txController.reset();
-        // The next TUNE is what the operator had chosen before the test, unless
-        // another control has taken the tune over meanwhile.
-        if (!tx.isTuning()) {
-            tx.setTuneMode(m_previousTuneMode);
-        }
+        giveTuneModeBack();
     }
     return {true, {}};
 }
@@ -813,7 +1005,8 @@ void TxLinearityModel::onResult(const txlin::LinearityResult& result)
         entry.correction.text = tr("Changed during the test");
     }
     m_diagnostic.latest = entry;
-    if (result.valid && entry.correction.available) {
+    // An overloaded capture is never valid, and must not replace a good one.
+    if (result.valid && !result.clipped && entry.correction.available) {
         if (!entry.correction.enabled) {
             m_diagnostic.correctionOff = entry;
         } else {
@@ -923,6 +1116,14 @@ void TxLinearityModel::updateDiagnostic()
         tr("The predistortion sampler is set to INTERNAL. A panadapter on another receive port can stop "
            "it from training; use one on the transmit antenna.");
     d.warnings.removeAll(kSamplerWarning);
+    // The app's own limits run in the app.
+    static const QString kNoRadioTimeout =
+        tr("The radio's own transmit time-out is off. Set one in Radio Setup, Transmit: it is what ends the "
+           "transmission if this app stops responding.");
+    d.warnings.removeAll(kNoRadioTimeout);
+    if (blocked.isEmpty() && tx.interlockTimeout() <= 0) {
+        d.warnings.append(kNoRadioTimeout);
+    }
     if (d.correction.enabled && connected && slice && m_target
         && m_target->antenna != slice->txAntenna()
         && tx.apdSampler(slice->txAntenna()).selected == QLatin1String("INTERNAL")) {

@@ -59,9 +59,13 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     bool aetherTxInPath = true;
     bool metersAlive = true;
     bool acceptTune = true;
+    bool confirmUnkey = true;
+    bool echoTuneMode = true;
+    QStringList wire;                               // tune generator and keying, in the order they left
     double swr = 1.2;
     QStringList txCommands;                         // every keying command that was written
     QString tuneMode;                               // the last tune generator asked for
+    QString radioTuneMode = QStringLiteral("single_tone");   // and the one that reached the radio
     std::function<void()> onFrame;
     int channel = 0;
     quint32 streamId = 0;
@@ -75,9 +79,10 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         using namespace AetherSDR;
         backend->setTxCommandSinkForTest([this](const QString& command, const TxCoordinator::Command&) {
             txCommands << command;
+            wire << command;
             if (command == QLatin1String("transmit tune 1") && acceptTune) {
                 QMetaObject::invokeMethod(&radio, [this] { radioTuning(true); }, Qt::QueuedConnection);
-            } else if (command == QLatin1String("transmit tune 0")) {
+            } else if (command == QLatin1String("transmit tune 0") && confirmUnkey) {
                 QMetaObject::invokeMethod(&radio, [this] { radioTuning(false); }, Qt::QueuedConnection);
             }
             return true;
@@ -88,6 +93,14 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
                          [this](const TransmitControlRequest& request) {
             if (request.field == TransmitControlRequest::Field::TuneMode) {
                 tuneMode = std::get<QString>(request.value);
+                if (radio.isTxSessionClosing()) { return; }   // as RadioModel drops it
+                wire << tuneMode;
+                radioTuneMode = tuneMode;
+                if (echoTuneMode) {
+                    QMetaObject::invokeMethod(&radio, [this, mode = tuneMode] {
+                        transmitStatus(QStringLiteral("transmit"), {{"tune_mode", mode}});
+                    }, Qt::QueuedConnection);
+                }
             }
         });
         // An injected backend is not wired to TransmitModel by RadioModel.
@@ -150,6 +163,10 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         }
         return false;
     }
+
+    // The connection drops, and comes back, as the transport reports it.
+    void dropConnection() { AetherSDR::TxOperationIntegrationTestAccess::disconnected(radio); }
+    void reconnect() { AetherSDR::TxOperationIntegrationTestAccess::connected(radio); }
 
     void report(const QString& boundPan, int rate)
     {

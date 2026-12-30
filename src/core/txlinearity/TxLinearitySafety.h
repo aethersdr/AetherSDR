@@ -115,6 +115,8 @@ enum class AbortReason {
     TelemetryStale,
     CaptureLost,
     FeedbackSilent,      // the receiver delivers only zeros
+    VitalsLost,          // PA temperature or supply stopped reporting
+    ConditionsChanged,   // frequency, mode, TX slice or antenna moved
     TransmitEnded,       // the radio or another control stopped it
     OperatorStop,
 };
@@ -152,7 +154,9 @@ public:
     [[nodiscard]] PreflightResult preflight(std::int64_t nowMs,
                                             const RunRequest& request) const;
 
-    void noteRunStarted(std::int64_t nowMs);
+    // `atStart`: the PA temperature and supply readings that are there now must
+    // stay there. A radio that never reports one is not refused for it.
+    void noteRunStarted(std::int64_t nowMs, const TxTelemetry& atStart = {});
     void noteRunStopped(std::int64_t nowMs);
     [[nodiscard]] bool running() const { return m_running; }
 
@@ -172,6 +176,8 @@ private:
     SafetyLimits m_limits;
     bool m_dummyLoadConfirmed = false;
     bool m_running = false;
+    bool m_needPaTemp = false;
+    bool m_needSupply = false;
     std::int64_t m_runStartedMs = 0;
     std::int64_t m_runStoppedMs = 0;
     bool m_everRan = false;

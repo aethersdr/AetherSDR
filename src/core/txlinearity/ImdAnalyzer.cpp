@@ -120,6 +120,13 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
 
     r.binHz = TxSpectrumAnalyzer::binHz(sampleRateHz, n);
     analyzer.toDb(r.spectrumDb);
+    if (clipped) {
+        // The receiver bends too, so its distortion cannot be told from the
+        // transmitter's. The spectrum stays, to show what arrived.
+        r.invalidReason = "The feedback receiver was overloaded, so its own distortion is in the "
+                          "signal. Add attenuation and test again";
+        return r;
+    }
 
     const int lobe = std::max(1, analyzer.window().mainLobeHalfBins);
     const int center = n / 2;

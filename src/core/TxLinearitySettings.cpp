@@ -17,6 +17,21 @@ constexpr const char* kFieldAverages = "averages";
 constexpr const char* kFieldTimeout = "timeoutSec";
 constexpr const char* kFieldWindow = "window";
 constexpr const char* kFieldMaxOrder = "maxOrder";
+constexpr const char* kFieldOwedTuneMode = "owedTuneMode";
+
+QJsonObject stored()
+{
+    const QString json = AppSettings::instance().value(kRootKey, QString{}).toString();
+    return QJsonDocument::fromJson(json.toUtf8()).object();
+}
+
+void store(const QJsonObject& obj)
+{
+    AppSettings& settings = AppSettings::instance();
+    settings.setValue(kRootKey,
+                      QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+    settings.save();
+}
 
 // Read one field, keeping the caller's default when the key is absent OR
 // stored with the wrong JSON type. isDouble()/isString() rather than a bare
@@ -68,12 +83,7 @@ TxLinearitySettings TxLinearitySettings::load()
 {
     TxLinearitySettings out;
 
-    const QString json = AppSettings::instance().value(kRootKey, QString{}).toString();
-    if (json.isEmpty()) {
-        return out;   // never stored: the compiled-in defaults ARE the answer
-    }
-
-    const QJsonObject obj = QJsonDocument::fromJson(json.toUtf8()).object();
+    const QJsonObject obj = stored();   // empty: the defaults ARE the answer
     out.daxChannel = readInt(obj, kFieldDaxChannel, out.daxChannel);
     out.averages = readInt(obj, kFieldAverages, out.averages);
     out.timeoutSec = readInt(obj, kFieldTimeout, out.timeoutSec);
@@ -86,17 +96,35 @@ TxLinearitySettings TxLinearitySettings::load()
 
 void TxLinearitySettings::save() const
 {
-    QJsonObject obj;
+    QJsonObject obj = stored();   // keeps a debt
     obj[QLatin1String(kFieldDaxChannel)] = daxChannel;
     obj[QLatin1String(kFieldAverages)] = averages;
     obj[QLatin1String(kFieldTimeout)] = timeoutSec;
     obj[QLatin1String(kFieldWindow)] = window;
     obj[QLatin1String(kFieldMaxOrder)] = maxOrder;
+    store(obj);
+}
 
-    AppSettings& settings = AppSettings::instance();
-    settings.setValue(kRootKey,
-                      QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
-    settings.save();
+QString TxLinearitySettings::owedTuneMode(const QString& serial)
+{
+    return stored().value(QLatin1String(kFieldOwedTuneMode)).toObject().value(serial).toString();
+}
+
+void TxLinearitySettings::setOwedTuneMode(const QString& serial, const QString& mode)
+{
+    QJsonObject obj = stored();
+    QJsonObject owed = obj.value(QLatin1String(kFieldOwedTuneMode)).toObject();
+    if (mode.isEmpty()) {
+        owed.remove(serial);
+    } else {
+        owed[serial] = mode;
+    }
+    if (owed.isEmpty()) {
+        obj.remove(QLatin1String(kFieldOwedTuneMode));
+    } else {
+        obj[QLatin1String(kFieldOwedTuneMode)] = owed;
+    }
+    store(obj);
 }
 
 }  // namespace AetherSDR

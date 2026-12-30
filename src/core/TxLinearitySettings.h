@@ -9,7 +9,8 @@ namespace AetherSDR {
 //
 // Shape:
 //   {"daxChannel":int, "averages":int, "timeoutSec":int, "window":string,
-//    "maxOrder":int}
+//    "maxOrder":int, "owedTuneMode":{serial:string}}
+// The last one is there only while a tune setting is owed; see owedTuneMode().
 //
 // There is no legacy-flat-key migration here because this feature has never
 // shipped: the object is the only shape its settings have ever had.
@@ -47,6 +48,13 @@ struct TxLinearitySettings {
     // different limits, or from a hand edit — can never drive a control past
     // its bounds or hand the analyzer an unusable FFT configuration.
     void clampToValidRanges();
+
+    // The tune generator setting a two-tone test replaced on one radio, kept
+    // until that radio has it back, so that a crash or a dropped connection
+    // cannot leave the operator's TUNE button sending two tones.
+    // Empty: nothing is owed.
+    static QString owedTuneMode(const QString& serial);
+    static void setOwedTuneMode(const QString& serial, const QString& mode);
 
     static QString rootKey();   // "TxLinearity"
 };

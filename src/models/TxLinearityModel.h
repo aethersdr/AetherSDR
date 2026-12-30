@@ -124,8 +124,9 @@ public:
     [[nodiscard]] const Diagnostic& diagnostic() const { return m_diagnostic; }
     [[nodiscard]] bool loadConfirmed() const { return m_controller.safety().dummyLoadConfirmed(); }
     void setLoadConfirmed(bool confirmed);
-    // Keys the transmitter. Call it from the operator's click only.
-    bool startTwoToneTest();
+    // Keys the transmitter. Call it from the operator's click only. Hiding
+    // `view`, the one that was clicked, ends the test: its Stop goes with it.
+    bool startTwoToneTest(QObject* view = nullptr);
     void stopTwoToneTest();
     void clearTestResults();
     bool setCorrectionEnabled(bool on);
@@ -148,6 +149,28 @@ private:
         int channel{0};
         int previousRate{0};
     };
+
+    // What the operator confirmed the load for, and what a test runs under.
+    struct TestContext {
+        QString serial;
+        int sliceId{-1};
+        QString mode;
+        QString antenna;
+        double carrierHz{0.0};
+    };
+    [[nodiscard]] std::optional<TestContext> testContext() const;
+    void watchTestContext();
+    void checkTestContext();
+
+    // The radio keeps the tune generator setting, so what a test changes is
+    // owed until the radio reports it back, also across a lost connection or a
+    // crash. A choice made anywhere else in the app ends the debt.
+    void loadOwedTuneMode();
+    void setOwedTuneMode(const QString& mode);
+    void giveTuneModeBack();
+    void onTuneModeRequested(const QString& mode);
+    void onTuneModeReported();
+    void restoreIqRate();
 
     void refresh();
     void updateActivity();
@@ -194,7 +217,24 @@ private:
     txlin::TxLinearityController m_controller;
     std::shared_ptr<TxController> m_txController;
     bool m_keyedByUs{false};
-    QString m_previousTuneMode;
+    QObject* m_runView{nullptr};   // compared, never used
+    std::optional<TestContext> m_confirmedFor;
+    qint64 m_confirmedAtMs{0};
+    std::optional<TestContext> m_runContext;
+    QList<QMetaObject::Connection> m_contextConns;
+
+    QString m_owedTuneMode;            // empty: nothing owed
+    std::optional<QString> m_owedSerial;   // the radio it was read for
+    bool m_settingTuneMode{false};     // the request being sent is ours
+    bool m_tuneModeGivenBack{false};   // sent in this session
+    bool m_twoToneReported{false};
+    bool m_twoToneAnswered{false};     // a report after giving back is answered once
+
+    struct IqRateDebt {
+        int channel{0};
+        int rate{0};
+    };
+    std::optional<IqRateDebt> m_iqRateDebt;
     QString m_refusal;
     QString m_radioRefusal;
     QString m_runConditions;
