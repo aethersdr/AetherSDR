@@ -19,14 +19,14 @@ double dbToAmplitude(double db)
 // genuine product as "limited by noise floor". The median is indifferent to a
 // minority of outliers, which is exactly the robustness this needs.
 double estimateNoiseFloorDb(const std::vector<double>& power,
-                            const std::vector<int>& excludeCentres,
+                            const std::vector<int>& excludeCenters,
                             int excludeHalfBins)
 {
     const int n = int(power.size());
     std::vector<bool> masked(std::size_t(n), false);
-    for (int centre : excludeCentres) {
-        const int lo = std::max(0, centre - excludeHalfBins);
-        const int hi = std::min(n - 1, centre + excludeHalfBins);
+    for (int center : excludeCenters) {
+        const int lo = std::max(0, center - excludeHalfBins);
+        const int hi = std::min(n - 1, center + excludeHalfBins);
         for (int k = lo; k <= hi; ++k) {
             masked[std::size_t(k)] = true;
         }
@@ -65,7 +65,8 @@ std::optional<BandPower> integrateBand(const TxSpectrumAnalyzer& analyzer,
     }
 
     const double bw = TxSpectrumAnalyzer::binHz(sampleRateHz, n);
-    const double nyq = sampleRateHz / 2.0;
+    // The outer 5 % belongs to the radio's own filter, as in the noise estimate.
+    const double nyq = sampleRateHz * 0.45;
     // Refuse rather than truncate. A band clipped at the capture edge
     // integrates less energy than the caller asked for and reports it as though
     // it were the whole band — a silently optimistic ACPR figure, which is the
@@ -121,7 +122,7 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
     analyzer.toDb(r.spectrumDb);
 
     const int lobe = std::max(1, analyzer.window().mainLobeHalfBins);
-    const int centre = n / 2;
+    const int center = n / 2;
 
     // ── Fundamentals ────────────────────────────────────────────────────────
     //
@@ -130,18 +131,21 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
     // rather than a fixed span is what stops the second "tone" being the first
     // tone's own skirt, which is the failure this loop exists to prevent.
     std::vector<double> search = power;
-    for (int k = centre - config.dcNotchBins; k <= centre + config.dcNotchBins; ++k) {
+    for (int k = center - config.dcNotchBins; k <= center + config.dcNotchBins; ++k) {
         if (k >= 0 && k < n) {
             search[std::size_t(k)] = 0.0;
         }
     }
 
-    auto takePeak = [&](InterpolatedPeak& out) {
-        out = interpolatePeak(search, 1, n - 2, sampleRateHz);
+    auto takePeak = [&](InterpolatedPeak& out, const std::optional<double>& expected) {
+        const auto toBin = [&](double hz) { return int(std::lround(hz / r.binHz)) + center; };
+        const int first = expected ? toBin(*expected - config.toneToleranceHz) : 1;
+        const int last = expected ? toBin(*expected + config.toneToleranceHz) : n - 2;
+        out = interpolatePeak(search, first, last, sampleRateHz);
         if (!out.valid) {
             return;
         }
-        const int bin = std::clamp(int(std::lround(out.freqHz / r.binHz)) + centre, 0, n - 1);
+        const int bin = std::clamp(int(std::lround(out.freqHz / r.binHz)) + center, 0, n - 1);
         for (int k = std::max(0, bin - lobe); k <= std::min(n - 1, bin + lobe); ++k) {
             search[std::size_t(k)] = 0.0;
         }
@@ -149,8 +153,8 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
 
     InterpolatedPeak p1;
     InterpolatedPeak p2;
-    takePeak(p1);
-    takePeak(p2);
+    takePeak(p1, config.expectedLowHz);
+    takePeak(p2, config.expectedHighHz);
     if (!p1.valid || !p2.valid) {
         r.invalidReason = "Could not resolve two tones in the capture";
         return r;
@@ -177,9 +181,9 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
     // ── PEP ─────────────────────────────────────────────────────────────────
     //
     // From the MEASURED amplitudes, not from tone power + 6.02 dB. For a
-    // balanced pair the two agree exactly (that is the §9 reference-convention
+    // balanced pair the two agree exactly (that is the reference-convention
     // test); for an imbalanced pair the envelope peak is A1 + A2 and the
-    // idealisation would be wrong in the direction that flatters the radio.
+    // idealization would be wrong in the direction that flatters the radio.
     const double a1 = dbToAmplitude(r.tone1.powerDb);
     const double a2 = dbToAmplitude(r.tone2.powerDb);
     r.pepDb = 20.0 * std::log10(a1 + a2);
@@ -192,10 +196,10 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
 
     // ── Products ────────────────────────────────────────────────────────────
     const double nyq = sampleRateHz / 2.0;
-    std::vector<int> guardCentres{
-        std::clamp(int(std::lround(r.tone1.freqHz / r.binHz)) + centre, 0, n - 1),
-        std::clamp(int(std::lround(r.tone2.freqHz / r.binHz)) + centre, 0, n - 1),
-        centre,  // DC / LO leakage is not noise either
+    std::vector<int> guardCenters{
+        std::clamp(int(std::lround(r.tone1.freqHz / r.binHz)) + center, 0, n - 1),
+        std::clamp(int(std::lround(r.tone2.freqHz / r.binHz)) + center, 0, n - 1),
+        center,  // DC / LO leakage is not noise either
     };
 
     struct Candidate {
@@ -220,9 +224,9 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
             continue;
         }
         const int predicted = std::clamp(
-            int(std::lround(c.freqHz / r.binHz)) + centre, 1, n - 2);
+            int(std::lround(c.freqHz / r.binHz)) + center, 1, n - 2);
         // Search only the main lobe around the predicted frequency. Wider would
-        // let a neighbouring spur be reported as the product; narrower would
+        // let a neighboring spur be reported as the product; narrower would
         // miss it when the tone estimates carry a fraction of a bin of error.
         const InterpolatedPeak pk =
             interpolatePeak(power, predicted - lobe, predicted + lobe, sampleRateHz);
@@ -239,8 +243,8 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
         prod.dbcPep = pk.powerDb - r.pepDb;
         r.products.push_back(prod);
 
-        guardCentres.push_back(
-            std::clamp(int(std::lround(pk.freqHz / r.binHz)) + centre, 0, n - 1));
+        guardCenters.push_back(
+            std::clamp(int(std::lround(pk.freqHz / r.binHz)) + center, 0, n - 1));
     }
 
     // ── Instrument noise floor ──────────────────────────────────────────────
@@ -250,10 +254,16 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
     // sidelobe structure out of the estimate too, which would otherwise make
     // the floor look band-dependent rather than being a property of the
     // instrument.
-    r.noiseFloorDb = estimateNoiseFloorDb(power, guardCentres, 2 * lobe);
+    r.noiseFloorDb = estimateNoiseFloorDb(power, guardCenters, 2 * lobe);
     for (ImdProduct& prod : r.products) {
         prod.limitedByNoiseFloor =
             (prod.powerDb < r.noiseFloorDb + config.noiseFloorMarginDb);
+    }
+
+    if (std::min(r.tone1.powerDb, r.tone2.powerDb) < r.noiseFloorDb + config.minToneOverFloorDb) {
+        r.products.clear();
+        r.invalidReason = "The two tones were not found in the feedback";
+        return r;
     }
 
     // ── Shoulder and ACPR ───────────────────────────────────────────────────
@@ -282,6 +292,15 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
         r.acprHigh = integrateBand(analyzer, sampleRateHz,
                                    highEdge, highEdge + config.acprBandwidthHz,
                                    toneRefDb, r.pepDb);
+    }
+
+    // A band as weak as the noise it contains is an upper bound, not a level.
+    for (std::optional<BandPower>* band : {&r.shoulderLow, &r.shoulderHigh, &r.acprLow, &r.acprHigh}) {
+        if (*band) {
+            const double bins = ((*band)->highHz - (*band)->lowHz) / r.binHz;
+            const double noiseDb = r.noiseFloorDb + 10.0 * std::log10(bins / analyzer.window().enbwBins);
+            (*band)->limitedByNoiseFloor = (*band)->powerDb < noiseDb + 3.0;
+        }
     }
 
     r.valid = true;

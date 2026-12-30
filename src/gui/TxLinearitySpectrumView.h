@@ -36,9 +36,7 @@ public:
     void setResult(const txlin::LinearityResult& result);
     void clear();
 
-    // Overlay a second, dimmed trace for A/B comparison (SmartSignal off vs
-    // on). Phase 2 drives this; the view supports it now so the Phase 2 change
-    // is a call site rather than a rewrite of the paint code.
+    // A second, dimmed trace: the test without predistortion.
     void setReferenceResult(const txlin::LinearityResult& result);
     void clearReferenceResult();
 
@@ -68,11 +66,11 @@ private:
 
     double m_topDb = 0.0;
     double m_bottomDb = -140.0;
-    // Horizontal span, Hz either side of the two-tone centre. Recomputed from
+    // Horizontal span, Hz either side of the two-tone center. Recomputed from
     // the result so the products always fit with margin, rather than being a
     // fixed span the operator has to zoom.
     double m_spanHz = 20000.0;
-    double m_centreHz = 0.0;
+    double m_centerHz = 0.0;
 };
 
 }  // namespace AetherSDR

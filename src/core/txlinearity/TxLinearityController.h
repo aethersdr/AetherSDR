@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QTimer;
 
@@ -31,7 +32,7 @@ public:
     TxAnalysisWorker(int fftSize, WindowKind window, ImdConfig imd, int targetAverages);
     ~TxAnalysisWorker() override;
 
-    // Producer side, called from the capture thread. Never blocks.
+    // Producer side. Never blocks.
     void submit(CaptureFrame&& frame);
 
 public slots:
@@ -44,6 +45,7 @@ public slots:
 signals:
     void resultReady(const AetherSDR::txlin::LinearityResult& result);
     void progress(int averages, int target);
+    void silentFeedback();
 
 private:
     std::unique_ptr<class TxSpectrumAnalyzer> m_analyzer;
@@ -52,27 +54,16 @@ private:
     int m_fftSize = 0;
     double m_sampleRateHz = 0.0;
     bool m_clippedSinceReset = false;
+    std::vector<std::complex<float>> m_lastFrame;
     CaptureRing<CaptureFrame> m_ring{16};
 };
 
-// Orchestrates one linearity measurement: preflight, key, settle, capture,
-// analyze, unkey.
+// Runs one two-tone measurement: preflight, key, settle, capture, analyze, unkey.
 //
-// The radio-facing operations are injected as callables rather than taken as
-// model pointers. That keeps the whole of `txlinearity` free of RadioModel and
-// TransmitModel — the seam that lets the same controller drive an HPSDR
-// backend later — and it means the run logic can be exercised in a test with
-// two lambdas and no radio.
-//
-// TRANSMIT DISCIPLINE. Constitution Principle VI: every path fails closed.
-// - stopRun() releases the key as its FIRST action, before touching capture,
-//   timers, or state, and is idempotent. It is never the tail of a function
-//   that can return early.
-// - The destructor releases the key too, so an unwind that skips stopRun()
-//   still cannot leave the radio transmitting.
-// - Loss of the capture stream is an immediate abort, not a degraded mode.
-// - The transmit timeout is checked on a timer that depends on nothing except
-//   the clock, so a radio that has gone completely silent is still unkeyed.
+// Radio operations are injected, so this has no RadioModel and the interlocks
+// can be tested without one. Every path fails closed: stopRun() releases the
+// key before anything else and is idempotent, the destructor releases it too,
+// and the time limit depends on nothing but the clock.
 class TxLinearityController : public QObject {
     Q_OBJECT
 
@@ -90,12 +81,17 @@ public:
 
     struct TelemetrySnapshot {
         TxTelemetry telemetry;
-        qint64 lastUpdateMs = 0;
+        // When the radio last sent a transmit meter, on nowMs()'s clock. Empty:
+        // never. Must not be stamped by the reader.
+        std::optional<qint64> lastSampleMs;
     };
 
-    // Returns false if the radio refused; the controller then aborts the run
-    // rather than assuming the key took.
-    using KeyRequest = std::function<bool(bool key)>;
+    // `accepted` false means nothing was keyed; `reason` is shown as is.
+    struct KeyResult {
+        bool accepted = false;
+        QString reason;
+    };
+    using KeyRequest = std::function<KeyResult(bool key)>;
     using TelemetryProvider = std::function<TelemetrySnapshot()>;
 
     explicit TxLinearityController(QObject* parent = nullptr);
@@ -120,8 +116,17 @@ public:
     bool startRun(const RunRequest& request, const RunConfig& config);
     void stopRun(AbortReason reason = AbortReason::OperatorStop);
 
+    // The radio left transmit, or somebody else ended the tune.
+    void noteTransmitEnded();
+
     [[nodiscard]] bool running() const { return m_running; }
     [[nodiscard]] qint64 nowMs() const;
+    [[nodiscard]] qint64 remainingMs() const;
+
+    // For replays and tests: analysis on the calling thread, time from `clock`,
+    // and step() in place of the timer. Set before the first run.
+    void setStepped(std::function<qint64()> clock);
+    void step() { tick(); }
 
 signals:
     void runStateChanged(bool running);
@@ -148,7 +153,10 @@ private:
     bool m_keyed = false;
     bool m_gateOpened = false;
     qint64 m_keyedAtMs = 0;
+    std::uint64_t m_samplesSeen = 0;
+    qint64 m_samplesSeenAtMs = 0;
 
+    std::function<qint64()> m_steppedClock;
     QElapsedTimer m_clock;
     QTimer* m_tick = nullptr;
     QThread m_analysisThread;

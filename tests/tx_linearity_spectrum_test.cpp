@@ -115,7 +115,7 @@ int main()
                 twoTone(std::size_t(kFftSize) * 4, kSampleRate, f, f + 2000.0, amp);
             feed(an, x, 4);
 
-            const int centre = kFftSize / 2;
+            const int center = kFftSize / 2;
             const int predicted = an.freqToBin(f, kSampleRate);
             const InterpolatedPeak pk = interpolatePeak(an.powerSpectrum(),
                                                         predicted - 8, predicted + 8,
@@ -125,7 +125,7 @@ int main()
                       "interpolated tone amplitude is within 0.05 dB");
             checkNear(pk.freqHz, f, binHz * 0.05,
                       "interpolated tone frequency is within 0.05 bins");
-            (void)centre;
+            (void)center;
         }
     }
 

@@ -28,12 +28,16 @@ std::string abortReasonText(AbortReason reason)
 {
     switch (reason) {
     case AbortReason::None:             return "";
-    case AbortReason::TransmitTimeout:  return "Transmit timeout reached";
+    case AbortReason::TransmitTimeout:  return "The test reached its time limit";
     case AbortReason::HighSwr:          return "SWR above the configured limit";
     case AbortReason::PaOverTemp:       return "PA temperature above the configured limit";
     case AbortReason::LowSupplyVoltage: return "Supply voltage below the configured limit";
-    case AbortReason::TelemetryStale:   return "Radio telemetry stopped updating";
-    case AbortReason::CaptureLost:      return "Capture stream lost";
+    case AbortReason::TelemetryStale:   return "The radio's power and SWR meters stopped updating";
+    case AbortReason::CaptureLost:      return "The feedback stream stopped";
+    case AbortReason::FeedbackSilent:
+        return "The feedback receiver delivers only zeros while transmitting, so there is nothing "
+               "to measure. Choose another receiver";
+    case AbortReason::TransmitEnded:    return "The transmission ended before the test did";
     case AbortReason::OperatorStop:     return "Stopped by the operator";
     }
     return "";
@@ -57,7 +61,7 @@ bool TxLinearitySafety::setLimits(const SafetyLimits& limits, bool allowOverride
     }
     m_limits = limits;
     // A zero or negative timeout would mean "no timeout", which is the one
-    // configuration §8 does not allow to exist.
+    // configuration that must not exist.
     m_limits.maxTransmitMs = std::max(1, m_limits.maxTransmitMs);
     m_limits.minCooldownMs = std::max(0, m_limits.minCooldownMs);
     return true;

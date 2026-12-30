@@ -4,20 +4,18 @@
 
 namespace AetherSDR {
 
-// Owned configuration for the TX Linearity Analyzer, per Constitution
-// Principle V: ONE nested JSON object under a single root key
-// ("TxLinearity"), defaulted, read and written as a unit — never scattered as
-// loose flat keys across the shared AppSettings namespace.
+// Configuration of the linearity check: one JSON object under a single root key
+// ("TxLinearity"), read and written as a unit.
 //
 // Shape:
-//   {"daxChannel":int, "toneSpacingHz":double, "tunePowerW":int,
-//    "averages":int, "timeoutSec":int, "window":string, "maxOrder":int}
+//   {"daxChannel":int, "averages":int, "timeoutSec":int, "window":string,
+//    "maxOrder":int}
 //
 // There is no legacy-flat-key migration here because this feature has never
 // shipped: the object is the only shape its settings have ever had.
 //
 // WHAT IS DELIBERATELY ABSENT. The dummy-load / verified-clear confirmation is
-// NOT persisted and must never be added to this object. §8 requires explicit
+// NOT persisted and must never be added to this object. A test requires explicit
 // confirmation before every test transmission and requires it not to be
 // remembered across runs or sessions — the antenna on the other end of the
 // coax is not a preference, it is a fact that can change between one run and
@@ -29,9 +27,7 @@ namespace AetherSDR {
 // limit without an explicit override, so a corrupted or hand-edited stored
 // value cannot quietly widen the transmit window.
 struct TxLinearitySettings {
-    int daxChannel = 1;
-    double toneSpacingHz = 2000.0;
-    int tunePowerW = 10;
+    int daxChannel = 4;   // C-QUAM and WFM start at 1
     int averages = 8;
     int timeoutSec = 10;
     QString window = QStringLiteral("blackman-harris-7");

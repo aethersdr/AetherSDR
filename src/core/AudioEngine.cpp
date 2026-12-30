@@ -10204,6 +10204,9 @@ void AudioEngine::onTxAudioReady()
     // "Waveform CE-SSB" panel shows the exact int16 stream that gets
     // packetised into VITA-49 and sent to the radio.
     emitTxPostChainScopeFromInt16Stereo(data, DEFAULT_SAMPLE_RATE);
+    // The same samples without the scope's throttle, which leaves gaps.
+    m_txLinearityTap->pushStereo(reinterpret_cast<const int16_t*>(data.constData()),
+                                 static_cast<size_t>(data.size()) / (2 * sizeof(int16_t)));
 
     // ── Client-side PC mic level metering (int16) ───────────────────────
     accumulatePcMicMeterInt16Stereo(data);

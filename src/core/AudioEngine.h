@@ -52,6 +52,7 @@ class QThread;
 #include <cstdint>
 #include "core/backends/TxAudioSource.h"
 #include "core/TxStripFacts.h"
+#include "core/txlinearity/TxAudioTap.h"
 
 namespace AetherSDR {
 
@@ -527,6 +528,9 @@ public:
     // user-reorderable chain).  Enable / ceiling persisted via
     // AppSettings under ClientFinalLimiter*.
     ClientFinalLimiter* clientFinalLimiterTx() { return m_clientFinalLimiterTx.get(); }
+
+    // The microphone path after the final limiter, for the linearity check.
+    std::shared_ptr<txlin::TxAudioTap> txLinearityTap() const { return m_txLinearityTap; }
 
     // Test-tone generator at the head of the TX path.  When enabled,
     // overrides mic input with a sine before the user's DSP chain
@@ -1606,6 +1610,7 @@ private:
     // Client-side TX reverb.
     std::unique_ptr<ClientReverb> m_clientReverbTx;
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
+    const std::shared_ptr<txlin::TxAudioTap> m_txLinearityTap{std::make_shared<txlin::TxAudioTap>()};
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
     std::unique_ptr<ClientQuindarTone>  m_clientQuindarTone;

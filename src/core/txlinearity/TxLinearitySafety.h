@@ -21,8 +21,8 @@ namespace AetherSDR::txlin {
 // a radio, without a GUI and without sleeping. Interlocks that can only be
 // tested by transmitting are interlocks that do not get tested.
 //
-// Constitution Principle VI — AetherSDR never transmits without operator
-// intent — is the governing constraint: every path here fails CLOSED. When
+// AetherSDR never transmits without operator intent: every path here fails
+// CLOSED. When
 // intent, telemetry or the capture stream is in any doubt, the answer is "do
 // not key" or "unkey now", never "carry on and see".
 
@@ -114,6 +114,8 @@ enum class AbortReason {
     LowSupplyVoltage,
     TelemetryStale,
     CaptureLost,
+    FeedbackSilent,      // the receiver delivers only zeros
+    TransmitEnded,       // the radio or another control stopped it
     OperatorStop,
 };
 
@@ -129,7 +131,7 @@ public:
     // Apply operator-adjusted limits.
     //
     // The transmit timeout is adjustable DOWNWARD only unless `allowOverride`
-    // is set: a limit that any dialog can quietly raise is not a limit. The
+    // is set: a limit that any view can quietly raise is not a limit. The
     // same rule applies to the cooldown, for the same reason. Returns false
     // (and applies nothing) when the request would loosen a limit without an
     // override, so the caller can tell the operator why rather than silently
@@ -139,7 +141,7 @@ public:
     // ── Dummy-load confirmation ─────────────────────────────────────────────
     //
     // Deliberately session-scoped and single-use: cleared by noteRunStopped()
-    // and never written to AppSettings. §8 requires explicit confirmation
+    // and never written to AppSettings. It takes explicit confirmation
     // before ANY test transmission and requires it not to be remembered across
     // sessions — the antenna on the other end of the coax is not a preference,
     // it is a fact that can change between one run and the next.

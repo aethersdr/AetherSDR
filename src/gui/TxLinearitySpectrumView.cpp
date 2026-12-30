@@ -28,7 +28,7 @@ QString dbcText(double dbc)
 
 TxLinearitySpectrumView::TxLinearitySpectrumView(QWidget* parent) : QWidget(parent)
 {
-    theme::setContainer(this, QStringLiteral("dialog/txLinearity/spectrum"));
+    theme::setContainer(this, QStringLiteral("txLinearity/spectrum"));
     setMinimumSize(420, 240);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAccessibleName(tr("TX linearity spectrum"));
@@ -73,13 +73,13 @@ void TxLinearitySpectrumView::setResult(const txlin::LinearityResult& result)
     m_hasResult = result.valid;
 
     if (m_hasResult) {
-        m_centreHz = 0.5 * (result.tone1.freqHz + result.tone2.freqHz);
+        m_centerHz = 0.5 * (result.tone1.freqHz + result.tone2.freqHz);
         // Fit the widest product with a margin of one more tone spacing, so an
         // order-7 measurement is never cropped and the operator can see that
         // there is nothing beyond it.
         double reach = result.toneSpacingHz * 1.5;
         for (const txlin::ImdProduct& p : result.products) {
-            reach = std::max(reach, std::abs(p.freqHz - m_centreHz) + result.toneSpacingHz);
+            reach = std::max(reach, std::abs(p.freqHz - m_centerHz) + result.toneSpacingHz);
         }
         m_spanHz = std::min(reach, result.sampleRateHz / 2.0);
 
@@ -127,8 +127,8 @@ void TxLinearitySpectrumView::updateAccessibleSummary()
 
 double TxLinearitySpectrumView::freqToX(double hz, const QRectF& plot) const
 {
-    const double lo = m_centreHz - m_spanHz;
-    const double hi = m_centreHz + m_spanHz;
+    const double lo = m_centerHz - m_spanHz;
+    const double hi = m_centerHz + m_spanHz;
     if (hi <= lo) {
         return plot.left();
     }
@@ -171,11 +171,11 @@ void TxLinearitySpectrumView::drawGrid(QPainter& painter, const QRectF& plot) co
         }
     }
 
-    // Frequency gridlines relative to the two-tone centre — the operator thinks
+    // Frequency gridlines relative to the two-tone center — the operator thinks
     // in offsets from the transmission, not in absolute baseband bins.
     const double step = (m_spanHz > 12000.0) ? 5000.0 : ((m_spanHz > 4000.0) ? 2000.0 : 1000.0);
     for (double off = -std::floor(m_spanHz / step) * step; off <= m_spanHz; off += step) {
-        const double x = freqToX(m_centreHz + off, plot);
+        const double x = freqToX(m_centerHz + off, plot);
         painter.setPen(QPen(gridColor, 1.0, Qt::DotLine));
         painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
         painter.setPen(textColor);
@@ -186,7 +186,7 @@ void TxLinearitySpectrumView::drawGrid(QPainter& painter, const QRectF& plot) co
     }
     painter.setPen(textColor);
     painter.drawText(QPointF(plot.left(), plot.bottom() + 2.0 * metrics.height() + 2.0),
-                     tr("kHz from centre"));
+                     tr("kHz from center"));
 }
 
 void TxLinearitySpectrumView::drawTrace(QPainter& painter, const QRectF& plot,
@@ -204,11 +204,11 @@ void TxLinearitySpectrumView::drawTrace(QPainter& painter, const QRectF& plot,
     }
 
     const int n = int(result.spectrumDb.size());
-    const int centre = n / 2;
-    const double loHz = m_centreHz - m_spanHz;
-    const double hiHz = m_centreHz + m_spanHz;
-    const int loBin = std::clamp(int(std::floor(loHz / result.binHz)) + centre, 0, n - 1);
-    const int hiBin = std::clamp(int(std::ceil(hiHz / result.binHz)) + centre, 0, n - 1);
+    const int center = n / 2;
+    const double loHz = m_centerHz - m_spanHz;
+    const double hiHz = m_centerHz + m_spanHz;
+    const int loBin = std::clamp(int(std::floor(loHz / result.binHz)) + center, 0, n - 1);
+    const int hiBin = std::clamp(int(std::ceil(hiHz / result.binHz)) + center, 0, n - 1);
 
     // More bins than pixels: draw the per-pixel MAXIMUM rather than sampling.
     // Sampling would alias a narrow product straight out of the picture, which
@@ -216,7 +216,7 @@ void TxLinearitySpectrumView::drawTrace(QPainter& painter, const QRectF& plot,
     const int columns = std::max(1, int(plot.width()));
     std::vector<double> peak(std::size_t(columns), -1e30);
     for (int k = loBin; k <= hiBin; ++k) {
-        const double hz = double(k - centre) * result.binHz;
+        const double hz = double(k - center) * result.binHz;
         const int col = std::clamp(int(freqToX(hz, plot) - plot.left()), 0, columns - 1);
         peak[std::size_t(col)] = std::max(peak[std::size_t(col)],
                                           double(result.spectrumDb[std::size_t(k)]));

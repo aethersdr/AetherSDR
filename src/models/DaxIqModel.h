@@ -97,12 +97,15 @@ public:
 
     // Feed raw IQ packet from PanadapterStream (main thread → worker thread)
     void feedRawIqPacket(int channel, const QByteArray& rawPayload, int sampleRate);
+    // Packets were lost before the next one fed. Keeps its place in the queue.
+    void noteIqGap(int channel);
 
 signals:
     void streamChanged(int channel);
     void controlRequested(const AetherSDR::AudioStreamRequest& request);
     void iqLevelReady(int channel, float rms);
     void iqSamplesReady(int channel, QVector<float> iqInterleaved, int sampleRate);
+    void iqGap(int channel);
 
 private:
     ReceiveDispatch dispatch(AudioStreamRequest request, const AudioStreamCompletion& completion = {});
@@ -153,6 +156,7 @@ signals:
     // Byte-swapped native-endian float32 IQ; QByteArray so the cross-thread
     // emission only refs the implicitly-shared buffer (no per-packet copy).
     void samplesReady(int channel, QByteArray iqBytes, int sampleRate);
+    void gapReached(int channel);
 
 private:
     int m_pipeFds[DaxIqModel::NUM_CHANNELS]{-1, -1, -1, -1};

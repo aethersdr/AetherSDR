@@ -13238,6 +13238,20 @@ target_link_libraries(tx_linearity_settings_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_linearity_settings_test COMMAND tx_linearity_settings_test)
 set_tests_properties(tx_linearity_settings_test PROPERTIES TIMEOUT 60)
 
+add_executable(tx_linearity_live_test tests/tx_linearity_live_test.cpp)
+target_include_directories(tx_linearity_live_test PRIVATE src tests)
+target_link_libraries(tx_linearity_live_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_live_test COMMAND tx_linearity_live_test)
+set_tests_properties(tx_linearity_live_test PROPERTIES TIMEOUT 120)
+
+# The linearity check through RadioModel, the DAX IQ path and TxController:
+# feedback to figures, the interlocks, and that live mode never keys.
+add_executable(tx_linearity_model_test tests/tx_linearity_model_test.cpp)
+target_include_directories(tx_linearity_model_test PRIVATE src tests)
+target_link_libraries(tx_linearity_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME tx_linearity_model_test COMMAND tx_linearity_model_test)
+set_tests_properties(tx_linearity_model_test PROPERTIES TIMEOUT 120)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
@@ -14327,6 +14341,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    tx_linearity_model_test
     tx_linearity_settings_test
     status_bar_clock_test
     spot_feed_silence_test

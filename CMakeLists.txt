@@ -1044,7 +1044,11 @@ set(CORE_SOURCES
     src/core/txlinearity/TxSpectrumAnalyzer.cpp
     src/core/txlinearity/ImdAnalyzer.cpp
     src/core/txlinearity/TxLinearitySafety.cpp
-    src/core/txlinearity/FlexDaxIqCapture.cpp
+    src/core/txlinearity/TwoToneEnvelope.cpp
+    src/core/txlinearity/ReferenceLimits.cpp
+    src/core/txlinearity/IqStreamCapture.cpp
+    src/core/txlinearity/LiveAnalyzer.cpp
+    src/core/txlinearity/LiveMonitor.cpp
     src/core/txlinearity/TxLinearityController.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
@@ -1430,6 +1434,7 @@ set(MODEL_SOURCES
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
+    src/models/TxLinearityModel.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
@@ -1463,7 +1468,6 @@ add_subdirectory(third_party/QGeoView/lib EXCLUDE_FROM_ALL)
 
 set(GUI_SOURCES
     src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/TxLinearityDialog.cpp
     src/gui/TxLinearitySpectrumView.cpp
     src/gui/MainWindow.cpp
     src/gui/MainWindowHelpers.cpp

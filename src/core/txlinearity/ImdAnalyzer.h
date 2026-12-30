@@ -45,7 +45,15 @@ struct ImdConfig {
     // bins from DC is unmeasurable anyway, since its window skirt wraps.
     int dcNotchBins = 3;
 
-    // Shoulder measurement: a band `shoulderBandwidthHz` wide, centred
+    // Where the tones must be, relative to the capture center, lower first. With
+    // these set, a peak anywhere else (another station, a spur) is not a tone.
+    std::optional<double> expectedLowHz;
+    std::optional<double> expectedHighHz;
+    double toneToleranceHz = 60.0;
+    // A "tone" closer than this to the noise floor is noise.
+    double minToneOverFloorDb = 20.0;
+
+    // Shoulder measurement: a band `shoulderBandwidthHz` wide, centered
     // `shoulderOffsetHz` outside each fundamental. The shoulder is where the
     // IMD skirt plateaus, so it characterises the splatter an adjacent operator
     // actually hears — which the discrete product levels do not.
@@ -65,7 +73,7 @@ struct ImdConfig {
     bool measureAcpr = true;
 };
 
-// Run the full reference-free (Phase 1) measurement.
+// Run the full reference-free measurement.
 //
 // `clipped` is the capture path's overload verdict, carried through so the
 // result records that the numbers came from a saturated capture even though
@@ -81,7 +89,7 @@ LinearityResult measureTwoTone(const TxSpectrumAnalyzer& analyzer,
                                const ImdConfig& config,
                                bool clipped);
 
-// Integrated power over [lowHz, highHz] of a DC-centred power spectrum,
+// Integrated power over [lowHz, highHz] of a DC-centered power spectrum,
 // expressed against both reference conventions.
 //
 // Exposed because the UI marks these bands on the plot and must integrate

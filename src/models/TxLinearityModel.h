@@ -1,0 +1,206 @@
+#pragma once
+
+#include "core/txlinearity/IqStreamCapture.h"
+#include "core/txlinearity/LiveMonitor.h"
+#include "core/txlinearity/ReferenceLimits.h"
+#include "core/txlinearity/TxLinearityController.h"
+
+#include <QHash>
+#include <QMetaObject>
+#include <QObject>
+#include <QPointer>
+#include <QString>
+#include <QStringList>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace AetherSDR {
+
+class BandPlanManager;
+class DaxIqChannelLease;
+class PanadapterModel;
+class RadioModel;
+class TxController;
+
+// The transmit linearity check. One instance, owned by MainWindow; every view
+// shows the same state.
+//
+// Live (the default) measures the operator's own signal while they transmit.
+// It cannot key: LiveMonitor only receives samples. The two-tone test is the
+// diagnostic and the only thing here that transmits, through a TxController,
+// one confirmed click at a time.
+class TxLinearityModel : public QObject
+{
+    Q_OBJECT
+public:
+    // ── Feedback: hearing the radio's own output ───────────────────────────
+    enum class FeedbackState {
+        Unsupported,   // this radio offers no receiver feedback
+        NotSetUp,
+        Connecting,
+        Connected,
+    };
+    struct FeedbackChoice {
+        QString panId;
+        QString label;       // "ANT1, 14.200 MHz"
+        QString antenna;
+        bool transmitAntenna{false};
+        QString blocked;     // why it cannot be chosen, or empty
+    };
+    struct Feedback {
+        FeedbackState state{FeedbackState::Unsupported};
+        QString text;        // one line for the operator
+        QString antenna;
+        int sampleRateHz{0};
+    };
+
+    // ── Two-tone test ──────────────────────────────────────────────────────
+    enum class TestState { Unavailable, SettingUp, CoolingDown, Ready, Running, Finished };
+    struct SetupStep {
+        QString text;
+        bool done{false};
+    };
+    struct CorrectionState {   // the radio's own predistortion
+        bool available{false};
+        bool enabled{false};
+        bool applied{false};   // the radio reports it is acting on the signal
+        QString text;
+    };
+    struct TestResult {
+        txlin::LinearityResult measurement;
+        txlin::LimitCheck limits;
+        CorrectionState correction;
+        QString conditions;    // what must match for two results to be compared
+        qint64 measuredAtMs{0};
+    };
+    struct Comparison {
+        bool valid{false};
+        QString reason;        // why there is no comparison
+        // On minus off at the stronger side; negative is an improvement.
+        std::optional<double> imd3Db;
+        std::optional<double> imd5Db;
+        std::optional<double> imd7Db;
+    };
+    struct Diagnostic {
+        TestState state{TestState::Unavailable};
+        QString reason;            // unavailable, refused or aborted: why
+        QList<SetupStep> steps;
+        QStringList warnings;
+        qint64 remainingMs{0};     // of the key-down limit
+        qint64 limitMs{0};
+        qint64 cooldownMs{0};
+        int averages{0};
+        int targetAverages{0};
+        int tunePower{0};          // the radio's Tune power, percent
+        CorrectionState correction;
+        std::optional<TestResult> latest;
+        std::optional<TestResult> correctionOff;
+        std::optional<TestResult> correctionOn;
+        Comparison comparison;
+    };
+
+    explicit TxLinearityModel(RadioModel& radio, QObject* parent = nullptr);
+    ~TxLinearityModel() override;
+
+    void setAudioTap(std::shared_ptr<txlin::TxAudioTap> tap) { m_monitor.setAudioTap(std::move(tap)); }
+    void setBandPlan(const BandPlanManager* bandPlan) { m_bandPlan = bandPlan; }
+    // Whether the computer's microphone chain is what the radio transmits.
+    void setAetherTxInPath(std::function<bool()> inPath) { m_aetherTxInPath = std::move(inPath); }
+
+    // Nothing is computed and no radio stream is held unless a view is visible.
+    void setViewVisible(QObject* view, bool visible);
+    [[nodiscard]] bool active() const { return !m_views.isEmpty(); }
+
+    [[nodiscard]] const txlin::LiveSnapshot& live() const { return *m_live; }
+    [[nodiscard]] const Feedback& feedback() const { return m_feedback; }
+    [[nodiscard]] QList<FeedbackChoice> feedbackChoices() const;
+    // The operator's choice. Kept until disconnected, the antenna changes or
+    // the radio goes; the stream itself is held only while a view is visible.
+    bool connectFeedback(const QString& panId);
+    void disconnectFeedback();
+
+    [[nodiscard]] const Diagnostic& diagnostic() const { return m_diagnostic; }
+    [[nodiscard]] bool loadConfirmed() const { return m_controller.safety().dummyLoadConfirmed(); }
+    void setLoadConfirmed(bool confirmed);
+    // Keys the transmitter. Call it from the operator's click only.
+    bool startTwoToneTest();
+    void stopTwoToneTest();
+    void clearTestResults();
+    bool setCorrectionEnabled(bool on);
+
+    // For replays and tests: no thread and no timer, time from `clock` (epoch
+    // ms), one step() per picture. See tests/TxLinearityReplay.h.
+    void setStepped(std::function<qint64()> clock);
+    void step(double elapsedSec);
+    [[nodiscard]] txlin::LiveMonitor& monitor() { return m_monitor; }
+
+signals:
+    void liveChanged();         // up to 30 times a second while active
+    void feedbackChanged();
+    void diagnosticChanged();
+
+private:
+    struct FeedbackTarget {
+        QString panId;
+        QString antenna;
+        int channel{0};
+        int previousRate{0};
+    };
+
+    void refresh();
+    void updateActivity();
+    [[nodiscard]] int freeChannel() const;
+    bool acquireFeedback();
+    void makeLease();
+    void discardLease();
+    void releaseFeedback();
+    void dropFeedback(const QString& why);
+    void setFeedback(FeedbackState state, const QString& text);
+    void onFeedbackIq(const QVector<float>& iq, int rate);
+    void updateLiveConfig();
+    void updateKeyed();
+    [[nodiscard]] QString liveUnavailable() const;
+    [[nodiscard]] std::optional<txlin::LivePassband> passband(bool audio) const;
+    [[nodiscard]] QString conditions() const;
+    [[nodiscard]] CorrectionState correctionState() const;
+    void updateDiagnostic();
+    [[nodiscard]] QString testUnavailable() const;
+    bool toneFrequencies(double& lowHz, double& highHz) const;
+    txlin::TxLinearityController::KeyResult key(bool on);
+    [[nodiscard]] txlin::TxLinearityController::TelemetrySnapshot telemetry() const;
+    void onResult(const txlin::LinearityResult& result);
+    void updateComparison();
+    [[nodiscard]] qint64 epochMs() const;
+
+    RadioModel& m_radio;
+    const BandPlanManager* m_bandPlan{nullptr};
+    std::function<qint64()> m_clock;
+    QHash<QObject*, QMetaObject::Connection> m_views;
+    std::function<bool()> m_aetherTxInPath;
+
+    txlin::LiveMonitor m_monitor;
+    std::shared_ptr<const txlin::LiveSnapshot> m_live;
+    txlin::LiveConfig m_liveConfig;
+
+    Feedback m_feedback;
+    std::optional<FeedbackTarget> m_target;
+    std::unique_ptr<DaxIqChannelLease> m_lease;
+    QPointer<PanadapterModel> m_feedbackPan;
+    QMetaObject::Connection m_panAntennaConn;
+
+    std::unique_ptr<txlin::IqStreamCapture> m_capture;
+    txlin::TxLinearityController m_controller;
+    std::shared_ptr<TxController> m_txController;
+    bool m_keyedByUs{false};
+    QString m_previousTuneMode;
+    QString m_refusal;
+    QString m_radioRefusal;
+    QString m_runConditions;
+    CorrectionState m_runCorrection;
+    Diagnostic m_diagnostic;
+    QTimer* m_countdown{nullptr};
+};
+
+} // namespace AetherSDR

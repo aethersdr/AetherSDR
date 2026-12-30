@@ -37,7 +37,7 @@ constexpr std::array<double, 4> kBh4{0.35875, 0.48829, 0.14128, 0.01168};
 
 // 7-term minimum-sidelobe extension of the same family. ~-92 dB peak sidelobe
 // with a far-sidelobe rolloff steep enough that a tone 60 dB down is not
-// contaminated by the neighbouring tone's skirt at the IMD3 offsets.
+// contaminated by the neighboring tone's skirt at the IMD3 offsets.
 constexpr std::array<double, 7> kBh7{0.27105140069342,
                                      0.43329793923448,
                                      0.21812299954311,

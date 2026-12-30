@@ -5,7 +5,7 @@
 // TxLinearitySafety is therefore clock-injected and Qt-free so every rule here
 // runs in CI with no radio, no GUI and no sleeping.
 //
-// Constitution Principle VI is the standard being enforced: every path fails
+// The standard being enforced: every path fails
 // CLOSED. Where a test below asserts a refusal, the interesting property is not
 // that the refusal happens but that it happens when data is MISSING — no band
 // plan, no telemetry, no confirmation — rather than only when data says "no".

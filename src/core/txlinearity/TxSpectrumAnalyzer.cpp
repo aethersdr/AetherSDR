@@ -1,5 +1,7 @@
 #include "TxSpectrumAnalyzer.h"
 
+#include "core/dsp/FftwPlannerLock.h"
+
 #include <fftw3.h>
 
 #include <algorithm>
@@ -24,6 +26,7 @@ TxSpectrumAnalyzer::TxSpectrumAnalyzer(int fftSize, WindowKind window)
     // the buffers during planning and costs a noticeable pause; the analyzer
     // runs a handful of 16k transforms per capture, so ESTIMATE is the right
     // trade and matches Hl2Spectrum.
+    const auto planner = fftwPlannerLock();
     m_plan = fftw_plan_dft_1d(m_fftSize, in, out, FFTW_FORWARD, FFTW_ESTIMATE);
     m_avg.assign(std::size_t(m_fftSize), 0.0);
 }
@@ -31,6 +34,7 @@ TxSpectrumAnalyzer::TxSpectrumAnalyzer(int fftSize, WindowKind window)
 TxSpectrumAnalyzer::~TxSpectrumAnalyzer()
 {
     if (m_plan != nullptr) {
+        const auto planner = fftwPlannerLock();
         fftw_destroy_plan(static_cast<fftw_plan>(m_plan));
     }
     if (m_in != nullptr) {
@@ -118,17 +122,17 @@ void TxSpectrumAnalyzer::toDb(std::vector<float>& out, float floorDb) const
     }
 }
 
-InterpolatedPeak interpolatePeak(const std::vector<double>& powerDcCentred,
+InterpolatedPeak interpolatePeak(const std::vector<double>& powerDcCentered,
                                  int loBin, int hiBin,
                                  double sampleRateHz)
 {
     InterpolatedPeak peak;
-    const int n = int(powerDcCentred.size());
+    const int n = int(powerDcCentered.size());
     if (n < 4 || sampleRateHz <= 0.0) {
         return peak;
     }
 
-    // The interpolation needs a neighbour either side, so the search never
+    // The interpolation needs a neighbor either side, so the search never
     // returns an edge bin. A tone sitting against the capture-band edge is not
     // measurable anyway — the window skirt runs off the end of the spectrum.
     const int lo = std::max(loBin, 1);
@@ -139,20 +143,20 @@ InterpolatedPeak interpolatePeak(const std::vector<double>& powerDcCentred,
 
     int best = lo;
     for (int k = lo; k <= hi; ++k) {
-        if (powerDcCentred[std::size_t(k)] > powerDcCentred[std::size_t(best)]) {
+        if (powerDcCentered[std::size_t(k)] > powerDcCentered[std::size_t(best)]) {
             best = k;
         }
     }
-    if (powerDcCentred[std::size_t(best)] <= 0.0) {
+    if (powerDcCentered[std::size_t(best)] <= 0.0) {
         return peak;
     }
 
-    const double alpha = 10.0 * std::log10(std::max(powerDcCentred[std::size_t(best - 1)], 1e-300));
-    const double beta  = 10.0 * std::log10(std::max(powerDcCentred[std::size_t(best)],     1e-300));
-    const double gamma = 10.0 * std::log10(std::max(powerDcCentred[std::size_t(best + 1)], 1e-300));
+    const double alpha = 10.0 * std::log10(std::max(powerDcCentered[std::size_t(best - 1)], 1e-300));
+    const double beta  = 10.0 * std::log10(std::max(powerDcCentered[std::size_t(best)],     1e-300));
+    const double gamma = 10.0 * std::log10(std::max(powerDcCentered[std::size_t(best + 1)], 1e-300));
 
     // Standard three-point parabolic vertex. The denominator vanishes only for
-    // three collinear points (a flat or perfectly linear neighbourhood), which
+    // three collinear points (a flat or perfectly linear neighborhood), which
     // is not a peak at all — fall back to the raw bin rather than dividing by
     // something near zero and reporting a wild offset.
     const double denom = alpha - 2.0 * beta + gamma;

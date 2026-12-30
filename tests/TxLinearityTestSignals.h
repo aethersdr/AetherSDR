@@ -45,7 +45,7 @@ namespace txlin_test {
 // `coeff[i][m]` is the coefficient for order 2i+1 at memory tap m. Depth 1
 // (m == 0 only) is the memoryless case, which is the only one with the closed
 // form above — deeper memory is supported so the generator can exercise the
-// Phase 3 model fit, but its IMD levels are frequency-dependent and are not
+// a later model fit, but its IMD levels are frequency-dependent and are not
 // asserted analytically.
 class MemoryPolynomialPa {
 public:
@@ -125,7 +125,7 @@ private:
 
 // Two complex baseband tones of equal amplitude `amp`, at f1 and f2 Hz.
 //
-// Frequencies are NOT snapped to bin centres and callers are encouraged to keep
+// Frequencies are NOT snapped to bin centers and callers are encouraged to keep
 // them off-bin: an on-bin tone is the easy case for both the peak interpolator
 // and the leakage floor, so a test that only ever uses on-bin tones passes
 // while the instrument is wrong about every real signal.
@@ -168,6 +168,48 @@ toFloat(const std::vector<std::complex<double>>& x, std::size_t offset, std::siz
         out[i] = std::complex<float>(float(x[offset + i].real()), float(x[offset + i].imag()));
     }
     return out;
+}
+
+// Something shaped like speech with an exactly known bandwidth: a flat comb of
+// tones from lowHz to highHz with random phases, three syllables a second, in
+// words of 0.9 s with 0.35 s of true silence between them.
+inline std::vector<std::complex<double>> voiceLike(std::size_t n, double sampleRate, double lowHz,
+                                                   double highHz, double rms, unsigned seed)
+{
+    constexpr double kSpacing = 37.0;
+    std::mt19937 rng(seed);
+    std::vector<std::complex<double>> x(n);
+    int tones = 0;
+    for (double f = lowHz; f <= highHz; f += kSpacing) {
+        const double phase = double(rng()) / double(rng.max()) * 2.0 * std::numbers::pi;
+        std::complex<double> rotor = std::polar(1.0, phase);
+        const std::complex<double> step = std::polar(1.0, 2.0 * std::numbers::pi * f / sampleRate);
+        for (std::complex<double>& s : x) {
+            s += rotor;
+            rotor *= step;
+        }
+        ++tones;
+    }
+    const double scale = rms / std::sqrt(double(tones));
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = double(i) / sampleRate;
+        const double inWord = std::fmod(t, 1.25);
+        double gate = 0.0;
+        if (inWord < 0.9) {
+            const double edge = std::min(inWord, 0.9 - inWord) / 0.03;
+            gate = edge >= 1.0 ? 1.0 : 0.5 - 0.5 * std::cos(std::numbers::pi * edge);
+        }
+        x[i] *= scale * gate * (0.6 - 0.4 * std::cos(2.0 * std::numbers::pi * 3.0 * t));
+    }
+    return x;
+}
+
+inline void addSignal(std::vector<std::complex<double>>& x,
+                      const std::vector<std::complex<double>>& other)
+{
+    for (std::size_t i = 0; i < std::min(x.size(), other.size()); ++i) {
+        x[i] += other[i];
+    }
 }
 
 }  // namespace txlin_test

@@ -26,12 +26,12 @@ namespace AetherSDR::txlin {
 // does NOT reduce window leakage, which is coherent — that is the window's job
 // and the reason for the default in SpectrumWindow.h.
 //
-// SCALING. accumulate() stores mean |X[k]/sum(w)|^2. With that normalisation:
+// SCALING. accumulate() stores mean |X[k]/sum(w)|^2. With that normalization:
 //   - a complex exponential of amplitude A peaks at |S[k]|^2 = A^2, so a tone's
 //     power reads directly off the peak bin;
 //   - integrated band power is sum_{k in band} |S[k]|^2 / enbwBins, which is
 //     correct for tones and for noise alike (see AnalysisWindow).
-// The capture path delivers IQ normalised to a full-scale magnitude of 1.0, so
+// The capture path delivers IQ normalized to a full-scale magnitude of 1.0, so
 // everything downstream is dBFS and every published figure is a ratio of two of
 // them.
 //
@@ -71,10 +71,10 @@ public:
         return (fftSize > 0) ? sampleRateHz / double(fftSize) : 0.0;
     }
 
-    // Baseband frequency of a DC-centred bin index, in Hz (negative below DC).
+    // Baseband frequency of a DC-centered bin index, in Hz (negative below DC).
     [[nodiscard]] double binFreqHz(int index, double sampleRateHz) const;
 
-    // Nearest DC-centred bin index to a baseband frequency. Clamped into range;
+    // Nearest DC-centered bin index to a baseband frequency. Clamped into range;
     // callers that care about out-of-range must check the frequency themselves.
     [[nodiscard]] int freqToBin(double freqHz, double sampleRateHz) const;
 
@@ -87,7 +87,7 @@ private:
     int m_fftSize = 0;
     AnalysisWindow m_window;
     int m_averages = 0;
-    std::vector<double> m_avg;   // DC-centred mean |S[k]|^2
+    std::vector<double> m_avg;   // DC-centered mean |S[k]|^2
 
     void* m_in = nullptr;    // fftw_complex[m_fftSize]
     void* m_out = nullptr;   // fftw_complex[m_fftSize]
@@ -105,7 +105,7 @@ struct InterpolatedPeak {
     double deltaBins = 0.0;
 };
 
-// Locate the largest bin within [loBin, hiBin] of a DC-centred power spectrum
+// Locate the largest bin within [loBin, hiBin] of a DC-centered power spectrum
 // and refine it by parabolic interpolation on the dB magnitudes.
 //
 // Parabolic-on-log is the right estimator for a tone under a smooth cosine-sum
@@ -117,7 +117,7 @@ struct InterpolatedPeak {
 // figure. (Jacobsen's complex three-point estimator is more accurate for
 // frequency alone but needs the complex spectrum, which averaging has already
 // discarded; amplitude is what the dBc numbers actually depend on.)
-InterpolatedPeak interpolatePeak(const std::vector<double>& powerDcCentred,
+InterpolatedPeak interpolatePeak(const std::vector<double>& powerDcCentered,
                                  int loBin, int hiBin,
                                  double sampleRateHz);
 

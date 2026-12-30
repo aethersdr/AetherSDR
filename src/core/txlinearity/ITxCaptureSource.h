@@ -9,41 +9,14 @@
 
 namespace AetherSDR::txlin {
 
-// The seam between "where the observed TX signal comes from" and "what is
-// measured on it".
-//
-// This is the most consequential design decision in the feature, because the
-// analyzer is the measurement half of a digital-predistortion loop and the
-// correction half arrives later on a different backend. Everything above this
-// interface is arithmetic on complex samples and knows nothing about
-// FlexRadio, VITA-49, DAX, Metis or Qt. Everything below it is one radio's
-// plumbing. Get the seam right and the HL2 DPD work is additive; get it wrong
-// and the DSP gets rewritten, which is the one part that must not be.
-//
-// hasReferenceChannel() is the capability that gates the whole downstream
-// pipeline:
-//
-//   false — FlexRadio. DAX IQ is unidirectional: it streams IQ from radio to
-//           host and there is no API to send IQ back. The only inbound path is
-//           the TX Audio stream, which carries audio, and an SSB modulator
-//           derives phase from amplitude via Hilbert transform, so an arbitrary
-//           complex correction cannot be expressed in it at all. Phase 1 is
-//           therefore reference-free: spectrum, IMD products, shoulders, ACPR.
-//           Phase 2 recovers an envelope by SYNTHESISING the reference from a
-//           known two-tone stimulus (valid for that stimulus only).
-//
-//   true  — HPSDR / Hermes-Lite 2. The radio supplies both the DAC reference
-//           stream and the RF feedback stream, which enables true AM-AM/AM-PM
-//           and, eventually, correction.
-//
-// Consumers must degrade — not crash, and above all not fabricate — when
-// CaptureFrame::reference is disengaged.
+// The seam between where the observed transmit signal comes from and what is
+// measured on it. Above it is arithmetic on complex samples, below it one
+// radio's plumbing. hasReferenceChannel() says whether the radio also supplies
+// its own ideal transmit signal; without it a consumer must not invent one.
 class ITxCaptureSource {
 public:
     using FrameCallback = std::function<void(const CaptureFrame&)>;
-    // Terminal failure of the capture path. The controller treats any call to
-    // this as an immediate abort, because a keyed radio whose analysis thread
-    // has stopped receiving is the exact situation §8 exists to prevent.
+    // The capture path failed for good. The controller unkeys at once.
     using ErrorCallback = std::function<void(const std::string& reason)>;
 
     virtual ~ITxCaptureSource() = default;
@@ -71,6 +44,10 @@ public:
     // during transmit — a future HPSDR feedback stream, or a file replay in a
     // test — has nothing to gate.
     virtual void setGateOpen(bool open) { (void)open; }
+
+    // Samples that have arrived since construction, whatever the gate says. The
+    // controller watches it while keyed.
+    [[nodiscard]] virtual std::uint64_t samplesReceived() const = 0;
 };
 
 // ── Overload detection ──────────────────────────────────────────────────────

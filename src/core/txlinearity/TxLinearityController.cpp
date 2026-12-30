@@ -1,5 +1,6 @@
 #include "TxLinearityController.h"
 
+#include "TwoToneEnvelope.h"
 #include "TxSpectrumAnalyzer.h"
 #include "core/LogManager.h"
 
@@ -9,10 +10,12 @@
 namespace AetherSDR::txlin {
 namespace {
 
-// Interlock evaluation cadence. Fast enough that the hard timeout is honoured
+// Interlock evaluation cadence. Fast enough that the hard timeout is honored
 // to within a tick, slow enough to be free. Deliberately independent of the
 // telemetry arrival rate — see the header.
 constexpr int kTickMs = 100;
+// IQ arrives every few milliseconds, so half a second without any is a fault.
+constexpr qint64 kCaptureStallMs = 500;
 
 }  // namespace
 
@@ -62,9 +65,14 @@ void TxAnalysisWorker::drain()
             m_clippedSinceReset = false;
         }
         m_sampleRateHz = frame.sampleRateHz;
+        if (frame.silent) {
+            emit silentFeedback();
+            return;
+        }
         m_clippedSinceReset = m_clippedSinceReset || frame.clipped;
         if (m_analyzer->accumulate(frame.feedback)) {
             any = true;
+            m_lastFrame = std::move(frame.feedback);
         }
     }
     if (!any) {
@@ -76,8 +84,12 @@ void TxAnalysisWorker::drain()
         return;
     }
 
-    const LinearityResult result =
+    LinearityResult result =
         measureTwoTone(*m_analyzer, m_sampleRateHz, m_imd, m_clippedSinceReset);
+    if (result.valid) {
+        result.envelope = measureEnvelope(m_lastFrame, m_sampleRateHz, result.tone1.freqHz,
+                                          result.tone2.freqHz);
+    }
     emit resultReady(result);
 }
 
@@ -104,7 +116,26 @@ TxLinearityController::~TxLinearityController()
 
 qint64 TxLinearityController::nowMs() const
 {
-    return m_clock.elapsed();
+    return m_steppedClock ? m_steppedClock() : m_clock.elapsed();
+}
+
+qint64 TxLinearityController::remainingMs() const
+{
+    return m_running ? std::max<qint64>(0, qint64(m_safety.limits().maxTransmitMs)
+                                               - m_safety.transmitElapsedMs(nowMs()))
+                     : 0;
+}
+
+void TxLinearityController::setStepped(std::function<qint64()> clock)
+{
+    m_steppedClock = std::move(clock);
+}
+
+void TxLinearityController::noteTransmitEnded()
+{
+    if (m_running) {
+        stopRun(AbortReason::TransmitEnded);
+    }
 }
 
 void TxLinearityController::setCaptureSource(ITxCaptureSource* source)
@@ -135,7 +166,7 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
         emit refused(QString::fromStdString(pre.message), warnings);
         return false;
     }
-    if (m_source == nullptr || m_keyRequest == nullptr) {
+    if (m_source == nullptr || m_keyRequest == nullptr || m_telemetry == nullptr) {
         emit refused(QStringLiteral("The analyzer is not wired to a radio"), {});
         return false;
     }
@@ -146,18 +177,28 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
     // and there is nothing to unwind.
     m_worker = new TxAnalysisWorker(config.capture.frameSamples, config.window,
                                     config.imd, config.targetAverages);
-    m_worker->moveToThread(&m_analysisThread);
-    connect(&m_analysisThread, &QThread::finished, m_worker, &QObject::deleteLater);
-    // The run ends the moment it has the averages it asked for. Publishing the
-    // result and then continuing to transmit would be a longer emission than
-    // the measurement needs, which §8 has no interest in permitting.
+    TxAnalysisWorker* const worker = m_worker;
+    if (!m_steppedClock) {
+        m_worker->moveToThread(&m_analysisThread);
+        connect(&m_analysisThread, &QThread::finished, m_worker, &QObject::deleteLater);
+    }
+    // A result still queued when a run is aborted belongs to nobody.
     connect(m_worker, &TxAnalysisWorker::resultReady, this,
-            [this](const LinearityResult& result) {
-                emit resultReady(result);
-                stopRun(AbortReason::None);
+            [this, worker](const LinearityResult& result) {
+                if (m_running && worker == m_worker) {
+                    stopRun(AbortReason::None);
+                    emit resultReady(result);
+                }
             });
+    connect(m_worker, &TxAnalysisWorker::silentFeedback, this, [this, worker] {
+        if (m_running && worker == m_worker) {
+            stopRun(AbortReason::FeedbackSilent);
+        }
+    });
     connect(m_worker, &TxAnalysisWorker::progress, this, &TxLinearityController::progress);
-    m_analysisThread.start();
+    if (!m_steppedClock) {
+        m_analysisThread.start();
+    }
 
     m_source->setFrameCallback([this](const CaptureFrame& frame) {
         // Runs on the thread delivering IQ. Copy into the ring and return: no
@@ -184,17 +225,23 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
 
     // Key LAST, once every non-transmitting prerequisite has succeeded. A
     // failure after this point unkeys; a failure before it never keyed.
-    if (!m_keyRequest(true)) {
+    const KeyResult key = m_keyRequest(true);
+    if (!key.accepted) {
         teardown();
-        emit refused(QStringLiteral("The radio refused the transmit request"), {});
+        emit refused(key.reason.isEmpty() ? QStringLiteral("The radio refused to transmit")
+                                          : key.reason, {});
         return false;
     }
     m_keyed = true;
     m_keyedAtMs = nowMs();
     m_gateOpened = false;
     m_running = true;
+    m_samplesSeen = m_source->samplesReceived();
+    m_samplesSeenAtMs = m_keyedAtMs;
     m_safety.noteRunStarted(m_keyedAtMs);
-    m_tick->start();
+    if (!m_steppedClock) {
+        m_tick->start();
+    }
 
     qCInfo(lcTransmit) << "TxLinearityController: run started, timeout"
                        << m_safety.limits().maxTransmitMs << "ms, target averages"
@@ -254,6 +301,8 @@ void TxLinearityController::teardown()
     if (m_analysisThread.isRunning()) {
         m_analysisThread.quit();
         m_analysisThread.wait();
+    } else if (m_worker != nullptr) {
+        m_worker->deleteLater();
     }
     m_worker = nullptr;   // deleteLater'd by the thread's finished signal
     m_gateOpened = false;
@@ -274,7 +323,7 @@ void TxLinearityController::tick()
     if (!m_gateOpened && (now - m_keyedAtMs) >= qint64(m_config.capture.settleMsAfterKey)) {
         m_gateOpened = true;
         if (m_worker != nullptr) {
-            QMetaObject::invokeMethod(m_worker, "resetAverages", Qt::QueuedConnection);
+            QMetaObject::invokeMethod(m_worker, "resetAverages");
         }
         m_source->setGateOpen(true);
         emit progress(0, m_config.targetAverages);
@@ -294,24 +343,24 @@ void TxLinearityController::tick()
 
     // Interlocks. The timeout inside evaluate() depends on nothing but the
     // clock, so it fires even with no telemetry at all.
-    TelemetrySnapshot snap;
-    if (m_telemetry != nullptr) {
-        snap = m_telemetry();
-    } else {
-        // No telemetry provider wired is not permission to transmit blind: keep
-        // the stamp current so only the timeout governs, and log it once at
-        // start rather than aborting a run the operator explicitly asked for on
-        // a radio that publishes no meters.
-        snap.lastUpdateMs = now;
+    const TelemetrySnapshot snap = m_telemetry();
+    // Transmit meters may start only after key-down, so age counts from there.
+    const qint64 lastSample = std::max(snap.lastSampleMs.value_or(m_keyedAtMs), m_keyedAtMs);
+    AbortReason reason = m_safety.evaluate(now, snap.telemetry, lastSample);
+    const std::uint64_t samples = m_source->samplesReceived();
+    if (samples != m_samplesSeen) {
+        m_samplesSeen = samples;
+        m_samplesSeenAtMs = now;
+    } else if (reason == AbortReason::None && now - m_samplesSeenAtMs >= kCaptureStallMs) {
+        reason = AbortReason::CaptureLost;
     }
-    const AbortReason reason = m_safety.evaluate(now, snap.telemetry, snap.lastUpdateMs);
     if (reason != AbortReason::None) {
         stopRun(reason);
         return;
     }
 
     if (m_worker != nullptr && m_gateOpened) {
-        QMetaObject::invokeMethod(m_worker, "drain", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_worker, "drain");
     }
 }
 

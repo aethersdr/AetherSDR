@@ -1,4 +1,4 @@
-// TX Linearity Analyzer — owned-config-object tests (Constitution Principle V).
+// TX Linearity Analyzer — owned-config-object tests.
 //
 // The analyzer's settings are one nested JSON object under a single root key,
 // so this proves the three properties that shape buys you and a flat namespace
@@ -9,7 +9,7 @@
 //
 // The range clamp is load-bearing beyond tidiness: `timeoutSec` feeds a
 // transmit interlock, so a stored value that is zero, negative or larger than
-// the §8 ceiling must not survive being read back.
+// the 10 s ceiling must not survive being read back.
 
 #include "TestSettingsProfile.h"
 
@@ -20,7 +20,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
-#include <cmath>
 #include <cstdio>
 
 using namespace AetherSDR;
@@ -56,9 +55,7 @@ int main(int argc, char** argv)
     // ── Absent: the compiled-in defaults ARE the answer ─────────────────────
     {
         const TxLinearitySettings s = TxLinearitySettings::load();
-        check(s.daxChannel == 1, "default DAX channel");
-        check(std::abs(s.toneSpacingHz - 2000.0) < 1e-9, "default tone spacing");
-        check(s.tunePowerW == 10, "default tune power");
+        check(s.daxChannel == 4, "default DAX channel");
         check(s.averages == 8, "default averages");
         check(s.timeoutSec == 10, "default transmit timeout");
         check(s.maxOrder == 7, "default highest order");
@@ -70,8 +67,6 @@ int main(int argc, char** argv)
     {
         TxLinearitySettings out;
         out.daxChannel = 3;
-        out.toneSpacingHz = 1500.0;
-        out.tunePowerW = 25;
         out.averages = 16;
         out.timeoutSec = 4;
         out.window = QStringLiteral("blackman-harris-4");
@@ -80,14 +75,12 @@ int main(int argc, char** argv)
 
         const TxLinearitySettings back = TxLinearitySettings::load();
         check(back.daxChannel == 3, "DAX channel round-trips");
-        check(std::abs(back.toneSpacingHz - 1500.0) < 1e-9, "tone spacing round-trips");
-        check(back.tunePowerW == 25, "tune power round-trips");
         check(back.averages == 16, "averages round-trip");
         check(back.timeoutSec == 4, "timeout round-trips");
         check(back.window == QStringLiteral("blackman-harris-4"), "window round-trips");
         check(back.maxOrder == 5, "highest order round-trips");
 
-        // ONE key, not seven. This is the property Principle V is actually
+        // ONE key, not five. This is the property the object is actually
         // about — asserting it here stops a later change quietly re-scattering
         // the config back across the shared namespace.
         check(!AppSettings::instance()
@@ -134,8 +127,6 @@ int main(int argc, char** argv)
     {
         QJsonObject wild;
         wild["daxChannel"] = 99;
-        wild["toneSpacingHz"] = 1.0e9;
-        wild["tunePowerW"] = -5;
         wild["averages"] = 100000;
         wild["timeoutSec"] = 3600;   // an hour of continuous two-tone
         wild["maxOrder"] = 4;        // even orders are not measured here
@@ -144,8 +135,6 @@ int main(int argc, char** argv)
 
         const TxLinearitySettings s = TxLinearitySettings::load();
         check(s.daxChannel >= 1 && s.daxChannel <= 4, "DAX channel is clamped to the radio's four");
-        check(s.toneSpacingHz <= 10000.0, "tone spacing is clamped");
-        check(s.tunePowerW >= 1, "tune power is clamped above zero");
         check(s.averages <= 64, "averages are clamped");
         // The one that matters: a stored timeout can never widen the interlock.
         check(s.timeoutSec >= 1 && s.timeoutSec <= 10,
@@ -163,7 +152,7 @@ int main(int argc, char** argv)
 
         const TxLinearitySettings s = TxLinearitySettings::load();
         check(s.averages == 8 && s.timeoutSec == 10,
-              "a corrupt document yields the defaults rather than breaking the dialog");
+              "a corrupt document yields the defaults rather than breaking the view");
     }
 
     if (g_failures == 0) {

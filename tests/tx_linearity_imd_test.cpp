@@ -157,8 +157,8 @@ int main()
     // ── Imbalanced tones ────────────────────────────────────────────────────
     //
     // With unequal tones the exact 6.02 dB PEP relation stops holding, and the
-    // analyzer must report the measured envelope rather than the idealisation —
-    // the idealisation is wrong in the direction that flatters the radio.
+    // analyzer must report the measured envelope rather than the idealization —
+    // the idealization is wrong in the direction that flatters the radio.
     {
         const double a1 = 0.30;
         const double a2 = a1 * std::pow(10.0, -1.5 / 20.0);   // 1.5 dB down
@@ -189,7 +189,7 @@ int main()
               "and the compressive PA has widened the input imbalance, not narrowed it");
 
         // Envelope peak is A1 + A2, so PEP sits strictly below the balanced
-        // idealisation of one tone + 6.02 dB. Reporting the idealisation would
+        // idealization of one tone + 6.02 dB. Reporting the idealization would
         // be wrong in the direction that flatters the radio.
         check(r.pepDb - r.tone1.powerDb < kPepOverToneDb,
               "an imbalanced pair reports less PEP headroom than 6.02 dB");

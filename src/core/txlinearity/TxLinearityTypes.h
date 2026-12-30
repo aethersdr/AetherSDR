@@ -8,17 +8,8 @@
 
 // TX Linearity Analyzer — shared value types.
 //
-// Everything in `AetherSDR::txlin` is deliberately backend-agnostic: no Qt, no
-// FlexRadio types, no radio-model dependency. The analyzer is the measurement
-// half of a digital-predistortion loop with the correction half removed, and
-// the HL2 backend will eventually need exactly this core with a different
-// capture adapter bolted underneath. Coupling it to Flex specifics now would
-// mean rewriting the DSP later, which is the one part that must not be
-// rewritten — it is the part with the numbers in it.
-//
-// The one dependency the core does take is FFTW3, which is already a hard
-// requirement of the tree (vendored WDSP needs it) — see SpectralNR and
-// Hl2Spectrum for the existing precedent.
+// No Qt, no radio types: the capture adapter below the seam is the only part
+// that differs between radios. FFTW3 is the one dependency.
 namespace AetherSDR::txlin {
 
 // ── Reference conventions ───────────────────────────────────────────────────
@@ -41,7 +32,7 @@ enum class ImdReference {
 };
 
 // The exact PEP-to-single-tone offset for a balanced two-tone, in dB.
-// 10*log10(4). Named rather than spelled 6.02 inline because §9's reference
+// 10*log10(4). Named rather than spelled 6.02 inline because the reference
 // convention test asserts on it and a literal would drift.
 inline constexpr double kPepOverToneDb = 6.020599913279624;
 
@@ -71,7 +62,7 @@ struct CaptureConfig {
 // One block of aligned capture handed from the capture thread to the analyzer.
 //
 // `reference` is engaged only on a backend that can supply the radio's own
-// ideal TX signal (HL2 Phase 3). On a FLEX it is always nullopt, because DAX IQ
+// ideal TX signal. On a FLEX it is always nullopt, because DAX IQ
 // is unidirectional and there is no path by which the radio's modulator output
 // reaches the host as IQ. Every consumer must degrade gracefully rather than
 // fabricate one — see ITxCaptureSource::hasReferenceChannel().
@@ -87,7 +78,14 @@ struct CaptureFrame {
     // whose peaks are the point, while a *population* piled against full scale
     // is the thing that ruins the measurement.
     bool clipped = false;
+    // Every sample is exactly zero: a muted receiver, not a clean transmitter.
+    bool silent = false;
 };
+
+// Peak level above which feedback is refused. Clean bench captures on one
+// FLEX-8600 reached +13 dB over nominal full scale, so 0 dB is no proof of
+// clipping and anything higher is unproven.
+inline constexpr double kFeedbackOverloadDbfs = 13.0;
 
 // ── Measurement results ─────────────────────────────────────────────────────
 
@@ -111,7 +109,7 @@ struct ImdProduct {
     // The two conventions, always both, always labelled. dbcPep is
     // dbcPerTone - kPepOverToneDb by construction for a balanced pair; it is
     // computed from the measured PEP rather than by subtracting the constant,
-    // so an imbalanced pair reports the truth instead of the idealisation.
+    // so an imbalanced pair reports the truth instead of the idealization.
     double dbcPerTone = 0.0;
     double dbcPep = 0.0;
 
@@ -126,11 +124,29 @@ struct ImdProduct {
 // Adjacent-channel / shoulder measurement over an explicit band, so the caller
 // can see exactly what was integrated rather than trusting an offset label.
 struct BandPower {
-    double lowHz = 0.0;   // relative to the two-tone centre
+    double lowHz = 0.0;   // relative to the two-tone center
     double highHz = 0.0;
     double powerDb = 0.0;     // integrated power, dBFS
     double dbcPerTone = 0.0;
     double dbcPep = 0.0;
+    // No more than 3 dB over the noise in the same band: an upper bound.
+    bool limitedByNoiseFloor = false;
+};
+
+// Gain and phase against drive level. See TwoToneEnvelope.h.
+struct EnvelopePoint {
+    double driveDb = 0.0;    // relative to the envelope peak, 0 at the top
+    double gainDb = 0.0;     // relative to the gain at low drive
+    double phaseDeg = 0.0;   // relative to the phase at low drive
+    int samples = 0;
+};
+
+struct EnvelopeResult {
+    bool valid = false;
+    std::string invalidReason;
+    std::vector<EnvelopePoint> points;   // rising drive
+    double compressionDb = 0.0;          // gain at the top: negative = compression
+    double phaseShiftDeg = 0.0;
 };
 
 struct LinearityResult {
@@ -174,10 +190,12 @@ struct LinearityResult {
 
     bool clipped = false;
 
-    // Welch-averaged magnitude spectrum in dBFS, DC-centred (DC at index
+    // Welch-averaged magnitude spectrum in dBFS, DC-centered (DC at index
     // fftSize/2) to match the convention Hl2Spectrum already uses so the plot
     // code has one mental model, not two.
     std::vector<float> spectrumDb;
+
+    EnvelopeResult envelope;
 };
 
 }  // namespace AetherSDR::txlin

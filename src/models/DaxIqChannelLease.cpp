@@ -35,6 +35,11 @@ bool DaxIqChannelLease::acquire(const QString& panId, PanBinder binder)
     m_panConfirmed = false;
     m_waiting = ourRemoval;
     connect(m_daxIq, &DaxIqModel::iqSamplesReady, this, &DaxIqChannelLease::onIqSamples);
+    connect(m_daxIq, &DaxIqModel::iqGap, this, [this](int channel) {
+        if (channel == m_channel && m_held) {
+            emit iqGap();
+        }
+    });
     connect(m_daxIq, &DaxIqModel::streamChanged, this, &DaxIqChannelLease::onStreamChanged);
     if (!m_waiting && !requestStream()) {
         disconnect(m_daxIq, nullptr, this, nullptr);

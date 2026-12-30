@@ -13,8 +13,6 @@ namespace {
 const QString kRootKey = QStringLiteral("TxLinearity");
 
 constexpr const char* kFieldDaxChannel = "daxChannel";
-constexpr const char* kFieldToneSpacing = "toneSpacingHz";
-constexpr const char* kFieldTunePower = "tunePowerW";
 constexpr const char* kFieldAverages = "averages";
 constexpr const char* kFieldTimeout = "timeoutSec";
 constexpr const char* kFieldWindow = "window";
@@ -29,12 +27,6 @@ int readInt(const QJsonObject& obj, const char* field, int fallback)
 {
     const QJsonValue v = obj.value(QLatin1String(field));
     return v.isDouble() ? v.toInt(fallback) : fallback;
-}
-
-double readDouble(const QJsonObject& obj, const char* field, double fallback)
-{
-    const QJsonValue v = obj.value(QLatin1String(field));
-    return v.isDouble() ? v.toDouble(fallback) : fallback;
 }
 
 QString readString(const QJsonObject& obj, const char* field, const QString& fallback)
@@ -53,10 +45,8 @@ QString TxLinearitySettings::rootKey()
 void TxLinearitySettings::clampToValidRanges()
 {
     daxChannel = std::clamp(daxChannel, 1, 4);
-    toneSpacingHz = std::clamp(toneSpacingHz, 200.0, 10000.0);
-    tunePowerW = std::clamp(tunePowerW, 1, 100);
     averages = std::clamp(averages, 1, 64);
-    // Never above the 10 s ceiling §8 fixes, and never zero — "no timeout" is
+    // Never above the 10 s ceiling, and never zero — "no timeout" is
     // not a configuration that can exist.
     timeoutSec = std::clamp(timeoutSec, 1, 10);
     // Odd orders only, and 7 is the practical limit for a feedback path with
@@ -64,7 +54,7 @@ void TxLinearitySettings::clampToValidRanges()
     if (maxOrder != 3 && maxOrder != 5 && maxOrder != 7) {
         maxOrder = 7;
     }
-    // An unrecognised window name falls back to the default rather than
+    // An unrecognized window name falls back to the default rather than
     // leaving the combo with no valid selection; windowKindFromKey() applies
     // the same fallback on the DSP side, so the two agree.
     if (window != QStringLiteral("blackman-harris-7")
@@ -85,8 +75,6 @@ TxLinearitySettings TxLinearitySettings::load()
 
     const QJsonObject obj = QJsonDocument::fromJson(json.toUtf8()).object();
     out.daxChannel = readInt(obj, kFieldDaxChannel, out.daxChannel);
-    out.toneSpacingHz = readDouble(obj, kFieldToneSpacing, out.toneSpacingHz);
-    out.tunePowerW = readInt(obj, kFieldTunePower, out.tunePowerW);
     out.averages = readInt(obj, kFieldAverages, out.averages);
     out.timeoutSec = readInt(obj, kFieldTimeout, out.timeoutSec);
     out.window = readString(obj, kFieldWindow, out.window);
@@ -100,8 +88,6 @@ void TxLinearitySettings::save() const
 {
     QJsonObject obj;
     obj[QLatin1String(kFieldDaxChannel)] = daxChannel;
-    obj[QLatin1String(kFieldToneSpacing)] = toneSpacingHz;
-    obj[QLatin1String(kFieldTunePower)] = tunePowerW;
     obj[QLatin1String(kFieldAverages)] = averages;
     obj[QLatin1String(kFieldTimeout)] = timeoutSec;
     obj[QLatin1String(kFieldWindow)] = window;
