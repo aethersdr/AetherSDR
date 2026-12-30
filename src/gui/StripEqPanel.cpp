@@ -300,6 +300,9 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
             "QPushButton:pressed { background: {{color.background.1}}; }");
         if (light) {
             stagelight::styleChip(resetBtn);
+            refCombo->setAccessibleName(tr("Reference curve"));
+            smoothingCombo->setAccessibleName(tr("Spectrum smoothing"));
+            m_familyCombo->setAccessibleName(tr("Low-pass and high-pass filter family"));
         }
         connect(resetBtn, &QPushButton::clicked, this, [this]() {
             ClientEq* eq = (m_path == ClientEqApplet::Path::Rx)
