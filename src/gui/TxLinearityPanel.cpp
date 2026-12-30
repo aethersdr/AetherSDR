@@ -510,9 +510,7 @@ void TxLinearityPanel::openReport()
         m_reportDialog->setAttribute(Qt::WA_DeleteOnClose);
     }
     updateReport();
-    m_reportDialog->show();
-    m_reportDialog->raise();
-    m_reportDialog->activateWindow();
+    m_reportDialog->showAndActivate();
     m_reportTimer->start();
 }
 

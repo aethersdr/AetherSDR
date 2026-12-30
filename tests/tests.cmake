@@ -13318,8 +13318,7 @@ add_executable(tx_linearity_panel_test
     src/gui/TxLinearityReportView.cpp
     src/gui/TxLinearitySpectrumView.cpp
     src/gui/TxPowerBar.cpp
-    $<TARGET_OBJECTS:aether_test_persistent_dialog>
-    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -13341,8 +13340,7 @@ add_executable(tx_linearity_picture_test
     src/gui/TxLinearityReportView.cpp
     src/gui/TxLinearitySpectrumView.cpp
     src/gui/TxPowerBar.cpp
-    $<TARGET_OBJECTS:aether_test_persistent_dialog>
-    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )

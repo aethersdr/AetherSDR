@@ -2,6 +2,7 @@
 
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
+#include "FramelessResizer.h"
 #include "TxLinearityReportView.h"
 #include "core/ThemeManager.h"
 #include "models/TxLinearityModel.h"
@@ -459,11 +460,14 @@ QString TxLinearityReport::html() const
 }
 
 TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
-    : PersistentDialog(tr("Linearity report"), QStringLiteral("TxLinearityReportGeometry"), parent)
+    : CanonWindow(tr("Linearity report"), parent, Kind::Workspace)
 {
+    theme::setContainer(this, QStringLiteral("canon/aetherTx"));
+    setGeometryKey(QStringLiteral("TxLinearityReportGeometry"));
+    FramelessResizer::install(this);
     setObjectName(QStringLiteral("txLinearityReport"));
-    applyCanonSheet(this, [] { return QStringLiteral(
-        "QDialog { background: {{color.canon.ground}}; }"
+    applyCanonSheet(bodyWidget(), [] { return QStringLiteral(
+        "QWidget#canonBody { background: transparent; }"
         "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }"
         "QTextBrowser { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.line}}; border-radius: 8px; padding: 6px; font-size: 12px;"
@@ -477,6 +481,9 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 3px 11px; }")
         + canonScrollBarRules(); });
     auto* col = new QVBoxLayout(bodyWidget());
+    col->setContentsMargins(14, 12, 14, 14);
+    col->setSpacing(10);
+    col->addWidget(makeCanonHeader(tr("Linearity report")));
     m_pages = new QStackedWidget(bodyWidget());
     auto* scroll = new QScrollArea(m_pages);
     scroll->setObjectName(QStringLiteral("txLinearityReportScroll"));
@@ -501,14 +508,12 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
     m_asText->setObjectName(QStringLiteral("txLinearityReportAsText"));
     m_asText->setCheckable(true);
     m_asText->setAccessibleName(tr("Show as text"));
-    auto* close = new QPushButton(tr("Close"), bodyWidget());
-    for (QPushButton* button : {copy, m_asText, close}) {
+    for (QPushButton* button : {copy, m_asText}) {
         button->setAutoDefault(false);
     }
     row->addWidget(copy);
     row->addWidget(m_asText);
     row->addStretch(1);
-    row->addWidget(close);
     col->addLayout(row);
     connect(copy, &QPushButton::clicked, this, [this] {
         QGuiApplication::clipboard()->setText(m_report.text());
@@ -518,9 +523,9 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
         m_pages->setCurrentIndex(on ? 1 : 0);
         m_pages->currentWidget()->setFocus();
     });
-    connect(close, &QPushButton::clicked, this, &QWidget::close);
-    setMinimumSize(440, 320);
-    resize(760, 860);
+    scroll->setFocus();   // the arrow keys read it
+    setMinimumSize(460, 360);
+    resize(780, 900);
 }
 
 void TxLinearityReportDialog::setReport(const TxLinearityReport& report)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PersistentDialog.h"
+#include "CanonWindow.h"
 #include "models/TxLinearityRun.h"
 
 #include <QList>
@@ -62,7 +62,8 @@ struct TxLinearityReport
 
 [[nodiscard]] TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::LiveSnapshot& figures);
 
-class TxLinearityReportDialog : public PersistentDialog
+// In the same window as AetherTX.
+class TxLinearityReportDialog : public CanonWindow
 {
     Q_OBJECT
 public:
