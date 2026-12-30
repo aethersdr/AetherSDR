@@ -727,9 +727,15 @@ void knownDistortion()
     check(!r.model.monitor().running(), "live pauses");
     const auto rejected = r.model.startTwoToneTest();
     check(!rejected && r.txCommands.size() == 1 && r.model.diagnostic().state == State::Running, "a second run is refused while one runs");
-    r.play(tones(2.0, kPa));
+    r.play(tones(3.0, kPa));
     const auto& d = r.model.diagnostic();
-    check(d.latest && d.latest->measurement.valid, "the test ends with a result");
+    check(d.latest && d.latest->measurement.valid && d.measured, "a result comes while it transmits");
+    check(d.state == State::Running && r.txCommands.size() == 1, "and it goes on transmitting");
+    const qint64 first = d.latest ? d.latest->measuredAtMs : 0;
+    r.play(tones(3.0, kPa));
+    check(d.state == State::Running && d.latest && d.latest->measuredAtMs > first, "with newer results");
+    r.play(tones(5.0, kPa));
+    check(d.state == State::Ready && d.reason.isEmpty(), "the time limit is its normal end");
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "and has unkeyed");
     check(r.tuneMode == QLatin1String("single_tone"), "and the next TUNE is one carrier again");
     check(!r.radio.transmitModel().isTuning() && r.model.monitor().running(), "live resumes");
@@ -739,8 +745,10 @@ void knownDistortion()
         near(imd3(d.latest->measurement).dbcPep, truth->imd3DbcPerTone() - 6.02, 0.3, "IMD3 from PEP");
         check(d.latest->measurement.envelope.valid, "the drive curve is there");
     }
-    check(d.state == State::CoolingDown, "the rest period runs");
-    check(!r.model.startTwoToneTest() && r.txCommands.size() == 2, "no second key-down in the rest period");
+    check(r.model.startTwoToneTest() && r.txCommands.size() == 3 && !d.measured, "the next test can start at once");
+    r.model.stopTwoToneTest();
+    check(r.txCommands.size() == 4 && d.state == State::Ready && d.latest && d.latest->measurement.valid,
+          "Stop ends it, and the last result stays");
 }
 
 void refusals()
@@ -764,7 +772,7 @@ void refusals()
     const bool started = r.model.startTwoToneTest();
     check(!started && r.txCommands.isEmpty(), "the transmit gate's refusal keys nothing");
     check(r.model.diagnostic().state != State::Running && r.model.diagnostic().remainingMs == 0
-              && r.model.diagnostic().cooldownMs == 0, "and starts no timer");
+              && r.model.diagnostic().state != State::Running, "and starts no timer");
     check(!r.model.diagnostic().reason.isEmpty(), "and is shown");
     std::printf("[INFO] gate refusal: %s\n", qPrintable(r.model.diagnostic().reason));
 }
@@ -793,7 +801,6 @@ QString abortedBy(Shown& r, double seconds, const Samples& signal, F between)
 
 void aborts()
 {
-    // Noise only: never finishes by itself, so each interlock has to end it.
     const auto carrierless = tones(1.0, kPa);
     const auto say = [](const char* what, const QString& why, const char* want) {
         std::printf("[INFO] %s: %s\n", what, qPrintable(why));
@@ -954,7 +961,8 @@ void correction()
     const auto run = [&](const MemoryPolynomialPa& pa) {
         if (!r.model.startTwoToneTest()) { return false; }
         r.play(tones(2.0, pa));
-        for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
+        r.model.stopTwoToneTest();
+        r.play(TxLinearityReplay::noise(0.5));
         return r.model.diagnostic().latest.has_value();
     };
     check(run(kPa) && !r.model.diagnostic().comparison.valid, "off alone is no comparison");
@@ -993,6 +1001,7 @@ void realThreads()
     const auto signal = tones(1.0, kPa);
     for (int i = 0; i < 4 && r.model.diagnostic().state == State::Running; ++i) { r.play(signal); }
     check(r.model.diagnostic().latest && r.model.diagnostic().latest->measurement.valid, "and its thread delivers the result");
+    r.model.stopTwoToneTest();
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "after one key-down");
     r.model.setViewVisible(&view, false);
 }

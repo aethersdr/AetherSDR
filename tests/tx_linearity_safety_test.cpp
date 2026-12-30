@@ -53,14 +53,14 @@ int main()
         TxLinearitySafety safety;
         const RunRequest req = makeRequest(14200000.0, 14202000.0);
 
-        check(safety.preflight(0, req).verdict == PreflightVerdict::NoDummyLoadConfirmation,
+        check(safety.preflight(req).verdict == PreflightVerdict::NoDummyLoadConfirmation,
               "preflight refuses without a dummy-load confirmation");
 
         safety.confirmDummyLoad();
-        check(safety.preflight(0, req).ok(), "preflight passes once confirmed");
+        check(safety.preflight(req).ok(), "preflight passes once confirmed");
 
         safety.noteRunStarted(0);
-        safety.noteRunStopped(1000);
+        safety.noteRunStopped();
         check(!safety.dummyLoadConfirmed(),
               "the confirmation is cleared when the run stops, so the next run asks again");
     }
@@ -86,27 +86,6 @@ int main()
               "the timeout trips even with no telemetry at all");
     }
 
-    // ── Duty-cycle limiter ──────────────────────────────────────────────────
-    {
-        SafetyLimits limits;
-        limits.minCooldownMs = 30000;
-        TxLinearitySafety safety(limits);
-        const RunRequest req = makeRequest(14200000.0, 14202000.0);
-
-        safety.confirmDummyLoad();
-        safety.noteRunStarted(0);
-        safety.noteRunStopped(5000);
-
-        check(safety.cooldownRemainingMs(5000) == 30000, "cooldown starts at the full period");
-        check(safety.cooldownRemainingMs(20000) == 15000, "cooldown counts down");
-
-        safety.confirmDummyLoad();
-        check(safety.preflight(20000, req).verdict == PreflightVerdict::CoolingDown,
-              "preflight refuses during the cooldown");
-        check(safety.cooldownRemainingMs(35000) == 0, "cooldown expires");
-        check(safety.preflight(35000, req).ok(), "preflight passes after the cooldown");
-    }
-
     // ── Limits are adjustable downward only ─────────────────────────────────
     {
         TxLinearitySafety safety;
@@ -122,10 +101,6 @@ int main()
               "a rejected limit change applies nothing at all");
         check(safety.setLimits(looser, true), "an explicit override loosens the timeout");
         check(safety.limits().maxTransmitMs == 60000, "the override applied");
-
-        SafetyLimits shortCooldown = safety.limits();
-        shortCooldown.minCooldownMs = 0;
-        check(!safety.setLimits(shortCooldown), "shortening the cooldown needs an override too");
 
         SafetyLimits zeroTimeout = safety.limits();
         zeroTimeout.maxTransmitMs = 0;
@@ -158,7 +133,7 @@ int main()
                   == AbortReason::TelemetryStale,
               "telemetry that has stopped updating aborts even when the last values were fine");
 
-        safety.noteRunStopped(6000);
+        safety.noteRunStopped();
         check(safety.evaluate(7000, TxTelemetry{3.5, 95.0, 9.5, 100.0}, 7000)
                   == AbortReason::None,
               "a stopped run has nothing to abort");
@@ -172,15 +147,15 @@ int main()
         // No band plan loaded is not permission to transmit.
         RunRequest noPlan = makeRequest(14200000.0, 14202000.0);
         noPlan.allocations.clear();
-        check(safety.preflight(0, noPlan).verdict == PreflightVerdict::OutsideAllocation,
+        check(safety.preflight(noPlan).verdict == PreflightVerdict::OutsideAllocation,
               "an unloaded band plan fails closed");
 
-        check(safety.preflight(0, makeRequest(13900000.0, 13902000.0)).verdict
+        check(safety.preflight(makeRequest(13900000.0, 13902000.0)).verdict
                   == PreflightVerdict::OutsideAllocation,
               "tones outside the allocation are refused");
 
         // Mid-band: inside, and far enough from both edges that nothing warns.
-        const PreflightResult mid = safety.preflight(0, makeRequest(14200000.0, 14202000.0));
+        const PreflightResult mid = safety.preflight(makeRequest(14200000.0, 14202000.0));
         check(mid.ok(), "a mid-band run is permitted");
         check(mid.warnings.empty(), "a mid-band run raises no warnings");
         // Order 7 reaches three tone-spacings beyond each tone: 2 kHz spacing
@@ -193,12 +168,12 @@ int main()
         // Tones inside the band but products spilling over the edge: permitted,
         // with an explicit warning. Refusing outright would block exactly the
         // near-edge measurements worth making, but the operator must be told.
-        const PreflightResult edge = safety.preflight(0, makeRequest(14001000.0, 14003000.0));
+        const PreflightResult edge = safety.preflight(makeRequest(14001000.0, 14003000.0));
         check(edge.ok(), "a near-edge run with spilling products is still permitted");
         check(!edge.warnings.empty(), "but it warns about the band edge");
 
         // Just inside with clearance under the advisory threshold.
-        const PreflightResult tight = safety.preflight(0, makeRequest(14006200.0, 14008200.0));
+        const PreflightResult tight = safety.preflight(makeRequest(14006200.0, 14008200.0));
         check(tight.ok(), "a run with small but positive clearance is permitted");
         check(!tight.warnings.empty(), "and warns about the proximity");
     }
@@ -208,16 +183,16 @@ int main()
         TxLinearitySafety safety;
         RunRequest noCapture = makeRequest(14200000.0, 14202000.0);
         noCapture.captureReady = false;
-        check(safety.preflight(0, noCapture).verdict == PreflightVerdict::NoCaptureSource,
+        check(safety.preflight(noCapture).verdict == PreflightVerdict::NoCaptureSource,
               "a missing capture source is reported before the dummy-load prompt");
 
         safety.confirmDummyLoad();
         RunRequest sameFreq = makeRequest(14200000.0, 14200000.0);
-        check(safety.preflight(0, sameFreq).verdict == PreflightVerdict::InvalidToneSpacing,
+        check(safety.preflight(sameFreq).verdict == PreflightVerdict::InvalidToneSpacing,
               "two tones at the same frequency are refused");
 
         safety.noteRunStarted(0);
-        check(safety.preflight(0, makeRequest(14200000.0, 14202000.0)).verdict
+        check(safety.preflight(makeRequest(14200000.0, 14202000.0)).verdict
                   == PreflightVerdict::AlreadyRunning,
               "a second run cannot start while one is in progress");
     }

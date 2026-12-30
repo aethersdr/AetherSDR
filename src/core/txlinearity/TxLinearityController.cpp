@@ -91,6 +91,9 @@ void TxAnalysisWorker::drain()
                                           result.tone2.freqHz);
     }
     emit resultReady(result);
+    // The next one is of its own: what changed since shows at once.
+    m_analyzer->reset();
+    m_clippedSinceReset = false;
 }
 
 // ── TxLinearityController ───────────────────────────────────────────────────
@@ -150,7 +153,7 @@ PreflightResult TxLinearityController::preflight(const RunRequest& request) cons
 {
     RunRequest req = request;
     req.captureReady = req.captureReady && (m_source != nullptr);
-    return m_safety.preflight(nowMs(), req);
+    return m_safety.preflight(req);
 }
 
 bool TxLinearityController::startRun(const RunRequest& request, const RunConfig& config)
@@ -185,10 +188,16 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
     // A result still queued when a run is aborted belongs to nobody.
     connect(m_worker, &TxAnalysisWorker::resultReady, this,
             [this, worker](const LinearityResult& result) {
-                if (m_running && worker == m_worker) {
-                    stopRun(AbortReason::None);
-                    emit resultReady(result);
+                if (!m_running || worker != m_worker) {
+                    return;
                 }
+                // A capture across the end of the transmission measures nothing
+                // and must not replace what was measured. An overload counts.
+                if (!result.valid && !result.clipped && m_measured) {
+                    return;
+                }
+                m_measured = m_measured || result.valid;
+                emit resultReady(result);
             });
     connect(m_worker, &TxAnalysisWorker::silentFeedback, this, [this, worker] {
         if (m_running && worker == m_worker) {
@@ -237,6 +246,7 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
     m_keyed = true;
     m_keyedAtMs = nowMs();
     m_gateOpened = false;
+    m_measured = false;
     m_running = true;
     m_samplesSeen = m_source->samplesReceived();
     m_samplesSeenAtMs = m_keyedAtMs;
@@ -265,17 +275,19 @@ void TxLinearityController::stopRun(AbortReason reason)
     const bool wasRunning = m_running;
     m_running = false;
     m_tick->stop();
-    m_safety.noteRunStopped(nowMs());
+    m_safety.noteRunStopped();
     teardown();
 
     if (wasRunning) {
         qCInfo(lcTransmit) << "TxLinearityController: run stopped —"
                            << QString::fromStdString(abortReasonText(reason));
         emit runStateChanged(false);
-        // None is a completed measurement and OperatorStop is a deliberate
-        // one; neither is an abort the operator needs told about.
+        // None is a completed test and OperatorStop is a deliberate one;
+        // neither is an abort the operator needs told about.
         if (reason != AbortReason::None && reason != AbortReason::OperatorStop) {
-            emit aborted(reason, QString::fromStdString(abortReasonText(reason)));
+            const QString text = QString::fromStdString(abortReasonText(reason));
+            qCWarning(lcTransmit) << "Two-tone test cut short:" << text;
+            emit aborted(reason, text);
         }
     }
 }
@@ -331,10 +343,8 @@ void TxLinearityController::tick()
         emit progress(0, m_config.targetAverages);
     }
 
-    // Close it again before the hard timeout. A run that reaches its target
-    // averages has already stopped by now, so this only affects a run being cut
-    // short — where the last frames are taken right as the deadline arrives and
-    // are the least trustworthy in the capture.
+    // Close it again before the time limit: the last frames, taken right as the
+    // key is released, are the least trustworthy in the capture.
     if (m_gateOpened) {
         const qint64 remaining =
             qint64(m_safety.limits().maxTransmitMs) - (now - m_keyedAtMs);
@@ -357,7 +367,8 @@ void TxLinearityController::tick()
         reason = AbortReason::CaptureLost;
     }
     if (reason != AbortReason::None) {
-        stopRun(reason);
+        // The time limit is how a test that measured something ends.
+        stopRun(reason == AbortReason::TransmitTimeout && m_measured ? AbortReason::None : reason);
         return;
     }
 

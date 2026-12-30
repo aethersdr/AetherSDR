@@ -16,8 +16,8 @@ namespace AetherSDR::txlin {
 // callsign and legal responsibility.
 //
 // Everything here is Qt-free and clock-injected: every decision is a pure
-// function of (now, state, telemetry), so the timeout, the duty-cycle limiter,
-// the telemetry aborts and the band-plan refusal are all unit-testable without
+// function of (now, state, telemetry), so the timeout, the telemetry
+// aborts and the band-plan refusal are all unit-testable without
 // a radio, without a GUI and without sleeping. Interlocks that can only be
 // tested by transmitting are interlocks that do not get tested.
 //
@@ -42,11 +42,6 @@ struct SafetyLimits {
     // Hard transmit timeout. Cut TX unconditionally on expiry — not "ask the
     // user", not "finish the current average".
     int maxTransmitMs = 10000;
-
-    // Minimum idle time between test transmissions. A two-tone at PEP is close
-    // to worst case for PA dissipation and the finals need the recovery time
-    // whether or not the temperature meter has noticed yet.
-    int minCooldownMs = 30000;
 
     // Telemetry abort thresholds. Chosen to trip before the radio's own
     // protection does, so the analyzer stops the test rather than the radio
@@ -85,7 +80,6 @@ struct RunRequest {
 enum class PreflightVerdict {
     Ok,
     AlreadyRunning,
-    CoolingDown,
     NoDummyLoadConfirmation,
     NoCaptureSource,
     InvalidToneSpacing,
@@ -133,8 +127,7 @@ public:
     // Apply operator-adjusted limits.
     //
     // The transmit timeout is adjustable DOWNWARD only unless `allowOverride`
-    // is set: a limit that any view can quietly raise is not a limit. The
-    // same rule applies to the cooldown, for the same reason. Returns false
+    // is set: a limit that any view can quietly raise is not a limit. Returns false
     // (and applies nothing) when the request would loosen a limit without an
     // override, so the caller can tell the operator why rather than silently
     // clamping.
@@ -151,13 +144,12 @@ public:
     void clearDummyLoadConfirmation() { m_dummyLoadConfirmed = false; }
     [[nodiscard]] bool dummyLoadConfirmed() const { return m_dummyLoadConfirmed; }
 
-    [[nodiscard]] PreflightResult preflight(std::int64_t nowMs,
-                                            const RunRequest& request) const;
+    [[nodiscard]] PreflightResult preflight(const RunRequest& request) const;
 
     // `atStart`: the PA temperature and supply readings that are there now must
     // stay there. A radio that never reports one is not refused for it.
     void noteRunStarted(std::int64_t nowMs, const TxTelemetry& atStart = {});
-    void noteRunStopped(std::int64_t nowMs);
+    void noteRunStopped();
     [[nodiscard]] bool running() const { return m_running; }
 
     // Evaluate the interlocks against the current telemetry. Call on every
@@ -170,7 +162,6 @@ public:
                                        std::int64_t lastTelemetryMs) const;
 
     [[nodiscard]] std::int64_t transmitElapsedMs(std::int64_t nowMs) const;
-    [[nodiscard]] std::int64_t cooldownRemainingMs(std::int64_t nowMs) const;
 
 private:
     SafetyLimits m_limits;
@@ -179,8 +170,6 @@ private:
     bool m_needPaTemp = false;
     bool m_needSupply = false;
     std::int64_t m_runStartedMs = 0;
-    std::int64_t m_runStoppedMs = 0;
-    bool m_everRan = false;
 };
 
 }  // namespace AetherSDR::txlin

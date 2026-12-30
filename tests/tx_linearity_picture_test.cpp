@@ -370,6 +370,7 @@ void TxLinearityPictureTest::productsStandAtTheirLevels()
                 > brightness(product.freqHz, product.dbcPerTone + 12.0) + 150);
     }
     QVERIFY(seen >= 2);
+    named<QPushButton>(page, "txLinearityStop")->click();
     QVERIFY(view->spokenState().contains(QStringLiteral("Upper IMD3")));
 }
 

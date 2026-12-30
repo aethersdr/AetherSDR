@@ -175,7 +175,6 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
         b->setMinimumWidth(width);
     };
     widest(m_correction, {tr("APD off"), tr("APD on"), tr("APD active")});
-    widest(m_run, {tr("Two-tone test"), tr("Next in %1 s").arg(30)});
     for (QPushButton* b : m_runs) {
         b->setCheckable(true);
         widest(b, {tr("Run B"), tr("Run B \u2713"), QStringLiteral("\u25cf 00:00")});
@@ -576,19 +575,16 @@ void TxLinearityPanel::updateTest()
     if (started) {
         showStop();
     }
-    const bool resting = d.state == State::CoolingDown;
-    const qint64 rest = (d.cooldownMs + 999) / 1000;
-    m_run->setText(resting ? tr("Next in %1 s").arg(rest) : tr("Two-tone test"));
     QString about = tr("Transmits at Tune power %1 on %2. Use a dummy load.")
                         .arg(d.tunePower).arg(m_model->transmitOutput());
     for (const QString& warning : d.warnings) {
         about += QLatin1Char('\n') + warning;
     }
     setUsable(m_run, d.state == State::Ready,
-              running ? tr("A test is running") : resting ? tr("Resting between tests") : d.reason,
+              running ? tr("A test is running") : d.reason,
               about);
 
-    m_testView->setRun({running, d.remainingMs, d.limitMs, d.averages, d.targetAverages});
+    m_testView->setRun({running, d.remainingMs, d.limitMs, d.averages, d.targetAverages, d.measured});
     if (d.latest) {
         m_testView->setResult(d.latest->measurement);
     } else {

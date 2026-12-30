@@ -58,7 +58,8 @@ private:
     CaptureRing<CaptureFrame> m_ring{16};
 };
 
-// Runs one two-tone measurement: preflight, key, settle, capture, analyze, unkey.
+// Runs one two-tone test: preflight, key, settle, then capture and measure over
+// and over until the operator stops it or the time limit does, and unkey.
 //
 // Radio operations are injected, so this has no RadioModel and the interlocks
 // can be tested without one. Every path fails closed: stopRun() releases the
@@ -72,10 +73,7 @@ public:
         CaptureConfig capture;
         ImdConfig imd;
         WindowKind window = WindowKind::BlackmanHarris7;
-        // Welch averages to collect before the run finishes on its own. The
-        // hard transmit timeout still wins: a run that cannot reach this count
-        // inside the timeout is cut short with however many it got, and the
-        // result says so.
+        // Welch averages in one result. resultReady() comes once for each.
         int targetAverages = 8;
     };
 
@@ -152,6 +150,7 @@ private:
     bool m_running = false;
     bool m_keyed = false;
     bool m_gateOpened = false;
+    bool m_measured = false;   // this run has a valid result
     qint64 m_keyedAtMs = 0;
     std::uint64_t m_samplesSeen = 0;
     qint64 m_samplesSeenAtMs = 0;

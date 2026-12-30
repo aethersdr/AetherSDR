@@ -52,9 +52,6 @@ bool TxLinearitySafety::setLimits(const SafetyLimits& limits, bool allowOverride
         if (limits.maxTransmitMs > m_limits.maxTransmitMs) {
             return false;
         }
-        if (limits.minCooldownMs < m_limits.minCooldownMs) {
-            return false;
-        }
         if (limits.maxSwr > m_limits.maxSwr || limits.maxPaTempC > m_limits.maxPaTempC) {
             return false;
         }
@@ -66,12 +63,10 @@ bool TxLinearitySafety::setLimits(const SafetyLimits& limits, bool allowOverride
     // A zero or negative timeout would mean "no timeout", which is the one
     // configuration that must not exist.
     m_limits.maxTransmitMs = std::max(1, m_limits.maxTransmitMs);
-    m_limits.minCooldownMs = std::max(0, m_limits.minCooldownMs);
     return true;
 }
 
-PreflightResult TxLinearitySafety::preflight(std::int64_t nowMs,
-                                             const RunRequest& request) const
+PreflightResult TxLinearitySafety::preflight(const RunRequest& request) const
 {
     PreflightResult out;
 
@@ -84,9 +79,6 @@ PreflightResult TxLinearitySafety::preflight(std::int64_t nowMs,
     out.occupiedLowHz = lo - reach;
     out.occupiedHighHz = hi + reach;
 
-    // Order matters: report the condition the operator can act on first. A
-    // cooldown message while the real problem is an unconfirmed dummy load
-    // wastes 30 seconds before showing the actual blocker.
     if (m_running) {
         out.verdict = PreflightVerdict::AlreadyRunning;
         out.message = "A measurement is already running";
@@ -107,14 +99,6 @@ PreflightResult TxLinearitySafety::preflight(std::int64_t nowMs,
         out.message = "Confirm a dummy load or a verified-clear frequency before transmitting";
         return out;
     }
-    const std::int64_t cooldown = cooldownRemainingMs(nowMs);
-    if (cooldown > 0) {
-        out.verdict = PreflightVerdict::CoolingDown;
-        out.message = "Cooling down — " + std::to_string((cooldown + 999) / 1000)
-                      + " s remaining before the next test transmission";
-        return out;
-    }
-
     // ── Band plan ───────────────────────────────────────────────────────────
     //
     // The TONES must sit inside one allocation: a test that puts a carrier
@@ -170,13 +154,11 @@ void TxLinearitySafety::noteRunStarted(std::int64_t nowMs, const TxTelemetry& at
     m_needSupply = atStart.supplyVolts.has_value();
     m_running = true;
     m_runStartedMs = nowMs;
-    m_everRan = true;
 }
 
-void TxLinearitySafety::noteRunStopped(std::int64_t nowMs)
+void TxLinearitySafety::noteRunStopped()
 {
     m_running = false;
-    m_runStoppedMs = nowMs;
     // Single-use confirmation. The next run asks again — see the header.
     m_dummyLoadConfirmed = false;
 }
@@ -224,15 +206,6 @@ AbortReason TxLinearitySafety::evaluate(std::int64_t nowMs,
 std::int64_t TxLinearitySafety::transmitElapsedMs(std::int64_t nowMs) const
 {
     return m_running ? std::max<std::int64_t>(0, nowMs - m_runStartedMs) : 0;
-}
-
-std::int64_t TxLinearitySafety::cooldownRemainingMs(std::int64_t nowMs) const
-{
-    if (!m_everRan || m_running) {
-        return 0;
-    }
-    const std::int64_t elapsed = nowMs - m_runStoppedMs;
-    return std::max<std::int64_t>(0, std::int64_t(m_limits.minCooldownMs) - elapsed);
 }
 
 }  // namespace AetherSDR::txlin

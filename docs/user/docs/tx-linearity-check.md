@@ -157,7 +157,7 @@ The bar grows with the square root of the power, as on a wattmeter, so that a fe
 
 :::warning[One press transmits]
 
-Use a dummy load. The **Two-tone test** button keys the radio at once, at its **Tune** power, for up to 10 seconds, usually about one second. There is no second question. Its tooltip names the power and the antenna.
+Use a dummy load. The **Two-tone test** button keys the radio at once, at its **Tune** power, until you press **Stop**, for at most 10 seconds. There is no second question. Its tooltip names the power and the antenna.
 
 :::
 
@@ -166,7 +166,7 @@ The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass thr
 1. Connect the dummy load, and set the radio's Tune power to a low value.
 2. Press **Two-tone test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
 
-After each test there is a 30-second rest, which the button counts down. The test ends by itself when:
+The figures are measured again about once a second while it transmits, and the last ones stay. There is no rest period between tests: let the PA and the dummy load cool when you run several. The test ends by itself when:
 
 - the time limit is reached
 - SWR goes above 2.0
@@ -186,7 +186,7 @@ The time limit and the other checks run in AetherSDR. If the app hangs during a 
 
 If a test is cut off by a lost connection, AetherSDR sets **TUNE** back to a single carrier the next time it connects to that radio.
 
-While it transmits, a large red **Stop** button lies across the top of the tab and of the applet, and the picture counts down the time that is left.
+While it transmits, a large red **Stop** button lies across the top of the tab and of the applet, and the picture shows the time that is left.
 
 ### Read the result
 

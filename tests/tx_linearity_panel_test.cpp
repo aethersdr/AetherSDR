@@ -280,6 +280,11 @@ int main(int argc, char** argv)
         TxLinearityReplay::kCarrierHz + 1900.0, 0.4));
     txlin_test::addNoise(tones, 2e-5, 5);
     r.play(tones);
+    refresh();
+    save(page, "test-running");
+    save(applet, "test-running-applet");
+    find<QPushButton>(page, "txLinearityStop")->click();
+    check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}), "it transmits until Stop");
     save(page, "test-page");
     save(applet, "test-applet");
     find<QPushButton>(page, "txLinearityReportButton")->click();
@@ -292,21 +297,15 @@ int main(int argc, char** argv)
     runB->click();
     reports().first()->close();
     check(!statusText(page).isEmpty() && !statusText(page).contains(QLatin1String("compliant"), Qt::CaseInsensitive), "the verdict claims no certification");
-    check(!run->isEnabled() && run->text().startsWith(QLatin1String("Next in")), "the button counts the rest period down");
-
-    for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
+    check(run->isEnabled() && run->text() == QLatin1String("Two-tone test"), "and it is ready again at once");
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
     r.txCommands.clear();
-    refresh();   // the countdown ticks in real time
-    check(run->text() == QLatin1String("Two-tone test"), "and is ready again");
     run->click();
     check(r.txCommands == QStringList({"transmit tune 1"}), "a second test runs");
     find<QPushButton>(page, "txLinearityBack")->click();
     check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"})
               && !back->isVisible(), "Back to live stops it");
-    for (int i = 0; i < 31 * 30; ++i) { r.frame(); }
     r.txCommands.clear();
-    refresh();
     run->click();
     find<QPushButton>(page, "txLinearityRunB")->click();
     page.hide();

@@ -91,7 +91,7 @@ void TxLinearitySpectrumView::setRun(const Run& run)
     if (run == m_run) {
         return;
     }
-    const bool turned = run.transmitting != m_run.transmitting;
+    const bool turned = run.transmitting != m_run.transmitting || run.measured != m_run.measured;
     m_run = run;
     setRunning(m_hasResult || m_run.transmitting);
     if (turned) {
@@ -155,10 +155,10 @@ double TxLinearitySpectrumView::yFor(double db) const
 void TxLinearitySpectrumView::paintStill(QPainter& p, const Palette& c)
 {
     const QRectF f = plot();
-    if (m_run.transmitting || !m_hasResult) {
+    if (waiting() || !m_hasResult) {
         const QRectF whole = f.adjusted(-kAxisWidth, -kTopInset - kLabelHeight, 4.0, kFootHeight);
         drawField(p, c, whole, whole.center());
-        if (!m_run.transmitting) {
+        if (!waiting()) {
             paintMessage(p, c, m_result.invalidReason.empty() ? tr("No test yet")
                                                               : QString::fromStdString(m_result.invalidReason));
         }
@@ -324,9 +324,27 @@ void TxLinearitySpectrumView::paintLive(QPainter& p, const Palette& c)
     }
 }
 
-// The time until the test ends by itself, running out.
+// The time until the test ends by itself, running out: large until there is
+// something measured, then along the top of the picture.
 void TxLinearitySpectrumView::paintRun(QPainter& p, const Palette& c) const
 {
+    const QString left =
+        tr("%1 s").arg(static_cast<double>(std::max<qint64>(0, m_run.remainingMs)) / 1000.0, 0, 'f', 1);
+    const double share = m_run.limitMs > 0
+        ? std::clamp(static_cast<double>(m_run.remainingMs) / static_cast<double>(m_run.limitMs), 0.0, 1.0)
+        : 0.0;
+    if (!waiting()) {
+        const QRectF f = plot();
+        p.fillRect(QRectF(f.left(), f.top(), f.width(), 2.0), c.line);
+        p.fillRect(QRectF(f.left(), f.top(), f.width() * share, 2.0), c.accent);
+        QFont time = font();
+        time.setPixelSize(13);
+        time.setWeight(QFont::DemiBold);
+        p.setFont(time);
+        p.setPen(c.ink);
+        p.drawText(QRectF(f.left() + 6.0, f.top() + 5.0, 60.0, 16.0), Qt::AlignLeft | Qt::AlignVCenter, left);
+        return;
+    }
     const QRectF area = QRectF(rect()).adjusted(16.0, 8.0, -16.0, -8.0);
     const double middle = area.center().y();
     QFont big = font();
@@ -336,11 +354,7 @@ void TxLinearitySpectrumView::paintRun(QPainter& p, const Palette& c) const
     words.setPixelSize(12);
     p.setFont(big);
     p.setPen(c.ink);
-    p.drawText(QRectF(area.left(), middle - 52.0, area.width(), 44.0), Qt::AlignHCenter | Qt::AlignBottom,
-               tr("%1 s").arg(static_cast<double>(std::max<qint64>(0, m_run.remainingMs)) / 1000.0, 0, 'f', 1));
-    const double share = m_run.limitMs > 0
-        ? std::clamp(static_cast<double>(m_run.remainingMs) / static_cast<double>(m_run.limitMs), 0.0, 1.0)
-        : 0.0;
+    p.drawText(QRectF(area.left(), middle - 52.0, area.width(), 44.0), Qt::AlignHCenter | Qt::AlignBottom, left);
     const double half = 0.5 * std::min(area.width(), 360.0);
     p.fillRect(QRectF(area.center().x() - half, middle, 2.0 * half, 4.0), c.line);
     p.fillRect(QRectF(area.center().x() - half * share, middle, 2.0 * half * share, 4.0), c.accent);

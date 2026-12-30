@@ -33,6 +33,7 @@ public:
         qint64 limitMs{0};
         int averages{0};
         int targetAverages{0};
+        bool measured{false};    // the result shown is of this test
 
         bool operator==(const Run&) const = default;
     };
@@ -59,6 +60,8 @@ private:
     void paintSpectrum(QPainter& p, const Palette& c) const;
     void paintBeams(QPainter& p, const Palette& c) const;
     void paintRun(QPainter& p, const Palette& c) const;
+    // Keyed, with nothing measured yet.
+    [[nodiscard]] bool waiting() const { return m_run.transmitting && !m_run.measured; }
 
     txlin::LinearityResult m_result;
     txlin::LinearityResult m_reference;

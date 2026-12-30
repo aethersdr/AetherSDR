@@ -154,13 +154,10 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_countdown->setInterval(kCountdownMs);
     connect(m_countdown, &QTimer::timeout, this, [this] {
         checkTestContext();
-        const bool counting = m_controller.running()
-            || m_controller.safety().cooldownRemainingMs(m_controller.nowMs()) > 0;
-        if (!counting) {
-            m_countdown->stop();
-        }
-        if (counting || m_diagnostic.cooldownMs > 0) {
+        if (m_controller.running()) {
             updateDiagnostic();
+        } else {
+            m_countdown->stop();
         }
     });
 
@@ -1280,6 +1277,9 @@ void TxLinearityModel::checkTestContext()
 
 bool TxLinearityModel::startTwoToneTest(QObject* view)
 {
+    if (m_controller.running()) {
+        return false;
+    }
     m_refusal.clear();
     m_radioRefusal.clear();
     m_diagnostic.warnings.clear();
@@ -1288,9 +1288,6 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
         updateDiagnostic();
         return false;
     };
-    if (m_controller.running()) {
-        return refuse(tr("A test is running"));
-    }
     const QString blocked = testUnavailable();
     if (!blocked.isEmpty()) {
         return refuse(blocked);
@@ -1342,6 +1339,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     m_runConditions = conditions() + QLatin1Char('|') + QString::number(tx.tunePower());
     m_runCorrection = correctionState();
     m_diagnostic.averages = 0;
+    m_diagnostic.measured = false;
     m_runContext = testContext();
     watchTestContext();
     m_controller.safety().confirmDummyLoad();   // the click, for this one run
@@ -1504,6 +1502,8 @@ void TxLinearityModel::onResult(const txlin::LinearityResult& result)
         entry.correction.text = tr("Changed during the test");
     }
     m_diagnostic.latest = entry;
+    m_diagnostic.measured = m_diagnostic.measured || result.valid;
+    m_runCorrection = correctionState();   // where the next result begins
     // An overloaded capture is never valid, and must not replace a good one.
     if (result.valid && !result.clipped && entry.correction.available) {
         if (!entry.correction.enabled) {
@@ -1764,10 +1764,8 @@ void TxLinearityModel::updateDiagnostic()
     d.correction = correctionState();
     d.remainingMs = m_controller.remainingMs();
     d.limitMs = m_controller.safety().limits().maxTransmitMs;
-    d.cooldownMs = m_controller.safety().cooldownRemainingMs(m_controller.nowMs());
     d.state = running            ? TestState::Running
         : !blocked.isEmpty()     ? TestState::Unavailable
-        : d.cooldownMs > 0       ? TestState::CoolingDown
         : connected              ? TestState::Ready
                                  : TestState::SettingUp;
     d.reason = running           ? QString()

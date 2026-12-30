@@ -59,7 +59,7 @@ public:
     };
 
     // ── Two-tone test ──────────────────────────────────────────────────────
-    enum class TestState { Unavailable, SettingUp, CoolingDown, Ready, Running };
+    enum class TestState { Unavailable, SettingUp, Ready, Running };
     struct CorrectionState {   // the radio's own predistortion
         bool available{false};
         bool enabled{false};
@@ -87,7 +87,7 @@ public:
         QStringList warnings;
         qint64 remainingMs{0};     // of the key-down limit
         qint64 limitMs{0};
-        qint64 cooldownMs{0};
+        bool measured{false};      // `latest` is of the last test started
         int averages{0};
         int targetAverages{0};
         int tunePower{0};          // the radio's Tune power, percent
