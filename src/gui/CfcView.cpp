@@ -34,7 +34,7 @@ protected:
 
 namespace {
 
-constexpr float kFloorDb = -56.0f;  // the foot of the picture, under its 0
+constexpr float kFloorDb = -50.0f;  // the foot of the picture, under its 0
 constexpr float kQuietDb = -120.0f;  // what lies under it may still be lifted into it
 constexpr double kSaidHeight = 18.0;  // what the stage does, in a line on top
 constexpr double kHeadHeight = 17.0;  // the curves' own key, over them
@@ -158,19 +158,19 @@ QString CfcView::quietText(bool* up, bool* down) const
         low = std::min(low, db);
         high = std::max(high, db);
     }
-    const int from = qRound(low);
-    const int to = qRound(high);
-    *up = from >= 0 && to > 0;
-    *down = to <= 0 && from < 0;
+    const double from = std::round(low * 2.0) / 2.0;  // to half a dB
+    const double to = std::round(high * 2.0) / 2.0;
+    *up = from >= 0.0 && to > 0.0;
+    *down = to <= 0.0 && from < 0.0;
     if (*up || *down) {  // the words say which way
-        const int least = std::min(std::abs(from), std::abs(to));
-        const int most = std::max(std::abs(from), std::abs(to));
+        const double least = std::min(std::abs(from), std::abs(to));
+        const double most = std::max(std::abs(from), std::abs(to));
         return least == most ? QString::number(most) : tr("%1 to %2").arg(least).arg(most);
     }
-    const auto said = [](int db) {
-        return db > 0 ? QStringLiteral("+%1").arg(db)
-            : db < 0  ? QStringLiteral("\u2212%1").arg(-db)
-                      : QStringLiteral("0");
+    const auto said = [](double db) {
+        return db > 0.0 ? QStringLiteral("+%1").arg(db)
+            : db < 0.0  ? QStringLiteral("\u2212%1").arg(-db)
+                        : QStringLiteral("0");
     };
     if (from == to) {
         return said(from);
@@ -270,7 +270,7 @@ void CfcView::resizeEvent(QResizeEvent* event)
 {
     StageView::resizeEvent(event);
     // The result gets the larger part; the curves stay high enough to grab.
-    const int below = std::clamp(qRound(0.38 * height()), 78, 190);
+    const int below = std::clamp(qRound(0.34 * height()), 78, 190);
     m_curve->setGeometry(0, height() - below, width(), below);
 }
 
@@ -309,10 +309,11 @@ void CfcView::paintStill(QPainter& p, const Palette& c)
     level(yForGain(0.0), tr("0 dB"), true);
     level(yForGain(-20.0), QStringLiteral("\u221220"), false);
 
+    // Blocks for the areas, lines for the lines.
     drawKeys(p, c, {f.left(), kSaidHeight, f.width(), kTopInset - 3.0},
-             {{tr("Voice in"), tr("In"), c.accent, 3.0},
-              {tr("Voice out"), tr("Out"), c.bright, 3.0},
-              {tr("Held back"), tr("Held"), c.peak, 3.0},
+             {{tr("Voice in"), tr("In"), withAlpha(c.accent, 0.6), 8.0},
+              {tr("Voice out"), tr("Out"), c.bright, 2.4},
+              {tr("Held back"), tr("Held"), c.peak, 8.0},
               {tr("Holds from here"), tr("Holds from"), c.ink, 1.4}});
     drawKeys(p, c, {g.left(), g.top() - 6.0 - 14.0, g.width(), 14.0},
              {{tr("Compression: where it holds"), tr("Compression"), c.ink, 2.4},
@@ -463,7 +464,8 @@ void CfcView::paintLive(QPainter& p, const Palette& c)
         p.drawText(QPointF(x + wide + 6.0, y), number);
     };
     const QRectF left(f.left(), 0.0, f.width() / 2.0, kSaidHeight);
-    say(left, brief ? tr("Loud held back") : tr("Loud parts held back"), held, m_number < kNoHoldDb ? c.muted : gold);
+    say(left, brief ? tr("Held back up to") : tr("Loud parts held back up to"), held,
+        m_number < kNoHoldDb ? c.muted : gold);
     say(left.translated(left.width(), 0.0),
         up         ? (brief ? tr("Quiet lifted") : tr("Quiet parts lifted"))
             : down ? (brief ? tr("Quiet lowered") : tr("Quiet parts lowered"))

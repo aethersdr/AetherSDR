@@ -431,7 +431,8 @@ The upper picture shows the result, low pitches left and high ones right:
   back, in **gold**. Under it your voice is only moved up or down, so mint runs
   beside cyan.
 - The line on top says the same in numbers: the most being held back right now at
-  any pitch, and how far quiet sound between 300 Hz and 3 kHz is moved.
+  any pitch, and how far quiet sound between 300 Hz and 3 kHz is moved. With the
+  starting settings and a voice that peaks around −9 dB, expect 0 to 4 dB held back.
 
 The two curves below set that. White is **compression** (filled points, 0 to
 20 dB): the higher it is at a pitch, the lower the dashed line above, and the more

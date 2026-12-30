@@ -226,7 +226,9 @@ void StageView::drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
     p.setFont(small);
     for (const Key& key : keys) {
         const QString& text = brief ? key.brief : key.text;
-        p.setPen(QPen(m_running ? key.color : c.muted, key.width));
+        // A block ends where it should; a line keeps its square ends.
+        p.setPen(QPen(m_running ? key.color : c.muted, key.width, Qt::SolidLine,
+                      key.width > 4.0 ? Qt::FlatCap : Qt::SquareCap));
         p.drawLine(QPointF(x, rect.center().y()), QPointF(x + kStroke, rect.center().y()));
         x += kStroke + kGap;
         const double advance = metrics.horizontalAdvance(text);

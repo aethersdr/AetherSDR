@@ -1921,6 +1921,19 @@ void TxShowcaseUiTest::theCfcShowsWhatComesOut()
     m.page.syncControlsFromEngine();
     QVERIFY(std::abs(moved(0.02f) + 10.0) < 0.5);
     QVERIFY(m.view->spokenState().startsWith(QStringLiteral("Quiet sound lowered by 10 dB.")));
+
+    // A range of pitches, to half a dB; with a sign only where it goes both ways.
+    m.dsp.setBands({{200.0f, 10.0f, 0.0f}, {300.0f, 10.0f, 0.0f}, {3000.0f, 12.5f, 0.0f}, {5000.0f, 12.5f, 0.0f}});
+    const std::pair<float, QString> readings[]{
+        {0.0f, QStringLiteral("Quiet sound lifted by 10 to 12.5 dB.")},
+        {-11.0f, QStringLiteral("Quiet sound moved by \u22121 to +1.5 dB.")},
+        {-20.0f, QStringLiteral("Quiet sound lowered by 7.5 to 10 dB.")}};
+    for (const auto& [post, words] : readings) {
+        m.dsp.setPostGainDb(post);
+        m.page.syncControlsFromEngine();
+        moved(0.02f, 2);
+        QVERIFY2(m.view->spokenState().startsWith(words), qPrintable(m.view->spokenState()));
+    }
 }
 
 void TxShowcaseUiTest::theCfcsControlsAreTheSame()
