@@ -375,6 +375,15 @@ private slots:
         QCOMPARE(backend->commands, QStringList());
         QCOMPARE(field->text(), shown);
 
+        // The same value again must leave the cursor alone, also where the
+        // field's length limit shortened what the radio sent.
+        field->setFocus();
+        field->setCursorPosition(1);
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{key, after}});
+        QCOMPARE(field->cursorPosition(), 1);
+        other->setFocus();
+        QCOMPARE(backend->commands, QStringList());
+
         field->setFocus();
         field->selectAll();
         QTest::keyClicks(field, edited);

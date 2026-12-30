@@ -31,10 +31,12 @@ inline bool hasOperatorEdit(const QLineEdit* edit)
 }
 
 // Shows a value the operator did not enter, whatever the field holds now. The
-// text is read back because a maximum length may shorten it.
+// text is read back because a maximum length may shorten it. For the same
+// reason the comparison is with the shortened value: a longer one would never
+// match, and setting the text on every refresh moves the cursor.
 inline void setShownValue(QLineEdit* edit, const QString& value)
 {
-    if (edit->text() != value) {
+    if (edit->text() != value.left(edit->maxLength())) {
         edit->setText(value);
     }
     edit->setProperty(kShownValueProperty, edit->text());
