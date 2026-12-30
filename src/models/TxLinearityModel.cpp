@@ -204,6 +204,8 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         }
         startFeedbackByItself();
     });
+    connect(&m_radio, &RadioModel::sliceAdded, this, &TxLinearityModel::watchMute);
+    for (SliceModel* slice : m_radio.slices()) { watchMute(slice); }
     connect(&m_radio, &RadioModel::capabilitiesChanged, this, &TxLinearityModel::refresh);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
@@ -614,7 +616,7 @@ void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input
         unmute = std::exchange(b.muted, {});
     } else {
         for (const SliceModel* slice : m_radio.slices()) {
-            if (!slice->audioMute()) {
+            if (!slice->audioMute() && !b.muted.contains(slice->sliceId())) {
                 b.muted.append(slice->sliceId());
             }
         }
@@ -635,6 +637,30 @@ void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input
     for (int id : std::as_const(unmute)) {
         if (SliceModel* slice = m_radio.slice(id)) { slice->setAudioMute(false); }
     }
+}
+
+// In full duplex every receiver that is not muted plays the operator's own
+// voice, so none may join in: not a new one, nor one that is unmuted.
+void TxLinearityModel::watchMute(SliceModel* slice)
+{
+    connect(slice, &SliceModel::audioMuteChanged, this, [this, id = slice->sliceId()](bool muted) {
+        if (!muted) { keepMuted(id); }
+    }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, id = slice->sliceId()] { keepMuted(id); }, Qt::QueuedConnection);
+}
+
+void TxLinearityModel::keepMuted(int sliceId)
+{
+    const SliceModel* tx = m_radio.txSlice();
+    SliceModel* slice = m_radio.slice(sliceId);
+    if (!m_borrowed || !slice || slice->audioMute() || (tx && tx->txAntenna() == m_borrowed->input)) {
+        return;
+    }
+    if (!m_borrowed->muted.contains(sliceId)) {
+        m_borrowed->muted.append(sliceId);   // unmuted again with the rest
+        storeOwedReceiver();
+    }
+    slice->setAudioMute(true);
 }
 
 // Not in the middle of a transmission: the end of it calls again.

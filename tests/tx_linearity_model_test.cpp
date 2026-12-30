@@ -290,6 +290,29 @@ void anotherInput()
     antenna(QStringLiteral("RX_A"));   // the answers come one after the other
     back("a change of mind before the radio answers");
 
+    // Nothing makes the operator audible to themselves while it listens there.
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    duplexAnswered(true);
+    antenna(QStringLiteral("RX_A"));
+    slice->setAudioMute(false);
+    QCoreApplication::sendPostedEvents();
+    check(slice->audioMute(), "a receiver that is unmuted is muted again");
+    r.status(QStringLiteral("slice 0"), {{"audio_mute", "0"}});
+    QCoreApplication::sendPostedEvents();
+    check(slice->audioMute(), "also when the radio does it");
+    r.status(QStringLiteral("slice 1"), {{"in_use", "1"}, {"pan", r.pan}, {"RF_frequency", "14.120000"},
+        {"mode", "USB"}, {"tx", "0"}, {"audio_mute", "0"}, {"client_handle", "0x71"}});
+    QCoreApplication::sendPostedEvents();
+    const SliceModel* second = r.radio.slice(1);
+    check(second && second->audioMute(), "and a new receiver is muted too");
+    r.model.disconnectFeedback();
+    duplexAnswered(false);
+    antenna(QStringLiteral("ANT1"));
+    QCoreApplication::sendPostedEvents();
+    check(!slice->audioMute() && second && !second->audioMute(), "all of them are heard again afterwards");
+    r.status(QStringLiteral("slice 1"), {{"in_use", "0"}});
+
     // Full duplex that was on already, and audio that was muted already, stay.
     r.radio.setFullDuplex(true);
     slice->setAudioMute(true);

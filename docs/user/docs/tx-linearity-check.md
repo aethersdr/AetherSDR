@@ -49,7 +49,7 @@ For an amplifier with its sample connected to the radio, that is for example **A
 
 On a FlexRadio on your own network, opening the tab starts with your transmit antenna by itself. Over SmartLink, choose an input first.
 
-When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, leave the tab or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
+When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. A receiver you unmute or add in the meantime is muted too. Audio that goes to other programs over DAX or TCI is not muted. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, leave the tab or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
 
 The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed.
 

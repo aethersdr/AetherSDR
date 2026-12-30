@@ -21,6 +21,7 @@ namespace AetherSDR {
 class BandPlanManager;
 class DaxIqChannelLease;
 class PanadapterModel;
+class SliceModel;
 class RadioModel;
 class TxController;
 
@@ -222,6 +223,8 @@ private:
     Feedback m_feedback;
     void startFeedbackByItself();
     void borrowReceiver(PanadapterModel* pan, const QString& input);
+    void watchMute(SliceModel* slice);
+    void keepMuted(int sliceId);
     void returnReceiver(bool leaving = false);
     void loadOwedReceiver();
     void storeOwedReceiver();
