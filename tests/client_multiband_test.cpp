@@ -126,6 +126,15 @@ void testDefaults()
     ClientMultiband mb;
     report("off by default, Amount 50 %, no output gain, no solo",
            !mb.isEnabled() && mb.amountPercent() == 50.0f && mb.outputDb() == 0.0f && !mb.solo(0));
+    constexpr std::array<ClientMultiband::Band, 4> kTuned{{{-38.0f, 3.0f, 30.0f, 300.0f, 5.5f, false},
+                                                           {-32.0f, 3.0f, 20.0f, 220.0f, 5.5f, false},
+                                                           {-40.0f, 3.0f, 12.0f, 180.0f, 6.0f, false},
+                                                           {-46.0f, 3.0f, 8.0f, 140.0f, 7.0f, false}}};
+    bool tuned = mb.crossoverHz(0) == 250.0f && mb.crossoverHz(1) == 900.0f && mb.crossoverHz(2) == 2400.0f;
+    for (int b = 0; b < ClientMultiband::kBands; ++b) {
+        tuned = tuned && mb.band(b) == kTuned[static_cast<std::size_t>(b)];
+    }
+    report("the bands start from the tuned settings", tuned);
 }
 
 void testFlat()

@@ -31,15 +31,15 @@ float peakDb(float peak) noexcept
 
 ClientMultiband::Band ClientMultiband::defaultBand(int band) noexcept
 {
-    // Gentle: 2:1 around the level of ordinary speech in each band, slow enough
-    // that single syllables keep their shape. The low bands move slowest. The
-    // makeup returns what the compression takes from average speech, so Amount
-    // changes the evenness and not the loudness.
+    // Tuned on speech: 3:1 from under its ordinary level in each band, slow
+    // enough that single syllables keep their shape. The low bands move slowest.
+    // The makeup returns what the compression takes from average speech, so
+    // Amount changes the evenness and not the loudness.
     static constexpr std::array<Band, kBands> kDefaults{{
-        {-26.0f, 2.0f, 30.0f, 300.0f, 1.5f, false},
-        {-26.0f, 2.0f, 20.0f, 250.0f, 2.5f, false},
-        {-34.0f, 2.0f, 15.0f, 200.0f, 3.0f, false},
-        {-38.0f, 2.0f, 10.0f, 150.0f, 3.5f, false},
+        {-38.0f, 3.0f, 30.0f, 300.0f, 5.5f, false},
+        {-32.0f, 3.0f, 20.0f, 220.0f, 5.5f, false},
+        {-40.0f, 3.0f, 12.0f, 180.0f, 6.0f, false},
+        {-46.0f, 3.0f, 8.0f, 140.0f, 7.0f, false},
     }};
     return kDefaults[static_cast<std::size_t>(std::clamp(band, 0, kBands - 1))];
 }

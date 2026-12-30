@@ -364,11 +364,11 @@ no reliable gain. If you use [AetherVoice](#aethervoice-aethertx), which is buil
 for copy, keep Multiband gentle or off.
 
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
-50 %, where it starts, the loudest syllables come down by a few dB, and at 100 %
-the bands work at their full settings. The settings it starts with keep the
-average loudness of ordinary speech about the same, so turning **Amount** up
-makes your voice more even, not louder. Quiet sounds come up a little, the high
-bands most. They suit a microphone that peaks around −6 dB.
+50 %, where it starts, loud and soft in each band come about 1 dB closer together,
+and at 100 % the bands work at their full settings. The settings it starts with
+keep the average loudness and the peaks of ordinary speech about the same, so
+turning **Amount** up makes your voice more even, not louder. Quiet sounds and
+room noise come up a little, by 1 to 2.5 dB at 50 %.
 
 | Control | Range | What it does |
 |---|---|---|
@@ -377,10 +377,10 @@ bands most. They suit a microphone that peaks around −6 dB.
 | **Low / Low-mid** | 80 to 500 Hz | Where the first band ends. Starts at 250 Hz |
 | **Low-mid / High-mid** | 400 to 2000 Hz | Starts at 900 Hz |
 | **High-mid / High** | 1500 to 5000 Hz | Starts at 2400 Hz, so the top band has work to do in an ordinary SSB filter. Raise it for eSSB |
-| **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress |
-| **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above |
-| **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go |
-| **Makeup** (per band) | −12 to +12 dB | The band's level after compression |
+| **Threshold** (per band) | −60 to 0 dB | The level at which the band starts to compress. Starts at −38, −32, −40 and −46 dB, low to high |
+| **Ratio** (per band) | 1:1 to 10:1 | How firmly it holds back what is above. Starts at 3:1 |
+| **Attack**, **Release** (per band) | 1 to 200 ms, 20 to 2000 ms | How fast it holds back and lets go. Starts at 30, 20, 12 and 8 ms, and 300, 220, 180 and 140 ms |
+| **Makeup** (per band) | −12 to +12 dB | The band's level after compression. Starts at 5.5, 5.5, 6 and 7 dB |
 | **Bypass** (per band) | On / Off | Leaves the band as it is |
 | **Solo** (per band) | On / Off | For listening only, see below |
 

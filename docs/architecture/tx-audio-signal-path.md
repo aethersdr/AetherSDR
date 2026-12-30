@@ -79,6 +79,11 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
      Opus remote_audio_tx / VITA encode → UDP → radio
 ```
 
+The Multiband's defaults even out each band by about 0.8 to 1.6 dB at Amount
+50 %, with loudness and peaks unchanged on average over the same 24 development
+voices as below. They lift quiet sounds and room noise by 1 to 2.5 dB, 3 to 4 dB
+together with the CFC's.
+
 The CFC starts from its own profile, not WDSP's `create_txa()` one. That one
 never reached the ceiling at any microphone level tried, so it did not compress:
 it was a treble boost of up to 9.6 dB with peaks 6 dB higher. The default
