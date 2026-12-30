@@ -1031,7 +1031,12 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     if (frame.hasSub) { body.push_back(frame.sub); }
     body.insert(body.end(), frame.data.begin(), frame.data.end());
     traceCiv(false, body, false);
+    const std::uint64_t lateRepliesBefore = m_civScheduler.stats().lateReplies;
     const auto observation = m_civScheduler.observe(frame, now);
+    // A late match identifies the read. Only the expected slot value confirms restoration.
+    const bool matchedRestoreRead = observation == IcomCivScheduler::Observation::Accepted
+        || (observation == IcomCivScheduler::Observation::Unmatched
+            && m_civScheduler.stats().lateReplies > lateRepliesBefore);
     ++m_framesObserved;
     m_lastInboundCivAtMs = now;
     if (observation == IcomCivScheduler::Observation::Stale) { return true; }
@@ -1100,7 +1105,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
                && frame.data[1] >= 1 && frame.data[1] <= 4) {
         m_receivers[frame.data[0]].edgeSlot = frame.data[1];
         if (m_dualRestoring && m_dualRestoreSlots[frame.data[0]] == frame.data[1]
-            && observation == IcomCivScheduler::Observation::Accepted) { m_dualRestoreSlots[frame.data[0]] = 0; }
+            && matchedRestoreRead) { m_dualRestoreSlots[frame.data[0]] = 0; }
         for (int receiver = 0; receiver < 2; ++receiver) { flushDualScopeWindow(receiver); }
     } else if (scopeState && frame.sub == scope::kMode && frame.data.size() == 2 && frame.data[1] <= 3) {
         auto& state = m_receivers[frame.data[0]];
@@ -1441,13 +1446,18 @@ bool IcomCivBackend::handleDualScopePreset(const CivFrame& frame)
     std::vector<std::uint8_t> body{cmd::kScope, scope::kFixedEdge};
     body.insert(body.end(), frame.data.begin(), frame.data.end());
     traceCiv(false, body, false);
+    const std::uint64_t lateRepliesBefore = m_civScheduler.stats().lateReplies;
     const auto observation = m_civScheduler.observe(frame, nowMs());
     if (observation == IcomCivScheduler::Observation::Stale) { return true; }
+    // A late match identifies the preset. Both edges must still equal the saved values.
+    const bool matchedRestoreRead = observation == IcomCivScheduler::Observation::Accepted
+        || (observation == IcomCivScheduler::Observation::Unmatched
+            && m_civScheduler.stats().lateReplies > lateRepliesBefore);
     const ScopePresetKey key{range, slot};
     m_dualObservedPresets[key] = ScopeEdgeWindow{*low, *high};
     if (m_dualRestoring) {
         if (const auto expected = m_dualRestoreExpected.find(key); expected != m_dualRestoreExpected.end()
-            && observation == IcomCivScheduler::Observation::Accepted
+            && matchedRestoreRead
             && expected->second.lowerHz == *low && expected->second.upperHz == *high) {
             m_dualRestoreExpected.erase(expected);
         }
@@ -1529,11 +1539,14 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
     if (restoreWatch) {
         restore(buildFrameSub(address, cmd::kVfoControl, 0xc2, std::array<std::uint8_t,1>{0}));
     }
+    const qint64 startedAt = nowMs();
+    pumpCiv(startedAt);
     QEventLoop loop;
     QTimer timer;
-    const qint64 deadline = nowMs() + 12000;
+    constexpr qint64 kRestoreSilenceMs = 5'000;
+    constexpr qint64 kRestoreLimitMs = 12'000;
     bool confirmed = false;
-    QObject::connect(&timer, &QTimer::timeout, &loop, [alive, generation, deadline, restoreWatch, &loop, &confirmed] {
+    QObject::connect(&timer, &QTimer::timeout, &loop, [alive, generation, startedAt, restoreWatch, &loop, &confirmed] {
         if (!alive || alive->m_sessionGeneration != generation
             || !alive->m_session || !alive->m_session->isLinkHealthy()) {
             loop.quit();
@@ -1542,8 +1555,19 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
         confirmed = alive->m_dualRestoreExpected.empty()
             && std::ranges::all_of(alive->m_dualRestoreSlots, [](int slot) { return slot == 0; })
             && (!restoreWatch || alive->m_dualWatch == false);
-        if (confirmed || alive->nowMs() >= deadline) { loop.quit(); return; }
-        alive->pumpCiv(alive->nowMs());
+        const qint64 now = alive->nowMs();
+        // Only replies matched to this reset scheduler, including late reads,
+        // renew the silence budget. Serial writes on several bands can take longer.
+        const qint64 lastReply = std::max<qint64>(startedAt, alive->m_civScheduler.stats().lastResponseAtMs);
+        if (confirmed || now - startedAt >= kRestoreLimitMs || now - lastReply >= kRestoreSilenceMs) {
+            loop.quit();
+            return;
+        }
+        alive->pumpCiv(now);
+        if (!alive->m_civScheduler.hasPendingConfirmations(now)) {
+            loop.quit();
+            return;
+        }
     });
     timer.start(10);
     loop.exec(QEventLoop::ExcludeUserInputEvents);

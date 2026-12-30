@@ -6,6 +6,7 @@
 #include <QThread>
 
 #include <cmath>
+#include <optional>
 
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
@@ -298,6 +299,7 @@ RadioCapabilities SimBackend::capabilities() const
                                                 {QStringLiteral("USB"), QStringLiteral("LSB")}};
     caps.receiveFilterControl = std::nullopt; // demo passband setters only echo state
     caps.receiveAudioControl = std::nullopt; // no independently controlled RX mixer yet
+    caps.sliceAudioControl = std::nullopt;
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;

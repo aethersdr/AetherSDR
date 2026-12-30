@@ -50,6 +50,7 @@
 #include "core/RADEEngine.h"
 #endif
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
 #include "PanLayoutShrinkPolicy.h"

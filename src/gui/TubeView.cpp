@@ -49,9 +49,9 @@ void TubeView::setTube(ClientTube* tube)
 
 double TubeView::setDriveDb() const
 {
-    return std::clamp(static_cast<double>(m_set.driveDb),
-                      20.0 * std::log10(static_cast<double>(ClientTube::kMinDriveLin)),
-                      20.0 * std::log10(static_cast<double>(ClientTube::kMaxDriveLin)));
+    // No upper end: above 20 dB, Drive is the tube's own ceiling.
+    return std::max(static_cast<double>(m_set.driveDb),
+                    20.0 * std::log10(static_cast<double>(ClientTube::kMinDriveLin)));
 }
 
 double TubeView::outputFor(double input, double driveDb) const

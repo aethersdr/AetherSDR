@@ -115,7 +115,8 @@ public:
     // process() applies this function, so a display that draws it draws what
     // is heard.
     static float shape(Model model, float bias, float x) noexcept;
-    // The drive is held between these, whatever Drive and Envelope ask for.
+    // The envelope moves the drive between these. A Drive set above the upper
+    // one is its own ceiling.
     static constexpr float kMinDriveLin = 0.1f;
     static constexpr float kMaxDriveLin = 10.0f;
 

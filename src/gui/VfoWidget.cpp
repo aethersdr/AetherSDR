@@ -7518,6 +7518,12 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+        m_filterAvailability->registerRestriction(m_panSlider,
+            tr("Left/right balance is unavailable because this receiver supplies mono audio."),
+            [this](bool, const RadioCapabilities& caps) {
+                return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
             txAntennaFieldAvailable);

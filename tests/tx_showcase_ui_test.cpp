@@ -568,7 +568,6 @@ void TxShowcaseUiTest::theTubesCurveIsWhatTheAudioMeets_data()
     QTest::newRow("A") << 0 << 12.0f << 1.0f;
     QTest::newRow("B") << 1 << 9.0f << 1.0f;
     QTest::newRow("C, mixed") << 2 << 6.0f << 0.4f;
-    // Drive goes to 24 dB; the tube holds it at 20.
     QTest::newRow("A at the end of Drive") << 0 << 24.0f << 1.0f;
 }
 

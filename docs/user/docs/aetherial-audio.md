@@ -609,8 +609,7 @@ In AetherTX the picture shows what the tube is doing to your voice:
 - **Voice in** and **Voice out:** the waveform going in, in cyan, and coming
   out, in mint, before **Output**.
 - **The number** is the drive in force. **Envelope** moves it with your voice.
-  The tube never drives harder than 20 dB, so the last 4 dB of **Drive** add
-  nothing by themselves.
+  It moves it up to 20 dB, or to where **Drive** stands if that is higher.
 
 | Control | Range | What it does |
 |---|---|---|
