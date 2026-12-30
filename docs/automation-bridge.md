@@ -2545,9 +2545,10 @@ coordinates and oscillator lock. It never establishes position validity or lock.
 `clearfixture` clears fix state, position validity, source, UTC date and the location report.
 These fixtures prove presentation and propagation, not physical GPS acquisition.
 Run `python3 tools/automation_gps_fix_probe.py --socket <socket> --output <directory>`
-against an isolated disconnected app to check all five states in the real
-AetherGPS readout, independent lock/time/position validity, and save screenshots
-and JSON evidence. The probe clears its fixture when it finishes.
+against an isolated disconnected app with the default UTC, 24-hour clock and
+seconds visible. The probe checks all five states in the AetherGPS readout,
+independent lock/time/position validity, clock advancement and recovery after
+a lost fix. It saves screenshots and JSON evidence and clears the fixture.
 
 #### `slice rxsource`
 Selects the receive source for a slice through the same virtual-Kiwi path as
