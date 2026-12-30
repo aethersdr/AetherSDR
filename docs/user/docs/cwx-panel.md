@@ -140,9 +140,11 @@ To watch your own sending, turn on the **TX** decode of the [CW Decoder](./cw-de
 
 Open **CWK** to load **M1–M8** from the radio. In **Setup**, each editor stays dimmed until its memory arrives. Reopen **Setup** to retry missing slots. **F1–F8** send the corresponding memories only after they load. AetherSDR waits for the radio to confirm each edit before using the new text.
 
-You can read all 70 characters of a long memory. A memory longer than 30 characters is read-only in **CWK** and cannot be sent here. Use the radio to edit it. AetherSDR also refuses to send a message that exceeds 30 characters after filling in `{CALL}`.
+If a memory exceeds 30 characters, **CWK** dims its text and disables its **F** button. You can scroll through and copy all 70 characters. Use the radio to edit or send a long memory. AetherSDR also refuses to send a message that exceeds 30 characters after filling in `{CALL}`.
 
-For stored memories, use letters, digits, spaces and `/`, `?`, `,`, `.`, `@`, `^` or `*`. The radio can store the contest marker `*`, but **CWK** cannot send it. Characters such as `+` and `=` work in **Send** and are refused in a memory. If an edit is refused, the last confirmed text returns when you leave the field.
+For stored memories, use letters, digits, spaces and `/`, `?`, `,`, `.`, `@`, `^` or `*`. The radio can store the contest marker `*`, but **CWK** cannot send it. Characters such as `+` and `=` work in **Send** and are refused in a memory.
+
+If you type an unsupported character or exceed the limit, the status bar explains why the edit was not saved. Your draft stays in the field so you can correct it. If you leave the field without correcting it, the last confirmed text returns.
 
 ### Setup settings
 

@@ -63,6 +63,8 @@ struct CwStoredMacrosControl {
     bool supportsDelay{true};
     bool supportsQsk{true};
     bool supportsSpeedStep{true};
+    QString memoryPrefix{};       // Empty when the slot name is the function key.
+    QString allowedCharacters{};  // The memory alphabet can differ from the playback alphabet.
     bool operator==(const CwStoredMacrosControl&) const = default;
 };
 

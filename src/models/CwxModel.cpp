@@ -482,9 +482,19 @@ void CwxModel::sendMacro(int idx)
     sendMacro(idx, {});
 }
 
-void CwxModel::setStoredMacroCount(int count)
+void CwxModel::setStoredMacrosControl(CwStoredMacrosControl control)
 {
-    m_macroCount = qBound(0, count, 12);
+    control.slotCount = qBound(0, control.slotCount, 12);
+    control.maxMacroChars = qMax(0, control.maxMacroChars);
+    m_macroControl = std::move(control);
+}
+
+QString CwxModel::macroName(int idx) const
+{
+    if (m_macroControl.memoryPrefix.isEmpty()) {
+        return tr("F%1").arg(idx + 1);
+    }
+    return tr("%1%2 (F%2)").arg(m_macroControl.memoryPrefix).arg(idx + 1);
 }
 
 void CwxModel::refreshMacros()
@@ -494,26 +504,26 @@ void CwxModel::refreshMacros()
 
 bool CwxModel::macroLoaded(int idx) const
 {
-    return idx >= 0 && idx < m_macroCount && m_macros[idx].loaded;
+    return idx >= 0 && idx < storedMacroCount() && m_macros[idx].loaded;
 }
 
 bool CwxModel::macrosLoaded() const
 {
-    return std::all_of(m_macros.begin(), m_macros.begin() + m_macroCount,
+    return std::all_of(m_macros.begin(), m_macros.begin() + storedMacroCount(),
                        [](const MacroSlot& slot) { return slot.loaded; });
 }
 
 QString CwxModel::macroReadOnlyReason(int idx) const
 {
-    if (idx < 0 || idx >= m_macroCount) {
+    if (idx < 0 || idx >= storedMacroCount()) {
         return tr("This radio has no memory for F%1.").arg(idx + 1);
     }
-    if (m_lazyMacroLoad && !macroLoaded(idx)) {
-        return tr("Waiting for F%1 from the radio. Reopen Setup to retry.").arg(idx + 1);
+    if (lazyMacroLoad() && !macroLoaded(idx)) {
+        return tr("Waiting for %1 from the radio. Reopen Setup to retry.").arg(macroName(idx));
     }
     if (m_macros[idx].overLimit) {
-        return tr("F%1 exceeds %2 characters. It is read-only and cannot be sent here.")
-            .arg(idx + 1).arg(m_maxMacroChars);
+        return tr("%1 exceeds %2 characters. It is read-only and cannot be sent here.")
+            .arg(macroName(idx)).arg(maxMacroChars());
     }
     return {};
 }
@@ -531,7 +541,7 @@ std::optional<QString> CwxModel::resolveMacroForSend(int idx)
     const QString reason = macroReadOnlyReason(idx);
     if (!reason.isEmpty()) {
         const QPointer<CwxModel> self(this);
-        if (m_lazyMacroLoad && idx >= 0 && idx < m_macroCount && !macroLoaded(idx)) {
+        if (lazyMacroLoad() && idx >= 0 && idx < storedMacroCount() && !macroLoaded(idx)) {
             refreshMacros();
         }
         if (self) { emit requestRejected(reason); }
@@ -541,25 +551,25 @@ std::optional<QString> CwxModel::resolveMacroForSend(int idx)
         const QPointer<CwxModel> self(this);
         refreshMacros();
         if (self) {
-            emit requestRejected(tr("Waiting for the radio to confirm F%1. Try again after readback.")
-                                     .arg(idx + 1));
+            emit requestRejected(tr("Waiting for the radio to confirm %1. Try again after readback.")
+                                     .arg(macroName(idx)));
         }
         return std::nullopt;
     }
     const std::optional<QString> text = resolveForSend(m_macros[idx].text);
-    if (!text || !m_lazyMacroLoad) {
+    if (!text || !lazyMacroLoad()) {
         return text;
     }
     QString error;
     if (text->isEmpty()) {
         error = tr("the memory is empty");
-    } else if (m_maxMacroChars > 0 && text->size() > m_maxMacroChars) {
-        error = tr("the expanded message exceeds %1 characters").arg(m_maxMacroChars);
+    } else if (maxMacroChars() > 0 && text->size() > maxMacroChars()) {
+        error = tr("the expanded message exceeds %1 characters").arg(maxMacroChars());
     } else if (m_macroValidator) {
         error = m_macroValidator(*text);
     }
     if (!error.isEmpty()) {
-        emit requestRejected(tr("F%1 was not sent (%2).").arg(idx + 1).arg(error));
+        emit requestRejected(tr("%1 was not sent (%2).").arg(macroName(idx), error));
         return std::nullopt;
     }
     return text;
@@ -567,7 +577,7 @@ std::optional<QString> CwxModel::resolveMacroForSend(int idx)
 
 void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 {
-    if (idx < 1 || idx > m_macroCount) { return; }
+    if (idx < 1 || idx > storedMacroCount()) { return; }
     if (m_practice) { practiceSendMacro(idx); return; }
     // Refuse an unread, unconfirmed or invalid macro before TX admission.
     const std::optional<QString> resolved = resolveMacroForSend(idx - 1);
@@ -621,15 +631,26 @@ void CwxModel::saveMacro(int idx, const QString& text)
         emit requestRejected(reason);
         return;
     }
+    // Edits arrive on every keystroke. A modal warning would take focus
+    // and discard the draft before the operator can correct it.
     const QString portable = portableMacroText(text);
-    if (m_maxMacroChars > 0 && portable.size() > m_maxMacroChars) {
-        emit requestRejected(tr("F%1 was not saved. The limit is %2 characters.")
-                                 .arg(idx + 1).arg(m_maxMacroChars));
+    if (maxMacroChars() > 0 && portable.size() > maxMacroChars()) {
+        emit requestRejected(tr("%1 was not saved. The limit is %2 characters.")
+                                 .arg(macroName(idx)).arg(maxMacroChars()), MessageSeverity::Info);
         return;
+    }
+    if (!m_macroControl.allowedCharacters.isEmpty()) {
+        for (qsizetype i = 0; i < portable.size(); ++i) {
+            if (!m_macroControl.allowedCharacters.contains(portable.at(i))) {
+                emit requestRejected(tr("%1 was not saved. Unsupported character at position %2 in the memory text.")
+                                         .arg(macroName(idx)).arg(i + 1), MessageSeverity::Info);
+                return;
+            }
+        }
     }
     const CwTextRequest request{CwTextRequest::Field::SaveMacro, idx, portable};
     const QPointer<CwxModel> self(this);
-    const bool needsReadback = m_lazyMacroLoad;
+    const bool needsReadback = lazyMacroLoad();
     const std::optional<QString> previous = m_macros[idx].pendingSave;
     if (needsReadback) {
         // Register before dispatch in case the sender reports synchronously.
@@ -642,7 +663,10 @@ void CwxModel::saveMacro(int idx, const QString& text)
         if (needsReadback && m_macros[idx].pendingSave == text) {
             m_macros[idx].pendingSave = previous;
         }
-        if (request.valid()) {
+        if (request.valid() && needsReadback) {
+            emit requestRejected(tr("%1 was not saved. The edit could not be sent to the radio.")
+                                     .arg(macroName(idx)), MessageSeverity::Info);
+        } else if (request.valid()) {
             emit requestRejected(tr("F%1 was not saved. The radio refused the memory text. "
                                     "Check the supported characters.").arg(idx + 1));
         }
@@ -880,10 +904,10 @@ void CwxModel::applyStatusDelta(const CwxStatusDelta& d)
         if (!self) { return; }
     }
     for (const auto& [index, text] : d.macros) {
-        if (index < 0 || index >= m_macroCount) { continue; }
+        if (index < 0 || index >= storedMacroCount()) { continue; }
         MacroSlot& slot = m_macros[index];
         slot.loaded = true;
-        slot.overLimit = m_maxMacroChars > 0 && text.size() > m_maxMacroChars;
+        slot.overLimit = maxMacroChars() > 0 && text.size() > maxMacroChars();
         const std::optional<QString> pending = std::exchange(slot.pendingSave, std::nullopt);
         const bool confirmed = pending && portableMacroText(*pending).compare(text, Qt::CaseInsensitive) == 0;
         if (confirmed) {
@@ -898,7 +922,8 @@ void CwxModel::applyStatusDelta(const CwxStatusDelta& d)
         }
         emit macroChanged(index, slot.text);
         if (self && pending && !confirmed) {
-            emit requestRejected(tr("F%1 did not match the edit. Using the radio memory.").arg(index + 1));
+            emit requestRejected(tr("%1 did not match the edit. Using the radio memory.")
+                                     .arg(macroName(index)), MessageSeverity::Info);
         }
         if (!self) { return; }
     }

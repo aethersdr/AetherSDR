@@ -227,6 +227,8 @@ inline constexpr std::uint8_t kNtpResult       = 0x08;   // accessing / succeede
 inline constexpr int kKeyerMemoryMinSlot = 1;
 inline constexpr int kKeyerMemoryMaxSlot = 8;
 inline constexpr std::size_t kKeyerMemoryMaxChars = 70;
+inline constexpr std::string_view kKeyerMemoryCharacters =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /?,.@^*";
 inline constexpr std::size_t kCwMessageMaxChars = 30;
 
 struct KeyerMemoryContent {

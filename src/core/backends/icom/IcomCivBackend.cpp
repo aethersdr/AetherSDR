@@ -436,7 +436,10 @@ RadioCapabilities IcomCivBackend::capabilities() const
             true,
             false,
             false,
-            false};
+            false,
+            QStringLiteral("M"),
+            QString::fromLatin1(kKeyerMemoryCharacters.data(),
+                                static_cast<qsizetype>(kKeyerMemoryCharacters.size()))};
     }
     c.cwTextSupportsLive = false;
     c.cwTextSupportsSpeedModifiers = false;
@@ -4854,6 +4857,10 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
     default:
         break;
     }
+    if (parsed->cmd == cmd::kSetting && parsed->hasSub
+        && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
+        return "cw.keyerMemory." + std::to_string(parsed->data[0]);
+    }
     if (parsed->cmd == cmd::kControl && parsed->hasSub) {
         if (parsed->sub == control::kPtt) {
             return "ptt";
@@ -4864,10 +4871,6 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
         if (parsed->sub == control::kXfc) {
             return "xfc";
         }
-    }
-    if (parsed->cmd == cmd::kSetting && parsed->hasSub
-        && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
-        return "cw.keyerMemory." + std::to_string(parsed->data[0]);
     }
     std::string key = "civ." + std::to_string(parsed->cmd);
     if (parsed->hasSub) {
@@ -7371,7 +7374,8 @@ ReceiveDispatch IcomCivBackend::requestCwTextControl(const CwTextRequest& reques
         || (current && !current())) {
         return ReceiveDispatch::Unsupported;
     }
-    if (!m_session || !m_connected || !m_model || !m_model->hasTransmit) {
+    if (!m_session || !m_connected || !m_model || !m_model->hasTransmit
+        || m_standbyPhase != StandbyPhase::Idle) {
         return ReceiveDispatch::Unsupported;
     }
     const auto& cwProfile = profileFor(*m_model).cwTextKeyer;
@@ -7393,7 +7397,7 @@ ReceiveDispatch IcomCivBackend::requestCwTextControl(const CwTextRequest& reques
     }
     if (request.field == CwTextRequest::Field::SaveMacro) {
         const int slot = request.value + 1;
-        if (slot < kKeyerMemoryMinSlot || slot > cwProfile->memoryKeyerSlots) {
+        if (m_dualRestoring || slot < kKeyerMemoryMinSlot || slot > cwProfile->memoryKeyerSlots) {
             return ReceiveDispatch::Unsupported;
         }
         if (cwProfile->maxMessageChars > 0 && request.text.size() > cwProfile->maxMessageChars) {

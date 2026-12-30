@@ -152,6 +152,15 @@ struct IcomCivBackendTestAccess {
         }
         return out;
     }
+    static void setRestoring(IcomCivBackend& b, bool restoring)
+    {
+        b.m_dualRestoring = restoring;
+    }
+    static void setStandby(IcomCivBackend& b, bool standby)
+    {
+        b.m_standbyPhase = standby ? IcomCivBackend::StandbyPhase::ReadSetting
+                                   : IcomCivBackend::StandbyPhase::Idle;
+    }
     static void forget(IcomCivBackend& b)
     {
         b.m_civTrace.clear();
@@ -2942,6 +2951,9 @@ void testCwProfileQualification()
                   && caps.cwStoredMacrosControl.has_value() == enabled
                   && (!enabled || (caps.cwStoredMacrosControl->slotCount == 8
                                    && caps.cwStoredMacrosControl->maxMacroChars == 30
+                                   && caps.cwStoredMacrosControl->memoryPrefix == QStringLiteral("M")
+                                   && caps.cwStoredMacrosControl->allowedCharacters.contains(QLatin1Char('*'))
+                                   && !caps.cwStoredMacrosControl->allowedCharacters.contains(QLatin1Char('+'))
                                    && caps.cwStoredMacrosControl->lazyLoad
                                    && !caps.cwStoredMacrosControl->supportsDelay
                                    && !caps.cwStoredMacrosControl->supportsQsk
@@ -3082,6 +3094,18 @@ void testCwMemoryKeyerLazyPollingAndWrites()
                                               [] { return true; }) == ReceiveDispatch::Unsupported
               && Access::issued(backend).empty(),
           "SaveMacro rejects slot >= 8, unsupported characters, and keying commands");
+
+    const auto cannotSave = [&backend] {
+        return backend.requestCwTextControl({Field::SaveMacro, 0, QStringLiteral("CQ")}, {{}, false},
+                                            [] { return true; }) == ReceiveDispatch::Unsupported
+            && Access::issued(backend).empty();
+    };
+    Access::setRestoring(backend, true);
+    check(cannotSave(), "a restore cannot report a dropped memory write as dispatched");
+    Access::setRestoring(backend, false);
+    Access::setStandby(backend, true);
+    check(cannotSave(), "standby cannot report a dropped memory write as dispatched");
+    Access::setStandby(backend, false);
 
     // End-to-end lazy reads and refusals through the real model and CI-V scheduler.
     RadioModel radio;

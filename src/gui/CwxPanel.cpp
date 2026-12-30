@@ -456,14 +456,20 @@ CwxPanel::CwxPanel(RadioModel& radio, QWidget* parent)
             return caps.cwTextHasStoredMacros
                 && (!caps.cwStoredMacrosControl || i < caps.cwStoredMacrosControl->slotCount);
         };
-        m_availability->registerRestriction(m_macroButtons[i], missing, supported);
+        const auto reason = [this, i](const RadioCapabilities&) {
+            return m_model ? m_model->macroReadOnlyReason(i) : QString();
+        };
+        m_availability->registerRestriction(m_macroButtons[i], missing,
+            [this, i, supported](bool connected, const RadioCapabilities& caps) {
+                // An unread slot can still be requested with its button.
+                return supported(connected, caps) && m_model
+                    && (!m_model->macroLoaded(i) || m_model->macroReadOnlyReason(i).isEmpty());
+            }, reason);
         m_availability->registerRestriction(m_macroEdits[i], missing,
             [this, i, supported](bool connected, const RadioCapabilities& caps) {
                 return supported(connected, caps) && m_model
                     && (!m_model->lazyMacroLoad() || m_model->macroLoaded(i));
-            }, [this, i](const RadioCapabilities&) {
-                return m_model ? m_model->macroReadOnlyReason(i) : QString();
-            });
+            }, reason);
     }
 }
 
@@ -573,6 +579,7 @@ void CwxPanel::setModel(CwxModel* model)
             edit->clear();
             if (edit->isReadOnly()) {
                 edit->setReadOnly(false);
+                ThemeManager::instance().setWidgetForegroundToken(edit, {});
                 edit->setToolTip({});
                 edit->setAccessibleDescription({});
             }
@@ -584,7 +591,14 @@ void CwxPanel::setModel(CwxModel* model)
         if (m_availability) { m_availability->refreshEngaged(); }
         QTextEdit* edit = m_macroEdits[idx];
         const QString reason = m_model->macroReadOnlyReason(idx);
-        edit->setReadOnly(!reason.isEmpty());
+        // A long memory must remain scrollable and selectable even when
+        // the radio cannot send it through the text keyer.
+        const bool readOnly = !reason.isEmpty();
+        if (edit->isReadOnly() != readOnly) {
+            edit->setReadOnly(readOnly);
+            ThemeManager::instance().setWidgetForegroundToken(
+                edit, edit->isReadOnly() ? QStringLiteral("color.control.unavailable") : QString());
+        }
         edit->setToolTip(reason);
         edit->setAccessibleDescription(reason);
         if ((!edit->hasFocus() || edit->isReadOnly()) && edit->toPlainText() != text) {

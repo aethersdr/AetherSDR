@@ -2829,9 +2829,7 @@ RadioModel::RadioModel(QObject* parent)
             CwxMacroTemplateSettings::save(settingsScope(), idx, typed);
         },
     });
-    connect(&m_cwxModel, &CwxModel::requestRejected, this, [this](const QString& reason) {
-        emit radioMessageReceived(reason, MessageSeverity::Warning);
-    });
+    connect(&m_cwxModel, &CwxModel::requestRejected, this, &RadioModel::radioMessageReceived);
     connect(&m_cwxModel, &CwxModel::transmissionCancelled, this, [this] {
         const TxCoordinator::Intent intent = m_cwxCommandIntent;
         const TxCoordinator::Operation operation = m_cwxCommandOperation;
@@ -5508,9 +5506,7 @@ void RadioModel::publishCapabilities(bool connected)
     if (m_cwxModel.lazyMacroLoad() && !macroCaps.lazyLoad) {
         m_cwxModel.clearMacros();
     }
-    m_cwxModel.setStoredMacroCount(macroCaps.slotCount);
-    m_cwxModel.setMaxMacroChars(connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0);
-    m_cwxModel.setLazyMacroLoad(connected && caps.cwStoredMacrosControl && macroCaps.lazyLoad);
+    m_cwxModel.setStoredMacrosControl(macroCaps);
     m_txPowerBands = connected ? caps.txPowerBands : QVector<TxPowerBand>{};
     m_activeTxPowerBandLowHz = 0.0;
     m_activeTxPowerBandHighHz = 0.0;

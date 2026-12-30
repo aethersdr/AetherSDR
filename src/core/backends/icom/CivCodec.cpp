@@ -1637,28 +1637,6 @@ std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uin
     return buildFrameSub(to, cmd::kScope, scope::kReference, body);
 }
 
-namespace {
-bool isKeyerMemoryChar(char ch) noexcept
-{
-    if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')) {
-        return true;
-    }
-    switch (ch) {
-    case ' ':
-    case '/':
-    case '?':
-    case ',':
-    case '.':
-    case '@':
-    case '^':
-    case '*':
-        return true;
-    default:
-        return false;
-    }
-}
-} // namespace
-
 std::vector<std::uint8_t> cmdReadKeyerMemory(std::uint8_t to, int slot)
 {
     if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
@@ -1690,7 +1668,7 @@ std::optional<std::vector<std::uint8_t>> cmdWriteKeyerMemory(
         for (char raw : ascii) {
             const char upper = (raw >= 'a' && raw <= 'z')
                 ? static_cast<char>(raw - ('a' - 'A')) : raw;
-            if (!isKeyerMemoryChar(upper)) {
+            if (kKeyerMemoryCharacters.find(raw) == std::string_view::npos) {
                 return std::nullopt;
             }
             body.push_back(static_cast<std::uint8_t>(upper));
