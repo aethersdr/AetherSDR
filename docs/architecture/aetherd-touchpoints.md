@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 333 touchpoint headers (263 core, 70 models) — 332/333 tagged, 0/333 converted.
+**Totals:** 333 touchpoint headers (263 core, 70 models) — 333/333 tagged, 0/333 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -45,7 +45,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/ClockAlignmentFrame.h` | 1 | universal — Frozen per-second alignment contract emitted by the AetherClock engine (cross-PR contract, PRD-A §5). Radio-agnostic decode output. | unconverted |
 | `core/ClockDiagnostics.h` | 1 | universal — AetherClock ~1 Hz acquisition-telemetry snapshot (pre-lock funnel, verdict line, debug pane). Measured decode-chain quantities only, parallel to the frozen alignment contract; no vendor ties. | unconverted |
 | `core/CtcssTones.h` | 1 | universal — Canonical CTCSS tone vocabulary shared by operator controls and automation validation. Radio-family-neutral state and validation data. | unconverted |
-| `core/CtyDatParser.h` | 1 | — | unconverted |
+| `core/CtyDatParser.h` | 1 | ui-support — Reads the bundled cty.dat country list; names a forecast destination, no radio state | unconverted |
 | `core/CwCallsignSpotter.h` | 1 | universal — Spots callsigns from the client-side CW decoder stream; radio-agnostic engine feature. | unconverted |
 | `core/CwDecoder.h` | 1 | universal — Client-side CW/Morse decoder (ggmorse) over generic 24kHz PCM; radio-agnostic engine DSP feature. | unconverted |
 | `core/CwRecordGate.h` | 1 | universal — Pure predicates for Client-Side QSO-recorder TX-slot ownership during a CW over; radio-agnostic policy, no vendor wire. | unconverted |
