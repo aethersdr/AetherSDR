@@ -229,6 +229,9 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
     const float releaseCoeff = m_cached.releaseCoeff;
     const float toneCoef     = m_cached.toneCoeff;
     const float tone         = m_cached.tone;
+    // The envelope may push drive up to 20 dB. A Drive set above that is its
+    // own ceiling, so the whole knob works.
+    const float maxDrive     = std::max(10.0f, baseDrive);
 
     for (int f = 0; f < frames; ++f) {
         const float dryL = interleaved[f * channels];
@@ -246,10 +249,10 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
         //   envAmount = 0        → static drive (no modulation)
         //   envAmount = +1       → at full-scale input, drive × 2
         //   envAmount = -1       → at full-scale input, drive × 0
-        // Clamped to [0.1, 10] so an aggressive negative envelope at
-        // a loud level doesn't zero the drive entirely.
+        // Clamped to [0.1, maxDrive] so an aggressive negative envelope
+        // at a loud level doesn't zero the drive entirely.
         const float envMod  = 1.0f + envAmount * m_envLin;
-        const float drive   = std::clamp(baseDrive * envMod, 0.1f, 10.0f);
+        const float drive   = std::clamp(baseDrive * envMod, 0.1f, maxDrive);
         if (drive > maxDriveLin) maxDriveLin = drive;
 
         // Per-channel tone pre-filter (simple one-pole LP with HP

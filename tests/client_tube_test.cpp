@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using AetherSDR::ClientTube;
@@ -391,6 +392,30 @@ void testReset()
            !anyNaNorInf(sil.data(), 512));
 }
 
+// The knob goes to 24 dB. Up to 20 dB, the envelope still stops at 20.
+void testDriveAboveTwenty()
+{
+    const auto render = [](float driveDb, float envelope) {
+        ClientTube tube;
+        tube.prepare(kSampleRate);
+        tube.setEnabled(true);
+        tube.setDriveDb(driveDb);
+        tube.setEnvelopeAmount(envelope);
+        std::vector<float> buf = makeTone(1000.0, kBlockSize * 40, 0.1f);
+        tube.process(buf.data(), static_cast<int>(buf.size() / 2), 2);
+        return std::pair{rmsStereo(buf.data(), static_cast<int>(buf.size() / 2)),
+                         tube.driveAppliedDb()};
+    };
+    const auto at20 = render(20.0f, 0.0f);
+    const auto at22 = render(22.0f, 0.0f);
+    const auto at24 = render(24.0f, 0.0f);
+    report("drive 22 and 24 dB each add drive",
+           at22.first > at20.first * 1.02f && at24.first > at22.first * 1.02f
+               && std::fabs(at24.second - 24.0f) < 0.01f);
+    report("the envelope does not push drive 20 dB past 20",
+           render(20.0f, 1.0f).second < 20.01f && render(18.0f, 1.0f).second < 20.01f);
+}
+
 } // namespace
 
 int main()
@@ -408,6 +433,7 @@ int main()
     testModelsDiffer();
     testTransientSanity();
     testReset();
+    testDriveAboveTwenty();
 
     std::printf("\n%s (%d failure%s)\n",
                 g_failed == 0 ? "ALL PASS" : "FAILED",
