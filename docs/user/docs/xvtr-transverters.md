@@ -38,6 +38,9 @@ does the frequency conversion itself; see
    - **RX Gain (dB)** — transverter receive gain
    - **RX Only** — disable TX for receive-only transverters
    - **Max Power (dBm)** — maximum safe TX drive
+
+   Press Enter or leave a field to save what you typed. An untouched field
+   follows the radio and sends nothing.
 4. The entry shows **Valid** or **Invalid** as the radio checks it. **Remove**
    deletes it after the radio confirms removal.
 

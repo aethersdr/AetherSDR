@@ -18,8 +18,8 @@
 //     back over a newer one from the radio.
 //
 // An edit is typed text (QLineEdit::isModified()) or text that differs from the
-// value last shown. The second covers assistive technology and the automation
-// bridge, which use setText(), and setText() clears isModified().
+// value last shown. The second covers assistive technology: a screen reader
+// enters text through setText(), which clears isModified().
 namespace AetherSDR::RadioEchoField {
 
 inline constexpr char kShownValueProperty[] = "aetherRadioShownValue";

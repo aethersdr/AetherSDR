@@ -21,10 +21,12 @@ class RadioEchoFieldTest : public QObject {
 
 private:
     struct Fixture {
+        // First, so it outlives the window: destroying a focused field that
+        // holds an edit still emits editingFinished.
+        QStringList sent;
         QWidget window;
         QLineEdit* field{nullptr};
         QPushButton* other{nullptr};
-        QStringList sent;
 
         explicit Fixture(const QString& initial)
         {
@@ -87,6 +89,9 @@ private slots:
         QTest::keyClicks(f.field, QStringLiteral("63"));
         QTest::keyClick(f.field, Qt::Key_Return);
         QCOMPARE(f.sent, QStringList{QStringLiteral("63")});
+        // The edit is submitted, so the still focused field follows the radio.
+        RadioEchoField::showRadioValue(f.field, QStringLiteral("60"));
+        QCOMPARE(f.field->text(), QStringLiteral("60"));
         f.other->setFocus();
         QCOMPARE(f.sent, QStringList{QStringLiteral("63")});
     }
