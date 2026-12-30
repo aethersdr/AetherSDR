@@ -46,6 +46,7 @@ public:
     static std::pair<int, int> passbandEdges(const QString& mode, int passband,
                                              int rttyShift = 170);
     static QString smartsdrToHamlib(const QString& mode);
+    static QString hamlibToSmartSDR(const QString& mode, const QString& current = {});
 
 private:
     QString handleLineImpl(const QString& line);
@@ -151,7 +152,6 @@ private:
     QString rprt(int code) const;
 
     // Mode conversion tables
-    static QString hamlibToSmartSDR(const QString& mode);
     static int     hamlibModeFlag(const QString& mode);
 
     RadioModel* m_model;

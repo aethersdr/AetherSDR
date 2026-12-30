@@ -2285,6 +2285,13 @@ void RadioCertification::stageModeMap()
 
     const QString restore = slice->mode();
     const std::optional<int> restoreHwData = slice->hardwareDataMode();
+    // Unchanged modes can omit both the echo and the IF report. Start with
+    // a real transition, without putting an unsupported alias ahead of the
+    // only mode a receiver advertises.
+    if (probes.size() > 1 && same(probes.front(), restore)
+        && (advertised.isEmpty() || listContains(advertised, probes.at(1)))) {
+        probes.swapItemsAt(0, 1);
+    }
 
     QJsonObject results;
     QStringList retained;
@@ -2295,13 +2302,33 @@ void RadioCertification::stageModeMap()
     QStringList unconfirmed;
 
     for (const QString& mode : probes) {
+        if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { break; }
         const bool isAdv = listContains(advertised, mode);
+        // An alias can leave the receiver on the very next probe (CWU -> CW).
+        // Step away using a different advertised mode, skipping known aliases.
+        if (isAdv && same(slice->mode(), mode)) {
+            QString baseline;
+            for (const QString& candidate : probes) {
+                if (!same(candidate, mode) && listContains(advertised, candidate)
+                    && !listContains(differed, candidate)) {
+                    baseline = candidate;
+                    break;
+                }
+            }
+            if (!baseline.isEmpty() && !probeMode(baseline).mode) {
+                unconfirmed << baseline + QStringLiteral(" baseline");
+                break;
+            }
+            if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { break; }
+        }
+        const bool sameModeWrite = !slice->receiveControlsConfirmed() && same(slice->mode(), mode);
         const ModeConfirmation confirmation = probeMode(mode, ModeProbe::MeasurePassband);
         if (!confirmation.mode) {
             results[mode] = QJsonObject{{QStringLiteral("advertised"), isAdv},
                                         {QStringLiteral("class"), QStringLiteral("inconclusive")}};
-            unconfirmed << mode;
-            if (!interruption().isEmpty() || isAdv || advertised.isEmpty()) { break; }
+            const bool expected = isAdv || advertised.isEmpty();
+            if (expected) { unconfirmed << mode; }
+            if (!interruption().isEmpty() || (expected && !sameModeWrite)) { break; }
             continue;
         }
         const auto rx = slice->receiveObservation();
@@ -2768,7 +2795,6 @@ void RadioCertification::stageSquelchModeConsistency()
         const bool capDisabled = modeUnavailableInCapability(u);
         const bool uiDisabled = uiPolicyDisables(u);
         const bool isDataLike = u == QLatin1String("DIGU") || u == QLatin1String("DIGL")
-            || u == QLatin1String("DFM") || u == QLatin1String("DAM")
             || u == QLatin1String("RTTY") || u == QLatin1String("NT");
         const bool capExplicitlyListsData = caps.squelchLevelScale
             && !caps.squelchLevelScale->controlUnavailableModes.isEmpty();
@@ -2783,6 +2809,7 @@ void RadioCertification::stageSquelchModeConsistency()
         policyByMode[u] = QJsonObject{
             {QStringLiteral("capabilityDisabled"), capDisabled},
             {QStringLiteral("effectiveDisabled"), uiDisabled},
+            {QStringLiteral("matchesDigu"), uiDisabled == diguDisabled},
             {QStringLiteral("analogVoice"), isAnalogVoiceMode(u)},
             {QStringLiteral("consistent"), consistent},
         };
@@ -2899,12 +2926,15 @@ void RadioCertification::stageModeContractAudit()
         const int rigProbeWidth = (m == QLatin1String("WFM") || m == QLatin1String("WBFM"))
             ? 200000 : 6000;
         const QString hamlib = RigctlProtocol::smartsdrToHamlib(m);
+        const QString rigctlEcho = RigctlProtocol::hamlibToSmartSDR(hamlib, m);
         const auto [rigLo, rigHi] = RigctlProtocol::passbandEdges(m, rigProbeWidth);
         const certmath::PassbandGeometry rigGeom =
             certmath::classifyPassbandGeometry(m.toStdString(), rigLo, rigHi);
         const QString kenwood = SmartCatProtocol::modeToKenwood(m);
         const QString zz = SmartCatProtocol::modeToZZ(m);
         const QString tci = TciProtocol::smartsdrToTci(m);
+        bool tciAccepted = false;
+        const QString tciEcho = TciProtocol::tciToSmartSDR(tci, &tciAccepted);
 
         const bool isUsbLike = (m == QLatin1String("USB") || m == QLatin1String("DIGU")
                                 || m == QLatin1String("FDV") || m == QLatin1String("FDVU")
@@ -2925,6 +2955,9 @@ void RadioCertification::stageModeContractAudit()
         if (hamlibFallback) {
             modeProblems << QStringLiteral("RigctlProtocol::smartsdrToHamlib fell back to USB");
         }
+        if (rigctlEcho != m) {
+            modeProblems << QStringLiteral("rigctl mode echo %1 -> %2 -> %3").arg(m, hamlib, rigctlEcho);
+        }
         if (rigGeom != certmath::PassbandGeometry::Valid) {
             modeProblems << QStringLiteral("RigctlProtocol::passbandEdges=%1..%2 (%3)")
                                 .arg(rigLo).arg(rigHi)
@@ -2939,6 +2972,10 @@ void RadioCertification::stageModeContractAudit()
         if (tciFallback) {
             modeProblems << QStringLiteral("TciProtocol::smartsdrToTci fell back to usb");
         }
+        if (!tciAccepted || tciEcho != m) {
+            modeProblems << QStringLiteral("TCI mode echo %1 -> %2 -> %3")
+                                .arg(m, tci, tciAccepted ? tciEcho : QStringLiteral("refused"));
+        }
 
         perMode[m] = QJsonObject{
             {QStringLiteral("analogVoice"), isAnalogVoiceMode(m)},
@@ -2947,10 +2984,12 @@ void RadioCertification::stageModeContractAudit()
             {QStringLiteral("expectedCarrierStraddling"), expectStraddle},
             {QStringLiteral("memoryStorable"), storable},
             {QStringLiteral("rigctl"), hamlib},
+            {QStringLiteral("rigctlEcho"), rigctlEcho},
             {QStringLiteral("rigctlPassband"), QStringLiteral("%1..%2").arg(rigLo).arg(rigHi)},
             {QStringLiteral("smartCatKenwood"), kenwood},
             {QStringLiteral("smartCatZz"), zz},
             {QStringLiteral("tci"), tci},
+            {QStringLiteral("tciEcho"), tciAccepted ? QJsonValue(tciEcho) : QJsonValue::Null},
             {QStringLiteral("problems"), QJsonArray::fromStringList(modeProblems)},
         };
         if (!modeProblems.isEmpty()) {
@@ -2964,7 +3003,7 @@ void RadioCertification::stageModeContractAudit()
            QStringLiteral(
                "Checks every mode the slice advertises against RadioModel/SliceModel polarity, "
                "MemoryFields storage, RigctlProtocol, SmartCatProtocol, and TciProtocol to catch "
-               "silent fallbacks to USB or missing carrier-straddling rules."),
+               "lossy rigctl and TCI echoes, silent USB fallbacks or missing carrier-straddling rules."),
            issues.join(QStringLiteral("; ")),
            QStringLiteral("mode contract audit"));
 }

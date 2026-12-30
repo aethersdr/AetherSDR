@@ -1401,8 +1401,15 @@ be restored by a mode request (for example D2 or D3), `tune` and `all` skip the
 radio changes and still run the local mode contract audit.
 
 - `mode-map` probes advertised modes first, followed by common cross-radio
-  modes and aliases. It checks reported passbands, compares hardware DATA for
-  USB/DIGU, LSB/DIGL, FM/DFM and AM/DAM, and checks restoration. The rewrite
+  modes and aliases. If the first advertised mode is already active, the
+  sweep tries another advertised mode first when available. If an alias
+  leaves the receiver on the next mode, it tries a different advertised
+  baseline before measuring. A silent same-mode write on an optimistic
+  receiver is inconclusive and the sweep continues. When the radio
+  supplies a mode list, silence on a mode outside that list leaves its row
+  inconclusive without adding a concern. The sweep checks reported passbands
+  and restoration, and compares hardware DATA for
+  USB/DIGU, LSB/DIGL, FM/DFM and AM/DAM. The rewrite
   uses `IRadioBackend::setSliceMode()` directly because the desktop setter
   can ignore a repeat request. A missing echo leaves the rewrite inconclusive.
   A backend report alone cannot establish how the radio demodulates a signal.
@@ -1413,8 +1420,13 @@ radio changes and still run the local mode contract audit.
   passband inconclusive and prevents width writes without a confirmed baseline.
 - `squelch-mode-consistency` audits the advertised modes and checks whether
   a voice → data/CW → voice change activates squelch. It skips this round trip
-  when squelch is already on in the selected voice mode.
-- `mode-contract-audit`: checks every advertised mode against `SliceModel::filterCarrierStraddlingFamily()`, `MemoryFields::isStorableMode()`, `ModeVocabulary`, `RigctlProtocol`, `SmartCatProtocol`, and `TciProtocol` to flag silent `"USB"` fallbacks or polarity mismatches.
+  when squelch is already on in the selected voice mode. Each `policyByMode`
+  row records whether the effective restriction matches DIGU (`matchesDigu`). AM and FM
+  data modes can differ from DIGU without raising a policy concern.
+- `mode-contract-audit` checks filter polarity, memory storage and the rigctl,
+  SmartCAT and TCI mode names. `rigctlEcho` and `tciEcho` show the modes the
+  normal receive commands would select if a client sent the reported names
+  back. The audit flags lossy conversions without sending any command.
 - `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
