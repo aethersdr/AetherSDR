@@ -3,6 +3,7 @@
 #include "MaidenheadLocator.h"
 #include "SettingsPaths.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -199,31 +200,37 @@ bool PathReportStore::load(qint64 nowEpochSeconds, QString* error)
 {
     m_records.clear();
     m_dirty = false;
-    m_saveBlocked = false;
+    m_file = {};
 
+    const auto fail = [&](PathReportFile::State state, const QString& text) {
+        m_file.state = state;
+        setError(error, text);
+        return false;
+    };
     QFile file(m_filePath);
     if (!file.exists()) {
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
-        m_saveBlocked = true;
-        setError(error, file.errorString());
-        return false;
+        return fail(PathReportFile::State::Unreadable, file.errorString());
     }
     const QByteArray bytes = file.read(kMaxFileBytes + 1);
-    const QJsonDocument document =
-        bytes.size() > kMaxFileBytes ? QJsonDocument() : QJsonDocument::fromJson(bytes);
-    const QJsonObject root = document.object();
+    if (file.error() != QFileDevice::NoError) {
+        return fail(PathReportFile::State::Unreadable, file.errorString());
+    }
+    if (bytes.size() > kMaxFileBytes) {
+        return fail(PathReportFile::State::TooLarge,
+                    QStringLiteral("report history is too large"));
+    }
+    const QJsonObject root = QJsonDocument::fromJson(bytes).object();
     const int version = root.value(QLatin1String("version")).toInt();
     if (version > kSchemaVersion) {
-        m_saveBlocked = true;
-        setError(error, QStringLiteral("report history is from a newer version"));
-        return false;
+        return fail(PathReportFile::State::Newer,
+                    QStringLiteral("report history is from a newer version"));
     }
     if (version != kSchemaVersion || !root.value(QLatin1String("records")).isArray()) {
-        m_dirty = true;
-        setError(error, QStringLiteral("report history is damaged"));
-        return false;
+        return fail(PathReportFile::State::Damaged,
+                    QStringLiteral("report history is damaged"));
     }
 
     // Rows in the future are kept: a computer without a clock battery can load
@@ -257,14 +264,44 @@ bool PathReportStore::load(qint64 nowEpochSeconds, QString* error)
     return true;
 }
 
-bool PathReportStore::save(QString* error)
+bool PathReportStore::keepAside(QString* error)
 {
-    if (m_saveBlocked) {
-        setError(error, QStringLiteral("the existing report history must not be replaced"));
+    const QString stem = m_filePath + QStringLiteral(".damaged-")
+        + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    QString name = stem;
+    for (int next = 2; QFile::exists(name); ++next) {
+        name = stem + QLatin1Char('-') + QString::number(next);
+    }
+    QFile file(m_filePath);
+    if (!file.rename(name)) {
+        setError(error, file.errorString());
         return false;
     }
-    if (!m_dirty) {
-        return true;
+    m_file.keptAs = QFileInfo(name).fileName();
+    return true;
+}
+
+bool PathReportStore::save(QString* error)
+{
+    m_file.saveFailed = m_dirty && !write(error);
+    return !m_file.saveFailed;
+}
+
+bool PathReportStore::write(QString* error)
+{
+    switch (m_file.state) {
+    case PathReportFile::State::Unreadable:
+    case PathReportFile::State::Newer:
+        setError(error, QStringLiteral("the existing report history must not be replaced"));
+        return false;
+    case PathReportFile::State::Damaged:
+    case PathReportFile::State::TooLarge:
+        if (m_file.keptAs.isEmpty() && QFile::exists(m_filePath) && !keepAside(error)) {
+            return false;
+        }
+        break;
+    case PathReportFile::State::Good:
+        break;
     }
     // Written by hand, newest first: this runs every few minutes, and building
     // a QJsonDocument takes much longer. The texts hold only characters that

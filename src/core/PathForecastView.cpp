@@ -63,16 +63,17 @@ PathForecastConditions PathForecastConditions::from(const PropForecast& current,
 }
 
 PathForecastLearning PathForecastLearning::from(const PathForecastHistory& history,
+                                                const PathReportFile& file, qint64 issueHour,
                                                 bool collecting)
 {
     QSet<qint64> days;
     qint64 newest = 0;
     for (const PathForecastHistory::AirHour& air : history.airHours) {
-        days.insert(air.hour / 24);
+        days.insert((issueHour - 1 - air.hour) / 24);
         newest = std::max(newest, air.hour);
     }
     return {collecting, static_cast<int>(history.reports.size()), static_cast<int>(days.size()),
-            newest};
+            newest, true, file};
 }
 
 PathForecastTable::Opening PathForecastTable::best() const
@@ -148,9 +149,11 @@ PathForecastText::Headline PathForecastText::headline(const PathForecastTable& t
 {
     const PathForecastTable::Opening best = table.best();
     if (best.chance < PathForecastTable::kLowestOpening) {
+        const QString limit = percent(PathForecastTable::kLowestOpening);
+        const QString chance = percent(best.chance);
         return {tr("No good opening to %1").arg(place),
                 tr("best is %1, %2 at %3 UTC")
-                    .arg(percent(best.chance), band(best.band),
+                    .arg(chance == limit ? tr("under %1").arg(limit) : chance, band(best.band),
                          hour(table.firstHour + best.peakHour))};
     }
     const QString what = tr("%1 is best to %2").arg(band(best.band), place);
@@ -192,11 +195,44 @@ QString PathForecastText::problem(PathForecastState state, const QString& weight
     return {};
 }
 
+QString PathForecastText::file(const PathReportFile& file)
+{
+    switch (file.state) {
+    case PathReportFile::State::Damaged:
+    case PathReportFile::State::TooLarge: {
+        const QString what = file.state == PathReportFile::State::Damaged
+            ? tr("Your saved report history is damaged and is not used.")
+            : tr("Your saved report history is too large to read and is not used.");
+        const QString kept = file.keptAs.isEmpty()
+            ? tr("The file is left as it is.")
+            : tr("The file is kept as %1, and a new history was started.").arg(file.keptAs);
+        return what + QLatin1Char(' ') + kept
+            + (file.saveFailed ? QLatin1Char(' ') + tr("New reports could not be saved.")
+                               : QString());
+    }
+    case PathReportFile::State::Unreadable:
+        return tr("Your saved report history could not be read. The file is left as it is, and "
+                  "new reports are not saved.");
+    case PathReportFile::State::Newer:
+        return tr("Your saved report history is from a newer version of AetherSDR. The file is "
+                  "left as it is, and new reports are not saved.");
+    case PathReportFile::State::Good:
+        break;
+    }
+    return file.saveFailed ? tr("New reports could not be saved.") : QString();
+}
+
 QString PathForecastText::learning(const PathForecastLearning& learning, qint64 issueHour)
 {
+    if (!learning.read) {
+        return {};
+    }
+    const QString file = PathForecastText::file(learning.file);
     if (learning.days == 0) {
-        return tr("General forecast, not yet learned from your station: no reports of your signal "
-                  "are saved yet.");
+        return file.isEmpty()
+            ? tr("General forecast, not yet learned from your station: no reports of your signal "
+                 "are saved yet.")
+            : tr("General forecast, not learned from your station.") + QLatin1Char(' ') + file;
     }
     const qint64 age = issueHour - learning.newestHour;
     const QString latest = age <= 1 ? tr("in the last hour")
@@ -208,6 +244,9 @@ QString PathForecastText::learning(const PathForecastLearning& learning, qint64 
              learning.days == 1 ? tr("1 day") : tr("%1 days").arg(learning.days), latest);
     if (!learning.collecting) {
         text += QLatin1Char(' ') + tr("\"Keep my report history\" is off, so nothing new is added.");
+    }
+    if (!file.isEmpty()) {
+        text += QLatin1Char(' ') + file;
     }
     return text;
 }

@@ -347,10 +347,12 @@ void PathForecastFeature::refresh()
         m_form->setRowVisible(row, on);
     }
     const PathForecastLearning& learning = m_controller->learning();
-    const QString notes =
-        PathForecastText::power(m_power->value(), !PathForecastSettings::powerDbm()) + QLatin1Char(' ')
-        + PathForecastText::learning(learning, m_controller->firstHour() - 1) + QLatin1Char(' ')
-        + PathForecastText::conditions(m_controller->conditions());
+    QStringList sentences{
+        PathForecastText::power(m_power->value(), !PathForecastSettings::powerDbm()),
+        PathForecastText::learning(learning, m_controller->firstHour() - 1),
+        PathForecastText::conditions(m_controller->conditions())};
+    sentences.removeAll(QString());
+    const QString notes = sentences.join(QLatin1Char(' '));
     m_notes->setText(PathForecastText::colors() + QStringLiteral("\n\n") + notes);
     m_historyOffer->setVisible(on && !learning.collecting && PathReportCollector::isSupported());
     m_notes->setVisible(usable);

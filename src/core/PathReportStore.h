@@ -45,6 +45,17 @@ struct PathHourActivity {
     int reports{0};
 };
 
+// What became of the saved history file.
+struct PathReportFile {
+    enum class State { Good, Damaged, TooLarge, Unreadable, Newer };
+
+    State state{State::Good};  // as it was loaded
+    QString keptAs;            // the name a damaged or too large file now has
+    bool saveFailed{false};    // the last save
+
+    bool operator==(const PathReportFile&) const = default;
+};
+
 // Bounded local history of the operator's own reports, for the path forecast.
 // Not thread-safe: use it on one thread. The clock is always passed in.
 class PathReportStore {
@@ -69,13 +80,14 @@ public:
     void clear();
     int size() const { return static_cast<int>(m_records.size()); }
 
-    // Replaces the contents. A missing file is an empty history. A damaged file
-    // returns false and the next save() replaces it; a file that cannot be read
-    // or is from a newer version returns false and is never overwritten.
+    // Replaces the contents. A missing file is an empty history. A file that
+    // returns false is never overwritten: the next save() first renames a damaged
+    // or too large one, and fails if it cannot be read or is from a newer version.
     // Earlier builds call a file over 32 MiB damaged, so save() leaves out the
     // oldest records that do not fit.
     bool load(qint64 nowEpochSeconds, QString* error = nullptr);
     bool save(QString* error = nullptr);
+    const PathReportFile& file() const { return m_file; }
 
     // The operator's callsign in the newest record; empty without records.
     QString latestOwnCall() const;
@@ -112,6 +124,8 @@ private:
     bool normalize(Key& key, Value& value);
     QString callFrom(const QString& text);
     AddResult merge(const Key& key, const Value& value);
+    bool write(QString* error);
+    bool keepAside(QString* error);
     template <typename Visitor>
     void visit(const QString& ownCall, int bandMeters, PathReportDirection direction,
                qint64 fromHour, qint64 toHour, Visitor visitor) const;
@@ -122,7 +136,7 @@ private:
     std::map<Key, Value> m_records;
     QHash<QString, QString> m_calls;  // as received -> as stored, which shares the text
     bool m_dirty{false};
-    bool m_saveBlocked{false};
+    PathReportFile m_file;
 };
 
 } // namespace AetherSDR

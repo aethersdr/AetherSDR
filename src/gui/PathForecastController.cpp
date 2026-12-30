@@ -91,6 +91,8 @@ void PathForecastController::setCollector(PathReportCollector* collector)
         });
         connect(collector, &PathReportCollector::enabledChanged, this,
                 &PathForecastController::checkInputs);
+        connect(collector, &PathReportCollector::fileChanged, this,
+                &PathForecastController::checkInputs);
     }
     checkInputs();
 }
@@ -220,15 +222,20 @@ PathForecastState PathForecastController::state() const
                                                        : PathForecastState::Calculating;
 }
 
-PathForecastHistory PathForecastController::history(qint64 issueHour) const
+template <typename Done>
+void PathForecastController::readHistory(Cancel& stage, Done done)
 {
-    if (!m_collector || !m_station) {
-        return {};
-    }
-    const PathReportStore& store = m_collector->history();
-    const QString known = m_collector->callsign();
-    return store.forecastHistory(known.isEmpty() ? store.latestOwnCall() : known,
-                                 m_station->lat, m_station->lon, issueHour);
+    cancel(stage);
+    stage = std::make_shared<std::atomic_bool>(false);
+    m_collector->forecastHistory(m_station->lat, m_station->lon, m_issueHour)
+        .then(this, [this, job = stage, issueHour = m_issueHour,
+                     done = std::move(done)](PathReportHistory::Known known) {
+            if (!job->load()) {
+                const auto learning = PathForecastLearning::from(
+                    known.history, known.file, issueHour, m_collector && m_collector->isEnabled());
+                done(std::move(known.history), learning);
+            }
+        });
 }
 
 void PathForecastController::checkInputs()
@@ -241,12 +248,20 @@ void PathForecastController::checkInputs()
                                        m_client->lastDetail())
         : PathForecastConditions{};
     m_learning.collecting = m_collector && m_collector->isEnabled();
-    if (conditions != m_conditions
-        || PathForecastLearning::from(history(m_issueHour), m_learning.collecting) != m_learning) {
+    if (conditions != m_conditions) {
         startForecast();
-    } else {
-        emit changed();
+        return;
     }
+    if (m_collector && m_station) {
+        // A forecast that is still reading its own history answers first.
+        readHistory(m_checkJob, [this](const PathForecastHistory&,
+                                       const PathForecastLearning& learning) {
+            if (learning != m_learning) {
+                startForecast();
+            }
+        });
+    }
+    emit changed();
 }
 
 void PathForecastController::startForecast()
@@ -254,27 +269,42 @@ void PathForecastController::startForecast()
     if (!m_active) {
         return;
     }
+    cancel(m_checkJob);
+    cancel(m_forecastJob);
     cancel(m_tableJob);
     cancel(m_gridJob);
     cancel(m_heatJob);
     const qint64 issueHour = currentHour();
-    QElapsedTimer clock;
-    clock.start();
-    PathForecastHistory past = history(issueHour);
-    qCDebug(lcPathForecast) << "history read in" << clock.elapsed() << "ms on the GUI thread";
     if (m_issueHour != issueHour) {
         m_issueHour = issueHour;
         m_hour = std::clamp(m_hour, firstHour(), firstHour() + PathForecastTable::kHours - 1);
     }
-    m_learning = PathForecastLearning::from(past, m_collector && m_collector->isEnabled());
     m_conditions = m_client
         ? PathForecastConditions::from(m_client->lastForecast(), m_client->isEnabled(),
                                        m_client->lastDetail())
         : PathForecastConditions{};
     // Results of the last forecast stay up until the new ones replace them.
+    if (m_collector && m_station) {
+        readHistory(m_forecastJob, [this](PathForecastHistory past,
+                                          const PathForecastLearning& learning) {
+            m_learning = learning;
+            prepareForecast(std::move(past));
+            emit changed();
+        });
+    } else {
+        m_learning = {};
+        m_learning.collecting = m_collector && m_collector->isEnabled();
+        prepareForecast({});
+    }
+    emit changed();
+}
+
+void PathForecastController::prepareForecast(PathForecastHistory past)
+{
     run(m_forecastJob,
         [weights = m_weights, path = SettingsPaths::pathForecastWeightsPath(),
-         station = m_station, power = m_powerDbm, past = std::move(past), issueHour,
+         station = m_station, power = m_powerDbm, past = std::move(past),
+         issueHour = m_issueHour,
          solar = m_conditions.solar](const std::atomic_bool* canceled) {
             QElapsedTimer timer;
             timer.start();
@@ -302,7 +332,6 @@ void PathForecastController::startForecast()
             startGrid();
             emit changed();
         });
-    emit changed();
 }
 
 void PathForecastController::startTable()
@@ -399,6 +428,7 @@ void PathForecastController::clearHeat()
 
 void PathForecastController::clearResults()
 {
+    cancel(m_checkJob);
     cancel(m_forecastJob);
     cancel(m_tableJob);
     cancel(m_gridJob);

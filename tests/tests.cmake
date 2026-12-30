@@ -15743,15 +15743,22 @@ target_include_directories(path_report_collector_test PRIVATE src tests)
 target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
 
+# The history file's own thread: order, saving at the end, damaged files (NO sockets).
+add_executable(path_report_history_test tests/path_report_history_test.cpp)
+target_include_directories(path_report_history_test PRIVATE src)
+target_link_libraries(path_report_history_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_history_test COMMAND path_report_history_test)
+
 # What the map's forecast layer says and shows: words, solar fallback, places,
 # the weights file, shared settings, heat placement, and the table by keyboard.
 add_executable(path_forecast_view_test
     tests/path_forecast_view_test.cpp
+    src/gui/PathForecastController.cpp
     src/gui/PathForecastTable.cpp
     src/gui/map/PathForecastHeat.cpp)
-target_include_directories(path_forecast_view_test PRIVATE src tests)
+target_include_directories(path_forecast_view_test PRIVATE src src/gui tests)
 target_link_libraries(path_forecast_view_test PRIVATE aethercore Qt6::Core Qt6::Gui
-    Qt6::Widgets Qt6::Test)
+    Qt6::Widgets Qt6::Concurrent Qt6::Test)
 add_test(NAME path_forecast_view_test COMMAND path_forecast_view_test)
 
 # M4 waveform/file-transfer admission, wire encoding and staged export validation.

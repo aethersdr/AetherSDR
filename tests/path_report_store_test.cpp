@@ -116,8 +116,6 @@ private slots:
         writeFile(path, "{\"version\":1,\"rec");
         QVERIFY(!again.load(kNow));
         QCOMPARE(again.size(), 0);
-        QVERIFY(again.save());
-        QVERIFY(again.load(kNow));
 
         // A row as the first builds wrote it, and what they need to read back.
         writeFile(path, QStringLiteral("{\"records\":[[%1,20,0,\"Q0AAA\",\"Q1AAA/P\",\"8000000000000f1\","

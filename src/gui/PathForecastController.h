@@ -63,7 +63,12 @@ signals:
     void bestShown(int band);  // the band and hour moved to the best opening
 
 private:
+    friend class PathForecastControllerTestAccess;
     using Cancel = std::shared_ptr<std::atomic_bool>;
+
+    // Asks for the history before m_issueHour. `done` runs as described for run().
+    template <typename Done>
+    void readHistory(Cancel& stage, Done done);
 
     // Replaces the stage's running job, if any. `done` runs on this thread,
     // and only if the job was not replaced or canceled meanwhile.
@@ -78,7 +83,7 @@ private:
     void clearHeat();
     void clearResults();
     void checkInputs();  // starts the forecast again if one of them changed
-    PathForecastHistory history(qint64 issueHour) const;
+    void prepareForecast(PathForecastHistory past);
     void showBest();
 
     QPointer<PathReportCollector> m_collector;
@@ -105,7 +110,8 @@ private:
     std::optional<PathForecastTable> m_table;
     QImage m_heat;
 
-    Cancel m_forecastJob;
+    Cancel m_checkJob;
+    Cancel m_forecastJob;  // reading the history, then the forecast
     Cancel m_tableJob;
     Cancel m_gridJob;
     Cancel m_heatJob;

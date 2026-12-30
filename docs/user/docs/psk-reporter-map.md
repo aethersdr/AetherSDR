@@ -60,6 +60,7 @@ A dotted great-circle path runs to the destination, a headline names its best ba
 - The forecast was trained on WSPR beacons, so voice needs a much stronger signal than these numbers suggest.
 - Places within 500 km of you have no forecast.
 - It learns your antenna and location from reports of your own signal. Tick **Keep my report history** in the **Reports** group to save them on this computer for 30 days. Showing the forecast does not turn this on. Reports you already saved are used even while it is off. The group says how many there are and how old the latest is; without any you get a general forecast.
+- If the saved history is damaged, too large, unreadable or from a newer version, the group says so. AetherSDR never writes over such a file. A damaged or too large one is renamed, with `.damaged-` and the time added to its name, when the first new report is saved, and a new history starts. With an unreadable or newer file, new reports are not saved.
 - It uses the solar flux and the A and K indices from **View → Propagation Conditions**. It assumes quiet conditions for values it does not have, and says so. During a geomagnetic storm (K index 5 or more) it warns that the forecast is less certain.
 
 ### Moving around the map

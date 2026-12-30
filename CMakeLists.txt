@@ -1445,6 +1445,7 @@ set(CORE_SOURCES
     src/core/PathForecastWeights.cpp
     src/core/PathForecastModel.cpp
     src/core/PathReportCollector.cpp
+    src/core/PathReportHistory.cpp
     src/core/PathReportStore.cpp
     src/core/PropForecastClient.cpp
     src/core/PskReporterClient.cpp

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PathReportStore.h"
+#include "PathReportHistory.h"
 
 #include <QObject>
 #include <QTimer>
@@ -37,9 +37,10 @@ public:
     QString callsign() const { return m_callsign; }
 
     bool isCollecting() const;
-    // Reads the saved history if that has not happened yet, also while
-    // collection is off. Only collected reports ever change the file.
-    const PathReportStore& history();
+    // What the forecast may learn from the saved history, also while collection
+    // is off. Only collected reports ever change the file.
+    QFuture<PathReportHistory::Known> forecastHistory(double ownLat, double ownLon,
+                                                      qint64 issueHour);
 
     // The report to store for a spot, or nothing if it is not ownCall's signal.
     static std::optional<PathReport> ownReport(const PskReporterSpot& spot,
@@ -49,20 +50,19 @@ signals:
     void enabledChanged(bool enabled);
     // The hour of the new report, since the Unix epoch; 0 for a new callsign.
     void historyChanged(qint64 hour);
+    void fileChanged();  // saving began to fail or to work, or a file was kept aside
 
 private:
     void onSpot(const PskReporterSpot& spot);
     void restart();
-    void load();
     void save();
 
-    PathReportStore m_store;
+    PathReportHistory m_history;
+    PathReportFile m_file;  // after the last save
     PskReporterClient* m_client;
     QTimer m_saveTimer;
     QString m_callsign;
     bool m_enabled{false};
-    bool m_loaded{false};
-    bool m_unsaved{false};
 };
 
 } // namespace AetherSDR

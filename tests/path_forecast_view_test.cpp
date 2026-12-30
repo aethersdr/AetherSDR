@@ -5,6 +5,7 @@
 #include "core/PathForecastSettings.h"
 #include "core/PathForecastView.h"
 #include "core/PathForecastWeights.h"
+#include "gui/PathForecastController.h"
 #include "gui/PathForecastTable.h"
 #include "gui/map/PathForecastHeat.h"
 
@@ -16,6 +17,20 @@
 
 #include <cmath>
 #include <numbers>
+
+namespace AetherSDR {
+
+// Hands over a table, which the real weights would be needed for.
+class PathForecastControllerTestAccess {
+public:
+    static void deliver(PathForecastController& controller, const PathForecastTable& table)
+    {
+        controller.m_table = table;
+        controller.showBest();
+    }
+};
+
+} // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -70,6 +85,13 @@ private slots:
         table.chance[kRow20m][1] = 0.02f;
         QCOMPARE(PathForecastText::headline(table, QStringLiteral("Japan")).plain(),
                  QStringLiteral("No good opening to Japan, best is 2%, 20 m at 13:00 UTC"));
+        // Just below the limit must not read as the limit.
+        table.chance[kRow20m][1] = 0.029f;
+        QCOMPARE(PathForecastText::headline(table, QStringLiteral("Japan")).plain(),
+                 QStringLiteral("No good opening to Japan, best is under 3%, 20 m at 13:00 UTC"));
+        table.chance[kRow20m][1] = 0.03f;
+        QCOMPARE(PathForecastText::headline(table, QStringLiteral("Japan")).plain(),
+                 QStringLiteral("20 m is best to Japan, 13:00–14:00 UTC, up to 3%"));
         QVERIFY(PathForecastText::headline(flat(0.5f), QStringLiteral("Japan"))
                     .plain()
                     .contains(QStringLiteral("all day")));
@@ -104,18 +126,82 @@ private slots:
     void historyTextSaysWhatWasLearned()
     {
         PathForecastHistory history;
-        QVERIFY(PathForecastText::learning(PathForecastLearning::from(history, false), kNoonUtc)
+        QVERIFY(PathForecastText::learning(PathForecastLearning::from(history, {}, kNoonUtc, false), kNoonUtc)
                     .contains(QStringLiteral("not yet learned")));
         history.airHours = {{20, kNoonUtc - 30, 3}, {40, kNoonUtc - 5, 1}, {20, kNoonUtc - 6, 2}};
-        const auto learned = PathForecastLearning::from(history, true);
+        const auto learned = PathForecastLearning::from(history, {}, kNoonUtc, true);
         QCOMPARE(learned.days, 2);
         QVERIFY(PathForecastText::learning(learned, kNoonUtc).contains(QStringLiteral("5 hours ago")));
-        QCOMPARE(PathForecastText::learning({true, 1, 1, kNoonUtc - 1}, kNoonUtc),
+        QCOMPARE(PathForecastText::learning({true, 1, 1, kNoonUtc - 1, true}, kNoonUtc),
                  QStringLiteral("Learned from 1 report over 1 day, the latest in the last hour."));
         // Kept reports count, and say their age, also while nothing is added.
-        const QString old = PathForecastText::learning({false, 9, 2, kNoonUtc - 24 * 6}, kNoonUtc);
+        const QString old = PathForecastText::learning({false, 9, 2, kNoonUtc - 24 * 6, true}, kNoonUtc);
         QVERIFY(old.contains(QStringLiteral("6 days ago")));
         QVERIFY(old.contains(QStringLiteral("is off")));
+
+        // Four weeks that begin at noon touch 29 dates.
+        history.airHours.clear();
+        for (int hour = 1; hour <= PathForecastHistory::kHours; ++hour) {
+            history.airHours.append({20, kNoonUtc - hour, 1});
+        }
+        QCOMPARE(PathForecastLearning::from(history, {}, kNoonUtc, true).days, 28);
+    }
+
+    void historyTextSaysWhenTheFileIsNotUsed()
+    {
+        using State = PathReportFile::State;
+        const auto text = [](const PathReportFile& file, int days) {
+            return PathForecastText::learning({true, days, days, kNoonUtc - 1, true, file},
+                                              kNoonUtc);
+        };
+        for (const auto& [state, word] : {std::pair{State::Damaged, "damaged"},
+                                          {State::TooLarge, "too large"},
+                                          {State::Unreadable, "could not be read"},
+                                          {State::Newer, "newer version"}}) {
+            const QString none = text({state, {}, false}, 0);
+            QVERIFY2(none.contains(QLatin1String(word)), qPrintable(none));
+            QVERIFY2(!none.contains(QStringLiteral("no reports")), qPrintable(none));
+            QVERIFY(text({state, {}, false}, 1).contains(QLatin1String(word)));
+        }
+        QVERIFY(text({State::Damaged, QStringLiteral("old.json"), false}, 1)
+                    .contains(QStringLiteral("old.json")));
+        QVERIFY(text({State::Good, {}, true}, 1).contains(QStringLiteral("could not be saved")));
+        // Nothing is claimed before the file was read.
+        QVERIFY(PathForecastText::learning({}, kNoonUtc).isEmpty());
+    }
+
+    void aNewDestinationShowsItsBestOpeningOnce()
+    {
+        PathForecastController controller;
+        QSignalSpy shown(&controller, &PathForecastController::bestShown);
+        PathForecastTable table = flat(0.0f);
+        table.firstHour = controller.firstHour();
+        const auto deliver = [&](int band, int hour, float chance) {
+            table.chance = flat(0.0f).chance;
+            table.chance[band][hour] = chance;
+            PathForecastControllerTestAccess::deliver(controller, table);
+        };
+        controller.setDestination(PathForecastPosition{35.0, 139.0}, true);
+        deliver(kRow20m, 7, 0.4f);
+        QCOMPARE(controller.band(), kRow20m);
+        QCOMPARE(controller.hour(), controller.firstHour() + 7);
+        QCOMPARE(shown.size(), 1);
+        deliver(1, 2, 0.5f);  // the next hour's forecast for the same place
+        QCOMPARE(controller.band(), kRow20m);
+
+        controller.setDestination(PathForecastPosition{-30.0, 20.0}, true);
+        deliver(1, 2, 0.02f);  // not worth moving for
+        QCOMPARE(controller.band(), kRow20m);
+
+        controller.setDestination(PathForecastPosition{50.0, 10.0}, true);
+        controller.setBand(3);  // the operator was faster
+        deliver(1, 2, 0.5f);
+        QCOMPARE(controller.band(), 3);
+
+        controller.setDestination(PathForecastPosition{40.0, -4.0}, false);  // the saved one
+        deliver(1, 2, 0.5f);
+        QCOMPARE(controller.band(), 3);
+        QCOMPARE(shown.size(), 1);
     }
 
     void theTableFoldsForLackOfRoomUntilTheOperatorChooses()

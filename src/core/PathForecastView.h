@@ -2,6 +2,7 @@
 
 #include "PathForecast.h"
 #include "PathForecastSettings.h"
+#include "PathReportStore.h"
 #include "PropForecastClient.h"
 
 #include <QCoreApplication>
@@ -40,12 +41,16 @@ struct PathForecastConditions {
 struct PathForecastLearning {
     bool collecting{false};
     int reports{0};  // one station, one band, one hour counts once
-    int days{0};     // UTC days with any report
+    int days{0};     // 24-hour periods back from the issue hour with any report
     qint64 newestHour{0};
+    bool read{false};  // the saved history was looked at
+    PathReportFile file;
 
     bool operator==(const PathForecastLearning&) const = default;
 
-    static PathForecastLearning from(const PathForecastHistory& history, bool collecting);
+    static PathForecastLearning from(const PathForecastHistory& history,
+                                       const PathReportFile& file, qint64 issueHour,
+                                       bool collecting);
 };
 
 // One destination, every band, 24 hours.
@@ -53,7 +58,7 @@ struct PathForecastTable {
     static constexpr int kBands = PathForecast::kBandCount;
     static constexpr int kHours = 24;
     // Below this no hour is called an opening.
-    static constexpr double kLowestOpening = 0.03;
+    static constexpr float kLowestOpening = 0.03f;  // the type of `chance`
     // An opening lasts while the chance stays above this share of its peak.
     static constexpr double kOpeningShare = 0.6;
 
@@ -109,6 +114,8 @@ public:
     static Headline headline(const PathForecastTable& table, const QString& place);
     // Why there is nothing to show; empty when there is.
     static QString problem(PathForecastState state, const QString& weightsPath);
+    // What is wrong with the saved history; empty if nothing is.
+    static QString file(const PathReportFile& file);
     static QString learning(const PathForecastLearning& learning, qint64 issueHour);
     static QString conditions(const PathForecastConditions& conditions);
     static QString watts(double dbm);  // "0.2 W"

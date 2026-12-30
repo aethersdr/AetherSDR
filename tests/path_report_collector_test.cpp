@@ -159,7 +159,9 @@ int main(int argc, char** argv)
         file.close();
         {
             PathReportCollector off(path);
-            check(!off.isEnabled() && off.history().size() == 1, "saved reports are still read");
+            const auto known = off.forecastHistory(59.5, 11.0, now / 3600 + 1).result();
+            check(!off.isEnabled() && known.history.reports.size() == 1,
+                  "saved reports are still read");
             check(!off.isEnabled() && !off.isCollecting(), "reading them starts nothing");
         }
         check(file.open(QIODevice::ReadOnly) && file.readAll() == before,

@@ -41,7 +41,7 @@ int bandMeters(qint64 frequencyHz)
 
 PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
     : QObject(parent)
-    , m_store(std::move(filePath))
+    , m_history(std::move(filePath))
     , m_client(new PskReporterClient(this))
     , m_enabled(isSupported() && PathForecastSettings::collectReports())
 {
@@ -55,8 +55,7 @@ PathReportCollector::PathReportCollector(QString filePath, QObject* parent)
 
 PathReportCollector::~PathReportCollector()
 {
-    m_client->stop();
-    save();
+    m_client->stop();  // m_history then saves what came before this
 }
 
 bool PathReportCollector::isSupported()
@@ -121,44 +120,30 @@ void PathReportCollector::onSpot(const PskReporterSpot& spot)
     if (!m_enabled || !report) {
         return;
     }
-    const PathReportStore::AddResult result =
-        m_store.addReport(*report, QDateTime::currentSecsSinceEpoch());
-    if (result == PathReportStore::AddResult::Added
-        || result == PathReportStore::AddResult::Merged) {
-        m_unsaved = true;
-        emit historyChanged(report->epochSeconds / 3600);
-    }
+    m_history.add(*report, QDateTime::currentSecsSinceEpoch())
+        .then(this, [this, hour = report->epochSeconds / 3600](PathReportStore::AddResult result) {
+            if (result == PathReportStore::AddResult::Added
+                || result == PathReportStore::AddResult::Merged) {
+                emit historyChanged(hour);
+            }
+        });
 }
 
 void PathReportCollector::save()
 {
-    QString error;
-    if (!m_unsaved) {
-        return;
-    }
-    if (!m_store.save(&error)) {
-        qCWarning(lcPathReports) << "could not save the report history:" << error;
-        return;
-    }
-    m_unsaved = false;
+    m_history.save().then(this, [this](const PathReportFile& file) {
+        if (m_file != file) {
+            m_file = file;
+            emit fileChanged();
+        }
+    });
 }
 
-void PathReportCollector::load()
+QFuture<PathReportHistory::Known> PathReportCollector::forecastHistory(double ownLat,
+                                                                       double ownLon,
+                                                                       qint64 issueHour)
 {
-    if (m_loaded) {
-        return;
-    }
-    QString error;
-    if (!m_store.load(QDateTime::currentSecsSinceEpoch(), &error)) {
-        qCWarning(lcPathReports) << "could not read the report history:" << error;
-    }
-    m_loaded = true;
-}
-
-const PathReportStore& PathReportCollector::history()
-{
-    load();
-    return m_store;
+    return m_history.forecastHistory(m_callsign, ownLat, ownLon, issueHour);
 }
 
 void PathReportCollector::restart()
@@ -169,11 +154,10 @@ void PathReportCollector::restart()
     if (!m_enabled || m_callsign.isEmpty()) {
         return;
     }
-    load();
     m_client->setCallsign(m_callsign);
     m_client->start(PskReporterClient::kLiveMqtt);
     m_saveTimer.start();
-    qCInfo(lcPathReports) << "collecting own reports," << m_store.size() << "records kept";
+    qCInfo(lcPathReports) << "collecting own reports";
 }
 
 } // namespace AetherSDR
