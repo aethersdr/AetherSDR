@@ -468,19 +468,31 @@ level under the same peak. It is meant for SSB. Tick **Readability** in the
 stage list to switch it on; it is off until you do, and the first time it opens
 at 75 %.
 
-One slider runs from **Natural** (0 %) to **Pile-up** (100 %):
+The arc is one slider, from **Natural** (0 %) to **Pile-up** (100 %). Drag it,
+turn the mouse wheel over it, or use the arrow, Page and Home/End keys:
 
 | Position | Use it for | What it costs |
 |---|---|---|
-| Up to 50 % | Rag-chews and good paths | No words lost on a clear signal |
-| 50 to 75 % | Everyday DX | Keeps most of the gain on weak signals. On a clear signal, 1 or 2 words in 100 are lost |
+| Up to 50 % | Rag-chews and good paths | Stays close to your natural voice |
+| 50 to 75 % | Everyday DX | Keeps most of the gain on weak signals, close to natural on clear ones |
 | 75 to 100 % | Pile-ups and weak signals | Sounds hard on a clear signal |
+
+While you speak, the ribbon inside the arc shows what the stage does to your
+voice right now: it swells outward where a pitch range is lifted, dips inward
+where it is held back, and glows where your voice is. Low pitches are on the
+left. The thin outer ring is your signal's peak level against the stage's own
+ceiling, and the gold mark its latest peak. The ribbon rests while you are
+silent and goes dark while the stage is not in use. If your system asks for
+reduced motion, the readings show without trails.
 
 While it is on:
 
-- It sends **200 to 2850 Hz** and nothing outside that, so leave it off for
-  wide (ESSB) audio. If the radio's transmit filter is narrower, the page says
-  so: a narrower filter brings back peaks that this stage removed. AetherSDR
+- It limits transmit audio to the range the page shows, just under 3 kHz wide.
+- **eSSB:** if the radio's transmit filter goes well beyond that range,
+  Readability stands by and your audio keeps its full width. The page says so.
+  To use it, bring the filter's high cut down to the figure the page names.
+- If the radio's transmit filter is narrower than the range, the page says so
+  too: a narrower filter brings back peaks that this stage removed. AetherSDR
   does not change the filter.
 - It delays your transmit audio by the figure the page shows, a few hundredths
   of a second. Keep the key down that much longer after your last word, or its

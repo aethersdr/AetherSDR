@@ -42,7 +42,7 @@ and 3 passes. Samples are 48 kHz.
 | One-sided band-pass, 100–2950 Hz, 81 taps at 8 kHz | 5 ms | 240 |
 | Windowed FFT, band gains, overlap-add: `W + look * H` at 8 kHz | 32 ms | 1536 |
 | Phase rotator, drive | none counted | 0 |
-| Clip the envelope at 1, then 200–2850 Hz band-pass, `passes` times | 15 ms | 720 |
+| Clip the envelope at 1, then the output band-pass, `passes` times | 15 ms | 720 |
 | Up to 48 kHz, 121-tap linear phase | 1.25 ms | 60 |
 | Look-ahead envelope limiter | 2 ms | 96 |
 | **Total, `latencyFrames()`** | **56.5 ms** | **2712** |
@@ -52,8 +52,32 @@ about 5.6 ms at the lowest frequencies, and `latencyFrames()` leaves it out.
 
 Each hop runs in one call, so one 8 ms hop's work lands in one audio block.
 
-The band-passes are fixed, so the radio's TX filter must pass 200–2850 Hz, or
-it reshapes the envelope this stage has bounded.
+## Band and transmit filter
+
+The band-passes are fixed by the weight file. `outputBand()` is where the clip
+band-pass is 6 dB down, to 5 Hz: the page, the frequency scale and the texts
+take the edges from there, so another weight file changes them all.
+
+`setPassband()` takes the radio's transmit filter in audio Hz, from any thread
+and while running (`AudioEngine::setTxAudioPassband()`, from
+`TransmitModel::txFilterCutoffChanged`, on every radio).
+
+- Filter narrower than the band: the stage runs and the page warns, because the
+  filter reshapes the envelope the stage has bounded.
+- Filter top more than 250 Hz (`kPassbandMarginHz`) above the band's: the stage
+  stays out, as outside a voice mode, so it never narrows an eSSB signal. The
+  page says so, also while the stage is off.
+
+## Live view
+
+`process()` ends by storing the newest hop's band centers, gains and levels
+(`ClarityLive`) in atomics behind a sequence count: no lock, no allocation, no
+signal. `readLive()` retries a few times and otherwise reports no reading.
+`ReadabilityDial` polls it at most every 33 ms while it is visible, the stage
+runs and there is speech, every 200 ms without speech, and not at all otherwise.
+The gains are the network's, scaled by the amount; the slower matching of the
+microphone's level is left out. Above 48 bands the view stays at rest; the audio
+does not depend on it.
 
 ## Level tracker
 
