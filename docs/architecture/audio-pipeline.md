@@ -282,20 +282,28 @@ model's fixed network source and confirms each write by readback (#7658):
 - `DATA MOD` is switched on single-receiver models whenever the radio is not
   opted out; on dual-receiver models (`DATA1–3 MOD`), only the DATA variant
   actively used by the transmitting receiver is switched, when first used.
-- Each input has one session-only latch captured immediately before
-  AetherSDR's first write to that input, shared between **PC Audio** off and
-  orderly disconnect restore. Inputs already on `WLAN`/`LAN` are untouched.
+- Each input has one session-only latch shared between **PC Audio** off and
+  orderly disconnect restore. The backend captures it when it dispatches the
+  setter. A queued setter alone gives the session no ownership. Inputs already
+  on `WLAN`/`LAN` are untouched.
+- Automatic setup and restore require an idle PTT report less than two seconds
+  old. The backend rechecks before dispatch, and the session checks a revocable
+  permit before sending or replaying a packet. A keyed report cancels unsent
+  setters and revokes outstanding permits.
 - If the radio reports an external change during the session, AetherSDR
-  relinquishes ownership of that input, does not automatically rewrite it, and
-  does not overwrite it on disconnect.
+  relinquishes ownership of that input and clears its latch. Only an explicit
+  **PC Audio** click can take voice ownership again, using the latest source.
 - Orderly disconnect (including app shutdown and pre-standby disconnect) waits
-  for an idle transmitter and restores only inputs this session still owns,
-  confirming each by readback. Refused writes, unconfirmed restores, and
+  for an idle transmitter after aborting buffered CW and sending unkey. It
+  rereads each owned input, restores only those still on the network source,
+  and confirms each write by readback. Refused writes, unconfirmed restores, and
   unplanned link drops warn with the affected input(s) and the front-panel
   recovery path (`MENU > SET > Connectors > MOD Input`).
 - A per-radio opt-out (`ModulationRouting.autoSelectNetworkInput`, default on,
   stored under the radio's `RadioSettingsScope`) disables automatic writes for
-  stations using physical inputs during network sessions. Clicking **PC Audio**
+  stations using physical inputs during network sessions. Disabling automatic
+  setup cancels queued changes but preserves restoration for inputs already
+  switched. Clicking **PC Audio**
   still explicitly switches `DATA OFF MOD` on or restores the latched voice
   input, and never writes `DATA MOD`. Models without a modulation profile are
   refused.

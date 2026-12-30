@@ -671,28 +671,35 @@ private:
     static constexpr int kTuneToneFrameMs = 20;
     static constexpr float kTuneToneAmplitude = 0.5f;
 
+    struct ModInputWrite {
+        enum class Kind { Setup, Manual, Restore };
+        struct Permit {};
+
+        Kind kind;
+        int value;
+        std::string key;
+        bool dispatched = false;
+        bool awaitingAck = false;
+        std::shared_ptr<Permit> permit{};
+    };
     struct ModInputSlot {
         int currentValue = -1;
         std::optional<int> latchOriginalValue;
         bool autoAttempted = false;
         bool owned = false;
-        std::optional<int> pendingWriteValue;
-        bool pendingWriteIsAuto = false;
-        bool pendingWriteAwaitingAck = false;
-        bool autoWriteRefused = false;
+        std::optional<ModInputWrite> pending;
     };
     RadioSettingsScope m_settingsScope;
     bool m_autoModInputEnabled = true;
-    bool m_pttIdleConfirmed = false;
+    std::optional<qint64> m_modIdleConfirmedAtMs;
     bool m_modRestoring = false;
-    bool m_modRestoreIdleVerified = false;
-    bool m_modRestoreWritesQueued = false;
     std::array<ModInputSlot, 4> m_modSlots{};
     std::array<std::optional<int>, 4> m_modRestoreExpected{};
     QSet<int> m_modRestoreRefusedSlots;
     QSet<int> m_modRestoreMismatchSlots;
     static constexpr qint64 kModRestoreTimeoutMs = 4000;
     static constexpr qint64 kModRestorePttRepollMs = 100;
+    static constexpr qint64 kModIdleFreshMs = 2000;
 
     int m_dataOffModInput = -1;
     int m_dataModInput    = -1;
@@ -701,20 +708,23 @@ private:
     int m_networkModLevelPercent = -1;
     bool m_micGainReported = false;
     std::optional<bool> m_pcAudioEnabled;
-    std::optional<int> m_dataOffModRestore;
     QString m_lastModInputWarning;
-    [[nodiscard]] bool transmitterConfirmedIdle() const noexcept;
+    [[nodiscard]] bool transmitterConfirmedIdle(qint64 now) const noexcept;
+    [[nodiscard]] bool autoModInputEligible(int slotIndex) const noexcept;
     [[nodiscard]] int modInputItemForSlot(const ModulationProfile& mod, int slotIndex) const noexcept;
     [[nodiscard]] QString modInputSlotName(int slotIndex) const;
     [[nodiscard]] static QString modInputChoiceName(const ModulationProfile& mod, int value);
     [[nodiscard]] QString modInputRecoveryHint() const;
     [[nodiscard]] bool hasOwnedModInputsToRestore() const noexcept;
     void resetModInputSessionState();
+    void queueModInputWrite(ModInputSlot& slot, ModInputWrite::Kind kind, int item, int value);
+    void refreshModInputWrites(qint64 now);
+    [[nodiscard]] std::function<bool()> dispatchModInputWrite(const std::string& key, qint64 now);
     void maybeRunAutoModInputSetup();
     void handleModInputReply(int slotIndex, std::uint8_t reported,
                              IcomCivScheduler::Observation observation);
     void handleModInputAckOrRefusal(const std::string& completedKey, bool accepted);
-    void queuePendingModRestoreWrites();
+    void queuePendingModRestoreReads();
     void warnUnrestoredModInputs(const QString& reason, const QStringList& slotNames = {});
     bool restoreModInputsConfirmed();
     void checkModInput();
