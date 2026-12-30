@@ -42,16 +42,17 @@ struct Window {
     ~Window() { AppSettings::instance().remove(QStringLiteral("ClientClarityTx")); }
 };
 
-// The dial on its own with readings the test sets, shaped like a voice's.
+// The dial on its own with readings the test sets, over a made-up band.
 struct Dial {
+    static constexpr int kLowHz = 180;
     ReadabilityDial dial;
     ClarityLive live;
     qint64 now{1000};
 
-    explicit Dial(int bands = 24, int highHz = 2850)
+    explicit Dial(int bands = 24, int highHz = 2700)
     {
         live.bands = bands;
-        live.lowHz = 200;
+        live.lowHz = kLowHz;
         live.highHz = highHz;
         for (int b = 0; b < bands; ++b) {
             const auto i = static_cast<std::size_t>(b);
@@ -63,7 +64,7 @@ struct Dial {
         dial.setSource({[this](ClarityLive& out) { out = live; return true; },
                         []() { return -6.0f; }});
         dial.resize(480, 300);
-        dial.setBand(200, highHz);
+        dial.setBand(kLowHz, highHz);
         dial.setValue(75);
     }
     void frames(int count, bool speech)
@@ -279,9 +280,13 @@ void TxReadabilityUiTest::aWideFilterKeepsItOutAndSaysSo()
     QVERIFY(w.warning->text().contains(QStringLiteral("4 kHz")));
     QVERIFY(w.warning->text().contains(QStringLiteral("standing by")));
     QVERIFY(w.tab->text().contains(QStringLiteral("Standing by")));
-    w.audio.setTxAudioPassband(100, sent.highHz);
+    // An ordinary SSB filter is let through, and the narrowing still said.
+    w.audio.setTxAudioPassband(50, 3300);
     QVERIFY(w.audio.clientClarityTxRuns());
     QVERIFY(w.warning->isHidden());
+    QVERIFY(w.status->text().contains(QStringLiteral("3.3 kHz")));
+    w.audio.setTxAudioPassband(100, sent.highHz);
+    QVERIFY(!w.status->text().contains(QStringLiteral("filter")));
 }
 
 void TxReadabilityUiTest::theRowShowsStateAndAmount()

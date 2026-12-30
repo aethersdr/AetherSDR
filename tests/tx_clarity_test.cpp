@@ -98,6 +98,8 @@ struct Shape {
     int rotatorStages{6};
     float driveDb{10.0f};
     float leakDbPerSecond{20.0f};
+    double lowHz{200.0};
+    double highHz{2850.0};
 };
 
 // An untrained network of any shape, with the prototype's window, band and
@@ -151,7 +153,7 @@ QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
         }
     };
     taps(100.0, 2950.0, 2.0);
-    taps(200.0, 2850.0, 1.0);
+    taps(s.lowHz, s.highHz, 1.0);
     const int learned = s.hidden * (2 * s.bands + 1) + s.hidden
         + 2 * (3 * s.hidden * s.hidden + 3 * s.hidden) + (s.bands + 1) * (s.hidden + 1);
     std::uint32_t rng = 1;
@@ -682,7 +684,9 @@ void testSpectrum()
     for (std::size_t i = 0; i < x.size(); ++i) {
         x[i] = 0.5f * (x[i] + other[i]);
     }
-    run(*makeStage(makeWeights({}, 0.0f)), x);
+    const auto stage = makeStage(makeWeights({}, 0.0f));
+    const ClientClarity::Band band = stage->outputBand();
+    run(*stage, x);
     constexpr int kSize = 24000;
     double inside = 0.0;
     double outside = 0.0;
@@ -696,10 +700,10 @@ void testSpectrum()
             re += v * std::cos(2.0 * kPi * hz * i / kRate);
             im += v * std::sin(2.0 * kPi * hz * i / kRate);
         }
-        (hz >= 200 && hz <= 2850 ? inside : outside) += re * re + im * im;
+        (hz >= band.lowHz && hz <= band.highHz ? inside : outside) += re * re + im * im;
     }
     const double dbc = 10.0 * std::log10(outside / inside);
-    report("two tones leave nothing above -70 dBc outside 200-2850 Hz", dbc < -70.0,
+    report("two tones leave nothing above -70 dBc outside the sent band", dbc < -70.0,
            fmt("%.1f dBc", dbc));
 }
 
@@ -914,6 +918,18 @@ void testPassband()
                && covers(100, top + ClientClarity::kPassbandMarginHz));
     report("passband: a wider one is not",
            !covers(100, top + ClientClarity::kPassbandMarginHz + 1) && !covers(50, 6000));
+    bool edges = true;
+    std::string found;
+    for (const auto& [low, high] : {std::pair{200, 2850}, std::pair{215, 2820},
+                                    std::pair{300, 2400}}) {
+        Shape shape;
+        shape.lowHz = low;
+        shape.highHz = high;
+        const auto b = makeStage(makeWeights(shape))->outputBand();
+        edges = edges && b.lowHz == low && b.highHz == high;
+        found += std::to_string(b.lowHz) + "-" + std::to_string(b.highHz) + " ";
+    }
+    report("passband: the sent band is the weight file's", edges, found);
     ClientClarity empty;
     report("passband: no weights, no band", empty.outputBand().highHz == 0);
 }

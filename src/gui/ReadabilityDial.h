@@ -14,17 +14,11 @@ class QTimer;
 
 namespace AetherSDR {
 
-// AetherTX Readability's control: a slider from Natural to Pile-up drawn as an
-// arc, around a live view of what the stage does to the voice. The ribbon is
-// one point per band, its height the gain on that band now, its light the
-// band's own voice; the outer ring is the SSB envelope against the stage's
-// ceiling. Nothing moves that is not a reading (Source): without speech it
-// settles into a still arc.
-//
-// To the keyboard, the wheel and a screen reader it is a slider and nothing
-// else. It repaints at most every kFrameMs, only while visible, running and
-// hearing speech; otherwise it looks for speech every kWatchMs, unpainted, and
-// while hidden or not running it has no timer.
+// AetherTX Readability's control: a slider drawn as an arc around the stage's
+// live reading (Source). The ribbon is one point per band, its height the gain
+// there, its light the voice there; the outer ring is the envelope against the
+// ceiling. It repaints only while visible, running and hearing speech, looks
+// for speech unpainted every kWatchMs, and otherwise has no timer.
 class ReadabilityDial : public GuardedSlider {
     Q_OBJECT
 

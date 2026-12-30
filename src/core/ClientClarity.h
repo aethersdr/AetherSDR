@@ -91,8 +91,9 @@ public:
     Band passband() const noexcept;    // as set
     Band outputBand() const noexcept;  // what the stage sends; 0, 0 without weights
     // False when the filter's top edge is more than kPassbandMarginHz above
-    // what the stage sends: it would narrow a wide (eSSB) signal.
-    static constexpr int kPassbandMarginHz = 250;
+    // what the stage sends: it would narrow an eSSB signal. Ordinary SSB
+    // filters, up to 3.3 kHz, stay inside the margin.
+    static constexpr int kPassbandMarginHz = 500;
     bool coversPassband() const noexcept;
 
     // Audio thread, in place; channels 1 or 2 (the mic is duplicated mono, so

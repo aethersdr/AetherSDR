@@ -488,7 +488,8 @@ reduced motion, the readings show without trails.
 While it is on:
 
 - It limits transmit audio to the range the page shows, just under 3 kHz wide.
-- **eSSB:** if the radio's transmit filter goes well beyond that range,
+- **eSSB:** if the radio's transmit filter goes well beyond that range (more
+  than about 500 Hz above it),
   Readability stands by and your audio keeps its full width. The page says so.
   To use it, bring the filter's high cut down to the figure the page names.
 - If the radio's transmit filter is narrower than the range, the page says so

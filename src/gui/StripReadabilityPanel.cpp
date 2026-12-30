@@ -206,6 +206,10 @@ void StripReadabilityPanel::refreshStatus()
         status = tr("Limits transmit audio to %1–%2 Hz and adds %3 ms of delay.")
                      .arg(sent.lowHz).arg(sent.highHz)
                      .arg(qRound(m_audio->clientClarityTxDelayMs()));
+        if (filter.highHz > sent.highHz + 100) {
+            status += QLatin1Char(' ')
+                + tr("Your transmit filter goes to %1.").arg(kiloHertz(filter.highHz));
+        }
     }
     if (m_audio->clientClarityTxRuns()) {
         if (!m_radioStages.isEmpty()) {

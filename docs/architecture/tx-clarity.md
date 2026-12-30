@@ -64,9 +64,10 @@ and while running (`AudioEngine::setTxAudioPassband()`, from
 
 - Filter narrower than the band: the stage runs and the page warns, because the
   filter reshapes the envelope the stage has bounded.
-- Filter top more than 250 Hz (`kPassbandMarginHz`) above the band's: the stage
+- Filter top more than 500 Hz (`kPassbandMarginHz`) above the band's: the stage
   stays out, as outside a voice mode, so it never narrows an eSSB signal. The
-  page says so, also while the stage is off.
+  page says so, also while the stage is off. Within the margin, which takes in
+  ordinary SSB filters up to 3.3 kHz, it runs and the page names both widths.
 
 ## Live view
 

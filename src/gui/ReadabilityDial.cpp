@@ -36,8 +36,8 @@ constexpr double kEdge = 1.0;  // a band this close to an end is drawn as the en
 constexpr double kControlR = 0.92;
 constexpr double kRestR = 0.645;
 constexpr double kReachOut = 0.225;  // the ribbon's furthest move, gain
-constexpr double kReachIn = 0.135;   // and cut
-constexpr double kScaleR = 0.455;    // frequency labels
+constexpr double kReachIn = 0.105;   // and cut
+constexpr double kScaleR = 0.435;    // frequency labels, clear of the ribbon's glow
 
 constexpr double kFullGainDb = 30.0;       // gain or cut that uses the reach
 constexpr double kEnvelopeRangeDb = 30.0;  // the ring's length
@@ -503,7 +503,7 @@ void ReadabilityDial::renderBackdrop()
         if (label) {
             const QString text = hzText(hz);
             const QPointF at = g.at(angle, kScaleR);
-            p.setPen(c.muted);
+            p.setPen(c.soft);
             p.drawText(QRectF(at.x() - 24.0, at.y() - 9.0, 48.0, 18.0), Qt::AlignCenter, text);
         }
     };
