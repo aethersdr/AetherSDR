@@ -14,7 +14,6 @@
 #include "CallbackAllocationProbe.h"
 #include "core/ClientClarity.h"
 #include "core/dsp/ClarityEngine.h"
-#include "core/dsp/SsbEnvelopeMeter.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -25,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -483,6 +483,34 @@ std::vector<float> hostile(int kind)
     return x;
 }
 
+// The largest envelope an SSB transmitter builds from the audio: a linear-phase
+// filter that passes one sideband (low..high Hz), then the magnitude.
+double ssbEnvelopePeak(const std::vector<float>& audio, std::size_t skip, double lowHz,
+                       double highHz)
+{
+    constexpr int kTaps = 1023;
+    constexpr int kMid = kTaps / 2;
+    const double center = M_PI * (lowHz + highHz) / kRate;
+    const double half = M_PI * (highHz - lowHz) / kRate;
+    std::vector<std::complex<double>> taps(kTaps);
+    for (int n = 0; n < kTaps; ++n) {
+        const int k = n - kMid;
+        const double sinc = k == 0 ? half / M_PI : std::sin(half * k) / (M_PI * k);
+        const double phase = 2.0 * M_PI * n / (kTaps - 1);
+        const double window = 0.42 - 0.5 * std::cos(phase) + 0.08 * std::cos(2.0 * phase);
+        taps[n] = std::polar(2.0 * sinc * window, center * k);
+    }
+    double peak = 0.0;
+    for (std::size_t i = skip + kTaps; i < audio.size(); ++i) {
+        std::complex<double> sum{};
+        for (int n = 0; n < kTaps; ++n) {
+            sum += taps[n] * static_cast<double>(audio[i - n]);
+        }
+        peak = std::max(peak, std::abs(sum));
+    }
+    return peak;
+}
+
 void testCeiling()
 {
     const char* const names[] = {"noise", "square", "huge impulses", "level jumps", "DC", "NaN and Inf"};
@@ -523,15 +551,14 @@ void testCeiling()
     report("nor from the first sample after enabling mid-stream", worst <= 1e-4,
            fmt("%+.4f dB", worst));
 
-    // What a radio makes of the audio, by the measure client_cessb_test uses.
+    // What a radio makes of the audio.
     auto s = makeStage(fixture("small.bin"), 1.0f, -1.0f);
     std::vector<float> x = voice(96000);
     run(*s, x);
-    const auto r = AetherSDR::measureSsbEnvelope(x.data() + 9600, x.size() - 9600, kRate,
-                                                 {100.0, 2950.0}, AetherSDR::SsbFilterPhase::Linear);
+    const double envelope = ssbEnvelopePeak(x, 9600, 100.0, 2950.0);
     report("the envelope a radio builds from it is at the ceiling",
-           db(r.envelopePeak) <= -1.0 + 0.25 && db(r.envelopePeak) > -2.0,
-           fmt("%.2f dBFS vs %.2f", db(r.envelopePeak), -1.0));
+           db(envelope) <= -1.0 + 0.25 && db(envelope) > -2.0,
+           fmt("%.2f dBFS vs %.2f", db(envelope), -1.0));
 }
 
 void testRecovery()
@@ -861,13 +888,13 @@ void testWeightFiles()
 void testParameters()
 {
     ClientClarity s;
-    report("ships off, amount 1, ceiling -1 dB",
-           !s.isEnabled() && s.amount() == 1.0f && s.outputDb() == -1.0f);
+    report("ships off, amount 0.75, ceiling -1 dB",
+           !s.isEnabled() && s.amount() == 0.75f && s.outputDb() == -1.0f);
     s.setAmount(7.0f);
     s.setOutputDb(-40.0f);
     report("amount and ceiling clamp", s.amount() == 1.0f && s.outputDb() == -12.0f);
     s.setAmount(std::numeric_limits<float>::quiet_NaN());
-    report("a NaN amount becomes the default", s.amount() == 1.0f);
+    report("a NaN amount becomes the default", s.amount() == 0.75f);
     bool rising = true;
     for (int i = 1; i <= 100; ++i) {
         rising = rising && ClientClarity::driveFraction(i / 100.0f)

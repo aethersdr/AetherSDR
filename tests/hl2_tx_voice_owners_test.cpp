@@ -34,6 +34,7 @@
 // private settings profile, no radio.
 
 #include "core/AudioEngine.h"
+#include "core/ClientClarity.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/TxVoiceProcessor.h"
@@ -542,6 +543,47 @@ void ownHold(AudioEngine& audio)
           "T-OWN-7: hold cleared -> the strip runs them again");
 }
 
+// ---- T-OWN-11: AetherTX's clarity stage takes the rotator and the compressor ----
+
+void ownClarity()
+{
+    ClientClarity clarity;
+    check(clarity.loadWeights(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
+          "T-OWN-11: the stage has its weights");
+    clarity.setEnabled(true);
+    TxVoiceProcessor strip;
+    TxVoiceProcessor::Processors p;
+    p.clarity = &clarity;
+    strip.setProcessors(p);
+    check(strip.prepare(24000, 4096), "T-OWN-11: strip prepared");
+    const auto facts = [&strip] {
+        QByteArray block(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        strip.processCapturedInt16(block);
+        return strip.lastStripFacts();
+    };
+
+    Rig r(allWanted());
+    r.feed(TxAudioSource::Microphone, facts());
+    check(!on(r.owned(), F::PhaseRotator) && !on(r.owned(), F::Compressor)
+              && on(r.owned(), F::Leveler),
+          "T-OWN-11: on at the over's start, the radio runs no rotator and no compressor");
+    r.tx.reset();
+
+    // The radio owns them at the over's start: AetherTX's stage waits.
+    clarity.setEnabled(false);
+    r.feed(TxAudioSource::Microphone, facts());
+    check(on(r.owned(), F::PhaseRotator) && on(r.owned(), F::Compressor),
+          "T-OWN-11: off at the over's start, the radio runs its own");
+    strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+    clarity.setEnabled(true);
+    const TxStripFacts held = facts();
+    check(!held.ran(F::PhaseRotator) && !held.ran(F::Compressor) && held.suppressed(F::Compressor),
+          "T-OWN-11: switched on mid-over, the stage waits for the next one");
+    r.feed(TxAudioSource::Microphone, held);
+    check(on(r.owned(), F::Compressor), "T-OWN-11: ... and the radio keeps its compressor");
+    r.tx.reset();
+}
+
 // ---- T-OWN-8: a mid-over release ramps ------------------------------------------
 
 void ownRamp()
@@ -837,6 +879,7 @@ int main(int argc, char** argv)
         ownModemTagged(audio, authority);
         ownBypass(audio);
         ownHold(audio);
+    ownClarity();
     }
 
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

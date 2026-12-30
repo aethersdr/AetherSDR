@@ -46,6 +46,18 @@ constexpr bool aetherTxCompressorRunning(bool enabled, float driveDb, bool limit
     return enabled || (driveDb > 0.0f && limiter);
 }
 
+// The strip's clarity stage (ClientClarity) is a phase rotator and an envelope
+// clipper that removes its own overshoot, so it owns all three functions or,
+// while the radio holds one of them, none.
+inline constexpr std::array<TxVoiceFunction, 3> kTxClarityFunctions{
+    TxVoiceFunction::PhaseRotator, TxVoiceFunction::Compressor, TxVoiceFunction::Cessb};
+inline constexpr std::uint8_t kTxClarityMask = [] {
+    unsigned mask = 0;
+    for (const TxVoiceFunction f : kTxClarityFunctions)
+        mask |= 1u << txIndex(f);
+    return static_cast<std::uint8_t>(mask);
+}();
+
 // The audio of one over. Build it with txTransmission() so the gate and the
 // path cannot disagree. An over is one admitted transmission: a different
 // source inside it (TCI joining a microphone over) is the same over, so the

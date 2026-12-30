@@ -12,6 +12,7 @@
 
 namespace AetherSDR {
 
+class ClientClarity;
 class ClientComp;
 class ClientEq;
 class ClientFinalLimiter;
@@ -71,6 +72,9 @@ public:
         ClientQuindarTone* quindar{nullptr};
         EqTap eqTap{nullptr};
         void* eqTapContext{nullptr};
+        // Not a chain stage: it bounds the envelope of everything ahead of it,
+        // so it runs after the chain whatever the order.
+        ClientClarity* clarity{nullptr};
     };
 
     TxVoiceProcessor();
@@ -136,8 +140,9 @@ public:
 
     // What the channel strip really ran on the last block it processed, by
     // transmit voice function (TxProcessingPolicy.h): EQ, ClientComp's phase
-    // rotator, and its compression (enabled, or drive into the limiter). A
-    // block that did not reach the strip leaves passesStrip false.
+    // rotator, and its compression (enabled, or drive into the limiter). The
+    // clarity stage counts as kTxClarityFunctions. A block that did not reach
+    // the strip leaves passesStrip false.
     const TxStripFacts& lastStripFacts() const noexcept { return m_lastStripFacts; }
     // Functions the radio holds to the end of the current over (bit
     // txIndex(f)): the strip skips them although the operator has them on,
@@ -152,12 +157,19 @@ public:
         return m_radioHeld.load(std::memory_order_relaxed);
     }
 
+    // Whether the transmit slice is in a voice mode. The clarity stage reshapes
+    // the signal, so outside one it steps aside; the operator's switch stays as
+    // it is. Any thread, read once per block.
+    void setVoiceMode(bool voice) noexcept { m_voiceMode.store(voice, std::memory_order_relaxed); }
+    bool voiceMode() const noexcept { return m_voiceMode.load(std::memory_order_relaxed); }
+
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
 
     // Configured-path delay expressed in 48 kHz DSP frames. Includes exact
     // serial ingress/egress SRC group delay, RNNoise's nominal one-frame delay,
-    // and the final limiter's look-ahead while it is enabled. RNNoise's
+    // the clarity stage's while it runs, and the final limiter's look-ahead
+    // while it is enabled. RNNoise's
     // callback-sized streaming adapter can add startup silence for irregular
     // block partitions, so its term is not an exact wall-clock guarantee.
     // Reverb pre-delay is an artistic wet-path parameter rather than
@@ -172,7 +184,11 @@ private:
     // Shared tail of both capture routes: m_inputMono already holds
     // inputFrames of mono float at the device rate.
     bool processCapturedMono(int inputFrames, QByteArray& transportInt16Output);
-    void processChannelStrip(QByteArray& float48Stereo, uint64_t packedStages) noexcept;
+    void processChannelStrip(QByteArray& float48Stereo, uint64_t packedStages,
+                             bool clarityRuns) noexcept;
+    // Does the clarity stage run now: switched on, ready, a voice mode, and none
+    // of its functions held by the radio?
+    bool clarityRuns() const noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
     void prepareProcessors();
     uint32_t nextDitherRandom24() noexcept;
@@ -195,6 +211,7 @@ private:
     Processors m_processors;
     TxStripFacts m_lastStripFacts;
     std::atomic<std::uint8_t> m_radioHeld{0};
+    std::atomic<bool> m_voiceMode{true};
 
     std::unique_ptr<Resampler> m_inputResampler;
     std::unique_ptr<Resampler> m_egressResampler;

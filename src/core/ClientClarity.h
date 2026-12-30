@@ -3,20 +3,22 @@
 // AetherTX clarity: makes SSB speech easier to understand at equal peak power.
 // A small causal network sets per-band gains every hop, then a phase rotator
 // and an envelope clip-and-filter loop raise the average level under the same
-// peak. Like ClientCessb it bounds the envelope of the SSB signal the radio
-// builds, not just the audio's sample peaks, so it takes that stage's place
-// ahead of Final Output; a look-ahead limiter holds the ceiling. The signal
+// peak. It bounds the envelope of the SSB signal the radio builds, not just
+// the audio's sample peaks, so it runs after the voice chain, ahead of Final
+// Output; a look-ahead limiter holds the ceiling. The signal
 // path is core/dsp/ClarityEngine.h, the weight file and delay budget
 // docs/architecture/tx-clarity.md.
 //
 // Call process() for every block, enabled or not: disabled and faded out it
 // returns at once with the audio untouched and undelayed. Enabling mid-stream
 // fills the stage behind the unprocessed audio, clipped at the ceiling, and
-// then crossfades; disabling crossfades back. A caller that skips a disabled
-// stage, as TxVoiceProcessor does its siblings, only loses the fade out.
-// A lowered output level takes at most 5 ms to reach. Enabled at the start of a stream (after prepare()
-// or reset()) it is in the path from the first sample, so nothing passes above
-// the ceiling, and its delay comes out as silence.
+// then crossfades; disabling crossfades back. `bypass` leaves the stage out of
+// a block without touching the operator's switch, with the same fades. A caller
+// that skips blocks instead would hear the audio held from before them.
+// A lowered output level takes at most 5 ms to reach. Enabled at the start of
+// a stream (after prepare() or reset()) it is in the path from the first
+// sample, so nothing passes above the ceiling, and its delay comes out as
+// silence.
 
 #include <array>
 #include <atomic>
@@ -35,7 +37,7 @@ struct ClarityModel;
 class ClientClarity {
 public:
     static constexpr double kSampleRate = 48000.0;
-    static constexpr float kDefaultAmount = 1.0f;
+    static constexpr float kDefaultAmount = 0.75f;
     static constexpr float kMinOutputDb = -12.0f;
     static constexpr float kMaxOutputDb = 0.0f;
     static constexpr float kDefaultOutputDb = -1.0f;
@@ -66,6 +68,8 @@ public:
     bool loadWeights(const QString& path);
     bool loadWeights(const QByteArray& bytes, const QString& name);
     bool hasWeights() const noexcept;
+    // Would process() do anything if enabled: weights, 48 kHz and an engine.
+    bool isReady() const noexcept { return latencyFrames() > 0; }
 
     void setEnabled(bool on) noexcept;
     bool isEnabled() const noexcept;
@@ -76,7 +80,7 @@ public:
 
     // Audio thread, in place; channels 1 or 2 (the mic is duplicated mono, so
     // the left channel is processed and copied to the right).
-    void process(float* interleaved, int frames, int channels) noexcept;
+    void process(float* interleaved, int frames, int channels, bool bypass = false) noexcept;
     // Any thread: the next process() starts a new stream from silence.
     void reset() noexcept;
 

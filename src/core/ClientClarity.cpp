@@ -258,7 +258,7 @@ void ClientClarity::adoptPending() noexcept
     m_running = false;
 }
 
-void ClientClarity::process(float* interleaved, int frames, int channels) noexcept
+void ClientClarity::process(float* interleaved, int frames, int channels, bool bypass) noexcept
 {
     if (!interleaved || frames <= 0 || channels < 1 || channels > 2) {
         return;
@@ -288,7 +288,7 @@ void ClientClarity::process(float* interleaved, int frames, int channels) noexce
         m_gainTarget = std::pow(10.0, static_cast<double>(outputDb()) / 20.0);
     }
 
-    const bool enabled = isEnabled();
+    const bool enabled = isEnabled() && !bypass;
     // Still running at a new enable: the caller skipped the blocks between, so
     // what the engine holds is stale and the dry audio is what was playing.
     if (m_restartRequested.exchange(false, std::memory_order_acq_rel) && m_running) {

@@ -4857,6 +4857,8 @@ add_test(NAME tx_chain_settings_test COMMAND tx_chain_settings_test)
 add_executable(tx_voice_processor_test
     tests/tx_voice_processor_test.cpp
 )
+target_compile_definitions(tx_voice_processor_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(tx_voice_processor_test PRIVATE src)
 target_link_libraries(tx_voice_processor_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_voice_processor_test COMMAND tx_voice_processor_test)
@@ -10358,6 +10360,8 @@ add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
 # The maxi owner policy wired to the stages: one owner per function between
 # the AetherTX strip and the radio, per block, never two (exhaustive).
 add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)
+target_compile_definitions(hl2_tx_voice_owners_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(hl2_tx_voice_owners_test PRIVATE src tests)
 target_link_libraries(hl2_tx_voice_owners_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_tx_voice_owners_test COMMAND hl2_tx_voice_owners_test)

@@ -1,3 +1,4 @@
+#include "core/ClientClarity.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
@@ -9,6 +10,7 @@
 #include "core/RNNoiseFilter.h"
 #include "core/Resampler.h"
 #include "core/TxChainLayout.h"
+#include "core/TxProcessingPolicy.h"
 #include "core/TxVoiceProcessor.h"
 
 #include <QByteArray>
@@ -1480,10 +1482,188 @@ void testRnnoiseResetRunsOnTheProcessingThread()
            cleared->isValid() && !clearedOut.isEmpty() && clearedOut == recreatedOut);
 }
 
+// ── The clarity stage ───────────────────────────────────────────────────
+// Three strips differ only in what the case sets: a compressor with its phase
+// rotator, drive and limiter, an EQ, and the final limiter behind them.
+struct ClarityRig {
+    AetherSDR::ClientEq eq;
+    AetherSDR::ClientComp comp;
+    AetherSDR::ClientFinalLimiter limiter;
+    AetherSDR::ClientClarity clarity;
+    TxVoiceProcessor processor;
+
+    explicit ClarityRig(bool withStage, bool enabled = false, int rotatorStages = 4)
+    {
+        using namespace AetherSDR;
+        ClientEq::BandParams band;
+        band.freqHz = 1500.0f;
+        band.gainDb = 6.0f;
+        band.type = ClientEq::FilterType::Peak;
+        eq.prepare(TxVoiceProcessor::kDspRate);
+        eq.setBand(0, band);
+        eq.setActiveBandCount(1);
+        eq.setEnabled(true);
+        comp.setEnabled(true);
+        comp.setPhaseRotatorStages(rotatorStages);
+        comp.setDriveDb(6.0f);
+        comp.setLimiterEnabled(true);
+        limiter.setEnabled(true);
+        if (withStage) {
+            loaded = clarity.loadWeights(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin"));
+            clarity.setEnabled(enabled);
+        }
+        TxVoiceProcessor::Processors p;
+        p.eq = &eq;
+        p.comp = &comp;
+        p.finalLimiter = &limiter;
+        p.clarity = withStage ? &clarity : nullptr;
+        processor.setProcessors(p);
+        prepared = processor.prepare(24000, 4096);
+        using Stage = TxVoiceProcessor::Stage;
+        uint64_t order = 0;
+        prepared = AetherSDR::TxChainLayout::pack(std::vector{Stage::Eq, Stage::Comp}, order)
+            && prepared;
+        processor.setStageOrder(order);
+    }
+
+    // One 20 ms block of a two-tone "voice" at `amplitude`, in place.
+    QByteArray run(int block, double amplitude = 0.3)
+    {
+        constexpr int kFrames = 480;
+        QByteArray audio(kFrames * 2 * static_cast<int>(sizeof(int16_t)), Qt::Uninitialized);
+        auto* s = reinterpret_cast<int16_t*>(audio.data());
+        for (int i = 0; i < kFrames; ++i) {
+            const double t = (block * kFrames + i) / 24000.0;
+            const double x = amplitude * (std::sin(2.0 * M_PI * 500.0 * t)
+                                          + std::sin(2.0 * M_PI * 1700.0 * t));
+            s[2 * i] = s[2 * i + 1] = static_cast<int16_t>(x * 32767.0);
+        }
+        processor.processCapturedInt16(audio);
+        return audio;
+    }
+
+    bool loaded{false};
+    bool prepared{false};
+};
+
+double int16Rms(const QByteArray& audio)
+{
+    const auto* s = reinterpret_cast<const int16_t*>(audio.constData());
+    const int n = audio.size() / static_cast<int>(sizeof(int16_t));
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) {
+        sum += static_cast<double>(s[i]) * s[i];
+    }
+    return n > 0 ? std::sqrt(sum / n) : 0.0;
+}
+
+// Off, the strip is the one without the stage: same bytes, same delay.
+void testClarityOffIsTheStripWithoutIt()
+{
+    ClarityRig without(false);
+    ClarityRig off(true, false);
+    bool same = off.loaded && without.prepared && off.prepared;
+    for (int i = 0; i < 50; ++i) {
+        same = same && without.run(i) == off.run(i);
+    }
+    report("clarity off: bytes identical to a strip without the stage", same);
+    report("clarity off: latency identical to a strip without the stage",
+           off.clarity.isReady()
+               && without.processor.latencyFrames() == off.processor.latencyFrames());
+    report("clarity off: the compressor's phase rotator still runs",
+           off.processor.lastStripFacts().ran(AetherSDR::TxVoiceFunction::PhaseRotator)
+               && !off.processor.lastStripFacts().ran(AetherSDR::TxVoiceFunction::Cessb));
+}
+
+void testClarityOnAddsItsDelayAndOwnsItsFunctions()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig on(true, true);
+    bool differs = false;
+    for (int i = 0; i < 50; ++i) {
+        differs = (off.run(i) != on.run(i)) || differs;
+    }
+    report("clarity on: it is in the audio", on.loaded && differs);
+    report("clarity on: latency grows by the stage's own delay",
+           on.clarity.latencyFrames() > 0
+               && on.processor.latencyFrames()
+                   == off.processor.latencyFrames() + on.clarity.latencyFrames());
+    const AetherSDR::TxStripFacts facts = on.processor.lastStripFacts();
+    report("clarity on: the facts name rotator, compressor and peak control",
+           facts.ran(F::PhaseRotator) && facts.ran(F::Compressor) && facts.ran(F::Cessb));
+
+    // One rotator: the compressor's setting makes no difference to the audio.
+    ClarityRig rotatorSet(true, true, 4);
+    ClarityRig rotatorUnset(true, true, 0);
+    bool same = true;
+    for (int i = 0; i < 50; ++i) {
+        same = same && rotatorSet.run(i) == rotatorUnset.run(i);
+    }
+    report("clarity on: the compressor's phase rotator does not run too", same);
+}
+
+// Outside a voice mode, or while the radio holds one of its functions, the
+// stage leaves the audio alone and resumes without sound from before.
+void testClarityStepsAside()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig digital(true, true);
+    digital.processor.setVoiceMode(false);
+    bool same = true;
+    for (int i = 0; i < 50; ++i) {
+        same = same && off.run(i) == digital.run(i);
+    }
+    report("clarity on, digital mode: bytes identical to off", same);
+    report("clarity on, digital mode: no delay, nothing owned, switch kept",
+           digital.processor.latencyFrames() == off.processor.latencyFrames()
+               && !digital.processor.lastStripFacts().ran(F::Cessb)
+               && digital.clarity.isEnabled());
+
+    ClarityRig heldOff(true, false);
+    ClarityRig held(true, true);
+    for (AetherSDR::TxVoiceFunction f : AetherSDR::kTxClarityFunctions) {
+        const auto bit = static_cast<std::uint8_t>(1u << AetherSDR::txIndex(f));
+        held.processor.reset();
+        heldOff.processor.reset();
+        held.processor.setRadioHeldFunctions(bit);
+        heldOff.processor.setRadioHeldFunctions(bit);
+        bool equal = true;
+        for (int i = 0; i < 20; ++i) {
+            equal = equal && heldOff.run(i) == held.run(i);
+        }
+        const AetherSDR::TxStripFacts facts = held.processor.lastStripFacts();
+        report("clarity on, function held by the radio: bytes identical to off, reported held",
+               equal && facts.suppressed(f) && !facts.ran(F::Cessb)
+                   && held.processor.latencyFrames() == heldOff.processor.latencyFrames());
+    }
+
+    // Loud audio, a hold, silence, then the hold ends: only silence may follow.
+    ClarityRig resumed(true, true);
+    for (int i = 0; i < 50; ++i) {
+        resumed.run(i);
+    }
+    resumed.processor.setRadioHeldFunctions(AetherSDR::kTxClarityMask);
+    for (int i = 50; i < 100; ++i) {
+        resumed.run(i, 0.0);
+    }
+    resumed.processor.setRadioHeldFunctions(0);
+    double loudest = 0.0;
+    for (int i = 100; i < 130; ++i) {
+        loudest = std::max(loudest, int16Rms(resumed.run(i, 0.0)));
+    }
+    report("clarity resumes after a hold without replaying old audio", loudest < 4.0,
+           "loudest block RMS " + std::to_string(loudest));
+}
+
 } // namespace
 
 int main()
 {
+    testClarityOffIsTheStripWithoutIt();
+    testClarityOnAddsItsDelayAndOwnsItsFunctions();
+    testClarityStepsAside();
     testFixedRateContract();
     testVoiceSrcBandwidthAndAliasRejection();
     testCapturedRateSrcBandwidthAndAliasRejection();
