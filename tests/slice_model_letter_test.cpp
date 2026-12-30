@@ -1,5 +1,6 @@
 #include "ModelControlWireSpy.h"
 #include "models/SliceModel.h"
+#include "core/DigitalVoiceModeRegistry.h"
 #include "core/backends/SliceDelta.h"
 
 #include <QCoreApplication>
@@ -457,6 +458,23 @@ int main(int argc, char** argv)
         EXPECT_EQ(s.filterLow(),  95);
         EXPECT_EQ(s.filterHigh(), 2000);
     }
+#ifdef AETHER_ENABLE_RADE_V2
+    {
+        // RAD2 is upper sideband: a passband left over from LSB is mirrored.
+        // A slice only takes RAD2 while the mode is running.
+        auto& registry = DigitalVoiceModeRegistry::instance();
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
+        SliceModel s(0);
+        s.applyChanges(delta([](SliceDelta& d){
+            d.mode = QStringLiteral("RAD2");
+            d.filterLow = -2200; d.filterHigh = -800;
+        }));
+        EXPECT_EQ(s.mode(), QStringLiteral("RAD2"));
+        EXPECT_EQ(s.filterLow(),  800);
+        EXPECT_EQ(s.filterHigh(), 2200);
+        registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+    }
+#endif
     {
         // LSB: symmetric positive echo → historical (-2700,0) result unchanged.
         SliceModel s(0);

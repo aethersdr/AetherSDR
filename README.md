@@ -37,7 +37,7 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 - **Local voice keyer** — twelve PC-microphone recordings up to 30 seconds each, with preview, import/export and F1–F12 playback; radio DVK remains available separately
 - **CW operator suite** — a tuning indicator in the VFO flag for CW and RTTY, ggmorse plus download-on-demand DeepCW and DeepFist receive decoders where ONNX Runtime is available (ggmorse only on Intel macOS), MIDI/keyboard straight-key and iambic paddles with full QSK, optional Quindar tones
 - **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence color-coding and an optional English-only streaming live preview, optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
-- **FreeDV RADE** — AI digital-voice codec with a client-side neural encoder/decoder
+- **FreeDV RADE V2** — AI digital voice as the `RAD2` mode, with a client-side neural encoder/decoder
 - **AetherMap (PSK Reporter) overlays** — optional global precipitation (LibreWXR, with NOAA, ECCC and EUMETNET OPERA regional radar backups and a per-provider legend), NOAA/NWS weather radar with observation playback ([`docs`](docs/psk-reporter-weather-radar.md)) and a NASA/GSFC VIIRS night-lights layer that fades through civil twilight ([`docs`](docs/psk-reporter-city-lights.md)), on both the 2D map and 3D globe
 - **SmartLink remote, remote over CGNAT, and a TCI server** — Auth0/TLS WAN operation; an in-radio Tailscale node, signed in with a QR code, that carries AetherSDR to a FLEX-8000 or Aurora radio behind CGNAT, and to a FLEX-6000 as a legacy waveform (not yet run end to end from AetherSDR); and CAT + audio + IQ + CW + spots + tune and receiver events over a single TCI WebSocket announcing protocol 2.1
 - **Keyboard and MIDI actions from one registry** — band, mode, slice, panadapter, memory, antenna, filter, RIT/XIT and transmit actions, each bindable to a key and a MIDI control
@@ -272,8 +272,8 @@ cmake --build build -j$(nproc)
 ./build/AetherSDR
 ```
 
-RADE-enabled builds use a vendored Opus snapshot, so no additional Opus download
-is required during configure or build.
+The default build includes RADE V2, which uses a vendored Opus release, so no
+additional Opus download is required during configure or build.
 
 ### Install (optional, Linux)
 

@@ -6,6 +6,9 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
@@ -46,10 +49,8 @@
 // every platform. This header does the per-platform selection itself, which
 // is what it exists for.
 #include "core/UlanziDialBackend.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
 #include "PanLayoutShrinkPolicy.h"
@@ -1563,6 +1564,63 @@ void MainWindow::wireRadioModel()
     // A Network Radio Name must not decide whether the TX audio route starts.
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
             this, &MainWindow::applyTxAudioCapabilities);
+#ifdef AETHER_ENABLE_RADE_V2
+    if (!m_radeV2) {
+        m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
+        connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
+        connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+        connect(m_radeV2.get(), &RadeV2Controller::receivingData, this,
+                &MainWindow::onRadeV2ReceivingData);
+        connect(m_radeV2.get(), &RadeV2Controller::microphoneTaken, this, [this](bool taken) {
+            if (m_audio) {
+                m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel(), taken));
+            }
+            // The mic slider sets whichever microphone is transmitted.
+            if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(taken);
+            }
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
+            statusBar()->showMessage(
+                tr("RAD2 is not available: the radio did not accept it (%1). Reconnect to try "
+                   "again.").arg(reason), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::providedElsewhere, this, [this](bool elsewhere) {
+            statusBar()->showMessage(elsewhere
+                ? tr("RAD2 is in use by another program on this radio. It becomes available here "
+                     "when that program disconnects.")
+                : tr("RAD2 is available."), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::codecFailed, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 could not start, so the slice left it. Restart AetherSDR if this happens "
+                   "again."), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::transmissionStopped, this, [this] {
+            statusBar()->showMessage(
+                tr("Transmit stopped: RAD2 can't take over a transmission that is already on. "
+                   "Key again to transmit."), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "
+                   "on this radio may be providing RAD2. Reconnect to try again."), 15000);
+        });
+    }
+    m_radeV2->setAudioEngine(m_audio);
+    // Register on connect, not on selecting RAD2: the radio offers RAD2 in the
+    // mode list only once it is registered (§7.1 R8: no slice or pan needed).
+    connect(&m_radioModel, &RadioModel::connectionStateChanged,
+            this, [this](bool connected) {
+        if (connected)
+            m_radeV2->ensureRegistered();
+        else
+            m_radeV2->teardown();
+    });
+    // A reconnect reclaims our slices without sliceAdded or a mode change.
+    connect(&m_radioModel, &RadioModel::slotOccupancyChanged, this,
+            [this](int sliceId) { followRadeV2Mode(m_radioModel.slice(sliceId)); });
+#endif
 
     connect(&m_radioModel, &RadioModel::connectionError,
             this, &MainWindow::onConnectionError);
@@ -1660,6 +1718,10 @@ void MainWindow::wireRadioModel()
     });
     connect(&m_radioModel, &RadioModel::sliceRemoved,
             this, &MainWindow::onSliceRemoved);
+    // Queued: a CAT or TCI server can clear its split while this window is
+    // being torn down.
+    connect(&m_radioModel, &RadioModel::clientSplitsChanged,
+            this, &MainWindow::updateSplitState, Qt::QueuedConnection);
     // A removed TX slice hands a radio-wide span control to the fallback
     // pane (#5750). Queued: the slice may still be in the model's list while
     // sliceRemoved is being delivered.
@@ -1892,7 +1954,7 @@ void MainWindow::wireRadioModel()
             if (!m_audio->isTxStreaming()) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
-        } else if (m_audio->isTxStreaming()) {
+        } else if (m_audio->isTxStreaming() && !radeV2NeedsMicCapture()) {
             audioStopTx();
         }
         qDebug() << "MainWindow: remote audio TX stream ID set to" << Qt::hex << streamId;
@@ -1900,7 +1962,11 @@ void MainWindow::wireRadioModel()
     // Connected ahead of the capture start/stop below: the gain is in place
     // before capture starts.
     bindPcMicGain(m_radioModel.transmitModel(), this,
-                  [this](int percent) { m_audio->setPcMicGain(percent); });
+                  [this](int percent) {
+        // A mic status update must not put RADE's gain back to unity.
+        m_audio->setPcMicGain(m_audio->isRadeMode()
+            ? pcMicGainPercent(m_radioModel.transmitModel(), true) : percent);
+    });
     // The mode can change on any thread; deliver the current value, not the
     // emitted one, so two writers cannot arrive out of order.
     connect(m_audio, &AudioEngine::daxTxModeChanged, &m_radioModel, [this](bool) {
@@ -1934,7 +2000,7 @@ void MainWindow::wireRadioModel()
                                                 m_audio->hasAnyTxStream())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
-        } else {
+        } else if (!radeV2NeedsMicCapture()) {
             audioStopTx();
         }
         // PooDoo Audio readiness indicator — turn the chain widget's
@@ -2156,21 +2222,7 @@ void MainWindow::wireRadioModel()
     // TX/RX transition → audio source switching
     connect(&m_radioModel.transmitModel(), &TransmitModel::pttReleaseCancelled,
             this, [this] {
-#ifdef HAVE_RADE
-        ++m_radeEooRequestId;
-        if (m_radeFallbackReleaseFence) {
-            m_radeFallbackReleaseFence->store(false, std::memory_order_release);
-        }
-        m_radePttRelease = {};
-        m_radeEooPending = false;
-        m_radeTxActive = false;
-        if (m_radeEngine) {
-            QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine] {
-                engine->resetTx();
-            }, Qt::QueuedConnection);
-        }
-#endif
-        // Cancellation must not wait for EOO, even when optimistic MOX was
+        // Cancellation must not wait for a held tail, even when optimistic MOX was
         // already false and neither of the state-edge handlers below fires.
         if (m_audio) {
             m_audio->setTransmitting(false);
@@ -2181,19 +2233,7 @@ void MainWindow::wireRadioModel()
         // Keep TX audio source strictly aligned with the local MOX edge for all
         // modes (SSB + DAX). Waiting for interlock introduces audible lag.
         if (m_audio) {
-#ifdef HAVE_RADE
-            // In RADE mode, defer setTransmitting(false) to the interlock
-            // txAudioGateChanged fallback so the PTT gate stays open until
-            // the EOO frame clears the AudioEngine queue.
-            bool radeDefer = !tx && m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive();
-            qCDebug(lcRade) << "MainWindow: moxChanged(" << tx << ")"
-                            << "radeActive=" << (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive())
-                            << "deferringSetTransmitting=" << radeDefer;
-            if (!radeDefer)
-                m_audio->setTransmitting(tx);
-#else
             m_audio->setTransmitting(tx);
-#endif
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
         if (m_daxBridge)
@@ -2218,20 +2258,7 @@ void MainWindow::wireRadioModel()
             this, [this](bool tx) {
         if (!tx) {
             if (m_audio) {
-#ifdef HAVE_RADE
-                // In RADE mode the EOO frame is still in the AudioEngine queue
-                // when this fires (RadioModel emits it synchronously with moxChanged).
-                // Suppress now; eooFinished posts setTransmitting(false) to the
-                // AudioEngine queue after the EOO packets.
-                if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()
-                    && m_radeEooPending && m_radePttRelease.current()) {
-                    qCDebug(lcRade) << "MainWindow: txAudioGateChanged(false) suppressed — RADE EOO pending";
-                } else {
-                    m_audio->setTransmitting(false);
-                }
-#else
                 m_audio->setTransmitting(false);
-#endif
             }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
             if (m_daxBridge)
@@ -3258,6 +3285,12 @@ void MainWindow::wireCatPorts()
         statusBar()->showMessage(
             tr("TCI CW text from %1 was not sent: %2 holds TCI PTT.").arg(refused, holder), 6000);
     });
+    connect(tciServer(), &TciServer::clientAudioRefusedForMode,
+            this, [this](const QString& client, const QString& mode) {
+        statusBar()->showMessage(
+            tr("%1 didn't transmit: %2 sends your PC microphone, not a program's audio."
+               " Use another mode, such as DIGU, for that program.").arg(client, mode), 10000);
+    });
 
     // Wire slice state changes -> TCI broadcasts. TCI receivers are contiguous
     // indexes within our owned slice list; Flex slice ids can be non-zero when
@@ -3381,8 +3414,7 @@ void MainWindow::wirePanStreamTxSink()
     });
 }
 
-// TCI audio/IQ/waterfall feeds from PanadapterStream. Shared by the TCI wiring
-// and the post-swap rebind. Self-guards on HAVE_WEBSOCKETS so callers need not.
+// TCI attaches directly to the model's DAX source, including headless sessions.
 void MainWindow::wirePanStreamTciSinks()
 {
 #ifdef HAVE_WEBSOCKETS
@@ -3393,30 +3425,7 @@ void MainWindow::wirePanStreamTciSinks()
     // outlives a backend swap, which reruns this.
     connect(&m_radioModel, &RadioModel::panFeedWaterfallRowReady,
             tciServer(), &TciServer::onWaterfallRowReady, Qt::UniqueConnection);
-    auto* ps = m_radioModel.panStream();
-    if (!ps)
-        return;
-    disconnect(m_tciPcmConnection);
-    m_tciPcmConnection = connect(ps, &PanadapterStream::daxPcmReady,
-            tciServer(), tciServer()->daxPcmSink(), Qt::DirectConnection);
-    connect(ps, &PanadapterStream::iqDataReady,
-            tciServer(), &TciServer::onIqDataReady);
-    // F6 (#4448): keeps TCI's channel→TRX routing cache truthful; previously
-    // subscribed inside TciServer, which left it disconnected after a family swap.
-    connect(ps, &PanadapterStream::daxStreamUnregistered,
-            tciServer(), &TciServer::onDaxStreamUnregistered);
 #endif
-}
-
-// DAX-IQ raw-packet feed from PanadapterStream. Shared by wireDaxIq() and the
-// post-swap rebind.
-void MainWindow::wirePanStreamDaxIqSink()
-{
-    auto* ps = m_radioModel.panStream();
-    if (!ps || !(m_appletPanel && m_appletPanel->daxIqApplet()))
-        return;
-    connect(ps, &PanadapterStream::iqDataReady,
-            &m_radioModel.daxIqModel(), &DaxIqModel::feedRawIqPacket);
 }
 
 void MainWindow::rewirePanStreamAfterBackendSwap()
@@ -3431,25 +3440,15 @@ void MainWindow::rewirePanStreamAfterBackendSwap()
 
     wirePanStreamTxSink();
     wirePanStreamTciSinks();
-    wirePanStreamDaxIqSink();
 
     qCDebug(lcProtocol) << "MainWindow: re-bound PanadapterStream signals after backend swap";
 }
 
 void MainWindow::wireDaxIq()
 {
-    // DAX IQ wiring, once at construction on all platforms. Independent of the
-    // DAX audio bridge (needs only PanadapterStream and the applet), so IQ
-    // works without DAX audio and stopDax() cannot half-tear it down. The only
-    // place IQ-side wiring happens; startDax() wires only the audio bridge.
-    if (m_appletPanel && m_appletPanel->daxIqApplet() && m_radioModel.panStream()) {
-        // Our IQ streams register with DaxIqModel and the stream router in
-        // RadioModel::applyIqStreamDelta().
-        m_radioModel.enableDaxIqRegistry();
-
-        // Stream-bound: through the shared helper the post-swap rebind also calls
-        // (#4448). The daxIqModel/applet connects below survive a swap and stay.
-        wirePanStreamDaxIqSink();
+    // The engine always observes IQ. Only the desktop opens virtual devices.
+    if (m_appletPanel && m_appletPanel->daxIqApplet()) {
+        m_radioModel.enableDaxIqOutputs();
         connect(&m_radioModel.daxIqModel(), &DaxIqModel::iqLevelReady,
                 m_appletPanel->daxIqApplet(), &DaxIqApplet::setDaxIqLevel);
         connect(m_appletPanel->daxIqApplet(), &DaxIqApplet::iqEnableRequested,

@@ -41,6 +41,7 @@
 #include "gui/SplitAudioProfile.h"       // #2242 remembered split audio arrangement
 #include "gui/SplitQsyObservationPolicy.h"
 #include "gui/SplitQsySettings.h"
+#include "gui/SplitPairs.h"
 #include "gui/ShortcutRefusalNotice.h"
 #include "core/CatPort.h"
 #ifdef HAVE_WEBSOCKETS
@@ -185,6 +186,7 @@ class BandPlanManager;
 class NetworkDiagnosticsHistory;
 class MemoryHistoryRing;
 class CpuHistoryRing;
+class StatusBarDateTimeWidget;
 class UiTickLagMeter;
 class WhatsNewDialog;
 class Nr2WisdomDialog;
@@ -244,8 +246,11 @@ class CwxPanel;
 class DvkPanel;
 class MicInputLevelController;
 class VoiceKeyerController;
-#ifdef HAVE_RADE
-class RADEEngine;
+#ifdef HAVE_RADE_V2
+class RadeApplet;
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+class RadeV2Controller;
 #endif
 #if defined(Q_OS_MACOS)
 class VirtualAudioBridge;
@@ -524,6 +529,9 @@ private:
     void audioStopRx();
     void audioStartTx(const QHostAddress& addr, quint16 port);
     void audioStopTx();
+    bool radeV2NeedsMicCapture() const;
+    void followRadeV2Mode(const SliceModel* slice);
+    void showRadeV2OnVfo(VfoWidget* vfo);
     void updatePcAudioTooltip();
     void setupAudioDeviceChangeMonitor();
     void scheduleAudioDeviceChangeCheck();
@@ -670,10 +678,14 @@ private:
     bool m_kiwiSpanSyncDeferred{false};
     void updateSplitState();
     void disableSplit();
-    // The split pair, derived from model truth (#3726) rather than from the
-    // GUI-only m_split*SliceId triple, so everything below works on a split
-    // that rigctld, CAT, TCI or the front panel started. Shared with
-    // updateSplitState(), which is where the pairing rules are explained.
+    // SPLIT on this slice, from its badge or from the shortcut and controllers.
+    // What it does is decided by SplitPairs::toggle().
+    void toggleSplit(int sliceId, bool fromBadge = false);
+    QList<AetherSDR::SplitPairs::Slice> splitPairSlices() const;
+    QList<AetherSDR::SplitPairs::Request> liveSplitPairs() const;
+    // The live split pairs: SPLIT's own, plus those rigctld, CAT and TCI clients
+    // asked for (#3726). The badges, their clicks and everything below use this,
+    // so none can act on a split another does not see. Rules: SplitPairs.h.
     void resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                            QHash<QString, SliceModel*>& rxByPan) const;
     bool activeSplitPair(SliceModel*& rx, SliceModel*& tx) const;
@@ -764,9 +776,7 @@ private:
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
     void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    QMetaObject::Connection m_tciPcmConnection;
     void wirePanStreamTciSinks();             // MainWindow_Session.cpp
-    void wirePanStreamDaxIqSink();            // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;
@@ -1535,6 +1545,7 @@ private:
     SmartLinkAccountModel& m_smartLink{m_radioModel.smartLinkAccounts()};
     AntennaGeniusModel m_antennaGenius;
     TgxlConnection    m_tgxlConn;        // direct TCP 9010 to TGXL for manual relay control
+    class TgxlTxController* m_tgxlTxController{nullptr};
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
@@ -2183,8 +2194,7 @@ private:
     QLabel*  m_kpa500Indicator{nullptr};   // top row: "KPA"
     QLabel*  m_kpa500StateLabel{nullptr};  // bottom row: FAULT / TX / OPERATE / STANDBY / OFF / –
     QLabel* m_txIndicator{nullptr};
-    QLabel* m_gpsDateLabel{nullptr};
-    QLabel* m_gpsTimeLabel{nullptr};
+    StatusBarDateTimeWidget* m_statusClock{nullptr};
     QWidget* m_statusBarContainer{nullptr};
 
     // Active slice tracking for multi-slice support
@@ -2248,7 +2258,6 @@ private:
     bool m_panadapterUiPreparedForShutdown{false};
     void preparePanadapterUiForShutdown();
     void toggleConnectionDialog();
-    bool m_useSystemClock{true};     // true when no GPS installed
     bool m_paTempUseFahrenheit{true};
     bool m_hasPaTempTelemetry{false};
     bool m_paCurrentStatusPreferred{false};
@@ -2525,36 +2534,39 @@ private:
 // AetherClock (MainWindow_AetherClock.cpp)
     AetherClockEngine* m_clockEngine{nullptr};
     AetherClockModel* m_clockModel{nullptr};
-    QMetaObject::Connection m_clockDaxConn;  // daxPcmReady feed — live only while the engine runs
+    QMetaObject::Connection m_clockDaxConn;  // DAX feed — live only while the engine runs
     QMetaObject::Connection m_clockSliceAudioConn;  // seam per-slice audio feed — same lifetime
     void setupAetherClock();
 
     TxCoordinator::Producer m_microphoneTxProducer;
-#ifdef HAVE_RADE
-    RADEEngine* m_radeEngine{nullptr};
-    QThread*    m_radeThread{nullptr};
-    int  m_radeSliceId{-1};
-    bool m_radePrevMute{false};
-    int m_radeDaxChannel{0};  // DAX channel RADE holds via PanadapterStream (#3305)
-    QMetaObject::Connection m_radeDaxReconcileConn;  // RADE slice dax= change → move the Rade hold
-    QMetaObject::Connection m_freedvMoxConn;
-    QMetaObject::Connection m_radeMoxFallbackConn;
-    QMetaObject::Connection m_radePttIntentConn;
-    QString m_lastRadeRxCallsign;
-    bool m_radeEooPending{false};
-    TransmitModel::PttRelease m_radePttRelease;
-    quint64 m_radeEooRequestId{0};
-    std::shared_ptr<std::atomic<bool>> m_radeFallbackReleaseFence;
-    bool m_radeTxActive{false};
-    // RADE's hold on the radio's `transmit dax` flag where nothing else
-    // drives it from the slice mode (Windows, Linux without PipeWire).
-    void syncRadeTransmitDax(bool radeOwnsTx);
-    void activateRADE(int sliceId);
-    void deactivateRADE();
-    void onRadeSliceModeChanged(const QString& mode);
+
+#ifdef AETHER_ENABLE_RADE_V2
+    // FreeDV Reporter station reporting for the RAD2 slice. One slice reports
+    // at a time; stop is a no-op for any other.
     void startFreeDvReporting(int sliceId);
     void stopFreeDvReporting(int sliceId);
-    // FreeDV Docker waveform sync/SNR display state
+    int m_freedvReportSliceId{-1};
+    QVector<QMetaObject::Connection> m_freedvReportConns;
+
+    // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
+    // owns registration, the codec and the transmit sequence; MainWindow
+    // connects it to the telemetry widgets and starts and stops mic capture.
+    // Declared after m_sessions so it is destroyed before the RadioModel it
+    // holds a reference to.
+    std::unique_ptr<RadeV2Controller> m_radeV2;
+    void onRadeV2Engaged(int sliceId);
+    void onRadeV2Disengaged(int sliceId);
+    // Keeps "RAD2 isn't receiving" in the status bar while that is so.
+    void onRadeV2ReceivingData(bool receiving);
+    QString m_radeV2NoDataMessage;  // the one shown, to clear no other
+    // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
+    // mode. False, changing nothing, when this radio does not offer RAD2.
+    bool selectRad2(SliceModel* slice);
+#endif
+
+#ifdef HAVE_RADE_V2
+    // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
+    // Shares the VFO and applet widgets with RAD2.
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
     bool m_fdvSynced{false};
@@ -2562,6 +2574,8 @@ private:
     void deactivateFdvDisplay();
     void onFdvMeterUpdated(int index, float value);
     void onFdvMetersChanged();
+    // The applet, or null while a RAD2 slice has it: there is only one.
+    RadeApplet* fdvApplet() const;
 #endif
 
     // Center Lock — per-pan mode that keeps a selected slice centered while
@@ -2715,6 +2729,7 @@ private:
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
+    QMetaObject::Connection m_daxBridgeAudio;
     QString m_savedMicSelection;  // restore on stopDax
     RadioControlSession m_daxMicOverrideSession{};
     quint64 m_daxMicOverrideRevision{0};

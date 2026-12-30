@@ -451,6 +451,7 @@ private slots:
             return true;
         });
         RadioSetupControlTestAccess::openSession(radio);
+        FlexCommandTestAccess::establish(radio);
         SliceModel* slice = RadioSetupControlTestAccess::addSlice(radio, 0);
         SliceDelta antennas;
         antennas.rxAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("RX_A")};

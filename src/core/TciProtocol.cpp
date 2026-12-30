@@ -124,6 +124,7 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
         {"DIGU", "digu"},  {"DIGL", "digl"},
         {"RTTY", "rtty"},  {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
+        {"RAD2", "digu"},
     };
     return map.value(mode.toUpper(), "usb");
 }
@@ -823,6 +824,13 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // instead, matching the "ignore silently" posture the parser
         // already takes for unrecognised commands.
         return {};
+    }
+    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
+    const QString mode = s->mode();
+    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
+        && smartsdrToTci(mode) == args[1].toLower()) {
+        sdrMode = mode;
     }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);

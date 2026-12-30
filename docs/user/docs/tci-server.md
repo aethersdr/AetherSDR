@@ -19,7 +19,7 @@ TCI was created by Expert Electronics for ExpertSDR3 and is now widely supported
 | Spots | Separate DX cluster connection | Same WebSocket |
 | CW keying | Serial DTR/RTS or rigctld | Same WebSocket |
 
-<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out with PC Audio off controls, a visible mutes radio outputs warning, port 50001, and a Disabled button." />
+<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, a visible mutes radio outputs warning, port 50001, and a Disabled button." />
 
 *The TCI Server applet with separate Line Out TX inclusion and PC Audio-off consent controls.*
 
@@ -37,7 +37,7 @@ TCI was created by Expert Electronics for ExpertSDR3 and is now widely supported
 | **RX1 … RX8** | One row per receive channel: the slice it carries, a logarithmic output level meter and a 0-100% receive gain slider. Rows above the radio's slice capacity are hidden. |
 | **TX** | Level meter and gain for transmit audio arriving from TCI clients. **Right-click** it to open **TX overflow handling** (see [TX overflow handling](#tx-overflow-handling)). |
 | **Include TX (Line Out)** | Includes TX monitor audio present in the radio speaker mix in the separate Line Out recording stream. PC Audio is optional. Off by default. |
-| **Line Out with PC Audio off** | Explicitly allows Line Out to keep the radio audio stream open when PC Audio is off. Off by default; this mutes the radio speaker, headphone and line-out outputs while a TCI client records. |
+| **Line Out (PC Audio off)** | Explicitly allows Line Out to keep the radio audio stream open when PC Audio is off. Off by default; this mutes the radio speaker, headphone and line-out outputs while a TCI client records. |
 | **Allow TCI clients to change HL2 hardware** | Shown while a Hermes-Lite 2 is connected. Lets a client that enabled the [AetherSDR extension set](#aethersdr-extension-set) change the HL2 filter board setting. Off by default; clients can read the setting either way. |
 | **Port:** | TCP port the server listens on. Default **50001**. |
 | **Enabled / Disabled** | Starts or stops the server. |
@@ -172,6 +172,8 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - A receiver that cannot be resolved is **declined**, never keyed on slice A instead.
 - **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT.
 - A key-up while the radio is already transmitting for another reason (MOX, VOX, tune, a hardware PTT or another station) is not carried out. AetherSDR accepts no transmit audio from that client, the transmission carries on, and the key-up is not carried out when it ends either. TCI has no separate refusal reply, so the key-up is answered with that receiver's actual state: `trx:<n>,true;` when it is the receiver on the air, `trx:<n>,false;` when another receiver is transmitting.
+- On a [RAD2](./rade-digital-voice.md) slice, a plain `trx:<n>,true;` transmits your PC microphone. A key-up that asks to send the program's own audio (`trx:<n>,true,tci;` or `trx:<n>,true,dax;`) is refused, and the status bar says why. Use another mode, such as DIGU, for that program.
+- A slice in RAD2 or FDVU is reported as `digu`, and one in FDVL as `digl`. Setting that same name leaves the slice in its mode, so to use DIGU or DIGL there, select it in AetherSDR first.
 - WSJT-X reports "TCI failed to set ptt" when its key-up gets no answer. A `trx:<n>,false;` answer turns its PTT off without that message.
 - A client that keys again while the radio is still unkeying from its own `trx:<n>,false;` (VOX, a voice keyer) is answered once the radio is back in receive: the new key-up is carried out then and confirmed with `trx:<n>,true;`. The `trx:<n>,false;` for the finished over arrives first; it reports the unkey and is not the answer to the new key-up. If the radio does not get back to receive within about 1.25 s of the first key-up, the key-up is refused with `trx:<n>,false;`; repeating it does not extend that time. A key-up for a different receiver from a client whose key-up is held refuses both, each with `trx:<n>,false;`. If the session ends first (the transmitting client disconnects or its TX slice closes), the held key-up is refused with `trx:<n>,false;`. A radio disconnect answers with `trx:<n>,false;` every key-up still waiting, held or queued, and one the radio has not yet confirmed; a key-up sent while transmit is moving to another slice can go unanswered.
 - On Icom, AetherSDR waits for CI-V to confirm receive after an unkey. A key-up sent within about 0.5 s of the release, by the client that released or by another, is held the same way, under the same 1.25 s deadline. Within that 0.5 s, a key-up from another client takes its place, and the earlier one is refused with `trx:<n>,false;`. After that 0.5 s, while receive is still unconfirmed, a key-up from a client with nothing held is answered at once and is not carried out: the transmitting client gets `trx:<n>,true;`, the state AetherSDR last reported, and any other client gets `trx:<n>,false;`. If the radio disconnects while receive is still unconfirmed, AetherSDR reports `trx:<n>,false;` itself. A late confirmation cannot restart an expired transmission request.
@@ -228,7 +230,7 @@ The receiver number labels the subscription; its content is the same complete
 playback mix, not that receiver alone. RX and Line Out can run together.
 
 **PC Audio is optional.** When PC Audio is off and the separate default-off
-**Line Out with PC Audio off** consent is disabled, the subscription remains
+**Line Out (PC Audio off)** consent is disabled, the subscription remains
 active but no Line Out type-4 frames are sent; it does not transmit encoded
 silence. Enable the consent setting to allow the radio audio stream to stay
 open; while a TCI client records, this mutes the radio speaker, headphone and

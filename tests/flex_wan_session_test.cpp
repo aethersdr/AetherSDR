@@ -126,8 +126,8 @@ private slots:
         QSignalSpy failed(&wire, &WanConnection::certificateRefused);
         // Exercise the production save refusal in an isolated profile.
         {
-            qApp->setProperty("AetherSettingsResetInProgress", true);
-            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", false); });
             FlexWanSessionTestAccess::present(wire, host, fingerprint);
             QCOMPARE(failed.size(), 1);
             QVERIFY(!FlexWanSessionTestAccess::validated(wire));
@@ -160,8 +160,8 @@ private slots:
         QSignalSpy refused(&wire, &WanConnection::certificateRefused);
         QSignalSpy mismatch(&wire, &WanConnection::certFingerprintMismatch);
         {
-            qApp->setProperty("AetherSettingsResetInProgress", true);
-            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", false); });
             FlexWanSessionTestAccess::present(wire, host, newPin);
             QCOMPARE(mismatch.size(), 1);
             wire.acceptPresentedCert();
@@ -229,8 +229,8 @@ private slots:
 
         // A failed save leaves nothing behind for a later, unrelated save.
         {
-            qApp->setProperty("AetherSettingsResetInProgress", true);
-            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { QCoreApplication::instance()->setProperty("AetherSettingsResetInProgress", false); });
             WanCertCache::forgetAllPinnedCerts();
         }
         QVERIFY(writeAsOther(both));

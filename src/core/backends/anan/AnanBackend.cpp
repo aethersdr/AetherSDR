@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <span>
 
 Q_LOGGING_CATEGORY(lcAnanDefaults, "aether.anan.droopdefaults", QtWarningMsg)
@@ -508,6 +509,7 @@ RadioCapabilities AnanBackend::capabilities() const
                                                         -kMaxStepAttenuationDb, 0, 1};
     c.radioSpeakerControl = RadioSpeakerControl{SliceFrequencyControl::Authority::Engine};
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
+    c.sliceAudioControl = std::nullopt;
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = std::nullopt;
     c.dspParameterReset = std::nullopt;

@@ -1,5 +1,5 @@
 // RadioModel's `transmit dax` holder table (#6538, #6579). The flag is one bit
-// for the whole radio; TCI, RADE, the voice keyer, AX.25, WSPR and RX Playback
+// for the whole radio; TCI, the voice keyer, AX.25, WSPR and RX Playback
 // all need it on while they transmit. The table must hand back what the
 // operator had, in whatever order the holders let go, and only once the radio
 // is in RX. Socket-free: a bare RadioModel; the radio's TX state is set
@@ -92,19 +92,20 @@ int main(int argc, char** argv)
                state(tx, writes));
     }
 
-    // The operator's scenario: TCI takes it, RADE takes it, TCI lets go
-    // first. RADE must keep the flag; only RADE's release hands it back.
+    // The operator's scenario: TCI takes it, the voice keyer takes it,
+    // TCI lets go first. The keyer must keep the flag; only its release hands
+    // it back.
     {
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         radio.releaseTransmitDax(Holder::Tci);
-        const bool keptForRade = tx.daxOn();
-        radio.releaseTransmitDax(Holder::Rade);
+        const bool keptForKeyer = tx.daxOn();
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("first_out_release_keeps_flag_for_other_holder",
-               keptForRade && !tx.daxOn());
+               keptForKeyer && !tx.daxOn());
     }
 
     // The same overlap released in the other order.
@@ -112,9 +113,9 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         const bool keptForTci = tx.daxOn();
         radio.releaseTransmitDax(Holder::Tci);
         report("last_in_release_keeps_flag_for_other_holder",
@@ -158,10 +159,10 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         tx.setDax(false);
         DaxWrites writes(tx);
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("outside_turn_off_is_left_alone", !tx.daxOn() && writes.count == 0,
                state(tx, writes));
     }
@@ -191,10 +192,10 @@ int main(int argc, char** argv)
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);  // writes dax=1 again
+        radio.acquireTransmitDax(Holder::VoiceKeyer);  // writes dax=1 again
         radio.releaseTransmitDax(Holder::Tci);
         DaxWrites writes(tx);
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("holder_rewrite_after_outside_write_still_restores",
                !tx.daxOn() && writes.count == 1, state(tx, writes));
     }
@@ -207,10 +208,10 @@ int main(int argc, char** argv)
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
         tx.setDax(true);                         // DIGU, mid-over
-        radio.acquireTransmitDax(Holder::Rade);  // flag already on: no write
+        radio.acquireTransmitDax(Holder::VoiceKeyer);  // flag already on: no write
         radio.releaseTransmitDax(Holder::Tci);
         DaxWrites writes(tx);
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("second_holder_without_write_keeps_first_mark",
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
@@ -250,19 +251,18 @@ int main(int argc, char** argv)
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
 
-    // RADE holds the flag for its whole session on Windows. An operator who
-    // turns DAX off and back on during it made the last choice, and it
-    // outlives RADE, as any other outside write does (#7822).
+    // An operator who turns DAX off and back on during one hold made the last
+    // choice, and it outlives the hold, as any other outside write does (#7822).
     {
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         tx.setDax(false);                        // operator: DAX off
         tx.setDax(true);                         // operator: DAX on
         DaxWrites writes(tx);
-        radio.releaseTransmitDax(Holder::Rade);
-        report("operator_off_then_on_during_rade_session_stands",
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
+        report("operator_off_then_on_during_hold_stands",
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
 
@@ -304,8 +304,8 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);   // requests ON
-        radio.releaseTransmitDax(Holder::Rade);   // requests OFF while RX
+        radio.acquireTransmitDax(Holder::VoiceKeyer);   // requests ON
+        radio.releaseTransmitDax(Holder::VoiceKeyer);   // requests OFF while RX
 
         TransmitDelta onEcho;
         onEcho.dax = true;                        // earlier ON status arrives late
@@ -410,19 +410,19 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         radio.rebuildBackendForTest("sim");
         report("backend_replacement_drops_old_holders",
-               !radio.transmitDaxHeldBy(Holder::Rade));
+               !radio.transmitDaxHeldBy(Holder::VoiceKeyer));
     }
     // The replacement's ON report must become its own borrowing baseline.
     {
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         radio.rebuildBackendForTest("sim");
         radio.rebuildBackendForTest("flex");
         QCoreApplication::processEvents();
@@ -494,13 +494,13 @@ int main(int argc, char** argv)
     {
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
-        radio.acquireTransmitDax(Holder::Rade);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
         radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         DaxWrites writes(tx);
         radio.rebuildBackendForTest("sim");
         radio.handleStatusForTest("interlock", {{"state", "READY"}});
-        radio.releaseTransmitDax(Holder::Rade);
+        radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("backend_retirement_never_restores_onto_replacement", writes.count == 0,
                state(tx, writes));
     }

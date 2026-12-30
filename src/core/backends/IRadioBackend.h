@@ -48,6 +48,7 @@
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/CwTextRequest.h"
+#include "core/backends/CwxStatusDelta.h"
 #include "core/backends/RadioSetupRequest.h"
 #include "core/backends/TransmitServiceRequest.h"
 #include "core/backends/SpotRequest.h"
@@ -56,6 +57,7 @@
 #include "core/backends/ProfileRequest.h"
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
+#include "core/backends/WaveformSession.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -71,6 +73,7 @@
 namespace AetherSDR {
 
 class SpeakerFrameQueue;
+class DaxReceive;
 
 // Borrowed handle returned by autoRfGainControl(); see AutoRfGainControl.h.
 class IAutoRfGainControl;
@@ -144,8 +147,8 @@ struct MemoryRecallDetails {
 //     exception: FlexBackend::panStream() and SimBackend::panStream(), which
 //     RadioModel drives directly until #5262 M4 / #5554 §2.6. No new call site may
 //     join them, and every handler bound to them is generation-guarded per rule 5.
-//     Those backends' statusIngress() is not a worker: it lives on this thread
-//     and is the one way their wire lines reach the model (docs/agents/backends.md).
+//     FlexBackend::statusIngress() lives on this thread and is the only route
+//     from Flex wire status to the model (docs/agents/backends.md).
 //  4. SEAM PAYLOADS ARE DECLARED AND REGISTERED IN ONE PLACE. Every type crossing
 //     the seam (*Delta structs, MeterDef, LinkStats) has Q_DECLARE_METATYPE in
 //     its header AND qRegisterMetaType in RadioModel's constructor. Qt 6 queued
@@ -195,6 +198,9 @@ public:
     virtual ReceiveDispatch requestTransmitControl(const TransmitControlRequest&,
                                                     TunePowerContext = TunePowerContext::Deferred)
     { return ReceiveDispatch::Unsupported; }
+    // Optional in-process per-channel receive plane, owned by this backend.
+    virtual DaxReceive* daxReceive() const { return nullptr; }
+
     // Requests selection of our audio stream, never a global source or PTT edit.
     // A dispatched command's acceptance does not confirm the observed TX bit.
     virtual ReceiveDispatch requestDaxTxOwnership(const DaxTxOwnershipRequest&,
@@ -325,6 +331,23 @@ public:
                                                const RadioControlCompletion& = {},
                                                const RadioControlFence& = {})
     { return ReceiveDispatch::Unsupported; }
+    // One step in the life of a waveform this client hosts. Gated by
+    // capabilities().waveformHost. Open's completion answers the registration;
+    // waveformSessionEvent reports everything after it, including Opened.
+    virtual ReceiveDispatch requestWaveformSession(const WaveformSessionRequest&,
+                                                   const RadioControlCompletion& = {},
+                                                   const RadioControlFence& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // Host audio for an open waveform, mono at WaveformSpec::kSampleRateHz: the
+    // decoded speech for the slice, or the modulated signal to transmit. Dropped
+    // when the waveform is not open, or for Transmit after a cancel.
+    virtual void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                                     const std::vector<float>& mono)
+    {
+        Q_UNUSED(name);
+        Q_UNUSED(path);
+        Q_UNUSED(mono);
+    }
     // One command toward the radio's NTP time source list. Gated by
     // capabilities().ntpSourceControl; ntpSourceChanged is the only confirmation.
     virtual ReceiveDispatch requestNtpSource(const NtpSourceRequest&,
@@ -429,7 +452,7 @@ public:
     virtual bool connectionClosing() const { return false; }
     virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
-    // A command transport can be selected before it has a session snapshot.
+    // A logical command plane can exist without a socket or live session.
     virtual bool hasCommandPlane() const { return false; }
     virtual bool acceptsClosedRegistration(quint64) const { return false; }
     virtual void setRadioReportedCapacity(int, int) {}
@@ -1550,6 +1573,14 @@ signals:
     // PRE-mute, PRE-gain and PRE-balance, like Flex DAX: muting a slice must not stop
     // a decoder on it. Flex does not emit this; its DAX channels are per-slice.
     void sliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+
+    // A hosted waveform (requestWaveformSession): its lifecycle and TX state,
+    // its received passband, and its transmit clock. A tick asks for `samples`
+    // of modulated audio; `synthesized` means the host is clocking out a tail
+    // after the radio stopped asking.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this
@@ -1634,6 +1665,9 @@ signals:
     // Waterfall line duration in ms (universal display timing). Decoded from the
     // waterfall-status plane; RadioModel drives the pan's waterfall model state.
     void panWaterfallLineDurationChanged(const QString& panId, int ms);
+
+    // Radio-resident CW text keyer status (Flex CWX status, Icom 1A 02 memory keyer readback).
+    void cwxStatusObserved(const AetherSDR::CwxStatusDelta& delta);
 
     // Vendor-specific status data that is NOT part of the core profile — the
     // namespaced *extension* channel (aetherd RFC §5.5). A client that doesn't

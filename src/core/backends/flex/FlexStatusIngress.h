@@ -24,7 +24,7 @@ class RadioConnection;
 class WanConnection;
 
 // The one entry for Flex wire lines. Each transport (the LAN RadioConnection,
-// a SmartLink WanConnection, the synthetic Demo connection) emits every line
+// a SmartLink WanConnection) emits every line
 // once as lineReceived(line, epoch), tagged with the status epoch it was
 // stamped with when its session began. The ingress lives on its owner's
 // thread and takes each line over one queued hop, accepting it only from the
@@ -35,7 +35,7 @@ class FlexStatusIngress final : public QObject {
     Q_OBJECT
 public:
     explicit FlexStatusIngress(QObject* parent = nullptr);
-    // Route a LAN (or synthetic) connection; its next session is stamped with
+    // Route a LAN connection; its next session is stamped with
     // beginSession()'s epoch before it connects.
     void bind(RadioConnection* connection);
     // Route a SmartLink session that is already live (it binds after its
@@ -48,9 +48,8 @@ public:
     // Refuse the given epoch from now on, if it is still the current one.
     void retire(quint64 epoch);
     quint64 epoch() const { return m_epoch; }
-    // Off: accepted lines skip the value decoders and only reach lineAccepted
-    // (SimBackend, whose native producer owns those values).
-    void setDecodeValues(bool on) { m_decodeValues = on; }
+    // Decoder tests can retain lifecycle decoding while suppressing control values.
+    void setDecodeValuesForTest(bool on) { m_decodeValues = on; }
     // "memory N [words…]" → the slot index and its key/values, with trailing
     // bare words folded in; nullopt when the index does not parse.
     static std::optional<std::pair<int, QMap<QString, QString>>>

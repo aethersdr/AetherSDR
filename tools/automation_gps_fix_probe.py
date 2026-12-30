@@ -6,6 +6,7 @@ The app must already be running with the agent automation bridge enabled.
 Fixtures use a public observatory location; this does not prove GPS acquisition.
 """
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
 import time
@@ -39,8 +40,25 @@ def run(bridge, output):
 
     radio = request(cmd="get", model="radio")["radio"]
     assert not radio["connected"] and not radio["transmitting"], "disconnect first"
-    request(cmd="gps", action="fixture", value="8000")
+    fixture_start = time.monotonic()
+    fixture = request(cmd="gps", action="fixture", value="8000")
+    fixture_ready = time.monotonic()
+
+    def check_clock(tree, read_start, state):
+        # The report stays fixed while the clock advances in whole seconds.
+        # Bound its age by the request windows plus one display tick. The
+        # seconds component of the difference wraps at UTC midnight.
+        clock = status_bar_clock(tree)
+        shown = datetime.strptime(clock["value"], "%H:%M:%SZ")
+        reported = datetime.strptime(utc_time, "%H:%M:%SZ")
+        age = (shown - reported).seconds
+        earliest = max(0, int(read_start - fixture_ready - 1.25))
+        latest = int(time.monotonic() - fixture_start) + 1
+        assert earliest <= age <= latest, (state, clock, utc_time, age, earliest, latest)
+        evidence.append({"fixture": state, "clock": clock["value"], "sampleAge": age})
+
     try:
+        utc_time = fixture["snapshot"]["utcTime"]
         request(cmd="invoke", target="AetherGPS...", action="trigger")
         time.sleep(0.3)
         for token, display, valid in [
@@ -57,6 +75,11 @@ def run(bridge, output):
             assert gps["positionValid"] is valid, gps
             assert gps["timeValid"] is (token != "NO_FIX"), gps
             assert gps["status"] == "Locked" and gps["referenceLocked"] is True, gps
+            assert gps["utcTime"] == utc_time, gps
+            if token == "TIME_ONLY":
+                # Even on fast machines a frozen display must fail this check.
+                time.sleep(max(0, fixture_ready + 2.5 - time.monotonic()))
+            read_start = time.monotonic()
             tree = request(cmd="dumpTree")
             readout = next(n for n in nodes(tree) if n.get("objectName") == "gpsFixStatus")
             assert readout["value"] == display, readout
@@ -66,7 +89,7 @@ def run(bridge, output):
             assert (labels["gpsLongitude"]["value"] != "—") is valid, labels["gpsLongitude"]
             if token == "TIME_ONLY":
                 assert not labels["gpsClockAgreement"]["value"].startswith("Unavailable"), labels["gpsClockAgreement"]
-                assert status_bar_clock(tree)["value"] == gps["utcTime"], status_bar_clock(tree)
+                check_clock(tree, read_start, "TIME_ONLY clock")
             if token == "NO_FIX":
                 # A fix-only update preserves the cached GPS time and reference
                 # lock. The status-bar clock must nevertheless resume ticking.
@@ -86,7 +109,9 @@ def run(bridge, output):
         for lost_fix in ["TIME_ONLY", "NO_FIX"]:
             request(cmd="gps", action="fixfixture", value=lost_fix)
             request(cmd="gps", action="fixfixture", value="3D")
+            read_start = time.monotonic()
             tree = request(cmd="dumpTree")
+            check_clock(tree, read_start, f"Clock after {lost_fix}")
             labels = {n.get("objectName"): n for n in nodes(tree) if n.get("objectName")}
             address = labels["gpsMappedAddress"]["value"]
             assert address != "Waiting for a valid GPS fix", (lost_fix, address)

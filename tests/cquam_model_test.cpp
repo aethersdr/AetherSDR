@@ -151,9 +151,23 @@ void testTransmit()
     check(audio.count() == 0, "nothing is played while keyed");
     spin(900);
     check(f.slice()->flexAudioMute(), "a quiet IQ stream during transmit is not a stall");
+    f.status(QStringLiteral("interlock"), {{"state", "UNKEY_REQUESTED"}, {"tx_client_handle", "0x71"}});
+    spin(300);
+    f.feed(0.5);
+    check(audio.count() == 0, "nothing is played until the unkey settles");
     f.status(QStringLiteral("interlock"), {{"state", "READY"}, {"tx_client_handle", "0x00000000"}});
+    spin(50);
+    f.feed(0.5);
+    check(audio.count() == 0, "the hold keeps it silent just after the radio settles");
+    spin(300);   // past the unkey hold
     f.feed(0.5);
     check(audio.count() > 0, "audio resumes on unkey");
+
+    f.radio.setFullDuplex(true);
+    audio.clear();
+    f.status(QStringLiteral("interlock"), {{"state", "TRANSMITTING"}, {"source", "SW"}, {"tx_client_handle", "0x71"}});
+    f.feed(0.5);
+    check(audio.count() > 0, "full duplex keeps playing while keyed");
 }
 
 void testStall()

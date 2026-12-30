@@ -2,6 +2,7 @@
 // Checks stereo-averaged carrier/interference, Morse envelope timing, and
 // rejection of a retired receiver before the replacement word arrives.
 #include "CwPcmFixture.h"
+#include "TestSanitizerBuild.h"
 #include "TestSettingsProfile.h"
 #include "core/backends/IRadioBackend.h"
 #include "models/DecoderAudioModel.h"
@@ -271,6 +272,15 @@ QVector<float> letterV(PcmFormat format)
     return samples;
 }
 
+// Each 100 ms block is fed after kFeedPaceMs. A sanitized worker cannot keep
+// up with ten times real time, and once 4 s of audio is waiting the decoder
+// drops it as a discontinuity, by design, along with its pitch estimate.
+#ifdef AETHER_TEST_SANITIZED
+constexpr int kFeedPaceMs = 50;
+#else
+constexpr int kFeedPaceMs = 10;
+#endif
+
 void actualDecodeAndRetirement()
 {
     for (int rate : {24000, 48000}) {
@@ -289,7 +299,7 @@ void actualDecodeAndRetirement()
             for (qsizetype offset = 0; offset < samples.size(); offset += chunk) {
                 const auto frame = producer.produce(samples.mid(offset, chunk));
                 emit fixture.source->sliceAudioFrameReady(3, *frame);
-                pump(10);
+                pump(kFeedPaceMs);
             }
             pump(300);
             std::fprintf(stderr, "CW RX %d Hz/%d ch: %s\n", rate, format.channels(),

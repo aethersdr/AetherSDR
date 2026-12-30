@@ -1,4 +1,5 @@
 #include "models/RadioModel.h"
+#include <QDateTime>
 #include <QPointer>
 
 namespace AetherSDR {
@@ -15,6 +16,7 @@ void RadioModel::wireBackendReceiveData()
     connect(m_backend.get(), &IRadioBackend::receiveSpectrumReady, this,
             [model, generation](const ReceiveSpectrumFrame& frame) {
         if (!model || generation != model->m_backendReceiverGeneration || !frame.current()) { return; }
+        model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         emit model->panFeedSpectrumReady(frame.streamId, frame.binsDbm, frame.emittedNs, frame.decodeScale);
     });
     connect(m_backend.get(), &IRadioBackend::receiveWaterfallReady, this,

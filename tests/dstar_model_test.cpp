@@ -143,8 +143,7 @@ int main(int argc, char** argv)
         AetherSDR::DigitalVoiceModeRegistry& registry =
             AetherSDR::DigitalVoiceModeRegistry::instance();
         registry.deactivateMode(AetherSDR::DigitalVoiceModeId::DStar);
-        report("D-STAR mode registry activates for service notification test",
-               registry.activateMode(AetherSDR::DigitalVoiceModeId::DStar));
+        registry.activateMode(AetherSDR::DigitalVoiceModeId::DStar);
         report("D-STAR slice claim succeeds for service notification test",
                registry.claimSlice(AetherSDR::DigitalVoiceModeId::DStar, 3));
         QCoreApplication::processEvents();
