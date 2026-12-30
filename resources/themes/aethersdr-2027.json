@@ -84,6 +84,26 @@
               "poor": "#cc3333",
               "off": "#8aa8c0"
           },
+          "vfoFlag": {
+            "glassTop":      "#d4203656",
+            "glassMid":      "#dc0c1930",
+            "glassBottom":   "#e6040914",
+            "chromeHigh":    "#f4faff",
+            "chromeMid":     "#9db6d2",
+            "chromeLow":     "#3c516d",
+            "chromeHorizon": "#0a1220",
+            "light":         "#2b88ff",
+            "lightHot":      "#cce6ff",
+            "over":          "#ff5463",
+            "tx":            "#ff3a28",
+            "txHot":         "#ffd2b8",
+            "wellTop":       "#01040a",
+            "wellBottom":    "#081428",
+            "digitTop":      "#ffffff",
+            "digitMid":      "#a9d2ff",
+            "digitBottom":   "#d8ecff",
+            "digitGhost":    "#148fc4ff"
+          },
           "titlebar": {
             "background":             "#eb0d1624",
             "border":                 "#2978bee6",

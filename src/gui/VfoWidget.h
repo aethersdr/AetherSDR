@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QPixmap>
 
 #include <algorithm>
 #include <cmath>
@@ -501,6 +502,16 @@ private:
     int            m_lastRequestedMeterFill{-1};
     bool           m_lastRequestedMeterRelative{false};
     float          m_signalMeterFraction{0.0f};
+
+    // The glass flag (VfoFlagGlass.h): what only the size, the theme, the slice
+    // or its side changes is drawn once, below and above the moving light.
+    void applyGlass();
+    void applyGlassMeter();
+    void paintGlassGround(QPainter& p);
+    bool    m_glass{false};
+    int     m_glassLight{0};
+    QPixmap m_glassBelow;
+    QPixmap m_glassAbove;
     float          m_targetSignalMeterFraction{0.0f};
     bool           m_collapsed{false};
     bool           m_collapseToggled{false};  // guard: absorb release after toggle

@@ -94,6 +94,7 @@
 #include <vector>
 #include "core/ThemeManager.h"
 #include "FreqLineEdit.h"
+#include "VfoFlagGlass.h"
 
 // QSlider that always accepts wheel events, preventing propagation to parent
 // (e.g. SpectrumWidget frequency scroll) at min/max boundaries. (#547 BUG-002)
@@ -211,6 +212,17 @@ public:
         setGeometry(flagGeometry.adjusted(
             -kHorizontalMargin, -kTopMargin,
             kHorizontalMargin, kBottomMargin));
+    }
+
+    // Light spilling from under the flag; an invalid color casts plain shadow.
+    void setSpill(const QColor& spill)
+    {
+        if (m_spill == spill) {
+            return;
+        }
+        m_spill = spill;
+        m_shadowImage = {};
+        update();
     }
 
 protected:
@@ -331,7 +343,11 @@ private:
             for (int x = 0; x < pixelSize.width(); ++x) {
                 const quint8 a =
                     alpha[static_cast<size_t>(y * pixelSize.width() + x)];
-                row[x] = qRgba(0, 0, 0, a);
+                row[x] = m_spill.isValid()
+                    ? qPremultiply(qRgba(m_spill.red() * m_spill.alpha() / 255,
+                                         m_spill.green() * m_spill.alpha() / 255,
+                                         m_spill.blue() * m_spill.alpha() / 255, a))
+                    : qRgba(0, 0, 0, a);
             }
         }
         m_shadowImage.setDevicePixelRatio(dpr);
@@ -344,12 +360,96 @@ private:
     static constexpr qreal kOffsetY = 10.0;
     static constexpr int kShadowAlpha = 150;
 
+    QColor m_spill;
     QImage m_shadowImage;
     std::vector<quint8> m_alpha;    // reused blur scratch (see rebuildShadow)
     std::vector<quint8> m_scratch;
 };
 
 namespace AetherSDR {
+
+// The frequency. On the glass flag it is drawn as light, kept in a pixmap
+// because the meters under it repaint far more often than it changes.
+class FlagReadout : public QLabel {
+public:
+    using QLabel::QLabel;
+    void setGlass(bool on)
+    {
+        m_glass = on;
+        m_lit = {};
+        update();
+    }
+    void setOnAir(bool on)
+    {
+        if (m_onAir != on) {
+            m_onAir = on;
+            m_lit = {};
+            update();
+        }
+    }
+
+protected:
+    void changeEvent(QEvent* event) override
+    {
+        QLabel::changeEvent(event);
+        m_lit = {};
+    }
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!m_glass) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        const qreal dpr = devicePixelRatioF();
+        const QSize pixels = (QSizeF(size()) * dpr).toSize();
+        if (m_lit.size() != pixels || m_litText != text()) {
+            m_litText = text();
+            m_lit = QPixmap(pixels);
+            m_lit.setDevicePixelRatio(dpr);
+            m_lit.fill(Qt::transparent);
+            QPainter p(&m_lit);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            const bool segments = QFontInfo(font()).family().startsWith(QLatin1String("DSEG"));
+            vfoglass::paintDigits(p, QRectF(contentsRect()).adjusted(0, 0, -3, 0), m_litText,
+                                  font(), vfoglass::paletteFor(this), m_onAir, segments);
+        }
+        QPainter(this).drawPixmap(0, 0, m_lit);
+    }
+
+private:
+    bool m_glass{false};
+    bool m_onAir{false};
+    QString m_litText;
+    QPixmap m_lit;
+};
+
+// A round button beside the flag: a glass bead on the glass flag.
+class FlagBead : public QPushButton {
+public:
+    FlagBead(const QString& text, vfoglass::Glyph glyph, QWidget* parent)
+        : QPushButton(text, parent), m_glyph(glyph)
+    {
+        setAttribute(Qt::WA_Hover);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!vfoglass::isEnabled(this)) {
+            QPushButton::paintEvent(event);
+            return;
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const auto glyph = m_glyph == vfoglass::Glyph::Unlocked && isChecked()
+            ? vfoglass::Glyph::Locked : m_glyph;
+        vfoglass::paintBead(p, rect(), vfoglass::paletteFor(this), glyph,
+                            isEnabled() && (underMouse() || hasFocus()), isChecked(), isEnabled());
+    }
+
+private:
+    vfoglass::Glyph m_glyph;
+};
 
 static bool isFmRfMode(const QString& mode)
 {
@@ -394,6 +494,25 @@ static const QString kTabLblDspActive =
     "border-bottom: 2px solid #20a040; "
     "color: #20a040; font-size: 13px; font-weight: bold; padding: 3px 0; }"
     "QPushButton:focus { outline: none; }";
+
+enum class TabLook { Normal, Active, DspActive };
+
+static QString tabSheet(TabLook look, bool glass)
+{
+    if (!glass) {
+        return look == TabLook::Active ? kTabLblActive
+            : look == TabLook::DspActive ? kTabLblDspActive : kTabLblNormal;
+    }
+    const QString ink = look == TabLook::Active ? QStringLiteral("#cce6ff")
+        : look == TabLook::DspActive ? QStringLiteral("#6fe39a") : QStringLiteral("#a3b8d1");
+    const QString line = look == TabLook::Active ? QStringLiteral("#3d9cff")
+        : look == TabLook::DspActive ? QStringLiteral("#35c46a") : QStringLiteral("transparent");
+    return QStringLiteral(
+        "QPushButton { background: transparent; border: none; border-bottom: 2px solid %1;"
+        " color: %2; font-size: 12px; font-weight: 600; padding: 3px 0; }"
+        "QPushButton:hover { color: #ffffff; }"
+        "QPushButton:focus { outline: none; border-bottom: 2px solid #cce6ff; }").arg(line, ink);
+}
 
 static const QString kDisabledBtn =
     "QPushButton:disabled { background-color: #1a1a2a; color: #556070; "
@@ -569,7 +688,11 @@ VfoWidget::VfoWidget(QWidget* parent)
         QAccessible::updateAccessibility(&event);
     });
 
+    m_glass = vfoglass::isEnabled(this);
     buildUI();
+    applyGlass();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &VfoWidget::applyGlass);
     m_frequencySize = VfoDisplayDefaults::frequencySize();
     applyFrequencySize();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
@@ -1020,7 +1143,7 @@ void VfoWidget::buildUI()
         "border-radius: 10px; font-size: 11px; padding: 0; }"
         "QPushButton:hover { background: rgba(255,255,255,60); }";
 
-    m_closeSliceBtn = new QPushButton("\xE2\x9C\x95", btnParent);  // ✕
+    m_closeSliceBtn = new FlagBead("\xE2\x9C\x95", vfoglass::Glyph::Close, btnParent);  // ✕
     m_closeSliceBtn->setFixedSize(20, 20);
     m_closeSliceBtn->setStyleSheet(sliceBtnStyle +
         "QPushButton { color: #c8d8e8; }"
@@ -1030,7 +1153,7 @@ void VfoWidget::buildUI()
         emit closeSliceRequested();
     });
 
-    m_lockVfoBtn = new QPushButton("\xF0\x9F\x94\x93", btnParent);  // 🔓
+    m_lockVfoBtn = new FlagBead("\xF0\x9F\x94\x93", vfoglass::Glyph::Unlocked, btnParent);  // 🔓
     m_lockVfoBtn->setFixedSize(20, 20);
     m_lockVfoBtn->setCheckable(true);
     m_lockVfoBtn->setStyleSheet(sliceBtnStyle +
@@ -1043,7 +1166,7 @@ void VfoWidget::buildUI()
 
     // Record button
 
-    m_recordBtn = new QPushButton(QString::fromUtf8("\xe2\x8f\xba"), btnParent);  // ⏺
+    m_recordBtn = new FlagBead(QString::fromUtf8("\xe2\x8f\xba"), vfoglass::Glyph::Record, btnParent);  // ⏺
     m_recordBtn->setFixedSize(20, 20);
     m_recordBtn->setCheckable(true);
     m_recordBtn->setToolTip("Record slice audio");
@@ -1071,7 +1194,7 @@ void VfoWidget::buildUI()
     });
 
     // Play button
-    m_playBtn = new QPushButton(QString::fromUtf8("\xe2\x96\xb6"), btnParent);  // ▶
+    m_playBtn = new FlagBead(QString::fromUtf8("\xe2\x96\xb6"), vfoglass::Glyph::Play, btnParent);  // ▶
     m_playBtn->setFixedSize(20, 20);
     m_playBtn->setCheckable(true);
     m_playBtn->setEnabled(false);
@@ -1097,7 +1220,7 @@ void VfoWidget::buildUI()
     // ── Frequency row (right-aligned, double-click to edit) ────────────────
     m_freqStack = new QStackedWidget;
 
-    m_freqLabel = new QLabel("14.225.000");
+    m_freqLabel = new FlagReadout("14.225.000");
     // font-family resolves via the user-pickable font.family.freq token —
     // RxApplet's frequency label reads the same token so both surfaces
     // re-theme in lockstep when the operator picks a new family in the
@@ -1570,7 +1693,7 @@ void VfoWidget::buildUI()
         auto* btn = new QPushButton(tabLabels[i]);
         btn->setFlat(true);
         btn->setCheckable(true);
-        btn->setStyleSheet(kTabLblNormal);
+        btn->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
         btn->setFixedHeight(24);
         btn->setCursor(Qt::PointingHandCursor);
         btn->setFocusPolicy(Qt::TabFocus);
@@ -3341,7 +3464,7 @@ void VfoWidget::showTab(int index)
             deactivateTabButton(closedTab);
         }
         m_activeTab = index;
-        m_tabBtns[index]->setStyleSheet(kTabLblActive);
+        m_tabBtns[index]->setStyleSheet(tabSheet(TabLook::Active, m_glass));
         m_tabBtns[index]->setChecked(true);
         m_tabStack->setCurrentIndex(index);
         m_tabStack->show();
@@ -3406,7 +3529,7 @@ void VfoWidget::updateDspTabAccent()
         // status packet re-runs this up to 9x (SliceModel::applyChanges emits
         // the DSP signals unconditionally), and setStyleSheet() forces a full
         // style recompute even when the accent is unchanged.
-        const QString& target = dspActive ? kTabLblDspActive : kTabLblNormal;
+        const QString target = tabSheet(dspActive ? TabLook::DspActive : TabLook::Normal, m_glass);
         if (dspTabButton->styleSheet() != target) {
             dspTabButton->setStyleSheet(target);
         }
@@ -3426,7 +3549,7 @@ void VfoWidget::deactivateTabButton(int closedTab)
     if (closedTab == 1) {
         updateDspTabAccent();
     } else {
-        m_tabBtns[closedTab]->setStyleSheet(kTabLblNormal);
+        m_tabBtns[closedTab]->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
     }
 }
 
@@ -3512,7 +3635,7 @@ void VfoWidget::setCollapsed(bool collapsed)
             m_tabStack->hide();
             m_activeTab = -1;
             for (QPushButton* btn : m_tabBtns) {
-                btn->setStyleSheet(kTabLblNormal);
+                btn->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
                 btn->setChecked(false);
             }
             updateDspTabAccent();
@@ -4064,11 +4187,12 @@ void VfoWidget::applyFrequencySize()
 
     theme.applyStyleSheet(m_freqLabel, QStringLiteral(
         "QLabel { background: transparent;"
-        " border: 1px solid rgba(255,255,255,80);"
+        " border: 1px solid %2;"
         " border-radius: 3px;"
         " color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
         " font-family: {{font.family.freq}};"
-        " padding: 0 0 0 2px; }").arg(labelPx));
+        " padding: 0 0 0 2px; }").arg(labelPx, m_glass ? QStringLiteral("transparent")
+                                                    : QStringLiteral("rgba(255,255,255,80)")));
     theme.applyStyleSheet(m_freqEdit, QStringLiteral(
         "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
         " border-radius: 3px; color: #00e5ff; font-size: %1px;"
@@ -4208,6 +4332,10 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
     const QPoint newPos = placement.rect.topLeft();
     if (pos() == newPos && m_lastOnLeft == onLeft && m_positionedWidth == w)
         return;
+    if (m_glass && m_lastOnLeft != onLeft) {
+        m_glassBelow = {};  // the slice's color changes edges
+        update();
+    }
     m_lastOnLeft = onLeft;
     m_positionedWidth = w;
 
@@ -4268,6 +4396,13 @@ void VfoWidget::syncShadowGeometry()
         shadow->setParent(flagParent);
     }
 
+    if (m_glass) {
+        const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+        const auto c = vfoglass::paletteFor(this);
+        shadow->setSpill(vfoglass::withAlpha(onAir ? c.tx : c.light, onAir ? 0.55 : 0.30));
+    } else {
+        shadow->setSpill({});
+    }
     shadow->setFlagGeometry(geometry());
     shadow->stackUnder(this);
     shadow->setVisible(isVisible());
@@ -4294,6 +4429,102 @@ void VfoWidget::hideEvent(QHideEvent* event)
     QWidget::hideEvent(event);
 }
 
+// ── The glass flag ──────────────────────────────────────────────────────────
+
+void VfoWidget::applyGlass()
+{
+    m_glass = vfoglass::isEnabled(this);
+    m_glassBelow = {};
+    static_cast<FlagReadout*>(m_freqLabel)->setGlass(m_glass);
+
+    const auto flat = [](const char* color) {
+        return kFlatBtn + QStringLiteral("QPushButton { color: %1; }").arg(QLatin1String(color));
+    };
+    m_rxAntBtn->setStyleSheet(flat(m_glass ? "#8cc4ff" : "#4488ff"));
+    m_txAntBtn->setStyleSheet(flat(m_glass ? "#ff8a7a" : "#ff4444"));
+    m_dbmLabel->setStyleSheet(QStringLiteral(
+        "QLabel { background: transparent; border: none; color: %1; font-size: 11px; }")
+        .arg(m_glass ? QStringLiteral("#cce6ff") : QStringLiteral("#6888a0")));
+    for (QLabel* separator : std::as_const(m_tabSeparators)) {
+        separator->setStyleSheet(QStringLiteral(
+            "QLabel { background: transparent; border: none; color: %1; font-size: %2px; padding: 0; }")
+            .arg(m_glass ? QStringLiteral("rgba(157, 182, 210, 70)")
+                         : QStringLiteral("rgba(255, 255, 255, 192)"))
+            .arg(m_glass ? 11 : 13));
+    }
+    for (int i = 0; i < m_tabBtns.size(); ++i) {
+        m_tabBtns[i]->setStyleSheet(
+            tabSheet(i == m_activeTab ? TabLook::Active : TabLook::Normal, m_glass));
+    }
+
+    ThemeManager::instance().applyStyleSheet(m_filterWidthLbl, QStringLiteral(
+        "QLabel { background: transparent; border: none; color: {{%1}}; font-size: 13px; "
+        "font-weight: bold; margin: 0; padding: 0; }")
+        .arg(m_glass ? QStringLiteral("color.vfoFlag.lightHot") : QStringLiteral("color.accent.bright")));
+    applyGlassMeter();
+    if (m_slice) {
+        syncFromSlice();
+    } else {
+        updateTxBadgeStyle(false);
+    }
+    syncShadowGeometry();
+    update();
+}
+
+void VfoWidget::applyGlassMeter()
+{
+    std::optional<SmartMtrWidget::Glass> meter;
+    if (m_glass) {
+        const auto c = vfoglass::paletteFor(this);
+        const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+        meter = SmartMtrWidget::Glass{c.wellTop, c.wellBottom, vfoglass::withAlpha(c.chromeMid, 0.7),
+                                      onAir ? c.tx : c.light, onAir ? c.txHot : c.lightHot,
+                                      c.over, onAir ? c.txHot : c.lightHot};
+    }
+    m_smartMtrWidget->setGlass(meter);
+}
+
+void VfoWidget::paintGlassGround(QPainter& p)
+{
+    const auto c = vfoglass::paletteFor(this);
+    const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+    static_cast<FlagReadout*>(m_freqLabel)->setOnAir(onAir);
+    const QColor slice = SliceColorManager::instance().activeColor(
+        m_slice ? SliceLabel::displayColorIndex(m_slice->sliceId(), m_slice->letter()) : 0);
+
+    const qreal dpr = devicePixelRatioF();
+    const QSize pixels = (QSizeF(size()) * dpr).toSize();
+    if (m_glassBelow.size() != pixels) {
+        const auto layer = [&](QPixmap& pixmap, auto paint) {
+            pixmap = QPixmap(pixels);
+            pixmap.setDevicePixelRatio(dpr);
+            pixmap.fill(Qt::transparent);
+            QPainter painter(&pixmap);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            paint(painter);
+        };
+        layer(m_glassBelow, [&](QPainter& q) { vfoglass::paintGlass(q, rect(), c); });
+        layer(m_glassAbove, [&](QPainter& q) {
+            const auto edge = m_lastOnLeft ? vfoglass::Edge::Right : vfoglass::Edge::Left;
+            vfoglass::paintRim(q, rect(), c, slice, edge);
+        });
+    }
+    p.drawPixmap(0, 0, m_glassBelow);
+    vfoglass::paintLight(p, rect(), c, m_glassLight / 20.0, onAir);
+    p.drawPixmap(0, 0, m_glassAbove);
+    if (m_collapsed) {
+        return;
+    }
+    const QRect readout(m_freqStack->mapTo(this, QPoint(0, 0)), m_freqStack->size());
+    vfoglass::paintWell(p, QRectF(6.0, readout.top(), width() - 12.0, readout.height()), c, onAir);
+    vfoglass::paintGem(p, QRectF(m_sliceBadge->geometry()).adjusted(0, 1, 0, -1), slice, 0.45, 5.0);
+    if (m_slice && m_slice->isTxSlice()) {
+        vfoglass::paintGem(p, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? QColor(0xff, 0x2a, 0x1c)
+                                                          : QColor(0xcc, 0x10, 0x10),
+                           onAir ? 1.0 : 0.45, 5.0);
+    }
+}
+
 // ── S-Meter bar (custom paint) ────────────────────────────────────────────────
 
 void VfoWidget::paintEvent(QPaintEvent* event)
@@ -4303,21 +4534,50 @@ void VfoWidget::paintEvent(QPaintEvent* event)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Opaque dark background so passband shading doesn't bleed through
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x0a, 0x0a, 0x14));
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+    if (m_glass) {
+        paintGlassGround(p);
+    } else {
+        // Opaque dark background so passband shading doesn't bleed through
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x0a, 0x0a, 0x14));
+        p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
 
-    // Subtle white overlay for depth
-    p.setPen(QColor(255, 255, 255, 13));
-    p.setBrush(QColor(255, 255, 255, 13));
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+        // Subtle white overlay for depth
+        p.setPen(QColor(255, 255, 255, 13));
+        p.setBrush(QColor(255, 255, 255, 13));
+        p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+    }
 
     if (m_collapsed) {
         // ── Collapsed mode: draw slice badge and TX badge via painter ──────
         const int badgeSize = 20;
         const int margin = (width() - badgeSize) / 2;
         int yPos = 4;
+
+        if (m_glass) {
+            const QRectF letter(margin, yPos + 1, badgeSize, badgeSize);
+            const QRectF tx(margin, yPos + badgeSize + 3, badgeSize, 16);
+            const auto c = vfoglass::paletteFor(this);
+            const bool isTx = m_slice && m_slice->isTxSlice();
+            const int id = m_slice ? m_slice->sliceId() : 0;
+            const QString name = m_slice ? m_slice->letter() : QString();
+            vfoglass::paintGem(p, letter, SliceColorManager::instance().activeColor(
+                SliceLabel::displayColorIndex(id, name)), 0.45, 5.0);
+            if (isTx) {
+                vfoglass::paintGem(p, tx, QColor(0xcc, 0x10, 0x10), 0.45, 4.0);
+            }
+            QFont badge = p.font();
+            badge.setPixelSize(11);
+            badge.setBold(true);
+            p.setFont(badge);
+            p.setPen(Qt::black);
+            SliceLabel::drawSliceBadge(p, letter.toRect(), id, name);
+            badge.setPixelSize(10);
+            p.setFont(badge);
+            p.setPen(isTx ? QColor(Qt::white) : c.chromeMid);
+            p.drawText(tx, Qt::AlignCenter, QStringLiteral("TX"));
+            return;
+        }
 
         // Slice letter badge
         int sliceId = m_slice ? m_slice->sliceId() : 0;
@@ -4418,15 +4678,23 @@ void VfoWidget::paintEvent(QPaintEvent* event)
     const int barY = bar.y();
     const int barH = bar.height();
 
-    // Background
-    p.fillRect(barX, barY, barW, barH, QColor(0x10, 0x18, 0x20));
+    if (m_glass) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        vfoglass::paintTube(p, QRectF(barX, barY - 1, barW, barH + 1),
+                            vfoglass::paletteFor(this), m_signalMeterFraction,
+                            m_relativeSignal ? 1.0 : 0.6);
+        p.setRenderHint(QPainter::Antialiasing, false);
+    } else {
+        // Background
+        p.fillRect(barX, barY, barW, barH, QColor(0x10, 0x18, 0x20));
+    }
 
     const int s9X = barX + barW * 60 / 100;  // S9 boundary pixel
 
     // Signal fill.
     const int fillW = static_cast<int>(m_signalMeterFraction * barW);
 
-    if (fillW > 0) {
+    if (fillW > 0 && !m_glass) {
         QLinearGradient grad(barX, 0, barX + barW, 0);
         grad.setColorAt(0.00, QColor(0x00, 0x90, 0x30));  // dark green
         grad.setColorAt(0.30, QColor(0x00, 0xc0, 0x40));  // green
@@ -5065,6 +5333,11 @@ void VfoWidget::setTransmitting(bool tx)
         return;
     m_transmitting = tx;
     pushSmartMtrInput(); // switch the SmartMTR kind (signal <-> mic)
+    if (m_glass) {
+        applyGlassMeter();
+        syncShadowGeometry();
+        update();
+    }
 }
 
 void VfoWidget::setReceiveMeterReading(
@@ -5142,6 +5415,13 @@ void VfoWidget::updateSignalMeterTarget()
         m_targetSignalMeterFraction = 0.0f;
     } else {
         m_targetSignalMeterFraction = signalDbmToMeterFraction(m_signalDbm);
+    }
+    // The light in the glass moves in steps, so a steady signal costs nothing.
+    constexpr float kLightSteps = 20.0f;
+    const int light = qRound(m_targetSignalMeterFraction * kLightSteps);
+    if (m_glass && light != m_glassLight) {
+        m_glassLight = light;
+        update();
     }
 
     // Only the selected meter needs animation. Keep the standard bar seeded
@@ -5803,6 +6083,19 @@ void VfoWidget::setSlice(SliceModel* slice)
 
 void VfoWidget::updateTxBadgeStyle(bool isTx)
 {
+    if (m_glass) {
+        // The gem behind it is painted with the flag.
+        m_txBadge->setStyleSheet(isTx
+            ? QStringLiteral("QPushButton { background: transparent; color: #ffffff; border: none;"
+                             " font-size: 12px; font-weight: 800; padding: 0; }")
+            : QStringLiteral("QPushButton { background: rgba(140,180,225,22); color: #a3b8d1;"
+                             " border: 1px solid rgba(157,182,210,90); border-radius: 5px;"
+                             " font-size: 11px; font-weight: 700; padding: 0; }"
+                             "QPushButton:hover { color: #ffffff; border-color: #cce6ff; }"));
+        m_glassBelow = {};
+        update();
+        return;
+    }
     if (isTx) {
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: #cc0000; color: {{color.text.primary}}; border: none; "
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
@@ -5971,7 +6264,9 @@ void VfoWidget::syncFromSlice()
     m_sliceBadge->setStyleSheet(
         QString("QLabel { background: %1; color: #000000; "
                 "border-radius: 3px; font-weight: bold; font-size: 11px; }")
-            .arg(SliceColorManager::instance().hexActive(colourIdx)));
+            .arg(m_glass ? QStringLiteral("transparent")
+                         : SliceColorManager::instance().hexActive(colourIdx)));
+    m_glassBelow = {};
     updateFreqLabel();
     updateCaptureStatus();
     updateFilterLabel();

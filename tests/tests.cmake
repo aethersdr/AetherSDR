@@ -149,6 +149,7 @@ aether_add_test_desktop_object(aether_test_tuner_genius_setup_dialog src/gui/Tun
 aether_add_test_desktop_object(aether_test_power_genius_setup_dialog src/gui/PowerGeniusSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
 aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
+target_sources(aether_test_vfo_widget PRIVATE src/gui/VfoFlagGlass.cpp)
 aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
 aether_add_test_desktop_object(aether_test_rx_applet src/gui/RxApplet.cpp)
 aether_add_test_desktop_object(aether_test_ntp_sources_page src/gui/NtpSourcesPage.cpp)

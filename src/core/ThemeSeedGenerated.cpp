@@ -357,6 +357,24 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.tx.mox.border.hover", QString("#e09030"));
     m_tokens.insert("color.tx.mox.text", QString("#f0c890"));
     m_tokens.insert("color.tx.mox.text.hover", QString("#ffd8a0"));
+    m_tokens.insert("color.vfoFlag.chromeHigh", QString("#f4faff"));
+    m_tokens.insert("color.vfoFlag.chromeHorizon", QString("#0a1220"));
+    m_tokens.insert("color.vfoFlag.chromeLow", QString("#3c516d"));
+    m_tokens.insert("color.vfoFlag.chromeMid", QString("#9db6d2"));
+    m_tokens.insert("color.vfoFlag.digitBottom", QString("#d8ecff"));
+    m_tokens.insert("color.vfoFlag.digitGhost", QString("#148fc4ff"));
+    m_tokens.insert("color.vfoFlag.digitMid", QString("#a9d2ff"));
+    m_tokens.insert("color.vfoFlag.digitTop", QString("#ffffff"));
+    m_tokens.insert("color.vfoFlag.glassBottom", QString("#e6040914"));
+    m_tokens.insert("color.vfoFlag.glassMid", QString("#dc0c1930"));
+    m_tokens.insert("color.vfoFlag.glassTop", QString("#d4203656"));
+    m_tokens.insert("color.vfoFlag.light", QString("#2b88ff"));
+    m_tokens.insert("color.vfoFlag.lightHot", QString("#cce6ff"));
+    m_tokens.insert("color.vfoFlag.over", QString("#ff5463"));
+    m_tokens.insert("color.vfoFlag.tx", QString("#ff3a28"));
+    m_tokens.insert("color.vfoFlag.txHot", QString("#ffd2b8"));
+    m_tokens.insert("color.vfoFlag.wellBottom", QString("#081428"));
+    m_tokens.insert("color.vfoFlag.wellTop", QString("#01040a"));
     {
         ThemeGradient g;
         g.type = ThemeGradient::Linear;
