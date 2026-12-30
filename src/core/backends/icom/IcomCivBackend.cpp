@@ -323,6 +323,7 @@ IcomCivBackend::IcomCivBackend(QObject* parent)
 
 qint64 IcomCivBackend::nowMs() const
 {
+    if (m_nowMsForTest) { return *m_nowMsForTest; }
     return m_clock.elapsed();
 }
 

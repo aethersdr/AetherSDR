@@ -167,6 +167,7 @@ public:
     }
     [[nodiscard]] bool hasPendingKeyPrefix(
         std::string_view prefix, std::int64_t nowMs) const noexcept;
+    [[nodiscard]] bool hasPendingConfirmations(std::int64_t nowMs) const noexcept;
     std::size_t cancelQueued(std::string_view key) noexcept;
     void invalidateMatching(const std::function<bool(const Request&)>& matches);
     [[nodiscard]] bool hasQueuedOrInFlight(std::string_view key) const noexcept;

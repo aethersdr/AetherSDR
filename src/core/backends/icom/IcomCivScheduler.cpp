@@ -315,6 +315,16 @@ bool IcomCivScheduler::hasPendingKeyPrefix(
                        });
 }
 
+bool IcomCivScheduler::hasPendingConfirmations(std::int64_t nowMs) const noexcept
+{
+    return !m_queue.empty() || !m_inFlight.empty()
+        || std::any_of(m_expired.cbegin(), m_expired.cend(),
+                       [nowMs](const Expired& expired) {
+                           return !expired.request.request.acceptsGenericReply
+                               && expired.forgetAtMs > nowMs;
+                       });
+}
+
 const IcomCivScheduler::Request* IcomCivScheduler::replayableWrite(std::uint64_t sequence,
                                                                    std::int64_t nowMs) const
 {

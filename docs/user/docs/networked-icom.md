@@ -252,8 +252,10 @@ reading their contents before any write. A second move made before the radio
 shows the first is handled as on the other models: each pan keeps the latest
 window you asked for until the radio shows it or the wait runs out. Normal
 disconnect waits for readback of the saved presets and selections before
-closing the transport. A lost connection cannot guarantee that restoration
-reaches the radio.
+closing the transport. The wait ends when there are no more replies to
+expect, after five seconds without a matching reply, or after twelve seconds
+in total. If the connection drops or the wait times out, some presets or
+selections may remain changed.
 
 The IC-7851 profile targets the modern 689-bin / 200-unit format documented in
 the firmware 1.40/1.41 supplements. CI-V identity does not provide an exact

@@ -56,6 +56,11 @@ CivFrame ok()
 {
     return CivFrame{0xE0, 0xB6, kCivOk, false, 0, {}};
 }
+
+CivFrame ng()
+{
+    return CivFrame{0xE0, 0xB6, kCivNg, false, 0, {}};
+}
 }  // namespace
 
 int main()
@@ -902,6 +907,45 @@ int main()
         const auto wanAlc = scheduler.takeNext(2050);
         check(wanAlc && wanAlc->key == "meter.alc",
               "WAN TX ALC dispatches once a slot frees");
+
+        // hasPendingConfirmations tracks queued, in-flight, and unexpired read
+        // confirmations, while ignoring expired generic-reply writes.
+        (void)scheduler.reset();
+        check(!scheduler.hasPendingConfirmations(3000),
+              "idle scheduler has no pending confirmations");
+        scheduler.enqueue(write("scope.edge", 0x27, 0x1C, 1, Priority::Operator), 3000);
+        scheduler.enqueue(read("scope.edge", 0x27, 0x1C, Priority::Operator), 3000);
+        check(scheduler.hasPendingConfirmations(3000),
+              "queued write and read report pending confirmations");
+        check(scheduler.takeNext(3000).has_value(), "write dispatches");
+        check(scheduler.hasPendingConfirmations(3010),
+              "in-flight write reports pending confirmations");
+        check(scheduler.observe(ng(), 3015) == IcomCivScheduler::Observation::Accepted,
+              "NAK completes in-flight write");
+        check(scheduler.hasPendingConfirmations(3015),
+              "queued confirmation read stays pending after write NAK");
+        check(scheduler.takeNext(3040).has_value(), "confirmation read dispatches");
+        check(scheduler.observe(ng(), 3050) == IcomCivScheduler::Observation::Accepted,
+              "NAK completes confirmation read");
+        check(!scheduler.hasPendingConfirmations(3050),
+              "all NAKed requests leave no pending confirmations");
+
+        (void)scheduler.reset();
+        scheduler.enqueue(write("scope.edge", 0x27, 0x1C, 1, Priority::Operator), 4000);
+        check(scheduler.takeNext(4000).has_value(), "unanswered write dispatches");
+        check(!scheduler.takeNext(4350), "unanswered write expires at kReadTimeoutMs");
+        check(!scheduler.hasPendingConfirmations(4350),
+              "expired generic-reply write alone does not hold confirmation wait");
+
+        scheduler.enqueue(read("scope.edge", 0x27, 0x1C, Priority::Operator), 4400);
+        check(scheduler.takeNext(4400).has_value(), "unanswered read dispatches");
+        check(!scheduler.takeNext(4750), "unanswered read expires into late-reply grace");
+        check(scheduler.hasPendingConfirmations(4750),
+              "expired confirmation read stays pending during late-reply grace");
+        check(scheduler.hasPendingConfirmations(6749),
+              "expired confirmation read stays pending until forgetAtMs");
+        check(!scheduler.hasPendingConfirmations(6750),
+              "expired confirmation read clears once late-reply grace elapses");
     }
     if (g_failures == 0) {
         std::printf("icom_civ_scheduler_test: all checks passed\n");
