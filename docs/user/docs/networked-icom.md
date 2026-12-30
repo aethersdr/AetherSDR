@@ -358,6 +358,14 @@ radio never reported as transmitting.
 
 ## Troubleshooting
 
+### The IC-9700 panadapter shows a flat line near the bottom
+
+On a quiet band the radio can send a full sweep of zeros. The panadapter leaves
+5 dB below the scope's lowest level so the trace stays visible. Check the RF gain,
+preamp and scope reference level on the radio. If the trace changes when you
+adjust the reference level, the scope is still streaming. The IC-9700’s dBm
+scale remains an estimate.
+
 ### The radio is currently in use by another client
 
 The radio reported a busy session during login.
