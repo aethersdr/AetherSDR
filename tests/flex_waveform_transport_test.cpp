@@ -15,9 +15,8 @@
 // supposed to catch it.
 //
 // So the assertions here are specifically that ticks continue while INBOUND HAS
-// STOPPED, and `tailIsNotDrivenByInbound` proves the ticks were synthesized by
-// checking the stream received no datagrams at all during the drain. That is
-// the difference between testing the tail and testing the transmitter.
+// STOPPED. That is the difference between testing the tail and testing the
+// transmitter.
 
 #include <algorithm>
 #include <vector>

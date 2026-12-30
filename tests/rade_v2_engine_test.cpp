@@ -512,6 +512,9 @@ void RadeV2EngineTest::rxDecodesTheAnalyticSignalTheRadioSends() {
     QVERIFY2(e.isSynced(),
              "the receiver never acquired on a clean synthetic signal — the "
              "vendored codec, the 24→8 kHz stage or the I/Q pairing is wrong");
+    // A sign error in the I/Q pair still gives sync, frames and sound, at about -5 dB
+    // instead of +24 dB.
+    QVERIFY2(e.snrDb() > 10.0f, qPrintable(QString::number(double(e.snrDb()))));
     QVERIFY(!syncSpy.isEmpty());
     QVERIFY2(e.stats().rxFramesDecoded > 0, "synced but produced no features");
     QVERIFY2(speechSamples > 0, "features decoded but no speech reached the transport");
