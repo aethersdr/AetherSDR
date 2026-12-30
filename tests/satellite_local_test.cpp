@@ -535,6 +535,50 @@ void testLimits()
           broken.sets.isEmpty() && broken.rejected == 5, QString::number(broken.rejected));
 }
 
+// What the applet draws from: the passes still to come, and where the
+// satellite is along the one in progress.
+void testListHelpers()
+{
+    const SatelliteLocal local = ready();
+    const SatPassList list = local.passes(kNow, 5.0, 24.0);
+    check("there are passes to work with", list.passes.size() >= 4);
+    if (list.passes.size() < 4) { return; }
+    const SatPass& first = list.passes.first();
+    const QDateTime during = first.aos.addMSecs(first.aos.msecsTo(first.los) / 2);
+    const auto next = SatelliteLocal::passesFrom(list, during, 3);
+    check("a pass in progress is still listed, and the count is kept",
+          next.size() == 3 && next.first().key == first.key && next.first().aos == first.aos);
+    const auto after = SatelliteLocal::passesFrom(list, first.los.addSecs(1), 3);
+    check("a pass that has set is not", !after.isEmpty() && after.first().aos != first.aos);
+    check("up between rise and set, not before or at the set",
+          SatelliteLocal::isUp(first, during) && !SatelliteLocal::isUp(first, first.aos.addSecs(-1))
+              && !SatelliteLocal::isUp(first, first.los));
+    const auto mid = SatelliteLocal::positionAt(first, during);
+    satcore::Look look{};
+    bool near = false;
+    for (const auto& el : SatelliteLocal::parseElements(kTle).sets) {
+        satcore::Orbit orbit{};
+        if (satcore::initOrbit(el, orbit) != satcore::Fault::None) { continue; }
+        if (satcore::look(orbit, kStation, unixOf(during), look) == satcore::Fault::None
+            && mid && std::abs(look.elDeg - mid->y()) < 1.0
+            && std::abs(std::remainder(look.azDeg - mid->x(), 360.0)) < 3.0) {
+            near = true;
+        }
+    }
+    check("the drawn position is where the orbit puts the satellite", near,
+          mid ? QStringLiteral("%1, %2").arg(mid->x()).arg(mid->y()) : QStringLiteral("none"));
+    check("there is no position outside the pass",
+          !SatelliteLocal::positionAt(first, first.aos.addSecs(-5)) && !SatelliteLocal::positionAt(first, first.los.addSecs(5)));
+    // Across north: 350 to 10 degrees goes through 0, not round by the south.
+    SatPass north;
+    north.aos = kNow;
+    north.los = kNow.addSecs(100);
+    north.track = {QPointF(350.0, 10.0), QPointF(10.0, 20.0)};
+    const auto half = SatelliteLocal::positionAt(north, kNow.addSecs(50));
+    check("a pass across north goes through north", half && (half->x() < 1.0 || half->x() > 359.0),
+          half ? QString::number(half->x()) : QString());
+}
+
 void testShippedList()
 {
     QFile file(QStringLiteral(SATELLITES_JSON));
@@ -740,6 +784,7 @@ int main(int argc, char** argv)
     testPasses();
     testPassInProgress();
     testLive();
+    testListHelpers();
     testPublishedVectors();
     testLimits();
     testShippedList();

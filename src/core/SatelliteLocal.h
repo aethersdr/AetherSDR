@@ -103,6 +103,13 @@ public:
     SatPassList passes(const QDateTime& now, double minElDeg, double hours = 24.0) const;
     std::optional<SatLive> live(const QString& key, const QDateTime& now) const;
 
+    // Pure helpers over a worked-out list.
+    // Az/el at `t`, interpolated along the pass's track; empty outside the pass.
+    static std::optional<QPointF> positionAt(const SatPass& pass, const QDateTime& t);
+    static bool isUp(const SatPass& pass, const QDateTime& t) { return pass.aos <= t && t < pass.los; }
+    // The first `count` passes not yet over at `t`, including any in progress.
+    static QVector<SatPass> passesFrom(const SatPassList& list, const QDateTime& t, int count);
+
     static constexpr int kTrackPoints = 61;
     static constexpr int kMaxPassesPerSatellite = 18;
     static constexpr int kMaxSets = 5000;

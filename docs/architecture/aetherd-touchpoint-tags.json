@@ -755,6 +755,24 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SatelliteElementsStore.h": {
+  "tag": "ui-support",
+  "note": "Downloads and caches public orbit-element files for the SAT applet's pass list; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SatelliteLocal.h": {
+  "tag": "ui-support",
+  "note": "Passes and Doppler worked out from orbit elements and the shipped satellite list for the SAT applet; pure logic, no network or radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SatelliteSettings.h": {
+  "tag": "ui-support",
+  "note": "The satellite feature's own client-side settings object (station position, lowest pass listed); no radio state",
+  "split": "",
+  "confidence": "high"
+ },
  "core/PropForecastClient.h": {
   "tag": "ui-support",
   "note": "Web client fetching NOAA SWPC/hamqsl propagation data for dashboards; no radio state, external integration",

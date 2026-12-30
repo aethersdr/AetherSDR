@@ -507,6 +507,37 @@ SatPassList SatelliteLocal::passes(const QDateTime& now, double minElDeg, double
     return state;
 }
 
+std::optional<QPointF> SatelliteLocal::positionAt(const SatPass& pass, const QDateTime& t)
+{
+    if (pass.track.size() < 2 || t < pass.aos || t > pass.los) {
+        return std::nullopt;
+    }
+    const double span = static_cast<double>(pass.aos.msecsTo(pass.los));
+    if (span <= 0.0) {
+        return std::nullopt;
+    }
+    const double at = pass.aos.msecsTo(t) / span * (pass.track.size() - 1);
+    const int i = std::min(static_cast<int>(at), static_cast<int>(pass.track.size()) - 2);
+    const double f = at - i;
+    const QPointF a = pass.track.at(i);
+    const QPointF b = pass.track.at(i + 1);
+    // Shortest way round, so a pass across north does not swing through south.
+    const double dAz = std::remainder(b.x() - a.x(), 360.0);
+    const double az = std::fmod(a.x() + dAz * f + 360.0, 360.0);
+    return QPointF(az, a.y() + (b.y() - a.y()) * f);
+}
+
+QVector<SatPass> SatelliteLocal::passesFrom(const SatPassList& list, const QDateTime& t, int count)
+{
+    QVector<SatPass> out;
+    for (const SatPass& pass : list.passes) {
+        if (out.size() < count && t < pass.los) {
+            out.append(pass);
+        }
+    }
+    return out;
+}
+
 std::optional<SatLive> SatelliteLocal::live(const QString& key, const QDateTime& now) const
 {
     if (!m_station) {

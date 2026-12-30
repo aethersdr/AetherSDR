@@ -83,6 +83,8 @@
 #include "SpectrumOverlayMenu.h"
 #include "VfoWidget.h"
 #include "AppletPanel.h"
+#include "SatelliteApplet.h"
+#include "core/aprs/AprsPacket.h"
 #include "DemoApplet.h"
 #include "LpMeterApplet.h"
 #include "containers/ContainerManager.h"
@@ -2433,6 +2435,24 @@ MainWindow::MainWindow(QWidget* parent)
     };
     connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
     connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
+
+    // The SAT applet works from the radio's own position while it has a fix,
+    // and from the position typed into it otherwise (RFC #8282).
+    const auto updateSatellitePosition = [this] {
+        if (!m_appletPanel || !m_appletPanel->satelliteApplet()) {
+            return;
+        }
+        double lat = 0.0;
+        double lon = 0.0;
+        const bool fix = m_radioModel.isConnected()
+            && m_radioModel.backendCapabilities().hasGpsLocation
+            && m_radioModel.gpsPositionValid()
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLat(), lat)
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLon(), lon);
+        m_appletPanel->satelliteApplet()->setRadioPosition(fix, lat, lon);
+    };
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateSatellitePosition);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, updateSatellitePosition);
     updateFrequencyReferenceLabel();
 
     // Start discovery — show amber indicator while waiting for connection
