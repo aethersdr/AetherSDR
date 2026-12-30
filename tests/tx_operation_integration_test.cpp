@@ -3459,6 +3459,17 @@ void voiceTailEndsBeforeARetune()
         }
     }
     {
+        TailFixture f(ReceiveControlPolicy::Confirmed);
+        prepareRetunes(f);
+        f.backend->caps.sliceFrequencyControl.authority = SliceFrequencyControl::Authority::Radio;
+        f.backend->caps.sliceFrequencyControl.minimumHz = 100000;
+        f.backend->caps.sliceFrequencyControl.maximumHz = 54000000;
+        f.over();
+        const bool tuned = f.radio.requestConfirmedReceiveTune(0, 14.201, IRadioBackend::ReceiveTuneView::Preserve);
+        check(tuned && f.commands == QStringList({"mox:on", "mox:off", "tune"}),
+              "voice tail: unkeyed before a confirmed tune");
+    }
+    {
         TailFixture f;
         prepareRetunes(f);
         f.over();
@@ -3466,6 +3477,21 @@ void voiceTailEndsBeforeARetune()
         f.radio.slice(1)->setMode(QStringLiteral("CW"));
         check(f.commands == QStringList({"mox:on", "tune", "mode"}) && f.tx.txOffDelayPending(),
               "voice tail: a slice that does not transmit leaves the last word alone");
+    }
+    {
+        // A Quindar outro would keep the key down past the command.
+        TailFixture f;
+        prepareRetunes(f);
+        ClientQuindarTone tone;
+        tone.prepare(24000.0);
+        tone.setEnabled(true);
+        tone.setDurationMs(100);
+        f.tx.setQuindarTone(&tone, [] { return true; });
+        f.over();
+        f.radio.slice(0)->setMode(QStringLiteral("LSB"));
+        check(f.commands == QStringList({"mox:on", "mox:off", "mode"}) && !f.tx.isQuindarActive(),
+              "voice tail: no Quindar outro before a retune");
+        f.tx.setQuindarTone(nullptr);
     }
     {
         // The operator's own delay with a tail on it: the same, at any point.
