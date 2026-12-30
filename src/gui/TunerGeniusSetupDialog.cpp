@@ -149,7 +149,8 @@ void TunerGeniusSetupDialog::updateOpener(QPushButton* button, bool direct, bool
 {
     const QString why = direct
         ? tr("Radio, band, linked device, display and network settings")
-        : relayed ? tr("The applet's power scale. The tuner's own settings need a direct connection.")
+        : relayed ? tr("Applet power scale and Supply radio tune carrier, which is saved for direct use. "
+                       "The tuner's own settings need a direct connection.")
                   : tr("Connect to the Tuner Genius XL to change its settings.");
     button->setEnabled(direct || relayed);
     button->setToolTip(why);
@@ -312,8 +313,9 @@ void TunerGeniusSetupDialog::reload(const QString& doneMessage)
     m_probe.stop();
     if (!m_tuner || !m_tuner->isConnected()) {
         m_loaded = false;
-        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings. Without that, only the "
-                     "applet's power scale can be changed."), true);
+        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings. Without that, only "
+                     "Applet power scale and Supply radio tune carrier can be changed. The carrier "
+                     "choice is saved for direct use."), true);
         updateState();
         return;
     }
@@ -1215,7 +1217,7 @@ void TunerGeniusSetupDialog::updateState()
         return;
     }
     const bool ready = m_loaded && !m_busy;
-    // All but the applet's power scale, which is AetherSDR's own.
+    // All but the applet power scale and the tune carrier, which are AetherSDR's own.
     for (QWidget* part : std::as_const(m_tunerParts)) {
         part->setEnabled(ready);
     }
