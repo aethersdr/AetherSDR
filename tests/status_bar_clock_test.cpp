@@ -99,7 +99,10 @@ private slots:
         QAction* day = action(clock, "24-hour");
         QAction* amPm = action(clock, "12-hour (AM/PM)");
         QAction* seconds = action(clock, "Show seconds");
-        QVERIFY(utc && local && day && amPm && seconds);
+        QAction* steady = action(clock, "Steady (:)");
+        QAction* alternating = action(clock, "Alternating (: / ·)");
+        QVERIFY(utc && local && day && amPm && seconds && steady && alternating);
+        QVERIFY(steady->isChecked() && !alternating->isChecked());
         QVERIFY(utc->isChecked() && day->isChecked() && seconds->isChecked());
         QVERIFY(!local->isChecked() && !amPm->isChecked());
         QVERIFY(!AppSettings::instance().value(kClockKey).isValid());
@@ -115,6 +118,8 @@ private slots:
         QCOMPARE(time->text(), "12:59:59 AM UTC");
         QVERIFY(width >= time->fontMetrics().horizontalAdvance(time->text()));
         QCOMPARE(clock.minimumSizeHint().width(), width);
+        alternating->trigger();
+        QVERIFY(alternating->isChecked() && !steady->isChecked());
         seconds->trigger();
         QCOMPARE(time->text(), "12:59 AM UTC");
         local->trigger();
@@ -127,7 +132,8 @@ private slots:
         auto& settings = AppSettings::instance();
         settings.load();
         const QJsonObject saved = QJsonDocument::fromJson(settings.value(kClockKey).toByteArray()).object();
-        QCOMPARE(saved.size(), 3);
+        QCOMPARE(saved.size(), 4);
+        QCOMPARE(saved.value("separator").toString(), "Alternating");
         QCOMPARE(saved.value("timeZone").toString(), "Local");
         QCOMPARE(saved.value("format").toString(), "12Hour");
         QCOMPARE(saved.value("showSeconds"), QJsonValue(false));
@@ -135,6 +141,7 @@ private slots:
         for (const QString& text : {restored.accessibleName(), restored.accessibleDescription(),
                                     restored.toolTip()}) {
             QVERIFY(text.contains("Local") && text.contains("12-hour") && text.contains("without seconds"));
+            QVERIFY(text.contains("alternating colon and middle dot"));
         }
         QVERIFY(label(restored, "Local time"));
         QVERIFY(label(restored, "Date"));
@@ -149,10 +156,11 @@ private slots:
         QVERIFY(missing.accessibleName().contains("24-hour"));
         QVERIFY(missing.accessibleName().contains("with seconds"));
         settings.setValue(kClockKey, QStringLiteral(
-            R"({"timeZone":"Other","format":"12Hour","showSeconds":"false"})"));
+            R"({"timeZone":"Other","format":"12Hour","showSeconds":"false","separator":"Unknown"})"));
         Clock partial;
         QVERIFY(partial.accessibleName().contains("UTC"));
         QVERIFY(partial.accessibleName().contains("12-hour"));
+        QVERIFY(partial.accessibleName().contains("steady colon"));
         QVERIFY(partial.accessibleName().contains("with seconds"));
         settings.setValue(kClockKey, QStringLiteral(R"({"timeZone":"Local","format":12})"));
         Clock wrongType;
@@ -259,7 +267,7 @@ private slots:
                 headings.append(item->text(QAccessible::Name));
             }
         }
-        QCOMPARE(headings, QStringList({"Time zone", "Format"}));
+        QCOMPARE(headings, QStringList({"Time zone", "Format", "Separator"}));
         menu->close();
         QTest::keyClick(&clock, Qt::Key_F10, Qt::ShiftModifier);
         QVERIFY(menu->isVisible());
