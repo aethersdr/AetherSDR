@@ -147,7 +147,12 @@ private:
     bool setDiagnosticMode(const QString& mode);
     bool waitForProbe(const QPointer<SliceModel>& slice,
                       const std::function<bool()>& reported);
-    bool probeMode(const QString& mode, bool rewrite = false);
+    enum class ModeProbe { Select, Rewrite, MeasurePassband };
+    struct ModeConfirmation {
+        bool mode = false;
+        bool passband = false;
+    };
+    ModeConfirmation probeMode(const QString& mode, ModeProbe probe = ModeProbe::Select);
     bool probeFilter(int low, int high);
     void restoreDiagnosticSlice();
 

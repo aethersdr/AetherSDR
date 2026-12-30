@@ -25,6 +25,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QMap>
+#include <QMetaObject>
 #include <QString>
 #include <QStringList>
 
@@ -164,6 +165,8 @@ QJsonObject findStage(const RadioCertification& cert, const QString& id)
 }
 
 struct TuneProofFaults {
+    enum class WidthReply { Combined, Missing, BeforeMode, LowOnly, Queued };
+    WidthReply widthReply = WidthReply::Combined;
     bool ignoreFilters = false;
     bool ignoreModes = false;
     bool usbSquelchOn = false;
@@ -197,6 +200,7 @@ public:
             ? ReceiveControlPolicy::Optimistic : ReceiveControlPolicy::Confirmed;
     }
     int modeWrites = 0;
+    int filterWrites = 0;
     int secondaryWrites = 0;
     bool isConnected() const override { return true; }
 
@@ -280,6 +284,7 @@ public:
 
     void setSliceFilter(int sliceId, int lowHz, int highHz) override
     {
+        ++filterWrites;
         SliceState& st = m_slices[sliceId];
         if (m_faults.ignoreFilters) {
             SliceDelta preview;
@@ -337,6 +342,28 @@ private:
         d.filterLow = st.lo;
         d.filterHigh = st.hi;
         d.squelchOn = st.squelchOn;
+        using Reply = TuneProofFaults::WidthReply;
+        if (m_faults.widthReply != Reply::Combined) {
+            SliceDelta width;
+            width.modeFilterReport = SliceDelta::ModeFilterReport::WidthOnly;
+            width.filterLow = st.lo;
+            width.filterHigh = st.hi;
+            if (m_faults.widthReply == Reply::BeforeMode) {
+                emit sliceChanged(sliceId, width);
+            }
+            // The mode report includes plausible table edges before IF readback.
+            d.modeFilterReport = SliceDelta::ModeFilterReport::ModeOnly;
+            emit sliceChanged(sliceId, d);
+            if (m_faults.widthReply == Reply::LowOnly) {
+                width.filterHigh.reset();
+                emit sliceChanged(sliceId, width);
+            } else if (m_faults.widthReply == Reply::Queued) {
+                QMetaObject::invokeMethod(this, [this, sliceId, width] {
+                    emit sliceChanged(sliceId, width);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
         emit sliceChanged(sliceId, d);
     }
 
@@ -415,12 +442,14 @@ void testFaultInjectionDetection()
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
         RadioCertification::Options options;
-        options.phase = RadioCertification::Phase::Tune;
-        cert.run(options);
-        check(!raw->modeWrites && radio.slice(0)->hardwareDataMode() == data
-                  && findStage(cert, QStringLiteral("control-plane")).value(QStringLiteral("status"))
-                         .toString() == QLatin1String("skipped"),
-              "unrestorable initial DATA state skips mode and control-plane writes");
+        for (const auto phase : {RadioCertification::Phase::Tune, RadioCertification::Phase::All}) {
+            options.phase = phase;
+            cert.run(options);
+            check(!raw->modeWrites && !raw->filterWrites && radio.slice(0)->hardwareDataMode() == data
+                      && findStage(cert, QStringLiteral("control-plane")).value(QStringLiteral("status"))
+                             .toString() == QLatin1String("skipped"),
+                  "unrestorable initial DATA state skips tune and all before control-plane setup");
+        }
     }
 
     {
@@ -462,6 +491,35 @@ void testFaultInjectionDetection()
                          .toObject().value(QStringLiteral("USB")).toObject().value(QStringLiteral("class"))
                          .toString() == QLatin1String("inconclusive"),
               "an optimistic mode write without radio reports cannot count as retained");
+    }
+
+    using Reply = TuneProofFaults::WidthReply;
+    for (Reply reply : {Reply::Missing, Reply::BeforeMode, Reply::LowOnly, Reply::Queued}) {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes, TuneProofFaults{.widthReply = reply});
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("LSB"));
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertificationTestAccess::stageModeMap(cert);
+        const auto usb = findStage(cert, QStringLiteral("mode-map")).value(QStringLiteral("measured"))
+                             .toObject().value(QStringLiteral("modes")).toObject().value(QStringLiteral("USB")).toObject();
+        const bool complete = reply == Reply::Queued;
+        check(usb.value(QStringLiteral("class")).toString() == QLatin1String("retained")
+                  && usb.value(QStringLiteral("passbandGeometry")).toString()
+                         == (complete ? QLatin1String("valid") : QLatin1String("inconclusive")),
+              "mode readback alone cannot confirm table passbands, but a queued IF report can");
+        RadioCertificationTestAccess::stagePassbandTuning(cert, {});
+        const auto measured = findStage(cert, QStringLiteral("passband-tuning")).value(QStringLiteral("measured")).toObject();
+        const auto transitions = measured.value(QStringLiteral("transitions")).toObject();
+        for (const QString& key : {QStringLiteral("USB->LSB"), QStringLiteral("USB->AM"), QStringLiteral("CW->DIGU")}) {
+            check(transitions.value(key).toObject().value(QStringLiteral("result")).toString()
+                      == (complete ? QLatin1String("valid") : QLatin1String("inconclusive")),
+                  "polarity, carrier and CW edge checks need both filter edges after the mode report");
+        }
+        check(complete ? raw->filterWrites == 3 : raw->filterWrites == 0,
+              "width tuning only writes when both original edges are confirmed for restoration");
     }
 
     // Fault 2: Refused advertised mode + one-sided AM passband.

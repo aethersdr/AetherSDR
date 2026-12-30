@@ -1960,6 +1960,12 @@ void SliceModel::applyChanges(const SliceDelta& d)
     const bool settlingSquelch = d.mode && m_squelchRecoveryAwaitingModeReport;
     if (d.mode) {
         if (freshMode) { ++m_receiveReportCounts.mode; }
+        // The IF width can arrive later than the VFO mode. A width from
+        // before this report cannot confirm the new mode's passband.
+        if (freshMode || m_receiveObservation.mode != d.mode) {
+            m_receiveReportCounts.lowReportedForMode = false;
+            m_receiveReportCounts.highReportedForMode = false;
+        }
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
         // reports may restore each edge independently, never from UI state.
@@ -1979,10 +1985,16 @@ void SliceModel::applyChanges(const SliceDelta& d)
     }
     if (d.filterLow) {
         if (freshWidth) { ++m_receiveReportCounts.filterLow; }
+        if (freshWidth || d.filterLow != m_receiveObservation.filterLowHz) {
+            m_receiveReportCounts.lowReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterLowHz = d.filterLow;
     }
     if (d.filterHigh) {
         if (freshWidth) { ++m_receiveReportCounts.filterHigh; }
+        if (freshWidth || d.filterHigh != m_receiveObservation.filterHighHz) {
+            m_receiveReportCounts.highReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterHighHz = d.filterHigh;
     }
     if (d.audioGain) {
@@ -2724,6 +2736,8 @@ void SliceModel::invalidateFrequencyObservation()
     const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
     m_hardwareDataMode.reset();
+    m_receiveReportCounts.lowReportedForMode = false;
+    m_receiveReportCounts.highReportedForMode = false;
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;
