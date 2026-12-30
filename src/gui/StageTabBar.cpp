@@ -19,8 +19,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <functional>
 
 namespace AetherSDR {
@@ -185,6 +187,21 @@ QPushButton* makeStageTab(const QString& text)
     return b;
 }
 
+// A row as the chrome sheet draws it, and the lowest that still holds its text.
+constexpr int kRowHeight = 30;
+constexpr int kLowestRow = 16;
+constexpr int kFooterGap = 8;
+
+int tabFontPx(int rowHeight)
+{
+    return rowHeight < 20 ? 12 : 13;
+}
+
+int rowSpacing(int rowHeight)
+{
+    return rowHeight >= 27 ? 2 : rowHeight >= 20 ? 1 : 0;
+}
+
 } // namespace
 
 StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
@@ -200,9 +217,7 @@ StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
     // three points more is enough to push the minus sign out of a knob's 76 px
     // value editor. The column lives only in the canon windows (AetherRX,
     // AetherTX), so it wears the chrome's canon look.
-    applyCanonSheet(this, [] {
-        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
-    });
+    applyCanonSheet(this, [this] { return sheet(); });
     setFixedWidth(180);
     setAcceptDrops(true);
     installEventFilter(this);
@@ -214,6 +229,69 @@ StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
     m_group = new QButtonGroup(this);
     m_group->setExclusive(true);
     connect(m_group, &QButtonGroup::idClicked, this, &StageTabBar::stageSelected);
+}
+
+QString StageTabBar::sheet() const
+{
+    const QString chrome =
+        ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
+    if (m_rowHeight == 0 || m_rowHeight == kRowHeight) {
+        return chrome;
+    }
+    return chrome + QStringLiteral(
+        "QFrame QPushButton[chrome=\"tab\"] { min-height: %1px; padding-top: 0; "
+        "padding-bottom: 0; font-size: %2px; }")
+        .arg(m_rowHeight - 2).arg(tabFontPx(m_rowHeight));
+}
+
+void StageTabBar::fitRows(int entries)
+{
+    m_fitEntries = entries;
+    refitRows();
+}
+
+void StageTabBar::refitRows()
+{
+    if (m_fitEntries == 0) {
+        return;
+    }
+    int fixed = kFooterGap + m_rows->contentsMargins().top() + m_rows->contentsMargins().bottom();
+    for (const QWidget* w : m_footerWidgets) {
+        fixed += w->sizeHint().height();
+    }
+    int twoLined = 0;
+    for (const Row& r : m_stages) {
+        twoLined += r.note.isEmpty() && r.value.isEmpty() ? 0 : 1;
+    }
+    const int entries = std::max(m_fitEntries, static_cast<int>(m_stages.size()));
+    const int rows = entries + m_toggleRows;
+    int row = kRowHeight;
+    for (; row > kLowestRow; --row) {
+        QFont text = font();
+        text.setPixelSize(tabFontPx(row));
+        const int twoLines = std::max(row, 2 * QFontMetrics(text).lineSpacing()
+                                                + (row == kRowHeight ? 10 : 2));
+        const int gaps = rows + static_cast<int>(m_footerWidgets.size());
+        if (fixed + (rows - twoLined) * row + twoLined * twoLines + gaps * rowSpacing(row)
+            <= height()) {
+            break;
+        }
+    }
+    if (row == m_rowHeight) {
+        return;
+    }
+    m_rowHeight = row;
+    m_rows->setSpacing(rowSpacing(row));
+    ThemeManager::instance().applyStyleSheet(this, sheet());
+    if (m_gear) {
+        m_gear->setFixedHeight(row);
+    }
+}
+
+void StageTabBar::resizeEvent(QResizeEvent* event)
+{
+    QFrame::resizeEvent(event);
+    refitRows();
 }
 
 void StageTabBar::setHost(Host host)
@@ -287,6 +365,7 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
 
     m_rows->addWidget(row);
     m_stages.append(entry);
+    refitRows();
 }
 
 void StageTabBar::beginFooter()
@@ -311,6 +390,8 @@ void StageTabBar::addFooterWidget(QWidget* w)
     box->addWidget(pad);
     box->addWidget(w, 1);
     m_rows->addWidget(row);
+    m_footerWidgets.append(w);
+    refitRows();
 }
 
 QPushButton* StageTabBar::addFooterToggle(const QString& label, const QString& objectName,
@@ -350,6 +431,8 @@ QVector<QPushButton*> StageTabBar::addFooterToggleRow(const QVector<FooterToggle
     }
     m_rows->addWidget(row);
     m_lastToggleRow = rowBox;
+    ++m_toggleRows;
+    refitRows();
     return made;
 }
 
@@ -380,6 +463,7 @@ void StageTabBar::addFooterGearButton(const QString& accessibleName,
         "                    border-color: {{color.border.strong}}; }"));
     connect(button, &QPushButton::clicked, this, &StageTabBar::footerButtonClicked);
 
+    m_gear = button;
     if (m_lastToggleRow) {
         // Exactly as tall as the toggle it sits beside: the larger glyph
         // would otherwise push it a couple of pixels past the row.
@@ -424,6 +508,8 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
         auto* tab = qobject_cast<QPushButton*>(m_group->button(id));
         if (!tab) return;
         const QString& second = note.isEmpty() ? r.value : note;
+        // The box's own height would cap a row that has a second line.
+        if (r.check && !second.isEmpty()) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
         tab->setText(second.isEmpty() ? r.label : r.label + QLatin1Char('\n') + second);
         // Dimmed, never hidden: the word says why, the tone only follows it.
         ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
@@ -437,6 +523,7 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
             QAccessibleEvent boxEvent(r.check, QAccessible::DescriptionChanged);
             QAccessible::updateAccessibility(&boxEvent);
         }
+        refitRows();
         return;
     }
 }
@@ -458,14 +545,14 @@ void StageTabBar::setStageValue(int id, const QString& value)
     for (Row& r : m_stages) {
         if (r.id != id || r.value == value) continue;
         r.value = value;
-        // The box's own height caps the row's unless it is aligned, and a row
-        // that always has a second line needs a taller one.
+        // As in setStageNote(): room for the second line.
         if (r.check) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
         auto* tab = m_group->button(id);
         if (tab && r.note.isEmpty()) {
             tab->setText(value.isEmpty() ? r.label : r.label + QLatin1Char('\n') + value);
         }
     }
+    refitRows();
 }
 
 void StageTabBar::setStageAvailable(int id, bool available)

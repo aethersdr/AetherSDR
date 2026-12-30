@@ -19,6 +19,7 @@
 #include <QCheckBox>
 #include <QFile>
 #include <QLabel>
+#include <QMap>
 #include <QPushButton>
 #include <QSlider>
 #include <QtTest>
@@ -98,6 +99,7 @@ private slots:
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
     void theBandFollowsTheFilter();
+    void everyRowFitsTheSmallestWindow();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
     void theDialHasATimerOnlyWhileVisibleAndRunning();
@@ -358,6 +360,68 @@ void TxAetherVoiceUiTest::theBandFollowsTheFilter()
     QVERIFY(w.status->text().contains(QStringLiteral("165–5921 Hz")));
     w.audio.setTxAudioPassband(100, 2900);
     QVERIFY(w.status->text().contains(QStringLiteral("215–2820 Hz")));
+}
+
+// The stages, one more to come, and the footer stand one below the other
+// inside the column, each tall enough for its text. With the audio path notice
+// over the page, and with stages that the radio runs, there is less room.
+void TxAetherVoiceUiTest::everyRowFitsTheSmallestWindow()
+{
+    Window w;
+    auto* bar = w.strip.findChild<StageTabBar*>();
+    QVERIFY(bar);
+    w.strip.show();
+    const auto overlaps = [&]() -> QString {
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        QMap<int, QPushButton*> rows;  // by their top; two may share a line
+        for (auto* button : bar->findChildren<QPushButton*>()) {
+            rows.insert(button->mapTo(bar, QPoint()).y(), button);
+        }
+        int below = 0;
+        for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+            const QPushButton* b = it.value();
+            const int lines = 1 + static_cast<int>(b->text().count(QLatin1Char('\n')));
+            const int textHeight = b->text().size() == 1  // the gear
+                ? b->fontMetrics().tightBoundingRect(b->text()).height()
+                : lines * b->fontMetrics().height();
+            if (it.key() < below || b->height() < textHeight) {
+                return QStringLiteral("%1 at %2, %3 high, after %4; its text takes %5")
+                    .arg(b->objectName()).arg(it.key()).arg(b->height()).arg(below).arg(textHeight);
+            }
+            below = it.key() + b->height();
+        }
+        auto* mic = w.strip.findChild<QLabel*>(QStringLiteral("aetherTxMicIndicator"))->parentWidget();
+        const int micTop = mic->mapTo(bar, QPoint()).y();
+        const auto above = std::prev(rows.lowerBound(micTop));
+        if (above.key() + above.value()->height() > micTop
+            || micTop + mic->height() > std::next(above).key()) {
+            return QStringLiteral("MIC and TX");
+        }
+        return below <= bar->height() ? QString() : QStringLiteral("the column");
+    };
+    w.strip.resize(720, 480);
+    QCOMPARE(overlaps(), QString());
+    w.strip.resize(w.strip.minimumSize());
+    QCOMPARE(w.strip.size(), QSize(600, 400));
+    QCOMPARE(overlaps(), QString());
+    const int before = bar->findChild<QPushButton*>(QStringLiteral("aetherTxTabTube"))->height();
+    bar->addStage(99, QStringLiteral("Linearity"), false);
+    bar->refreshFromHost();
+    QCOMPARE(overlaps(), QString());
+    // Its room was kept, so nothing else moves when it comes.
+    QCOMPARE(bar->findChild<QPushButton*>(QStringLiteral("aetherTxTabTube"))->height(), before);
+    w.strip.setAudioPathNotice(QStringLiteral("PC Audio is off. A radio mic bypasses AetherTX; "
+                                              "use a computer mic."), true);
+    QCOMPARE(overlaps(), QString());
+    w.strip.setAudioPathNotice({}, false);
+    for (const auto stage : {AetherialAudioStrip::Comp, AetherialAudioStrip::Cfc}) {
+        w.strip.setStageInUseByRadio(stage, QStringLiteral("The radio runs it."));
+    }
+    QCOMPARE(overlaps(), QString());
+    // Large again, the rows are as high as AetherRX's.
+    w.strip.resize(1100, 900);
+    QCOMPARE(overlaps(), QString());
+    QCOMPARE(bar->findChild<QPushButton*>(QStringLiteral("aetherTxTabTube"))->height(), 30);
 }
 
 void TxAetherVoiceUiTest::theDialIsAMouseAndWheelSlider()

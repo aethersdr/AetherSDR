@@ -353,6 +353,9 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         tr("Settings"), QStringLiteral("aetherTxSettingsButton"),
         tr("Settings: save, load, import and export transmit chain profiles."));
 
+    // Room for these stages and one more, the linearity check.
+    m_tabs->fitRows(StageCount + 1);
+
     // Pin every panel to its TX engine instance, then show the first stage.
     if (m_eq)          m_eq->showForPath(ClientEqApplet::Path::Tx);
     if (m_comp)        m_comp->showForTx();

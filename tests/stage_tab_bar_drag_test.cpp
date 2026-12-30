@@ -19,7 +19,9 @@
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QLayout>
 #include <QMimeData>
+#include <QPushButton>
 #include <QtTest>
 
 using namespace AetherSDR;
@@ -88,6 +90,7 @@ private slots:
     void transmitColumnCannotReorderTheReceiveChain();
     void theTwoWindowsDoNotShareAMimeType();
     void keyboardMovesOnlyTheFocusedStage();
+    void rowsKeepTheirHeightUnlessAskedToFit();
 };
 
 void StageTabBarDragTest::aBarAcceptsItsOwnWindowsDrag()
@@ -157,6 +160,21 @@ void StageTabBarDragTest::keyboardMovesOnlyTheFocusedStage()
     QTest::keyClick(grip, Qt::Key_Down, Qt::KeypadModifier);
     QCOMPARE(tx.order, QVector<int>({TxGate, TxEq, TxDeEss}));
     QCOMPARE(tx.commits, 2);
+}
+
+void StageTabBarDragTest::rowsKeepTheirHeightUnlessAskedToFit()
+{
+    Bar rx(QStringLiteral("aetherRx"), {RxEq, RxGate, RxComp});
+    Bar tx(QStringLiteral("aetherTx"), {TxGate, TxEq, TxDeEss});
+    tx.bar.fitRows(3);
+    for (Bar* b : {&rx, &tx}) {
+        b->bar.layout()->setSizeConstraint(QLayout::SetNoConstraint);
+        b->bar.show();
+        b->bar.resize(180, 74);
+        QApplication::processEvents();
+    }
+    QCOMPARE(rx.bar.findChild<QPushButton*>(QStringLiteral("aetherRxTabS1"))->height(), 30);
+    QCOMPARE(tx.bar.findChild<QPushButton*>(QStringLiteral("aetherTxTabS1"))->height(), 18);
 }
 
 QTEST_MAIN(StageTabBarDragTest)

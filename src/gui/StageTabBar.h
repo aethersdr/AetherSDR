@@ -111,6 +111,12 @@ public:
     // Dim and lock a stage's enable box. Its reason goes in setStageNote().
     void setStageAvailable(int id, bool available);
 
+    // Keep `entries` stage rows and the footer inside the column at any height:
+    // where it is too short for rows of the usual height they become lower, all
+    // alike. Counts more than are declared, to leave room for a stage to come.
+    // Without it, rows keep their height.
+    void fitRows(int entries);
+
     void setCurrentStage(int id);
     int  currentStage() const;
 
@@ -125,12 +131,15 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void beginFooter();
     void dropStageAt(int movedId, int y);
     void moveStageBy(int id, int direction);
     void relayoutRows();
+    [[nodiscard]] QString sheet() const;
+    void refitRows();
 
     QString       m_prefix;
     // Drag payload type, private to this window -- see stageMimeFor().
@@ -141,6 +150,11 @@ private:
     QVBoxLayout*  m_rows{nullptr};
     // The most recent toggle row's layout, for the gear to join.
     QHBoxLayout*  m_lastToggleRow{nullptr};
+    QPushButton*  m_gear{nullptr};
+    QVector<QWidget*> m_footerWidgets;
+    int           m_toggleRows{0};
+    int           m_fitEntries{0};    // 0: rows keep their height
+    int           m_rowHeight{0};     // 0: as the chrome sheet has it
 
     struct Row {
         int        id{-1};
