@@ -1420,8 +1420,11 @@ void MainWindow::wireHostModulatedVoiceChain()
             const quint8 chain = aetherTxRunningMask(
                 eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
                 comp->driveDb(), comp->limiterEnabled());
-            txp->setAetherTxRunning(static_cast<quint8>(
-                chain | (m_audio->clientClarityTxRuns() ? kTxClarityMask : 0u)));
+            const bool aetherVoice = m_audio->clientClarityTxRuns();
+            m_appletPanel->phoneCwApplet()->setAetherTxCompression(
+                aetherTxCompressorRunning(comp->isEnabled(), comp->driveDb(), comp->limiterEnabled()),
+                aetherVoice);
+            txp->setAetherTxRunning(static_cast<quint8>(chain | (aetherVoice ? kTxClarityMask : 0u)));
         }
 
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
