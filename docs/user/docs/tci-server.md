@@ -19,7 +19,7 @@ TCI was created by Expert Electronics for ExpertSDR3 and is now widely supported
 | Spots | Separate DX cluster connection | Same WebSocket |
 | CW keying | Serial DTR/RTS or rigctld | Same WebSocket |
 
-<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, port 50001, and a Disabled button." />
+<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, a visible mutes radio outputs warning, port 50001, and a Disabled button." />
 
 *The TCI Server applet with separate Line Out TX inclusion and PC Audio-off consent controls.*
 
