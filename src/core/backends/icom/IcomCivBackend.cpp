@@ -310,6 +310,12 @@ IcomCivBackend::IcomCivBackend(QObject* parent)
     m_civPaceTimer->setTimerType(Qt::PreciseTimer);
     connect(m_civPaceTimer, &QTimer::timeout, this, [this]() { pumpCiv(nowMs()); });
 
+    m_dualTransceiveTrailingTimer = new QTimer(this);
+    m_dualTransceiveTrailingTimer->setSingleShot(true);
+    m_dualTransceiveTrailingTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_dualTransceiveTrailingTimer, &QTimer::timeout,
+            this, &IcomCivBackend::flushDualTransceiveTrailingRead);
+
     m_tuneTimer = new QTimer(this);
     m_tuneTimer->setTimerType(Qt::PreciseTimer);
     m_tuneTimer->setInterval(kTuneToneFrameMs);
@@ -333,6 +339,9 @@ IcomCivBackend::~IcomCivBackend()
     resetReceiveMeterLeases(false);
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
+    }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
     }
     cancelPendingHostLookup();
     stopAndDestroySession();
@@ -1252,6 +1261,9 @@ void IcomCivBackend::disconnectRadio()
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
     }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
+    }
     m_connectHydrating = false;
     m_connectHydrateUntilMs = 0;
     m_memoryPendingSlots.clear();
@@ -1268,7 +1280,7 @@ void IcomCivBackend::disconnectRadio()
     m_txSpeakerMuteUntilMs = 0;
     m_monitorConfirmedOff = false;
     m_lastTransceiveAtMs = -1;
-    m_lastDualTransceivePollMs = 0;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     m_dualControlPollPhase = 0;
     m_transmitFrequencyCheck = false;
@@ -1812,7 +1824,7 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_txSpeakerMuteUntilMs = 0;
     m_monitorConfirmedOff = false;
     m_lastTransceiveAtMs = -1;
-    m_lastDualTransceivePollMs = 0;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     m_repeaterTsqlOn.reset();
     m_basicTsqlRequestedMode.clear();
@@ -1955,12 +1967,17 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
     }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
+    }
     m_connectHydrating = false;
     m_connectHydrateUntilMs = 0;
     finishMemoryRefresh(false);
     m_civScheduler.setTxActive(false);
     updateReadPipelineWidth();
     m_txSpeakerMuteUntilMs = 0;
+    m_lastTransceiveAtMs = -1;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     ++m_sessionGeneration;
     refreshAntennaReplayPermits(nowMs());
@@ -2999,23 +3016,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         && m_session && frame.from == m_session->civAddress();
     if (hasDualReceivers() && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx
         || frame.cmd == cmd::kReadFreq || frame.cmd == cmd::kReadMode)) {
-        const qint64 now = nowMs();
-        if (frame.to == kBroadcastAddress
-            && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx)) {
-            m_lastTransceiveAtMs = now;
-        }
-        if (m_session && (m_lastDualTransceivePollMs == 0
-                          || now - m_lastDualTransceivePollMs >= kDualTransceiveMinIntervalMs)) {
-            m_lastDualTransceivePollMs = now;
-            const std::uint8_t address = m_session->civAddress();
-            for (std::uint8_t receiver : {0, 1}) {
-                const auto fRead = buildFrameSub(address, 0x25, receiver);
-                const auto mRead = buildFrameSub(address, 0x26, receiver);
-                queueRead(fRead, semanticKey(fRead), IcomCivScheduler::Priority::Control);
-                queueRead(mRead, semanticKey(mRead), IcomCivScheduler::Priority::Control);
-            }
-            pumpCiv(now);
-        }
+        handleDualTransceiveFrame(frame);
         return;
     }
     const auto sweep = m_scope.feed(frame);
@@ -5128,6 +5129,10 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
             };
         }
         m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
+        if (hasDualReceivers() && dispatch->frame.size() == 7
+            && dispatch->frame[4] == 0x25 && dispatch->frame[5] <= 1) {
+            m_receivers[dispatch->frame[5]].freqReadDispatchedGen = m_dualTransceiveFreqGen;
+        }
         noteScopeEdgeDispatched(*dispatch, nowMs);
         if (dispatch->key == "scope.edgewin") {
             m_scopeEdgeHoldUntilMs = nowMs + kScopeEdgeHoldMs;
@@ -5508,6 +5513,7 @@ void IcomCivBackend::setSliceFrequency(int receiver, double hz)
         if (receiver == m_dualTxReceiver) {
             m_dualCwRoute.reset();
         }
+        m_dualTransceiveReceiver.reset();
         m_receivers[receiver].commandedFrequencyHz = static_cast<std::uint64_t>(std::llround(hz));
         sendUserCommand(buildFrameSub(m_session->civAddress(), 0x25,
             static_cast<std::uint8_t>(receiver), encodeFreq(*m_receivers[receiver].commandedFrequencyHz)));
