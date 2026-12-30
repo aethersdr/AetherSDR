@@ -59,7 +59,7 @@ private:
         QCoreApplication::processEvents();
 
         auto* rx = vfo.findChild<QPushButton*>(QStringLiteral("aetherDspBtn"));
-        auto* tx = vfo.findChild<QPushButton*>(QStringLiteral("aetherTxBtn"));
+        auto* tx = vfo.findChild<QPushButton*>(QStringLiteral("aetherVoiceBtn"));
         QVERIFY(rx);
         QVERIFY(tx);
         QVERIFY(rx->isVisible());

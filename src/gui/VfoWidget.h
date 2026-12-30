@@ -364,7 +364,7 @@ Q_SIGNALS:
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
-    void aetherTxRequested();   // user clicked the AetherTX button on the DSP tab
+    void aetherVoiceRequested();   // user clicked the AetherTX button; ids keep its older name
     void splitToggled();
     void swapRequested();
     // Right-click on the SPLIT/SWAP badge. The menu itself is built by
@@ -762,7 +762,7 @@ private:
     QPushButton* m_apfBtn{nullptr};
     QPushButton* m_aetherDspBtn{nullptr};    // launches AetherDSP Settings dialog
     bool         m_aetherDspActive{false};   // any client NR module on (#3800)
-    QPushButton* m_aetherTxBtn{nullptr};  // toggles Aetherial Audio Channel Strip
+    QPushButton* m_aetherVoiceBtn{nullptr};  // toggles Aetherial Audio Channel Strip
     // Holds the two launchers side by side; relayoutDspGrid() spans it across
     // whatever columns the toggles leave free, and the pair split that evenly.
     QWidget*     m_aetherLauncherRow{nullptr};
