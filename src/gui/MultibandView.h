@@ -36,6 +36,8 @@ public:
     // What the picture shows for a band, in dB.
     [[nodiscard]] float voiceDb(int band) const;
     [[nodiscard]] float heldDb(int band) const;
+    // The held dB as the picture prints them.
+    [[nodiscard]] float heldNumberDb(int band) const;
     // Whether the band is in what REC and PLAY give to the operator.
     [[nodiscard]] bool isHeard(int band) const;
 
@@ -53,6 +55,8 @@ signals:
     void bandPicked(int band);
     void crossoverDragged(int index, double hz);
     void thresholdDragged(int band, double db);
+    // The picture prints new held dB.
+    void numbersChanged();
 
 protected:
     bool advance(qint64 nowMs) override;

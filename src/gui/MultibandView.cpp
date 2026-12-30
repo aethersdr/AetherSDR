@@ -79,6 +79,11 @@ float MultibandView::heldDb(int band) const
     return m_shown[static_cast<std::size_t>(band)].heldDb;
 }
 
+float MultibandView::heldNumberDb(int band) const
+{
+    return m_shown[static_cast<std::size_t>(band)].number;
+}
+
 bool MultibandView::isHeard(int band) const
 {
     return solo() != Solo::Listening || m_set.solo[static_cast<std::size_t>(band)];
@@ -186,12 +191,16 @@ bool MultibandView::advance(qint64 nowMs)
         shows = shows || s.voiceDb > static_cast<float>(kFloorDb) + 0.5f || s.heldDb > kNoHoldDb
             || s.number > kNoHoldDb;
     }
+    if (number) {
+        emit numbersChanged();
+    }
     return shows;
 }
 
 void MultibandView::settle()
 {
     m_shown.fill({});
+    emit numbersChanged();
     m_unsoloed = 0;
     if (m_onAir) {
         m_onAir = false;

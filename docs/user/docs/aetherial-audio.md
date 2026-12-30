@@ -369,7 +369,8 @@ The picture shows your voice in its four parts, low to high. Cyan is how strong
 that part is right now. When it rises past the dashed **threshold** line, the
 band holds it back: gold comes down from the top, and the number says by how many
 dB. Drag a line between two parts to move the crossover, drag a dashed line to
-move that band's threshold, and click a part to see its settings below.
+move that band's threshold, and click a part to see its settings below, with
+the same number under **Held**.
 
 Most operators need one knob, **Amount**. At 0 % your voice passes unchanged, at
 50 %, where it starts, the loudest syllables come down by a few dB, and at 100 %

@@ -51,6 +51,7 @@ private:
     void addBand();
     void refreshPicture();
     void updateFftLabel(int fftSize);
+    void refreshHold();
     void saveGeometryToSettings();
     void restoreGeometryFromSettings();
 

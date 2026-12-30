@@ -37,6 +37,10 @@ constexpr const char* kTitleStyle =
     "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: 600; "
     "background: transparent; }";
 
+constexpr const char* kReductionStyle =
+    "QLabel { color: {{color.meter.gainReductionText}}; font-size: 11px; font-weight: 600; "
+    "background: transparent; }";
+
 // How often the page checks whether the stage was switched.
 constexpr int kStateMs = 100;
 
@@ -200,20 +204,31 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
         auto* page = new QWidget;
         auto* grid = new QGridLayout(page);
         grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(6);
+        grid->setHorizontalSpacing(5);
         grid->setVerticalSpacing(2);
         int column = 0;
-        const auto add = [&](QDoubleSpinBox* spin, const QString& what) {
+        // As wide as its longest value asks for in the smallest window.
+        const auto add = [&](QDoubleSpinBox* spin, const QString& what, int width) {
+            spin->setMinimumWidth(width);
             grid->addWidget(makeLabel(what, kLabelStyle), 0, column);
             grid->addWidget(spin, 1, column);
-            grid->setColumnStretch(column++, 1);
+            grid->setColumnStretch(column++, width);
             connect(spin, &QDoubleSpinBox::valueChanged, this, [this, b](double) { editBand(b); });
         };
-        add(c.threshold, tr("Threshold"));
-        add(c.ratio, tr("Ratio"));
-        add(c.attack, tr("Attack"));
-        add(c.release, tr("Release"));
-        add(c.makeup, tr("Makeup"));
+        add(c.threshold, tr("Threshold"), 64);
+        add(c.ratio, tr("Ratio"), 50);
+        add(c.attack, tr("Attack"), 54);
+        add(c.release, tr("Release"), 60);
+        add(c.makeup, tr("Makeup"), 60);
+        // What the picture shows of this band, as a number to read out.
+        c.reduction = makeLabel(QString(), kReductionStyle);
+        c.reduction->setAccessibleName(called(tr("reduction")));
+        c.reduction->setMinimumWidth(36);
+        c.reduction->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        auto* held = makeLabel(tr("Held"), kLabelStyle);
+        held->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(held, 0, column);
+        grid->addWidget(c.reduction, 1, column);
         m_details->addWidget(page);
 
         c.bypass = new QPushButton(tr("Bypass"));
@@ -264,6 +279,15 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     connect(m_view, &MultibandView::thresholdDragged, this, [this](int b, double db) {
         m_bands[static_cast<std::size_t>(b)].threshold->setValue(db);
     });
+
+    const auto showNumbers = [this] {
+        for (int b = 0; b < kBands; ++b) {
+            m_bands[static_cast<std::size_t>(b)].reduction->setText(
+                tr("%1 dB").arg(static_cast<double>(m_view->heldNumberDb(b)), 0, 'f', 1));
+        }
+    };
+    connect(m_view, &MultibandView::numbersChanged, this, showNumbers);
+    showNumbers();
 
     const auto wireKnob = [this](ClientCompKnob* knob, void (ClientMultiband::*setter)(float)) {
         connect(knob, &ClientCompKnob::valueChanged, this, [this, setter](float v) {

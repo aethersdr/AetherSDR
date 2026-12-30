@@ -6,6 +6,7 @@
 
 class QButtonGroup;
 class QDoubleSpinBox;
+class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
@@ -51,6 +52,7 @@ private:
         QDoubleSpinBox* makeup{nullptr};
         QPushButton* bypass{nullptr};
         QPushButton* solo{nullptr};
+        QLabel* reduction{nullptr};
     };
 
     void editBand(int band);

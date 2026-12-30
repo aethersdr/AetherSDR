@@ -349,6 +349,12 @@ struct Multiband {
     Multiband()
     {
         dsp.prepare(kRate);
+        // Its own settings: the shipped ones may change.
+        dsp.setCrossoversHz({250.0f, 900.0f, 2400.0f});
+        for (int b = 0; b < ClientMultiband::kBands; ++b) {
+            dsp.setBand(b, {-26.0f, 2.0f, 20.0f, 200.0f, 2.0f, false});
+        }
+        dsp.setAmountPercent(50.0f);
         dsp.setEnabled(true);
         page.syncControlsFromEngine();
         view->setMotionPreference(Qt::MotionPreference::NoPreference);
@@ -372,6 +378,12 @@ struct Cfc {
     Cfc()
     {
         dsp.prepare(kRate);
+        // Its own settings: the shipped ones may change.
+        dsp.setBands({{200.0f, 0.0f, 7.0f}, {1000.0f, 5.0f, 7.0f}, {2000.0f, 10.0f, 7.0f},
+                      {3000.0f, 10.0f, 7.0f}, {4000.0f, 5.0f, 7.0f}});
+        dsp.setPrecompDb(0.0f);
+        dsp.setPostEqEnabled(false);
+        dsp.setFftSize(ClientCfc::kMinFftSize);
         dsp.setEnabled(true);
         page.syncControlsFromEngine();
         view->setMotionPreference(Qt::MotionPreference::NoPreference);
@@ -430,6 +442,7 @@ private slots:
     void theCfcsControlsAreTheSame();
     void bothCfcCurvesCanBeDragged();
     void theCfcRestsAndSleeps();
+    void watchingChangesNoSample();
 };
 
 // Every test starts from the defaults.
@@ -1537,6 +1550,9 @@ void TxShowcaseUiTest::goldIsWhatEachBandHoldsBack()
     m.dsp.setAmountPercent(60.0f);
     m.page.show();
     QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    // 9 dB of gold reach halfway down.
+    QVERIFY(std::abs(m.view->yForHeld(9.0) - 0.5 * (m.view->yForLevel(0.0) + m.view->yForLevel(-60.0)))
+            < 1.0);
     qint64 now = 1000;
     for (const auto& [band, hz] : {std::pair{0, 120.0}, {1, 470.0}, {2, 1500.0}, {3, 4500.0}}) {
         m.dsp.reset();
@@ -1557,6 +1573,12 @@ void TxShowcaseUiTest::goldIsWhatEachBandHoldsBack()
         }
         const QRegularExpression said(MultibandView::bandName(band) + QStringLiteral(" ([0-9.]+) dB"));
         QVERIFY(std::abs(said.match(m.view->spokenState()).captured(1).toFloat() - expected) < 0.6f);
+        // The same in the page's own field.
+        const auto* readout = called<QLabel>(m.page, MultibandView::bandName(band)
+                                                         + QStringLiteral(" reduction"));
+        QVERIFY(readout);
+        QVERIFY(readout->text().endsWith(QStringLiteral(" dB")));
+        QVERIFY(std::abs(readout->text().chopped(3).toFloat() - expected) < 0.6f);
         // And on the screen: gold down to where it says, none below.
         const QImage shot = m.view->grab().toImage();
         const qreal dpr = shot.devicePixelRatio();
@@ -1637,7 +1659,6 @@ void TxShowcaseUiTest::theMultibandsControlsAreTheSame()
                           const std::function<float()>& now) {
         auto* knob = knobNamed(m.page, name);
         QVERIFY(knob);
-        QCOMPARE(now(), start);
         QTest::keyClick(knob, Qt::Key_Home);
         QCOMPARE(now(), low);
         QTest::keyClick(knob, Qt::Key_End);
@@ -1946,7 +1967,12 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
                                             {8192, 171, 180}, {16384, 341, 350}}) {
         QCOMPARE(m.dsp.fftSize(), size);
         QVERIFY(says(QStringLiteral("FFT %1 \u00b7 adds %2 ms").arg(size).arg(delay)));
-        QVERIFY(says(QStringLiteral("Holds PTT %1 ms longer").arg(hold)));
+        QVERIFY(says(QStringLiteral("Transmit stays on %1 ms longer").arg(hold)));
+        m.dsp.setEnabled(false);
+        m.page.syncControlsFromEngine();
+        QVERIFY(says(QStringLiteral("When on, transmit stays on %1 ms longer").arg(hold)));
+        m.dsp.setEnabled(true);
+        m.page.syncControlsFromEngine();
         QTest::keyClick(fft, Qt::Key_Right);
     }
 }
@@ -2007,6 +2033,42 @@ void TxShowcaseUiTest::theCfcRestsAndSleeps()
     play(m.dsp, 0.3f, 200);
     QVERIFY(m.dsp.readLive(live));
     QCOMPARE(live.frames, frames);
+}
+
+// Both pages open and reading, against the same stages with nobody looking.
+void TxShowcaseUiTest::watchingChangesNoSample()
+{
+    const auto heard = [](auto& stage, const std::function<void()>& look) {
+        std::vector<float> all;
+        for (int block = 0; block < 60; ++block) {
+            std::vector<float> audio(2 * 512);
+            for (int i = 0; i < 512; ++i) {
+                const double t = 2.0 * std::numbers::pi * (block * 512 + i) / kRate;
+                audio[static_cast<std::size_t>(2 * i)] = audio[static_cast<std::size_t>(2 * i + 1)] =
+                    static_cast<float>(0.4 * std::sin(310.0 * t) + 0.3 * std::sin(1730.0 * t));
+            }
+            stage.process(audio.data(), 512, 2);
+            look();
+            all.insert(all.end(), audio.begin(), audio.end());
+        }
+        return all;
+    };
+    const auto none = [] {};
+    Cfc bareCfc;
+    const std::vector<float> cfcAlone = heard(bareCfc.dsp, none);
+    Cfc cfc;
+    cfc.page.show();
+    qint64 now = 1000;
+    QVERIFY(heard(cfc.dsp, [&] { cfc.view->frame(now += 33); }) == cfcAlone);
+    CfcLive live;
+    QVERIFY(cfc.dsp.readLive(live) && !bareCfc.dsp.readLive(live));
+    QVERIFY(*std::max_element(cfcAlone.begin(), cfcAlone.end()) > 0.1f);
+
+    Multiband bareBands;
+    const std::vector<float> bandsAlone = heard(bareBands.dsp, none);
+    Multiband bands;
+    bands.page.show();
+    QVERIFY(heard(bands.dsp, [&] { bands.view->frame(now += 33); }) == bandsAlone);
 }
 
 int main(int argc, char** argv)

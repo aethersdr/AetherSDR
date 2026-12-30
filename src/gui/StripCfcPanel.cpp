@@ -198,9 +198,8 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
             [this](const std::vector<ClientCfc::Band>& bands) {
         if (auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr) {
             cfc->setBands(bands);
-            m_audio->saveClientCfcSettings();
+            m_audio->saveClientCfcSettings();  // and its signal shows them in the fields
         }
-        showSelectedBand();
     });
     connect(m_curve, &ClientCfcCurveWidget::selectedBandChanged, this,
             [this](int) { showSelectedBand(); });
@@ -377,6 +376,7 @@ void StripCfcPanel::refreshPicture()
     const bool on = cfc->isEnabled();
     m_view->setRunning(on);
     m_view->syncSettings();
+    refreshHold();
     m_precomp->setLit(on);
     m_postGain->setLit(on && cfc->postEqEnabled());
 }
@@ -385,8 +385,16 @@ void StripCfcPanel::updateFftLabel(int fftSize)
 {
     const double ms = fftSize * 1000.0 / 48000.0;
     m_fftLabel->setText(tr("FFT %1 \xc2\xb7 adds %2 ms").arg(fftSize).arg(std::lround(ms)));
-    m_holdLabel->setText(tr("Holds PTT %1 ms longer")
-                             .arg(AudioEngine::voiceTailMsFor(fftSize)));
+    refreshHold();
+}
+
+void StripCfcPanel::refreshHold()
+{
+    const auto* const cfc = m_audio ? m_audio->clientCfcTx() : nullptr;
+    const int ms = AudioEngine::voiceTailMsFor(kFftSizes[static_cast<std::size_t>(m_fft->value())]);
+    m_holdLabel->setText((cfc && cfc->isEnabled() ? tr("Transmit stays on %1 ms longer")
+                                                  : tr("When on, transmit stays on %1 ms longer"))
+                             .arg(ms));
 }
 
 void StripCfcPanel::saveGeometryToSettings()
