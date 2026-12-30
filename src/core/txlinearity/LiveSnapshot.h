@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -34,6 +35,14 @@ struct LivePassband {
 
     bool operator==(const LivePassband&) const = default;
 };
+
+// How far the band is looked at on each side of the transmit filter. Each odd
+// order spreads one more filter width: IMD3 one, IMD5 two, IMD7 three. A little
+// more, so that the last one ends inside the picture.
+constexpr double liveReachHz(double filterLowHz, double filterHighHz)
+{
+    return std::max(10000.0, 3.2 * (filterHighHz - filterLowHz));
+}
 
 // Energy on one side of the transmit filter.
 struct SpillSide {

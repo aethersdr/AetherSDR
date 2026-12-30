@@ -19,7 +19,6 @@ using txlin::LiveState;
 namespace {
 
 constexpr double kTopDb = 14.0;           // over the average's strongest 100 Hz, for loud moments
-constexpr double kReachHz = 10000.0;      // of the band, on each side of the filter
 constexpr double kReadingsHeight = 34.0;
 constexpr double kFootHeight = 15.0;      // the frequencies
 constexpr double kAxisWidth = 28.0;
@@ -83,15 +82,18 @@ TxLinearityLiveView::Frame TxLinearityLiveView::wantedFrame() const
     }
     f.filterLowHz = m_now.filterLowHz;
     f.filterHighHz = m_now.filterHighHz;
+    // FM has a constant envelope, and keying shows as clicks.
+    f.orders = m_now.mode != txlin::LiveMode::Fm && m_now.mode != txlin::LiveMode::Cw;
+    const double reach = txlin::liveReachHz(f.filterLowHz, f.filterHighHz);
     if (m_now.currentDb.size() < 2) {
-        f.lowHz = f.filterLowHz - kReachHz;
-        f.highHz = f.filterHighHz + kReachHz;
+        f.lowHz = f.filterLowHz - reach;
+        f.highHz = f.filterHighHz + reach;
         return f;
     }
     const double first = m_now.startHz;
     const double last = first + static_cast<double>(m_now.currentDb.size() - 1) * m_now.stepHz;
-    f.lowHz = std::max(first, m_now.filterLowHz - kReachHz);
-    f.highHz = std::min(last, m_now.filterHighHz + kReachHz);
+    f.lowHz = std::max(first, m_now.filterLowHz - reach);
+    f.highHz = std::min(last, m_now.filterHighHz + reach);
     if (m_now.figuresValid) {
         // A signal wider than that is shown whole.
         if (m_now.occupiedLowHz < f.lowHz || m_now.occupiedHighHz > f.highHz) {
@@ -208,6 +210,7 @@ void TxLinearityLiveView::paintStill(QPainter& p, const Palette& c)
 
     // The filter's two walls.
     if (m_frame.filter) {
+        paintOrders(p, c);
         for (const double hz : {m_frame.filterLowHz, m_frame.filterHighHz}) {
             const double x = xFor(hz);
             drawLight(p, QPolygonF({{x, f.bottom()}, {x, f.top()}}), lit ? c.ink : c.muted, c.accent, 1.4,
@@ -224,6 +227,37 @@ void TxLinearityLiveView::paintStill(QPainter& p, const Palette& c)
                              {tr("Others, left out"), tr("Others"), withAlpha(c.muted, 0.6), 8.0}});
     } else {
         drawKeys(p, c, row, {inside, outside, peaks});
+    }
+}
+
+// How far each order of distortion can reach on either side. Where they
+// overlap, speech cannot tell one from another, so these carry no level.
+void TxLinearityLiveView::paintOrders(QPainter& p, const Palette& c) const
+{
+    const QRectF f = plot();
+    const double wide = m_frame.filterHighHz - m_frame.filterLowHz;
+    const double slot = xFor(wide) - xFor(0.0);
+    const QFontMetricsF metrics(p.font());
+    const bool whole = slot >= metrics.horizontalAdvance(tr("IMD%1").arg(7)) + 8.0;
+    if (!m_frame.orders || slot < metrics.horizontalAdvance(QStringLiteral("7")) + 8.0) {
+        return;
+    }
+    for (int i = 1; i <= 3; ++i) {
+        const int order = 2 * i + 1;
+        const QString text = whole ? tr("IMD%1").arg(order) : QString::number(order);
+        for (const double side : {-1.0, 1.0}) {
+            const double hz = side < 0.0 ? m_frame.filterLowHz - i * wide : m_frame.filterHighHz + i * wide;
+            const double x = xFor(hz);
+            if (x < f.left() || x > f.right()) {
+                continue;
+            }
+            p.setPen(QPen(withAlpha(c.soft, 0.6), 1.0, Qt::DotLine));
+            p.drawLine(QPointF(x, f.top() + 2.0), QPointF(x, f.bottom()));
+            // On the side of the filter: it reaches from there to here.
+            p.setPen(c.soft);
+            p.drawText(QRectF(side < 0.0 ? x + 4.0 : x - slot, f.top() + 2.0, slot - 4.0, 12.0),
+                       (side < 0.0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, text);
+        }
     }
 }
 

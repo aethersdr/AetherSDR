@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -89,6 +90,20 @@ double ratioDb(const std::vector<std::complex<double>>& x, double aLow, double a
 }
 
 constexpr double kNoise = 2e-5;
+
+void reachFollowsTheFilter()
+{
+    for (const auto& [low, high, reach] : {std::array{100.0, 2900.0, 10000.0}, std::array{50.0, 6050.0, 19200.0}}) {
+        Rig rig;
+        rig.analyzer.configure(feedback(LiveMode::Voice, low, high));
+        rig.feed(silence(1.0, kNoise, 5));
+        rig.analyzer.setKeyed(true);
+        rig.feed(voiceLike(std::size_t(3.0 * kRate), kRate, kCarrier + low + 200.0, kCarrier + high - 200.0, 0.2, 6));
+        const double last = rig.snap.startHz + double(rig.snap.currentDb.size() - 1) * rig.snap.stepHz;
+        near(rig.snap.startHz, low - reach, 150.0, "three filter widths below, 10 kHz at least");
+        near(last, high + reach, 150.0, "and as much above");
+    }
+}
 
 void cleanAndCompressed()
 {
@@ -397,6 +412,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     configHandover();
+    reachFollowsTheFilter();
     cleanAndCompressed();
     otherStation();
     badInput();

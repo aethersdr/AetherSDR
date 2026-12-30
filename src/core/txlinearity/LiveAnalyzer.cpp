@@ -8,7 +8,6 @@ namespace AetherSDR::txlin {
 namespace {
 
 constexpr double kTiny = 1e-20;
-constexpr double kReachHz = 10000.0;     // looked at on each side of the filter
 constexpr double kEdgeGuardHz = 150.0;   // filter skirt plus the window's main lobe
 constexpr double kShoulderHz = 1000.0;
 constexpr double kResolutionHz = 100.0;
@@ -98,8 +97,9 @@ void LiveAnalyzer::allocate()
 
     // The outer 5 % of the capture is the radio's own filter skirt.
     const double usable = m_config.sampleRateHz * 0.45;
-    m_regionLow = bin(std::max(-usable, m_config.passband.lowHz - kReachHz));
-    m_regionHigh = bin(std::min(usable, m_config.passband.highHz + kReachHz));
+    const double reach = liveReachHz(m_config.passband.lowHz, m_config.passband.highHz);
+    m_regionLow = bin(std::max(-usable, m_config.passband.lowHz - reach));
+    m_regionHigh = bin(std::min(usable, m_config.passband.highHz + reach));
 
     const double center = 0.5 * (m_config.passband.lowHz + m_config.passband.highHz);
     const double half = 0.5 * (m_config.passband.highHz - m_config.passband.lowHz) + 500.0;

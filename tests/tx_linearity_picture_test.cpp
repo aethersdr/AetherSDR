@@ -92,6 +92,7 @@ class TxLinearityPictureTest : public QObject {
 private slots:
     void everythingStandsWhereItWasMeasured();
     void bandOnBothSides();
+    void ordersAreMarkedWhereTheyEnd();
     void spillHasOneColorAtAnyLevel();
     void anUntrustedSpectrumIsGray();
     void onlyTheOperatorsSignalMovesThePicture();
@@ -135,6 +136,41 @@ void TxLinearityPictureTest::bandOnBothSides()
     // Evenly spaced, with the neighbors on both sides in sight.
     QVERIFY(std::abs((view.xFor(4000.0) - view.xFor(2000.0)) - (view.xFor(2000.0) - view.xFor(0.0))) < 0.5);
     QVERIFY(view.xFor(-3000.0) > view.xFor(-5000.0) && view.xFor(-3000.0) < view.xFor(0.0) - 20.0);
+}
+
+void TxLinearityPictureTest::ordersAreMarkedWhereTheyEnd()
+{
+    // 6 kHz: three widths on each side are in the picture, with a mark at each.
+    TxLinearityLiveView view;
+    view.resize(700, 260);
+    auto wide = signal(-35.0);
+    wide.filterLowHz = 50.0;
+    wide.filterHighHz = 6050.0;
+    wide.currentDb.clear();
+    wide.figuresValid = false;
+    view.setSnapshot(wide);
+    const QImage shot = view.grab().toImage();
+    auto plain = wide;
+    plain.mode = txlin::LiveMode::Fm;
+    plain.sequence = 100;
+    view.setSnapshot(plain);
+    const QImage none = view.grab().toImage();
+    const auto marked = [&](double hz) {
+        for (double db = -60.0; db < -45.0; db += 0.5) {
+            for (double dx = -1.0; dx <= 1.0; dx += 1.0) {
+                const QPointF at(view.xFor(hz) + dx, view.yFor(db));
+                if (pixel(shot, at) != pixel(none, at)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (const double hz : {-5950.0, -11950.0, -17950.0, 12050.0, 18050.0, 24050.0}) {
+        QVERIFY(view.xFor(hz) > 30.0 && view.xFor(hz) < view.width() - 6.0);
+        QVERIFY2(marked(hz), qPrintable(QString::number(hz)));
+    }
+    QVERIFY(!marked(9000.0));
 }
 
 void TxLinearityPictureTest::spillHasOneColorAtAnyLevel()

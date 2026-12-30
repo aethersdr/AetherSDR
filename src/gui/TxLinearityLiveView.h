@@ -54,6 +54,7 @@ private:
         double floorDb{-90.0};   // the foot of the scale
         bool filter{false};
         bool others{false};      // another signal was on the port
+        bool orders{false};      // the mode has intermodulation to mark
 
         bool operator==(const Frame&) const = default;
     };
@@ -62,6 +63,7 @@ private:
     [[nodiscard]] bool isTrusted() const;
     [[nodiscard]] Frame wantedFrame() const;
     [[nodiscard]] QPolygonF outline(const std::vector<float>& db) const;
+    void paintOrders(QPainter& p, const Palette& c) const;
     void paintReadings(QPainter& p, const Palette& c) const;
     void paintHeadline(QPainter& p, const Palette& c) const;
 

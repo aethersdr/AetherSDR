@@ -87,10 +87,11 @@ Everything should drop by 10 dB together, so the spill **relative to your signal
 
 Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay with the time they were measured.
 
-The picture shows the band around your carrier, with the two bright walls of your transmit filter and 10 kHz beyond each of them. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
+The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
 - **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves. White is only a label. It does not mean good or bad, at any level.
+- The dotted lines marked **IMD3**, **IMD5** and **IMD7** show how far each order of distortion can reach: one, two and three filter widths from your filter. They mark a place and not a level. With speech the orders lie on top of each other, so only the two-tone test can give each one a number. FM and CW have no such marks.
 - The thin line above both holds the recent **peaks**.
 - The **dashed line** is the noise. Nothing weaker can be seen.
 - **Gray** patches under **Others, left out** were on the port before you transmitted.
