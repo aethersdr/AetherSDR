@@ -522,6 +522,8 @@ int main()
               "CW->DIGU sticky narrow window caught");
         check(classifyPassbandTransition("LSB", 100, 2900, -2900, -100, false, true, false) == T::Valid,
               "USB->LSB flipped polarity");
+        check(classifyPassbandTransition("LSB", -300, 3300, -3300, 300, false, true, false) == T::Valid,
+              "wide SSB flips centre polarity even when both filters cross zero");
         check(classifyPassbandTransition("AM", 100, 2900, -3000, 3000, false, false, true) == T::Valid,
               "USB->AM straddled carrier");
 

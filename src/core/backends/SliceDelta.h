@@ -38,6 +38,10 @@ struct SliceDelta {
     // Radio-reported hardware DATA state for backends that have one (0 = off,
     // 1..3 = DATA/D1..D3); absent when the radio does not report a DATA flag.
     std::optional<int>         hardwareDataMode;
+    // A compound publication may include cached fields or a local preview.
+    // Only fresh fields can settle a diagnostic mode or width request.
+    enum class ModeFilterReport { AsPublished, ModeOnly, WidthOnly, Snapshot };
+    ModeFilterReport modeFilterReport = ModeFilterReport::AsPublished;
     std::optional<int>         filterLow;      // Hz
     std::optional<int>         filterHigh;     // Hz
     std::optional<QStringList> modeList;

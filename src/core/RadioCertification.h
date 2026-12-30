@@ -145,8 +145,10 @@ private:
     SliceModel* diagnosticSlice() const;
     bool setDiagnosticFrequency(double mhz);
     bool setDiagnosticMode(const QString& mode);
-    void waitForModeSettle(SliceModel* slice, int maxMs = -1);
-    void waitForFilterSettle(SliceModel* slice, int maxMs = -1);
+    bool waitForProbe(const QPointer<SliceModel>& slice,
+                      const std::function<bool()>& reported);
+    bool probeMode(const QString& mode, bool rewrite = false);
+    bool probeFilter(int low, int high);
     void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----

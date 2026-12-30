@@ -48,6 +48,14 @@ public:
         bool operator==(const ReceiveObservation&) const = default;
     };
     const ReceiveObservation& receiveObservation() const { return m_receiveObservation; }
+    // Counts include same-value reports. A command may update the desktop
+    // getters optimistically, and the two filter edges can arrive separately.
+    struct ReceiveReportCounts {
+        quint64 mode = 0;
+        quint64 filterLow = 0;
+        quint64 filterHigh = 0;
+    };
+    ReceiveReportCounts receiveReportCounts() const { return m_receiveReportCounts; }
     // Records explicit filter intent without an optimistic value or a wire
     // write. Adaptive filtering must still recognize a daemon operator edit.
     void noteReceiveFilterIntent() { ++m_userFilterEpoch; }
@@ -753,6 +761,7 @@ private:
     double  m_reportedFrequency{0.0};
     bool    m_frequencyReportedKnown{false};
     ReceiveObservation m_receiveObservation;
+    ReceiveReportCounts m_receiveReportCounts;
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};

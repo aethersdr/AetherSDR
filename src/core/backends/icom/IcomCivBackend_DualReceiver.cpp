@@ -665,24 +665,28 @@ bool IcomCivBackend::handleDualPassband(const CivFrame& frame)
     traceCiv(false, body, false);
     if (observation == IcomCivScheduler::Observation::Accepted && state.modeKnown && !state.pendingMode) {
         int& current = width ? state.widthHz : (frame.data[1] == level::kPbtInner ? state.pbtInner : state.pbtOuter);
-        if (current != *value) {
+        const bool changed = current != *value;
+        if (changed) {
             current = *value;
             if (width) {
                 state.slotWidths[state.filter - 1] = *value;
                 publishCapabilities();
             }
-            publishDualReceiver(frame.sub);
+        }
+        if (width || changed) {
+            publishDualReceiver(frame.sub, width ? ModeFilterReport::WidthOnly : ModeFilterReport::Snapshot);
         }
     }
     pumpCiv(now);
     return true;
 }
 
-void IcomCivBackend::publishDualReceiver(int receiver)
+void IcomCivBackend::publishDualReceiver(int receiver, ModeFilterReport report)
 {
     const ReceiverState& state = m_receivers[receiver];
     if (!state.visible) { return; }
     SliceDelta delta;
+    delta.modeFilterReport = report;
     if (state.frequencyHz > 0) { delta.frequency = state.frequencyHz / 1e6; }
     if (state.modeKnown) {
         const std::string mode = modeToNeutral(state.mode, state.data != 0);
@@ -1089,7 +1093,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
             confirmState(QStringLiteral("mode"), QStringLiteral("%1/%2/%3")
                 .arg(frame.data[0]).arg(state.data).arg(state.filter));
         }
-        publishDualReceiver(frame.sub);
+        publishDualReceiver(frame.sub, ModeFilterReport::ModeOnly);
     } else if (scopeState && frame.sub == scope::kReference && frame.data.size() == 4) {
         const auto magnitude = std::span<const std::uint8_t>(frame.data).subspan(1,2);
         if ((magnitude[0] >> 4) <= 9 && (magnitude[0] & 15) <= 9

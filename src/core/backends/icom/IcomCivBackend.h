@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/SliceDelta.h"
 #include "core/backends/icom/CivCodec.h"
 #include "core/backends/icom/IcomCivScheduler.h"
 #include "core/backends/icom/IcomMeters.h"
@@ -204,11 +205,12 @@ private:
 
     [[nodiscard]] bool passbandWidthIsCurrent() const;
 
-    void publishPassband();
+    using ModeFilterReport = SliceDelta::ModeFilterReport;
+    void publishPassband(ModeFilterReport report);
 
     [[nodiscard]] int activeTxBandwidthItem() const;
 
-    void publishModeState();
+    void publishModeState(ModeFilterReport report = ModeFilterReport::ModeOnly);
     void publishModeList();
     void publishMeterDefs();
     void clearForwardPower();
@@ -307,7 +309,7 @@ private:
     void publishDualReceiverControls(int receiver);
     void warnScopeRejection(const ScopeDecoder& decoder);
     bool handleDualReceiverFrame(const CivFrame& frame);
-    void publishDualReceiver(int receiver);
+    void publishDualReceiver(int receiver, ModeFilterReport report = ModeFilterReport::Snapshot);
     void pollDualAntennas(qint64 now);
     bool handleDualAntennaFrame(const CivFrame& frame);
     void publishDualAntenna(int receiver);
