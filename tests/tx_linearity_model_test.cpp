@@ -874,6 +874,18 @@ void aborts()
         Shown r;
         say("a sagging supply ends the test", abortedBy(r, 5.0, carrierless, vital(r, "+13.8A", "Volts", 10 * 256)), "supply");
     }
+    {
+        // As a FLEX-8600 sends them: up to 2.4 s apart.
+        Shown r;
+        const auto temperature = vital(r, "PATEMP", "degC", 13 * 64);
+        temperature(0);
+        r.ready();
+        check(r.model.startTwoToneTest(), "a test starts");
+        r.play(tones(1.0, kPa));
+        QThread::msleep(2450);
+        r.play(tones(1.0, kPa));
+        check(r.model.diagnostic().state == State::Running, "vitals that come every 2.4 s do not end it");
+    }
     for (const bool pa : {true, false}) {
         Shown r;
         TxLinearitySettings slow = TxLinearitySettings::load();
@@ -884,7 +896,7 @@ void aborts()
         feed(0);
         say(pa ? "a PA temperature that stops reporting ends the test" : "and so does the supply voltage",
             abortedBy(r, 9.0, carrierless, [&](int i) {
-                if (i < 20) { feed(i); } else if (i == 20) { QThread::msleep(MeterModel::kVitalsFreshMs + 50); }   // stamped in real time
+                if (i < 20) { feed(i); } else if (i == 20) { QThread::msleep(TxLinearityModel::kTestVitalsMs + 50); }   // stamped in real time
             }), "stopped reporting");
         normal.save();
     }

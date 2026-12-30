@@ -1480,10 +1480,11 @@ txlin::TxLinearityController::TelemetrySnapshot TxLinearityModel::telemetry() co
         const qint64 age = QDateTime::currentMSecsSinceEpoch() - stamp;
         out.lastSampleMs = m_controller.nowMs() - std::max<qint64>(0, age);
     }
-    if (MeterModel::vitalIsFresh(meters.hasPaTemp(), meters.paTempAgeMs())) {
+    const auto current = [](bool fed, qint64 ageMs) { return fed && ageMs >= 0 && ageMs < kTestVitalsMs; };
+    if (current(meters.hasPaTemp(), meters.paTempAgeMs())) {
         out.telemetry.paTempC = meters.paTemp();
     }
-    if (MeterModel::vitalIsFresh(meters.hasSupplyVoltage(), meters.supplyVoltsAgeMs())) {
+    if (current(meters.hasSupplyVoltage(), meters.supplyVoltsAgeMs())) {
         out.telemetry.supplyVolts = meters.supplyVolts();
     }
     return out;

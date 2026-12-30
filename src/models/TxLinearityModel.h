@@ -59,6 +59,10 @@ public:
     };
 
     // ── Two-tone test ──────────────────────────────────────────────────────
+    // How old the PA temperature and supply voltage may be during a test. A
+    // FLEX-8600 sends them every 2.0 to 2.4 s, so MeterModel::kVitalsFreshMs
+    // would call them lost between any two; this is two missed in a row.
+    static constexpr qint64 kTestVitalsMs = 5000;
     enum class TestState { Unavailable, SettingUp, Ready, Running };
     struct CorrectionState {   // the radio's own predistortion
         bool available{false};
