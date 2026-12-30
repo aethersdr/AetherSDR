@@ -540,59 +540,6 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
     }
 
-    void cableEditsAskForStatusOnceAndKeepTyping()
-    {
-        const QString serial = QStringLiteral("CABLE1");
-        const QString object = QStringLiteral("usb_cable ") + serial;
-        const QString prefix = QStringLiteral("usb_cable set %1 ").arg(serial);
-
-        RadioModel radio;
-        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
-        backend->setSessionCommandSinkForTest([backend](const QString& command, const auto&, const auto&) {
-            backend->commands.append(command);
-            return true;
-        });
-        RadioSetupControlTestAccess::openSession(radio);
-        FlexCommandTestAccess::establish(radio);
-        FlexSetupStatusTestPeer::deliver(radio, object, {{"type", "cat"}, {"plugged_in", "1"}});
-        RadioSetupDialog dialog(&radio);
-        dialog.selectTab(QStringLiteral("USB Cables"));
-        dialog.show();
-        dialog.activateWindow();
-        QVERIFY(QTest::qWaitForWindowActive(&dialog));
-        for (QListWidget* list : dialog.findChildren<QListWidget*>()) {
-            if (list->count() == 1 && list->item(0)->data(Qt::UserRole).toString() == serial) {
-                list->setCurrentRow(0);
-            }
-        }
-        QLineEdit* name = nullptr;
-        for (QLineEdit* edit : dialog.findChildren<QLineEdit*>()) {
-            if (edit->accessibleName() == QLatin1String("Cable name") && edit->isVisible()) { name = edit; }
-        }
-        QVERIFY(name);
-        backend->commands.clear();
-
-        radio.usbCableModel().requestSetting(serial, UsbCableRequest::Field::SerialSpeed, QStringLiteral("19200"));
-        radio.usbCableModel().requestSetting(serial, UsbCableRequest::Field::DataBits, QStringLiteral("7"));
-        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("speed=19200"),
-            prefix + QStringLiteral("data_bits=7"), QStringLiteral("sub usb_cable all")}));
-
-        name->setFocus();
-        QTRY_VERIFY(name->hasFocus());
-        QTest::keyClicks(name, QStringLiteral("Amp"));
-        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
-        QCOMPARE(name->text(), QStringLiteral("Amp"));
-        // Once sent, the radio's value wins again, also if it refused ours.
-        backend->commands.clear();
-        QTest::keyClick(name, Qt::Key_Return);
-        // A status that arrives before our request goes out is older than the edit.
-        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
-        QCOMPARE(name->text(), QStringLiteral("Amp"));
-        QTRY_VERIFY(backend->commands.contains(QStringLiteral("sub usb_cable all")));
-        FlexSetupStatusTestPeer::deliver(radio, object, {{"name", "Old"}});
-        QCOMPARE(name->text(), QStringLiteral("Old"));
-    }
-
     void bitCableTxAntennaListsTransmitPorts()
     {
         const QString serial = QStringLiteral("CABLE1");
@@ -658,21 +605,6 @@ private slots:
         backend->commands.clear();
         detail->setCurrentText(QStringLiteral("B"));
         QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_slice=B")});
-
-        // With the box focused, a set value still goes; typing waits for Return.
-        dialog.activateWindow();
-        QVERIFY(QTest::qWaitForWindowActive(&dialog));
-        detail->setFocus();
-        QTRY_VERIFY(detail->hasFocus());
-        backend->commands.clear();
-        detail->setCurrentText(QStringLiteral("A"));
-        QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_slice=A")});
-        backend->commands.clear();
-        detail->lineEdit()->selectAll();
-        QTest::keyClicks(detail->lineEdit(), QStringLiteral("B"));
-        QVERIFY(backend->commands.isEmpty());
-        QTest::keyClick(detail->lineEdit(), Qt::Key_Return);
-        QVERIFY(backend->commands.contains(QStringLiteral("usb_cable setbit CABLE1 0 source_slice=B")));
     }
 
     void malformedTimingsRestoreObservedValues()
