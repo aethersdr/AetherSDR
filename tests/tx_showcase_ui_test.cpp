@@ -1140,21 +1140,31 @@ void TxShowcaseUiTest::theExcitersControlsAreTheSame()
     QCOMPARE(describe(light.page), describe(classic));
     QCOMPARE(describe(light.page).size(), 8);
 
-    const auto end = [&](const char* name) {
-        QTest::keyClick(knobNamed(light.page, QLatin1String(name)), Qt::Key_End);
+    struct Knob {
+        const char* name;
+        float least;
+        float most;
+        float normal;
+        float (ClientPudu::*get)() const noexcept;
     };
-    end("Body drive");
-    end("Body tune");
-    end("Body mix");
-    end("Clarity tune");
-    end("Clarity air");
-    end("Clarity mix");
-    QCOMPARE(light.dsp.pooDriveDb(), 24.0f);
-    QCOMPARE(light.dsp.pooTuneHz(), 160.0f);
-    QCOMPARE(light.dsp.pooMix(), 1.0f);
-    QCOMPARE(light.dsp.dooTuneHz(), 10000.0f);
-    QCOMPARE(light.dsp.dooHarmonicsDb(), 24.0f);
-    QCOMPARE(light.dsp.dooMix(), 1.0f);
+    const Knob knobs[] = {
+        {"Body drive", 0.0f, 24.0f, 6.0f, &ClientPudu::pooDriveDb},
+        {"Body tune", 50.0f, 160.0f, 100.0f, &ClientPudu::pooTuneHz},
+        {"Body mix", 0.0f, 1.0f, 0.3f, &ClientPudu::pooMix},
+        {"Clarity tune", 1000.0f, 10000.0f, 5000.0f, &ClientPudu::dooTuneHz},
+        {"Clarity air", 0.0f, 24.0f, 6.0f, &ClientPudu::dooHarmonicsDb},
+        {"Clarity mix", 0.0f, 1.0f, 0.3f, &ClientPudu::dooMix},
+    };
+    for (const Knob& k : knobs) {
+        ClientCompKnob* knob = knobNamed(light.page, QLatin1String(k.name));
+        QVERIFY2(knob, k.name);
+        QTest::keyClick(knob, Qt::Key_End);
+        QVERIFY2(std::abs((light.dsp.*k.get)() - k.most) < 1e-4f * k.most, k.name);
+        QTest::keyClick(knob, Qt::Key_Home);
+        QVERIFY2(std::abs((light.dsp.*k.get)() - k.least) < 1e-3f + 1e-4f * k.least, k.name);
+        QTest::mouseDClick(knob, Qt::LeftButton);
+        QVERIFY2(std::abs((light.dsp.*k.get)() - k.normal) < 1e-3f * k.normal, k.name);
+    }
     for (auto* button : light.page.findChildren<QPushButton*>()) {
         button->click();
         QCOMPARE(light.dsp.mode(), button->text() == QStringLiteral("Odd")
