@@ -70,6 +70,7 @@ class ClientGate;
 class ClientTube;
 class ClientPudu;
 class ClientPuduMonitor;
+class ClientClarity;
 class ClientReverb;
 class ClientFinalLimiter;
 class ClientTxTestTone;
@@ -520,6 +521,33 @@ public:
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
 
+    // AetherTX's Readability stage (ClientClarity), after the chain and ahead
+    // of Final Output. The UI goes through these, not the stage's own header.
+    ClientClarity* clientClarityTx() { return m_clientClarityTx.get(); }
+    // The operator's switch, kept while the stage cannot run. Setters save.
+    bool clientClarityTxEnabled() const;
+    void setClientClarityTxEnabled(bool on);
+    int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
+    void setClientClarityTxPercent(int percent);
+    // The band it sends, set by the stage's data file format (tx-clarity.md).
+    static constexpr int kClientClarityLowHz = 200;
+    static constexpr int kClientClarityHighHz = 2850;
+    // Its delay while it runs, in ms; 0 while it cannot.
+    double clientClarityTxDelayMs() const;
+    // Whether the transmit slice is in a voice mode
+    // (TxVoiceProcessor::setVoiceMode). Any thread.
+    void setTxVoiceMode(bool voice);
+    bool txVoiceMode() const;
+    // Would it run on microphone audio, before any radio hold?
+    bool clientClarityTxRuns() const;
+    enum class ClarityData { Ready, Missing, Unusable };
+    ClarityData clientClarityTxData() const { return m_clientClarityData; }
+    // Loads the stage's data file; not on the audio thread. A failure is
+    // logged, leaves the stage out of the audio and shows in
+    // clientClarityTxData().
+    ClarityData loadClientClarityData(const QString& path = QString::fromLatin1(kClientClarityData));
+    static constexpr const char* kClientClarityData = ":/clarity/tx-clarity.bin";
+
     // Final brickwall limiter — sits at the very tail of the TX audio
     // path, after every user-configurable chain stage AND after PC mic
     // gain, so no sample escapes louder than the configured ceiling
@@ -708,6 +736,10 @@ public:
     // floating editor) can refresh from a single notification path
     // instead of polling on a timer.
     void saveClientReverbSettings();
+    // The Readability stage, one nested-JSON key (ClientClarityJson). Save
+    // emits clientClarityStateChanged().
+    void loadClientClaritySettings();
+    void saveClientClaritySettings();
     void loadClientFinalLimiterSettings();
     void saveClientFinalLimiterSettings() const;
     // Aetherial Tube Pre-Amp TX state — nested-JSON shape under one key
@@ -1000,6 +1032,8 @@ signals:
     // changes — UI surfaces (strip panel + docked applet) listen and
     // refresh from a single notification path instead of polling.
     void clientReverbStateChanged();
+    // The Readability stage's settings, voice mode or data changed.
+    void clientClarityStateChanged();
 
 private slots:
     void onTxAudioReady();
@@ -1605,6 +1639,8 @@ private:
     std::unique_ptr<ClientPudu> m_clientPuduRx;
     // Client-side TX reverb.
     std::unique_ptr<ClientReverb> m_clientReverbTx;
+    std::unique_ptr<ClientClarity> m_clientClarityTx;
+    ClarityData m_clientClarityData{ClarityData::Missing};
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
@@ -1630,6 +1666,9 @@ private:
     // alongside the stages or RN2 keeps processing while every visible
     // stage is bypassed (#3054).
     bool m_txBypassSnapshotRn2{false};
+    // Readability runs after the chain, outside TxChainStage, so BYPASS
+    // snapshots it beside RN2.
+    bool m_txBypassSnapshotClarity{false};
     bool m_txBypassActive{false};
     // RX chain — same packing convention.  RxChainStage::None terminates
     // the list.  Phase 0 dispatcher iterates this but every stage is a

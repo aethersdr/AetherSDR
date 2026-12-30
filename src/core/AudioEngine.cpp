@@ -21,6 +21,8 @@
 #include "ClientPudu.h"
 #include "ClientPuduMonitor.h"
 #include "ClientReverb.h"
+#include "ClientClarity.h"
+#include "ClientClarityJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
@@ -1873,6 +1875,7 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientPuduTx(std::make_unique<ClientPudu>())
     , m_clientPuduRx(std::make_unique<ClientPudu>())
     , m_clientReverbTx(std::make_unique<ClientReverb>())
+    , m_clientClarityTx(std::make_unique<ClientClarity>())
     , m_clientFinalLimiterTx(std::make_unique<ClientFinalLimiter>())
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
@@ -1959,6 +1962,7 @@ AudioEngine::AudioEngine(QObject* parent)
     txProcessors.tube = m_clientTubeTx.get();
     txProcessors.pudu = m_clientPuduTx.get();
     txProcessors.reverb = m_clientReverbTx.get();
+    txProcessors.clarity = m_clientClarityTx.get();
     txProcessors.finalLimiter = m_clientFinalLimiterTx.get();
     txProcessors.testTone = m_clientTxTestTone.get();
     txProcessors.quindar = m_clientQuindarTone.get();
@@ -1983,6 +1987,8 @@ AudioEngine::AudioEngine(QObject* parent)
     loadClientTubeSettings();    // restore persisted tube params
     loadClientPuduSettings();    // restore persisted PUDU params
     loadClientReverbSettings();  // restore persisted reverb params
+    loadClientClarityData();
+    loadClientClaritySettings();
     loadClientFinalLimiterSettings();  // restore persisted final-limiter params
     loadClientQuindarSettings();       // restore persisted Quindar tone params
     loadClientRxChainOrder();    // restore persisted RX chain order (Phase 0+)
@@ -6709,11 +6715,15 @@ void AudioEngine::setTxBypassed(bool on)
         // is suppressed.  See #3054.
         m_txBypassSnapshotRn2 = rn2TxEnabled();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(false);
+        m_txBypassSnapshotClarity = clientClarityTxEnabled();
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(false);
     } else {
         for (auto s : m_txBypassSnapshot) setStageEnabled(s, true);
         m_txBypassSnapshot.clear();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(true);
         m_txBypassSnapshotRn2 = false;
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(true);
+        m_txBypassSnapshotClarity = false;
     }
 
     m_txBypassActive = on;
@@ -7487,6 +7497,80 @@ void AudioEngine::loadClientReverbSettings()
         s.value("ClientReverbTxPreDelayMs", "20.0").toFloat());
     m_clientReverbTx->setMix(
         s.value("ClientReverbTxMix", "0.15").toFloat());
+}
+
+AudioEngine::ClarityData AudioEngine::loadClientClarityData(const QString& path)
+{
+    if (!QFile::exists(path)) {
+        qCWarning(lcAudio) << "TX Readability is not available: no data file at" << path;
+        m_clientClarityData = ClarityData::Missing;
+    } else {
+        m_clientClarityData = m_clientClarityTx->loadWeights(path) ? ClarityData::Ready
+                                                                   : ClarityData::Unusable;
+    }
+    emit clientClarityStateChanged();
+    return m_clientClarityData;
+}
+
+void AudioEngine::loadClientClaritySettings()
+{
+    const QByteArray raw =
+        AppSettings::instance().value("ClientClarityTx", "{}").toString().toUtf8();
+    // Absent or unreadable: an empty object, so the stage keeps its defaults.
+    applyClientClarityJson(*m_clientClarityTx, QJsonDocument::fromJson(raw).object());
+}
+
+void AudioEngine::saveClientClaritySettings()
+{
+    AppSettings::instance().setValue("ClientClarityTx", QString::fromUtf8(
+        QJsonDocument(clientClarityToJson(*m_clientClarityTx)).toJson(QJsonDocument::Compact)));
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::clientClarityTxEnabled() const
+{
+    return m_clientClarityTx->isEnabled();
+}
+
+void AudioEngine::setClientClarityTxEnabled(bool on)
+{
+    m_clientClarityTx->setEnabled(on);
+    saveClientClaritySettings();
+}
+
+int AudioEngine::clientClarityTxPercent() const
+{
+    return qRound(m_clientClarityTx->amount() * 100.0f);
+}
+
+void AudioEngine::setClientClarityTxPercent(int percent)
+{
+    m_clientClarityTx->setAmount(static_cast<float>(qBound(0, percent, 100)) / 100.0f);
+    saveClientClaritySettings();
+}
+
+double AudioEngine::clientClarityTxDelayMs() const
+{
+    return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;
+}
+
+bool AudioEngine::clientClarityTxRuns() const
+{
+    return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode();
+}
+
+void AudioEngine::setTxVoiceMode(bool voice)
+{
+    if (m_txVoiceProcessor->voiceMode() == voice) {
+        return;
+    }
+    m_txVoiceProcessor->setVoiceMode(voice);
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::txVoiceMode() const
+{
+    return m_txVoiceProcessor->voiceMode();
 }
 
 void AudioEngine::saveClientReverbSettings()

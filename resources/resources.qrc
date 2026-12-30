@@ -3,6 +3,8 @@
         <file alias="icon.png">../docs/assets/logo-circle.png</file>
         <file alias="bg-default.jpg">../docs/assets/logo.jpg</file>
         <file alias="cty.dat">cty.dat</file>
+        <!-- AetherTX Readability: format in docs/architecture/tx-clarity.md -->
+        <file alias="clarity/tx-clarity.bin">clarity/tx-clarity.bin</file>
         <!-- Demo-mode voice clip: public-domain Harvard sentences (the standard
              speech-intelligibility test set), TTS-generated, 24 kHz mono 16-bit.
              The demo radio's Voice channel loops this so NR/notch have real speech

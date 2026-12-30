@@ -14,6 +14,7 @@
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ChannelStripPresets.h"
+#include "core/ClientClarity.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/RNNoiseFilter.h"
 #include "core/SettingsPaths.h"
@@ -88,6 +89,11 @@ private slots:
     void aFreshInstallGetsTheLookaheadLimiterOn();
     void aSavedFinalLimiterIsKept();
     void aTxProfileCarriesTheLookahead();
+    void readabilityIsOffOnAFreshInstall();
+    void readabilitySettingsRoundTrip();
+    void bypassSwitchesReadabilityOffAndBack();
+    void readabilityWithoutItsDataStaysOutAndSaysWhy();
+    void aTxProfileCarriesReadability();
 };
 
 void TxChainSettingsTest::initTestCase()
@@ -464,6 +470,144 @@ void TxChainSettingsTest::aTxProfileCarriesTheLookahead()
     ChannelStripPresets::applyTxJson(&engine, old);
     QCOMPARE(lim->lookaheadMs(), 2.0f);
     clearFinalLimiterSettings();
+}
+
+namespace {
+constexpr auto kClarityKey = "ClientClarityTx";
+const QString kClarityFixture = QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin");
+}  // namespace
+
+void TxChainSettingsTest::readabilityIsOffOnAFreshInstall()
+{
+    AppSettings::instance().remove(kClarityKey);
+    AudioEngine engine;
+    QVERIFY(!engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxPercent(), 75);
+    engine.setClientClarityTxEnabled(true);
+    QCOMPARE(engine.clientClarityTxPercent(), 75);
+    AppSettings::instance().remove(kClarityKey);
+}
+
+void TxChainSettingsTest::readabilitySettingsRoundTrip()
+{
+    auto& s = AppSettings::instance();
+    {
+        AudioEngine engine;
+        QSignalSpy changed(&engine, &AudioEngine::clientClarityStateChanged);
+        engine.setClientClarityTxPercent(40);
+        engine.setClientClarityTxEnabled(true);
+        QCOMPARE(changed.count(), 2);
+        engine.setClientClarityTxPercent(140);
+        QCOMPARE(engine.clientClarityTxPercent(), 100);
+        engine.setClientClarityTxPercent(40);
+    }
+    // One object under one key.
+    const QJsonObject stored = QJsonDocument::fromJson(
+        s.value(kClarityKey, "").toString().toUtf8()).object();
+    QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"amount", 0.4}}));
+    s.save();
+    s.load();
+    {
+        AudioEngine reread;
+        QVERIFY(reread.clientClarityTxEnabled());
+        QCOMPARE(reread.clientClarityTxPercent(), 40);
+    }
+    // A damaged entry means the defaults, not a stage that is on.
+    s.setValue(kClarityKey, "{\"enabled\":\"yes\",\"amount\":\"loud\"}");
+    {
+        AudioEngine damaged;
+        QVERIFY(!damaged.clientClarityTxEnabled());
+        QCOMPARE(damaged.clientClarityTxPercent(), 75);
+    }
+    s.remove(kClarityKey);
+}
+
+void TxChainSettingsTest::bypassSwitchesReadabilityOffAndBack()
+{
+    AudioEngine engine;
+    engine.setClientClarityTxEnabled(true);
+    engine.setTxBypassed(true);
+    QVERIFY(!engine.clientClarityTxEnabled());
+    engine.setTxBypassed(false);
+    QVERIFY(engine.clientClarityTxEnabled());
+
+    engine.setClientClarityTxEnabled(false);
+    engine.setTxBypassed(true);
+    engine.setTxBypassed(false);
+    QVERIFY(!engine.clientClarityTxEnabled());
+    AppSettings::instance().remove(kClarityKey);
+}
+
+void TxChainSettingsTest::readabilityWithoutItsDataStaysOutAndSaysWhy()
+{
+    using Data = AudioEngine::ClarityData;
+    AudioEngine engine;
+    TxVoiceProcessor& processor = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    QVERIFY(processor.prepare(48000, 480));
+    const int plain = processor.latencyFrames();
+    engine.setClientClarityTxEnabled(true);
+
+    // This binary carries no app resources, as a broken package would not.
+    QCOMPARE(engine.clientClarityTxData(), Data::Missing);
+    QVERIFY(!engine.clientClarityTxRuns());
+    QCOMPARE(processor.latencyFrames(), plain);
+    // The operator's choice survives a build that cannot honor it.
+    QVERIFY(engine.clientClarityTxEnabled());
+
+    QFile good(kClarityFixture);
+    QVERIFY(good.open(QIODevice::ReadOnly));
+    QTemporaryDir dir;
+    const QString cut = dir.filePath(QStringLiteral("cut.bin"));
+    QFile bad(cut);
+    QVERIFY(bad.open(QIODevice::WriteOnly));
+    bad.write(good.readAll().chopped(100));
+    bad.close();
+    QCOMPARE(engine.loadClientClarityData(cut), Data::Unusable);
+    QVERIFY(!engine.clientClarityTxRuns());
+    QCOMPARE(processor.latencyFrames(), plain);
+
+    // With its data it runs, and only in a voice mode.
+    QCOMPARE(engine.loadClientClarityData(kClarityFixture), Data::Ready);
+    QVERIFY(engine.clientClarityTxRuns());
+    QVERIFY(processor.latencyFrames() > plain);
+    QSignalSpy changed(&engine, &AudioEngine::clientClarityStateChanged);
+    engine.setTxVoiceMode(false);
+    QCOMPARE(changed.count(), 1);
+    QVERIFY(!engine.clientClarityTxRuns());
+    QCOMPARE(processor.latencyFrames(), plain);
+    AppSettings::instance().remove(kClarityKey);
+}
+
+void TxChainSettingsTest::aTxProfileCarriesReadability()
+{
+    AudioEngine engine;
+    engine.setClientClarityTxEnabled(true);
+    engine.setClientClarityTxPercent(30);
+    const QJsonObject captured = ChannelStripPresets::captureTxJson(&engine);
+
+    engine.setClientClarityTxEnabled(false);
+    engine.setClientClarityTxPercent(90);
+    ChannelStripPresets::applyTxJson(&engine, captured);
+    QVERIFY(engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxPercent(), 30);
+    // Loading it is also what the next start gets.
+    QCOMPARE(QJsonDocument::fromJson(AppSettings::instance().value(kClarityKey, "")
+                 .toString().toUtf8()).object().value("amount").toDouble(), 0.3);
+
+    // A profile from before the stage leaves it alone.
+    QJsonObject old = captured;
+    old.remove("clarity");
+    engine.setClientClarityTxPercent(60);
+    ChannelStripPresets::applyTxJson(&engine, old);
+    QVERIFY(engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxPercent(), 60);
+
+    // So do values of the wrong type in an imported one.
+    old["clarity"] = QJsonObject{{"enabled", "no"}, {"amount", "loud"}};
+    ChannelStripPresets::applyTxJson(&engine, old);
+    QVERIFY(engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxPercent(), 60);
+    AppSettings::instance().remove(kClarityKey);
 }
 
 int main(int argc, char** argv)

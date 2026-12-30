@@ -1081,6 +1081,7 @@ set(CORE_SOURCES
     src/core/ClientPuduMonitor.cpp
     src/core/ClientReverb.cpp
     src/core/ClientClarity.cpp  # network-steered clarity stage ahead of Final Output
+    src/core/ClientClarityJson.cpp
     src/core/dsp/ClarityEngine.cpp
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp

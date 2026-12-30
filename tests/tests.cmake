@@ -4850,6 +4850,8 @@ add_test(NAME tx_chain_layout_test COMMAND tx_chain_layout_test)
 # names from a hand-edited file or an imported preset are dropped, not packed.
 # Isolated settings (TestSettingsProfile); no audio device, no radio.
 add_executable(tx_chain_settings_test tests/tx_chain_settings_test.cpp)
+target_compile_definitions(tx_chain_settings_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(tx_chain_settings_test PRIVATE src tests)
 target_link_libraries(tx_chain_settings_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME tx_chain_settings_test COMMAND tx_chain_settings_test)

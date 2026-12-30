@@ -3,6 +3,8 @@
 #include "AudioEngine.h"
 #include "ClientComp.h"
 #include "ClientEq.h"
+#include "ClientClarity.h"
+#include "ClientClarityJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientGate.h"
 #include "ClientPudu.h"
@@ -762,6 +764,11 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
         preset["reverb"] = o;
     }
 
+    // Readability: the same object as its settings key.
+    if (auto* c = engine->clientClarityTx()) {
+        preset["clarity"] = clientClarityToJson(*c);
+    }
+
     // RN2 mic pre-amp (#3054).  Sibling of the per-stage objects so a
     // future NR-cluster addition can extend `rn2` into an object —
     // today we only persist the enable bit because that is the entire
@@ -915,6 +922,11 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         lim->setDcBlockEnabled(jbool(o, "dcBlock", lim->dcBlockEnabled()));
     }
 
+    // Readability. A profile saved without it leaves it as it is, as with rn2.
+    if (auto* c = engine->clientClarityTx()) {
+        applyClientClarityJson(*c, preset.value("clarity").toObject());
+    }
+
     // RN2 mic pre-amp (#3054).  Only applies the key when present —
     // old preset files without `rn2` leave the engine's current RN2
     // state untouched (the v0.9.8 `rx` block uses the same convention).
@@ -933,6 +945,7 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     engine->saveClientTubeSettings();
     engine->saveClientPuduSettings();
     engine->saveClientReverbSettings();
+    engine->saveClientClaritySettings();
     engine->saveClientFinalLimiterSettings();
 }
 
