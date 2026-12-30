@@ -2222,7 +2222,6 @@ const char* PanadapterStream::daxConsumerName(DaxConsumer who)
     switch (who) {
     case DaxConsumer::Bridge: return "bridge";
     case DaxConsumer::Tci:    return "tci";
-    case DaxConsumer::Rade:   return "rade";
     case DaxConsumer::Clock:  return "clock";
     case DaxConsumer::CwDecoder: return "cw-decoder";
     case DaxConsumer::RttyDecoder: return "rtty-decoder";
@@ -2362,7 +2361,7 @@ QVector<PanadapterStream::DaxChannelSnapshot> PanadapterStream::daxChannelSnapsh
         s.channel = it.key();
         s.streamId = it->streamId;
         s.createPending = it->createPending;
-        for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci, DaxConsumer::Rade,
+        for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci,
                                 DaxConsumer::Clock, DaxConsumer::CwDecoder,
                                 DaxConsumer::RttyDecoder, DaxConsumer::Ax25Decoder,
                                 DaxConsumer::TuningIndicator, DaxConsumer::Ft8Decoder}) {

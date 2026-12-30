@@ -52,7 +52,8 @@ QStringList commonModes()
 {
     return filterUnavailableDigitalVoiceModes(
         {"LSB", "USB", "CW", "CWL", "CWU", "AM", "SAM",
-         "FM", "NFM", "DFM", "DSTR", "DIGL", "DIGU", "RTTY", "FDVU", "FDVL", "FDV"});
+         "FM", "NFM", "DFM", "DSTR", "DIGL", "DIGU", "RTTY", "FDVU", "FDVL", "FDV",
+         "RAD2"});
 }
 
 void selectPresetMode(QComboBox& combo, const QString& mode)

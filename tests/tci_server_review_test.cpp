@@ -3,6 +3,7 @@
 #include "PanControlTestFixture.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/DigitalVoiceModeRegistry.h"
 #include "core/QsoRecorder.h"
 #include "core/RadioDiscovery.h"
 #include "core/TciProtocol.h"
@@ -296,6 +297,7 @@ public:
             {"FDVU", "digu"}, {"fdvu", "digu"}, {"FdVu", "digu"},
             {"FDVL", "digl"}, {"fdvl", "digl"}, {"FdVl", "digl"},
             {"FDV", "digu"}, {"fdv", "digu"}, {"FdV", "digu"},
+            {"RAD2", "digu"}, {"rad2", "digu"},
         };
         for (const ModeEntry& entry : modes) {
             if (TciProtocol::smartsdrToTci(QString::fromLatin1(entry.radioMode))
@@ -402,6 +404,186 @@ public:
         return !server.m_pendingTrxRequest
             && replies == QStringList{QStringLiteral("trx:0,false;")};
     }
+
+#ifdef AETHER_ENABLE_RADE_V2
+    // RAD2 sends the PC microphone. A client that keys with its own audio is
+    // refused and the operator told; every neighbouring case is left alone.
+    static bool clientAudioKeyIsRefusedInRad2()
+    {
+        struct Case {
+            const char* what;
+            const char* mode;
+            const char* source;
+            bool provided;
+            bool daxRadio;   // a radio whose DAX stream would have to be created
+            bool refused;
+        };
+        const Case cases[] = {
+            {"own audio (tci) in RAD2", "RAD2", "tci", true, false, true},
+            {"own audio (dax) in RAD2", "RAD2", "dax", true, false, true},
+            {"own audio in RAD2, no DAX stream yet", "RAD2", "tci", true, true, true},
+            {"a plain key in RAD2", "RAD2", "", true, false, false},
+            {"own audio in DIGU", "DIGU", "tci", true, false, false},
+            {"own audio in another program's RAD2", "RAD2", "tci", false, false, false},
+        };
+        bool ok = true;
+        auto& registry = DigitalVoiceModeRegistry::instance();
+        const auto restore = qScopeGuard([&registry] { registry.deactivateMode(DigitalVoiceModeId::RadeV2); });
+        for (const Case& c : cases) {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            RadioModel model;
+            TciServer server(&model);
+            if (!c.daxRadio) {
+                model.setBackendForTest(std::make_unique<TxCapableBackend>(), QStringLiteral("test"));
+            }
+            SliceDelta slice;
+            slice.inUse = true;
+            slice.active = true;
+            slice.mode = QString::fromLatin1(c.mode);
+            slice.frequency = 14.236;
+            slice.panId = QStringLiteral("0x40000000");
+            slice.txSlice = true;
+            QString error;
+            if (!c.daxRadio) {
+                model.emitBackendSliceChangedForTest(0, slice);
+            } else if (model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) {
+                model.slice(0)->applyChanges(slice);
+            }
+            if (!model.slice(0) || model.slice(0)->mode() != QLatin1String(c.mode)
+                || model.backendCapabilities().hasDaxStreams != c.daxRadio) {
+                std::printf("      fixture: no slice in %s for: %s\n", c.mode, c.what);
+                ok = false;
+                continue;
+            }
+            if (!c.provided) {
+                registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+            }
+            TciClient client;
+            QStringList replies;
+            client.textSink = [&replies](const QString& message) -> qint64 {
+                replies.append(message.trimmed());
+                return message.size();
+            };
+            QStringList notices;
+            QObject::connect(&server, &TciServer::clientAudioRefusedForMode,
+                             [&notices](const QString&, const QString& mode) { notices.append(mode); });
+            const quint64 acceptedBefore = server.m_tciPttAcceptedOnCount;
+            server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QString::fromLatin1(c.source)});
+            const bool noticed = notices == QStringList{QStringLiteral("RAD2")};
+            if (c.refused) {
+                if (!noticed || replies != QStringList{QStringLiteral("trx:0,false;")}
+                    || server.m_pendingTrxRequest || server.m_tciPttClient
+                    || server.m_tciPttAcceptedOnCount != acceptedBefore) {
+                    std::printf("      %s: not refused cleanly (replies [%s], notices %d)\n",
+                                c.what, qPrintable(replies.join(QLatin1Char(' '))), int(notices.size()));
+                    ok = false;
+                }
+            } else if (!notices.isEmpty()) {
+                std::printf("      %s: refused as RAD2 client audio\n", c.what);
+                ok = false;
+            }
+        }
+
+        // A client that keyed plainly and repeats the key asking for its own audio keeps
+        // its over: what a key asked for is fixed when it goes down.
+        {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            ReleaseFixture f;
+            QString error;
+            if (!f.model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            SliceDelta slice;
+            slice.mode = QStringLiteral("RAD2");
+            slice.txSlice = true;
+            f.model.slice(0)->applyChanges(slice);
+            TciServer::ClientState registration;
+            registration.socket = &f.client;
+            registration.txProducer = f.model.registerTxProducer(&f.client);
+            f.server.m_clients.append(registration);
+            int notices = 0;
+            QObject::connect(&f.server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+            f.send(true);
+            f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
+            const TciServer::ClientState* state = f.server.clientStateFor(&f.client);
+            if (f.replies != QStringList(2, QStringLiteral("trx:0,true;")) || notices != 0
+                || f.server.m_tciPttClient != &f.client || !state || !state->pttRequest.valid()) {
+                std::printf("      a plain key repeated with tci: replies [%s], notices %d, held %d\n",
+                            qPrintable(f.replies.join(QLatin1Char(' '))), notices,
+                            int(f.server.m_tciPttClient == &f.client));
+                ok = false;
+            }
+        }
+
+        // Asked during the operator's own over: refused at once with the state of
+        // the receiver, not kept until the over ends, and no DAX stream is made.
+        {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            RadioModel model;
+            TciServer server(&model);
+            QString error;
+            if (!model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            SliceDelta slice;
+            slice.mode = QStringLiteral("RAD2");
+            slice.txSlice = true;
+            model.slice(0)->applyChanges(slice);
+            InterlockStatusDelta keyed;
+            keyed.state = QStringLiteral("TRANSMITTING");
+            model.applyInterlockStatus(keyed);
+            if (!model.isRadioTransmitting()) {
+                std::printf("      fixture: the radio is not on the air\n");
+                return false;
+            }
+            TciClient client;
+            QStringList replies;
+            client.textSink = [&replies](const QString& message) -> qint64 {
+                replies.append(message.trimmed());
+                return message.size();
+            };
+            int notices = 0;
+            QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+            server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
+            if (replies != QStringList{QStringLiteral("trx:0,true;")} || notices != 1
+                || server.m_pendingTrxRequest || server.m_tciPttClient) {
+                std::printf("      during the operator's over: replies [%s], notices %d, kept %d\n",
+                            qPrintable(replies.join(QLatin1Char(' '))), notices,
+                            int(server.m_pendingTrxRequest.has_value()));
+                ok = false;
+            }
+        }
+
+        // A key-up queued in DIGU is judged by the mode it would transmit in.
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
+        RadioModel model;
+        model.setBackendForTest(std::make_unique<TxCapableBackend>(), QStringLiteral("test"));
+        TciServer server(&model);
+        SliceDelta slice;
+        slice.inUse = true;
+        slice.active = true;
+        slice.mode = QStringLiteral("DIGU");
+        slice.frequency = 14.236;
+        slice.panId = QStringLiteral("0x40000000");
+        slice.txSlice = true;
+        model.emitBackendSliceChangedForTest(0, slice);
+        TciClient client;
+        int notices = 0;
+        QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+        server.m_routeTransitionInFlight = true;
+        server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QString()});
+        if (!server.m_pendingTrxRequest || !server.m_pendingTrxRequest->wantsAudio || notices != 0) {
+            std::printf("      fixture: the DIGU key-up did not wait with its audio\n");
+            return false;
+        }
+        SliceDelta toRad2;
+        toRad2.mode = QStringLiteral("RAD2");
+        model.slice(0)->applyChanges(toRad2);
+        server.m_routeTransitionInFlight = false;
+        server.drainDeferredRoutingAndPtt();
+        if (notices != 1 || server.m_pendingTrxRequest || server.m_tciPttClient) {
+            std::printf("      a key-up queued in DIGU was carried into RAD2\n");
+            ok = false;
+        }
+        return ok;
+    }
+#endif
 
     // #4547: two WSJT-X instances both address trx 0, so the wire request
     // cannot tell them apart. The receiver each declared in audio_start does.
@@ -4832,6 +5014,13 @@ int main(int argc, char** argv)
                 deferredAbort ? "PASS" : "FAIL");
     std::printf("%s  unowned DAX audio PTT is refused before deferred routing\n",
                 unownedAudioRefused ? "PASS" : "FAIL");
+#ifdef AETHER_ENABLE_RADE_V2
+    const bool rad2ClientAudio = AetherSDR::TciServerReviewTest::clientAudioKeyIsRefusedInRad2();
+    std::printf("%s  a key with the client's own audio is refused in RAD2\n",
+                rad2ClientAudio ? "PASS" : "FAIL");
+#else
+    constexpr bool rad2ClientAudio = true;
+#endif
     std::printf("%s  VFO-B route failure is observable\n",
                 observableFailure ? "PASS" : "FAIL");
     std::printf("%s  disconnect snapshot omits peer text and uses unset error\n",
@@ -5029,7 +5218,7 @@ int main(int argc, char** argv)
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
-        && deferredAbort && unownedAudioRefused && observableFailure
+        && deferredAbort && unownedAudioRefused && rad2ClientAudio && observableFailure
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin
         && powerRateLimits && trxCacheHolds && cacheResets && flagSeedsDeDups

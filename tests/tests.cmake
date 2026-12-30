@@ -3234,9 +3234,14 @@ add_test(NAME midi_toggle_target_test COMMAND midi_toggle_target_test)
 add_executable(mode_filter_presets_test
     tests/mode_filter_presets_test.cpp
     src/gui/ModeFilterPresets.cpp
+    src/core/DigitalVoiceModeRegistry.cpp
 )
 target_include_directories(mode_filter_presets_test PRIVATE src)
 target_link_libraries(mode_filter_presets_test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+if(ENABLE_RADE_V2)
+    # The registry lists RAD2 only with this, and the RAD2 presets need it.
+    target_compile_definitions(mode_filter_presets_test PRIVATE AETHER_ENABLE_RADE_V2)
+endif()
 add_test(NAME mode_filter_presets_test COMMAND mode_filter_presets_test)
 
 add_executable(aether_tx_profiles_test
@@ -14323,6 +14328,112 @@ add_executable(CAT_Flex_test EXCLUDE_FROM_ALL
 target_include_directories(CAT_Flex_test PRIVATE src)
 target_link_libraries(CAT_Flex_test PRIVATE Qt6::Core Qt6::Network)
 
+# RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
+# inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
+# with no error, no level change and no rate change — it just never decodes.
+# Socket-free: outbound packets go to a sink.
+add_executable(flex_waveform_stream_test tests/flex_waveform_stream_test.cpp)
+target_include_directories(flex_waveform_stream_test PRIVATE src)
+target_link_libraries(flex_waveform_stream_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_stream_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_stream_test COMMAND flex_waveform_stream_test)
+
+# RADE V2 transport + TX pump (RFC §7.1 T1/T2/T3/T8). T3 is why this exists:
+# there is no free-running transmit clock, so the ~120 ms EOO tail cannot go
+# out on the normal path — it needs synthesized ticks. A test that keys,
+# waits, and unkeys passes with the whole mechanism deleted, so the guards
+# assert ticks continue with INBOUND STOPPED. Socket-free: packets are injected.
+add_executable(flex_waveform_transport_test tests/flex_waveform_transport_test.cpp)
+target_include_directories(flex_waveform_transport_test PRIVATE src)
+target_link_libraries(flex_waveform_transport_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_transport_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_transport_test COMMAND flex_waveform_transport_test)
+set_tests_properties(flex_waveform_transport_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# FlexBackend owns the hosted waveform: the wire sequence through the seam, the
+# refusals that keep a malformed spec off the wire, a reply landing after close,
+# and a backend destroyed with a waveform open. Socket: the backend binds its own
+# UDP port, picked by the OS; no test sends to it.
+add_executable(flex_waveform_session_test tests/flex_waveform_session_test.cpp)
+target_include_directories(flex_waveform_session_test PRIVATE src)
+target_link_libraries(flex_waveform_session_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_session_test COMMAND flex_waveform_session_test)
+set_tests_properties(flex_waveform_session_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+if(RADE_V2_FOUND)
+    # RADEV2Engine — the codec core (RFC §7.1 T9). Three silent failures live
+    # here: the TX upsampler's transition band (default = 297 ms of filter
+    # memory against a 120 ms EOO), the missing flush() that strands the last
+    # 8.6 ms of it, and flush()'s terminality — skip the reset() in beginTx()
+    # and the FIRST over is perfect while every one after it is silent.
+    add_executable(rade_v2_engine_test tests/rade_v2_engine_test.cpp)
+    target_include_directories(rade_v2_engine_test PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_engine_test PRIVATE aethercore Qt6::Core Qt6::Test)
+    set_target_properties(rade_v2_engine_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_engine_test COMMAND rade_v2_engine_test)
+
+    # RAD2's mode identity and the four §10.4 GUI classifications. Found OTA
+    # against a stock client before any RAD2 code existed: squelch auto-arms and
+    # gates decode, the adaptive notch chews OFDM carriers, and a width preset
+    # clips half the modem. All three present as "the codec doesn't work", and a
+    # code reviewer reading a list of mode strings cannot see what is missing
+    # from it. Does not link the GUI — the classifiers are header-only.
+    add_executable(rade_v2_mode_identity_test tests/rade_v2_mode_identity_test.cpp)
+    target_include_directories(rade_v2_mode_identity_test PRIVATE src)
+    target_link_libraries(rade_v2_mode_identity_test PRIVATE
+        aethercore Qt6::Core Qt6::Test)
+    set_target_properties(rade_v2_mode_identity_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_mode_identity_test COMMAND rade_v2_mode_identity_test)
+
+    # The codec↔transport seam, wired as RadeV2Controller wires it, with the engine
+    # on a REAL worker thread. The seam carries std::vector<float> across a
+    # queued connection: if the metatype is unresolvable, Qt drops the call at
+    # runtime with a warning and the slot is never invoked — no audio, no
+    # error. A same-thread test uses direct connections and cannot see that.
+    # Socket-free: packets are injected.
+    add_executable(rade_v2_seam_test tests/rade_v2_seam_test.cpp)
+    target_include_directories(rade_v2_seam_test PRIVATE src ${RADE_V2_DIR}/src)
+    target_link_libraries(rade_v2_seam_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::Test)
+    set_target_properties(rade_v2_seam_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_seam_test COMMAND rade_v2_seam_test)
+    set_tests_properties(rade_v2_seam_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The controller between the codec, the backend and the operator's PTT: the
+    # unkey is held only for a RAD2 over, and always let go. Socket-free.
+    add_executable(rade_v2_controller_test tests/rade_v2_controller_test.cpp)
+    target_include_directories(rade_v2_controller_test PRIVATE src tests)
+    target_link_libraries(rade_v2_controller_test PRIVATE
+        aethercore Qt6::Widgets Qt6::Test)
+    set_target_properties(rade_v2_controller_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_controller_test COMMAND rade_v2_controller_test)
+    set_tests_properties(rade_v2_controller_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Offline decoder for RADE V2 recordings, the only way to check a transmission that was
+    # received somewhere else (a websdr, a second station, an old recording).
+    # Not a test: it takes a file and reports, so it is built but never run by
+    # ctest.
+    add_executable(rade_v2_decode_wav tools/rade_v2_decode_wav.cpp)
+    target_include_directories(rade_v2_decode_wav PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_decode_wav PRIVATE aethercore Qt6::Core)
+
+    # Bench counterpart to the decoder: real speech through our own chain with
+    # no radio in it. Answers "is our chain healthy?" independently of any link,
+    # which is the question an OTA failure cannot distinguish on its own.
+    # Also not a test — it takes a file and reports.
+    add_executable(rade_v2_loopback tools/rade_v2_loopback.cpp)
+    target_include_directories(rade_v2_loopback PRIVATE src ${RADE_V2_DIR}/src ${RADE_V2_TEXT_DIR}/pipeline)
+    target_link_libraries(rade_v2_loopback PRIVATE aethercore Qt6::Core)
+endif()
+
 # ── Settings store (RFC #4603) ───────────────────────────────────────────────
 # Every standalone test/tool target that takes $<TARGET_OBJECTS:aether_test_settings>
 # (rather than linking aethercore) needs the vendored SQLite engine.
@@ -14934,15 +15045,15 @@ if (NOT _aether_ggml_baseline_str STREQUAL "")
 endif()
 add_test(NAME system_inventory_test COMMAND system_inventory_test)
 
-# RADE V1 receive phase accumulators (#6398): the BPF mixer phase and the
+# RADE V2 receive phase accumulators (#6398): the BPF mixer phase and the
 # frequency-offset phase must be renormalized or float32 rounding shrinks them
 # without bound. Socket-free DSP assertions on the vendored C directly, seeding
 # the drift rather than waiting hours for it. Needs the vendored RADE tree, so
-# it is declared only where aethercore carries it (ENABLE_RADE, default ON);
+# it is declared only where aethercore carries it (RADE_V2_FOUND);
 # it links aethercore for the RADE objects and Opus include paths.
-if(RADE_FOUND)
+if(RADE_V2_FOUND)
     add_executable(rade_phase_renorm_test tests/rade_phase_renorm_test.cpp)
-    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_DIR}/src)
+    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_V2_DIR}/src)
     target_link_libraries(rade_phase_renorm_test PRIVATE aethercore Qt6::Core)
     if(NOT MSVC)
         # Opus nnet.h #warns about the baseline SSE level for any includer.

@@ -9,6 +9,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
@@ -279,10 +282,6 @@
 #include "core/AutomationServer.h"
 #include "core/SpotCommandPolicy.h"
 #include "core/SpotModeResolver.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#include "RadeApplet.h"
-#endif
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/IRadioBackend.h"   // seam: SimBackend::audioFrameReady wiring
 #include "core/backends/hl2/Hl2Backend.h"  // dynamic_cast for WDSP setup progress
@@ -1415,7 +1414,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_audio->setCwKeyDown(down);   // keys audible + recorder sidetone
     });
     // Monitor owns a dedicated QAudioSink in pull mode — no
-    // feedDecodedSpeech routing, no timer pacing.  Keeps playback
+    // RX-buffer routing, no timer pacing.  Keeps playback
     // glitch-free on macOS/Windows where QTimer jitter was starving
     // the shared RX sink.
     // Live RX leaves the sink while the monitor is recording or playing, so the
@@ -1886,14 +1885,6 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_appletPanel->rxApplet(), &RxApplet::muteAllToggled,
             this, &MainWindow::onMuteAllSlicesToggle);
-
-#ifdef HAVE_RADE
-    connect(m_appletPanel->rxApplet(), &RxApplet::radeActivated,
-            this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
 
     connect(m_appletPanel->rxApplet(), &RxApplet::wfmActivated,
             this, [this](bool on, int sliceId) {
@@ -2703,9 +2694,11 @@ MainWindow::~MainWindow()
     }
 
     m_cquam->deactivate();
-#ifdef HAVE_RADE
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2) {
+        m_radeV2->teardown();
+        m_radeV2.reset();  // before the RadioModel it refers to
+    }
 #endif
     // Network diagnostics polls AudioEngine once per second. Destroy the
     // modeless dialog before the audio worker is torn down so no queued refresh
@@ -4609,14 +4602,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
     m_cquam->deactivate();
 
-#ifdef HAVE_RADE
-    // Deactivate RADE before disconnecting so the mute-restore command
-    // reaches the radio while the connection is still alive. Without this,
-    // the destructor's deactivateRADE() runs after disconnectFromRadio()
-    // has already closed the socket — audio_mute=1 is left stranded on
-    // the radio and the slice appears muted on the next session.
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // Deactivate before disconnecting so `waveform remove` reaches the radio
+    // while the connection is still up. §7.1 N1 measured that teardown is
+    // clean even on an abrupt kill — the slice reverts and nothing is
+    // stranded — so unlike V1 this is tidiness rather than a rescue. Do it
+    // anyway: leaving a registration behind for the radio to garbage-collect
+    // is not a habit worth forming.
+    if (m_radeV2) { m_radeV2->teardown(); }
 #endif
 
     // Stop NR2 wisdom generation from starting another plan: the disconnect
@@ -9414,7 +9407,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
             m_appletPanel->rxApplet()->syncStepFromSlice(s->stepHz(), s->stepList());
         }
 
-        // Switch active VFO widget display (NR2/RN2/RADE are wired permanently
+        // Switch active VFO widget display (NR2/RN2 are wired permanently
         // in wireVfoWidget, no disconnect/reconnect needed)
         sw->setActiveVfoWidget(sliceId);
     } else if (s->stepHz() > 0) {
@@ -9443,7 +9436,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
         m_bandSettings.setCurrentBand(BandSettings::bandForFrequency(s->frequency()));
 
 
-    // NOTE: RADE audio mode is now driven by the TX slice (in updateDaxTxMode),
+    // NOTE: RAD2's transmit audio follows the TX slice (RadeV2Controller),
     // not the active/selected slice. Switching which slice the user is looking at
     // should not change the TX audio routing.
 
@@ -9876,22 +9869,11 @@ void MainWindow::onMuteAllSlicesToggle()
     // (foreign clients' slices are deleted from m_slices on client_handle).
     bool anyUnmuted = false;
     for (const SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        if (s && s->sliceId() == m_radeSliceId) continue;  // RADE owns its mute
-#endif
         if (kiwiOwnsSliceMute(s)) continue;  // Kiwi Audio owns its replaced slice
         if (s && !s->audioMute()) { anyUnmuted = true; break; }
     }
 
     for (SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        // Skip the RADE-managed slice in both directions.
-        // Muting: the RADE slice is already forced muted by activateRADE();
-        //   setAudioMute(true) would no-op, but skipping is clearer intent.
-        // Unmuting: setAudioMute(false) would break RADE's audio gating and
-        //   corrupt m_radePrevMute's restore value on deactivateRADE().
-        if (s && s->sliceId() == m_radeSliceId) continue;
-#endif
         if (kiwiOwnsSliceMute(s)) continue;
         if (s) s->setAudioMute(anyUnmuted);
     }

@@ -784,7 +784,7 @@ void AudioEngine::updateRxBufferStats()
 
     const qsizetype total =
         flexRawBytes + kiwiSdrRawBytes + flexOutputBytes + kiwiSdrOutputBytes
-        + m_radeRxBuffer.size() + externalTotal;
+        + m_decodedRxBuffer.size() + externalTotal;
     m_rxBufferBytes.store(total);
     m_rxBufferPeakBytes.store(std::max(m_rxBufferPeakBytes.load(), total));
 
@@ -794,7 +794,7 @@ void AudioEngine::updateRxBufferStats()
     const double totalDurationMs =
         durationMs(flexRawBytes, m_rxProducerRate.load())
         + durationMs(kiwiSdrRawBytes, DEFAULT_SAMPLE_RATE)
-        + durationMs(flexOutputBytes + kiwiSdrOutputBytes + m_radeRxBuffer.size(), outputRate)
+        + durationMs(flexOutputBytes + kiwiSdrOutputBytes + m_decodedRxBuffer.size(), outputRate)
         + externalDurationMs;
     m_rxBufferMs.store(totalDurationMs);
     m_rxBufferPeakMs.store(std::max(m_rxBufferPeakMs.load(), totalDurationMs));
@@ -985,7 +985,7 @@ void AudioEngine::resetReceivePresentationAudioBuffers()
     m_kiwiSdrRxBuffer.clear();
     m_kiwiSdrRxPackets.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
 
     const bool flexPrebuffer =
         m_flexReceivePresentationDelayMs.load(std::memory_order_relaxed) > 0;
@@ -2141,8 +2141,8 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         }
         trimRxSourceBuffers(sourceMaxBufBytes, RxDspSource::KiwiSdr, source.get());
     }
-    if (m_radeRxBuffer.size() > outputMaxBufBytes) {
-        m_radeRxBuffer.remove(0, m_radeRxBuffer.size() - outputMaxBufBytes);
+    if (m_decodedRxBuffer.size() > outputMaxBufBytes) {
+        m_decodedRxBuffer.remove(0, m_decodedRxBuffer.size() - outputMaxBufBytes);
     }
 
     if (playbackQueuedBytes > 0) {
@@ -2153,7 +2153,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         && m_kiwiSdrRxBuffer.isEmpty() && m_kiwiSdrRxPackets.empty()
         && m_rxOutputBuffer.isEmpty()
         && m_kiwiSdrOutputBuffer.isEmpty()
-        && m_radeRxBuffer.isEmpty()
+        && m_decodedRxBuffer.isEmpty()
         && !anyExternalKiwiBufferQueued()) {
         if (anyKiwiAudio) {
             m_kiwiSdrPrebuffering.store(true, std::memory_order_relaxed);
@@ -2229,7 +2229,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     // (e.g. after screensaver/idle on Windows with USB audio). (#1361)
     if (m_audioSink && freeBytes == 0 && (!m_rxBuffer.isEmpty()
                            || !m_rxPackets.empty()
-                           || !m_radeRxBuffer.isEmpty()
+                           || !m_decodedRxBuffer.isEmpty()
                            || !m_kiwiSdrRxBuffer.isEmpty()
                            || !m_kiwiSdrRxPackets.empty()
                            || !m_rxOutputBuffer.isEmpty()
@@ -2262,7 +2262,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         && m_rxBuffer.isEmpty()
         && m_rxPackets.empty()
         && m_rxOutputBuffer.isEmpty()
-        && m_radeRxBuffer.isEmpty()
+        && m_decodedRxBuffer.isEmpty()
         && m_kiwiSdrOutputBuffer.isEmpty()
         && m_kiwiSdrRxBuffer.isEmpty()
         && m_kiwiSdrRxPackets.empty()
@@ -2507,7 +2507,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     qsizetype len = (freeBytes / frameBytes) * frameBytes;
     len = std::min(len, std::max({m_rxOutputBuffer.size(),
                                   aggregateKiwiOutputBytes,
-                                  m_radeRxBuffer.size()}));
+                                  m_decodedRxBuffer.size()}));
     len = (len / frameBytes) * frameBytes;
     if (len > 0)
     {
@@ -2594,7 +2594,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                     source, sourceId, pcm, sampleRate);
             }
         };
-        if (m_radeRxBuffer.isEmpty() && aggregateKiwiOutputBytes <= 0) {
+        if (m_decodedRxBuffer.isEmpty() && aggregateKiwiOutputBytes <= 0) {
             // Fast path: no decoded overlay active -- write the
             // already-processed RX output directly.
             chunk = m_rxOutputBuffer.left(len);
@@ -2602,7 +2602,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
             applyFlexTxGate(chunk);
             emitOutputSource(QStringLiteral("flex"), QString(), chunk,
                              presentationPausedForTx);
-        } else if (m_rxOutputBuffer.isEmpty() && m_radeRxBuffer.isEmpty()
+        } else if (m_rxOutputBuffer.isEmpty() && m_decodedRxBuffer.isEmpty()
                    && kiwiOutputBytes > 0 && externalKiwiOutputBytes <= 0) {
             // Fast path: only Kiwi decoded audio is active.
             chunk = m_kiwiSdrOutputBuffer.left(len);
@@ -2611,7 +2611,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                              presentationPausedForTx);
         } else {
             // Mix path: add post-DSP Flex, every post-DSP Kiwi stream,
-            // and decoded RADE sample-wise at the output device rate.
+            // and decoded overlay audio sample-wise at the output device rate.
             chunk = QByteArray(len, '\0');
             auto* out = reinterpret_cast<float*>(chunk.data());
             int activeOutputSources = 0;
@@ -2742,20 +2742,20 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                                  sourceChunk, !gateOpen);
             }
 
-            const qsizetype radeTake = (std::min(len, m_radeRxBuffer.size()) / floatBytes) * floatBytes;
-            if (radeTake > 0) {
-                const auto* rade = reinterpret_cast<const float*>(m_radeRxBuffer.constData());
-                const qsizetype radeSamples = radeTake / floatBytes;
+            const qsizetype decodedTake = (std::min(len, m_decodedRxBuffer.size()) / floatBytes) * floatBytes;
+            if (decodedTake > 0) {
+                const auto* decoded = reinterpret_cast<const float*>(m_decodedRxBuffer.constData());
+                const qsizetype decodedSamples = decodedTake / floatBytes;
                 bool sourceActive = false;
-                for (qsizetype i = 0; i < radeSamples; ++i) {
+                for (qsizetype i = 0; i < decodedSamples; ++i) {
                     sourceActive = sourceActive
-                        || std::fabs(rade[i]) > kOutputSilenceThreshold;
-                    out[i] += rade[i];
+                        || std::fabs(decoded[i]) > kOutputSilenceThreshold;
+                    out[i] += decoded[i];
                 }
                 if (sourceActive) {
                     ++activeOutputSources;
                 }
-                m_radeRxBuffer.remove(0, radeTake);
+                m_decodedRxBuffer.remove(0, decodedTake);
             }
 
             // Single gain/clamp pass after all sources are mixed. Use
@@ -4172,7 +4172,7 @@ bool AudioEngine::startRxStream()
     m_kiwiSdrRxPackets.clear();
     m_rxOutputBuffer.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
     for (const auto& source : m_externalKiwiSources) {
         if (!source) {
             continue;
@@ -4389,9 +4389,9 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
         m_rxResampler.reset();
         m_rxResamplerR.reset();
     }
-    if (m_radeRxResampler && static_cast<int>(m_radeRxResampler->dstRate()) != m_rxOutputRate.load()) {
-        m_radeRxResampler.reset();
-        m_radeRxResamplerR.reset();
+    if (m_decodedRxResampler && static_cast<int>(m_decodedRxResampler->dstRate()) != m_rxOutputRate.load()) {
+        m_decodedRxResampler.reset();
+        m_decodedRxResamplerR.reset();
     }
 
     // Guard against the audio backend silently stopping the sink after idle/sleep
@@ -4613,7 +4613,7 @@ void AudioEngine::stopRxStream()
     m_kiwiSdrRxPackets.clear();
     m_rxOutputBuffer.clear();
     m_kiwiSdrOutputBuffer.clear();
-    m_radeRxBuffer.clear();
+    m_decodedRxBuffer.clear();
     for (const auto& source : m_externalKiwiSources) {
         if (!source) {
             continue;
@@ -5200,9 +5200,9 @@ void AudioEngine::setRxDeviceRate(int rate)
     m_rxOutputBuffer.clear();
     m_rxResampler.reset();
     m_rxResamplerR.reset();
-    m_radeRxBuffer.clear();
-    m_radeRxResampler.reset();
-    m_radeRxResamplerR.reset();
+    m_decodedRxBuffer.clear();
+    m_decodedRxResampler.reset();
+    m_decodedRxResamplerR.reset();
     m_kiwiSdrOutputBuffer.clear();
     m_kiwiSdrRxResampler.reset();
     m_kiwiSdrRxResamplerR.reset();
@@ -10508,8 +10508,8 @@ void AudioEngine::setRadeMode(bool on)
     if (on) {
         // Voice no longer advances RADE's 24 kHz SRC, so discard its history on the audio
         // thread between callbacks, keeping setRadeMode() synchronous. Best-effort only:
-        // never return early on failure, or m_radeMode would disagree with the
-        // DIGU/dax=1 setup activateRADE() continues with, keying up with no waveform.
+        // never return early on failure, or m_radeMode would disagree with
+        // RadeV2Controller, which would key up with no microphone audio.
         QThread* const ownerThread = thread();
         if (ownerThread && ownerThread != QThread::currentThread()) {
             if (!ownerThread->isRunning()) {
@@ -10535,14 +10535,8 @@ void AudioEngine::setRadeMode(bool on)
         }
     }
     m_radeMode.store(on, std::memory_order_release);
-    // RADE TX: onTxAudioReady() emits txRawPcmReady and returns; RADEEngine encodes
-    // and sends via sendModemTxAudio() -> buildVitaTxPacket() -> dax_tx. The radio
-    // modulates dax_tx only when dax=1 (set by activateRADE() via DIGU/DIGL ->
-    // updateDaxTxMode()). Do NOT emit daxRouteRequested(0) here: dax=0 selects the
-    // physical mic and discards every dax_tx packet.
-    if (!on) {
-        m_radeRxBuffer.clear();
-    }
+    // While on, onTxAudioReady() emits txRawPcmReady and returns: RADEV2Engine
+    // encodes the microphone and the waveform stream carries it to the radio.
     clearTxAccumulators();
 }
 
@@ -10556,7 +10550,7 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     if (m_hostModulation) {
         // On a host-modulating radio three producers reach this arm: AX.25
         // packet, the client-side voice keyer (#6292) and TX playback of a
-        // receive recording (#5913). RADE never does (see activateRADE()).
+        // receive recording (#5913). RADE never does: RAD2 runs only on a Flex.
         // None gets client-side mic gain (an IC-9700 on LAN MOD input still
         // sets their level with the MIC slider, in the radio). The blocks
         // carry passesStrip false, so they bypass the strip and the
@@ -10567,7 +10561,7 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
         return;
     }
 
-    // The modem producers (AX.25, RADE, voice keyer, TX playback) are counted
+    // The modem producers (AX.25, voice keyer, TX playback) are counted
     // with the rest of the DAX path (#4640).
     if (!float32pcm.isEmpty()) { m_daxTxFeed.noteBlock(); }
     if (!m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
@@ -10614,9 +10608,9 @@ void AudioEngine::finishModemTxAudio(quint64 token, const TxCoordinator::Context
 
 void AudioEngine::setMicrophoneContext(const TxCoordinator::Context& context)
 {
-    // Deliberately unguarded, unlike setHostMicrophoneContext and
-    // setRawMicrophoneContext: this setter is also the teardown path, and an
-    // empty context is how a caller revokes authority. A permitsDispatch()
+    // Deliberately unguarded, unlike setHostMicrophoneContext: this setter is
+    // also the teardown path, and an empty context is how a caller revokes
+    // authority. A permitsDispatch()
     // check here would make revocation a silent no-op. selectTxContext()
     // re-validates on every block, so nothing downstream trusts this value.
     if (!m_microphoneContext.sameContext(context)) {
@@ -10644,9 +10638,8 @@ void AudioEngine::setHostMicrophoneContext(const TxCoordinator::Context& context
 
 void AudioEngine::setRawMicrophoneContext(const TxCoordinator::Context& context)
 {
-    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
-    }
+    // Unguarded for the same reason as setMicrophoneContext: an empty context
+    // revokes. The tap checks permitsDispatch() on every block.
     if (!m_rawMicrophoneContext.sameContext(context) && m_txResampler) {
         m_txResampler->reset();
     }
@@ -11231,15 +11224,15 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
 {
     if (!m_audioDevice || !m_audioDevice->isOpen()) return;
 
-    // Decoded overlay audio (RADE speech, C-QUAM stereo) has its own
-    // output-rate buffer, mixed with m_rxOutputBuffer by the drain timer.
+    // Decoded overlay audio (C-QUAM stereo) has its own output-rate buffer,
+    // mixed with m_rxOutputBuffer by the drain timer.
     // L and R are resampled separately: processStereoToStereo() downmixes,
     // which would collapse C-QUAM stereo to mono.
     const int outRate = m_rxOutputRate.load();
     if (outRate != DEFAULT_SAMPLE_RATE) {
-        if (!m_radeRxResampler || !m_radeRxResamplerR) {
-            m_radeRxResampler = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
-            m_radeRxResamplerR = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+        if (!m_decodedRxResampler || !m_decodedRxResamplerR) {
+            m_decodedRxResampler = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+            m_decodedRxResamplerR = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
         }
         const int frames = static_cast<int>(pcm.size() / (2 * static_cast<int>(sizeof(float))));
         if (frames <= 0) {
@@ -11252,8 +11245,8 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
             left[static_cast<size_t>(i)] = src[2 * i];
             right[static_cast<size_t>(i)] = src[2 * i + 1];
         }
-        const QByteArray outL = m_radeRxResampler->process(left.data(), frames);
-        const QByteArray outR = m_radeRxResamplerR->process(right.data(), frames);
+        const QByteArray outL = m_decodedRxResampler->process(left.data(), frames);
+        const QByteArray outR = m_decodedRxResamplerR->process(right.data(), frames);
         const qsizetype n = std::min(outL.size(), outR.size()) / static_cast<qsizetype>(sizeof(float));
         QByteArray stereo(n * 2 * static_cast<qsizetype>(sizeof(float)), Qt::Uninitialized);
         const auto* l = reinterpret_cast<const float*>(outL.constData());
@@ -11263,9 +11256,9 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
             dst[2 * i] = l[i];
             dst[2 * i + 1] = r[i];
         }
-        m_radeRxBuffer.append(stereo);
+        m_decodedRxBuffer.append(stereo);
     } else {
-        m_radeRxBuffer.append(pcm);
+        m_decodedRxBuffer.append(pcm);
     }
 }
 

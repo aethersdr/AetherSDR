@@ -14,6 +14,7 @@
 #include "StreamStatus.h"
 #include "AudioEngine.h"
 #include "AppSettings.h"
+#include "DigitalVoiceModeRegistry.h"
 #include <QScopeGuard>
 #include <QMutexLocker>
 #include "LogManager.h"
@@ -3067,27 +3068,34 @@ void TciServer::drainDeferredRoutingAndPtt()
     }
 }
 
+const SliceModel* TciServer::pttSliceSnapshot(TciClient* client, int trx) const
+{
+    const SliceModel* rxSlice = m_model ? sliceForTrxStrict(effectiveTrx(client, trx)) : nullptr;
+    if (!rxSlice) {
+        return nullptr;
+    }
+    // Resolve a copy so this snapshot does not change the live routing cache.
+    TciRoutingState route = m_routingState;
+    return m_model->slice(route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+}
+
 bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const
 {
     if (request.source == QStringLiteral("dax") || request.source == QStringLiteral("tci")) {
         return true;
     }
-    if (!request.source.isEmpty() || !m_model) {
-        return false;
-    }
-    const SliceModel* rxSlice = sliceForTrxStrict(effectiveTrx(client, request.trx));
-    if (!rxSlice) {
+    if (!request.source.isEmpty()) {
         return false;
     }
     // Classification belongs to the original input, before a route can wait.
-    // Resolve a copy so this snapshot does not change the live routing cache.
-    TciRoutingState route = m_routingState;
-    const SliceModel* txSlice = m_model->slice(
-        route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+    const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
     if (!txSlice) {
         return false;
     }
     const QString mode = txSlice->mode().trimmed().toUpper();
+    // RAD2 is left out on purpose: it sends the PC microphone, not a client's
+    // audio, so its trx is a plain key. A trx that names its own audio as the
+    // source is refused instead (see handleTrxRequest()).
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
         || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
@@ -3115,8 +3123,16 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
         // (an off released in handleTrxRequest()), or, in the Icom unkey
         // settle, the holder's own repeat, held only until the next unkey.
         m_model->noteTxKeyDownRefused(request);
-        m_model->requestProducerPttOff(request, wantsAudio ? TransmitModel::PttSource::Dax
-                                                        : TransmitModel::PttSource::TciHardware);
+        const TransmitModel::PttSource source = wantsAudio
+            ? TransmitModel::PttSource::Dax : TransmitModel::PttSource::TciHardware;
+        if (client->live()) {
+            m_model->requestProducerPttOff(request, source);
+        } else {
+            // A keyed client's repeated trx true can reach here after its socket
+            // closed, naming the key it holds. Losing the client is an abort, as
+            // in abortTciPtt(): no outro or end-of-over may delay the unkey.
+            m_model->abortProducerPtt(request, source);
+        }
     }
 }
 
@@ -3249,6 +3265,37 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         && !m_pendingTrxRequest->txRequest.sameRequest(txRequest)) {
         refuse();
         return;
+    }
+    // The client's audio cannot be sent here, and it would hold the microphone
+    // off: an over with no speech. Keying with the microphone instead would put
+    // the room on the air for a client that asked for its own audio. Before the
+    // DAX stream below, which a refused key must not create. A client that holds
+    // TCI PTT is answered below: refusing its repeat here would end its over.
+    if (request.transmitting && wantsAudio && m_tciPttClient != client) {
+        const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
+        if (txSlice
+            && DigitalVoiceModeRegistry::instance().sendsOnlyPcMicrophone(txSlice->mode())) {
+            const QString mode = txSlice->mode();
+            const QString name = clientDisplayName(client);
+            qCWarning(lcCat).noquote() << "TCI PTT: trx" << request.trx << "declined -" << mode
+                                       << "sends the PC microphone, and the client asked to send its own audio"
+                                       << QStringLiteral("peer=\"%1\"").arg(logFieldValue(name));
+            if (m_pendingTrxRequest && m_pendingTrxRequest->client == client) {
+                m_pendingTrxRequest.reset();
+            }
+            // As below for a radio keyed by something else: the reply states
+            // whether this receiver is on the air, not whether the key was taken.
+            const bool onAir = m_model->isRadioTransmitting()
+                && m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, request.trx);
+            retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
+            if (receiver) { emit clientAudioRefusedForMode(name, mode); }
+            return;
+        }
     }
     if (request.transmitting && wantsAudio) {
         if (m_model->backendCapabilities().hasDaxStreams && !daxPermit.permits()) {
@@ -6141,11 +6188,9 @@ void TciServer::prepareTxAudio()
     m_txAudioPrepared = true;
 
     // TCI always uses the radio-native DAX TX route (dax=1, int16 mono).
-    // The legacy DaxTxLowLatency AppSettings key is retired — its only
-    // real consumer was RADE mode, which now controls the route itself
-    // via AudioEngine::setRadeMode().  Leaving TCI's route here unconditional
-    // guarantees every WSJT-X / digital-mode client keeps the path that
-    // works on firmware v4.1.5.
+    // The legacy DaxTxLowLatency AppSettings key is retired. Leaving TCI's
+    // route here unconditional guarantees every WSJT-X / digital-mode client
+    // keeps the path that works on firmware v4.1.5.
     m_txUseRadioRoute = true;
     // TCI has its own TX gain (decoupled from DaxTxGain) so users who split
     // DAX and TCI routing get independent slider control.  On first read,
@@ -7770,7 +7815,7 @@ void TciServer::releaseDaxForTci()
 
     // Release TCI's hold on every channel. The centralized manager removes a
     // radio-side stream only when the LAST holder releases (after a grace
-    // window), so a channel the DAX bridge or RADE still uses survives — the
+    // window), so a channel the DAX bridge still uses survives — the
     // old "skip borrowed" bookkeeping, enforced structurally (#3305).
     if (m_model->panStream()) {
         m_model->panStream()->releaseAllDaxChannels(

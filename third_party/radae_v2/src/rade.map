@@ -1,0 +1,9 @@
+/* librade exports only rade's API (the functions its public headers mark
+   RADE_EXPORT, all named rade_*); everything else, including the private
+   copy of Opus linked into it, stays local. */
+{
+    global:
+        rade_*;
+    local:
+        *;
+};

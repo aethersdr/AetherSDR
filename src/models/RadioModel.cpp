@@ -925,6 +925,7 @@ void RadioModel::setupBackend(const QString& family)
         m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
     });
     wireBackendPcm();
+    wireBackendWaveformSessions();
 
     wireBackendReceiverState();
 
@@ -1286,7 +1287,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // Centralized DAX RX channel ownership (#3305): PanadapterStream decides
     // WHEN a dax_rx stream must exist (refcounted acquire/release from the
-    // bridge/TCI/RADE); RadioModel is the command plane that makes it so.
+    // bridge/TCI); RadioModel is the command plane that makes it so.
     if (m_panStream)
     connect(m_panStream, &PanadapterStream::daxStreamCreateNeeded,
             this, [this, generation](int ch) {
@@ -2234,6 +2235,15 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::sliceAdded, this, [this](SliceModel* slice) {
         connect(slice, &SliceModel::modeChanged, this, &RadioModel::updateTuneAvailability);
+        const auto cancelMovedKey = [this, slice] {
+            if (m_deferredKeyOn && (m_deferredKeyOn->slice != txSlice()
+                || (slice == m_deferredKeyOn->slice && (!slice->isTxSlice()
+                    || slice->mode() != QLatin1String("RAD2"))))) {
+                cancelLocalTransmit();
+            }
+        };
+        connect(slice, &SliceModel::txSliceChanged, this, cancelMovedKey);
+        connect(slice, &SliceModel::modeChanged, this, cancelMovedKey);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateTuneAvailability);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
@@ -2246,6 +2256,10 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::sliceRemoved, this, &RadioModel::updateAtuAvailability);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::updateAtuAvailability);
     qRegisterMetaType<PcmFrame>();
+    qRegisterMetaType<WaveformSessionEvent>();
+    qRegisterMetaType<WaveformRxBlock>();
+    qRegisterMetaType<WaveformTxState>();
+    qRegisterMetaType<WaveformAudioPath>();
     qRegisterMetaType<ParsedMessage>();
     qRegisterMetaType<FirmwareUpdateStatus>();
     qRegisterMetaType<TxBandDelta>();
@@ -3717,6 +3731,10 @@ void RadioModel::setPanTransmitInhibited(const QString& panId,
         return;
     }
     m_panTransmitInhibitReasons.insert(trimmedPanId, trimmedReason);
+    if (m_deferredKeyOn && m_deferredKeyOn->slice
+        && m_deferredKeyOn->slice->panId() == trimmedPanId) {
+        cancelLocalTransmit();
+    }
     emit panTransmitInhibitChanged(trimmedPanId);
     enforceTransmitInhibitForPan(trimmedPanId);
 }
@@ -3975,8 +3993,7 @@ QString RadioModel::localPttInterlockMessage(TransmitModel::PttSource source) co
                               || source == TransmitModel::PttSource::Dax
                               || source == TransmitModel::PttSource::Cat
                               || source == TransmitModel::PttSource::Wspr
-                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax())
-                              || s->sliceId() == m_digitalVoiceTxSliceId);
+                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax()));
     if (!nonVoiceSource
         && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
         return QStringLiteral("You cannot transmit voice in DIGU/DIGL mode.");
@@ -4018,7 +4035,8 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
     if (mode == QStringLiteral("LSB") || mode == QStringLiteral("DIGL")) {
         txLowMhz = carrierMhz - highHz / 1.0e6;
         txHighMhz = carrierMhz - lowHz / 1.0e6;
-    } else if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")) {
+    } else if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")
+               || mode == QStringLiteral("RAD2")) {
         txLowMhz = carrierMhz + lowHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
     } else if (mode == QStringLiteral("AM") || mode == QStringLiteral("SAM")) {
@@ -4045,6 +4063,9 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             const quint32 txOwner = *d.txClientHandle;
             m_txClientHandle = txOwner;
             m_txOwnedByUs = (txOwner == clientHandle() || txOwner == 0);
+            if (!m_txOwnedByUs && m_deferredKeyOn) {
+                cancelLocalTransmit();
+            }
         }
         // Interlock timing fields into TransmitModel (#498)
         applyBackendTransmitDelta(d.timing);
@@ -4058,6 +4079,7 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             m_lastInterlockSource = *d.source;
         }
 
+        bool keyNow = false;
         if (d.state) {
             const QString state = *d.state;
 
@@ -4078,6 +4100,10 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                 ? m_tuneStopAwaitingIdle : 0;
             emit radioTransmittingChanged(radioTx);
 
+            // If a held key-on goes out now, this READY ends the over before it.
+            const bool settled = state == QLatin1String("READY") || state == QLatin1String("RECEIVE");
+            keyNow = (settled || radioTx) && deferredKeyOnStands();
+
             // Hardware PTT (mic, ACC, RCA TXREQ) and VOX key the radio without
             // setTransmit(), so they count as owned-TX paths alongside CW key, CWX and tune
             // (#3861). SW source still requires m_txRequested, so a stale TRANSMITTING after
@@ -4086,8 +4112,11 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             const bool keepLocalTx = RadioStatusOwnership::interlockKeepsLocalTxOn(
                 m_txOwnedByUs, m_txRequested, m_cwKeyActive, m_cwxActive,
                 m_transmitModel.isTuning(), m_lastInterlockSource, m_transmitModel.voxEnable());
-            reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
-                                 [this](bool on) { emit txAudioGateChanged(on); });
+            if (!keyNow || !settled) {
+                reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
+                                     [this](bool on) { emit txAudioGateChanged(on); });
+            }
+            if (m_txOwnedByUs) { emit ownInterlockStateReported(state); }
 
             // Clear persisted PTT source once interlock confirms we're fully
             // out of TX, so a stale hardware-PTT source can't outlive the
@@ -4120,6 +4149,19 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                     }
                 }
             }
+        }
+        // After the READY above has cleared the notification state of the last over.
+        if (keyNow && deferredKeyOnStands()) {
+            const DeferredKeyOn key = *std::exchange(m_deferredKeyOn, std::nullopt);
+            armInterlockNotification(key.source);
+            m_backend->setKeying(true, key.operation, trackTxQueue(key.operation));
+        } else if (keyNow && m_deferredKeyOn && m_transmitModel.isTransmitting()) {
+            // A listener to the report above ended the wait. Transmit was left on for it.
+            m_deferredKeyOn.reset();
+            cancelLocalTransmit();
+        } else if (d.state && (m_radioTransmitting || radioReceivingForTransmitDax()
+                               || !m_transmitModel.isTransmitting())) {
+            m_deferredKeyOn.reset();
         }
         // A switch wired to the radio takes over from RTTY as any other transmit
         // control does. The radio itself transmits until it is released.
@@ -4190,8 +4232,7 @@ QString RadioModel::radioInterlockNotificationMessage(const QString& reason, con
                  || m_interlockNotificationSource == TransmitModel::PttSource::Cat
                  || m_interlockNotificationSource == TransmitModel::PttSource::Wspr
                  || (m_interlockNotificationSource == TransmitModel::PttSource::Mox
-                     && moxKeysRadioDax())
-                 || s->sliceId() == m_digitalVoiceTxSliceId);
+                     && moxKeysRadioDax()));
             if (!nonVoiceSource
                 && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
                 return withDebugName(
@@ -5908,11 +5949,28 @@ bool RadioModel::setProducerTransmit(const TxCoordinator::Request& request, bool
     return accepted;
 }
 
+QString RadioModel::micOnlyModeRefusal() const
+{
+    const SliceModel* slice = txSlice();
+    if (!slice || !DigitalVoiceModeRegistry::instance().sendsOnlyPcMicrophone(slice->mode())) {
+        return {};
+    }
+    return tr("%1 sends only the microphone. To send other audio, choose another mode.")
+        .arg(slice->mode());
+}
+
 bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
                                 const TxCoordinator::Request* request, bool alreadyClosing)
 {
     if (QThread::currentThread() != thread()) {
         return false;
+    }
+    if (tx && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr)) {
+        // A recording, packet or a program's audio would be replaced by the room.
+        if (const QString why = micOnlyModeRefusal(); !why.isEmpty()) {
+            emitInterlockNotification(why, QStringLiteral("mic-only-mode"), txSlice()->panId());
+            return false;
+        }
     }
     // Only producers that feed this client's own dax_tx stream wait for it.
     // CAT keys without supplying audio. With radio DAX enabled, the selected
@@ -6073,7 +6131,12 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         || (tx ? !operation.permitsDispatch(txMonotonicMs()) : !cleanup.permitsCleanup())) {
         return false;
     }
-    if (m_backend) {
+    m_deferredKeyOn.reset();
+    if (m_backend && tx && m_txOwnedByUs && isRadioUnkeying() && !micOnlyModeRefusal().isEmpty()) {
+        // Keyed now, a FLEX-8400 takes the audio but stays in UNKEY_REQUESTED, so nothing
+        // could tell this over from the last. It is READY within about 80 ms.
+        m_deferredKeyOn = DeferredKeyOn{txSlice(), txMonotonicMs() + 1000, operation, commandEpoch, source};
+    } else if (m_backend) {
         if (request && !tx) {
             // A short queued on/off retains this producer's authority until
             // its own unkey has been consumed, even while another activity
@@ -6093,6 +6156,24 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         publishCommandedBackendTransmitEdge(tx);
     }
     return true;
+}
+
+bool RadioModel::ownedHardwarePtt() const
+{
+    return m_txOwnedByUs && RadioStatusOwnership::interlockHasHardwarePtt(m_lastInterlockSource);
+}
+
+// A release, a stop or a newer command ends the wait. So does what would refuse the key now.
+bool RadioModel::deferredKeyOnStands() const
+{
+    return m_deferredKeyOn && m_deferredKeyOn->slice && m_deferredKeyOn->slice == txSlice()
+        && txMonotonicMs() < m_deferredKeyOn->expiresMs
+        && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
+        && m_backend && m_txOwnedByUs && m_transmitModel.isTransmitting()
+        && m_deferredKeyOn->operation.permitsDispatch(txMonotonicMs())
+        && !micOnlyModeRefusal().isEmpty()
+        && localPttInterlockMessage(m_deferredKeyOn->source).isEmpty()
+        && firstKeyObjection().isEmpty();
 }
 
 void RadioModel::publishCommandedBackendTransmitEdge(bool tx)
@@ -6187,11 +6268,6 @@ void RadioModel::updateOperatorTransmit()
     emit operatorTransmitChanged(op);
 }
 
-void RadioModel::setDigitalVoiceTxSlice(int sliceId)
-{
-    m_digitalVoiceTxSliceId = sliceId;
-}
-
 void RadioModel::scheduleDStarRuntimeConfiguration()
 {
     m_dstarRuntimeConfigurationPending = true;
@@ -6210,16 +6286,13 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
     const DigitalVoiceWaveformProcess& process =
         DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()
-        || activeMode.value() != DigitalVoiceModeId::DStar) {
+        || !process.registrationVerified()) {
         return;
     }
 
-    const int sliceId = DigitalVoiceModeRegistry::instance().activeSliceId();
+    const int sliceId =
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     if (sliceId < 0) {
         return;
     }
@@ -6247,21 +6320,20 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
 void RadioModel::syncDigitalVoiceTxSelection(bool force)
 {
+    // tx_select is the D-STAR helper's command: only a D-STAR slice sends it,
+    // never one RAD2 holds while the helper happens to be running.
     DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (!isConnected()
         || process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()) {
+        || !process.registrationVerified()) {
         m_lastDigitalVoiceTxSelectionKey.clear();
         return;
     }
 
     const DigitalVoiceModeDescriptor& descriptor =
-        DigitalVoiceModeRegistry::descriptor(activeMode.value());
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar);
     const int controlledSliceId =
-        DigitalVoiceModeRegistry::instance().activeSliceId();
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     SliceModel* commandSlice = controlledSliceId >= 0
         ? slice(controlledSliceId)
         : nullptr;
@@ -9245,7 +9317,6 @@ void RadioModel::onDisconnected()
     m_lastInterlockNotificationMs = 0;
     m_interlockNotificationArmedUntilMs = 0;
     m_interlockNotificationSource = TransmitModel::PttSource::Mox;
-    m_digitalVoiceTxSliceId = -1;
     m_lastDigitalVoiceTxSelectionKey.clear();
     if (m_txAudioGate) {
         m_txAudioGate = false;
@@ -11705,6 +11776,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     m_panStream = panStream;
     m_family = family;
     wireBackendPcm();
+    wireBackendWaveformSessions();
     wireBackendReceiverState();
     wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
@@ -13489,6 +13561,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxRestorePending = false;
     m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
+    m_deferredKeyOn.reset();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
 }
