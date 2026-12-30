@@ -162,7 +162,7 @@ void WfmDemodulator::stop()
     if (m_iqSource) { m_iqSource->stop(); delete m_iqSource; m_iqSource = nullptr; }
     if (m_iqDevice) { m_iqDevice->close(); delete m_iqDevice; m_iqDevice = nullptr; }
     if (m_daxIq) {
-        if (!m_usingDaxCapture && ownsIqRoute()) {
+        if (!m_usingDaxCapture && m_daxIq->streamRevision(DAX_CHANNEL) == m_iqRevision) {
             m_daxIq->removeStream(DAX_CHANNEL);
         }
         disconnect(m_daxIq.data(), nullptr, this, nullptr);
@@ -214,7 +214,10 @@ bool WfmDemodulator::ownsIqRoute() const
 
 void WfmDemodulator::onStreamChanged(int channel)
 {
-    if (!ownsIqRoute()) { return; }
+    if (!m_daxIq || m_daxIq->streamRevision(DAX_CHANNEL) != m_iqRevision) { return; }
+    bool valid = false;
+    const quint32 pan = m_daxIq->stream(DAX_CHANNEL).panId.toUInt(&valid, 16);
+    if (!ownsIqRoute() && (!valid || pan != 0)) { return; }
     const auto& s = m_daxIq->stream(DAX_CHANNEL);
     if (channel != DAX_CHANNEL || m_panSent || m_panId.isEmpty()) return;
     if (!s.exists || s.streamId == 0) return;

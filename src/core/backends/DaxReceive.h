@@ -67,6 +67,7 @@ public:
     virtual void unregisterDaxStream(quint32 streamId) = 0;
     virtual void registerIqStream(quint32 streamId, int channel, const QString& pan, int rate) = 0;
     virtual void unregisterIqStream(quint32 streamId) = 0;
+    virtual bool currentDaxRemoval(quint32 id, quint64 session) const = 0;
     virtual bool currentDaxCommand(int channel, quint64 ticket) const = 0;
     virtual quint64 pcmBlocks() const = 0;
     virtual quint64 iqBlocks() const = 0;

@@ -10,6 +10,8 @@
 #include <QStringList>
 
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QtEndian>
 #include <QVector>
 #include <algorithm>
@@ -211,6 +213,24 @@ void daxSubscriberLifetime()
     source.acquireDaxChannel(1, DaxConsumer::Bridge);
     source.releaseDaxChannel(1, DaxConsumer::Bridge);
     check(creates == 2 && removes == 0, "passive stream is shared without another create");
+
+    QEventLoop grace;
+    quint64 session = 0;
+    QObject::connect(&stream, &PanadapterStream::daxStreamRemoveNeeded, &grace,
+        [&](quint32, int channel, quint64 token) {
+            session = token;
+            source.acquireDaxChannel(channel, DaxConsumer::Bridge);
+            grace.quit();
+        });
+    source.acquireDaxChannel(3, DaxConsumer::Bridge);
+    source.registerDaxStream(kStream + 3, 3);
+    source.releaseDaxChannel(3, DaxConsumer::Bridge);
+    QTimer::singleShot(3000, &grace, &QEventLoop::quit);
+    grace.exec();
+    check(session && source.currentDaxRemoval(kStream + 3, session),
+          "reacquire does not suppress removal of the retired stream");
+    stream.resetDaxChannelsForDisconnect();
+    check(!source.currentDaxRemoval(kStream + 3, session), "disconnect invalidates queued removal");
 
     int pcmCount = 0;
     source.subscribePcm(&first, [&](int, const PcmFrame&) { ++pcmCount; });

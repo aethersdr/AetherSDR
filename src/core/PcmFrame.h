@@ -101,6 +101,7 @@ public:
     }
     qint64 producedNs() const { return m_producedNs; }
     quint64 firstSample() const { return m_firstSample; }
+    void markDiscontinuity() { m_discontinuity = true; }
     bool discontinuity() const { return m_discontinuity; }
     // Wall clock (ms since the epoch, UTC) when the producer handed the frame over, after the
     // radio and the network. It is the arrival time of the frame's LAST sample, not a capture

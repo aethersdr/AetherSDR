@@ -1299,7 +1299,7 @@ void RadioModel::setupBackend(const QString& family)
                 });
         }, [this, generation](quint32 id, int ch, quint64 ticket) {
             if (generation == m_backendReceiverGeneration && m_daxReceive && isConnected()
-                && m_daxReceive->currentDaxCommand(ch, ticket)) {
+                && m_daxReceive->currentDaxRemoval(id, ticket)) {
                 requestAudioStream({AudioStreamKind::DaxReceive, AudioStreamAction::Remove, id, ch});
             }
         }, [this, generation](int ch, quint32 id) {

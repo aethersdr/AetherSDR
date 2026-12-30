@@ -147,6 +147,28 @@ public:
         return spared;
     }
 
+    static bool releaseAfterPanChange(RadioModel& model, const quint32& lastId, const QString& pan)
+    {
+        TciServer server(&model);
+        DaxIqModel& iq = model.daxIqModel();
+        server.wireSlice(0, model.slice(0));
+        if (!server.ensureIqStream(0)) { return false; }
+        const quint32 id = lastId;
+        iq.applyStreamDelta(iqStatus(id, {{"daxiq_channel", "1"}, {"pan", "0x40000001"}}));
+        if (!server.ownsIqChannel(1)) { return false; }
+        iq.applyStreamDelta(iqStatus(id, {{"pan", pan}}));
+        if (server.ownsIqChannel(1)) { return false; }
+        QSignalSpy requests(&iq, &DaxIqModel::controlRequested);
+        server.releaseIqChannel(1);
+        bool removed = false;
+        for (const QList<QVariant>& args : requests) {
+            const auto request = qvariant_cast<AudioStreamRequest>(args.first());
+            removed |= request.action == AudioStreamAction::Remove && request.streamId == id;
+        }
+        iq.handleStreamRemoved(id);
+        return removed && server.ensureIqStream(0) && lastId != id;
+    }
+
     static bool rateReplacement(RadioModel& model, const std::function<void(const QString&)>& changeModel)
     {
         TciServer server(&model);
@@ -397,6 +419,12 @@ int main(int argc, char** argv)
         source->model = name;
     }),
           "a closed pan's TCI IQ binding is dropped instead of blocking the channel");
+    for (const QString& pan : {QStringLiteral("0x0"), QStringLiteral("0x40000002")}) {
+        iq.handleDisconnect();
+        check(TciServerReviewTest::releaseAfterPanChange(model, source->nextId, pan),
+              "TCI rejects mismatched IQ delivery but releases and restarts its allocation");
+    }
+    iq.handleDisconnect();
     check(TciServerReviewTest::releaseBeforeStatusSparesLaterStream(model),
           "a TCI IQ release before the create status spares a later DAX IQ applet stream");
     iq.handleDisconnect();

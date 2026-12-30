@@ -7493,7 +7493,8 @@ void TciServer::releaseIqChannel(int channel)
     if (!m_model || !m_tciIqChannels.contains(channel)) {
         return;  // not ours to remove
     }
-    const bool current = ownsIqChannel(channel);
+    const bool matchesPan = ownsIqChannel(channel);
+    const bool current = m_iqRevisions.contains(channel);
     const quint64 revision = m_iqRevisions.take(channel);
     const QString panId = m_iqPanChannel.key(channel, QString());
     m_tciIqChannels.remove(channel);
@@ -7501,7 +7502,7 @@ void TciServer::releaseIqChannel(int channel)
     // A late stop must never clear the replacement owner's pan or stream.
     if (current) {
         auto* pan = m_model->panadapter(panId);
-        if (pan && (pan->daxiqChannel() == channel || !pan->daxiqChannel())) {
+        if (matchesPan && pan && (pan->daxiqChannel() == channel || !pan->daxiqChannel())) {
             m_model->requestPanIqBinding(pan, 0);
         }
         if (m_model && m_model->daxIqModel().streamRevision(channel) == revision) {

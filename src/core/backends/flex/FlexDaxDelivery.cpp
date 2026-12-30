@@ -12,6 +12,16 @@
 namespace AetherSDR {
 namespace {
 
+// Signal-only sender with no event affinity. Qt owns the queued call on
+// the receiver, so neither worker shutdown nor disconnect needs a final event.
+class DaxWake final : public QObject {
+    Q_OBJECT
+public:
+    DaxWake() { moveToThread(nullptr); }
+signals:
+    void ready();
+};
+
 // One wake per subscriber, before the first thread hop. Detached blocks still
 // carry their revocation witness. A stalled pipe does not back up TCI or PCM.
 template<class Frame>
@@ -32,25 +42,25 @@ class Inbox final : public std::enable_shared_from_this<Inbox<Frame>> {
     bool m_posted{};
     std::array<bool, 8> m_gap{};
     QPointer<QObject> m_target;
-    // The connection owns this inbox. Its independent wake context can
-    // outlive a receiver being destroyed concurrently with a UDP callback.
-    std::shared_ptr<QObject> m_wake{new QObject, [](QObject* wake) { wake->deleteLater(); }};
+    DaxWake m_wake;
     std::function<void(int, const Frame&)> m_sink;
     std::shared_ptr<std::atomic<quint64>> m_drops;
 
-    void wake()
+public:
+    void bindWake()
     {
-        QMetaObject::invokeMethod(m_wake.get(), [weak = this->weak_from_this()] {
+        QObject::connect(&m_wake, &DaxWake::ready, m_target.data(), [weak = this->weak_from_this()] {
             // A callback can disconnect itself. Drop the strong reference
             // between blocks so its queued tail cannot run after disconnect.
             for (int i = 0; i < kBatch; ++i) {
                 auto inbox = weak.lock();
                 if (!inbox || !inbox->drainOne()) { return; }
             }
-            if (auto inbox = weak.lock()) { inbox->wake(); }
+            if (auto inbox = weak.lock()) { emit inbox->m_wake.ready(); }
         }, Qt::QueuedConnection);
     }
 
+private:
     void discard()
     {
         const Block& block = m_blocks.front();
@@ -78,6 +88,8 @@ class Inbox final : public std::enable_shared_from_this<Inbox<Frame>> {
         m_bytes -= block.bytes;
         if constexpr (std::is_same_v<Frame, DaxIqFrame>) {
             block.frame.discontinuity |= std::exchange(m_gap[block.channel - 1], false);
+        } else if (std::exchange(m_gap[block.channel - 1], false)) {
+            block.frame.markDiscontinuity();
         }
         lock.unlock();
         if (m_target && block.frame.current()) { m_sink(block.channel, block.frame); }
@@ -89,7 +101,7 @@ public:
           std::shared_ptr<std::atomic<quint64>> drops)
         : m_target(target), m_sink(std::move(sink)), m_drops(std::move(drops))
     {
-        m_wake->moveToThread(target->thread());
+
     }
 
     void push(int channel, const Frame& frame, qint64 produced, qsizetype bytes)
@@ -106,7 +118,7 @@ public:
         m_bytes += bytes;
         if (!std::exchange(m_posted, true)) {
             lock.unlock();
-            wake();
+            emit m_wake.ready();
         }
     }
 };
@@ -116,6 +128,7 @@ public:
 QMetaObject::Connection PanadapterStream::subscribePcm(QObject* context, PcmSink sink)
 {
     auto inbox = std::make_shared<Inbox<PcmFrame>>(context, std::move(sink), m_deliveryDrops);
+    inbox->bindWake();
     return bindPcmQueue(context, [inbox](int channel, const PcmFrame& frame) {
         inbox->push(channel, frame, frame.producedNs(), frame.samples().capacity() * sizeof(float));
     });
@@ -130,6 +143,7 @@ QMetaObject::Connection PanadapterStream::subscribeIq(QObject* context, IqSink s
 {
     auto inbox = std::make_shared<Inbox<DaxIqFrame>>(context,
         [sink = std::move(sink)](int, const DaxIqFrame& frame) { sink(frame); }, m_deliveryDrops);
+    inbox->bindWake();
     return connect(this, &PanadapterStream::iqDataReady, context, [inbox](const DaxIqFrame& frame) {
         inbox->push(frame.channel, frame, frame.producedNs, frame.samples.capacity() * sizeof(float));
     }, Qt::DirectConnection);
@@ -145,3 +159,5 @@ void PanadapterStream::bindControl(QObject* context, std::function<void(int, qui
 }
 
 } // namespace AetherSDR
+
+#include "FlexDaxDelivery.moc"

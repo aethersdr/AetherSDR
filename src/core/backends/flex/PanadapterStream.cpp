@@ -346,6 +346,12 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     // above the guard revoked every queued frame and reset continuity on a
     // stream that then kept running unchanged.
     restartSpeakerBinding();
+    {
+        QMutexLocker lock(&m_streamMutex);
+        m_daxPcm.clear();
+        for (auto& route : m_daxRoutes) { route = ++m_daxRouteGeneration; }
+        for (auto& route : m_iqStreamIds) { route.retire(); }
+    }
     if (m_receiveData) { m_receiveData->rebind(); }
     if (m_rxReorderTimer) { m_rxReorderTimer->stop(); }
     restartAllStreamSequences();
@@ -2330,6 +2336,12 @@ void PanadapterStream::releaseDaxChannel(int channel, DaxConsumer who, const QOb
     }
 }
 
+bool PanadapterStream::currentDaxRemoval(quint32 id, quint64 session) const
+{
+    QMutexLocker lock(&m_streamMutex);
+    return session == m_daxSession && !m_daxStreamIds.contains(id);
+}
+
 bool PanadapterStream::currentDaxCommand(int channel, quint64 ticket) const
 {
     QMutexLocker lock(&m_streamMutex);
@@ -2429,6 +2441,7 @@ void PanadapterStream::resetDaxChannelsForDisconnect()
     // generation via the counter so in-flight deferred lambdas expire.
     ++m_daxGenCounter;
     m_daxChannelStates.clear();
+    ++m_daxSession;
     m_daxCommands.fill(0);
     qCDebug(lcVita49) << "PanadapterStream: DAX channel ownership reset for disconnect";
 }
@@ -2453,7 +2466,7 @@ void PanadapterStream::scheduleDaxRemovalLocked(int channel)
             if (!it->holders.isEmpty()) return;           // re-acquired
             removeId = it->streamId;
             if (!removeId || m_daxStreamIds.value(removeId) != channel) { return; }
-            ticket = m_daxCommands[channel - 1] = ++m_daxCommandSerial;
+            ticket = m_daxSession;
             m_daxChannelStates.erase(it);
             m_daxPcm.erase(removeId);
             m_daxStreamIds.remove(removeId);

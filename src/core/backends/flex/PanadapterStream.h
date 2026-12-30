@@ -156,6 +156,7 @@ public:
     void bindControl(QObject* context, std::function<void(int, quint64)> create,
                      std::function<void(quint32, int, quint64)> remove,
                      std::function<void(int, quint32)> retired) override;
+    bool currentDaxRemoval(quint32 id, quint64 session) const override;
     bool currentDaxCommand(int channel, quint64 ticket) const override;
     quint64 pcmBlocks() const override { return m_pcmBlocks.load(); }
     quint64 iqBlocks() const override { return m_iqBlocks.load(); }
@@ -521,6 +522,7 @@ private:
     };
     QHash<int, DaxChannelState> m_daxChannelStates;
     // Unlike a grace timer, an outstanding create survives a second holder.
+    quint64 m_daxSession{1};
     std::array<quint64, 8> m_daxCommands{};
     quint64 m_daxCommandSerial{};
     std::atomic<quint64> m_pcmBlocks{};
