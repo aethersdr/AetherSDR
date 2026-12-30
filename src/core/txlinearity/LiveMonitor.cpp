@@ -7,11 +7,6 @@
 #include <cmath>
 
 namespace AetherSDR::txlin {
-namespace {
-constexpr int kAudioRate = 24000;
-constexpr float kRail = 0.999f;
-constexpr int kRailRun = 3;   // consecutive full-scale samples: a flat top
-}  // namespace
 
 LiveMonitor::LiveMonitor(QObject* parent) : QObject(parent)
 {
@@ -24,23 +19,12 @@ LiveMonitor::~LiveMonitor()
     setRunning(false);
 }
 
-void LiveMonitor::setAudioTap(std::shared_ptr<TxAudioTap> tap)
-{
-    const bool wasRunning = m_running;
-    setRunning(false);
-    m_tap = std::move(tap);
-    setRunning(wasRunning);
-}
-
 void LiveMonitor::setRunning(bool on)
 {
     if (on == m_running) {
         return;
     }
     m_running = on;
-    if (m_tap) {
-        m_tap->setEnabled(on && m_wanted.source == LiveSource::AetherTxOutput);
-    }
     if (m_stepped) {
         m_config = m_wanted;
         return;
@@ -76,9 +60,6 @@ void LiveMonitor::setRunning(bool on)
 void LiveMonitor::setConfig(const LiveConfig& config)
 {
     m_wanted = config;
-    if (m_tap) {
-        m_tap->setEnabled(m_running && config.source == LiveSource::AetherTxOutput);
-    }
     if (!m_running) {
         return;   // taken over by the next start
     }
@@ -135,34 +116,13 @@ void LiveMonitor::drainIq(qint64 nowMs)
     }
 }
 
-void LiveMonitor::drainAudio(qint64 nowMs)
-{
-    if (!m_tap || m_config.source != LiveSource::AetherTxOutput) {
-        return;
-    }
-    m_audio.resize(4096);
-    while (const std::size_t count = m_tap->pop(m_audio.data(), m_audio.size())) {
-        const std::span<const float> audio(m_audio.data(), count);
-        for (float s : audio) {
-            m_railRun = std::abs(s) >= kRail ? m_railRun + 1 : 0;
-            if (m_railRun == kRailRun) {
-                m_analyzer.noteClipping(nowMs);
-            }
-        }
-        m_analytic.process(audio, m_samples);
-        m_analyzer.push(m_samples, nowMs);
-    }
-}
-
 void LiveMonitor::tick(qint64 nowEpochMs, double elapsedSec)
 {
     LiveConfig config = m_config;
-    config.sampleRateHz = config.source == LiveSource::AetherTxOutput ? double(kAudioRate)
-                                                                      : double(m_iqRate);
+    config.sampleRateHz = double(m_iqRate);
     m_analyzer.configure(config);
     m_analyzer.setKeyed(m_keyed.load());
     drainIq(nowEpochMs);
-    drainAudio(nowEpochMs);
     auto snapshot = std::make_shared<LiveSnapshot>();
     m_analyzer.snapshot(nowEpochMs, elapsedSec, *snapshot);
     m_transforms.store(m_analyzer.transforms());

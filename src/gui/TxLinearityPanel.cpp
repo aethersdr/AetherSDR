@@ -487,9 +487,6 @@ void TxLinearityPanel::updateFigures()
     if (!s.reason.empty() && !(s.state == txlin::LiveState::Collecting && !status.isEmpty())) {
         status += (status.isEmpty() ? QString() : QStringLiteral(". ")) + QString::fromStdString(s.reason);
     }
-    if (s.clipping) {
-        status += tr(". The audio is clipping");
-    }
     setSpoken(m_status, status);
 
     const QString none = QStringLiteral("--");

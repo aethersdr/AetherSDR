@@ -2,12 +2,10 @@
 // surroundings are known.
 #include "TxLinearityTestSignals.h"
 
-#include "core/txlinearity/AnalyticFilter.h"
 #include "core/txlinearity/LiveAnalyzer.h"
 #include "core/txlinearity/LiveMonitor.h"
 #include "core/txlinearity/ReferenceLimits.h"
 #include "core/txlinearity/TwoToneEnvelope.h"
-#include "core/txlinearity/TxAudioTap.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -292,42 +290,6 @@ void modes()
     near(d->snap.occupiedHz(), 495.0, 60.0, "digital occupied bandwidth");
 }
 
-void audioSource()
-{
-    constexpr double rate = 24000.0;
-    const std::size_t n = std::size_t(8.0 * rate);
-    const auto voice = voiceLike(n, rate, 300.0, 2700.0, 0.2, 51);
-    const auto run = [&](double clipAt) {
-        LiveConfig c;
-        c.source = LiveSource::AetherTxOutput;
-        c.sampleRateHz = rate;
-        c.passband = {LiveMode::Voice, 0.0, 100.0, 2900.0};
-        auto rig = std::make_unique<Rig>();
-        rig->analyzer.configure(c);
-        rig->analyzer.setKeyed(true);
-        AnalyticFilter filter;
-        std::vector<float> block(800);
-        std::vector<std::complex<float>> z;
-        for (std::size_t at = 0; at + block.size() <= n; at += block.size()) {
-            for (std::size_t i = 0; i < block.size(); ++i) {
-                const double s = std::clamp(voice[at + i].real(), -clipAt, clipAt);
-                block[i] = float(std::lround(s * 32767.0)) / 32768.0f;   // the app's 16-bit output
-            }
-            filter.process(block, z);
-            rig->analyzer.push(z, rig->now);
-            rig->now += 33;
-            rig->analyzer.snapshot(rig->now, 0.033, rig->snap);
-        }
-        return rig;
-    };
-    const auto clean = run(1.0);
-    check(clean->snap.state == LiveState::Valid && clean->snap.source == LiveSource::AetherTxOutput, "AetherTX's own output is measured");
-    near(clean->snap.occupiedHz(), 2376.0, 60.0, "audio occupied bandwidth");
-    check(clean->snap.upper.shoulderDb < -60.0, "a clean strip stays inside the filter");
-    const auto clipped = run(0.15);
-    check(clipped->snap.upper.shoulderDb > -45.0, "a clipped one does not");
-}
-
 void twoToneCurve()
 {
     const std::size_t n = 16384;
@@ -378,20 +340,6 @@ void limits()
     check(set(-37.0, -45.0, -55.0, true).verdict == Verdict::WithinLimits, "a floor below the limit does");
     r.clipped = true;
     check(set(-37.0, -45.0, -55.0).verdict == Verdict::None, "an overloaded receiver gives none");
-}
-
-void tap()
-{
-    TxAudioTap t;
-    const std::vector<std::int16_t> in(2 * 256, 16384);
-    std::vector<float> out(40000);
-    t.pushStereo(in.data(), 256);
-    check(t.pop(out.data(), out.size()) == 0, "a closed tap takes nothing");
-    t.setEnabled(true);
-    t.pushStereo(in.data(), 256);
-    check(t.pop(out.data(), out.size()) == 256 && out[0] == 0.5f, "an open tap delivers the samples");
-    for (int i = 0; i < 200; ++i) { t.pushStereo(in.data(), 256); }
-    check(t.dropped() == 200 - 128 && t.pop(out.data(), out.size()) == 32768, "a full tap drops, never waits");
 }
 
 void cost()
@@ -454,10 +402,8 @@ int main(int argc, char** argv)
     badInput();
     bursts();
     modes();
-    audioSource();
     twoToneCurve();
     limits();
-    tap();
     cost();
     std::printf("%s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;

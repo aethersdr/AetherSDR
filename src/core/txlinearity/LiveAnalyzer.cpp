@@ -22,8 +22,6 @@ constexpr double kSpeechRangeDb = 25.0;
 constexpr double kPauseRangeDb = 40.0;
 constexpr int kPauseDelayFrames = 5;     // unkeying is reported after RF stops
 constexpr int kPauseFramesNeeded = 8;
-constexpr double kAudioFloorPerBin = 1e-13;  // 16-bit rounding noise
-constexpr double kAudioGate = 1e-6;          // -60 dBFS
 constexpr double kEventRatio = 10.0;         // 10 dB over the average spill
 constexpr std::int64_t kEventMergeMs = 300;
 constexpr std::int64_t kEventHoldMs = 10000;
@@ -100,8 +98,7 @@ void LiveAnalyzer::allocate()
 
     // The outer 5 % of the capture is the radio's own filter skirt.
     const double usable = m_config.sampleRateHz * 0.45;
-    const double lowest = m_config.source == LiveSource::AetherTxOutput ? 0.0 : -usable;
-    m_regionLow = bin(std::max(lowest, m_config.passband.lowHz - kReachHz));
+    m_regionLow = bin(std::max(-usable, m_config.passband.lowHz - kReachHz));
     m_regionHigh = bin(std::min(usable, m_config.passband.highHz + kReachHz));
 
     const double center = 0.5 * (m_config.passband.lowHz + m_config.passband.highHz);
@@ -151,7 +148,7 @@ void LiveAnalyzer::resetMeasurement()
     m_peak = m_hopRawPeak = 0.0;
     m_hopPeak = m_hopSum = 0.0;
     m_hopCount = 0;
-    m_overloadUntilMs = m_clipUntilMs = 0;
+    m_overloadUntilMs = 0;
     m_zeroSec = 0.0;
     m_silentSec = 0.0;
     m_sinceEdgeSec = 0.0;
@@ -311,13 +308,6 @@ void LiveAnalyzer::push(std::span<const std::complex<float>> samples, std::int64
     m_mixer /= std::abs(m_mixer);
 }
 
-void LiveAnalyzer::noteClipping(std::int64_t nowMs)
-{
-    if (m_keyed) {
-        m_clipUntilMs = nowMs + kConditionHoldMs;
-    }
-}
-
 void LiveAnalyzer::processHop(std::int64_t nowMs)
 {
     m_peak = std::max(m_hopRawPeak, m_peak * fromDb(-20.0 * hopSeconds()));
@@ -352,26 +342,25 @@ void LiveAnalyzer::processFrame(std::int64_t nowMs)
 {
     const std::vector<double>& power = transform(m_frame);
     const LivePassband& pass = m_config.passband;
-    const bool audio = m_config.source == LiveSource::AetherTxOutput;
     const Baseline* base = activeBaseline();
 
     const double inBand = bandPower(power, pass.lowHz, pass.highHz);
     double gate = inBand;
     double gateFloor = base ? bandPower(base->mean, pass.lowHz, pass.highHz) : 0.0;
-    if (pass.mode == LiveMode::Am && !audio) {
+    if (pass.mode == LiveMode::Am) {
         gate = bandPower(power, pass.lowHz, pass.carrierHz - kCarrierNotchHz)
             + bandPower(power, pass.carrierHz + kCarrierNotchHz, pass.highHz);
     }
     m_gateLevel = std::max(gate, m_gateLevel * fromDb(-2.0 * hopSeconds()));
 
-    const bool present = audio ? gate > kAudioGate : gate > 100.0 * gateFloor;
+    const bool present = gate > 100.0 * gateFloor;
     const bool speech = present && gate > 0.0 && gate >= m_gateLevel * fromDb(-kSpeechRangeDb);
 
     std::copy(power.begin() + m_regionLow, power.begin() + m_regionHigh + 1,
               m_latest.begin() + m_regionLow);
 
     if (!speech) {
-        if (!audio && m_speechFrames > 0 && gate < m_gateLevel * fromDb(-kPauseRangeDb)) {
+        if (m_speechFrames > 0 && gate < m_gateLevel * fromDb(-kPauseRangeDb)) {
             // What is left inside the filter is the operator's own (an AM
             // carrier, breath), so only the noise there belongs to the port.
             std::vector<double> pause = power;
@@ -416,13 +405,12 @@ void LiveAnalyzer::noteSplatter(bool upper, double spill, double reference, cons
                                 double lowHz, double highHz, double averageSpill,
                                 std::int64_t nowMs)
 {
-    const bool audio = m_config.source == LiveSource::AetherTxOutput;
     if (nowMs < m_overloadUntilMs
         || double(m_speechFrames) * hopSeconds() < kNeededSpeechSec || reference <= 0.0
-        || (!base && !audio)) {
+        || !base) {
         return;
     }
-    const double floorPower = base ? bandPower(base->peak, lowHz, highHz) : kAudioFloorPerBin * 300.0;
+    const double floorPower = bandPower(base->peak, lowHz, highHz);
     if (spill < kEventRatio * averageSpill || spill < kEventRatio * floorPower) {
         return;
     }
@@ -573,24 +561,15 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
         return;
     }
     const LivePassband& pass = m_config.passband;
-    const bool audio = m_config.source == LiveSource::AetherTxOutput;
     out.filterLowHz = pass.lowHz - pass.carrierHz;
     out.filterHighHz = pass.highHz - pass.carrierHz;
     out.speechSeconds = double(m_speechFrames) * hopSeconds();
     out.peakDbfs = toDb(m_peak);
-    out.clipping = audio && m_keyed && nowMs < m_clipUntilMs;
 
     std::erase_if(m_events, [&](const SplatterEvent& e) { return nowMs - e.atMs > kEventHoldMs; });
     out.events = m_events;
 
-    Baseline audioFloor;
     const Baseline* base = activeBaseline();
-    if (audio) {
-        audioFloor.mean.assign(std::size_t(m_fftSize), kAudioFloorPerBin);
-        audioFloor.peak = audioFloor.mean;
-        audioFloor.frames = 1;
-        base = &audioFloor;
-    }
 
     // Reference: the strongest 100 Hz of the passband. Before there is an
     // average, the newest frame sets the scale so the picture can move.
@@ -651,15 +630,13 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
         : 0.0;
     if (m_keyed && m_silentSec >= 0.5) {
         out.state = LiveState::NoSignal;
-        out.reason = audio ? "No audio is leaving AetherTX. Another program may be supplying the transmit audio"
-                           : "The feedback stream has stopped arriving";
+        out.reason = "The feedback stream has stopped arriving";
         return;
     }
     if (m_keyed && m_zeroSec >= 0.5) {
         out.state = LiveState::NoSignal;
-        out.reason = audio ? "No audio is leaving AetherTX"
-                           : "The feedback receiver delivers only zeros while you transmit. This radio "
-                             "may mute that port on transmit: choose another receiver";
+        out.reason = "The feedback receiver delivers only zeros while you transmit. This radio "
+                     "may mute that port on transmit: choose another receiver";
         return;
     }
     if (m_keyed && nowMs < m_overloadUntilMs) {
@@ -671,7 +648,7 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
     if (!enough) {
         out.state = m_keyed ? LiveState::Collecting : LiveState::Idle;
         out.reason = !m_keyed ? "Transmit as usual to measure your signal"
-            : m_speechFrames == 0 && !audio && m_sinceEdgeSec > 3.0
+            : m_speechFrames == 0 && m_sinceEdgeSec > 3.0
             ? "No signal recognized yet. Check the feedback level"
             : "Collecting speech";
         return;
@@ -681,7 +658,7 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
         out.reason = "Pause for a second, so other signals on this port can be told from yours";
         return;
     }
-    if (!audio && range < kMinRangeDb) {
+    if (range < kMinRangeDb) {
         out.state = LiveState::TooLow;
         out.reason = "The feedback is too weak to judge: less than 30 dB above the noise. "
                      "Use less attenuation";
@@ -689,7 +666,7 @@ void LiveAnalyzer::snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot&
     }
     out.state = m_keyed ? LiveState::Valid : LiveState::Held;
     fillFigures(out, *base);
-    if (!audio && m_keyed && out.peakDbfs > kCautionDbfs) {
+    if (m_keyed && out.peakDbfs > kCautionDbfs) {
         out.reason = "High feedback level. Check with 10 dB more attenuation: every level must stay "
                      "the same relative to your signal";
     }

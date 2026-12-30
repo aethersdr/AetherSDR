@@ -8,9 +8,7 @@
 // Everything a picture needs is here, so a view computes nothing itself.
 namespace AetherSDR::txlin {
 
-// The two sources are never mixed. Only RadioOutput says anything about the
-// transmitter or amplifier; AetherTxOutput is the audio leaving this app.
-enum class LiveSource { None, RadioOutput, AetherTxOutput };
+enum class LiveSource { None, RadioOutput };
 
 // How a mode is measured. See LiveAnalyzer.h for what each one leaves out.
 enum class LiveMode { Voice, Am, Fm, Cw, Digital };
@@ -27,8 +25,7 @@ enum class LiveState {
     NoBaseline,   // other signals on the port have not been measured yet
 };
 
-// Where the signal belongs, in Hz relative to the capture center (0 = carrier
-// for the audio source).
+// Where the signal belongs, in Hz relative to the capture center.
 struct LivePassband {
     LiveMode mode = LiveMode::Voice;
     double carrierHz = 0.0;
@@ -48,7 +45,7 @@ struct SpillSide {
     bool otherSignals = false;
     double shoulderDb = 0.0;   // strongest 100 Hz outside, vs strongest 100 Hz inside
     double shoulderHz = 0.0;   // where that is, relative to the carrier
-    bool adjacentValid = false;  // off where there is no such band (audio below 0 Hz)
+    bool adjacentValid = false;  // off where the capture does not reach
     double adjacentDb = 0.0;   // whole adjacent channel vs whole passband
     double adjacentLowHz = 0.0;
     double adjacentHighHz = 0.0;
@@ -98,7 +95,6 @@ struct LiveSnapshot {
 
     // Input condition, valid whenever keyed.
     double peakDbfs = -200.0;       // recent peak of the raw input
-    bool clipping = false;          // AetherTX's output reached full scale
     double speechSeconds = 0.0;
     double neededSeconds = 0.0;
 

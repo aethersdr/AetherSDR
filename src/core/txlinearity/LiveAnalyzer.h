@@ -53,8 +53,6 @@ public:
     // Samples were lost: never analyze across the hole.
     void discontinuity();
     void push(std::span<const std::complex<float>> samples, std::int64_t nowMs);
-    // The audio source ran into full scale.
-    void noteClipping(std::int64_t nowMs);
 
     // Advances the picture's ballistics by `elapsedSec` and fills `out`.
     void snapshot(std::int64_t nowMs, double elapsedSec, LiveSnapshot& out);
@@ -136,7 +134,6 @@ private:
     double m_peak = 0.0;
     double m_hopRawPeak = 0.0;
     std::int64_t m_overloadUntilMs = 0;
-    std::int64_t m_clipUntilMs = 0;
     double m_zeroSec = 0.0;
     double m_silentSec = 0.0;   // keyed, and no samples arrived at all
     std::uint64_t m_sequence = 0;

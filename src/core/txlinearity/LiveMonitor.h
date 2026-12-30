@@ -1,9 +1,7 @@
 #pragma once
 
-#include "AnalyticFilter.h"
 #include "CaptureRing.h"
 #include "LiveAnalyzer.h"
-#include "TxAudioTap.h"
 
 #include <QObject>
 #include <QThread>
@@ -28,9 +26,6 @@ public:
 
     explicit LiveMonitor(QObject* parent = nullptr);
     ~LiveMonitor() override;
-
-    // The audio leaving the app. Shared with the audio engine.
-    void setAudioTap(std::shared_ptr<TxAudioTap> tap);
 
     // Running costs a timer; stopped costs nothing at all.
     void setRunning(bool on);
@@ -62,9 +57,7 @@ private:
     };
     void tick(qint64 nowEpochMs, double elapsedSec);
     void drainIq(qint64 nowMs);
-    void drainAudio(qint64 nowMs);
 
-    std::shared_ptr<TxAudioTap> m_tap;
     std::atomic<bool> m_keyed{false};
     std::atomic<bool> m_gap{false};
     std::atomic<double> m_fullScale{1.0};
@@ -79,10 +72,7 @@ private:
     QObject* m_context = nullptr;
     LiveConfig m_config;
     LiveAnalyzer m_analyzer;
-    AnalyticFilter m_analytic;
     int m_iqRate = 0;
-    int m_railRun = 0;
-    std::vector<float> m_audio;
     std::vector<std::complex<float>> m_samples;
 };
 
