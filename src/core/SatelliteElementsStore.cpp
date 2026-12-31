@@ -145,6 +145,17 @@ bool SatelliteElementsStore::refused(const Source& source) const
     return address == source.url.toString(QUrl::FullyEncoded).toUtf8();
 }
 
+QStringList SatelliteElementsStore::refusedHosts() const
+{
+    QStringList hosts;
+    for (const Source& source : defaultSources()) {
+        if (refused(source) && !hosts.contains(source.url.host())) {
+            hosts.append(source.url.host());
+        }
+    }
+    return hosts;
+}
+
 void SatelliteElementsStore::noteRefused(const Source& source, int httpStatus)
 {
     m_refusedNow.insert(source.url.toString(QUrl::FullyEncoded));

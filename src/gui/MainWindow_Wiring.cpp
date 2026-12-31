@@ -52,6 +52,8 @@
 #include "RadioMessagePresenter.h"
 #include "RadioSetupDialog.h"
 #include "GpsLocationDialog.h"
+#include "SatelliteApplet.h"
+#include "core/aprs/AprsPacket.h"
 #include "RxApplet.h"
 #include "ModeFilterPresets.h"
 #include "DisplaySquelchRouting.h"
@@ -262,6 +264,28 @@ void MainWindow::showGpsLocationDialog()
     m_gpsLocationDialog->show();
     m_gpsLocationDialog->raise();
     m_gpsLocationDialog->activateWindow();
+}
+
+// The SAT applet works from the radio's own position while it has a fix,
+// and from the position typed into it otherwise (RFC #8282). Runs once at
+// construction.
+void MainWindow::wireSatellitePosition()
+{
+    const auto update = [this] {
+        if (!m_appletPanel || !m_appletPanel->satelliteApplet()) {
+            return;
+        }
+        double lat = 0.0;
+        double lon = 0.0;
+        const bool fix = m_radioModel.isConnected()
+            && m_radioModel.backendCapabilities().hasGpsLocation
+            && m_radioModel.gpsPositionValid()
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLat(), lat)
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLon(), lon);
+        m_appletPanel->satelliteApplet()->setRadioPosition(fix, lat, lon);
+    };
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, update);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, update);
 }
 
 void MainWindow::noteBandRecallForPan(const QString& panId)

@@ -10199,6 +10199,23 @@ target_compile_definitions(satellite_local_test PRIVATE
 target_link_libraries(satellite_local_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME satellite_local_test COMMAND satellite_local_test)
 
+# The SAT applet (RFC #8282): which pass is shown as time moves on, the later
+# list, and where the station position comes from. Socket-free: no folder is
+# set, so nothing is fetched.
+add_executable(satellite_applet_test
+    tests/satellite_applet_test.cpp
+    src/gui/SatelliteApplet.cpp
+    src/gui/CanonSurface.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+)
+target_include_directories(satellite_applet_test PRIVATE src tests)
+target_link_libraries(satellite_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(satellite_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME satellite_applet_test COMMAND satellite_applet_test)
+set_tests_properties(satellite_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(health_applet_test
     tests/health_applet_test.cpp
     src/gui/HealthApplet.cpp

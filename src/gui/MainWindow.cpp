@@ -2442,6 +2442,8 @@ MainWindow::MainWindow(QWidget* parent)
     };
     connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
     connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
+
+    wireSatellitePosition();
     updateFrequencyReferenceLabel();
 
     // Start discovery — show amber indicator while waiting for connection
