@@ -204,6 +204,20 @@ void reentrantPendingNotifications()
     }
 }
 
+void recordManualCurve(AgcTCalibrator& calibrator)
+{
+    // A new input restarts the debounce timer. Wait for each recording
+    // before moving the slider again, even on a busy event loop.
+    QSignalSpy points(&calibrator, &AgcTCalibrator::pointAdded);
+    for (const int value : {20, 50, 80}) {
+        const qsizetype expectedPoints = points.size() + 1;
+        calibrator.onValueChanged(value);
+        calibrator.onAudioLevel(static_cast<float>(value) / 100.0f);
+        check(QTest::qWaitFor([&] { return points.size() == expectedPoints; }, 1000),
+              "manual calibration records each settled value before the next input");
+    }
+}
+
 void staleManualCurve()
 {
     Fixture f;
@@ -217,18 +231,11 @@ void staleManualCurve()
     QSignalSpy noAudio(&calibrator, &AgcTCalibrator::noAudio);
     QSignalSpy manualNoAudio(&calibrator, &AgcTCalibrator::manualNoAudio);
     calibrator.onValueChanged(10);
-    QTest::qWait(140);
-    check(calibrator.curve().isEmpty() && manualNoAudio.size() == 1 && noAudio.isEmpty(),
+    check(QTest::qWaitFor([&] { return manualNoAudio.size() == 1; }, 1000)
+              && calibrator.curve().isEmpty() && noAudio.isEmpty(),
           "a manual settle with no audio since the move records no point and reports "
           "manualNoAudio, not the sweep's noAudio");
-    QSignalSpy points(&calibrator, &AgcTCalibrator::pointAdded);
-    for (const int value : {20, 50, 80}) {
-        const qsizetype expectedPoints = points.size() + 1;
-        calibrator.onValueChanged(value);
-        calibrator.onAudioLevel(static_cast<float>(value) / 100.0f);
-        check(QTest::qWaitFor([&] { return points.size() == expectedPoints; }, 1000),
-              "manual calibration records each settled value before the next input");
-    }
+    recordManualCurve(calibrator);
     check(calibrator.hasRecommendation() && calibrator.curve().size() == 3,
           "manual calibration establishes a real curve and recommendation");
     QSignalSpy finished(&calibrator, &AgcTCalibrator::finished);
@@ -259,11 +266,7 @@ void ownWriteEchoRaisesNoNotice()
     AgcTCalibrator calibrator;
     calibrator.setSlice(s);
     calibrator.setSettleMs(1);
-    for (const int value : {20, 50, 80}) {
-        calibrator.onValueChanged(value);
-        calibrator.onAudioLevel(static_cast<float>(value) / 100.0f);
-        QTest::qWait(140);
-    }
+    recordManualCurve(calibrator);
     check(calibrator.hasRecommendation(), "manual points establish a recommendation to apply");
     const int applied = calibrator.recommendedValue();
     QSignalSpy manualNoAudio(&calibrator, &AgcTCalibrator::manualNoAudio);
@@ -272,8 +275,8 @@ void ownWriteEchoRaisesNoNotice()
     QTest::qWait(140);
     check(manualNoAudio.isEmpty(), "the echo of the calibrator's own apply raises no notice");
     calibrator.onValueChanged(applied); // now the operator's own move
-    QTest::qWait(140);
-    check(manualNoAudio.size() == 1, "a later silent move to the same value still raises the notice");
+    check(QTest::qWaitFor([&] { return manualNoAudio.size() == 1; }, 1000),
+          "a later silent move to the same value still raises the notice");
 }
 
 void calibrationAuthorityTransitions()
