@@ -10,6 +10,8 @@
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/SliceDelta.h"
 #include "core/dsp/NrTap.h"
+#include "core/AetherAgcController.h"
+#include "gui/AetherAgcView.h"
 #include "gui/AgcKneeView.h"
 #include "gui/ClientCompKnob.h"
 #include "gui/GateView.h"
@@ -290,6 +292,9 @@ private slots:
     void findKneeSaysWhyNot_data();
     void findKneeSaysWhyNot();
     void theSpeedsAreTheRadios();
+    void aetherAgcTakesThePage();
+    void aetherAgcSaysWhyNot();
+    void aetherAgcsPictureIsWhatItDid();
 };
 
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
@@ -724,6 +729,95 @@ void RxShowcaseUiTest::theSpeedsAreTheRadios()
     agc.backend->caps.agcModes = {QStringLiteral("slow"), QStringLiteral("fast")};
     QTRY_VERIFY(!button("off")->isEnabled());
     QVERIFY(button("fast")->isEnabled());
+}
+
+// ── AetherAGC ───────────────────────────────────────────────────────────
+
+namespace {
+struct OwnAgc : Agc {
+    AetherAgcController controller{&audio, &radio};
+    OwnAgc()
+    {
+        controller.setSliceSource([this] { return slice(); });
+        page.setController(&controller);
+    }
+    ~OwnAgc() { page.setController(nullptr); }
+    template <typename T> T* named(const char* name)
+    { return page.findChild<T*>(QString::fromLatin1(name)); }
+};
+}  // namespace
+
+void RxShowcaseUiTest::aetherAgcTakesThePage()
+{
+    OwnAgc agc;
+    auto* aether = agc.named<QPushButton>("aetherAgcUseAether");
+    auto* radio = agc.named<QPushButton>("aetherAgcUseRadio");
+    auto* automatic = agc.named<QPushButton>("aetherAgcAuto");
+    auto* threshold = agc.named<ClientCompKnob>("aetherAgcOwnThreshold");
+    QVERIFY(radio->isChecked() && !aether->isChecked() && aether->isEnabled());
+    QVERIFY(agc.find()->isVisible() && !automatic->isVisible() && !threshold->isVisible());
+
+    aether->click();
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("off"));
+    QVERIFY(aether->isChecked() && !radio->isChecked());
+    QVERIFY(!agc.find()->isVisible() && automatic->isVisible() && threshold->isVisible());
+    QVERIFY(!agc.named<QPushButton>("aetherAgcSpeed_off")->isVisible());
+    QVERIFY(agc.named<QWidget>("aetherAgcLevelPicture")->isVisible());
+
+    agc.named<QPushButton>("aetherAgcSpeed_fast")->click();
+    QCOMPARE(agc.controller.speed(), QStringLiteral("fast"));
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("off"));  // not the radio's
+
+    automatic->click();
+    QVERIFY(agc.controller.isAuto() && automatic->isChecked());
+    emit threshold->valueChanged(-75.0f);
+    QVERIFY(!agc.controller.isAuto() && !automatic->isChecked());
+    QCOMPARE(agc.controller.thresholdDb(), -75.0);
+
+    radio->click();
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("med"));
+    QVERIFY(agc.find()->isVisible() && radio->isChecked());
+}
+
+void RxShowcaseUiTest::aetherAgcSaysWhyNot()
+{
+    OwnAgc agc;
+    auto* aether = agc.named<QPushButton>("aetherAgcUseAether");
+    agc.backend->report(1, false);  // a second slice is heard
+    agc.page.refresh();
+    QVERIFY(!aether->isEnabled());
+    QVERIFY(!aether->toolTip().isEmpty());
+    QCOMPARE(aether->accessibleDescription(), agc.controller.reasonAgainst());
+    agc.backend->report(1, true);
+    agc.page.refresh();
+    aether->click();
+    QVERIFY(agc.controller.isOn());
+    agc.backend->report(1, false);
+    agc.controller.look();
+    QVERIFY(!aether->isChecked());
+    QCOMPARE(agc.title(), QStringLiteral("AetherAGC went off"));
+    QVERIFY(agc.detail().contains(agc.controller.lastNote()));
+}
+
+void RxShowcaseUiTest::aetherAgcsPictureIsWhatItDid()
+{
+    OwnAgc agc;
+    AudioEngineRatesTestAccess::openOutput(agc.audio);
+    agc.controller.setThresholdDb(-60.0);
+    agc.named<QPushButton>("aetherAgcUseAether")->click();
+    auto* view = agc.page.findChild<AetherAgcView*>();
+    QByteArray quiet(kBlock * 2 * static_cast<int>(sizeof(float)), 0);
+    auto* x = reinterpret_cast<float*>(quiet.data());
+    for (int i = 0; i < kBlock * 2; ++i) x[i] = (i / 2) % 2 ? 1.0e-4f : -1.0e-4f;  // -80 dBFS
+    QVERIFY(QTest::qWaitFor([&] {
+        AudioEngineRatesTestAccess::receive(agc.audio, quiet);
+        AetherAgcLive live;
+        return agc.audio.readAetherAgc(live) && live.columns > 10 && view->gainDb() > 1.0f;
+    }, 5000));
+    AetherAgcLive live;
+    QVERIFY(agc.audio.readAetherAgc(live));
+    QVERIFY(std::abs(view->gainDb() - live.ring[(live.columns - 1) % AetherAgcLive::kKept].gainDb) < 1.0f);
+    QVERIFY(view->spokenState().contains(QString::number(qRound(view->gainDb()))));
 }
 
 int main(int argc, char** argv)

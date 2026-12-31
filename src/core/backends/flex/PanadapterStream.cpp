@@ -1404,6 +1404,7 @@ void PanadapterStream::deliverRxAudio(quint32 streamId, quint64 generation,
         const auto* raw = reinterpret_cast<const uchar*>(packet.constData());
         const quint16 pcc = static_cast<quint16>(qFromBigEndian<quint32>(raw + 12) & 0xFFFFu);
         const bool trailer = (qFromBigEndian<quint32>(raw) & 0x04000000u) != 0;
+        m_speakerFloat32.store(pcc == PCC_IF_NARROW, std::memory_order_relaxed);
         switch (pcc) {
         case PCC_IF_NARROW: decodeNarrowAudio(raw, packet.size(), trailer, streamId); break;
         case PCC_IF_NARROW_REDUCED: decodeReducedBwAudio(raw, packet.size(), trailer, streamId); break;

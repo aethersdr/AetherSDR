@@ -1350,6 +1350,7 @@ set(CORE_SOURCES
     src/core/FatalSignalRelease.cpp   # termination signals release the radio, any family
     src/core/HostTransmitPolicy.cpp   # whether this process offers host-keyed transmit
     src/core/QtAudioBackendGuard.cpp  # pre-QApplication: keeps Qt 6.12 off a crashing PipeWire backend
+    src/core/AetherAgcController.cpp
     src/core/AetherAgcHandoff.cpp
     src/core/AgcTCalibrator.cpp
     src/core/AdaptiveFilterEngine.cpp
@@ -2084,6 +2085,7 @@ set(GUI_SOURCES
     src/gui/DemoApplet.cpp                # demo mode — noise-scene control tile (RFC #4288)
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
+    src/gui/AetherAgcView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/StripAgcPanel.cpp
     src/gui/StripGatePanel.cpp

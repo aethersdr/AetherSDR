@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include "RxChainRunner.h"
+#include "dsp/AetherAgcStage.h"
 #include "dsp/NrTap.h"
 #include "TxChainLayout.h"
 
@@ -399,6 +400,17 @@ public:
     // The received audio before and after the noise reduction, for a picture
     // of it. Kept only while watched.
     NrTap& nrTap() { return m_nrTap; }
+
+    // AetherAGC, on the main receive audio only (#5704). AetherAgcController
+    // decides when it runs, together with the radio's own AGC.
+    void setAetherAgcEnabled(bool on);
+    bool aetherAgcEnabled() const;
+    void setAetherAgcSpeed(const WcpAgc::Speed& speed);
+    void setAetherAgcThresholdDb(double dbfs);  // Auto AGC lets go
+    void setAetherAgcAuto(bool on, std::optional<double> startDb = std::nullopt);
+    double aetherAgcThresholdDb() const;
+    std::optional<double> aetherAgcAutoThresholdDb() const;
+    bool readAetherAgc(AetherAgcLive& live) const { return m_aetherAgc.readLive(live); }
     QJsonObject opusTxPacingDiagnostics() const;
     // Tell the engine the main RX source is (or is not) the demo, so the main NR2
     // filter uses the original 256/2 geometry the demo's tiny frames need. Rebuilds
@@ -669,6 +681,7 @@ public:
     // Emit nrGainChanged only when the reading has moved enough to see, or
     // the active flag flipped. Audio thread.
     void publishNrGainIfChanged(float gain, bool active);
+    NrMethod activeNrMethod() const;
 
     // Drop settings keys for stages and parameters this build no longer has,
     // so they stop riding along in every operator's settings file. Runs once
@@ -1659,6 +1672,7 @@ private:
     std::atomic<float> m_nrGain{1.0f};
     std::atomic<bool>  m_nrGainActive{false};
     NrTap              m_nrTap;
+    AetherAgcStage     m_aetherAgc;  // under m_dspMutex
     // Last values actually emitted, so a block that reports the same reading
     // costs nothing. Audio thread only.
     float              m_lastPublishedNrGain{-1.0f};

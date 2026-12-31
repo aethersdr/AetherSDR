@@ -1,0 +1,99 @@
+#pragma once
+
+#include "core/AetherAgcHandoff.h"
+#include "core/dsp/WcpAgc.h"
+
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QString>
+#include <QTimer>
+
+#include <functional>
+#include <optional>
+
+namespace AetherSDR {
+
+class AudioEngine;
+class RadioModel;
+class SliceModel;
+
+// AetherAGC as the operator has it (#5704): on or off, its speed, its threshold
+// or Auto AGC. It connects the engine's stage, the hand-off and the radio, and
+// lives as long as the main window, not as long as AetherRX.
+//
+// On is for this session: nothing switches a radio's AGC off by itself at the
+// next start. What stays is the note of each band whose AGC is off because of
+// this. After a crash, or when the radio brings such a band back, the old speed
+// returns once, if the AGC still is off.
+class AetherAgcController : public QObject {
+    Q_OBJECT
+
+public:
+    AetherAgcController(AudioEngine* audio, RadioModel* radio, QObject* parent = nullptr);
+    ~AetherAgcController() override;
+
+    // Gives the active slice, which it would take. Asked for each time.
+    void setSliceSource(std::function<SliceModel*()> source);
+    [[nodiscard]] SliceModel* slice() const { return m_handoff.slice(); }
+
+    [[nodiscard]] QString reasonAgainst() const;  // empty if it can be used
+    [[nodiscard]] bool isOn() const { return m_handoff.isActive(); }
+    // By the operator.
+    void setOn(bool on);
+    // Why it went off by itself, until it is used again.
+    [[nodiscard]] QString lastNote() const { return m_note; }
+
+    [[nodiscard]] QString speed() const { return m_speed; }  // "slow", "med", "fast"
+    void setSpeed(const QString& speed);
+    [[nodiscard]] bool isAuto() const { return m_auto; }
+    void setAuto(bool on);
+    [[nodiscard]] double thresholdDb() const;
+    void setThresholdDb(double dbfs);  // Auto AGC lets go
+
+    // On quitting, while there still is a radio to talk to.
+    void shutDown();
+
+    void look();  // now, not at the next tick
+
+    static constexpr int kTickMs = 250;
+    // A band change that replaces the slice keeps AetherAGC on.
+    static constexpr int kResumeMs = 5000;
+
+signals:
+    void changed();
+
+private:
+    [[nodiscard]] AetherAgcHandoff::Conditions conditionsFor(const SliceModel* slice) const;
+    [[nodiscard]] QString placeKey(const SliceModel& slice) const;  // band and antenna
+    [[nodiscard]] SliceModel* active() const { return m_source ? m_source() : nullptr; }
+    bool takeOver();
+    void followPlace();
+    void putBackMarked();
+    void rememberThreshold();
+    void startAuto();
+    void loadRadio();
+    void saveRadio();
+    void setMark(const QString& band, const QString& mode);
+    void saveSettings() const;
+
+    AudioEngine* m_audio;
+    QPointer<RadioModel> m_radio;
+    std::function<SliceModel*()> m_source;
+    AetherAgcHandoff m_handoff;
+    QTimer m_tick;
+
+    QString m_speed{QStringLiteral("med")};
+    bool m_auto{false};
+    double m_thresholdDb{-60.0};
+    QString m_note;
+    int m_resumeTicks{0};
+
+    // Of the radio it is connected to; kept with it.
+    QString m_radioKey;
+    QJsonObject m_doc;
+    QString m_place;
+    QString m_markedBand;
+};
+
+}  // namespace AetherSDR

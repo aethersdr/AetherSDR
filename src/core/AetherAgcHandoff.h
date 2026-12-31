@@ -41,10 +41,16 @@ public:
     void setConditions(const Conditions& conditions);
     [[nodiscard]] QString reasonAgainst() const { return reasonAgainst(m_conditions); }
 
-    bool takeOver(SliceModel* slice);  // false if there is a reason against it
+    // False if there is a reason against it. `before`: the speed to go back to,
+    // if it is not the slice's own.
+    bool takeOver(SliceModel* slice, const QString& before = {});
     void giveBack(const QString& why = {});
     // On quitting: the same, without waiting for the radio.
     void giveBackNow();
+
+    // The radio closed the slice, as it can on a band change.
+    void sliceClosed();
+    [[nodiscard]] QString speedBefore() const { return m_before; }
 
     [[nodiscard]] bool isActive() const { return m_active; }
     [[nodiscard]] SliceModel* slice() const { return m_slice; }
@@ -56,6 +62,8 @@ signals:
     void engineWanted(bool on);
     // On its own, not by the operator: why it ended.
     void letGo(const QString& why);
+    void radioTookOver();  // before letGo(): somebody switched its AGC on
+    void lostSlice();      // before letGo()
 
 private:
     void radioModeChanged(const QString& mode);

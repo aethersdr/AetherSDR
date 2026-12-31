@@ -208,6 +208,8 @@ public:
     // otherwise produce. Safe to call from any thread. (#2731)
     Q_INVOKABLE void setPacketLossConcealment(bool on);
     bool packetLossConcealment() const { return m_plcEnabled.load(); }
+    // Whether the last speaker packet was full float32. True before the first.
+    bool speakerAudioIsFloat32() const { return m_speakerFloat32.load(std::memory_order_relaxed); }
 
     // Live-set the VITA-49 socket receive buffer (SO_RCVBUF) request, in bytes.
     // Re-applies immediately if the socket is bound. Q_INVOKABLE: must run on
@@ -299,6 +301,7 @@ private:
     // declared above.
     QMap<quint32, AudioPlcState> m_audioPlc;
     std::atomic<bool> m_plcEnabled{true};
+    std::atomic<bool> m_speakerFloat32{true};
 
     // VITA-49 receive-buffer (SO_RCVBUF) request + last kernel-granted size.
     // m_desiredRcvBufBytes is seeded at init and each bind, then updated by

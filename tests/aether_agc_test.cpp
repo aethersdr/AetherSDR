@@ -1,17 +1,54 @@
 // AetherAGC without a device or a radio: where the stage works around each
 // noise reduction, and the hand-off with the radio's AGC.
 
+#include "TestSettingsProfile.h"
+#include "core/AetherAgcController.h"
 #include "core/AetherAgcHandoff.h"
+#include "core/AppSettings.h"
+#include "core/AudioEngine.h"
+#include "core/backends/IRadioBackend.h"
+#include "core/backends/SliceDelta.h"
 #include "core/dsp/AetherAgcStage.h"
+#include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
+#include <QBuffer>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QtTest>
 
 #include <cmath>
 #include <memory>
 #include <random>
 #include <vector>
+
+namespace AetherSDR {
+class AudioEngineRatesTestAccess {
+public:
+    static void open(AudioEngine& engine, QBuffer& output)
+    {
+        engine.m_rxTimer->stop();
+        output.open(QIODevice::ReadWrite);
+        engine.m_audioDevice = &output;
+        engine.setRxDeviceRate(24000);
+    }
+    static void close(AudioEngine& engine) { engine.m_audioDevice = nullptr; }
+    static void setTransmitting(AudioEngine& engine, bool on) { engine.m_radioTransmitting = on; }
+    // One block through the receive path; what goes to the output.
+    static QByteArray receive(AudioEngine& engine, const QByteArray& pcm, bool main = true)
+    {
+        QByteArray& out = main ? engine.m_rxOutputBuffer : engine.m_kiwiSdrOutputBuffer;
+        out.clear();
+        engine.processMixedRxAudioData(pcm, main ? AudioEngine::RxDspSource::Main
+                                                 : AudioEngine::RxDspSource::KiwiSdr);
+        return out;
+    }
+};
+class RadioModelSliceLifecycleTestAccess {
+public:
+    static void identify(RadioModel& radio, const QString& serial) { radio.m_lastInfo.serial = serial; }
+};
+}  // namespace AetherSDR
 
 using namespace AetherSDR;
 using Place = AetherAgcStage::Place;
@@ -43,6 +80,74 @@ AetherAgcHandoff::Conditions good()
 {
     return {.connected = true, .pcAudio = true, .float32Audio = true, .radioAgcCanBeOff = true,
             .audibleSlices = 1, .otherReceiver = false, .sliceIsAudible = true};
+}
+
+// A radio without a socket, whose slices the test reports.
+class QuietRadio final : public IRadioBackend {
+public:
+    RadioCapabilities caps;
+    bool connected{true};
+    RadioCapabilities capabilities() const override { return caps; }
+    void connectRadio(const RadioConnectRequest&) override {}
+    void disconnectRadio() override {}
+    bool isConnected() const override { return connected; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override {}
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+    void report(int id, double mhz, const QString& agc, bool mute = false)
+    {
+        SliceDelta delta;
+        delta.panId = QStringLiteral("receiver");
+        delta.frequency = mhz;
+        delta.mode = QStringLiteral("USB");
+        delta.agcMode = agc;
+        delta.audioGain = 50.0;
+        delta.audioMute = mute;
+        delta.inUse = true;
+        emit sliceChanged(id, delta);
+    }
+};
+
+struct Station {
+    AudioEngine audio;
+    RadioModel radio;
+    QuietRadio* backend{nullptr};
+    int activeId{0};
+    static inline int s_radios{0};  // each its own settings
+    std::unique_ptr<AetherAgcController> agc;
+    Station()
+    {
+        auto owned = std::make_unique<QuietRadio>();
+        backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("quiet"));
+        RadioModelSliceLifecycleTestAccess::identify(radio, QStringLiteral("AGC-%1").arg(++s_radios));
+        backend->report(0, 7.2, QStringLiteral("slow"));
+        open();
+    }
+    void open()
+    {
+        agc = std::make_unique<AetherAgcController>(&audio, &radio);
+        agc->setSliceSource([this] { return radio.slice(activeId); });
+    }
+    QString mode(int id = 0) { return radio.slice(id)->agcMode(); }
+};
+
+QByteArray bytes(const std::vector<float>& x)
+{
+    return {reinterpret_cast<const char*>(x.data()), qsizetype(x.size() * sizeof(float))};
+}
+
+double rmsDb(const QByteArray& pcm)
+{
+    const auto* x = reinterpret_cast<const float*>(pcm.constData());
+    const auto n = pcm.size() / qsizetype(sizeof(float));
+    double sum = 0.0;
+    for (qsizetype i = 0; i < n; ++i) sum += double(x[i]) * x[i];
+    return 10.0 * std::log10(sum / std::max<qsizetype>(n, 1) + 1e-30);
 }
 
 // The order things happened in: "+"/"-" for the engine, else the radio's mode.
@@ -281,7 +386,171 @@ private slots:
         QCOMPARE(log.did.last(), QString("off"));
         QVERIFY(handoff.isActive());
     }
+
+    // ── In the engine ───────────────────────────────────────────────────
+
+    void theEngineLevelsTheMainAudioOnly()
+    {
+        AudioEngine audio;
+        QBuffer output;
+        AudioEngineRatesTestAccess::open(audio, output);
+        const QByteArray quiet = bytes(noise(0.5, -90.0));
+        QCOMPARE(AudioEngineRatesTestAccess::receive(audio, quiet), quiet);
+        audio.setAetherAgcThresholdDb(-120.0);
+        audio.setAetherAgcEnabled(true);
+        QByteArray out;
+        for (int i = 0; i < 4; ++i) out = AudioEngineRatesTestAccess::receive(audio, quiet);
+        QVERIFY2(std::abs(rmsDb(out) + 31.5) < 1.5, qPrintable(QString::number(rmsDb(out))));
+        AetherAgcLive live;
+        QVERIFY(audio.readAetherAgc(live));
+        QCOMPARE(live.columns, 40u);
+        QVERIFY(live.ring[(live.columns - 1) % AetherAgcLive::kKept].gainDb > 50.0f);
+
+        AudioEngineRatesTestAccess::setTransmitting(audio, true);
+        QCOMPARE(AudioEngineRatesTestAccess::receive(audio, quiet), quiet);
+        AudioEngineRatesTestAccess::setTransmitting(audio, false);
+        audio.setAetherAgcEnabled(false);
+        QCOMPARE(AudioEngineRatesTestAccess::receive(audio, quiet), quiet);
+        AudioEngineRatesTestAccess::close(audio);
+    }
+
+    // The noise reduction's own gain must not be mistaken for the AGC's.
+    void theNrGainStaysTheNoiseReductions_data()
+    {
+        QTest::addColumn<bool>("nnr");
+        QTest::newRow("RN2, behind the AGC") << false;
+        QTest::newRow("NR2, ahead of it") << true;
+    }
+    void theNrGainStaysTheNoiseReductions()
+    {
+        QFETCH(bool, nnr);
+        AudioEngine audio;
+        QBuffer output;
+        AudioEngineRatesTestAccess::open(audio, output);
+        if (nnr) audio.setNr2Enabled(true); else audio.setRn2Enabled(true);
+        if (!(nnr ? audio.nr2Enabled() : audio.rn2Enabled())) QSKIP("this build cannot run it");
+        audio.setAetherAgcThresholdDb(-60.0);
+        audio.setAetherAgcEnabled(true);
+        double out = -200.0;
+        for (int i = 0; i < 60; ++i) {
+            const QByteArray block = AudioEngineRatesTestAccess::receive(audio, bytes(noise(0.05, -50.0, 5 + i)));
+            if (!block.isEmpty()) out = rmsDb(block);
+        }
+        AudioEngineRatesTestAccess::close(audio);
+        QVERIFY(audio.nrGainActive());
+        QVERIFY2(audio.nrGain() < 0.8f, qPrintable(QString::number(audio.nrGain())));
+        QVERIFY2(out < 0.0, qPrintable(QString::number(out)));
+    }
+
+    // ── The controller ──────────────────────────────────────────────────
+
+    void theControllerTakesOverAndGivesBack()
+    {
+        Station s;
+        QVERIFY(!s.audio.aetherAgcEnabled());
+        QCOMPARE(s.agc->reasonAgainst(), QString());
+        s.agc->setOn(true);
+        QVERIFY(s.agc->isOn());
+        QCOMPARE(s.mode(), QString("off"));
+        QVERIFY(s.audio.aetherAgcEnabled());
+        s.agc->setOn(false);
+        QCOMPARE(s.mode(), QString("slow"));
+        QTRY_VERIFY_WITH_TIMEOUT(!s.audio.aetherAgcEnabled(), 2000);
+    }
+
+    void itSaysWhyNotAndWhyItEnded()
+    {
+        Station s;
+        s.backend->report(1, 7.1, "med");
+        QVERIFY(!s.agc->reasonAgainst().isEmpty());
+        s.agc->setOn(true);
+        QVERIFY(!s.agc->isOn());
+        QCOMPARE(s.mode(), QString("slow"));
+        s.backend->report(1, 7.1, "med", true);
+        s.agc->setOn(true);
+        QVERIFY(s.agc->isOn());
+        s.backend->report(1, 7.1, "med", false);  // heard again
+        s.agc->look();
+        QVERIFY(!s.agc->isOn());
+        QCOMPARE(s.mode(), QString("slow"));
+        QVERIFY(!s.agc->lastNote().isEmpty());
+    }
+
+    void itStaysOnThroughABandChangeThatReplacesTheSlice()
+    {
+        Station s;
+        s.agc->setOn(true);
+        emit s.backend->sliceRemoved(0);
+        QVERIFY(!s.radio.slice(0));
+        s.agc->look();
+        QVERIFY(!s.agc->isOn());
+        s.backend->report(0, 14.2, "med");
+        s.agc->look();
+        QVERIFY(s.agc->isOn());
+        QCOMPARE(s.mode(), QString("off"));
+        s.agc->setOn(false);
+        QCOMPARE(s.mode(), QString("med"));
+        // 40 m comes back as the radio kept it: off, because of us.
+        s.backend->report(0, 7.2, "off");
+        s.agc->look();
+        QCOMPARE(s.mode(), QString("slow"));
+        // Once. An "off" of the operator's own stays.
+        s.radio.slice(0)->setAgcMode("off");
+        s.agc->look();
+        QCOMPARE(s.mode(), QString("off"));
+    }
+
+    void afterACrashTheOldSpeedReturnsOnlyIfStillOff_data()
+    {
+        QTest::addColumn<QString>("found");
+        QTest::addColumn<QString>("then");
+        QTest::newRow("still off") << "off" << "slow";
+        QTest::newRow("changed meanwhile") << "fast" << "fast";
+    }
+    void afterACrashTheOldSpeedReturnsOnlyIfStillOff()
+    {
+        QFETCH(QString, found);
+        QFETCH(QString, then);
+        Station s;
+        s.agc->setOn(true);
+        s.agc.reset();  // no shutDown(): the radio's AGC stays off
+        QCOMPARE(s.mode(), QString("off"));
+        s.backend->report(0, 7.2, found);
+        s.open();
+        s.agc->look();
+        QCOMPARE(s.mode(), then);
+        QVERIFY(!s.agc->isOn());  // and AetherAGC does not start by itself
+    }
+
+    void onQuittingTheRadiosAgcIsBackAtOnce()
+    {
+        Station s;
+        s.agc->setOn(true);
+        s.agc->shutDown();
+        QCOMPARE(s.mode(), QString("slow"));
+        QVERIFY(!s.audio.aetherAgcEnabled());
+    }
+
+    void movingTheThresholdLetsAutoAgcGo()
+    {
+        Station s;
+        s.agc->setAuto(true);
+        s.agc->setOn(true);
+        s.agc->setThresholdDb(-70.0);
+        QVERIFY(!s.agc->isAuto());
+        QCOMPARE(s.agc->thresholdDb(), -70.0);
+        s.open();  // kept for the next time
+        QCOMPARE(s.agc->thresholdDb(), -70.0);
+        QVERIFY(!s.agc->isAuto());
+    }
 };
 
-QTEST_GUILESS_MAIN(AetherAgcTest)
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("aether_agc_test"));
+    QCoreApplication app(argc, argv);
+    AppSettings::instance().load();
+    AetherAgcTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "aether_agc_test.moc"

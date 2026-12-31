@@ -215,6 +215,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/AetherAgcController.h": {
+  "tag": "universal",
+  "note": "Owner of the client-side AGC (AetherAGC): hands one slice's AGC over and back through SliceModel, gated by RadioModel state and capabilities; no wire text, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/AgcTCalibrator.h": {
   "tag": "universal",
   "note": "Engine algo sweeping slice AGC threshold vs audio RMS/S-meter to recommend a value; only canonical state.",

@@ -5949,7 +5949,10 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             emit rxRecordingPcmReady(*frame);
         }
     };
-    const auto recordUnprocessed = qScopeGuard([&] { feedRecording(pcm); });
+    // The audio on its way into the noise reduction: `pcm`, or AetherAGC's.
+    const QByteArray* nrInput = &pcm;
+    QByteArray leveledBeforeNr;
+    const auto recordUnprocessed = qScopeGuard([&] { feedRecording(*nrInput); });
 
     // feedAudioData() handles all remote_audio_rx paths: SSB/CW/digital on any
     // pan, and the zero-filled frames the radio sends for muted slices
@@ -6091,9 +6094,25 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         }
         updateRxBufferStats();
     };
-    const auto writeAudioAndLevel = [this, applyKiwiOutputPan,
-                                     txPresentationGated, &writeAudio](
-                                        const QByteArray& data) {
+    // AetherAGC works on the main source, at one place around the noise
+    // reduction. Everything runs under m_dspMutex, below.
+    const bool aetherAgcSource = source == RxDspSource::Main && !externalSource;
+    NrMethod nrMethod = NrMethod::None;
+    const auto level = [&](AetherAgcStage::Place here, const QByteArray& data, QByteArray& leveled) {
+        if (!aetherAgcSource || !m_aetherAgc.isEnabled() || m_aetherAgc.place(nrMethod) != here) {
+            return false;
+        }
+        leveled = data;
+        constexpr qsizetype kFrameBytes = 2 * sizeof(float);
+        return m_aetherAgc.process(here, nrMethod, reinterpret_cast<float*>(leveled.data()),
+                                   static_cast<int>(leveled.size() / kFrameBytes),
+                                   m_rxProducerRate.load(), bypassRxChainForTx);
+    };
+    QByteArray leveledAfterNr;
+    const auto writeAudioAndLevel = [this, applyKiwiOutputPan, txPresentationGated, &level,
+                                     &leveledAfterNr, &writeAudio](const QByteArray& processed) {
+        const QByteArray& data = level(AetherAgcStage::Place::AfterNr, processed, leveledAfterNr)
+            ? leveledAfterNr : processed;
         writeAudio(data, applyKiwiOutputPan);
         if (!txPresentationGated) {
             emit levelChanged(computeRMS(data));
@@ -6122,18 +6141,18 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         constexpr qsizetype kFrameBytes = 2 * sizeof(float);
         m_nrTap.feed(auxiliaryEffects ? static_cast<const void*>(auxiliaryEffects) : this, method,
                      rate, delayFrames >= 0 ? delayFrames : nrDelayFrames(method, rate),
-                     reinterpret_cast<const float*>(pcm.constData()),
-                     static_cast<int>(pcm.size() / kFrameBytes),
+                     reinterpret_cast<const float*>(nrInput->constData()),
+                     static_cast<int>(nrInput->size() / kFrameBytes),
                      reinterpret_cast<const float*>(processed.constData()),
                      static_cast<int>(processed.size() / kFrameBytes),
                      std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch()).count());
     };
-    const auto writeNrAudioAndLevel = [this, publishNrGain, &preNrRms, &pcm,
+    const auto writeNrAudioAndLevel = [this, publishNrGain, &preNrRms, &nrInput,
                                        &writeAudioAndLevel](
                                           const QByteArray& processed) {
         if (publishNrGain) {
-            if (preNrRms < 0.0f) preNrRms = computeRMS(pcm);
+            if (preNrRms < 0.0f) preNrRms = computeRMS(*nrInput);
             if (preNrRms > 1.0e-6f) {
                 const float gain =
                     std::clamp(computeRMS(processed) / preNrRms, 0.0f, 1.0f);
@@ -6167,6 +6186,14 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
     // DSP mutex: prevents use-after-free if enable/disable runs concurrently (#502)
     {
         std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+        if (aetherAgcSource && m_aetherAgc.isEnabled()) {
+            nrMethod = activeNrMethod();
+            // What the noise reduction gets, and is compared with.
+            if (level(AetherAgcStage::Place::BeforeNr, *nrInput, leveledBeforeNr)) {
+                nrInput = &leveledBeforeNr;
+            }
+        }
+        const QByteArray& pcm = *nrInput;
         if (bypassRxChainForTx) {
             writeAudioNrIdle(pcm);
         } else if (m_rn2Enabled) {
@@ -6256,6 +6283,69 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             writeAudioNrIdle(pcm);
         }
     }
+}
+
+// The order of processMixedRxAudioData().
+NrMethod AudioEngine::activeNrMethod() const
+{
+    if (m_rn2Enabled) return NrMethod::Rn2;
+    if (m_nr2Enabled) return NrMethod::Nr2;
+#ifdef HAVE_SPECBLEACH
+    if (m_nr4Enabled) return NrMethod::Nr4;
+#endif
+#ifdef HAVE_DFNR
+    if (m_dfnrEnabled) return NrMethod::Dfnr;
+#endif
+    if (m_nnrEnabled) return NrMethod::Nnr;
+#ifdef HAVE_NVIDIA_AFX
+    if (m_nvAfxEnabled) return NrMethod::Bnr;
+#endif
+#ifdef __APPLE__
+    if (m_mnrEnabled) return NrMethod::Mnr;
+#endif
+    return NrMethod::None;
+}
+
+void AudioEngine::setAetherAgcEnabled(bool on)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setEnabled(on);
+}
+
+bool AudioEngine::aetherAgcEnabled() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return m_aetherAgc.isEnabled();
+}
+
+void AudioEngine::setAetherAgcSpeed(const WcpAgc::Speed& speed)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setSpeed(speed);
+}
+
+void AudioEngine::setAetherAgcThresholdDb(double dbfs)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setThresholdDb(dbfs);
+}
+
+void AudioEngine::setAetherAgcAuto(bool on, std::optional<double> startDb)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setAuto(on, startDb);
+}
+
+double AudioEngine::aetherAgcThresholdDb() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return m_aetherAgc.thresholdDb();
+}
+
+std::optional<double> AudioEngine::aetherAgcAutoThresholdDb() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return m_aetherAgc.autoThresholdDb();
 }
 
 bool AudioEngine::auxiliaryOwnsDisplay(const RxClientEffects* source)

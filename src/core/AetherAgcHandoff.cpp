@@ -55,7 +55,7 @@ void AetherAgcHandoff::setConditions(const Conditions& conditions)
     }
 }
 
-bool AetherAgcHandoff::takeOver(SliceModel* slice)
+bool AetherAgcHandoff::takeOver(SliceModel* slice, const QString& before)
 {
     if (!slice || !reasonAgainst().isEmpty()) {
         return false;
@@ -68,19 +68,24 @@ bool AetherAgcHandoff::takeOver(SliceModel* slice)
     }
     m_overlap.stop();
     m_slice = slice;
-    m_before = slice->agcMode();
+    m_before = before.isEmpty() ? slice->agcMode() : before;
     m_active = true;
     connect(slice, &SliceModel::agcModeChanged, this, &AetherAgcHandoff::radioModeChanged);
-    connect(slice, &QObject::destroyed, this, [this] {
-        // A band change can replace the slice. There is nothing to restore on.
-        end(tr("The slice was closed."), false);
-    });
-    m_switchedOff = m_before == kOff;
+    connect(slice, &QObject::destroyed, this, &AetherAgcHandoff::sliceClosed);
+    m_switchedOff = slice->agcMode() == kOff;
     emit engineWanted(true);
     if (m_active && m_slice && !m_switchedOff) {
         m_slice->setAgcMode(kOff);
     }
     return m_active;
+}
+
+void AetherAgcHandoff::sliceClosed()
+{
+    if (m_active) {
+        emit lostSlice();
+        end(tr("The slice was closed."), false);  // there is nothing to restore on
+    }
 }
 
 void AetherAgcHandoff::giveBack(const QString& why)
@@ -110,6 +115,7 @@ void AetherAgcHandoff::radioModeChanged(const QString& mode)
     }
     // Before the radio has confirmed "off", this is another speed picked
     // meanwhile. After it, somebody switched the AGC on again. Either stands.
+    emit radioTookOver();
     end(tr("The radio's AGC was switched on."), false);
 }
 

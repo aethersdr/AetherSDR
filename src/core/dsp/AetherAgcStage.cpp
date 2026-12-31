@@ -117,8 +117,45 @@ bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int fra
             m_agc->setThresholdDb(m_thresholdDb);
         }
     }
-    m_agc->process(stereo, frames);
+    // Column by column, so that the picture keeps time whatever the block.
+    const int column = m_rate * AetherAgcLive::kColumnMs / 1000;
+    for (int done = 0; done < frames;) {
+        const int count = std::min(frames - done, std::max(column - m_columnFrames, 1));
+        float* part = stereo + 2 * done;
+        const auto peak = [part, count] {
+            float most = 0.0f;
+            for (int i = 0; i < count * 2; ++i) {
+                most = std::max(most, std::abs(part[i]));
+            }
+            return most;
+        };
+        const float in = peak();
+        m_agc->process(part, count);
+        publish(in, peak(), count);
+        done += count;
+    }
     return true;
+}
+
+void AetherAgcStage::publish(float inPeak, float outPeak, int frames)
+{
+    m_inPeak = std::max(m_inPeak, inPeak);
+    m_outPeak = std::max(m_outPeak, outPeak);
+    m_columnFrames += frames;
+    if (m_columnFrames < m_rate * AetherAgcLive::kColumnMs / 1000) {
+        return;
+    }
+    const auto db = [](float peak) {
+        return peak > 1.0e-7f ? 20.0f * std::log10(peak) : AetherAgcLive::kFloorDb;
+    };
+    m_next.ring[m_next.columns % AetherAgcLive::kKept] =
+        {db(m_inPeak), db(m_outPeak), static_cast<float>(m_agc->gainDb()),
+         static_cast<float>(m_thresholdDb)};
+    ++m_next.columns;
+    m_next.autoSettled = autoThresholdDb() ? 1 : 0;
+    m_live.publish(m_next);
+    m_inPeak = m_outPeak = 0.0f;
+    m_columnFrames = 0;
 }
 
 }  // namespace AetherSDR

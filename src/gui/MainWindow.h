@@ -216,6 +216,7 @@ class UpdateController;
 class UpdatesWindow;
 class TxBandDialog;
 class BandscopeDialog;
+class AetherAgcController;
 class AetherRxDialog;
 class MqttSettingsDialog;
 class WaveformsDialog;
@@ -2044,6 +2045,7 @@ private:
     QPointer<SupportDialog> m_supportDialog;
     QPointer<CanonWindow> m_aboutWindow;
     QPointer<AetherRxDialog> m_rxDialog;
+    AetherAgcController* m_aetherAgc{nullptr};
     QPointer<Nr2WisdomDialog> m_nr2WisdomDialog;
     // The running NR2 wisdom worker and its cancel flag, so shutdown can stop
     // it before AudioEngine teardown needs the FFTW planner lock (#6287).

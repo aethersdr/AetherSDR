@@ -14923,6 +14923,7 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
+    src/gui/AetherAgcView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp
     src/gui/NrView.cpp

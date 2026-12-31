@@ -1,7 +1,9 @@
 #include "StripAgcPanel.h"
 
+#include "AetherAgcView.h"
 #include "AgcKneeView.h"
 #include "StageControls.h"
+#include "core/AetherAgcController.h"
 #include "core/AudioEngine.h"
 #include "core/ThemeManager.h"
 #include "models/MeterModel.h"
@@ -12,6 +14,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -29,6 +32,10 @@ constexpr int kTickMs = 250;
 // or keying moves it by far more. Compared between its 10th and 90th
 // percentiles, so that a static crash does not count.
 constexpr float kLargestSpreadDb = 6.0f;
+
+// AetherAGC's threshold, as far as the knob goes.
+constexpr float kLowestDb = -120.0f;
+constexpr float kHighestDb = -10.0f;
 
 struct Speed {
     const char* mode;
@@ -55,16 +62,32 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
 
     auto* toolbar = new QHBoxLayout;
     toolbar->setSpacing(4);
+    m_useRadio = new QPushButton;
+    m_useRadio->setObjectName(QStringLiteral("aetherAgcUseRadio"));
+    m_useAether = new QPushButton;
+    m_useAether->setObjectName(QStringLiteral("aetherAgcUseAether"));
+    for (QPushButton* button : {m_useRadio, m_useAether}) {
+        button->setCheckable(true);
+        button->hide();  // until there is a choice
+        stagelight::styleToggle(button);
+        connect(button, &QPushButton::clicked, this,
+                [this, aether = button == m_useAether] { chooseAetherAgc(aether); });
+        toolbar->addWidget(button);
+    }
+    m_useRadio->setAccessibleName(tr("Use the radio's AGC"));
+    m_useAether->setAccessibleName(tr("Use AetherAGC"));
+    toolbar->addSpacing(8);
     for (const Speed& speed : kSpeeds) {
         const QString mode = QString::fromLatin1(speed.mode);
         auto* button = new QPushButton(tr(speed.text));
         button->setObjectName(QStringLiteral("aetherAgcSpeed_") + mode);
-        button->setAccessibleName(tr("Radio AGC %1").arg(tr(speed.text)));
         button->setProperty("agcMode", mode);
         button->setCheckable(true);
         stagelight::styleToggle(button);
         connect(button, &QPushButton::clicked, this, [this, mode] {
-            if (m_slice) {
+            if (showsAetherAgc()) {
+                m_controller->setSpeed(mode);
+            } else if (m_slice) {
                 stopSweep(tr("You changed the AGC speed."));
                 m_slice->setAgcMode(mode);
             }
@@ -85,11 +108,28 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
         }
     });
     toolbar->addWidget(m_find);
+    m_auto = new QPushButton;
+    nameChoices();
+    m_auto->setObjectName(QStringLiteral("aetherAgcAuto"));
+    m_auto->setAccessibleName(tr("Auto AGC"));
+    m_auto->setCheckable(true);
+    stagelight::styleToggle(m_auto);
+    connect(m_auto, &QPushButton::clicked, this, [this](bool on) {
+        if (m_controller) {
+            m_controller->setAuto(on);
+        }
+        refresh();
+    });
+    toolbar->addWidget(m_auto);
     root->addLayout(toolbar);
 
     m_view = new AgcKneeView;
     m_view->setRunning(true);
-    root->addWidget(m_view, 1);
+    m_levels = new AetherAgcView(audio);
+    m_pictures = new QStackedWidget;
+    m_pictures->addWidget(m_view);
+    m_pictures->addWidget(m_levels);
+    root->addWidget(m_pictures, 1);
 
     auto* foot = new QHBoxLayout;
     foot->setSpacing(12);
@@ -106,6 +146,22 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
         refresh();
     });
     foot->addWidget(m_threshold);
+    m_aetherThreshold = new LightKnob(tr("Threshold"));
+    m_aetherThreshold->setObjectName(QStringLiteral("aetherAgcOwnThreshold"));
+    m_aetherThreshold->setPhysicalStep(1.0f);
+    m_aetherThreshold->setLabelFormat([](float v) { return tr("%1 dB").arg(qRound(v)); });
+    m_aetherThreshold->setRange(kLowestDb, kHighestDb);
+    m_aetherThreshold->setValueFromNorm(
+        [](float n) { return kLowestDb + n * (kHighestDb - kLowestDb); });
+    m_aetherThreshold->setNormFromValue(
+        [](float v) { return (v - kLowestDb) / (kHighestDb - kLowestDb); });
+    connect(m_aetherThreshold, &ClientCompKnob::valueChanged, this, [this](float value) {
+        if (m_controller) {
+            m_controller->setThresholdDb(value);  // Auto AGC lets go
+        }
+        refresh();
+    });
+    foot->addWidget(m_aetherThreshold);
     auto* words = new QVBoxLayout;
     words->setSpacing(2);
     m_title = new QLabel;
@@ -197,8 +253,37 @@ void StripAgcPanel::setSlice(SliceModel* slice)
     refresh();
 }
 
+void StripAgcPanel::setController(AetherAgcController* controller)
+{
+    if (m_controller) {
+        disconnect(m_controller, nullptr, this, nullptr);
+    }
+    m_controller = controller;
+    if (controller) {
+        connect(controller, &AetherAgcController::changed, this, &StripAgcPanel::refresh);
+    }
+    refresh();
+}
+
+bool StripAgcPanel::showsAetherAgc() const
+{
+    return m_controller && m_controller->isOn();
+}
+
+void StripAgcPanel::chooseAetherAgc(bool aether)
+{
+    if (m_controller) {
+        stopSweep(tr("You changed the AGC."));  // puts AGC-T back first
+        m_controller->setOn(aether);
+    }
+    refresh();
+}
+
 QString StripAgcPanel::reasonNotToSweep() const
 {
+    if (showsAetherAgc()) {
+        return tr("AetherAGC is on.");
+    }
     if (!m_slice) {
         return tr("No slice.");
     }
@@ -352,6 +437,21 @@ void StripAgcPanel::showEvent(QShowEvent* event)
     refresh();
 }
 
+void StripAgcPanel::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    nameChoices();
+}
+
+// The toolbar's seven buttons do not fit the smallest window with full names.
+void StripAgcPanel::nameChoices()
+{
+    const bool narrow = width() < 440;
+    m_useRadio->setText(narrow ? tr("Radio") : tr("Radio AGC"));
+    m_useAether->setText(narrow ? tr("Aether") : tr("AetherAGC"));
+    m_auto->setText(narrow ? tr("Auto") : tr("Auto AGC"));
+}
+
 void StripAgcPanel::refresh()
 {
     const QString reason = reasonNotToSweep();
@@ -368,6 +468,36 @@ void StripAgcPanel::refresh()
         m_tick->stop();
     }
     const bool sweeping = isSweeping();
+
+    const bool aether = showsAetherAgc();
+    const QString against = m_controller ? m_controller->reasonAgainst() : QString();
+    m_useRadio->setVisible(m_controller);
+    m_useAether->setVisible(m_controller);
+    m_useRadio->setChecked(!aether);
+    m_useAether->setChecked(aether);
+    m_useAether->setEnabled(aether || against.isEmpty());
+    const QString radioHint = tr("The radio levels the audio.");
+    const QString aetherHint = aether || against.isEmpty()
+        ? tr("AetherSDR levels PC Audio, and the radio's AGC goes off.") : against;
+    m_useRadio->setToolTip(radioHint);
+    m_useRadio->setAccessibleDescription(radioHint);
+    m_useAether->setToolTip(aetherHint);
+    m_useAether->setAccessibleDescription(aetherHint);
+    m_find->setVisible(!aether);
+    m_auto->setVisible(aether);
+    m_threshold->setVisible(!aether);
+    m_aetherThreshold->setVisible(aether);
+    m_pictures->setCurrentWidget(aether ? static_cast<QWidget*>(m_levels) : m_view);
+    m_levels->setRunning(aether);
+    m_speeds.front()->setVisible(!aether);  // off is the radio's
+    for (QPushButton* button : m_speeds) {
+        button->setAccessibleName((aether ? tr("AetherAGC %1") : tr("Radio AGC %1"))
+                                      .arg(button->text()));
+    }
+    if (aether) {
+        refreshAetherAgc();
+        return;
+    }
 
     const QString mode = m_slice ? m_slice->receiveAgcMode() : QString();
     const bool connected = m_radio && m_radio->isConnected();
@@ -419,6 +549,32 @@ void StripAgcPanel::refresh()
     showStatus(reason);
 }
 
+void StripAgcPanel::refreshAetherAgc()
+{
+    const QString hint = tr("How fast AetherAGC turns the volume up again.");
+    for (QPushButton* button : m_speeds) {
+        button->setEnabled(true);
+        button->setChecked(button->property("agcMode").toString() == m_controller->speed());
+        button->setToolTip(hint);
+        button->setAccessibleDescription(hint);
+    }
+    const bool automatic = m_controller->isAuto();
+    m_auto->setChecked(automatic);
+    const QString does = tr("Keeps the threshold just over the noise. Moving the threshold "
+                            "switches it off.");
+    m_auto->setToolTip(does);
+    m_auto->setAccessibleDescription(does);
+    const QString turns = tr("Signals over this level come out equally loud.");
+    m_aetherThreshold->setToolTip(turns);
+    m_aetherThreshold->setAccessibleDescription(turns);
+    {
+        const QSignalBlocker blocker(m_aetherThreshold);
+        m_aetherThreshold->setValue(static_cast<float>(m_controller->thresholdDb()));
+    }
+    m_title->setText(automatic ? tr("AetherAGC, threshold automatic") : tr("AetherAGC"));
+    m_detail->setText(tr("The radio's AGC is off, so its speaker and headphones are not leveled."));
+}
+
 void StripAgcPanel::showStatus(const QString& reason)
 {
     QString title;
@@ -464,6 +620,13 @@ void StripAgcPanel::showStatus(const QString& reason)
             title = tr("Sweep stopped");
             otherwise(m_stoppedDetail);
             break;
+        }
+    }
+    if (m_controller && !m_controller->lastNote().isEmpty() && !isSweeping()) {
+        title = tr("AetherAGC went off");
+        detail = m_controller->lastNote();
+        if (m_slice && m_slice->agcMode() != QLatin1String("off")) {
+            detail += QLatin1Char(' ') + tr("The radio's AGC is back.");
         }
     }
     m_title->setText(title);

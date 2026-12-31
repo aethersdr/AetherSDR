@@ -785,6 +785,16 @@ void AgcCalibrationDialog::onStartStop()
     // pre-AF-gain and PC Audio is post-volume — they must not mix in one sweep.
     rewireAudioSource();
 
+    // AetherAGC levels the audio this measures, and has the radio's AGC off.
+    if (m_audio && !m_tciActive && m_audio->aetherAgcEnabled()) {
+        ScopedChildWidget<QMessageBox> boxOwner(
+            QMessageBox::Warning, tr("AetherAGC is on"),
+            tr("Choose Radio AGC on AetherRX's AGC page, then try Auto Sweep again."),
+            QMessageBox::Ok, this);
+        boxOwner.get()->exec();
+        return;
+    }
+
     // Refuse to start while any NR stage is suppressing the calibration tap.
     // The user can disable NR and try again. Mirrors the quiet-spot guard
     // pattern in the engine and matches the in-hint warning text.

@@ -10,10 +10,13 @@
 
 class QLabel;
 class QPushButton;
+class QStackedWidget;
 class QTimer;
 
 namespace AetherSDR {
 
+class AetherAgcController;
+class AetherAgcView;
 class AgcKneeView;
 class AudioEngine;
 class LightKnob;
@@ -27,6 +30,9 @@ class SliceModel;
 // refuses a sweep it could not trust (reasonNotToSweep()), and puts AGC-T back
 // when one is interrupted, finds no knee, or heard a signal. The sweep measures
 // AudioEngine::levelChanged: every audible slice, after noise reduction.
+//
+// Or AetherAGC in its place (AetherAgcController), which the page only shows
+// and sets: it runs with the page closed.
 class StripAgcPanel final : public QWidget {
     Q_OBJECT
 
@@ -36,6 +42,7 @@ public:
 
     void setRadio(RadioModel* radio);
     void setSlice(SliceModel* slice);  // the active one
+    void setController(AetherAgcController* controller);
 
     // Why Find knee cannot run now; empty if it can.
     [[nodiscard]] QString reasonNotToSweep() const;
@@ -50,6 +57,7 @@ public:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     enum class Outcome { None, Found, NoKnee, Signal, NoAudio, Stopped };
@@ -60,6 +68,10 @@ private:
     void noteSLevel(int sliceId, float dbm);
     void thresholdMoved(int value);
     void showStatus(const QString& reason);
+    void nameChoices();
+    [[nodiscard]] bool showsAetherAgc() const;
+    void chooseAetherAgc(bool aether);
+    void refreshAetherAgc();
     [[nodiscard]] float sLevelSpreadDb() const;
 
     AudioEngine* m_audio{nullptr};
@@ -77,10 +89,17 @@ private:
     double m_mhz{0.0};
     std::vector<float> m_sLevels;
 
+    QPointer<AetherAgcController> m_controller;
+    QPushButton* m_useRadio{nullptr};
+    QPushButton* m_useAether{nullptr};
     std::vector<QPushButton*> m_speeds;
+    QPushButton* m_auto{nullptr};
     QPushButton* m_find{nullptr};
+    QStackedWidget* m_pictures{nullptr};
     AgcKneeView* m_view{nullptr};
+    AetherAgcView* m_levels{nullptr};
     LightKnob* m_threshold{nullptr};
+    LightKnob* m_aetherThreshold{nullptr};
     QLabel* m_title{nullptr};
     QLabel* m_detail{nullptr};
     QTimer* m_tick{nullptr};
