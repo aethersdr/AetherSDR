@@ -330,13 +330,13 @@ void testStation()
         // The settings dump goes into a support bundle that is attached to a
         // public issue. The position must not be readable in it.
         const QString withLocator = SettingsSanitizer::dump();
-        SatelliteSettings::setStation("39.1234, -76.5678");
+        SatelliteSettings::setStation("40.6892, -74.0445");
         const QString withPair = SettingsSanitizer::dump();
         SatelliteSettings::setStation("FN20");
         check("the settings dump keeps the Satellite row but not the locator",
               withLocator.contains("Satellite") && !withLocator.contains("FN20"));
         check("nor a latitude and longitude",
-              withPair.contains("Satellite") && !withPair.contains("39.1234") && !withPair.contains("76.5678"));
+              withPair.contains("Satellite") && !withPair.contains("40.6892") && !withPair.contains("74.0445"));
 
         a.setListError("line 3: a comma is missing");
         check("a mistake in the user's satellites.json is shown, since the file is ignored whole",

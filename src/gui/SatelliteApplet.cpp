@@ -275,7 +275,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     m_stationEdit->setObjectName(QStringLiteral("satelliteStation"));
     m_stationEdit->setAccessibleName(tr("Station position: a locator, or latitude, longitude"));
     m_stationEdit->setPlaceholderText(tr("Locator, or latitude, longitude"));
-    m_stationEdit->setToolTip(tr("Where the station is, for example FM19la or 39.12, -76.54. "
+    m_stationEdit->setToolTip(tr("Where the station is, for example FN20xq or 40.69, -74.04. "
                                  "It is used only on this computer and is sent nowhere."));
     m_stationEdit->setMaxLength(SatelliteSettings::kMaxStationLength);
     m_stationEdit->setText(m_typedStation);

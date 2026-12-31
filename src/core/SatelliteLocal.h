@@ -85,7 +85,7 @@ public:
     // Reads OMM as JSON or CSV (AMSAT, CelesTrak) or classic two-line text.
     static ElementFile parseElements(const QByteArray& data);
 
-    // "39.1234, -76.5678" (north and east positive) or a Maidenhead locator
+    // "40.6892, -74.0445" (north and east positive) or a Maidenhead locator
     // of 4, 6, 8 or 10 characters (its centre). Height is not asked for.
     static std::optional<satcore::Station> parseStation(const QString& text);
 

@@ -77,24 +77,24 @@ SatelliteLocal ready(const char* elements = kTle)
 
 void testStation()
 {
-    const auto plain = SatelliteLocal::parseStation(QStringLiteral(" 39.25, -76.5 "));
-    check("latitude, longitude is read as written", plain && plain->latDeg == 39.25 && plain->lonDeg == -76.5);
-    const auto four = SatelliteLocal::parseStation(QStringLiteral("FM19"));
+    const auto plain = SatelliteLocal::parseStation(QStringLiteral(" 40.75, -74.25 "));
+    check("latitude, longitude is read as written", plain && plain->latDeg == 40.75 && plain->lonDeg == -74.25);
+    const auto four = SatelliteLocal::parseStation(QStringLiteral("FN20"));
     check("a four-character locator gives the middle of its square",
-          four && std::abs(four->latDeg - 39.5) < 1e-9 && std::abs(four->lonDeg + 77.0) < 1e-9);
+          four && std::abs(four->latDeg - 40.5) < 1e-9 && std::abs(four->lonDeg + 75.0) < 1e-9);
     double lat = 0, lon = 0;
-    MaidenheadLocator::toLatLon(QStringLiteral("FM19la"), lat, lon);
-    const auto six = SatelliteLocal::parseStation(QStringLiteral("fm19LA"));
+    MaidenheadLocator::toLatLon(QStringLiteral("FN20xq"), lat, lon);
+    const auto six = SatelliteLocal::parseStation(QStringLiteral("fn20XQ"));
     check("six characters agree with the program's own locator code, in either case",
           six && std::abs(six->latDeg - lat) < 1e-9 && std::abs(six->lonDeg - lon) < 1e-9);
-    const auto eight = SatelliteLocal::parseStation(QStringLiteral("FM19la52"));
+    const auto eight = SatelliteLocal::parseStation(QStringLiteral("FN20xq52"));
     check("eight characters land inside the six-character square, more exactly",
           eight && std::abs(eight->latDeg - lat) < 1.0 / 48.0 && std::abs(eight->lonDeg - lon) < 1.0 / 24.0
               && (eight->latDeg != lat || eight->lonDeg != lon));
-    const QStringList bad{QString(), QStringLiteral("FM1"), QStringLiteral("ZZ19"), QStringLiteral("FM19zz"),
-                          QStringLiteral("FM1x"), QStringLiteral("95, 10"), QStringLiteral("10, 200"),
+    const QStringList bad{QString(), QStringLiteral("FN2"), QStringLiteral("ZZ19"), QStringLiteral("FN20zz"),
+                          QStringLiteral("FN2x"), QStringLiteral("95, 10"), QStringLiteral("10, 200"),
                           QStringLiteral("10"), QStringLiteral("a, b"), QStringLiteral("1, 2, 3"),
-                          QStringLiteral("FM19la52aa99"), QStringLiteral("nan, 5"), QStringLiteral("5, nan"),
+                          QStringLiteral("FN20xq52aa99"), QStringLiteral("nan, 5"), QStringLiteral("5, nan"),
                           QStringLiteral("inf, 5"), QStringLiteral("5, -inf")};
     bool none = true;
     for (const QString& s : bad) {

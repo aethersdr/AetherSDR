@@ -36,10 +36,10 @@ it works with no radio connected.
    it into the top row, right-click the bar and choose **Customize Button
    Bar**.
 2. The applet opens on its settings. In the position box, type your locator
-   (for example `FM19la`) or your latitude and longitude in decimal degrees
-   (for example `39.12, -76.54`), and press **Enter**.
+   (for example `FN20xq`) or your latitude and longitude in decimal degrees
+   (for example `40.69, -74.04`), and press **Enter**.
 
-A four-character locator such as `FM19` is enough for a pass list; six
+A four-character locator such as `FN20` is enough for a pass list; six
 characters place the rise and set times more closely. Your position stays on
 this computer and isn't sent anywhere.
 
