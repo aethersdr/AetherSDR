@@ -2130,6 +2130,15 @@ void TciServer::onTextMessage(const QString& msg)
         if (!notification.isEmpty()) {
             broadcast(notification);
         }
+        // The power relay compares against what clients last heard. Without
+        // this, a radio that limits the value back to the previous one is
+        // taken for no change.
+        if (const int drive = client.protocol->pendingDrive(); drive >= 0) {
+            m_lastDriveSent = drive;
+        }
+        if (const int drive = client.protocol->pendingTuneDrive(); drive >= 0) {
+            m_lastTuneDriveSent = drive;
+        }
 
         // Master volume SET — TciProtocol owns only RadioModel, so it can't
         // touch AudioEngine directly. It stashes the requested level and we
@@ -4411,6 +4420,15 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireFlag(&SliceModel::squelchChanged, "sql_enable", [slice]{ return slice->receiveSquelchOn(); });
     wireFlag(&SliceModel::ritChanged,     "rit_enable", [slice]{ return slice->ritOn(); });
     wireFlag(&SliceModel::xitChanged,     "xit_enable", [slice]{ return slice->xitOn(); });
+
+    // Quick record/playback: relayed on change only, with no settled seed, so
+    // a new slice adds no lines. Playback also ends on its own.
+    connect(slice, &SliceModel::recordOnChanged, this, [slice, emitFlag](bool on) {
+        emitFlag(slice, "rx_record", on);
+    });
+    connect(slice, &SliceModel::playOnChanged, this, [slice, emitFlag](bool on) {
+        emitFlag(slice, "rx_play", on);
+    });
 
     // RIT/XIT offsets and AGC mode/gain from the GUI reached no client: the
     // offsets ride the same (on, hz) signals whose hz the flag relay drops,

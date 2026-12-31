@@ -594,6 +594,8 @@ QString TciProtocol::handleCommand(const QString& cmd)
     m_pendingNotification.clear();
     m_pendingMasterVolume = -1;
     m_pendingTxGain = -1;
+    m_pendingDrive = -1;
+    m_pendingTuneDrive = -1;
     m_centerLockRequest.reset();
     m_vfoRequest.reset();
     m_splitRequest.reset();
@@ -850,12 +852,23 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         && smartsdrToTci(mode) == args[1].toLower()) {
         sdrMode = mode;
     }
+    // An engine-owned receiver drops a mode it does not list and reports
+    // nothing back, so clients are told the mode the slice stays in.
+    QString announced = args[1].toLower();
+    if (m_model) {
+        const auto modes = m_model->backendCapabilities().receiveModeControl;
+        if (modes && modes->authority == SliceFrequencyControl::Authority::Engine
+            && !s->modeList().isEmpty()
+            && !s->modeList().contains(sdrMode, Qt::CaseInsensitive)) {
+            announced = smartsdrToTci(mode);
+        }
+    }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
     }, Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("modulation:%1,%2;")
-                                .arg(trx).arg(args[1].toLower());
+                                .arg(trx).arg(announced);
     return {};
 }
 
@@ -959,6 +972,7 @@ QString TciProtocol::cmdDrive(const QStringList& args, bool /*isSet*/)
         }, Qt::QueuedConnection);
     }
 
+    m_pendingDrive = pwr;
     m_pendingNotification = QStringLiteral("drive:%1,%2;").arg(trx).arg(pwr);
     return {};
 }
@@ -986,6 +1000,7 @@ QString TciProtocol::cmdTuneDrive(const QStringList& args, bool /*isSet*/)
         }, Qt::QueuedConnection);
     }
 
+    m_pendingTuneDrive = pwr;
     m_pendingNotification = QStringLiteral("tune_drive:%1,%2;").arg(trx).arg(pwr);
     return {};
 }
@@ -1762,11 +1777,14 @@ QString TciProtocol::cmdRxPlay(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
+    // The radio refuses playback with nothing recorded and sends no status for
+    // it, so that start is answered with the real state.
+    const bool announced = (on && !s->playEnabled()) ? s->playOn() : on;
     QMetaObject::invokeMethod(s, [s, on]() { s->setPlayOn(on); },
                               Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("rx_play:%1,%2;")
-                                .arg(trx).arg(on ? "true" : "false");
+                                .arg(trx).arg(announced ? "true" : "false");
     return {};
 }
 

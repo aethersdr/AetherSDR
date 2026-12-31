@@ -141,6 +141,11 @@ public:
     // TciServer directly (same pattern as pendingMasterVolume).
     int pendingTxGain() const { return m_pendingTxGain; }
 
+    // Power values announced by a drive / tune_drive SET, so that TciServer
+    // can record them as the last value its clients heard. -1 = none.
+    int pendingDrive() const { return m_pendingDrive; }
+    int pendingTuneDrive() const { return m_pendingTuneDrive; }
+
     // GUI-focused TRX (#4160), pushed in by TciServer: scanning isActive() is
     // unreliable because two slices report active for one round trip after a
     // focus change. -1 = unknown; the scan is then the startup fallback. The
@@ -394,6 +399,8 @@ private:
     bool        m_keyerReleasesCarryDuration{false};
     int         m_pendingMasterVolume{-1};   // -1 = no change requested
     int         m_pendingTxGain{-1};         // -1 = no change requested
+    int         m_pendingDrive{-1};
+    int         m_pendingTuneDrive{-1};
     int         m_activeTrx{-1};             // -1 = focus not yet known (#4160)
     int         m_iqSampleRate{48000};       // seeded by TciServer, see setIqSampleRate
     QString     m_activeLetter;              // focused slice's display letter (#4160)
