@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 // Functions the compiled WSJT-X files call and the comparison never needs.
 #include "FileDownload.hpp"
 

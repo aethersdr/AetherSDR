@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+# 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+# WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 """Compares the colors and countries of the FT8/FT4 window with WSJT-X's own code. See README.md.
 
   highlight.py --driver build/ft8_window_driver --oracle <build>/wsjtx_highlight_oracle [--decodes ALL.TXT]

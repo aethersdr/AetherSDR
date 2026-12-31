@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 // Stands in for WSJT-X's Configuration, which is its settings dialog, serial port and audio setup in one. It only holds
 // values: no logic that the comparison is about. The defaults are those of Configuration.cpp in WSJT-X 3.0.2.
 #pragma once

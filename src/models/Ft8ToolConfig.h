@@ -131,7 +131,7 @@ struct Ft8ToolConfig {
         // Not in WSJT-X: the worked-before and LoTW rules judge the sender of ANY message, not only
         // of CQ / QRZ (and 73 / RR73); the grid rules still need a grid, "CQ in message" stays CQ-only.
         bool allFromStation = false;
-        QString lotwUrl = QStringLiteral("http://lotw.arrl.org/lotw-user-activity.csv");
+        QString lotwUrl = QStringLiteral("https://lotw.arrl.org/lotw-user-activity.csv");
         int lotwDays = 365;              // "LotWDaysSinceLastUpload"
         bool operator==(const Highlight&) const = default;
 
