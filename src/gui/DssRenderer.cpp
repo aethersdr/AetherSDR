@@ -978,31 +978,41 @@ void DssRenderer::softenedRow(int age, float* out, bool supplemental) const
         rings[rowsUsed++] = other;
     }
 
-    for (int c = 0; c < kCols; ++c) {
-        const float own = values[ring][c];
-        if (coverage[ring][c] == 0) {
-            out[c] = own;
-            continue;
+    // One pass over the whole row per neighbor, on padded copies of fixed
+    // length: the compiler can then work on many bins at once.
+    static_assert(kReach == 1, "the padded copies hold one bin on each side");
+    const std::array<float, kCols>& own = values[ring];
+    std::array<float, kCols> sum{};
+    std::array<float, kCols> total{};
+    std::array<float, kCols + 2> other;
+    std::array<float, kCols + 2> covered;
+    for (int n = 0; n < rowsUsed; ++n) {
+        const auto& row = values[rings[n]];
+        const auto& rowCovered = coverage[rings[n]];
+        other.front() = 0.0f;
+        other.back() = 0.0f;
+        covered.front() = 0.0f;
+        covered.back() = 0.0f;
+        for (int c = 0; c < kCols; ++c) {
+            other[c + 1] = row[c];
+            covered[c + 1] = rowCovered[c] != 0 ? 1.0f : 0.0f;
         }
-        float sum = 0.0f;
-        float total = 0.0f;
-        const int first = std::max(0, c - kReach);
-        const int last = std::min(kCols - 1, c + kReach);
-        for (int n = 0; n < rowsUsed; ++n) {
-            for (int k = first; k <= last; ++k) {
-                if (coverage[rings[n]][k] == 0) {
-                    continue;
-                }
-                const float d = values[rings[n]][k] - own;
-                const float r = d / kSoftenDb;
+        for (int shift = 0; shift <= 2 * kReach; ++shift) {
+            const float weight =
+                kRowWeight[n] * kColWeight[std::abs(shift - kReach)];
+            for (int c = 0; c < kCols; ++c) {
+                const float d = other[c + shift] - own[c];
+                const float r = d * (1.0f / kSoftenDb);
                 const float r2 = r * r;
-                const float w = kRowWeight[n] * kColWeight[std::abs(k - c)]
-                    / (1.0f + r2 * r2);
-                sum += w * d;
-                total += w;
+                const float w = weight * covered[c + shift] / (1.0f + r2 * r2);
+                sum[c] += w * d;
+                total[c] += w;
             }
         }
-        out[c] = total > 0.0f ? own + sum / total : own;
+    }
+    for (int c = 0; c < kCols; ++c) {
+        out[c] = coverage[ring][c] != 0 && total[c] > 0.0f
+            ? own[c] + sum[c] / total[c] : own[c];
     }
 }
 

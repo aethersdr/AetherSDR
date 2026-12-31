@@ -7368,6 +7368,11 @@ bool SpectrumWidget::updateFrequencyPreview(double oldCenterMhz,
         // new center. A scale-only repaint keeps the old marker texture.
         bool overlayDirty = false;
 #ifdef AETHER_GPU_SPECTRUM
+        // The preview stretches the marker texture but not the flags, so a
+        // passband cut out around one would drift off it. Draw it whole once.
+        if (m_passbandCutByFlag) {
+            m_overlayFrequencyDirty = true;
+        }
         overlayDirty = m_overlayFrequencyDirty;
 #endif
         m_frequencyPreviewOverlayBaseCenterMhz = overlayDirty
@@ -7457,6 +7462,8 @@ void SpectrumWidget::clearFrequencyPreview()
     m_frequencyPreviewOverlayBaseBandwidthMhz = m_bandwidthMhz;
 #ifdef AETHER_GPU_SPECTRUM
     m_frequencyScalePreviewNeedsUpload = false;
+    // The preview may have drawn the passbands without the flag cutouts.
+    m_overlayFrequencyDirty = true;
 #endif
     // m_frequencyPreviewActive has two exits — commitFrequencyPreview() lands
     // the preview, this abandons it — and a deferred palette refresh has to
@@ -20208,13 +20215,17 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
     const double endMhz   = m_centerMhz + effectiveBandwidthMhz() / 2.0;
 
     // The flags are see-through glass. A passband under one would tint it and
-    // look painted on top, so passbands stop at the flags.
+    // look painted on top, so passbands stop at the flags. Not during a
+    // frequency preview, which moves this layer without the flags.
+    m_passbandCutByFlag = false;
     QPainterPath passbandArea;
     passbandArea.addRect(QRectF(rect()));
-    for (const QRect& flag : std::as_const(m_vfoFlagAreas)) {
-        QPainterPath area;
-        area.addRoundedRect(QRectF(flag), 6.0, 6.0);
-        passbandArea -= area;
+    if (!m_frequencyPreviewActive) {
+        for (const QRect& flag : std::as_const(m_vfoFlagAreas)) {
+            QPainterPath area;
+            area.addRoundedRect(QRectF(flag), 6.0, 6.0);
+            passbandArea -= area;
+        }
     }
 
     // Draw inactive slices first, then active slice on top
@@ -20302,6 +20313,12 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
         // Default stays spectrum-only because the waterfall is a historical
         // record of received signals (#1270). The waterfall fill is opt-in.
         const QColor passbandFill(bandCol.red(), bandCol.green(), bandCol.blue(), 35);
+        for (const QRect& flag : std::as_const(m_vfoFlagAreas)) {
+            if (!m_frequencyPreviewActive
+                && flag.right() >= fX1 && flag.left() <= fX1 + fW) {
+                m_passbandCutByFlag = true;
+            }
+        }
         p.save();
         p.setClipPath(passbandArea, Qt::IntersectClip);
         p.fillRect(QRect(fX1, specRect.top(), fW, specRect.height()), passbandFill);

@@ -326,6 +326,17 @@ void main()
     // baseline before both height and colour mapping so later range changes
     // cannot recolour or lift it, while leaving row/layer visibility untouched.
     float freqUnit = dssFreqUnit(u);
+    if (smoothSurface && u > 0.0 && u < 1.0) {
+        // Columns and bins drift in and out of step across the plot. Move the
+        // nearest column onto each bin, or a one-bin signal between two
+        // columns would be drawn too low.
+        vec2 phase = binPhaseAt(freqUnit, sampleAge);
+        float toBin = (phase.x < 0.5 ? -phase.x : 1.0 - phase.x) * phase.y;
+        float halfColumn = 0.505 * rowSpanFactor / max(meshCols - 1.0, 1.0);
+        if (abs(toBin) <= halfColumn) {
+            freqUnit += toBin;
+        }
+    }
     vec2 sampled = smoothSurface
         ? curvedDbmAt(freqUnit, sampleAge, rows)
         : effectiveDbmAt(freqUnit, sampleAge, rows);

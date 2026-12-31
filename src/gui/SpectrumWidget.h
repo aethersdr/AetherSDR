@@ -1425,7 +1425,8 @@ private:
     void repositionVfoFlags(const QRect& specRect);
     void placeVfoFlags(const QRect& specRect);
     // Where the flags sit, for the passband drawn around them.
-    QVector<QRect> m_vfoFlagAreas;  // #3617 — shared flag positioner
+    QVector<QRect> m_vfoFlagAreas;
+    bool m_passbandCutByFlag{false};  // #3617 — shared flag positioner
     void setSpectrumCursor(Qt::CursorShape shape);
     void updateTrackedCursorState(const QPoint& localPos, bool insideWidget);
     void updateTnfHoverPopup();
