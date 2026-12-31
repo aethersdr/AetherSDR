@@ -1554,10 +1554,10 @@ void Ft8Window::refreshMap()
         MapDisplayWidget::Marker mk;
         mk.lat = it->lat;
         mk.lon = it->lon;
-        mk.label = mapCfg.labels ? it.key() : QString();   // the tooltip still names it
+        mk.label = mapCfg.labels ? it.key() : QString();   // without it, the tooltip names the station
         const QString rule = it->priority == Station::kNoRule ? QString() : Ft8ToolConfig::Highlight::ruleName(it->rule);
-        mk.tooltip = QStringLiteral("%1  %2 dB").arg(it.key()).arg(it->snr)
-                     + (rule.isEmpty() ? QString() : QStringLiteral("  ") + rule) + QLatin1Char('\n') + it->lastMessage;
+        mk.tooltip = (mapCfg.labels ? QString() : it.key() + QStringLiteral("  ")) + Ft8WaterfallWidget::snrText(it->snr) + QStringLiteral(" dB")
+                     + (rule.isEmpty() ? QString() : QStringLiteral("  ") + rule);
         mk.color = mapMarkerColor(it->color);
         if (it->priority == Station::kNoRule) {
             anyOther = true;
@@ -1695,7 +1695,7 @@ QStringList Ft8Window::decodeCells(const Ft8Decode& d, const Ft8Message& msg) co
     } else {
         text = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
     }
-    return {hhmmss(d.slotUtc), QStringLiteral("%1").arg(d.snr, 3, 10, QChar(' ')),
+    return {hhmmss(d.slotUtc), Ft8WaterfallWidget::snrText(d.snr).rightJustified(3),
             QString::number(d.dt, 'f', 1), QString::number(d.hz), text, country, dist, az};
 }
 
@@ -1791,7 +1791,6 @@ void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8H
         st->color = QColor(hl.color);
     }
     st->heardMs = d.slotStartMs;
-    st->lastMessage = d.message;
     st->cq = msg.cq;
     st->snr = d.snr;
     st->band = BandSettings::bandForFrequency(d.dialMhz);

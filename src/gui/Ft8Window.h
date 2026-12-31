@@ -269,7 +269,6 @@ private:
         int priority = kNoRule;   // the best highlight rule's index in the list; kNoRule: none applies
         QString rule;             // its key
         QColor color;             // its marker color (invalid: the plain marker)
-        QString lastMessage;
         bool cq = false;       // its last message was a CQ
         int snr = 0;
         QString band;          // the band of its last decode: the map shows the slice's band only

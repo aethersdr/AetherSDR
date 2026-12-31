@@ -46,6 +46,8 @@ public:
     // A label's color: the rule's, made readable on the label's box; with no rule, the decode tables' text color
     // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here.
     static QColor labelColor(const QColor& ruleColor);
+    // An SNR as every part of the window shows it: +12, 0, -7. WSJT-X shows no plus sign.
+    static QString snrText(int snr) { return (snr > 0 ? QStringLiteral("+") : QString()) + QString::number(snr); }
     void clear();
     void clearLabels();   // the callsign labels only, the image stays
     // Range, time span, palette, levels and label options. A change of range
@@ -127,6 +129,7 @@ private:
         LabelKind kind;
         QColor color;
         QString rule;
+        mutable QRect box;   // where it was last drawn; null for a tick
     };
     std::deque<Label> m_labels;
     bool m_pausePending = false;       // a line was left out for a transmission

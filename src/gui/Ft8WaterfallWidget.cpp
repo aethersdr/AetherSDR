@@ -283,7 +283,7 @@ void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QSt
             return;
         }
     }
-    m_labels.push_back({slotStartMs, hz, snr, call, kind, color, rule});
+    m_labels.push_back({slotStartMs, hz, snr, call, kind, color, rule, {}});
     const qint64 oldest = msForShown(qint64(m_rows) * kRowMs) - kMaxSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
@@ -421,8 +421,10 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const auto colorFor = [](const Label& l) { return labelColor(l.color); };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
-    for (const Label& l : m_labels)
+    for (const Label& l : m_labels) {
+        l.box = QRect();
         if (labelShown(l.kind)) bySlot[l.slotStartMs].push_back(&l);
+    }
     const int signalHz = Ft8ModeInfo::signalHz(m_mode);
     for (auto& [start, slot] : bySlot) {
         const double yTop = yForMs(start + Ft8ModeInfo::signalEndMs(m_mode));
@@ -456,6 +458,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             }
             taken[size_t(row)].push_back({x, x + w});
             const QRect box(x, int(std::lround(yTop)) + 1 + row * rowH, w, fm.height());
+            l->box = box;
             p.fillRect(box, back);
             p.setPen(colorFor(*l));
             p.drawText(box, Qt::AlignCenter, l->call);
@@ -466,12 +469,22 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 bool Ft8WaterfallWidget::event(QEvent* event)
 {
     if (event->type() != QEvent::ToolTip || m_newestMs == 0) return QWidget::event(event);
-    // Every call decoded on the signal under the pointer, labeled or not.
+    // On a callsign: its report and rule. Elsewhere, with the call, for every signal under the pointer: labels are
+    // wider than their traces and may be moved aside or left out, so the call isn't always the one read there.
     const auto* help = static_cast<QHelpEvent*>(event);
     const QRect plot = plotRect();
     if (!plot.contains(help->pos())) {
         QToolTip::hideText();
         return true;
+    }
+    const auto text = [](const Label& l) {
+        return snrText(l.snr) + QStringLiteral(" dB") + (l.rule.isEmpty() ? QString() : QStringLiteral("  ") + l.rule);
+    };
+    for (const Label& l : m_labels) {
+        if (l.box.contains(help->pos())) {
+            QToolTip::showText(help->globalPos(), text(l), this, l.box);
+            return true;
+        }
     }
     const double hz = m_lowHz + double(help->pos().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
     const qint64 t = msForShown(qint64((help->pos().y() - plot.top()) * (double(m_rows) / plot.height()) * kRowMs));
@@ -481,8 +494,7 @@ bool Ft8WaterfallWidget::event(QEvent* event)
     QStringList lines;
     for (const Label& l : m_labels)
         if (labelShown(l.kind) && l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + signalHz + 4)
-            lines << QStringLiteral("%1  %2 dB  %3 Hz").arg(l.call).arg(l.snr).arg(l.hz)
-                         + (l.rule.isEmpty() ? QString() : QStringLiteral("  ") + l.rule);
+            lines << l.call + QStringLiteral("  ") + text(l);
     if (lines.isEmpty()) QToolTip::hideText();
     else QToolTip::showText(help->globalPos(), lines.join(QLatin1Char('\n')), this);
     return true;
