@@ -13838,6 +13838,12 @@ target_include_directories(diversity_steering_test PRIVATE src tests)
 target_link_libraries(diversity_steering_test PRIVATE aethercore Qt6::Core)
 add_test(NAME diversity_steering_test COMMAND diversity_steering_test)
 
+# When Auto ESC measures, steers and waits, against a made-up radio (#8354).
+add_executable(esc_autopilot_test tests/esc_autopilot_test.cpp)
+target_include_directories(esc_autopilot_test PRIVATE src tests)
+target_link_libraries(esc_autopilot_test PRIVATE aethercore Qt6::Core)
+add_test(NAME esc_autopilot_test COMMAND esc_autopilot_test)
+
 # The two antennas' IQ side by side, by the radio's time stamps (#8354).
 add_executable(diversity_iq_pair_test tests/diversity_iq_pair_test.cpp)
 target_link_libraries(diversity_iq_pair_test PRIVATE aethercore Qt6::Core Qt6::Test)

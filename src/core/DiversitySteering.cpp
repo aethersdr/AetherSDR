@@ -16,6 +16,11 @@ constexpr std::size_t kHistory = 150;    // 3 s of steps
 constexpr std::size_t kLeastHistory = 50;
 constexpr std::size_t kHeardSteps = 10;  // a setting is in use for about 200 ms
 constexpr double kLeastReplayedDb = 0.5;       // less than this doesn't pay
+constexpr int kLeastReadings = 9;
+constexpr int kLagSteps = 15;            // 0.3 s
+constexpr double kMostErrorDb = 1.5;     // of a usable phase measurement
+constexpr double kLeastContrastDb = 1.0;
+constexpr double kMovedErrorDb = 2.5;
 
 double quantile(std::vector<double> values, double q)
 {
@@ -351,27 +356,112 @@ std::optional<double> DiversitySteering::splatterShare() const
     return d->share;
 }
 
-std::optional<double> DiversitySteering::escOffset(const std::array<double, 3>& power) const
+std::vector<DiversitySteering::Compared>
+DiversitySteering::compare(const std::vector<EscReading>& readings, double lag) const
 {
-    // Over the whole history, so that a pause can't decide it.
-    Stats s;
-    for (const Step& step : m_history) {
-        s.aa += step.wanted.aa;
-        s.bb += step.wanted.bb;
-        s.ab += step.wanted.ab;
+    std::vector<Compared> result;
+    double loud = 0.0;
+    for (const EscReading& r : readings) {
+        // The meter averages about 0.1 s.
+        const auto middle = static_cast<std::ptrdiff_t>(m_history.size()) - 1
+            - static_cast<std::ptrdiff_t>(std::lround((r.secondsAgo + lag) / kStepSeconds));
+        if (middle < 2 || middle + 2 >= static_cast<std::ptrdiff_t>(m_history.size())) {
+            continue;
+        }
+        Compared c{{}, std::polar(r.gain, -r.phaseRad), r.levelDb, 0.0};
+        for (std::ptrdiff_t k = middle - 2; k <= middle + 2; ++k) {
+            const Stats& w = m_history[static_cast<std::size_t>(k)].wanted;
+            c.heard.aa += w.aa;
+            c.heard.bb += w.bb;
+            c.heard.ab += w.ab;
+        }
+        c.weight = c.heard.aa + r.gain * r.gain * c.heard.bb;
+        loud = std::max(loud, c.weight);
+        result.push_back(c);
     }
-    if (m_held || m_history.size() < kLeastHistory || std::norm(s.ab) < 0.25 * s.aa * s.bb) {
-        return std::nullopt;  // the antennas share too little to compare
+    // In a pause, or on the edge of one, the two don't see quite the same.
+    for (Compared& c : result) { c.weight = loud > 0.0 ? c.weight / (c.weight + 0.2 * loud) : 0.0; }
+    if (static_cast<int>(result.size()) < kLeastReadings) { result.clear(); }
+    return result;
+}
+
+double DiversitySteering::misfit(const std::vector<Compared>& compared, double offset)
+{
+    const std::complex<double> turn = std::polar(1.0, offset);
+    double weights = 0.0;
+    double sum = 0.0;
+    double squares = 0.0;
+    for (const Compared& c : compared) {
+        // A deep null is never as deep as calculated.
+        const double most = c.heard.aa + std::norm(c.setting) * c.heard.bb;
+        const double predicted = std::max(c.heard.power(turn * c.setting), 0.02 * most) + 1e-30;
+        const double error = c.levelDb - 10.0 * std::log10(predicted);
+        weights += c.weight;
+        sum += c.weight * error;
+        squares += c.weight * error * error;
     }
-    std::complex<double> sum;
-    for (std::size_t i = 0; i < power.size(); ++i) {
-        sum += std::polar(power[i], 2.0 * kPi * static_cast<double>(i) / 3.0);
+    if (weights <= 0.0) { return 0.0; }
+    // The mean comes off: the meter has a reference of its own.
+    const double mean = sum / weights;
+    return std::sqrt(std::max(0.0, squares / weights - mean * mean));
+}
+
+bool DiversitySteering::escMoved(const std::vector<EscReading>& readings, const EscFit& fit) const
+{
+    if (m_held) { return false; }
+    const std::vector<Compared> compared = compare(readings, fit.lagSeconds);
+    if (compared.empty()) { return false; }
+    const double now = misfit(compared, fit.offsetRad);
+    double best = now;
+    for (int i = 0; i < kPhaseSteps; ++i) {
+        best = std::min(best, misfit(compared, 2.0 * kPi * i / kPhaseSteps));
     }
-    const double mean = (power[0] + power[1] + power[2]) / 3.0;
-    if (std::abs(sum) < 0.05 * mean) {
-        return std::nullopt;  // turning the phase made no difference
+    return now > kMovedErrorDb && best < 0.5 * now;
+}
+
+std::optional<DiversitySteering::EscFit>
+DiversitySteering::escOffset(const std::vector<EscReading>& readings) const
+{
+    if (m_held || m_history.size() < kLeastHistory) {
+        return std::nullopt;
     }
-    return wrap(std::arg(sum) + std::arg(s.ab));
+    std::optional<EscFit> found;
+    std::vector<Compared> compared;  // at the best lag
+    for (int l = 0; l <= kLagSteps; ++l) {
+        const double lag = l * kStepSeconds;
+        const std::vector<Compared> here = compare(readings, lag);
+        if (here.empty()) {
+            continue;
+        }
+        for (int i = 0; i < kPhaseSteps; ++i) {
+            const double offset = 2.0 * kPi * i / kPhaseSteps;
+            const double error = misfit(here, offset);
+            if (!found || error < found->errorDb) {
+                found = EscFit{offset, lag, error};
+                compared = here;
+            }
+        }
+    }
+    double worst = 0.0;
+    for (int i = 0; i < kPhaseSteps; ++i) {
+        worst = std::max(worst, misfit(compared, 2.0 * kPi * i / kPhaseSteps));
+    }
+    // With antennas that share nothing, or are far from equally loud, every
+    // offset fits as well as the next.
+    if (!found || found->errorDb > kMostErrorDb || worst < found->errorDb + kLeastContrastDb) {
+        return std::nullopt;
+    }
+    for (double step = kPi / kPhaseSteps; step > 0.002; step *= 0.5) {
+        for (const double offset : {found->offsetRad - step, found->offsetRad + step}) {
+            const double error = misfit(compared, offset);
+            if (error < found->errorDb) {
+                found->offsetRad = offset;
+                found->errorDb = error;
+            }
+        }
+    }
+    found->offsetRad = wrap(found->offsetRad);
+    return found;
 }
 
 std::optional<DiversitySteering::Setting> DiversitySteering::advise(double offsetRad, double phaseRad,

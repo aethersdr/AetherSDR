@@ -173,24 +173,41 @@ int main()
         report("and still helps", best && best->improvementDb > 4.0);
     }
     {
-        // The three-step calibration against the radio's measured ESC math.
-        DiversitySteering s(kRate, kWanted, kNeighbor);
-        Scene scene;
-        scene.wantedOnB = std::polar(0.4, -1.1);
-        feed(s, scene, 2.0);
-        std::array<double, 3> power{};
-        for (int i = 0; i < 3; ++i) {
-            // The radio's level holds the wanted signal and the splatter, each
-            // for the share of the time it is on.
-            const Cplx w = std::polar(1.0, offset - 2.0 * kPi * i / 3.0);
-            power[i] = (1.0 - 0.13 / 0.31) * std::norm(1.0 + w * scene.wantedOnB)
-                + (1.0 - 0.12 / 0.47) * std::norm(scene.neighbor * scene.splatter)
-                    * std::norm(1.0 + w * scene.neighborOnB);
+        // The phase measurement against the radio's measured ESC math, while the
+        // stations talk. The meter comes 0.14 s after the IQ.
+        for (const bool shared : {true, false}) {
+            DiversitySteering s(kRate, kWanted, kNeighbor);
+            Scene scene;
+            scene.wantedOnB = shared ? std::polar(0.4, -1.1) : Cplx{};
+            scene.splatter = 0.0;
+            feed(s, scene, 3.0);
+            std::vector<DiversitySteering::EscReading> readings;
+            for (int i = 0; i < 24; ++i) {
+                const double at = 0.3 + 0.1 * i;  // middle of what the meter averaged
+                double power = 0.0;
+                for (int k = -5; k <= 5; ++k) {
+                    const double t = at + 0.01 * k;
+                    power += std::fmod(t, 0.31) < 0.13 ? 1e-4 : 1.0;
+                }
+                const double phase = 2.0 * kPi * (i / 8) / 3.0;
+                power *= std::norm(1.0 + std::polar(1.0, offset - phase) * scene.wantedOnB);
+                readings.push_back({3.0 - at - 0.14, phase, 1.0, db(power) - 90.0});
+            }
+            const auto fit = s.escOffset(readings);
+            if (shared) {
+                std::printf("       offset %.2f (true 2.00), lag %.2f s, error %.2f dB\n",
+                            fit ? fit->offsetRad : -1.0, fit ? fit->lagSeconds : -1.0, fit ? fit->errorDb : -1.0);
+                report("the meter tells the radio's phase offset through speech",
+                       fit && std::abs(std::remainder(fit->offsetRad - offset, 2.0 * kPi)) < 0.1);
+                if (!fit) { continue; }
+                auto turned = *fit;
+                turned.offsetRad += 1.5;
+                report("and later that it is still right", !s.escMoved(readings, *fit));
+                report("or no longer", s.escMoved(readings, turned));
+            } else {
+                report("antennas with nothing in common give none", !fit);
+            }
         }
-        const auto found = s.escOffset(power);
-        report("three levels give the radio's phase offset",
-               found && std::abs(std::remainder(*found - offset, 2.0 * kPi)) < 0.03);
-        report("equal levels give none", !s.escOffset({1.0, 1.0, 1.0}));
     }
     {
         DiversitySteering s(kRate, kWanted, kNeighbor);

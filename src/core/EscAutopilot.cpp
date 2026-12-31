@@ -1,0 +1,185 @@
+#include "EscAutopilot.h"
+
+#include <algorithm>
+#include <numbers>
+#include <utility>
+
+namespace AetherSDR {
+
+namespace {
+constexpr int kStages = 3;
+constexpr double kStageSeconds = 0.9;
+constexpr double kHeardAfter = 0.35;   // a setting, by the meter, its averaging included
+constexpr double kLastLag = 0.2;       // for the last readings of a measurement
+constexpr double kSteerSeconds = 0.2;
+constexpr double kCheckSeconds = 2.5;  // of readings, within the engine's history
+constexpr double kNeighborGapHz = 600.0;
+constexpr double kNeighborWidthHz = 2400.0;
+constexpr double kSideMarginDb = 1.0;
+} // namespace
+
+void EscAutopilot::resetEngines()
+{
+    for (DiversitySteering& engine : m_engines) { engine.reset(); }
+    m_readings.clear();
+    m_checkedFrom = m_now;
+}
+
+void EscAutopilot::begin(const Spot& spot, const Setting& current)
+{
+    m_spot = spot;
+    // Interrupted while measuring, ESC still has a test setting.
+    if (m_state == State::Measuring) { set(m_before); } else { m_current = current; m_next.reset(); }
+    m_state = State::Settling;
+    m_since = m_now;
+    m_untilStep = 0;
+    m_fit.reset();
+    m_engines.clear();
+    m_side = 0;
+    const DiversitySteering::Band wanted{spot.lowHz, spot.highHz};
+    const double near = kNeighborGapHz;
+    const double far = kNeighborGapHz + kNeighborWidthHz;
+    m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.lowHz - far, spot.lowHz - near});
+    m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.highHz + near, spot.highHz + far});
+    for (DiversitySteering& engine : m_engines) { engine.setHeld(m_held); }
+    m_readings.clear();
+    m_checkedFrom = m_now;
+}
+
+void EscAutopilot::setHeld(bool held)
+{
+    if (held == m_held) { return; }
+    m_held = held;
+    for (DiversitySteering& engine : m_engines) { engine.setHeld(held); }
+    if (held) { return; }
+    resetEngines();
+    m_steeredAt = m_now;
+    if (m_state == State::Measuring) {
+        set(m_before);
+        m_state = State::Settling;
+        m_since = m_now;
+    }
+}
+
+void EscAutopilot::set(const Setting& setting)
+{
+    m_current = setting;
+    m_next = setting;
+    m_setAt = m_now;
+}
+
+std::optional<EscAutopilot::Setting> EscAutopilot::takeSetting()
+{
+    return m_held ? std::nullopt : std::exchange(m_next, std::nullopt);
+}
+
+void EscAutopilot::level(double db)
+{
+    // Between two settings a reading holds some of both.
+    if (m_held || m_engines.empty() || m_now - m_setAt < kHeardAfter) { return; }
+    m_readings.push_back({m_now, m_current, db});
+    std::erase_if(m_readings, [this](const Reading& r) { return m_now - r.at > kCheckSeconds + 1.0; });
+}
+
+std::vector<DiversitySteering::EscReading> EscAutopilot::readings(double since) const
+{
+    std::vector<DiversitySteering::EscReading> result;
+    for (const Reading& r : m_readings) {
+        if (r.at >= since) { result.push_back({m_now - r.at, r.with.phaseRad, r.with.gain, r.db}); }
+    }
+    return result;
+}
+
+void EscAutopilot::process(const std::complex<float>* a, const std::complex<float>* b, std::size_t count)
+{
+    if (m_held || m_engines.empty()) { return; }
+    const auto most = static_cast<std::size_t>(std::max(1.0, 0.02 * m_spot.sampleRate));
+    while (count > 0) {
+        const std::size_t part = std::min(count, most - m_untilStep);
+        for (DiversitySteering& engine : m_engines) { engine.process(a, b, part); }
+        a += part;
+        b += part;
+        count -= part;
+        m_untilStep += part;
+        m_now += static_cast<double>(part) / m_spot.sampleRate;
+        if (m_untilStep == most) {
+            m_untilStep = 0;
+            step();
+        }
+    }
+}
+
+void EscAutopilot::measure(int stage)
+{
+    m_state = State::Measuring;
+    m_stage = stage;
+    m_since = m_now;
+    set({2.0 * std::numbers::pi * stage / kStages, 1.0});
+}
+
+void EscAutopilot::step()
+{
+    const double passed = m_now - m_since;
+    switch (m_state) {
+    case State::Settling:
+    case State::NoSignal:
+        if (passed >= (m_state == State::Settling ? kStillSeconds : kRetrySeconds)) {
+            m_before = m_current;
+            m_readings.clear();
+            measure(0);
+        }
+        return;
+    case State::Measuring:
+        if (m_stage + 1 < kStages) {
+            if (passed >= kStageSeconds) { measure(m_stage + 1); }
+            return;
+        }
+        if (passed < kStageSeconds + kLastLag) { return; }
+        m_fit = m_engines.front().escOffset(readings(0.0));
+        m_since = m_now;
+        m_checkedFrom = m_now;
+        if (!m_fit) {
+            m_state = State::NoSignal;
+            set(m_before);
+            return;
+        }
+        m_state = State::Steering;
+        steer();
+        return;
+    case State::Steering:
+        if (m_now - m_steeredAt >= kSteerSeconds) { steer(); }
+        return;
+    }
+}
+
+DiversitySteering* EscAutopilot::engine()
+{
+    // The side whose neighbor is worth steering against.
+    const double here = m_engines[m_side].replayedGainDb().value_or(0.0);
+    const double other = m_engines[1 - m_side].replayedGainDb().value_or(0.0);
+    if (other > here + kSideMarginDb) { m_side = 1 - m_side; }
+    return &m_engines[m_side];
+}
+
+void EscAutopilot::steer()
+{
+    m_steeredAt = m_now;
+    if (m_now - m_checkedFrom >= kCheckSeconds) {
+        if (m_engines.front().escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
+            m_before = m_current;
+            m_readings.clear();
+            measure(0);
+            return;
+        }
+    }
+    const auto advice = engine()->advise(m_fit->offsetRad, m_current.phaseRad, m_current.gain);
+    if (advice) { set({advice->phaseRad, advice->gain}); }
+}
+
+std::optional<double> EscAutopilot::gainDb() const
+{
+    if (m_state != State::Steering || m_held) { return std::nullopt; }
+    return m_engines[m_side].replayedGainDb();
+}
+
+} // namespace AetherSDR

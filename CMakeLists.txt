@@ -1565,6 +1565,7 @@ set(CORE_SOURCES
     src/core/LegacyWaveformPackage.cpp
     src/core/DiversityIqPair.cpp
     src/core/DiversitySteering.cpp
+    src/core/EscAutopilot.cpp
     src/core/DigitalVoiceModeRegistry.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp

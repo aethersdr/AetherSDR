@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <complex>
 #include <cstddef>
 #include <deque>
@@ -58,10 +57,25 @@ public:
     // The same `count` samples from both antennas, aligned by time stamp.
     void process(const std::complex<float>* a, const std::complex<float>* b, std::size_t count);
 
-    // The offset between the IQ's phase and the ESC phase, from the ESC level
-    // (linear power) at phases 0, 120 and 240 degrees with equal gain. Take the
-    // levels while these samples come in: it averages up to the last 3 s.
-    std::optional<double> escOffset(const std::array<double, 3>& power) const;
+    // One reading of the radio's ESC level meter.
+    struct EscReading {
+        double secondsAgo{0.0};  // before the newest sample here
+        double phaseRad{0.0};    // the setting it was taken with
+        double gain{1.0};
+        double levelDb{0.0};     // any reference
+    };
+    struct EscFit {
+        double offsetRad{0.0};
+        double lagSeconds{0.0};  // of the meter behind the IQ
+        double errorDb{0.0};     // rms, between the readings and the IQ
+    };
+
+    // The offset between the IQ's phase and the ESC phase. Every reading is held
+    // against what the antennas had at that moment, so speech doesn't disturb
+    // it. Needs readings at three phases or so, from the last 3 s.
+    std::optional<EscFit> escOffset(const std::vector<EscReading>& readings) const;
+    // Whether the readings clearly speak for another offset by now.
+    bool escMoved(const std::vector<EscReading>& readings, const EscFit& fit) const;
 
     // The setting to move to, or nothing while there is too little to go by or
     // the one in use is good enough. Where steering doesn't pay, as in fast
@@ -117,6 +131,15 @@ private:
     static double ratio(const Step& mean, std::complex<double> weight, const Disturbance& d);
     static std::complex<double> best(const Step& mean, const Disturbance& d);
     double replay(const Disturbance& d) const;
+    // A reading beside what the antennas had at that moment.
+    struct Compared {
+        Stats heard;
+        std::complex<double> setting;  // the weight on b without the offset
+        double levelDb;
+        double weight;
+    };
+    std::vector<Compared> compare(const std::vector<EscReading>& readings, double lag) const;
+    static double misfit(const std::vector<Compared>& compared, double offset);  // rms dB
 
     double m_sampleRate;
     double m_memorySeconds{0.2};
