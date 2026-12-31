@@ -299,7 +299,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     m_powerBar->setObjectName(QStringLiteral("txLinearityPowerBar"));
     m_powerChoice = choice(power, tr("Power"), QStringLiteral("txLinearityPowerChoice"), 0);
     m_powerChoice->setAccessibleName(tr("Power measured by"));
-    m_powerChoice->addItems({tr("Radio"), tr("Amp"), tr("TGXL"), tr("LP-100A")});   // in the order of PowerSource
+    m_powerChoice->setMinimumContentsLength(9);   // "SPE 1.5K-FA"
     m_powerBar->setFixedHeight(m_powerChoice->sizeHint().height());
     power->addWidget(m_powerBar, 1);
     col->addLayout(power);
@@ -320,7 +320,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
 
     connect(m_powerChoice, &QComboBox::activated, this, [this](int index) {
         if (m_model) {
-            m_model->setPowerSource(TxLinearityModel::PowerSource(index));
+            m_model->setPowerSource(m_powerChoice->itemData(index).toString());
             updatePower();
         }
     });
@@ -531,18 +531,24 @@ void TxLinearityPanel::updatePower()
     if (!m_model) {
         return;
     }
-    using Source = TxLinearityModel::PowerSource;
-    const Source source = m_model->powerSource();
-    if (m_powerChoice->currentIndex() != int(source)) {
-        m_powerChoice->setCurrentIndex(int(source));
+    // Devices come and go.
+    const QList<TxLinearityModel::PowerSource> sources = m_model->powerSources();
+    bool same = m_powerChoice->count() == sources.size();
+    for (int i = 0; same && i < sources.size(); ++i) {
+        same = m_powerChoice->itemData(i).toString() == sources[i].id && m_powerChoice->itemText(i) == sources[i].name;
+    }
+    if (!same) {
+        m_powerChoice->clear();
+        for (const TxLinearityModel::PowerSource& s : sources) {
+            m_powerChoice->addItem(s.name, s.id);
+        }
+    }
+    const QString source = m_model->powerSource();
+    if (const int at = m_powerChoice->findData(source); m_powerChoice->currentIndex() != at) {
+        m_powerChoice->setCurrentIndex(at);
     }
     const TxLinearityModel::PowerReading reading = m_model->power(source);
-    m_powerBar->setReading(reading,
-        reading.connected           ? tr("No reading")
-        : source == Source::Radio   ? tr("No radio")
-        : source == Source::Tuner   ? tr("No TGXL")
-        : source == Source::Lp100a  ? tr("No LP-100A")
-                                    : tr("No amp"));
+    m_powerBar->setReading(reading, reading.connected ? tr("No reading") : tr("No radio"));
     if (m_model->recordingRun() && (!m_clockAge.isValid() || m_clockAge.elapsed() >= 100)) {
         m_clockAge.start();
         updateRuns();   // the clock

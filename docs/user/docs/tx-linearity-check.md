@@ -138,16 +138,18 @@ Talk for about the same time, and say the same words, in both runs. Average powe
 
 ### Output power
 
-Choose under **Power** which meter the bar follows. The choice is kept.
+Choose under **Power** which meter the bar follows. The list has the radio and every device that AetherSDR is connected to and that answers, by name. A device that goes away leaves the list.
 
 | Source | What it reads |
 |---|---|
 | **Radio** | The radio's own forward power meter |
-| **Amp** | A connected amplifier's output, for example a Power Genius XL. If several are connected, the one that delivers the most |
+| Amplifiers | The output of a Power Genius XL, ACOM, SPE, VK3AMP, KPA500, KPA1500, KXPA100 or RF-KIT amplifier |
 | **TGXL** | A Tuner Genius XL's output power |
-| **LP-100A** | A connected TelePost LP-100A wattmeter |
+| Wattmeters | A TelePost LP-100A, LP-500 or LP-700 |
 
-The bar follows every reading of the meter; the watts beside it are steadier, so that you can read them. It grows with the square root of the power, as on a wattmeter, so that a few watts still show. The gold mark is the peak of the last two seconds. A Power Genius XL and a Tuner Genius XL are read over their direct connection, or through the radio when there is none. If the source is not connected, or has not sent a reading for two seconds, the bar says so.
+Your choice is kept. While its device is away the bar shows the radio, and it goes back when the device returns. An amplifier without a data link isn't listed, because nothing measures its output.
+
+The bar follows every reading of the meter; the watts beside it are steadier, so that you can read them. It grows with the square root of the power, as on a wattmeter, so that a few watts still show. The gold mark is the peak of the last two seconds. A Power Genius XL and a Tuner Genius XL are read over their direct connection, or through the radio when there is none. If the source has not sent a reading for two seconds, the bar says so.
 
 ### Modes
 

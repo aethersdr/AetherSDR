@@ -37,12 +37,9 @@ constexpr double kCwHalfWidthHz = 300.0;
 constexpr double kFmAudioHz = 3000.0;
 constexpr int kCountdownMs = 100;
 const QString kTwoTone = QStringLiteral("two_tone");
-// In the order of PowerSource.
-const QStringList kPowerSourceKeys{QStringLiteral("radio"), QStringLiteral("amp"),
-                                    QStringLiteral("tgxl"), QStringLiteral("lp100a")};
-const QString kPgxl = QStringLiteral("PGXL");
+const QString kPgxl = QStringLiteral("pgxl");
 constexpr double kPgxlWatts = 2000.0;
-const QString kTgxl = QStringLiteral("TGXL");
+const QString kTgxl = QStringLiteral("tgxl");
 constexpr double kBarefootWatts = 200.0;     // the tuner's scale without an amplifier; the bar grows past it
 constexpr double kPowerAverageMs = 300.0;
 constexpr qint64 kDirectFreshMs = 1000;      // after this the relay takes over
@@ -166,37 +163,48 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         }
     });
 
-    const qsizetype known = kPowerSourceKeys.indexOf(TxLinearitySettings::load().powerSource);
-    m_powerSource = PowerSource(std::max<qsizetype>(0, known));
+    m_powerChoice = TxLinearitySettings::load().powerSource;
     // The Power Genius XL and the Tuner Genius XL: their own connection, which
     // is faster and has their peak, and the radio's relay while that is silent.
     AmpModel& amp = m_radio.amplifier();
     TunerModel& tuner = m_radio.tunerModel();
     const auto followAmp = [this, &amp] {
-        setPowerDevice(PowerSource::Amplifier, kPgxl, amp.present() || amp.hasDirectConnection());
+        if (!amp.present() && !amp.hasDirectConnection()) {
+            removePowerDevice(kPgxl);
+            return;
+        }
+        const QString model = amp.modelName();
+        const bool genius = model.isEmpty() || model == QLatin1String("PowerGeniusXL");
+        setPowerDevice({kPgxl, genius ? QStringLiteral("PGXL") : model, PowerKind::Amplifier});
     };
-    const auto followTuner = [this, &tuner] { setPowerDevice(PowerSource::Tuner, kTgxl, tuner.isPresent()); };
+    const auto followTuner = [this, &tuner] {
+        if (tuner.isPresent()) {
+            setPowerDevice({kTgxl, QStringLiteral("TGXL"), PowerKind::Tuner});
+        } else {
+            removePowerDevice(kTgxl);
+        }
+    };
     connect(&amp, &AmpModel::presenceChanged, this, followAmp);
     connect(&tuner, &TunerModel::presenceChanged, this, followTuner);
     followAmp();
     followTuner();
     connect(&amp, &AmpModel::directMetersChanged, this, [this, &amp, followAmp](float watts, float, float peak) {
+        followAmp();
         if (!amp.hasDirectConnection()) {
-            followAmp();   // the zero it leaves behind is no reading
-            return;
+            return;   // the zero it leaves behind is no reading
         }
         m_ampDirectAtMs = QDateTime::currentMSecsSinceEpoch();
-        reportPower(PowerSource::Amplifier, kPgxl, watts, kPgxlWatts, peak);
+        reportPower(kPgxl, watts, kPgxlWatts, peak);
     });
     connect(&tuner, &TunerModel::metersChanged, this, [this](float watts, float, float peak, float) {
         m_tunerDirectAtMs = QDateTime::currentMSecsSinceEpoch();
-        reportPower(PowerSource::Tuner, kTgxl, watts, tunerScaleWatts(), peak);
+        reportPower(kTgxl, watts, tunerScaleWatts(), peak);
     });
     connect(&m_radio.meterModel(), &MeterModel::ampMetersChanged, this, [this, &amp](float watts) {
         const bool direct = amp.hasDirectConnection()
             && QDateTime::currentMSecsSinceEpoch() - m_ampDirectAtMs <= kDirectFreshMs;
         if (!direct && m_radio.meterModel().hasAmpPower() && amp.present()) {
-            reportPower(PowerSource::Amplifier, kPgxl, watts, kPgxlWatts);
+            reportPower(kPgxl, watts, kPgxlWatts);
         }
     });
     connect(&m_radio.meterModel(), &MeterModel::tgxlMetersChanged, this, [this, &tuner](float watts, float) {
@@ -205,7 +213,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         // It also comes for the SWR alone, with the power of before.
         const bool current = now - m_radio.meterModel().tgxlFwdPowerUpdatedAtMs() <= MeterModel::kTxMeterStaleMs;
         if (!direct && current && tuner.isPresent()) {
-            reportPower(PowerSource::Tuner, kTgxl, watts, tunerScaleWatts());
+            reportPower(kTgxl, watts, tunerScaleWatts());
         }
     });
 
@@ -1771,11 +1779,9 @@ void TxLinearityModel::sampleRun()
         return;
     }
     TxLinearityRun::Powers& powers = tones ? m_recording.tonePower : m_recording.voicePower;
-    for (const PowerSource source : {PowerSource::Radio, PowerSource::Amplifier, PowerSource::Tuner, PowerSource::Lp100a}) {
-        if (const PowerReading reading = power(source); reading.watts) {
-            TxLinearityRun::Power& p = powers[std::size_t(source)];
-            p.watts.add(*reading.watts);
-            p.peakWatts = std::max(p.peakWatts, reading.peakWatts);
+    for (const PowerSource& source : powerSources()) {
+        if (const PowerReading reading = power(source.id); reading.watts) {
+            TxLinearityRun::addPower(powers, source.id, source.name, *reading.watts, reading.peakWatts);
         }
     }
 }
@@ -1851,35 +1857,56 @@ double TxLinearityModel::tunerScaleWatts() const
     return m_radio.amplifier().present() ? kPgxlWatts : kBarefootWatts;
 }
 
-void TxLinearityModel::setPowerSource(PowerSource source)
+QList<TxLinearityModel::PowerSource> TxLinearityModel::powerSources() const
 {
-    if (source == m_powerSource) {
+    QList<PowerSource> out;
+    for (const PowerFeed& feed : m_powerFeeds) {
+        out << feed.source;
+    }
+    std::ranges::sort(out, {}, [](const PowerSource& s) { return std::pair(s.kind, s.name); });
+    out.prepend({kRadioPower, tr("Radio"), PowerKind::Radio});
+    return out;
+}
+
+QString TxLinearityModel::powerSource() const
+{
+    return m_powerFeeds.contains(m_powerChoice) ? m_powerChoice : kRadioPower;
+}
+
+void TxLinearityModel::setPowerSource(const QString& id)
+{
+    if (id == m_powerChoice) {
         return;
     }
-    m_powerSource = source;
+    m_powerChoice = id;
     TxLinearitySettings settings = TxLinearitySettings::load();
-    settings.powerSource = kPowerSourceKeys[int(source)];
+    settings.powerSource = id;
     settings.save();
 }
 
-void TxLinearityModel::setPowerDevice(PowerSource source, const QString& device, bool connected)
+void TxLinearityModel::setPowerDevice(const PowerSource& device)
 {
-    if (connected) {
-        m_powerFeeds[device].source = source;
-    } else {
-        m_powerFeeds.remove(device);
-    }
+    m_powerFeeds[device.id].source = device;
 }
 
-void TxLinearityModel::reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts,
+void TxLinearityModel::removePowerDevice(const QString& id)
+{
+    m_powerFeeds.remove(id);
+}
+
+void TxLinearityModel::reportPower(const QString& id, double watts, double fullScaleWatts,
                                    std::optional<double> devicePeakWatts)
 {
+    const auto it = m_powerFeeds.find(id);
+    if (it == m_powerFeeds.end()) {
+        return;
+    }
     if (!std::isfinite(watts)) {
         return;
     }
     watts = std::max(0.0, watts);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    PowerFeed& feed = m_powerFeeds[device];
+    PowerFeed& feed = *it;
     double steady = watts;
     double peak = watts;
     if (devicePeakWatts) {
@@ -1891,13 +1918,13 @@ void TxLinearityModel::reportPower(PowerSource source, const QString& device, do
             peak = std::max(peak, *devicePeakWatts);
         }
     }
-    feed = {source, steady, watts, peak, fullScaleWatts, now};
+    feed = {feed.source, steady, watts, peak, fullScaleWatts, now};
 }
 
-TxLinearityModel::PowerReading TxLinearityModel::power(PowerSource source) const
+TxLinearityModel::PowerReading TxLinearityModel::power(const QString& id) const
 {
     PowerReading out;
-    if (source == PowerSource::Radio) {
+    if (id == kRadioPower) {
         const MeterModel& meters = m_radio.meterModel();
         out.connected = m_radio.isConnected();
         out.fullScaleWatts = m_radio.transmitModel().maxPowerLevel();
@@ -1908,18 +1935,16 @@ TxLinearityModel::PowerReading TxLinearityModel::power(PowerSource source) const
         }
         return out;
     }
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (const PowerFeed& feed : m_powerFeeds) {
-        if (feed.source != source) {
-            continue;
-        }
-        out.connected = true;
-        out.fullScaleWatts = std::max(out.fullScaleWatts, feed.fullScaleWatts);
-        if (feed.watts && now - feed.atMs <= MeterModel::kTxMeterStaleMs && *feed.watts >= out.watts.value_or(0.0)) {
-            out.watts = feed.watts;
-            out.nowWatts = feed.nowWatts;
-            out.peakWatts = feed.peakWatts;
-        }
+    const auto feed = m_powerFeeds.constFind(id);
+    if (feed == m_powerFeeds.cend()) {
+        return out;
+    }
+    out.connected = true;
+    out.fullScaleWatts = feed->fullScaleWatts;
+    if (feed->watts && QDateTime::currentMSecsSinceEpoch() - feed->atMs <= MeterModel::kTxMeterStaleMs) {
+        out.watts = feed->watts;
+        out.nowWatts = feed->nowWatts;
+        out.peakWatts = feed->peakWatts;
     }
     return out;
 }

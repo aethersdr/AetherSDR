@@ -147,16 +147,32 @@ struct Pair {
     }
 };
 
-const QStringList& meterNames()
+struct Meter {
+    QString source;
+    QString name;
+};
+
+// Every meter that one of the runs has, once.
+QList<Meter> metersOf(const Pair& pair, Run::Powers Run::*which)
 {
-    static const QStringList names{tr("Radio"), tr("Amp"), tr("TGXL"), tr("LP-100A")};
-    return names;
+    QList<Meter> out;
+    for (const Run* run : {pair.a, pair.b}) {
+        if (!run) {
+            continue;
+        }
+        for (const Run::Power& p : run->*which) {
+            if (std::ranges::find(out, p.source, &Meter::source) == out.end()) {
+                out << Meter{p.source, p.name};
+            }
+        }
+    }
+    return out;
 }
 
 void addPower(Report::Section& into, const Pair& pair, Run::Powers Run::*which)
 {
-    for (std::size_t i = 0; i < TxLinearityModel::kPowerSources; ++i) {
-        const auto of = [&](const Run* run) { return run ? &(run->*which)[i] : nullptr; };
+    for (const Meter& meter : metersOf(pair, which)) {
+        const auto of = [&](const Run* run) { return run ? Run::powerOf(run->*which, meter.source) : nullptr; };
         const Run::Power* a = of(pair.a);
         const Run::Power* b = of(pair.b);
         const bool left = a && a->watts.valid();
@@ -166,7 +182,7 @@ void addPower(Report::Section& into, const Pair& pair, Run::Powers Run::*which)
         }
         const auto row = [&](const QString& label, double first, double second) {
             const auto cell = [](bool there, double watts) { return there ? inWatts(watts) : QStringLiteral("--"); };
-            into.rows << Report::Row{label.arg(meterNames().at(qsizetype(i))), cell(left, first),
+            into.rows << Report::Row{label.arg(meter.name), cell(left, first),
                                      pair.two ? cell(right, second) : QString(),
                                      left && right ? powerRatio(first, second) : QString()};
         };
@@ -264,7 +280,7 @@ Report::Section setupSection(const Pair& pair)
     return s;
 }
 
-QList<Report::Tile> tiles(const Pair& pair, int meter)
+QList<Report::Tile> tiles(const Pair& pair, const QString& chosen)
 {
     QList<Report::Tile> out;
     const auto detail = [&](const QString& a, const QString& b) {
@@ -281,16 +297,19 @@ QList<Report::Tile> tiles(const Pair& pair, int meter)
         }
     };
     // The meter chosen beside the power bar, or one that both runs have.
-    for (const int i : {meter, 3, 2, 1, 0}) {
+    QList<Meter> meters = metersOf(pair, &Run::voicePower);
+    std::ranges::reverse(meters);   // the radio last
+    std::ranges::stable_partition(meters, [&](const Meter& m) { return m.source == chosen; });
+    for (const Meter& meter : meters) {
         const auto watts = [&](const Run* run) -> const Level* {
-            const Level* level = run ? &run->voicePower[std::size_t(i)].watts : nullptr;
-            return level && level->valid() && level->mean() > 0.0 ? level : nullptr;
+            const Run::Power* p = run ? Run::powerOf(run->voicePower, meter.source) : nullptr;
+            return p && p->watts.valid() && p->watts.mean() > 0.0 ? &p->watts : nullptr;
         };
         const Level* a = watts(pair.a);
         const Level* b = watts(pair.b);
         if (a && !pair.two) {
             out << Report::Tile{tr("Average power"), number(a->mean(), a->mean() < 9.95 ? 1 : 0), tr("W"),
-                                meterNames().at(i)};
+                                meter.name};
             break;
         }
         if (a && b) {
@@ -363,11 +382,11 @@ TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::
         now.addVoice(figures);
         now.bursts = int(figures.events.size());
         now.voiceSeconds = 10.0;   // how long bursts are kept
-        for (std::size_t i = 0; i < TxLinearityModel::kPowerSources && model.transmitting(); ++i) {
-            const auto reading = model.power(TxLinearityModel::PowerSource(i));
-            if (reading.watts && !d.latest) {
-                now.voicePower[i].watts.add(*reading.watts);
-                now.voicePower[i].peakWatts = reading.peakWatts;
+        if (model.transmitting() && !d.latest) {
+            for (const TxLinearityModel::PowerSource& source : model.powerSources()) {
+                if (const auto reading = model.power(source.id); reading.watts) {
+                    Run::addPower(now.voicePower, source.id, source.name, *reading.watts, reading.peakWatts);
+                }
             }
         }
         if (d.latest && d.latest->measurement.valid) {
@@ -379,7 +398,7 @@ TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::
         out.sides.first().when = now.empty() ? tr("Nothing measured yet") : tr("The last measurement");
         pair = {&now, nullptr, false};
     }
-    out.tiles = tiles(pair, int(model.powerSource()));
+    out.tiles = tiles(pair, model.powerSource());
     for (const Report::Section& s : {voiceSection(pair), toneSection(pair), setupSection(pair)}) {
         if (!s.rows.isEmpty()) {
             out.sections << s;

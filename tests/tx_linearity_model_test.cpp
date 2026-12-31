@@ -1134,7 +1134,8 @@ void realThreads()
 // The 4O3A devices: their own connection comes first, the radio's relay after it.
 void geniusPower()
 {
-    using Source = TxLinearityModel::PowerSource;
+    const QString kTuner = QStringLiteral("tgxl");
+    const QString kAmp = QStringLiteral("pgxl");
     using Access = PeripheralConnectionTestAccess;
     TxLinearityReplay r;
     MeterModel& meters = r.radio.meterModel();
@@ -1158,28 +1159,28 @@ void geniusPower()
     TunerModel& tuner = r.radio.tunerModel();
     tuner.setDirectConnection(&tunerLink);
     relayed(77);
-    check(!r.model.power(Source::Tuner).connected, "no tuner, no reading");
+    check(!r.model.power(kTuner).connected, "no tuner, no reading");
     tuner.setHandle(QStringLiteral("0x43000001"));
     relayed(77);
-    auto now = r.model.power(Source::Tuner);
+    auto now = r.model.power(kTuner);
     check(near(now.watts, 100.0) && now.fullScaleWatts == 200.0, "without its own connection the relay is read, on the barefoot scale");
 
     Access::open(tunerLink, "V1.2.17\n");
     check(tuner.hasDirectConnection(), "the tuner is connected");
     relayed(77);
-    check(near(r.model.power(Source::Tuner).watts, 100.0), "the relay goes on until it speaks");
+    check(near(r.model.power(kTuner).watts, 100.0), "the relay goes on until it speaks");
     QThread::msleep(MeterModel::kTxMeterStaleMs + 50);
     Access::receive(tunerLink, "S0|status fwd=40.0 peak=43.0 swr=-60.0\n");   // 10 W, 20 W
     relayed(77);
-    now = r.model.power(Source::Tuner);
+    now = r.model.power(kTuner);
     check(near(now.watts, 10.0) && near(now.peakWatts, 19.95), "then its own reading and peak count");
     Access::receive(tunerLink, "S0|status fwd=0.0 peak=43.0 swr=-60.0\n");    // between two syllables
-    now = r.model.power(Source::Tuner);
+    now = r.model.power(kTuner);
     check(now.watts && *now.watts > 5.0 && now.nowWatts < 0.01 && near(now.peakWatts, 19.95),
           "the bar follows the sample, the watts are averaged");
     QThread::msleep(1050);
     relayed(77);
-    check(near(r.model.power(Source::Tuner).watts, 100.0), "silent for a second, the relay is back");
+    check(near(r.model.power(kTuner).watts, 100.0), "silent for a second, the relay is back");
 
     PgxlConnection ampLink;
     AmpModel& amp = r.radio.amplifier();
@@ -1190,22 +1191,21 @@ void geniusPower()
     amp.applyChanges(delta);
     meters.setAmpHandle(0x42000001u);
     relayed(78);
-    check(near(r.model.power(Source::Amplifier).watts, 100.0), "the amplifier's relay");
+    check(near(r.model.power(kAmp).watts, 100.0), "the amplifier's relay");
     Access::open(ampLink, "V3.8.9\n");
     QThread::msleep(MeterModel::kTxMeterStaleMs + 50);
     Access::receive(ampLink, "R1|0|state=TRANSMIT_A fwd=42.2 peakfwd=43.6 swr=-60.0\n");
     relayed(78);
-    now = r.model.power(Source::Amplifier);
+    now = r.model.power(kAmp);
     check(near(now.watts, 16.6) && near(now.peakWatts, 22.9), "gives way to its own connection as well");
     Access::close(ampLink);
-    check(near(r.model.power(Source::Amplifier).watts, 16.6), "the zero of a lost connection is no reading");
+    check(near(r.model.power(kAmp).watts, 16.6), "the zero of a lost connection is no reading");
     relayed(78);
-    check(near(r.model.power(Source::Amplifier).watts, 100.0), "and the relay takes over at once");
+    check(near(r.model.power(kAmp).watts, 100.0), "and the relay takes over at once");
 
-    r.model.setPowerSource(Source::Tuner);
-    TxLinearityReplay again;
-    check(again.model.powerSource() == Source::Tuner, "the choice is kept");
-    r.model.setPowerSource(Source::Radio);
+    const auto listed = r.model.powerSources();
+    check(listed.size() == 3 && listed[1].name == QLatin1String("PGXL") && listed[2].name == QLatin1String("TGXL"),
+          "both are listed by name");
     amp.setDirectConnection(nullptr);
     tuner.setDirectConnection(nullptr);
 }
@@ -1213,32 +1213,49 @@ void geniusPower()
 // The bar's sources: each only while it is there and current.
 void outputPower()
 {
-    using Source = TxLinearityModel::PowerSource;
+    using Kind = TxLinearityModel::PowerKind;
+    const QString kRadio = TxLinearityModel::kRadioPower;
+    const QString kMeter = QStringLiteral("lp100a");
     TxLinearityReplay r;
-    check(r.model.powerSource() == Source::Radio, "the radio's own meter comes first");
-    check(!r.model.power(Source::Amplifier).connected && !r.model.power(Source::Lp100a).connected, "nothing else is there");
+    const auto names = [&] {
+        QStringList out;
+        for (const auto& s : r.model.powerSources()) { out << s.name; }
+        return out;
+    };
+    check(r.model.powerSource() == kRadio && names() == QStringList{QStringLiteral("Radio")}, "the radio, and nothing that is not there");
     r.radio.meterModel().updateValues({1, 2}, {qint16(40 * 128), qint16(128)});
-    const auto own = r.model.power(Source::Radio);
+    const auto own = r.model.power(kRadio);
     check(own.connected && own.watts && *own.watts > 0.1 && own.peakWatts >= *own.watts && own.fullScaleWatts == 100.0,
           "the radio's power, on its scale");
 
-    r.model.setPowerDevice(Source::Lp100a, QStringLiteral("LP-100A"), true);
-    check(r.model.power(Source::Lp100a).connected && !r.model.power(Source::Lp100a).watts, "connected, and silent so far");
-    r.model.reportPower(Source::Lp100a, QStringLiteral("LP-100A"), 82.5, 100.0);
-    r.model.reportPower(Source::Amplifier, QStringLiteral("one"), 0.0);
-    r.model.reportPower(Source::Amplifier, QStringLiteral("two"), 640.0, 500.0);
-    check(r.model.power(Source::Lp100a).watts == 82.5, "the wattmeter's reading");
-    check(r.model.power(Source::Amplifier).watts == 640.0, "of two amplifiers the one that delivers");
+    r.model.reportPower(kMeter, 82.5, 100.0);
+    check(!r.model.power(kMeter).connected, "a reading alone lists nothing");
+    r.model.setPowerDevice({kMeter, QStringLiteral("LP-100A"), Kind::Wattmeter});
+    check(r.model.power(kMeter).connected && !r.model.power(kMeter).watts, "there, and silent so far");
+    r.model.setPowerDevice({QStringLiteral("spe"), QStringLiteral("SPE 1.5K-FA"), Kind::Amplifier});
+    r.model.setPowerDevice({QStringLiteral("acom"), QStringLiteral("ACOM"), Kind::Amplifier});
+    check(names() == QStringList({QStringLiteral("Radio"), QStringLiteral("ACOM"), QStringLiteral("SPE 1.5K-FA"), QStringLiteral("LP-100A")}),
+          "each device by its name: radio, amplifiers, wattmeters");
+    r.model.reportPower(kMeter, 82.5, 100.0);
+    r.model.reportPower(QStringLiteral("acom"), 640.0);
+    r.model.setPowerDevice({kMeter, QStringLiteral("LP-100A"), Kind::Wattmeter});
+    check(r.model.power(kMeter).watts == 82.5 && r.model.power(QStringLiteral("acom")).watts == 640.0
+              && !r.model.power(QStringLiteral("spe")).watts, "each with its own reading");
     QThread::msleep(MeterModel::kTxMeterStaleMs + 50);
-    check(r.model.power(Source::Lp100a).connected && !r.model.power(Source::Lp100a).watts
-              && !r.model.power(Source::Radio).watts, "an old reading is no reading");
-    r.model.setPowerDevice(Source::Lp100a, QStringLiteral("LP-100A"), false);
-    check(!r.model.power(Source::Lp100a).connected, "and unplugged it is gone");
+    check(r.model.power(kMeter).connected && !r.model.power(kMeter).watts && !r.model.power(kRadio).watts,
+          "an old reading is no reading");
 
-    r.model.setPowerSource(Source::Lp100a);
+    r.model.setPowerSource(kMeter);
+    r.model.removePowerDevice(kMeter);
+    check(!r.model.power(kMeter).connected && !names().contains(QStringLiteral("LP-100A"))
+              && r.model.powerSource() == kRadio, "gone, it leaves the list and the radio stands in");
+    r.model.setPowerDevice({kMeter, QStringLiteral("LP-100A"), Kind::Wattmeter});
+    check(r.model.powerSource() == kMeter, "and back, it is the choice again");
     TxLinearityReplay again;
-    check(again.model.powerSource() == Source::Lp100a, "the choice is kept");
-    r.model.setPowerSource(Source::Radio);
+    check(again.model.powerSource() == kRadio, "after a restart the radio, until the meter answers");
+    again.model.setPowerDevice({kMeter, QStringLiteral("LP-100A"), Kind::Wattmeter});
+    check(again.model.powerSource() == kMeter, "then the choice that was kept");
+    r.model.setPowerSource(kRadio);
     check(r.txCommands.isEmpty(), "and none of it keys");
 }
 

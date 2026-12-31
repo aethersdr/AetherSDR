@@ -298,66 +298,92 @@ void MainWindow::refreshMonitorButtons()
     }
 }
 
-// The meters and amplifiers this app talks to itself. The radio, and a Power
-// Genius the radio knows, are the model's own.
+// The meters and amplifiers this app talks to itself. The radio, and the Genius
+// devices, are the model's own.
+//
+// A device is listed by what it sends, not by its link: a serial port opens
+// with nothing on it.
 void MainWindow::wireTxLinearityPower()
 {
-    using Source = TxLinearityModel::PowerSource;
+    using Kind = TxLinearityModel::PowerKind;
     TxLinearityModel* model = m_txLinearity.get();
-    const auto follow = [model](auto* link, Source source, const QString& device) {
-        using Link = std::remove_pointer_t<decltype(link)>;
-        connect(link, &Link::connected, model, [=] { model->setPowerDevice(source, device, true); });
-        connect(link, &Link::disconnected, model, [=] { model->setPowerDevice(source, device, false); });
-        if (link->isConnected()) {
-            model->setPowerDevice(source, device, true);
-        }
+    const auto dropWith = [model](auto* link, auto gone, const QString& id) {
+        connect(link, gone, model, [=] { model->removePowerDevice(id); });
     };
-    const QString lp = QStringLiteral("LP-100A");
-    follow(&m_lpMeterConn, Source::Lp100a, lp);
+    const auto dropWhenSilent = [model](auto* link, auto answers, const QString& id) {
+        connect(link, answers, model, [=](bool on) {
+            if (!on) { model->removePowerDevice(id); }
+        });
+    };
+    const QString lp100 = QStringLiteral("lp100a");
     connect(&m_lpMeterConn, &LpMeterConnection::readingUpdated, model, [=, this](const LpMeter::Reading& r) {
-        model->reportPower(Source::Lp100a, lp, r.powerW, m_lpMeterConn.gaugeCeilingW());
+        model->setPowerDevice({lp100, QStringLiteral("LP-100A"), Kind::Wattmeter});
+        model->reportPower(lp100, r.powerW, m_lpMeterConn.gaugeCeilingW());
     });
-    const QString acom = QStringLiteral("ACOM");
-    follow(&m_acomConn, Source::Amplifier, acom);
+    dropWith(&m_lpMeterConn, &LpMeterConnection::disconnected, lp100);
+    dropWhenSilent(&m_lpMeterConn, &LpMeterConnection::dataFlowingChanged, lp100);
+    const QString lp500 = QStringLiteral("lp500");
+    connect(&m_lp500Conn, &Lp500Connection::readingUpdated, model, [=, this](const Lp500::Reading& r) {
+        // "LP-500" or "LP-700", as the meter calls itself.
+        const QString product = m_lp500Conn.description().section(QStringLiteral(" \u00b7 "), 0, 0);
+        model->setPowerDevice({lp500, product.isEmpty() ? QStringLiteral("LP-500") : product, Kind::Wattmeter});
+        model->reportPower(lp500, r.avgW, r.fullScaleW, r.peakW);
+    });
+    dropWith(&m_lp500Conn, &Lp500Connection::disconnected, lp500);
+    dropWhenSilent(&m_lp500Conn, &Lp500Connection::dataFlowingChanged, lp500);
+
+    const QString acom = QStringLiteral("acom");
     connect(&m_acomConn, &AcomConnection::telemetryUpdated, model, [=](const Acom::Telemetry& t) {
-        model->reportPower(Source::Amplifier, acom, t.forwardPowerW);
+        model->setPowerDevice({acom, QStringLiteral("ACOM"), Kind::Amplifier});
+        model->reportPower(acom, t.forwardPowerW);
     });
-    const QString spe = QStringLiteral("SPE");
-    follow(&m_speConn, Source::Amplifier, spe);
+    dropWith(&m_acomConn, &AcomConnection::disconnected, acom);
+    const QString spe = QStringLiteral("spe");
     connect(&m_speConn, &SpeConnection::statusUpdated, model, [=](const Spe::Status& s) {
-        model->reportPower(Source::Amplifier, spe, s.outputPowerW);
+        // modelSpec() answers for an id it doesn't know as well.
+        const QString type = Spe::modelIds().contains(s.id) ? Spe::modelSpec(s.id).displayName : QString();
+        model->setPowerDevice({spe, QStringLiteral("SPE %1").arg(type).trimmed(), Kind::Amplifier});
+        model->reportPower(spe, s.outputPowerW);
     });
-    const QString vkamp = QStringLiteral("VKAMP");
-    follow(&m_vkampConn, Source::Amplifier, vkamp);
+    dropWith(&m_speConn, &SpeConnection::disconnected, spe);
+    dropWhenSilent(&m_speConn, &SpeConnection::respondingChanged, spe);
+    const QString vkamp = QStringLiteral("vkamp");
+    const auto vkampSeen = [=] { model->setPowerDevice({vkamp, QStringLiteral("VK3AMP"), Kind::Amplifier}); };
+    connect(&m_vkampConn, &VkampConnection::statusUpdated, model, vkampSeen);
     connect(&m_vkampConn, &VkampConnection::telemetryUpdated, model, [=](const Vkamp::Telemetry& t) {
-        model->reportPower(Source::Amplifier, vkamp, t.outputWatts());
+        vkampSeen();
+        model->reportPower(vkamp, t.outputWatts());
     });
-    const QString kpa1500 = QStringLiteral("KPA1500");
-    follow(&m_kpa1500Conn, Source::Amplifier, kpa1500);
-    connect(&m_kpa1500Conn, &Kpa1500Connection::statusUpdated, model, [=](const Kpa1500::Status& s) {
-        if (s.forwardWatts) { model->reportPower(Source::Amplifier, kpa1500, *s.forwardWatts, 1500.0); }
+    dropWith(&m_vkampConn, &VkampConnection::disconnected, vkamp);
+    const QString kpa1500 = QStringLiteral("kpa1500");
+    connect(&m_kpa1500Conn, &Kpa1500Connection::statusUpdated, model, [=, this](const Kpa1500::Status& s) {
+        if (!m_kpa1500Conn.isConnected()) { return; }   // it also reports its reset
+        model->setPowerDevice({kpa1500, QStringLiteral("KPA1500"), Kind::Amplifier});
+        if (s.forwardWatts) { model->reportPower(kpa1500, *s.forwardWatts, 1500.0); }
     });
-    const QString kpa500 = QStringLiteral("KPA500");
-    follow(&m_kpa500Conn, Source::Amplifier, kpa500);
-    connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, model, [=](const Kpa500::Status& s) {
-        if (s.forwardPowerW) { model->reportPower(Source::Amplifier, kpa500, *s.forwardPowerW, 500.0); }
+    dropWith(&m_kpa1500Conn, &Kpa1500Connection::disconnected, kpa1500);
+    const QString kpa500 = QStringLiteral("kpa500");
+    connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, model, [=, this](const Kpa500::Status& s) {
+        if (!m_kpa500Conn.isDetected() || !m_kpa500Conn.isResponding()) { return; }
+        model->setPowerDevice({kpa500, QStringLiteral("KPA500"), Kind::Amplifier});
+        if (s.forwardPowerW) { model->reportPower(kpa500, *s.forwardPowerW, 500.0); }
     });
-    const QString rfkit = QStringLiteral("RF-KIT");
-    follow(&m_rfkitConn, Source::Amplifier, rfkit);
-    connect(&m_rfkitConn, &RfkitConnection::statusUpdated, model, [=](const Rfkit::Status& s) {
-        if (s.power) { model->reportPower(Source::Amplifier, rfkit, s.power->forward.value); }
+    dropWith(&m_kpa500Conn, &Kpa500Connection::disconnected, kpa500);
+    dropWhenSilent(&m_kpa500Conn, &Kpa500Connection::respondingChanged, kpa500);
+    const QString rfkit = QStringLiteral("rfkit");
+    connect(&m_rfkitConn, &RfkitConnection::statusUpdated, model, [=, this](const Rfkit::Status& s) {
+        if (!m_rfkitConn.isConnected()) { return; }
+        model->setPowerDevice({rfkit, QStringLiteral("RF-KIT"), Kind::Amplifier});
+        if (s.power) { model->reportPower(rfkit, s.power->forward.value); }
     });
-    const QString kxpa100 = QStringLiteral("KXPA100");
-    const auto kxpaLink = [=, this] {
-        model->setPowerDevice(Source::Amplifier, kxpa100, m_kxpa100Model.isConnected());
-    };
-    connect(&m_kxpa100Model, &Kxpa100Model::availabilityChanged, model, kxpaLink);
-    kxpaLink();
+    dropWith(&m_rfkitConn, &RfkitConnection::disconnected, rfkit);
+    const QString kxpa100 = QStringLiteral("kxpa100");
     connect(&m_kxpa100Model, &Kxpa100Model::statusUpdated, model, [=, this](const Kxpa100::Status& s) {
-        if (s.forwardWatts && m_kxpa100Model.isConnected()) {
-            model->reportPower(Source::Amplifier, kxpa100, *s.forwardWatts, 100.0);
-        }
+        if (!m_kxpa100Model.isDetected()) { return; }
+        model->setPowerDevice({kxpa100, QStringLiteral("KXPA100"), Kind::Amplifier});
+        if (s.forwardWatts) { model->reportPower(kxpa100, *s.forwardWatts, 100.0); }
     });
+    dropWhenSilent(&m_kxpa100Model, &Kxpa100Model::detectedChanged, kxpa100);
 }
 
 // Advisory only: the key has already been accepted and is left alone.

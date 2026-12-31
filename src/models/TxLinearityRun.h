@@ -48,10 +48,14 @@ struct TxLinearityRun
         [[nodiscard]] bool bound() const { return 2 * bounds > count; }
     };
     struct Power {
+        QString source;   // TxLinearityModel::PowerSource
+        QString name;
         Level watts;
         double peakWatts{0.0};
     };
-    using Powers = std::array<Power, 4>;   // in the order of TxLinearityModel::PowerSource
+    using Powers = std::vector<Power>;
+    [[nodiscard]] static const Power* powerOf(const Powers& powers, const QString& source);
+    static void addPower(Powers& to, const QString& source, const QString& name, double watts, double peakWatts);
 
     std::int64_t startedAtMs{0};
     double voiceSeconds{0.0};     // transmitted, without the two-tone test

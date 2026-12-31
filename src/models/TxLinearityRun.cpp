@@ -5,6 +5,22 @@
 
 namespace AetherSDR {
 
+const TxLinearityRun::Power* TxLinearityRun::powerOf(const Powers& powers, const QString& source)
+{
+    const auto it = std::ranges::find(powers, source, &Power::source);
+    return it == powers.end() ? nullptr : &*it;
+}
+
+void TxLinearityRun::addPower(Powers& to, const QString& source, const QString& name, double watts, double peakWatts)
+{
+    auto it = std::ranges::find(to, source, &Power::source);
+    if (it == to.end()) {
+        it = to.insert(to.end(), Power{source, name, {}, 0.0});
+    }
+    it->watts.add(watts);
+    it->peakWatts = std::max(it->peakWatts, peakWatts);
+}
+
 void TxLinearityRun::addVoice(const txlin::LiveSnapshot& s)
 {
     // A pause repeats the last figures; it is not more of the voice.

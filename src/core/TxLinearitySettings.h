@@ -32,7 +32,7 @@ struct TxLinearitySettings {
     int timeoutSec = 10;
     QString window = QStringLiteral("blackman-harris-7");
     int maxOrder = 7;
-    QString powerSource = QStringLiteral("radio");   // or "amp", "tgxl", "lp100a"
+    QString powerSource = QStringLiteral("radio");   // or a device: "pgxl", "tgxl", "lp100a", ...
 
     // Read the whole object, falling back to the defaults above for any field
     // the stored document is missing or has stored with the wrong type. A

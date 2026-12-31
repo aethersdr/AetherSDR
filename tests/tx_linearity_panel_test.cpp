@@ -143,15 +143,30 @@ int main(int argc, char** argv)
     r.sendMeters();
     refresh();
     check(source->currentText() == QLatin1String("Radio") && bar->spokenState().contains(QLatin1String("watts")), "the radio's power is shown");
+    check(source->count() == 1, "and nothing that is not there is offered");
+    using Kind = TxLinearityModel::PowerKind;
+    const TxLinearityModel::PowerSource lp100{QStringLiteral("lp100a"), QStringLiteral("LP-100A"), Kind::Wattmeter};
+    r.model.setPowerDevice({QStringLiteral("spe"), QStringLiteral("SPE 1.5K-FA"), Kind::Amplifier});
+    r.model.setPowerDevice({QStringLiteral("tgxl"), QStringLiteral("TGXL"), Kind::Tuner});
+    r.model.setPowerDevice(lp100);
+    refresh();
+    check(source->count() == 4 && source->itemText(1) == QLatin1String("SPE 1.5K-FA") && source->currentIndex() == 0,
+          "devices join the list by name, and the choice stays");
     source->setCurrentIndex(3);
     emit source->activated(3);
     refresh();
-    check(bar->spokenState() == QLatin1String("No LP-100A"), "a source that is not there says so");
-    r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 50.0, 100.0);
+    check(bar->spokenState() == QLatin1String("No reading"), "a source that is silent says so");
+    r.model.removePowerDevice(lp100.id);
+    refresh();
+    check(source->count() == 3 && source->currentIndex() == 0, "one that goes leaves the list, and the radio stands in");
+    r.model.setPowerDevice(lp100);
+    refresh();
+    check(source->currentIndex() == 3, "and back, it is chosen again");
+    r.model.reportPower(lp100.id, 50.0, 100.0);
     refresh();
     check(bar->spokenState() == QLatin1String("50 watts, peak 50 watts") && bar->fullScale() == 120.0, "and is read when it is");
     check(find<QComboBox>(applet, "txLinearityPowerChoice")->currentIndex() == 3, "both views follow the choice");
-    r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 900.0, 100.0);
+    r.model.reportPower(lp100.id, 900.0, 100.0);
     refresh();
     check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
     save(page, "power-lp100a");
@@ -208,7 +223,7 @@ int main(int argc, char** argv)
         QTest::keyClick(list, Qt::Key_Up);
         QTest::keyClick(list, Qt::Key_Return);
         check(!popup->isVisible() && chosen.size() == 1 && source->currentIndex() == 2
-                  && r.model.powerSource() == TxLinearityModel::PowerSource::Tuner, "Return takes the pointed one");
+                  && r.model.powerSource() == QLatin1String("tgxl"), "Return takes the pointed one");
         source->showPopup();
         QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(list->model()->index(3, 0)).center());
         check(!popup->isVisible() && chosen.size() == 2 && source->currentIndex() == 3, "and so does a click");
@@ -238,7 +253,7 @@ int main(int argc, char** argv)
         x = txlin_test::MemoryPolynomialPa(1.0, drive, 0.0).apply(x);
         txlin_test::addNoise(x, 2e-5, seed + 1);
         for (int part = 0; part < 6; ++part) {
-            r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), watts, 100.0);
+            r.model.reportPower(lp100.id, watts, 100.0);
             const auto from = x.begin() + part * TxLinearityReplay::kRate;
             r.play(TxLinearityReplay::Samples(from, from + TxLinearityReplay::kRate));
         }
@@ -260,7 +275,8 @@ int main(int argc, char** argv)
     check(r.txCommands.isEmpty(), "and neither ever keyed");
     if (a && b) {
         check(a->voiceSeconds > 5.0 && a->voiceSeconds < 6.5, "as long as the transmission");
-        check(std::abs(a->voicePower[3].watts.mean() - 40.0) < 0.1 && std::abs(b->voicePower[3].watts.mean() - 80.0) < 0.1,
+        check(std::abs(TxLinearityRun::powerOf(a->voicePower, lp100.id)->watts.mean() - 40.0) < 0.1
+                  && std::abs(TxLinearityRun::powerOf(b->voicePower, lp100.id)->watts.mean() - 80.0) < 0.1,
               "each with its own power");
         check(a->spillDb[1].mean() > b->spillDb[1].mean() + 5.0, "the cleaner one spills less");
         check(!a->setupChanged && a->setup && a->setup->chain.size() == 1 && b->setup && b->setup->chain.size() == 2,

@@ -181,8 +181,14 @@ public:
     [[nodiscard]] txlin::OnAirTake finishTake(std::span<const std::int16_t> chain) { return m_take.finish(chain); }
 
     // ── Output power ───────────────────────────────────────────────────────
-    enum class PowerSource { Radio, Amplifier, Tuner, Lp100a };
-    static constexpr std::size_t kPowerSources = std::tuple_size_v<TxLinearityRun::Powers>;
+    enum class PowerKind { Radio, Amplifier, Tuner, Wattmeter };
+    struct PowerSource {
+        QString id;     // stored
+        QString name;   // as the operator knows it
+        PowerKind kind{PowerKind::Radio};
+        bool operator==(const PowerSource&) const = default;
+    };
+    static inline const QString kRadioPower = QStringLiteral("radio");
     struct PowerReading {
         bool connected{false};
         std::optional<double> watts;   // steady enough to read; none: nothing current
@@ -190,15 +196,21 @@ public:
         double peakWatts{0.0};         // of this reading
         double fullScaleWatts{0.0};
     };
-    [[nodiscard]] PowerSource powerSource() const { return m_powerSource; }
-    void setPowerSource(PowerSource source);   // stored
-    [[nodiscard]] PowerReading power(PowerSource source) const;
-    // From the devices the app talks to itself. The radio, and an amplifier the
-    // radio relays, are read here. Of several amplifiers the strongest counts.
-    void setPowerDevice(PowerSource source, const QString& device, bool connected);
-    // A device that sends bare samples of the envelope sends its own peak too;
-    // its watts are then averaged to be readable.
-    void reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts = 0.0,
+    // The radio, and every device that is there now, in the order of PowerKind.
+    [[nodiscard]] QList<PowerSource> powerSources() const;
+    // The operator's choice while it is there, else the radio.
+    [[nodiscard]] QString powerSource() const;
+    void setPowerSource(const QString& id);   // stored
+    [[nodiscard]] PowerReading power(const QString& id) const;
+    // From the devices the app talks to itself: listed once they have answered,
+    // until their link ends or they fall silent. The radio, a Power Genius XL
+    // and a Tuner Genius XL are read here.
+    void setPowerDevice(const PowerSource& device);
+    void removePowerDevice(const QString& id);
+    // Ignored for a device that is not listed. One that sends bare samples of
+    // the envelope sends its own peak too; its watts are then averaged to be
+    // readable.
+    void reportPower(const QString& id, double watts, double fullScaleWatts = 0.0,
                      std::optional<double> devicePeakWatts = {});
 
     // For replays and tests: no thread and no timer, time from `clock` (epoch
@@ -376,7 +388,7 @@ private:
     QTimer* m_countdown{nullptr};
 
     struct PowerFeed {
-        PowerSource source{PowerSource::Radio};
+        PowerSource source;
         std::optional<double> watts;
         double nowWatts{0.0};
         double peakWatts{0.0};
@@ -396,8 +408,8 @@ private:
     qint64 m_runSampledAtMs{0};
     QTimer* m_runTimer{nullptr};
 
-    PowerSource m_powerSource{PowerSource::Radio};
-    QHash<QString, PowerFeed> m_powerFeeds;   // by device
+    QString m_powerChoice{kRadioPower};       // kept while the device is away
+    QHash<QString, PowerFeed> m_powerFeeds;   // by id
     qint64 m_ampDirectAtMs{0};     // their own connection's last reading
     qint64 m_tunerDirectAtMs{0};
 };
