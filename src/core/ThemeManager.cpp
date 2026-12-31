@@ -1620,16 +1620,25 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     QString out = stylesheetTemplate;
     QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
     int offset = 0;
+    QString path;   // found once, and only for a sheet that names a fallback
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
         // {{a|b}}: `b` where no theme scope of this widget defines `a`.
         const qsizetype bar = token.indexOf(QLatin1Char('|'));
-        const QString path = widget ? containerPathFor(widget) : QString();
-        const QString name = bar < 0 ? token
-            : lookupRaw(path, token.first(bar)).isValid() ? token.first(bar) : token.sliced(bar + 1);
-        const QString val = widget ? cssFragment(widget, name)
-                                    : cssFragment(name);
+        QString name = token;
+        if (bar >= 0) {
+            if (widget && path.isEmpty()) {
+                path = containerPathFor(widget);
+            }
+            const QString first = token.first(bar).trimmed();
+            name = lookupRaw(path, first).isValid() ? first : token.sliced(bar + 1).trimmed();
+        }
+        QString val = widget ? cssFragment(widget, name) : cssFragment(name);
+        if (bar >= 0 && val.isEmpty()) {   // defined, but not a usable value
+            name = token.sliced(bar + 1).trimmed();
+            val = widget ? cssFragment(widget, name) : cssFragment(name);
+        }
         out.replace(m.capturedStart(0) + offset,
                     m.capturedLength(0),
                     val);

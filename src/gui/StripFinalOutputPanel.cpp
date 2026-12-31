@@ -395,7 +395,8 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
     // panel reads as a clean row of controls instead of carrying a
     // duplicate title bar over the strip's own chrome.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
     root->addWidget(titleBar);
 
     // Switches and lamps above, the picture with its meter in the middle, the

@@ -381,6 +381,8 @@ The tokens exist in that scope alone. A style sheet names them with a fallback,
 | `color.canon.glass.light` | the light rising from the foot of the pane |
 | `color.canon.glass.glint`, `.rim` | the catchlight along the top edge and on a recess's lower lip, and the 1 px outline |
 | `color.canon.key`, `.keyOn` | a button or drop-down at rest, and switched on (gradients) |
+| `color.canon.keyOnInk` | the label of a switched-on button, where cyan is too dark for `.keyOn` |
+| `color.canon.keyOnDark` | a switched-on button with a red or amber label (gradient) |
 | `color.canon.keyLit` | the selected AetherVoice mode (gradient) |
 | `color.canon.tabOn` | the selected stage (gradient) |
 | `color.canon.keyTop`, `.keyBottom` | the two ends of a settings button |

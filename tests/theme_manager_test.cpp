@@ -792,6 +792,8 @@ int main(int argc, char** argv)
             const QString nested = tm.cssFragment(&window, "color.canon.nested");
             EXPECT_EQ(tm.resolveFor(&outside, sheet), tm.cssFragment(&outside, "color.canon.nested"));
             EXPECT_EQ(tm.resolveFor(&window, sheet) == nested, !glass);
+            EXPECT_EQ(tm.resolveFor(&window, QStringLiteral("{{ color.canon.key | color.canon.nested }}")),
+                      tm.resolveFor(&window, sheet));
             EXPECT_EQ(tm.value(&window, "color.canon.glass.top").isEmpty(), !glass);
             EXPECT_TRUE(tm.value(&outside, "color.canon.glass.top").isEmpty());
             if (!glass) {
@@ -814,21 +816,29 @@ int main(int argc, char** argv)
                     readable(ink, ground, QLatin1String(pane));
                 }
             }
-            const QColor behind = tm.color(&window, "color.canon.glass.mid");
+            // The pairs AetherTX draws: a label can sit anywhere on its key, and a
+            // key anywhere on the pane.
             const auto onKey = [&](const char* key, std::initializer_list<const char*> inks) {
-                for (const auto& stop : tm.gradient(&window, key).stops) {
-                    for (const char* ink : inks) {
-                        readable(ink, over(behind, stop.color), QStringLiteral("%1 at %2").arg(key).arg(stop.at));
+                EXPECT_TRUE(!tm.gradient(&window, key).stops.isEmpty());
+                for (const char* pane : {"color.canon.glass.top", "color.canon.glass.mid",
+                                         "color.canon.glass.bottom"}) {
+                    for (const auto& stop : tm.gradient(&window, key).stops) {
+                        for (const char* ink : inks) {
+                            readable(ink, over(tm.color(&window, pane), stop.color),
+                                     QStringLiteral("%1 at %2 over %3").arg(key).arg(stop.at).arg(pane));
+                        }
                     }
                 }
             };
+            const bool own = !tm.value(&window, "color.canon.keyOnInk").isEmpty();
             onKey("color.canon.key", {"color.canon.ink", "color.canon.inkSoft"});
-            onKey("color.canon.keyOn", {"color.canon.ink"});
+            onKey("color.canon.keyOn", {"color.canon.ink", own ? "color.canon.keyOnInk" : "color.canon.cyan"});
+            onKey("color.canon.keyOnDark", {"color.canon.danger", "color.meter.gainReductionText"});
             onKey("color.canon.tabOn", {"color.canon.aqua"});
             onKey("color.canon.keyLit", {"color.background.0"});
-            // The label crosses the middle of the key, not its edges.
-            readable("color.canon.cyan", over(behind, tm.gradient(&window, "color.canon.keyOn").stops.at(1).color),
-                     QStringLiteral("the middle of color.canon.keyOn"));
+            for (const char* end : {"color.canon.keyTop", "color.canon.keyBottom"}) {
+                readable("color.canon.cyan", tm.color(&window, end), QLatin1String(end));
+            }
         }
     }
 

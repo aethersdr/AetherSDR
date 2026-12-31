@@ -431,7 +431,9 @@ void LightCombo::paintEvent(QPaintEvent*)
         for (const auto& stop : key.stops) {
             stops << QGradientStop(stop.at, withAlpha(stop.color, on ? 1.0 : 0.4));
         }
-        fill.setStops(stops);
+        if (!stops.isEmpty()) {
+            fill.setStops(stops);
+        }
     }
     p.setBrush(fill);
     p.setPen(QPen(!on ? c.line : near ? c.accent : c.lineHi, 1.0));
