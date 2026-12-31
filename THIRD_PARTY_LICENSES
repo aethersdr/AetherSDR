@@ -1112,3 +1112,19 @@ look angles, Doppler and pass search in the same file are AetherSDR's.
              and in satcore.cpp.
   Source:    https://celestrak.org/publications/AIAA/2006-6753/
              https://celestrak.org/publications/AIAA/2006-6753/faq.php
+
+
+48. WSJT-X — the FT8/FT4 window's behavior and decoder interface
+-------------------------------------------------------------------------------
+The FT8/FT4 window (src/models/Ft8*, src/gui/Ft8*) is derived in part from
+WSJT-X: src/models/Ft8Jt9DecData.h is its commons.h without the first member,
+and other files follow its source where their headers and comments say so.
+AetherSDR ships no WSJT-X program: the window runs the jt9 of the user's own
+WSJT-X as a separate process. WSJT-X's copyright notice is shown word for word
+in the window (File > About FT8/FT4) and kept in src/models/Ft8WsjtxCredit.h.
+The GPL text is at LICENSE.
+
+  Copyright: Copyright (C) 2001-2026 by Joseph Taylor, K1JT, and other members
+             of the WSJT Development Group
+  License:   GPL-3.0-or-later
+  Source:    https://github.com/WSJTX/wsjtx
