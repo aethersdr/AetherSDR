@@ -211,7 +211,8 @@ static std::pair<QString, QString> decidingParts(QString call)
 {
     // WSJT-X's Radio.cpp non_prefix_suffix. Trailing ones are dropped first, so a third
     // part doesn't change which of the other two is the shorter.
-    static const QRegularExpression suffix(R"(\A([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)\z)");
+    // BCN is added: a beacon, not China's BC.
+    static const QRegularExpression suffix(R"(\A([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT|BCN)\z)");
     qsizetype slash = call.lastIndexOf('/');
     while (slash >= 0 && call.size() - slash <= 4 && suffix.match(call.mid(slash + 1)).hasMatch()) {
         call.truncate(slash);
