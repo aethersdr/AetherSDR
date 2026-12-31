@@ -960,6 +960,18 @@ void testPassband()
             && s->radioFilter() == (filter.highHz > 0 ? filter : Band{});
     }
     report("passband: inside the radio's filter, from the reference to 6 kHz", follows);
+    // The other modes move the low edge to a fixed place, and nothing else.
+    bool modes = true;
+    for (const auto& [filter, sent] : mapped) {
+        s->setRadioFilter(filter.lowHz, filter.highHz);
+        s->setMode(ClientClarity::Mode::Dx);
+        modes = modes && s->outputBand() == Band{100, sent.highHz};
+        s->setMode(ClientClarity::Mode::RagChew);
+        modes = modes && s->outputBand() == Band{50, sent.highHz};
+        s->setMode(ClientClarity::Mode::Contest);
+        modes = modes && s->outputBand() == sent;
+    }
+    report("passband: DX from 100 Hz, Rag Chew from 50 Hz, Contest as before", modes);
     s->setRadioFilter(50, 6501);
     report("passband: a filter past 6.5 kHz is not covered", !s->coversRadioFilter());
     s->setRadioFilter(100, 6000);
@@ -986,6 +998,7 @@ void testPassbandChanges()
     runBlocks(*s, x, [&]() -> std::size_t {
         if (++step > 50 && step < 150) {
             s->setRadioFilter(50 + step, step % 2 ? 2900 : 3000 + 30 * step);
+            s->setMode(static_cast<ClientClarity::Mode>(step % 3));
         }
         return 480;
     });

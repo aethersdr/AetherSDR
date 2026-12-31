@@ -7716,6 +7716,17 @@ void AudioEngine::setClientClarityTxPercent(int percent)
     saveClientClaritySettings();
 }
 
+AudioEngine::VoiceMode AudioEngine::clientClarityTxMode() const
+{
+    return static_cast<VoiceMode>(m_clientClarityTx->mode());
+}
+
+void AudioEngine::setClientClarityTxMode(VoiceMode mode)
+{
+    m_clientClarityTx->setMode(static_cast<ClientClarity::Mode>(mode));
+    saveClientClaritySettings();
+}
+
 double AudioEngine::clientClarityTxDelayMs() const
 {
     return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;

@@ -92,12 +92,23 @@ public:
     void setPassband(int lowHz, int highHz);
     Band outputBand() const noexcept;  // what the stage sends; 0, 0 without weights
 
+    // How far down the stage sends, the only thing a mode changes. Contest keeps
+    // the low margin below; the others send from a fixed edge, whatever the
+    // radio filter's is. 50 Hz is the lowest the weights were trained with.
+    enum class Mode { Contest, Dx, RagChew };
+    void setMode(Mode mode);  // as setRadioFilter()
+    Mode mode() const noexcept { return m_mode.load(std::memory_order_relaxed); }
+    static constexpr int kDxLowHz = 100;
+    static constexpr int kRagChewLowHz = 50;
+
     // The band to send through a radio filter: far enough inside its edges that
-    // the filter does not rebuild the peaks the stage took off (under 0.05 dB),
-    // never narrower than the weights' reference band, never above maxHighHz.
+    // the filter does not rebuild the peaks the stage took off (under 0.05 dB
+    // in Contest), never narrower than the weights' reference
+    // band, never above maxHighHz.
     static constexpr int kFilterLowMarginHz = 115;
     static constexpr int kFilterHighMarginHz = 80;
-    [[nodiscard]] static Band bandInside(Band filter, Band reference, int maxHighHz) noexcept;
+    [[nodiscard]] static Band bandInside(Band filter, Band reference, int maxHighHz,
+                                         Mode mode = Mode::Contest) noexcept;
     // False when the filter's top edge is more than kPassbandMarginHz above
     // the highest the weights can send: the stage would narrow an eSSB signal.
     static constexpr int kPassbandMarginHz = 500;
@@ -156,6 +167,7 @@ private:
     std::atomic<std::uint64_t> m_version{1};
     // Low edge in the upper half, high in the lower, so a pair is read whole.
     std::atomic<std::uint64_t> m_radioFilter{0};
+    std::atomic<Mode> m_mode{Mode::Contest};
     std::atomic<std::uint64_t> m_outputBand{0};
     std::atomic<int> m_maxHighHz{0};
     std::atomic<bool> m_resetRequested{false};

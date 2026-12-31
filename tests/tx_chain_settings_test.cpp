@@ -656,6 +656,8 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
         engine.setClientClarityTxPercent(40);
         engine.setClientClarityTxEnabled(true);
         QCOMPARE(changed.count(), 2);
+        engine.setClientClarityTxMode(AudioEngine::VoiceMode::RagChew);
+        QCOMPARE(changed.count(), 3);
         engine.setClientClarityTxPercent(140);
         QCOMPARE(engine.clientClarityTxPercent(), 100);
         engine.setClientClarityTxPercent(40);
@@ -663,20 +665,29 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
     // One object under one key.
     const QJsonObject stored = QJsonDocument::fromJson(
         s.value(kClarityKey, "").toString().toUtf8()).object();
-    QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"amount", 0.4}}));
+    QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"mode", "ragchew"}, {"amount", 0.4}}));
     s.save();
     s.load();
     {
         AudioEngine reread;
         QVERIFY(reread.clientClarityTxEnabled());
         QCOMPARE(reread.clientClarityTxPercent(), 40);
+        QCOMPARE(reread.clientClarityTxMode(), AudioEngine::VoiceMode::RagChew);
+    }
+    // From before there were modes.
+    s.setValue(kClarityKey, "{\"enabled\":true,\"amount\":0.4}");
+    {
+        AudioEngine older;
+        QVERIFY(older.clientClarityTxEnabled());
+        QCOMPARE(older.clientClarityTxMode(), AudioEngine::VoiceMode::Contest);
     }
     // A damaged entry means the defaults, not a stage that is on.
-    s.setValue(kClarityKey, "{\"enabled\":\"yes\",\"amount\":\"loud\"}");
+    s.setValue(kClarityKey, "{\"enabled\":\"yes\",\"amount\":\"loud\",\"mode\":7}");
     {
         AudioEngine damaged;
         QVERIFY(!damaged.clientClarityTxEnabled());
         QCOMPARE(damaged.clientClarityTxPercent(), 75);
+        QCOMPARE(damaged.clientClarityTxMode(), AudioEngine::VoiceMode::Contest);
     }
     s.remove(kClarityKey);
 }

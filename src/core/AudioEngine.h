@@ -537,6 +537,10 @@ public:
     void setClientClarityTxEnabled(bool on);
     int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
     void setClientClarityTxPercent(int percent);
+    // How far down it sends (ClientClarity::Mode).
+    enum class VoiceMode { Contest, Dx, RagChew };
+    VoiceMode clientClarityTxMode() const;
+    void setClientClarityTxMode(VoiceMode mode);
     struct AudioBand {
         int lowHz{0};
         int highHz{0};

@@ -224,14 +224,18 @@ float ClientClarity::outputDb() const noexcept
     return m_outputDb.load(std::memory_order_relaxed);
 }
 
-ClientClarity::Band ClientClarity::bandInside(Band filter, Band reference, int maxHighHz) noexcept
+ClientClarity::Band ClientClarity::bandInside(Band filter, Band reference, int maxHighHz,
+                                              Mode mode) noexcept
 {
-    if (filter.highHz <= filter.lowHz) {
-        return reference;
+    const bool known = filter.highHz > filter.lowHz;
+    int lowHz = known ? std::min(filter.lowHz + kFilterLowMarginHz, reference.lowHz)
+                      : reference.lowHz;
+    if (mode != Mode::Contest) {
+        lowHz = mode == Mode::Dx ? kDxLowHz : kRagChewLowHz;
     }
-    return {std::min(filter.lowHz + kFilterLowMarginHz, reference.lowHz),
-            std::clamp(filter.highHz - kFilterHighMarginHz, reference.highHz,
-                       std::max(reference.highHz, maxHighHz))};
+    return {lowHz, known ? std::clamp(filter.highHz - kFilterHighMarginHz, reference.highHz,
+                                      std::max(reference.highHz, maxHighHz))
+                         : reference.highHz};
 }
 
 ClientClarity::Band ClientClarity::wantedBand() const noexcept
@@ -241,7 +245,7 @@ ClientClarity::Band ClientClarity::wantedBand() const noexcept
     }
     const ClarityPassband& reference = m_model->reference;
     return bandInside(radioFilter(), {reference.lowHz, reference.highHz},
-                      static_cast<int>(m_model->rule.maxHighHz));
+                      static_cast<int>(m_model->rule.maxHighHz), mode());
 }
 
 void ClientClarity::designPassband()
@@ -288,6 +292,13 @@ void ClientClarity::setRadioFilter(int lowHz, int highHz)
     m_radioFilter.store(highHz > lowHz ? packBand(std::max(lowHz, 0), highHz) : 0,
                         std::memory_order_relaxed);
     m_direct = {};
+    updatePassband();
+}
+
+void ClientClarity::setMode(Mode mode)
+{
+    const std::lock_guard<std::mutex> lock(m_ownerMutex);
+    m_mode.store(mode, std::memory_order_relaxed);
     updatePassband();
 }
 

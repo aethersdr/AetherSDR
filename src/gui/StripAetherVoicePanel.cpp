@@ -6,6 +6,8 @@
 #include "core/dsp/ClarityLive.h"
 
 #include <QAccessible>
+#include <QButtonGroup>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -30,6 +32,18 @@ constexpr const char* kButtonStyle =
     "font-size: 12px; }"
     "QPushButton:hover { background: {{color.background.2}}; }"
     "QPushButton:focus { border: 2px solid {{color.accent}}; padding: 4px 13px; }";
+
+// The %1 is the corner radii: the three stand edge to edge as one switch.
+constexpr const char* kModeStyle =
+    "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}}; "
+    "border: 1px solid {{color.background.2}}; %1 padding: 4px 0; "
+    "font-size: 11px; font-weight: bold; }"
+    "QPushButton:hover { background: {{color.background.2}}; }"
+    "QPushButton:focus { border: 1px solid {{color.text.primary}}; }"
+    "QPushButton:checked { background: {{color.accent}}; color: {{color.background.0}}; "
+    "border: 1px solid {{color.accent}}; }"
+    "QPushButton:checked:focus { border: 1px solid {{color.text.primary}}; }"
+    "QPushButton:disabled { color: {{color.text.disabled}}; }";
 
 QString kiloHertz(int hz)
 {
@@ -65,6 +79,35 @@ StripAetherVoicePanel::StripAetherVoicePanel(AudioEngine* engine, QWidget* paren
     what->setAlignment(Qt::AlignCenter);
     what->setWordWrap(true);
     root->addWidget(what);
+
+    auto* modes = new QHBoxLayout;
+    modes->setSpacing(0);
+    modes->addStretch();
+    m_mode = new QButtonGroup(this);
+    const auto addMode = [&](AudioEngine::VoiceMode mode, const char* id, const QString& text,
+                             const QString& tip, const QString& corners) {
+        auto* button = new QPushButton(text);
+        button->setObjectName(QLatin1String(id));
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        button->setFixedWidth(96);
+        button->setAccessibleName(tr("AetherVoice mode: %1").arg(text));
+        button->setToolTip(tip);
+        button->setAccessibleDescription(tip);
+        ThemeManager::instance().applyStyleSheet(button, QString::fromLatin1(kModeStyle).arg(corners));
+        m_mode->addButton(button, static_cast<int>(mode));
+        modes->addWidget(button);
+    };
+    addMode(AudioEngine::VoiceMode::Contest, "aetherVoiceModeContest", tr("Contest"),
+            tr("Leaves out the lowest pitches."),
+            QStringLiteral("border-top-left-radius: 9px; border-bottom-left-radius: 9px;"));
+    addMode(AudioEngine::VoiceMode::Dx, "aetherVoiceModeDx", tr("DX"),
+            tr("Sends your voice from 100 Hz up."), QString());
+    addMode(AudioEngine::VoiceMode::RagChew, "aetherVoiceModeRagChew", tr("Rag Chew"),
+            tr("Sends your voice from 50 Hz up, for a fuller sound."),
+            QStringLiteral("border-top-right-radius: 9px; border-bottom-right-radius: 9px;"));
+    modes->addStretch();
+    root->addLayout(modes);
 
     m_amount = new AetherVoiceDial;
     m_amount->setObjectName(QStringLiteral("aetherVoiceAmountSlider"));
@@ -121,6 +164,11 @@ StripAetherVoicePanel::StripAetherVoicePanel(AudioEngine* engine, QWidget* paren
         }
         refreshGuidance();
     });
+    connect(m_mode, &QButtonGroup::idClicked, this, [this](int id) {
+        if (m_audio) {
+            m_audio->setClientClarityTxMode(static_cast<AudioEngine::VoiceMode>(id));
+        }
+    });
     if (m_audio) {
         connect(m_audio, &AudioEngine::clientClarityStateChanged,
                 this, &StripAetherVoicePanel::syncControlsFromEngine);
@@ -134,6 +182,9 @@ void StripAetherVoicePanel::syncControlsFromEngine()
     }
     const QSignalBlocker block(m_amount);
     m_amount->setValue(m_audio->clientClarityTxPercent());
+    if (auto* button = m_mode->button(static_cast<int>(m_audio->clientClarityTxMode()))) {
+        button->setChecked(true);
+    }
     refreshGuidance();
     refreshStatus();
 }
@@ -188,12 +239,12 @@ QString StripAetherVoicePanel::standingByReason() const
 QString StripAetherVoicePanel::guidanceFor(int percent)
 {
     if (percent <= 50) {
-        return tr("Rag-chews and good paths: stays close to your natural voice.");
+        return tr("Stays close to your natural voice.");
     }
     if (percent <= 75) {
-        return tr("Everyday DX: most of the weak-signal gain, close to natural on clear signals.");
+        return tr("Most of the weak-signal gain, close to natural on clear signals.");
     }
-    return tr("Pile-ups and weak signals only: sounds hard on a clear signal.");
+    return tr("For weak signals only: sounds hard on a clear signal.");
 }
 
 void StripAetherVoicePanel::refreshGuidance()
@@ -210,6 +261,9 @@ void StripAetherVoicePanel::refreshStatus()
     const AudioEngine::AudioBand sent = m_audio->clientClarityTxBand();
     const AudioEngine::AudioBand filter = m_audio->txAudioPassband();
     m_amount->setEnabled(unavailable.isEmpty());
+    for (QAbstractButton* button : m_mode->buttons()) {
+        button->setEnabled(unavailable.isEmpty());
+    }
     m_amount->setBand(sent.lowHz, sent.highHz);
     m_amount->setRunning(m_audio->clientClarityTxRuns());
     // A disabled control says why on the accessible channel.

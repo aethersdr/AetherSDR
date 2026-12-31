@@ -731,13 +731,26 @@ level under the same peak. It is meant for SSB. Tick **AetherVoice** in the
 stage list to switch it on; it is off until you do, and the first time it opens
 at 75 %.
 
+The switch at the top sets how far down in pitch your voice goes. Nothing else
+changes with it:
+
+| Mode | Sends your voice from |
+|---|---|
+| **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut |
+| **DX** | 100 Hz |
+| **Rag Chew** | 50 Hz |
+
+Set the low cut of the radio's transmit filter at or below that figure;
+otherwise the filter removes the low end again and your peaks rise a little.
+The lower the slider below, the more of the low end you hear.
+
 The arc is one slider, from **Natural** (0 %) to **Pile-up** (100 %). Drag it,
 turn the mouse wheel over it, or use the arrow, Page and Home/End keys:
 
 | Position | Use it for | What it costs |
 |---|---|---|
-| Up to 50 % | Rag-chews and good paths | Stays close to your natural voice |
-| 50 to 75 % | Everyday DX | Keeps most of the gain on weak signals, close to natural on clear ones |
+| Up to 50 % | Good paths | Stays close to your natural voice |
+| 50 to 75 % | Everyday use | Keeps most of the gain on weak signals, close to natural on clear ones |
 | 75 to 100 % | Pile-ups and weak signals | Sounds hard on a clear signal |
 
 While you speak, the ribbon inside the arc shows what the stage does to your
@@ -751,8 +764,8 @@ reduced motion, the readings show without trails.
 While it is on:
 
 - It limits transmit audio to the range the page shows. The range follows the
-  radio's transmit filter, from 215–2820 Hz with an ordinary SSB filter up to
-  6 kHz for **eSSB**.
+  radio's transmit filter and the mode, from 215–2820 Hz with an ordinary SSB
+  filter in Contest up to 6 kHz for **eSSB**.
 - With a transmit filter above 6.5 kHz, AetherVoice stands by and your audio
   keeps its full width. The page says so. To use it, bring the filter's high cut
   down to 6 kHz.

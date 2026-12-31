@@ -108,6 +108,7 @@ private slots:
     void saysWhenTheRadioCompresses();
     void aWideFilterKeepsItOutAndSaysSo();
     void theBandFollowsTheFilter();
+    void theModesMoveTheLowEdge();
     void everyRowFitsTheSmallestWindow();
     void theDialIsAMouseAndWheelSlider();
     void theDialSpeaksItsValue();
@@ -502,6 +503,41 @@ void TxAetherVoiceUiTest::theBandFollowsTheFilter()
     QVERIFY(w.status->text().contains(QStringLiteral("165–5921 Hz")));
     w.audio.setTxAudioPassband(100, 2900);
     QVERIFY(w.status->text().contains(QStringLiteral("215–2820 Hz")));
+}
+
+void TxAetherVoiceUiTest::theModesMoveTheLowEdge()
+{
+    Window w;
+    QVERIFY(w.complete());
+    w.box->click();
+    w.audio.setTxAudioPassband(50, 3000);
+    const auto button = [&w](const char* name) {
+        return w.strip.findChild<QPushButton*>(QLatin1String(name));
+    };
+    QPushButton* contest = button("aetherVoiceModeContest");
+    QPushButton* dx = button("aetherVoiceModeDx");
+    QPushButton* ragChew = button("aetherVoiceModeRagChew");
+    QVERIFY(contest && dx && ragChew);
+    QVERIFY(contest->isChecked());
+    QVERIFY(w.status->text().contains(QStringLiteral("165–2920 Hz")));
+    dx->click();
+    QVERIFY(w.status->text().contains(QStringLiteral("100–2920 Hz")));
+    ragChew->click();
+    QVERIFY(w.status->text().contains(QStringLiteral("50–2920 Hz")));
+    QVERIFY(ragChew->isChecked() && !dx->isChecked() && !contest->isChecked());
+    QCOMPARE(w.amount->value(), 75);
+    // From elsewhere, as a profile does.
+    w.audio.setClientClarityTxMode(AudioEngine::VoiceMode::Contest);
+    QVERIFY(contest->isChecked() && !ragChew->isChecked());
+    // Everything has its room in the smallest window.
+    w.tab->click();
+    w.strip.show();
+    w.strip.resize(w.strip.minimumSize());
+    QTest::qWait(50);
+    QVERIFY(dx->width() >= dx->fontMetrics().horizontalAdvance(dx->text()) + 8);
+    QVERIFY(dx->height() >= dx->fontMetrics().height());
+    QVERIFY(dx->mapTo(&w.strip, QPoint(0, dx->height())).y()
+            <= w.amount->mapTo(&w.strip, QPoint()).y());
 }
 
 // The stages, one more to come, and the footer stand one below the other

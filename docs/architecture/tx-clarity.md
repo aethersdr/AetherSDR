@@ -23,7 +23,8 @@ in AetherTX.
 - A Flex's own speech processor runs after the client chain whatever AetherTX
   does. The page warns while it is on, with a button that
   switches it off; nothing else touches it.
-- Settings: `ClientClarityTx`, `{"enabled", "amount"}` with `amount` 0 to 1, and
+- Settings: `ClientClarityTx`, `{"enabled", "mode", "amount"}` with `mode`
+  `contest` (also when absent), `dx` or `ragchew` and `amount` 0 to 1, and
   the same object as `clarity` in an AetherTX profile. The first time it is
   switched on the amount is 0.75.
 - Weights: `resources/clarity/tx-clarity.bin`, loaded once by `AudioEngine`'s
@@ -71,6 +72,21 @@ and the texts take them from there.
 | 50–3300 | 165–3220 |
 | 100–4000 | 215–3920 |
 | 50–6000 | 165–5920 |
+
+That is the Contest mode. `setMode()` puts the low edge at 100 Hz (DX) or 50 Hz
+(Rag Chew) whatever the filter's is; the network was trained with low edges from 50 to
+300 Hz. Measured on 16 voices at 75 %, peak growth in the filter, average and worst,
+and speech level from 300 to 2700 Hz against the peak:
+
+| Filter low cut | Contest | DX | Rag Chew |
+|---|---|---|---|
+| 50 Hz | 0.01, 0.02 dB; -8.24 dB | 0.02, 0.03 dB; -8.17 dB | 0.06, 0.09 dB; -8.16 dB |
+| 100 Hz | 0.01, 0.02 dB; -8.29 dB | 0.04, 0.09 dB; -8.20 dB | 0.16, 0.28 dB; -8.26 dB |
+| 200 Hz | 0.05, 0.08 dB; -8.33 dB | 0.47, 0.77 dB; -8.63 dB | 0.69, 1.05 dB; -8.79 dB |
+
+Words were not scored for the two lower modes. The network itself holds the low
+bands down as the amount rises: at 75 %, 150 to 215 Hz is about 14 dB weaker
+against speech than at 0 % in Rag Chew (the eight deepest of the voices).
 
 Without the margins, the filter cuts components the clip loop balanced and
 peaks grow back. Measured on 16 voices at 100 %, through a filter with the

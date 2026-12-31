@@ -3,6 +3,7 @@
 #include <QWidget>
 
 class QLabel;
+class QButtonGroup;
 class QPushButton;
 
 namespace AetherSDR {
@@ -12,7 +13,7 @@ class AetherVoiceDial;
 
 // AetherTX page for AetherVoice (AudioEngine::clientClarityTx), the last voice
 // stage ahead of Final Output: the dial from Natural to Pile-up, what its
-// position is for, and a status line that names whatever keeps the stage from
+// position is for, a switch for how far down it sends, and a status line that names whatever keeps the stage from
 // working as intended. Its tab checkbox switches it on. It reads and writes
 // the stage through AudioEngine; the radio's speech processor is switched off
 // only by its button, through radioProcessorOffRequested().
@@ -51,6 +52,7 @@ private:
 
     AudioEngine* m_audio{nullptr};
     AetherVoiceDial* m_amount{nullptr};
+    QButtonGroup* m_mode{nullptr};
     QLabel* m_guidance{nullptr};
     QLabel* m_status{nullptr};
     QLabel* m_warning{nullptr};
