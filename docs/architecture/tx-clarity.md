@@ -23,10 +23,11 @@ in AetherTX.
 - A Flex's own speech processor runs after the client chain whatever AetherTX
   does. The page warns while it is on, with a button that
   switches it off; nothing else touches it.
-- Settings: `ClientClarityTx`, `{"enabled", "mode", "amount"}` with `mode`
-  `contest` (also when absent), `dx` or `ragchew` and `amount` 0 to 1, and
-  the same object as `clarity` in an AetherTX profile. The first time it is
-  switched on the amount is 0.75.
+- Settings: `ClientClarityTx`, `{"enabled", "mode", "amounts"}` with `mode`
+  `contest` (also when absent), `dx` or `ragchew`, an amount from 0 to 1 for each
+  mode in `amounts` (a lone `amount` from before the modes is Contest's), and
+  the same object as `clarity` in an AetherTX profile. The
+  amounts start at 0.75, 0.33 and 0.20.
 - Weights: `resources/clarity/tx-clarity.bin`, loaded once by `AudioEngine`'s
   constructor, never on the audio thread. Replacing that one file, in the format
   below, changes the network. If it is missing or damaged the stage stays out of

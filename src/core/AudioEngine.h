@@ -537,7 +537,7 @@ public:
     void setClientClarityTxEnabled(bool on);
     int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
     void setClientClarityTxPercent(int percent);
-    // How far down it sends (ClientClarity::Mode).
+    // How far down it sends (ClientClarity::Mode). Each mode has its own percent.
     enum class VoiceMode { Contest, Dx, RagChew };
     VoiceMode clientClarityTxMode() const;
     void setClientClarityTxMode(VoiceMode mode);

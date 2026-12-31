@@ -971,6 +971,9 @@ void testPassband()
         s->setMode(ClientClarity::Mode::Contest);
         modes = modes && s->outputBand() == sent;
     }
+    s->setMode(ClientClarity::Mode::Dx);
+    report("a mode switch reaches the audio's amount", s->amount() == 0.33f);
+    s->setMode(ClientClarity::Mode::Contest);
     report("passband: DX from 100 Hz, Rag Chew from 50 Hz, Contest as before", modes);
     s->setRadioFilter(50, 6501);
     report("passband: a filter past 6.5 kHz is not covered", !s->coversRadioFilter());
@@ -992,6 +995,8 @@ void testPassband()
 void testPassbandChanges()
 {
     auto s = makeStage(makeWeights(kNoRotator), 0.0f);
+    s->setAmount(ClientClarity::Mode::Dx, 0.0f);
+    s->setAmount(ClientClarity::Mode::RagChew, 0.0f);
     const std::vector<float> tone = steadyTone(1000.0);
     std::vector<float> x = tone;
     int step = 0;

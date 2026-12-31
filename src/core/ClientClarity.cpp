@@ -202,14 +202,25 @@ bool ClientClarity::isEnabled() const noexcept
 
 void ClientClarity::setAmount(float amount) noexcept
 {
-    m_amount.store(std::clamp(finiteOr(amount, kDefaultAmount), 0.0f, 1.0f),
-                   std::memory_order_relaxed);
+    setAmount(mode(), amount);
+}
+
+void ClientClarity::setAmount(Mode mode, float amount) noexcept
+{
+    const auto i = static_cast<std::size_t>(mode);
+    m_amounts[i].store(std::clamp(finiteOr(amount, kModeAmounts[i]), 0.0f, 1.0f),
+                       std::memory_order_relaxed);
     m_version.fetch_add(1, std::memory_order_release);
 }
 
 float ClientClarity::amount() const noexcept
 {
-    return m_amount.load(std::memory_order_relaxed);
+    return amount(mode());
+}
+
+float ClientClarity::amount(Mode mode) const noexcept
+{
+    return m_amounts[static_cast<std::size_t>(mode)].load(std::memory_order_relaxed);
 }
 
 void ClientClarity::setOutputDb(float db) noexcept
@@ -299,6 +310,7 @@ void ClientClarity::setMode(Mode mode)
 {
     const std::lock_guard<std::mutex> lock(m_ownerMutex);
     m_mode.store(mode, std::memory_order_relaxed);
+    m_version.fetch_add(1, std::memory_order_release);
     updatePassband();
 }
 
@@ -390,7 +402,7 @@ bool ClientClarity::readLive(ClarityLive& live) const noexcept
 void ClientClarity::applyParameters(ClarityEngine* engine) noexcept
 {
     if (engine) {
-        const float amount = m_amount.load(std::memory_order_relaxed);
+        const float amount = this->amount();
         engine->setAmount(static_cast<double>(amount));
         engine->setDriveDb(static_cast<double>(driveFraction(amount)) * engine->model().driveDb);
     }

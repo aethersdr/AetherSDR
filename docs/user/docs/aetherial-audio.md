@@ -728,17 +728,16 @@ which you will notice on quick overs.
 Makes your voice easier to copy through noise, without raising your peak power.
 It evens out the parts of speech that carry the words, then lifts the average
 level under the same peak. It is meant for SSB. Tick **AetherVoice** in the
-stage list to switch it on; it is off until you do, and the first time it opens
-at 75 %.
+stage list to switch it on; it is off until you do.
 
-The switch at the top sets how far down in pitch your voice goes. Nothing else
-changes with it:
+The switch at the top sets how far down in pitch your voice goes. Each mode also
+keeps its own slider position:
 
-| Mode | Sends your voice from |
-|---|---|
-| **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut |
-| **DX** | 100 Hz |
-| **Rag Chew** | 50 Hz |
+| Mode | Sends your voice from | Slider starts at |
+|---|---|---|
+| **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut | 75 % |
+| **DX** | 100 Hz | 33 % |
+| **Rag Chew** | 50 Hz | 20 % |
 
 Set the low cut of the radio's transmit filter at or below that figure;
 otherwise the filter removes the low end again and your peaks rise a little.

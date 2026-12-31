@@ -73,7 +73,7 @@ public:
 
     void setEnabled(bool on) noexcept;
     bool isEnabled() const noexcept;
-    void setAmount(float amount) noexcept;      // 0..1
+    void setAmount(float amount) noexcept;      // 0..1, the current mode's
     float amount() const noexcept;
     void setOutputDb(float db) noexcept;        // -12..0, the envelope ceiling
     float outputDb() const noexcept;
@@ -92,10 +92,13 @@ public:
     void setPassband(int lowHz, int highHz);
     Band outputBand() const noexcept;  // what the stage sends; 0, 0 without weights
 
-    // How far down the stage sends, the only thing a mode changes. Contest keeps
-    // the low margin below; the others send from a fixed edge, whatever the
+    // How far down the stage sends; each mode also has an amount of its own.
+    // Contest keeps the low margin below; the others send from a fixed edge, whatever the
     // radio filter's is. 50 Hz is the lowest the weights were trained with.
     enum class Mode { Contest, Dx, RagChew };
+    static constexpr std::array<float, 3> kModeAmounts{kDefaultAmount, 0.33f, 0.20f};
+    void setAmount(Mode mode, float amount) noexcept;
+    float amount(Mode mode) const noexcept;
     void setMode(Mode mode);  // as setRadioFilter()
     Mode mode() const noexcept { return m_mode.load(std::memory_order_relaxed); }
     static constexpr int kDxLowHz = 100;
@@ -162,7 +165,7 @@ private:
     void setActive(ClarityEngine* engine) noexcept;
 
     std::atomic<bool> m_enabled{false};
-    std::atomic<float> m_amount{kDefaultAmount};
+    std::array<std::atomic<float>, 3> m_amounts{kModeAmounts[0], kModeAmounts[1], kModeAmounts[2]};
     std::atomic<float> m_outputDb{kDefaultOutputDb};
     std::atomic<std::uint64_t> m_version{1};
     // Low edge in the upper half, high in the lower, so a pair is read whole.

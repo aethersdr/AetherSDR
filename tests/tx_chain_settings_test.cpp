@@ -656,23 +656,30 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
         engine.setClientClarityTxPercent(40);
         engine.setClientClarityTxEnabled(true);
         QCOMPARE(changed.count(), 2);
-        engine.setClientClarityTxMode(AudioEngine::VoiceMode::RagChew);
+        engine.setClientClarityTxMode(AudioEngine::VoiceMode::Dx);
         QCOMPARE(changed.count(), 3);
+        QCOMPARE(engine.clientClarityTxPercent(), 33);
+        engine.setClientClarityTxMode(AudioEngine::VoiceMode::RagChew);
+        QCOMPARE(engine.clientClarityTxPercent(), 20);
         engine.setClientClarityTxPercent(140);
         QCOMPARE(engine.clientClarityTxPercent(), 100);
-        engine.setClientClarityTxPercent(40);
+        engine.setClientClarityTxPercent(15);
     }
     // One object under one key.
     const QJsonObject stored = QJsonDocument::fromJson(
         s.value(kClarityKey, "").toString().toUtf8()).object();
-    QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"mode", "ragchew"}, {"amount", 0.4}}));
+    QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"mode", "ragchew"},
+                                  {"amounts", QJsonObject{{"contest", 0.4}, {"dx", 0.33},
+                                                          {"ragchew", 0.15}}}}));
     s.save();
     s.load();
     {
         AudioEngine reread;
         QVERIFY(reread.clientClarityTxEnabled());
-        QCOMPARE(reread.clientClarityTxPercent(), 40);
+        QCOMPARE(reread.clientClarityTxPercent(), 15);
         QCOMPARE(reread.clientClarityTxMode(), AudioEngine::VoiceMode::RagChew);
+        reread.setClientClarityTxMode(AudioEngine::VoiceMode::Contest);
+        QCOMPARE(reread.clientClarityTxPercent(), 40);
     }
     // From before there were modes.
     s.setValue(kClarityKey, "{\"enabled\":true,\"amount\":0.4}");
@@ -680,6 +687,7 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
         AudioEngine older;
         QVERIFY(older.clientClarityTxEnabled());
         QCOMPARE(older.clientClarityTxMode(), AudioEngine::VoiceMode::Contest);
+        QCOMPARE(older.clientClarityTxPercent(), 40);
     }
     // A damaged entry means the defaults, not a stage that is on.
     s.setValue(kClarityKey, "{\"enabled\":\"yes\",\"amount\":\"loud\",\"mode\":7}");
@@ -762,14 +770,17 @@ void TxChainSettingsTest::aTxProfileCarriesAetherVoice()
     QCOMPARE(engine.clientClarityTxPercent(), 30);
     // Loading it is also what the next start gets.
     QCOMPARE(QJsonDocument::fromJson(AppSettings::instance().value(kClarityKey, "")
-                 .toString().toUtf8()).object().value("amount").toDouble(), 0.3);
+                 .toString().toUtf8()).object().value("amounts").toObject()
+                 .value("contest").toDouble(), 0.3);
 
     // A profile from before the stage leaves it alone.
     QJsonObject old = captured;
     old.remove("clarity");
+    engine.setClientClarityTxMode(AudioEngine::VoiceMode::Dx);
     engine.setClientClarityTxPercent(60);
     ChannelStripPresets::applyTxJson(&engine, old);
     QVERIFY(engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxMode(), AudioEngine::VoiceMode::Dx);
     QCOMPARE(engine.clientClarityTxPercent(), 60);
 
     // On stays on, and off stays off.
@@ -779,10 +790,14 @@ void TxChainSettingsTest::aTxProfileCarriesAetherVoice()
     engine.setClientClarityTxEnabled(true);
 
     // So do values of the wrong type in an imported one.
-    old["clarity"] = QJsonObject{{"enabled", "no"}, {"amount", "loud"}};
+    old["clarity"] = QJsonObject{{"enabled", "no"}, {"mode", 7}, {"amount", "loud"}};
     ChannelStripPresets::applyTxJson(&engine, old);
     QVERIFY(engine.clientClarityTxEnabled());
+    QCOMPARE(engine.clientClarityTxMode(), AudioEngine::VoiceMode::Dx);
     QCOMPARE(engine.clientClarityTxPercent(), 60);
+    // The mode comes with a profile that has one.
+    ChannelStripPresets::applyTxJson(&engine, captured);
+    QCOMPARE(engine.clientClarityTxMode(), AudioEngine::VoiceMode::Contest);
     AppSettings::instance().remove(kClarityKey);
 }
 

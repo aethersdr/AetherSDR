@@ -525,10 +525,16 @@ void TxAetherVoiceUiTest::theModesMoveTheLowEdge()
     ragChew->click();
     QVERIFY(w.status->text().contains(QStringLiteral("50–2920 Hz")));
     QVERIFY(ragChew->isChecked() && !dx->isChecked() && !contest->isChecked());
-    QCOMPARE(w.amount->value(), 75);
+    QCOMPARE(w.amount->value(), 20);
+    w.amount->setValue(25);
+    dx->click();
+    QCOMPARE(w.amount->value(), 33);
+    ragChew->click();
+    QCOMPARE(w.amount->value(), 25);  // each keeps its own
     // From elsewhere, as a profile does.
     w.audio.setClientClarityTxMode(AudioEngine::VoiceMode::Contest);
     QVERIFY(contest->isChecked() && !ragChew->isChecked());
+    QCOMPARE(w.amount->value(), 75);
     // Everything has its room in the smallest window.
     w.tab->click();
     w.strip.show();

@@ -559,7 +559,7 @@ void AetherVoiceDial::renderBackdrop()
         strokeArc(p, g.circle(kControlR), kStart, at, light, 4.0);
     }
 
-    // 50, where everyday DX begins, and 75, the default.
+    // 50 and 75, where the hint below changes.
     for (const int percent : {50, 75}) {
         const double angle = angleForFraction(percent / 100.0);
         p.setPen(QPen(c.soft, 1.2));
