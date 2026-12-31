@@ -1280,6 +1280,12 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         frame.streamId = streamId;
         frame.sampleRate = rate;
         frame.producedNs = PcmFrame::clockNs();
+        frame.packetCount = vitaSeq;
+        // VITA-49 timestamp types: TSI 1 is UTC seconds, TSF 2 is picoseconds.
+        if (((word0 >> 22) & 3u) == 1u && ((word0 >> 20) & 3u) == 2u) {
+            frame.radioNs = qint64(qFromBigEndian<quint32>(raw + 16)) * 1'000'000'000LL
+                + qint64(qFromBigEndian<quint64>(raw + 20) / 1000u);
+        }
         frame.samples.resize(payloadBytes / 4);
         // Flex IQ is float32le, unlike the network-order audio packets.
         for (qsizetype i = 0; i < frame.samples.size(); ++i) {

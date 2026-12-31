@@ -58,8 +58,11 @@ Each asynchronous subscriber has one pending wake, drains up to 32 blocks
 per turn and retains at most 4,096 blocks, 8 MiB or one second. Overflow
 drops the oldest blocks. A change of IQ pan, rate, stream or UDP binding
 invalidates queued samples. Decoders and TCI audio can instead feed their
-own bounded queues directly. Device output requires desktop opt-in. A
-headless subscriber needs neither an applet nor a virtual audio device.
+own bounded queues directly. Each IQ frame also carries its packet's 4-bit
+count and the radio's UTC time of the first sample, so a subscriber can
+measure a gap, one from its own overflow included. Device output requires
+desktop opt-in. A headless subscriber needs neither an applet nor a
+virtual audio device.
 The automation bridge's `get dax` reports cumulative PCM and IQ block
 counts at the producer, plus aggregate bounded subscriber drops. These
 counts do not prove playback or audio quality.
