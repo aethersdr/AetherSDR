@@ -487,11 +487,10 @@ void foreignRetirementBeforePublication()
                                            {QStringLiteral("in_use"), QStringLiteral("0")}}, true);
         applyFlexSliceStatus(f.radio, 2, {{QStringLiteral("client_handle"), QStringLiteral("1")},
                                            {QStringLiteral("in_use"), QStringLiteral("1")}});
+        // The injected client identity does not change the backend's ID space.
+        // publish() supplies "capture/one", which must map back to the original pan.
         f.publish(2);
-        SliceDelta pan;
-        pan.panId = f.pan;
-        emit f.backend->sliceChanged(2, pan);
-        check(f.radio.slice(2)->panId() == f.pan && f.radio.sliceOwnedByUs(2),
+        check(f.radio.slice(2) && f.radio.slice(2)->panId() == f.pan && f.radio.sliceOwnedByUs(2),
               "foreign-churn fixture publishes an owned replacement on the original pan");
         f.acknowledge(0, 2);
         settle();

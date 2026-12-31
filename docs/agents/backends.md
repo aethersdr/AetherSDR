@@ -249,6 +249,20 @@ Profile-load timing, deferred pan intent, local memory storage, registration and
 administrative intent remain model policy. The backend enforces the profile
 write hold after encoding. DSP relocation and process isolation remain separate work.
 
+## Receiver topology
+
+`IRadioBackend::receiverTopology()` describes how the backend supplies receiver
+limits, display IDs, initial slice state, session identity and display pacing.
+Keep these choices independent. Read live capacity from the declared source.
+Neither a command channel nor a display index grants permission to write.
+
+For opaque IDs, allocate a neutral slot only on slice association or geometry.
+Look up existing slots for metadata and removal. A backend that publishes
+display IDs and generates local frames (Demo) supplies `publishedPanFrameIndex()`.
+Use one live display for the spectrum and its waterfall, even when focus moves.
+After emitting the spectrum, discard the row if the session, display or pairing
+changed. Retiring a slot also discards its geometry and rate history.
+
 ## Display status observations
 
 `FlexStatusIngress` decodes Flex panadapter/waterfall reports, LAN and WAN

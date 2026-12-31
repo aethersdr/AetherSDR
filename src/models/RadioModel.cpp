@@ -100,9 +100,6 @@ QString neutralWfIdString(int panIdx)
                                       8, 16, QLatin1Char('0'));
 }
 
-// A pan index that cannot collide with a real one, for the "no id at all" case.
-constexpr int kNeutralPanIndexNone = -1;
-
 constexpr int kDefaultPanDimensionThreshold = 100;
 constexpr int kSessionRestorePruneDelayMs = 5000;
 
@@ -932,9 +929,10 @@ void RadioModel::setupBackend(const QString& family)
 
     // Native backends can publish display levels without a local pixel decoder.
     connect(m_backend.get(), &IRadioBackend::panRangeChanged, this,
-            [this](const QString& panId, double minDbm, double maxDbm) {
+            [this, generation](const QString& panId, double minDbm, double maxDbm) {
+        if (generation != m_backendReceiverGeneration) { return; }
         auto* pan = resolveBackendPan(panId);
-        if (!pan) return;
+        if (!pan) { return; }
         if (pan->setRange(minDbm, maxDbm)) {
             setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
         }
@@ -947,9 +945,10 @@ void RadioModel::setupBackend(const QString& family)
     // and the applets are built before a backend connects, so a connect-time
     // report has to reach the widgets already on screen.
     connect(m_backend.get(), &IRadioBackend::panBandwidthLimitsChanged, this,
-            [this](const QString& panId, double minMhz, double maxMhz) {
+            [this, generation](const QString& panId, double minMhz, double maxMhz) {
+        if (generation != m_backendReceiverGeneration) { return; }
         auto* pan = resolveBackendPan(panId);
-        if (!pan) return;
+        if (!pan) { return; }
         if (pan->setBandwidthLimits(minMhz, maxMhz)) {
             emit panBandwidthLimitsChanged(pan->panId(),
                                            pan->minBandwidthMhz(),
@@ -963,71 +962,82 @@ void RadioModel::setupBackend(const QString& family)
     // m_antList/antListChanged, converging what used to be a second independent
     // native antenna-list reports onto this single source.
     connect(m_backend.get(), &IRadioBackend::panRfGainChanged, this,
-            [this](const QString& panId, int gain) {
+            [this, generation](const QString& panId, int gain) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (auto* pan = resolveBackendPan(panId)) {
             pan->recordRfGainObservation(gain);
             pan->setRfGain(gain);
         }
     });
     connect(m_backend.get(), &IRadioBackend::panRfGainInfoChanged, this,
-            [this](const QString& panId, int low, int high, int step,
+            [this, generation](const QString& panId, int low, int high, int step,
                    const QString& unitSuffix) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (step <= 0)
             return;                       // a zero step would freeze the slider
-        if (auto* pan = resolveBackendPan(panId))
-            pan->setRfGainInfo(low, high, step, unitSuffix);
+        if (auto* pan = resolveBackendPan(panId)) { pan->setRfGainInfo(low, high, step, unitSuffix); }
     });
     // Discrete receive front-end stages. Labels describe the control; the step
     // is where it currently sits. Both are pass-through — the backend owns the
     // vocabulary, because only it knows what its radio's positions are called.
     connect(m_backend.get(), &IRadioBackend::panPreampInfoChanged, this,
-            [this](const QString& panId, const QStringList& labels) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setPreampLabels(labels);
+            [this, generation](const QString& panId, const QStringList& labels) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setPreampLabels(labels); }
     });
     connect(m_backend.get(), &IRadioBackend::panPreampChanged, this,
-            [this](const QString& panId, int step) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setPreampStep(step);
+            [this, generation](const QString& panId, int step) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setPreampStep(step); }
     });
     connect(m_backend.get(), &IRadioBackend::panAttenuatorInfoChanged, this,
-            [this](const QString& panId, const QStringList& labels) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setAttenuatorLabels(labels);
+            [this, generation](const QString& panId, const QStringList& labels) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setAttenuatorLabels(labels); }
     });
     connect(m_backend.get(), &IRadioBackend::panAttenuatorChanged, this,
-            [this](const QString& panId, int step) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setAttenuatorStep(step);
+            [this, generation](const QString& panId, int step) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setAttenuatorStep(step); }
     });
     // The radio's scope mode: same pass-through shape as the stages above.
     connect(m_backend.get(), &IRadioBackend::panScopeModesChanged, this,
-            [this](const QString& panId, const QStringList& labels) {
+            [this, generation](const QString& panId, const QStringList& labels) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (auto* pan = resolveBackendPan(panId)) {
             pan->setScopeModeLabels(labels);
         }
     });
     connect(m_backend.get(), &IRadioBackend::panScopeModeChanged, this,
-            [this](const QString& panId, int index) {
+            [this, generation](const QString& panId, int index) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (auto* pan = resolveBackendPan(panId)) {
             pan->setScopeModeIndex(index);
         }
     });
     connect(m_backend.get(), &IRadioBackend::panZoomPlacementChanged, this,
-            [this](const QString& panId, PanZoomPlacement placement) {
+            [this, generation](const QString& panId, PanZoomPlacement placement) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (auto* pan = resolveBackendPan(panId)) {
             pan->setZoomPlacement(placement);
         }
     });
     connect(m_backend.get(), &IRadioBackend::panViewHoldChanged, this,
-            [this](const QString& panId, bool holds) {
+            [this, generation](const QString& panId, bool holds) {
+        if (generation != m_backendReceiverGeneration) { return; }
         if (auto* pan = resolveBackendPan(panId)) {
             pan->setViewHolds(holds);
         }
     });
     connect(m_backend.get(), &IRadioBackend::panRxAntennaChanged, this,
-            [this](const QString& panId, const QString& ant) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setRxAntenna(ant);
+            [this, generation](const QString& panId, const QString& ant) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setRxAntenna(ant); }
     });
     connect(m_backend.get(), &IRadioBackend::panAntennaListChanged, this,
-            [this](const QString& panId, const QStringList& ants) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setAntList(ants);
+            [this, generation](const QString& panId, const QStringList& ants) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setAntList(ants); }
         // Converged RadioModel-level antenna list (the old inline dual-parse).
         // Not gated on a resolved pan — matches the old unconditional emit.
         if (ants != m_antList) {
@@ -1036,51 +1046,29 @@ void RadioModel::setupBackend(const QString& family)
         }
     });
     connect(m_backend.get(), &IRadioBackend::panWaterfallLineDurationChanged, this,
-            [this](const QString& panId, int ms) {
-        if (auto* pan = resolveBackendPan(panId)) pan->setWaterfallLineDuration(ms);
+            [this, generation](const QString& panId, int ms) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setWaterfallLineDuration(ms); }
     });
 
-    // The backend confirms a pan is GONE. Only now is the pane dropped: the
-    // backend can refuse a close (the last receiver on an HL2), and tearing the
-    // model down optimistically would leave a receiver streaming into nothing.
+    // A retirement cannot reserve a new index or close the active display
+    // as a fallback. Published displays retire through displayObserved.
     connect(m_backend.get(), &IRadioBackend::panRemoved, this,
-            [this](const QString& backendPanId) {
+            [this, generation](const QString& backendPanId) {
+        if (generation != m_backendReceiverGeneration || !mapsBackendPanIds()) { return; }
         auto* pan = resolveBackendPan(backendPanId);
-        if (!pan)
-            return;
+        forgetBackendPan(backendPanId);
+        if (!pan) { return; }
         const QString modelPanId = pan->panId();
         retireDisplayResource(modelPanId);
-        // Retire the id translation for this pan. The index IS reused —
-        // neutralPanIndexFor() hands out the lowest free one, deliberately, and
-        // says why. What makes that safe is the cleanup below: freeing the index
-        // also drops the center, bandwidth and waterfall-row state recorded
-        // against it, so the pan that inherits the number cannot inherit the
-        // previous occupant's geometry and start painting with it.
-        if (const int idx = m_backendPanIndex.take(backendPanId); true) {
-            m_backendPanIdByIndex.remove(idx);
-            m_backendPanCenterMhz.remove(idx);
-            m_backendPanBandwidthMhz.remove(idx);
-            m_backendWfLastRowNs.remove(idx);
-            m_backendNonFiniteSpectrumPans.remove(idx);
-        }
-        m_panadapters.remove(modelPanId);
-        m_panBandTransitions.forget(modelPanId);
-        updateStreamFilters();
-        qCDebug(lcProtocol) << "RadioModel: backend pan removed" << backendPanId
-                            << "->" << modelPanId;
-        emit panadapterRemoved(modelPanId);
-        pan->deleteLater();
-        if (m_activePanId == modelPanId) {
-            m_activePanId = m_panadapters.isEmpty() ? QString()
-                                                    : m_panadapters.firstKey();
-        }
+        retireDisplayPan(modelPanId);
     });
 
     // The pan's front end is wide (its band filter had to be bypassed).
     connect(m_backend.get(), &IRadioBackend::panWideChanged, this,
-            [this](const QString& panId, bool wide) {
-        if (auto* pan = resolveBackendPan(panId))
-            pan->setWide(wide);
+            [this, generation](const QString& panId, bool wide) {
+        if (generation != m_backendReceiverGeneration) { return; }
+        if (auto* pan = resolveBackendPan(panId)) { pan->setWide(wide); }
     });
 
     connect(m_backend.get(), &IRadioBackend::extensionStatus, this,
@@ -1648,28 +1636,27 @@ void RadioModel::wireBackendReceiverState()
         if (usesClientTransverters() && centerMhz > 0.0) {
             centerMhz = m_clientXvtrs.shiftToDisplayMhz(centerMhz);
         }
-        // aetherd Gap B (Step 2c): remember the geometry even when no
-        // PanadapterModel resolves — an HL2 session has none, and the neutral
-        // waterfall rows below still need the band edges.
-        // Which pane this geometry belongs to. Was pan index 0 unconditionally,
-        // which is right at one receiver and wrong at four: every pan's
-        // waterfall then scaled against the first pan's band edges, so three of
-        // them drew the correct spectrum over the wrong frequency axis.
-        const int panIdx = m_flexBackend ? kNeutralPanIndexNone
-                                         : neutralPanIndexFor(panId);
-        if (panIdx != kNeutralPanIndexNone) {
+        // Geometry can establish a mapped receiver. Published displays
+        // require an existing observation with its own identity and owner.
+        const bool mapped = mapsBackendPanIds();
+        if (mapped && panId.isEmpty() && !m_backendPanIdByIndex.value(0).isEmpty()) { return; }
+        auto* pan = resolveBackendPan(panId);
+        if (!mapped && !pan) { return; }
+        const int panIdx = mapped ? neutralPanIndexFor(panId)
+                                  : m_backend->publishedPanFrameIndex(panId);
+        if (panIdx >= 0) {
+            if (!mapped) {
+                m_backendPanIndex.insert(panId, panIdx);
+                m_backendPanIdByIndex.insert(panIdx, panId);
+            }
             m_backendPanCenterMhz[panIdx] = centerMhz;
             m_backendPanBandwidthMhz[panIdx] = bandwidthMhz;
         }
-        auto* pan = resolveBackendPan(panId);
-        if (!pan && !hasCommandPlane()) {
-            // Demo already publishes an owned display for this ID. Only
-            // index-based backends need a neutral display here.
+        if (mapped && !pan) {
             pan = ensureOwnedPanadapter(neutralPanIdString(panIdx));
-            if (pan)
-                pan->setWaterfallId(neutralWfIdString(panIdx));
+            if (pan) { pan->setWaterfallId(neutralWfIdString(panIdx)); }
         }
-        if (!pan) return;
+        if (!pan) { return; }
         pan->recordGeometryObservation(centerMhz, bandwidthMhz);
         const bool spanChanged = pan->setCenterBandwidth(centerMhz, bandwidthMhz);
         // A backend that snaps a requested span to fixed hardware rates (HL2
@@ -1718,8 +1705,8 @@ void RadioModel::wireBackendReceiverState()
         s->deleteLater();
     });
 
-    // Native backends publish their own canonical receiver state. Flex uses
-    // sliceObserved so values and ownership arrive as one session-bound report.
+    // Some backends publish initial ownership through sliceObserved and
+    // use sliceChanged only for subsequent partial updates.
     connect(m_backend.get(), &IRadioBackend::sliceChanged, this,
             [this, generation](int sliceId, const SliceDelta& delta) {
         // Qt may already have queued this call before sender destruction.
@@ -1727,10 +1714,6 @@ void RadioModel::wireBackendReceiverState()
             return;
         }
         SliceModel* s = slice(sliceId);
-        // Re-address the slice to the neutral pan we materialised, since the UI matches
-        // a slice to a pan by PanadapterModel::panId(). Only for wire-less backends: one
-        // with its own RadioConnection already uses model keys ("0x40000000"), and every
-        // slice-to-pane association keys off that equality (#4671).
         SliceDelta mapped = delta;
         if (usesClientTransverters() && mapped.frequency
             && std::isfinite(*mapped.frequency) && *mapped.frequency > 0.0) {
@@ -1739,18 +1722,19 @@ void RadioModel::wireBackendReceiverState()
             mapped.frequency = m_clientXvtrs.toDisplayMhz(*mapped.frequency);
             noteClientTransverterActivation(before);
         }
-        if (!hasCommandPlane() && mapped.panId) {
+        if (!s && (!m_backend || m_backend->receiverTopology().sliceCreation
+                               == ReceiverTopology::SliceCreation::Observation)) {
+            // A partial echo carries no proof of session ownership.
+            return;
+        }
+        if (mapsBackendPanIds() && mapped.panId) {
             // Through the SAME allocator the geometry handler uses, so a slice
             // lands on the pane its own receiver feeds. Pinned to index 0 while
             // one pan existed; at four receivers that put every slice flag on
             // the first panadapter.
             mapped.panId = neutralPanIdString(neutralPanIndexFor(*mapped.panId));
         }
-        if (!s && !m_flexBackend) {
-            // aetherd Gap B (Step 2c): no Flex "slice" status ever runs for a
-            // non-Flex backend, so nothing would create the model and every delta
-            // would be dropped (slice panel stuck at 0.000000). Materialise it on
-            // the first delta and route mode intents back through the seam.
+        if (!s) {
             if (auto it = m_staleSlices.find(sliceId);
                 it != m_staleSlices.end() && it.value()) {
                 s = it.value();
@@ -1935,15 +1919,7 @@ void RadioModel::teardownBackend()
     m_cwPitchHandedToBackend = -1;  // the next backend has been handed nothing
     acknowledgeTxTransportTeardown(m_txOperation);
     m_panStream = nullptr;
-    // Backend pan ids are only meaningful to the backend that issued them, so
-    // the translation table dies with it. Carrying it across a family swap would
-    // let a new backend's first pan inherit an index the old one had allocated,
-    // and every pan after it would be off by one.
-    m_backendPanIndex.clear();
-    m_backendPanIdByIndex.clear();
-    m_backendPanCenterMhz.clear();
-    m_backendPanBandwidthMhz.clear();
-    m_backendNonFiniteSpectrumPans.clear();
+    resetBackendPans();
     // What the transport could measure was a fact about the backend that just
     // died, not about the app. A Flex arriving after an HL2 must not inherit
     // "this wire has no round trip to time".
@@ -6841,15 +6817,6 @@ PanadapterModel* RadioModel::panadapter(const QString& panId) const
     return m_panadapters.value(panId, nullptr);
 }
 
-PanadapterModel* RadioModel::resolvePan(const QString& panId) const
-{
-    // Single source of the pan-addressing policy: the addressed pan, else the
-    // active one. Used by the aetherd RFC 2.3 backend-signal handlers so a future
-    // change (e.g. don't fall back for MultiFlex-owned pans) lands in one place.
-    auto* p = m_panadapters.value(panId, nullptr);
-    return p ? p : activePanadapter();
-}
-
 DisplayInventory::Report RadioModel::displayInventoryReport() const
 {
     DisplayInventory::Inputs in;
@@ -7867,9 +7834,10 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     // the documented little-endian contract matters only for the step-4 binary
     // wire format that supersedes this relay cross-machine.
     const int binCount = static_cast<int>(frame.size() / sizeof(float));
-    if (binCount <= 0 || frame.size() % sizeof(float) != 0
-        || (!coverage.empty() && !coverage.valid()))
+    if (panId < 0 || binCount <= 0 || frame.size() % sizeof(float) != 0
+        || (!coverage.empty() && !coverage.valid())) {
         return;
+    }
     QVector<float> bins(binCount);
     memcpy(bins.data(), frame.constData(),
            static_cast<std::size_t>(binCount) * sizeof(float));
@@ -7886,21 +7854,17 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     }
     m_backendNonFiniteSpectrumPans.remove(panId);
 
-    // Use the model stream ID when the backend owns its displays.
-    quint32 streamId = kNeutralPanStreamIdBase + static_cast<quint32>(panId);
-    // Geometry establishes the backend ID for each index before rows arrive.
-    // Falling back to the active pan here would mix multi-pan feeds.
-    PanadapterModel* pan = nullptr;
-    const QString backendPanId = m_backendPanIdByIndex.value(panId);
-    if (!backendPanId.isEmpty())
-        pan = m_panadapters.value(normalizePanadapterId(backendPanId), nullptr);
-    // Else the neutral resolution (HL2 pans; falls back to the active pan).
-    if (!pan)
-        pan = resolvePan(neutralPanIdString(panId));
-    if (pan) {
-        if (const quint32 realId = pan->panStreamId())
-            streamId = realId;
-    }
+    // Bind both outputs to one display. Falling back to the active pan
+    // would redirect another view's waterfall when focus changes.
+    const QString modelId = mapsBackendPanIds() ? neutralPanIdString(panId)
+                                               : m_backendPanIdByIndex.value(panId);
+    const QPointer<PanadapterModel> pan = panadapter(modelId);
+    if (!pan && !m_panadapters.isEmpty()) { return; }
+    const quint32 streamId = pan ? pan->panStreamId()
+                                 : kNeutralPanStreamIdBase + static_cast<quint32>(panId);
+    const quint64 revision = pan ? pan->controlRevision() : 0;
+    const quint64 geometry = pan ? pan->geometryRevision() : 0;
+    const QPointer<RadioModel> alive(this);
     const qint64 nowNs = PerfTelemetry::nowNs();
     const quint64 generation = m_backendReceiverGeneration;
     const quint64 session = m_sessionGeneration;
@@ -7910,7 +7874,13 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     // that is not due costs nothing instead of being computed and discarded.
     // So this is a straight pass-through.
     emit panFeedSpectrumReady(streamId, bins, nowNs);
-    if (generation != m_backendReceiverGeneration || session != m_sessionGeneration) { return; }
+    // A subscriber may replace the display or retune it. Never label
+    // bins captured before that change with the new frequency bounds.
+    if (!alive || generation != m_backendReceiverGeneration || session != m_sessionGeneration
+        || !pan || panadapter(modelId) != pan || pan->controlRevision() != revision
+        || pan->geometryRevision() != geometry || !pan->wfStreamId()) {
+        return;
+    }
 
     // Same-observation coverage supplies the wider capture and RF bounds;
     // otherwise the viewport frame supplies the row. The waterfall rate gates
@@ -7918,16 +7888,11 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     const double panBandwidthMhz = m_backendPanBandwidthMhz.value(panId, 0.0);
     const double panCenterMhz = m_backendPanCenterMhz.value(panId, 0.0);
     if (panBandwidthMhz > 0.0) {
-        // Row pacing (#4476): emit at the pan's waterfallLineDuration, advancing by the
-        // interval so the rate does not quantise onto the frame grid. resolvePan(), not
-        // panadapter(): the demo's pan is keyed by its claimed wire id (0x40000000), so
-        // an exact lookup misses and the row would be dropped as unmatched.
-        const PanadapterModel* pan = resolvePan(neutralPanIdString(panId));
         // waterfallLineDuration() carries the 1..100 RATE, not milliseconds —
         // low is slow, high is fast (see WaterfallRate.h). Pacing on the raw
         // number ran the control backwards here: rate 1 gated at 1 ms and gave
         // the full 25 fps, rate 100 gated at 100 ms and gave 10 (#4606).
-        const int wfRate = (pan && pan->waterfallLineDuration() > 0)
+        const int wfRate = (pan->waterfallLineDuration() > 0)
                                ? pan->waterfallLineDuration()
                                : kBackendDefaultWfRate;
         const int wfMs = AetherSDR::WaterfallRate::localRowIntervalMs(wfRate);
@@ -7944,16 +7909,7 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
             if (nowNs - lastNs > dueNs)
                 lastNs = nowNs - dueNs;
             const double half = panBandwidthMhz / 2.0;
-            // Stream ID (this branch, review finding 8): a session that owns a pan
-            // must use ITS waterfall id, or every row is dropped as unmatched and
-            // MainWindow logs "dropped unmatched waterfall stream" ~20x/s. The
-            // neutral base is correct only for a backend with no PanadapterModel
-            // (HL2 today). Kept INSIDE main's pacing gate so both apply.
-            quint32 wfId = kNeutralWfStreamIdBase + static_cast<quint32>(panId);
-            if (pan) {
-                if (const quint32 realWfId = pan->wfStreamId())
-                    wfId = realWfId;
-            }
+            const quint32 wfId = pan->wfStreamId();
             QVector<float> coverageBins;
             if (!coverage.empty()) {
                 coverageBins.resize(coverage.bins.size() / sizeof(float));
@@ -8027,7 +7983,7 @@ void RadioModel::onConnected()
     // swap overwrites m_lastInfo before IcomCivBackend::connectRadio() tears the
     // old session down, so disconnect-time lookup there would attribute radio
     // A's staged models to radio B and defeat the cross-radio reclaim guard.
-    if (!m_flexBackend) {
+    if (m_backend && m_backend->receiverTopology().identity == ReceiverTopology::Identity::ConnectedSerial) {
         m_connectedSessionSerial = m_lastInfo.serial;
     }
     armClientConnectionNoticeSuppression();
@@ -9222,6 +9178,7 @@ void RadioModel::onDisconnected()
     const bool endingStatusSession = m_connectedStatusEpoch == m_statusEpoch;
     if (endingStatusSession) {
         m_certificateDecision.reset();
+        resetBackendPans();
         resetRadioObservations();
         // A model can retire its observation session before a transport close.
         // Both deliveries must be revoked on that edge as well.
@@ -11079,17 +11036,11 @@ quint32 RadioModel::clientHandle() const
 
 PanadapterModel* RadioModel::resolveBackendPan(const QString& backendPanId)
 {
-    // Every pan signal from a non-Flex backend comes through here. Backend pan ids
-    // are in its own namespace ("hl2-2") while models are keyed by the neutral id
-    // ("0xe1000002"); resolvePan() on the raw id would fall back to the active pan
-    // and misroute every pan-addressed update. Flex pan ids are the model keys.
-    if (m_flexBackend)
-        return resolvePan(backendPanId);
-    // Demo publishes its display identity before geometry. An exact lookup
-    // prevents a stale geometry change from being applied to the active pan.
-    if (hasCommandPlane())
+    if (!mapsBackendPanIds()) {
         return panadapter(normalizePanadapterId(backendPanId));
-    return panadapter(neutralPanIdString(neutralPanIndexFor(backendPanId)));
+    }
+    const auto it = m_backendPanIndex.constFind(backendPanId);
+    return it == m_backendPanIndex.cend() ? nullptr : panadapter(neutralPanIdString(it.value()));
 }
 
 void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
@@ -11809,11 +11760,9 @@ QString RadioModel::neutralPanIdStringForTest(int panIdx)
 
 QString RadioModel::backendPanIdFor(const QString& modelPanId) const
 {
-    // Model -> backend pan id, the inverse of resolveBackendPan(). A backend that
-    // resolves the id to pick one of several receivers refuses a model id
-    // ("0xe1000002") that is not its own ("hl2-2"). Identity on Flex.
-    if (m_flexBackend || modelPanId.isEmpty())
-        return modelPanId;
+    // A command must use the original opaque receiver ID. Published IDs
+    // already address the backend, even if they resemble a neutral ID.
+    if (!mapsBackendPanIds() || modelPanId.isEmpty()) { return modelPanId; }
     bool ok = false;
     const quint32 id = modelPanId.toUInt(&ok, 0);   // base 0: honours the "0x"
     if (ok && id >= kNeutralPanStreamIdBase) {
@@ -11839,9 +11788,9 @@ std::optional<QString> RadioModel::receiveControlPanId(const QString& modelPanId
         return pan->ownerHandle() == clientHandle()
             ? std::optional<QString>(backendPanIdFor(modelPanId)) : std::nullopt;
     }
-    // A wire-less engine owns the pan it materialized from its current backend
-    // mapping. Unknown ownership on a wire transport is never sufficient.
-    if (!hasCommandPlane()) {
+    // Only mapped displays can prove ownership with a current round trip.
+    // Published displays require the client handle above.
+    if (mapsBackendPanIds()) {
         const QString id = backendPanIdFor(modelPanId);
         const auto it = m_backendPanIndex.constFind(id);
         if (it != m_backendPanIndex.constEnd() && neutralPanIdString(it.value()) == modelPanId) {
@@ -11849,6 +11798,29 @@ std::optional<QString> RadioModel::receiveControlPanId(const QString& modelPanId
         }
     }
     return {};
+}
+
+void RadioModel::resetBackendPans()
+{
+    m_backendPanIndex.clear();
+    m_backendPanIdByIndex.clear();
+    m_backendPanCenterMhz.clear();
+    m_backendPanBandwidthMhz.clear();
+    m_backendWfLastRowNs.clear();
+    m_backendNonFiniteSpectrumPans.clear();
+}
+
+void RadioModel::forgetBackendPan(const QString& backendPanId)
+{
+    const auto it = m_backendPanIndex.find(backendPanId);
+    if (it == m_backendPanIndex.end()) { return; }
+    const int index = it.value();
+    m_backendPanIndex.erase(it);
+    m_backendPanIdByIndex.remove(index);
+    m_backendPanCenterMhz.remove(index);
+    m_backendPanBandwidthMhz.remove(index);
+    m_backendWfLastRowNs.remove(index);
+    m_backendNonFiniteSpectrumPans.remove(index);
 }
 
 int RadioModel::neutralPanIndexFor(const QString& backendPanId)
@@ -11861,8 +11833,6 @@ int RadioModel::neutralPanIndexFor(const QString& backendPanId)
     // Allocation is stable for the life of a connection, which is what lets the
     // waterfall geometry and the slice->pan association below stay addressed to
     // the same pane across reconnects of the same layout.
-    if (backendPanId.isEmpty())
-        return 0;   // a backend that names no pan gets the first one
     const auto it = m_backendPanIndex.constFind(backendPanId);
     if (it != m_backendPanIndex.constEnd())
         return it.value();
@@ -13045,6 +13015,7 @@ void RadioModel::retireDisplayPan(const QString& id)
         || m_panadapters.value(id, m_stalePanadapters.value(id)) != original) { return; }
     m_panTransmitInhibitReasons.remove(id);
     m_panTransmitInhibitedTxSlices.remove(id);
+    if (!mapsBackendPanIds()) { forgetBackendPan(id); }
     PanadapterModel* pan = m_panadapters.take(id);
     if (!pan) { pan = m_stalePanadapters.take(id); }
     if (!pan) { return; }

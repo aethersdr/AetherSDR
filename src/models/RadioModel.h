@@ -384,19 +384,11 @@ public:
 
     // Max slices reported by radio
     int maxSlices() const {
-        // Same authority rule as maxPanadapters(): a backend that reports its
-        // own slice capacity knows its radio, and m_maxSlices is either a
-        // FlexLib model-table estimate or a Flex `slices=N` status — neither of
-        // which a Hermes-Lite 2 ever produces, so it sat at the 2-slice default
-        // regardless of how many receivers the board actually has.
-        //
-        // TciServer's own comment recorded the consequence: "maxSlices() is the
-        // model-string-derived Flex estimate (2 by default), not the backend's
-        // own maxSlices, so a single-slice HL2 looks like it has room."
-        if (!m_flexBackend && m_backend) {
+        // Keep the last reported slice limit during reconnect. A backend
+        // without a current positive count uses the existing estimate.
+        if (m_backend && m_backend->receiverTopology().capacity == ReceiverTopology::Capacity::Backend) {
             const int reported = m_backend->capabilities().maxSlices;
-            if (reported > 0)
-                return reported;
+            if (reported > 0) { return reported; }
         }
         return m_maxSlices;
     }
@@ -592,7 +584,7 @@ public:
         // Non-Flex capacity comes from the backend, including zero for a
         // radio with no scope. The FlexLib model table is not a fallback for
         // another family's declared capacity.
-        if (!m_flexBackend && m_backend) {
+        if (m_backend && m_backend->receiverTopology().capacity == ReceiverTopology::Capacity::Backend) {
             return m_backend->capabilities().maxPanadapters;
         }
         // What the radio said in its discovery packet beats a per-model
@@ -928,9 +920,6 @@ public:
     void setActivePanId(const QString& id) { m_activePanId = id; }
     PanadapterModel* activePanadapter() const;
     PanadapterModel* panadapter(const QString& panId) const;
-    // Addressed pan, else active — the pan-addressing policy for the aetherd RFC
-    // 2.3 backend-signal handlers, single-sourced (#4065 review).
-    PanadapterModel* resolvePan(const QString& panId) const;
     QList<PanadapterModel*> panadapters() const { return m_panadapters.values(); }
     // Exact live identity + confirmed ownership for an untrusted local intent.
     // Returns the backend's own id, not an invented or caller-supplied wire id.
@@ -1955,7 +1944,7 @@ public:
     // and the seeding in MainWindow, so the two cannot drift into disagreeing
     // about who is in charge of the frame rate.
     bool shapesDisplayRatesLocally() const {
-        return m_backend != nullptr && m_flexBackend == nullptr;
+        return m_backend && m_backend->receiverTopology().pacing == ReceiverTopology::Pacing::Local;
     }
     // Forward processed transmit audio to a host-modulating backend. No-op when
     // the backend modulates on the radio side. `source` carries AudioEngine's
@@ -2401,31 +2390,21 @@ private:
     // input is vendor-specific; the outputs are normalized interface signals.
     FlexBackend* m_flexBackend{nullptr};
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
-    // aetherd Gap B (Step 2c): geometry + row counter for backends that deliver
-    // spectra through IRadioBackend (HL2). Kept on RadioModel because such a
-    // backend has no PanadapterModel yet, and the neutral waterfall rows still
-    // need frequency edges.
-    // Per-pan, keyed by NEUTRAL pan index, because a backend may run several
-    // receivers at once (HL2 runs up to four). These were single scalars while
-    // only one non-Flex pan could exist, which quietly made every extra pan's
-    // waterfall scale against the FIRST pan's band edges.
+    // Indexed by the source of spectrumFrameReady. Mapped backends get
+    // neutral model IDs. Published displays keep their own IDs.
     QHash<int, double> m_backendPanCenterMhz;
     QHash<int, double> m_backendPanBandwidthMhz;
     quint32 m_backendWfTimecode{0};
 
-    // Backend pan id ("hl2-2") -> neutral pan index, allocated in first-seen
-    // order. The backend's ids are OPAQUE here: RadioModel must not parse a
-    // family's naming scheme, and a backend must not have to know about the
-    // 0xE1000000 stream-id space. This table is the translation between them.
     QHash<QString, int> m_backendPanIndex;
-    // The inverse, for commands going DOWN. Filled alongside the forward map.
     QHash<int, QString> m_backendPanIdByIndex;
-    // Allocate (or recall) the neutral index for a backend pan id.
+    bool mapsBackendPanIds() const
+    {
+        return m_backend && m_backend->receiverTopology().panIds == ReceiverTopology::PanIds::Mapped;
+    }
     int neutralPanIndexFor(const QString& backendPanId);
-    // Resolve a BACKEND-namespaced pan id to its PanadapterModel, translating
-    // through the neutral index. Every IRadioBackend pan signal must use this
-    // rather than resolvePan(), whose active-pan fallback silently misdirects a
-    // multi-pan backend's updates. See the definition.
+    void forgetBackendPan(const QString& backendPanId);
+    void resetBackendPans();
 public:
     // Test hooks for the backend<->model pan-id mapping.
     //
@@ -2640,7 +2619,7 @@ private:
     // Translate a MODEL pan id to the backend's own id for a command going down
     // the seam. The inverse of resolveBackendPan(); both are needed or the
     // mapping is one-way and every pan command addresses a pan the backend
-    // cannot resolve. Identity for Flex.
+    // cannot resolve. Published display IDs pass through unchanged.
     QString backendPanIdFor(const QString& modelPanId) const;
 
     // Waterfall pacing for raw-spectrum (non-Flex) backends: drops pan frames
