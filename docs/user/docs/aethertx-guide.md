@@ -57,7 +57,7 @@ In the applet, click a box to switch that stage on or off, double-click it to ed
 
 <picture><source srcset="/img/aethertx/start-tour.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/start-tour.webp" width="720" alt="The pointer clicks each name in the left column in turn: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice, Final Output and Linearity. The right side shows that stage&#x27;s page each time." /></picture>
 
-*Click a name to open its page.*
+*Click a name to open its page. **Pause** under a moving picture stops it.*
 
 The column on the left is the path your voice takes, top to bottom.
 
@@ -65,7 +65,7 @@ The column on the left is the path your voice takes, top to bottom.
 - **Tick the box** beside it to switch the stage on.
 - **Drag the dots** on the left to change the order.
 
-A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio.
+A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio, with one exception: **Two-tone test** on the [**Linearity**](./aethertx-linearity.md) page keys it for you, for up to 10 seconds.
 
 At the foot of the column:
 
@@ -92,7 +92,7 @@ Allow ten minutes. You don't go on the air.
    - To be copied through noise: [**AetherVoice**](./aethertx-aethervoice.md). Leave the Compressor off.
    - For an even, pleasant voice on good signals: a gentle [**Compressor**](./aethertx-compressor.md).
 6. Open [**Final Output**](./aethertx-final-output.md) and check that your peaks stay under the line.
-7. Turn off the radio's own speech processor (**PROC**). One processor is enough.
+7. Turn off the radio's own speech processor (**PROC**). One processor is enough. On a Hermes-Lite 2, **PROC** is AetherTX's own Compressor: leave it on if you chose the Compressor in step 5.
 8. Save it as a [profile](./aethertx-profiles.md).
 9. On your first contact, ask for a report, and use **BYPASS** between two overs so the other station can compare.
 

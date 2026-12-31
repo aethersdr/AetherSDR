@@ -129,7 +129,12 @@ every image before committing it all the same.
 `static/img/aethertx/` holds the moving pictures of the AetherTX Guide: an
 animated `.webp` and, under the same name, a still `.png` for the PDF and for
 readers who ask for reduced motion. Embed both on one line, as
-`aethertx-guide.md` does. `capture_screenshots.py` does not make these.
+`aethertx-guide.md` does. `capture_screenshots.py` does not make these, and the program that records
+them is not in the repository. When a change to AetherTX makes a clip wrong,
+ask the maintainer for a new one, or replace it with a still from
+`capture_screenshots.py`. Replace only the clips that are wrong: each one adds
+about 0.5 MB to the history. `src/clientModules/movingPictures.js` puts a
+**Pause** button under every moving picture.
 
 `tools/docs/embed_screenshots.py` puts each shot on its `page` under its
 `anchor_heading` (`intro` is the end of the introduction) as an `<img>` sized

@@ -62,7 +62,7 @@ The curve explains the rest. Up to the bend, what goes in comes out. Above it, l
 
 - **Two compressors.** Turn off **PROC** in the radio.
 - **Makeup without looking.** Check the peaks on [Final Output](./aethertx-final-output.md) afterwards.
-- **On a Hermes-Lite 2**, **PROC** in the **P/CW** applet switches this very stage and writes its settings.
+- **On a Hermes-Lite 2**, **PROC** in the **P/CW** applet switches this very stage and writes its settings. Turning **PROC** off there turns this Compressor off too.
 
 ## See also
 

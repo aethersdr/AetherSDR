@@ -30,7 +30,7 @@ Saving again under the same name replaces the profile, after a question. A chang
 
 ## Share one
 
-**Export…** writes the selected profile to a file. **Import…** reads one and asks for a name, so it never overwrites yours.
+**Export…** writes the selected profile to a file. **Import…** reads one and asks for a name. If you already have a profile with that name, it asks before replacing it.
 
 Somebody else's profile was made for their voice and their microphone. Take it as a starting point: the EQ in particular needs doing again.
 

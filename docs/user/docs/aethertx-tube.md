@@ -4,7 +4,7 @@ slug: "/aethertx-tube"
 description: "Remove room noise with RN2 and add warmth with the Tube stage in AetherTX."
 ---
 
-The **Tube** page holds two things that have nothing to do with each other except their place at the front of the chain: **RN2**, which removes noise, and the tube, which adds color.
+The **Tube** page holds two things that have nothing to do with each other except that they start out at the front of the chain: **RN2**, which removes noise, and the tube, which adds color.
 
 ## RN2 noise reduction
 

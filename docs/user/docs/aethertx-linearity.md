@@ -101,7 +101,7 @@ The button keys the radio at once, for up to 10 seconds, at its **Tune** power. 
 
 1. Connect a dummy load that can take the power, and set the radio's **Tune** power low.
 2. Click **Two-tone test**. Click **Stop** when you have seen enough.
-3. Read the verdict above the picture. The small blue marks are the ARRL limits: −36, −42 and −48 dB for IMD3, IMD5 and IMD7.
+3. Read the verdict above the picture. The small cyan marks are the ARRL limits: −36, −42 and −48 dB for IMD3, IMD5 and IMD7.
 
 The radio makes the tones itself. They don't pass through AetherTX, so this tests your station and not your audio settings.
 
@@ -112,6 +112,8 @@ The radio makes the tones itself. They don't pass through AetherTX, so this test
 *The arrow at the end of the applet buttons → LIN.*
 
 The **Linearity** applet shows the same measurement in the main window, so that you can keep an eye on it while you operate.
+
+With a separate sampler port, such as **RX_A**, your receiver is muted and listens to that port for as long as the tab or the applet is open. Close both to hear the band again, and before you change bands.
 
 ## See also
 

@@ -685,7 +685,7 @@ Dry/Wet 40 %, Output about −1 dB to match unity gain.
 
 Adds sparkle at the top and body at the bottom. **Even** generates even
 harmonics with asymmetric shaping (warmer); **Odd** generates odd harmonics
-with symmetric shaping (edgier, cuts through noise).
+with symmetric shaping (edgier).
 
 | Section | Knob | Range | What it does |
 |---|---|---|---|
