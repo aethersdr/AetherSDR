@@ -33,6 +33,7 @@ struct Scene {
     double splatter{0.02};  // of the neighbor, inside the passband
     double noise{0.01};
     bool pauses{true};
+    double start{0.0};  // seconds, to go on from an earlier piece
 };
 
 // Many tones per band, switched like syllables, so each band acts like speech.
@@ -63,10 +64,10 @@ void feed(DiversitySteering& s, const Scene& scene, double seconds, unsigned see
                 q += t.kind == Neighbor ? v : scene.splatter * v;
             }
         }
-        if (scene.pauses && std::fmod(n / kRate, 0.31) < 0.13) {
+        if (scene.pauses && std::fmod(scene.start + n / kRate, 0.31) < 0.13) {
             w = 0.0;
         }
-        q *= std::fmod(n / kRate, 0.47) < 0.12 ? 0.0 : scene.neighbor;
+        q *= std::fmod(scene.start + n / kRate, 0.47) < 0.12 ? 0.0 : scene.neighbor;
         a[n] = std::complex<float>(w + q + scene.noise * Cplx(gauss(rng), gauss(rng)));
         b[n] = std::complex<float>(w * scene.wantedOnB + q * scene.neighborOnB
                                    + scene.noise * Cplx(gauss(rng), gauss(rng)));
@@ -151,14 +152,13 @@ int main()
         report("the splatter share is right within 3 dB", share && std::abs(db(*share) + 34.0) < 3.0);
     }
     {
-        // Both from the same direction: nothing to gain, so nothing moves far.
+        // Both from the same direction: nothing to gain, so one antenna does.
         DiversitySteering s(kRate, kWanted, kNeighbor);
         Scene scene;
         scene.neighborOnB = scene.wantedOnB;
         scene.noise = 1e-4;
         feed(s, scene, 2.0);
-        const auto best = s.advise(offset, offset, 1.0);
-        report("the same direction leaves the controls alone", !best);
+        report("the same direction leaves one antenna alone", !s.advise(offset, offset, 0.0));
     }
     {
         // Weaker on the second antenna than the gain can make up for.
@@ -217,6 +217,40 @@ int main()
         const auto best = s.advise(offset, 0.0, 0.0);
         report("the setting follows a change",
                best && db(std::norm(1.0 + weight(*best, offset) * moved.neighborOnB)) < -20.0);
+    }
+    {
+        // Both stations turn around every 0.4 s, so each setting is heard only
+        // after a turn and can only lose: it goes back to one antenna, and returns once it pays.
+        DiversitySteering s(kRate, kWanted, kNeighbor);
+        s.setDelay(0.2);
+        Scene fast;
+        int asked = 0;
+        int rested = 0;
+        for (int i = 0; i < 30; ++i, fast.start += 0.4) {
+            fast.neighborOnB = -fast.neighborOnB;
+            fast.wantedOnB = -fast.wantedOnB;
+            feed(s, fast, 0.4, 100 + i);
+            if (i >= 10) {
+                const auto next = s.advise(offset, 1.0, 1.0);
+                ++asked;
+                rested += next && next->gain == 0.0 ? 1 : 0;
+            }
+        }
+        std::printf("       fast fading: at rest %d of %d times, %.1f dB replayed\n", rested, asked,
+                    s.replayedGainDb().value_or(99.0));
+        report("fast fading goes back to one antenna", rested == asked);
+        report("and stays there", !s.advise(offset, 1.0, 0.0));
+        feed(s, {}, 4.0);
+        const auto back = s.advise(offset, 1.0, 0.0);
+        report("steady signals bring the steering back", back && back->gain > 0.0
+                   && s.replayedGainDb().value_or(0.0) > 3.0);
+    }
+    {
+        DiversitySteering s(kRate, kWanted, kNeighbor);
+        Scene alone;
+        alone.neighbor = 0.0;
+        feed(s, alone, 4.0);
+        report("without a neighbor no splatter share is given", !s.splatterShare());
     }
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;

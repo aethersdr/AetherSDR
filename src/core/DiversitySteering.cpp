@@ -14,6 +14,8 @@ constexpr int kPhaseSteps = 72;
 constexpr double kStepSeconds = 0.02;    // short enough to fall inside a pause
 constexpr std::size_t kHistory = 150;    // 3 s of steps
 constexpr std::size_t kLeastHistory = 50;
+constexpr std::size_t kHeardSteps = 10;  // a setting is in use for about 200 ms
+constexpr double kLeastReplayedDb = 0.5;       // less than this doesn't pay
 
 double quantile(std::vector<double> values, double q)
 {
@@ -81,6 +83,7 @@ void DiversitySteering::reset()
 {
     m_seconds = 0.0;
     m_phase = 0;
+    m_stepSamples = 0;
     m_history.clear();
     for (Channel* channel : {&m_wanted, &m_interference}) {
         channel->a.clear();
@@ -120,14 +123,26 @@ void DiversitySteering::process(const std::complex<float>* a, const std::complex
     if (m_held) {
         return;
     }
-    // Never more than one step at a time, so a pause is not averaged away.
-    const auto most = static_cast<std::size_t>(kStepSeconds * m_sampleRate);
-    for (; count > most; count -= most, a += most, b += most) {
-        process(a, b, most);
+    // Every step is as long as the next, however the samples arrive: the replay
+    // counts in steps.
+    const auto most = static_cast<std::size_t>(std::lround(kStepSeconds * m_sampleRate));
+    while (count > 0) {
+        const std::size_t part = std::min(count, most - m_stepSamples);
+        take(a, b, part);
+        a += part;
+        b += part;
+        count -= part;
+        m_stepSamples += part;
+        if (m_stepSamples == most) {
+            m_stepSamples = 0;
+            remember();
+        }
     }
-    if (count == 0) {
-        return;
-    }
+}
+
+void DiversitySteering::take(const std::complex<float>* a, const std::complex<float>* b,
+                             std::size_t count)
+{
     const double keep = std::exp(-static_cast<double>(m_step) / (m_sampleRate * m_memorySeconds));
     for (Channel* channel : {&m_wanted, &m_interference}) {
         channel->a.insert(channel->a.end(), a, a + count);
@@ -147,13 +162,13 @@ void DiversitySteering::process(const std::complex<float>* a, const std::complex
     }
     m_phase -= drop;
     m_seconds += count / m_sampleRate;
-    if (m_wanted.stepCount * m_step >= most) {
-        remember();
-    }
 }
 
 void DiversitySteering::remember()
 {
+    if (m_wanted.stepCount == 0) {
+        return;  // the filters are still filling
+    }
     const auto mean = [](const Channel& channel) {
         const double n = channel.stepCount;
         return Stats{channel.step.aa / n, channel.step.bb / n, channel.step.ab / n};
@@ -218,20 +233,122 @@ std::optional<DiversitySteering::Disturbance> DiversitySteering::disturbance() c
     return d;
 }
 
-double DiversitySteering::ratio(std::complex<double> weight, const Disturbance& d) const
+double DiversitySteering::ratio(const Step& mean, std::complex<double> weight, const Disturbance& d)
 {
-    // Statistics are sums over the same number of samples, the noise is a mean.
-    const double samples = m_sampleRate / static_cast<double>(m_step)
-        * m_memorySeconds * (1.0 - std::exp(-m_seconds / m_memorySeconds));
-    const double noise = samples * (d.noiseA + std::norm(weight) * d.noiseB);
-    return m_wanted.stats.power(weight)
-        / (d.share * m_interference.stats.power(weight) + noise + 1e-30);
+    return mean.wanted.power(weight)
+        / (d.share * mean.neighbor.power(weight) + d.noiseA + std::norm(weight) * d.noiseB + 1e-30);
+}
+
+std::complex<double> DiversitySteering::best(const Step& mean, const Disturbance& d)
+{
+    // Search the settings the radio has, coarse and then finer around the best.
+    // The unlimited optimum has a closed form, but not within the gain limit.
+    double bestAngle = 0.0;
+    double bestGain = 0.0;
+    double most = ratio(mean, 0.0, d);
+    const auto look = [&](double angle, double size) {
+        size = std::clamp(size, 0.0, kMaxGain);
+        const double r = ratio(mean, std::polar(size, angle), d);
+        if (r > most) {
+            most = r;
+            bestAngle = angle;
+            bestGain = size;
+        }
+    };
+    double angleStep = 2.0 * kPi / kPhaseSteps;
+    double gainStep = 0.1;
+    for (int i = 0; i < kPhaseSteps; ++i) {
+        for (int k = 1; k * gainStep <= kMaxGain + 1e-9; ++k) {
+            look(i * angleStep, k * gainStep);
+        }
+    }
+    for (int round = 0; round < 10; ++round) {
+        angleStep *= 0.5;
+        gainStep *= 0.5;
+        const double angle = bestAngle;
+        const double size = bestGain;
+        for (int i = -2; i <= 2; ++i) {
+            for (int k = -2; k <= 2; ++k) {
+                look(angle + i * angleStep, size + k * gainStep);
+            }
+        }
+    }
+    return std::polar(bestGain, bestAngle);
+}
+
+double DiversitySteering::replay(const Disturbance& d) const
+{
+    const auto delay = static_cast<std::size_t>(std::lround(m_delaySeconds / kStepSeconds));
+    const double keep = std::exp(-kStepSeconds / m_memorySeconds);
+    const auto add = [](Stats& sum, const Stats& s, double old) {
+        sum.aa = old * sum.aa + s.aa;
+        sum.bb = old * sum.bb + s.bb;
+        sum.ab = old * sum.ab + s.ab;
+    };
+    Step recent;
+    double samples = 0.0;
+    double talking = 0.0;
+    for (const Step& step : m_history) {
+        talking += 0.1 * (step.wanted.aa + step.wanted.bb) * kHeardSteps
+            / static_cast<double>(m_history.size());
+    }
+    double gainDb = 0.0;
+    int moments = 0;
+    for (std::size_t i = 0; i < m_history.size(); ++i) {
+        add(recent.wanted, m_history[i].wanted, keep);
+        add(recent.neighbor, m_history[i].neighbor, keep);
+        samples = keep * samples + 1.0;
+        const std::size_t from = i + 1 + delay;
+        if ((i + 1) % kHeardSteps != 0 || from + kHeardSteps > m_history.size()) {
+            continue;
+        }
+        Disturbance sum = d;  // the noise is a mean, the rest here are sums
+        sum.noiseA *= samples;
+        sum.noiseB *= samples;
+        const std::complex<double> weight = best(recent, sum);
+        // Judge moment by moment: over the total, one loud moment decides, though
+        // the radio's AGC evens it out.
+        Step heard;
+        for (std::size_t k = from; k < from + kHeardSteps; ++k) {
+            add(heard.wanted, m_history[k].wanted, 1.0);
+            add(heard.neighbor, m_history[k].neighbor, 1.0);
+        }
+        if (heard.wanted.aa + heard.wanted.bb < talking) {
+            continue;
+        }
+        sum.noiseA = d.noiseA * kHeardSteps;
+        sum.noiseB = d.noiseB * kHeardSteps;
+        gainDb += 10.0 * std::log10((ratio(heard, weight, sum) + 1e-30) / (ratio(heard, 0.0, sum) + 1e-30));
+        ++moments;
+    }
+    return moments > 0 ? gainDb / moments : 0.0;
+}
+
+std::optional<double> DiversitySteering::replayedGainDb() const
+{
+    const std::optional<Disturbance> d = disturbance();
+    return d ? std::optional<double>(replay(*d)) : std::nullopt;
 }
 
 std::optional<double> DiversitySteering::splatterShare() const
 {
     const std::optional<Disturbance> d = disturbance();
-    return d ? std::optional<double>(d->share) : std::nullopt;
+    if (!d) {
+        return std::nullopt;
+    }
+    // Speech comes and goes: a level that doesn't is noise. And what is 20 dB
+    // below the wanted signal is that signal's own skirt, not a neighbor.
+    std::vector<double> neighbor;
+    std::vector<double> wanted;
+    for (const Step& s : m_history) {
+        neighbor.push_back(s.neighbor.aa + s.neighbor.bb);
+        wanted.push_back(s.wanted.aa + s.wanted.bb);
+    }
+    const double loud = quantile(neighbor, 0.9);
+    if (loud < 4.0 * quantile(neighbor, 0.1) || loud < 0.01 * quantile(wanted, 0.9)) {
+        return std::nullopt;
+    }
+    return d->share;
 }
 
 std::optional<double> DiversitySteering::escOffset(const std::array<double, 3>& power) const
@@ -269,44 +386,23 @@ std::optional<DiversitySteering::Setting> DiversitySteering::advise(double offse
     if (!d) {
         return std::nullopt;
     }
-    // Search the settings the radio has, coarse and then finer around the best.
-    // The unlimited optimum has a closed form, but not within the gain limit.
-    double bestAngle = 0.0;
-    double bestGain = 0.0;
-    double best = ratio(0.0, *d);
-    const auto look = [&](double angle, double size) {
-        size = std::clamp(size, 0.0, kMaxGain);
-        const double r = ratio(std::polar(size, angle), *d);
-        if (r > best) {
-            best = r;
-            bestAngle = angle;
-            bestGain = size;
-        }
-    };
-    double angleStep = 2.0 * kPi / kPhaseSteps;
-    double gainStep = 0.1;
-    for (int i = 0; i < kPhaseSteps; ++i) {
-        for (int k = 1; k * gainStep <= kMaxGain + 1e-9; ++k) {
-            look(i * angleStep, k * gainStep);
-        }
+    // The statistics are sums over the same number of samples.
+    const double samples = m_sampleRate / static_cast<double>(m_step)
+        * m_memorySeconds * (1.0 - std::exp(-m_seconds / m_memorySeconds));
+    const Disturbance sum{d->share, samples * d->noiseA, samples * d->noiseB};
+    const Step recent{s, n};
+    const bool pays = replay(*d) >= kLeastReplayedDb;
+    if (!pays) {
+        return gain > 0.0 ? std::optional<Setting>(Setting{phaseRad, 0.0, 0.0}) : std::nullopt;
     }
-    for (int round = 0; round < 10; ++round) {
-        angleStep *= 0.5;
-        gainStep *= 0.5;
-        const double angle = bestAngle;
-        const double size = bestGain;
-        for (int i = -2; i <= 2; ++i) {
-            for (int k = -2; k <= 2; ++k) {
-                look(angle + i * angleStep, size + k * gainStep);
-            }
-        }
-    }
+    const std::complex<double> weight = best(recent, sum);
     const double improvement =
-        10.0 * std::log10(best / ratio(std::polar(gain, offsetRad - phaseRad), *d));
+        10.0 * std::log10(ratio(recent, weight, sum)
+                          / ratio(recent, std::polar(gain, offsetRad - phaseRad), sum));
     if (!(improvement >= m_deadBandDb)) {
         return std::nullopt;
     }
-    return Setting{wrap(offsetRad - bestAngle), bestGain, improvement};
+    return Setting{wrap(offsetRad - std::arg(weight)), std::abs(weight), improvement};
 }
 
 } // namespace AetherSDR

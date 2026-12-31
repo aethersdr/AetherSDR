@@ -46,6 +46,9 @@ public:
     // The smallest improvement worth moving the controls for.
     void setDeadBandDb(double db) { m_deadBandDb = db; }
 
+    // From the end of a measurement until its setting is heard.
+    void setDelay(double seconds) { m_delaySeconds = seconds; }
+
     // While held (transmitting, or the user has the controls), samples are
     // ignored and there is no advice. Releasing starts a new measurement.
     void setHeld(bool held);
@@ -61,10 +64,17 @@ public:
     std::optional<double> escOffset(const std::array<double, 3>& power) const;
 
     // The setting to move to, or nothing while there is too little to go by or
-    // the one in use is good enough.
+    // the one in use is good enough. Where steering doesn't pay, as in fast
+    // fading, that is gain 0: antenna a alone.
     std::optional<Setting> advise(double offsetRad, double phaseRad, double gain) const;
 
+    // What settings like these would have gained over antenna a alone in the
+    // last seconds, each heard only after the delay. An estimate: it takes the
+    // splatter to come from the neighbor's own direction.
+    std::optional<double> replayedGainDb() const;
+
     // How much of the neighbor's power reaches the passband, as last measured.
+    // Nothing while no neighbor is heard.
     std::optional<double> splatterShare() const;
 
 private:
@@ -101,16 +111,21 @@ private:
 
     Channel makeChannel(Band band) const;
     void run(Channel& channel, double keep) const;
+    void take(const std::complex<float>* a, const std::complex<float>* b, std::size_t count);
     void remember();
     std::optional<Disturbance> disturbance() const;
-    double ratio(std::complex<double> weight, const Disturbance& d) const;
+    static double ratio(const Step& mean, std::complex<double> weight, const Disturbance& d);
+    static std::complex<double> best(const Step& mean, const Disturbance& d);
+    double replay(const Disturbance& d) const;
 
     double m_sampleRate;
     double m_memorySeconds{0.2};
+    double m_delaySeconds{0.14};
     double m_deadBandDb{1.0};
     double m_seconds{0.0};
     std::size_t m_step{1};
     std::size_t m_phase{0};
+    std::size_t m_stepSamples{0};  // taken since the last entry in m_history
     bool m_held{false};
     std::deque<Step> m_history;
     Channel m_wanted;
