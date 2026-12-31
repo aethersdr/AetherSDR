@@ -47,9 +47,23 @@ public:
     // SAME formulas with these values passed as uniforms — single source of
     // truth so the CPU fallback and the GPU mesh can't drift apart.
     static constexpr float kBackWidthFrac     = 0.60f;  // back row width / front
-    static constexpr float kDepthSpanFrac     = 0.58f;  // baseline rise to the back
+    static constexpr float kDepthSpanFrac     = 0.58f;  // default baseline rise to the back
     static constexpr float kFrontMaxRidgeFrac = 0.46f;  // front ridge height / plot H
     static constexpr float kHaze              = 0.16f;  // fade toward bg with depth
+    // Height of the back edge as a percentage of the plot ("3D Tilt").
+    static constexpr int kMinTiltPct     = 10;
+    static constexpr int kMaxTiltPct     = 90;
+    static constexpr int kDefaultTiltPct = 58;
+    static constexpr float depthSpanForTilt(int pct)
+    {
+        return static_cast<float>(std::clamp(pct, kMinTiltPct, kMaxTiltPct)) / 100.0f;
+    }
+    // Front ridge height for that rise. A steep view shortens the ridges, so
+    // the strongest signal in the back row still fits below the plot's top.
+    static constexpr float maxRidgeFrac(float depthSpan)
+    {
+        return std::min(kFrontMaxRidgeFrac, (1.0f - depthSpan) / kBackWidthFrac);
+    }
     // Colour uses a stable signal aperture independent of the Ref-level height
     // span. Otherwise a high Ref level compresses every real signal into blue.
     static constexpr float kColorSpanDb        = 45.0f;
@@ -154,19 +168,21 @@ public:
     //
     // Frequency-in / screen-out, and independent of rowSpanFactor: widening a
     // row extends the frequency range it covers, never where a frequency lands.
-    static QPointF projectPerspective(float frequencyUnit, float depth)
+    static QPointF projectPerspective(float frequencyUnit, float depth,
+                                      float depthSpan = kDepthSpanFrac)
     {
         const float d = std::clamp(depth, 0.0f, 1.0f);
         const float width = depthScale(d);
         return QPointF(0.5f + (frequencyUnit - 0.5f) * width,
-                       1.0f - d * kDepthSpanFrac);
+                       1.0f - d * depthSpan);
     }
 
     // Project a point onto the visible top of a DSS ridge. This is the CPU
     // equivalent of dss_mesh.vert's height mapping and is used by overlays
     // that must stay attached to the surface when the 3D floor moves.
     static QPointF projectSurface(float frequencyUnit, float depth, float dbm,
-                                  float floorDbm, float rangeDb, float zCurve)
+                                  float floorDbm, float rangeDb, float zCurve,
+                                  float depthSpan = kDepthSpanFrac)
     {
         const float d = std::clamp(depth, 0.0f, 1.0f);
         const float width = depthScale(d);
@@ -176,8 +192,8 @@ public:
             0.0f, 1.0f);
         const float strengthHeight = std::pow(
             strengthLinear, std::max(zCurve, 0.05f));
-        QPointF point = projectPerspective(frequencyUnit, d);
-        point.ry() -= static_cast<double>(strengthHeight) * kFrontMaxRidgeFrac * width;
+        QPointF point = projectPerspective(frequencyUnit, d, depthSpan);
+        point.ry() -= static_cast<double>(strengthHeight) * maxRidgeFrac(depthSpan) * width;
         return point;
     }
 
@@ -248,6 +264,9 @@ public:
     // ridge outlines. Off keeps the stacked-trace look.
     void setSmoothSurface(bool on);
     bool smoothSurface() const { return m_smoothSurface; }
+
+    // Rise of the back edge in the software picture, see depthSpanForTilt().
+    void setDepthSpan(float depthSpan);
 
     // Columns per row, up to kMaxCols. Rows already stored are converted.
     void setColumns(int columns);
@@ -401,6 +420,7 @@ private:
     bool    m_dirty = true;
     bool m_smoothSurface{false};
     int m_cols{kCols};
+    float m_depthSpan{kDepthSpanFrac};
     quint64 m_generation = 0;    // bumped on each rebuild
     quint64 m_rowGeneration = 0; // bumped whenever stored row contents change
 

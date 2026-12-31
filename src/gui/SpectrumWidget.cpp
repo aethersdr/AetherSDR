@@ -1983,6 +1983,7 @@ QVariantMap SpectrumWidget::automationDisplaySettingsSnapshot() const
     snap[QStringLiteral("dssFloorDepth")] = dssFloorDepth();
     snap[QStringLiteral("dssGain")] = m_dssGain;
     snap[QStringLiteral("dssRowSpan")] = m_dssRowSpanPct;
+    snap[QStringLiteral("dssTilt")] = m_dssTiltPct;
 
     // Which display source the per-source values above resolved from, so a
     // Flex-vs-Kiwi mismatch reads as a labelled difference rather than a
@@ -2987,7 +2988,7 @@ void SpectrumWidget::loadSettings()
             m_fftHeatMap, static_cast<int>(m_wfColorScheme), m_showGrid,
             m_fftLineWidth, m_wfAutoBlackRadioSide,
             static_cast<int>(m_spectrumRenderMode), dssFloorDepth(),
-            m_dssGain, m_fftLineColor, m_dssRowSpanPct);
+            m_dssGain, m_fftLineColor, m_dssRowSpanPct, m_dssTiltPct);
         m_overlayMenu->syncExtraDisplaySettings(m_wfBlankerEnabled,
             m_wfBlankerThreshold, m_bgOpacity, m_freqGridSpacingKhz, m_bgFillColor,
             m_freqScaleFontPt, m_fftSmoothing, m_fftDecombHz);
@@ -3242,6 +3243,7 @@ void SpectrumWidget::loadDisplay3DSettings(int legacyGain)
     // feature fully configured — the "one place to default" Principle V wants.
     m_dssGain = std::clamp(legacyGain, 0, 100);
     m_dssRowSpanPct = 100;
+    m_dssTiltPct = DssRenderer::kDefaultTiltPct;
 
     const QString raw = AppSettings::instance()
         .value(display3DSettingsKey(), QString()).toString();
@@ -3274,6 +3276,9 @@ void SpectrumWidget::loadDisplay3DSettings(int legacyGain)
                     obj.value(QStringLiteral("span")).toInt(m_dssRowSpanPct),
                     0, 100);
             }
+            m_dssTiltPct = std::clamp(
+                obj.value(QStringLiteral("tilt")).toInt(m_dssTiltPct),
+                DssRenderer::kMinTiltPct, DssRenderer::kMaxTiltPct);
             // An existing object is left exactly as written, including one from
             // a newer version carrying fields this build does not know about.
         }
@@ -3291,6 +3296,7 @@ void SpectrumWidget::saveDisplay3DSettings()
     obj.insert(QStringLiteral("version"), 1);
     obj.insert(QStringLiteral("gain"), std::clamp(m_dssGain, 0, 100));
     obj.insert(QStringLiteral("span"), std::clamp(m_dssRowSpanPct, 0, 100));
+    obj.insert(QStringLiteral("tilt"), m_dssTiltPct);
 
     // One setValue + save for the whole object (Principle XIV): a crash cannot
     // leave the 3D view half-configured the way per-key writes could.
@@ -3304,6 +3310,7 @@ void SpectrumWidget::resetDisplay3DSettings()
 {
     m_dssGain = 70;
     m_dssRowSpanPct = 100;
+    m_dssTiltPct = DssRenderer::kDefaultTiltPct;
     saveDisplay3DSettings();
 #ifdef AETHER_GPU_SPECTRUM
     m_dssLutToken = ~0ull;
@@ -5451,6 +5458,17 @@ void SpectrumWidget::setDssRowSpan(int pct) {
     // untouched, so nothing needs re-uploading. The eased approach in
     // renderGpuFrame carries the change over the next few frames.
     update();
+}
+
+void SpectrumWidget::setDssTilt(int pct)
+{
+    pct = std::clamp(pct, DssRenderer::kMinTiltPct, DssRenderer::kMaxTiltPct);
+    if (pct == m_dssTiltPct) {
+        return;
+    }
+    m_dssTiltPct = pct;
+    saveDisplay3DSettings();
+    update();  // geometry only: every 3D path reads it when it draws
 }
 
 void SpectrumWidget::setSpectrumRenderMode(int mode) {
@@ -13983,6 +14001,7 @@ const QImage& SpectrumWidget::buildDssImage(const QSize& px,
         return dssStrengthToRgb((dbm - floorDbm) / r);
     };
     applyDssStyle(m_dss);
+    m_dss.setDepthSpan(DssRenderer::depthSpanForTilt(m_dssTiltPct));
     return m_dss.image(px, scaleStripPx, floorDbm, rangeDb, m_dssZCurve,
                        palette, dssPaletteToken(), m_bgFillColor);
 }
@@ -17091,11 +17110,12 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 }
             }
             constexpr int kDssMeshScalarFields = 28;  // through the bgFill vec4
+            const float depthSpan = DssRenderer::depthSpanForTilt(m_dssTiltPct);
             const float uboScalars[] = {
                 rowOffset,
                 floorDbm, rangeDb, m_dssZCurve,
-                DssRenderer::kBackWidthFrac, DssRenderer::kDepthSpanFrac,
-                DssRenderer::kFrontMaxRidgeFrac, DssRenderer::kHaze,
+                DssRenderer::kBackWidthFrac, depthSpan,
+                DssRenderer::maxRidgeFrac(depthSpan), DssRenderer::kHaze,
                 static_cast<float>(cols),
                 static_cast<float>(dssTargetBandwidthMhz),
                 0.0f, 1.0f,
@@ -19998,7 +20018,8 @@ SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
     const auto projectAtDbm = [&](float frequencyUnit, float depth,
                                   float dbm) {
         const QPointF unit = DssRenderer::projectSurface(
-            frequencyUnit, depth, dbm, floorDbm, rangeDb, m_dssZCurve);
+            frequencyUnit, depth, dbm, floorDbm, rangeDb, m_dssZCurve,
+            DssRenderer::depthSpanForTilt(m_dssTiltPct));
         return QPointF(specRect.left() + unit.x() * contentW,
                        specRect.top() + unit.y() * specRect.height());
     };

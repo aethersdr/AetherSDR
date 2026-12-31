@@ -1757,7 +1757,7 @@ comparing screenshots.
    "backgroundImage":":/bg-2027.jpg","backgroundOpacity":80,
    "backgroundFillColor":"#0a0a14",
    "freqGridSpacing":0,"freqScaleFontPt":8,"wfColorScheme":0,
-   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,
+   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,"dssTilt":58,
    "kiwiWaterfallActive":false}]}
 ```
 

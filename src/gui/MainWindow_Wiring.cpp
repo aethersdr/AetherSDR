@@ -4022,6 +4022,7 @@ MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApp
         dst->setDssFloorDepth(src->dssFloorDepth());
         dst->setDssGain(src->dssGain());
         dst->setDssRowSpan(src->dssRowSpan());
+        dst->setDssTilt(src->dssTilt());
 
         // ── Radio-authoritative values ────────────────────────────────────
         // A pan applet exists before the radio hands back its id (setPanId()
@@ -4153,7 +4154,8 @@ void MainWindow::syncDisplayPanel(SpectrumWidget* sw)
             sw->fftHeatMap(), sw->wfColorScheme(), sw->showGrid(),
             sw->fftLineWidth(), sw->wfAutoBlackRadioSide(),
             sw->spectrumRenderMode(), sw->dssFloorDepth(),
-            sw->dssGain(), sw->fftLineColor(), sw->dssRowSpan());
+            sw->dssGain(), sw->fftLineColor(), sw->dssRowSpan(),
+            sw->dssTilt());
     }
 }
 
@@ -5466,6 +5468,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             Qt::UniqueConnection);
     connect(menu, &SpectrumOverlayMenu::dssRowSpanChanged,
             sw, &SpectrumWidget::setDssRowSpan,
+            Qt::UniqueConnection);
+    connect(menu, &SpectrumOverlayMenu::dssTiltChanged,
+            sw, &SpectrumWidget::setDssTilt,
             Qt::UniqueConnection);
     connect(menu, &SpectrumOverlayMenu::wfColorGainChanged,
             this, [this, applet, sw](int v) {

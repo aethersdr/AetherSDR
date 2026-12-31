@@ -988,6 +988,14 @@ void DssRenderer::setSmoothSurface(bool on)
     }
 }
 
+void DssRenderer::setDepthSpan(float depthSpan)
+{
+    if (depthSpan != m_depthSpan) {
+        m_depthSpan = depthSpan;
+        m_dirty = true;
+    }
+}
+
 void DssRenderer::setColumns(int columns)
 {
     columns = std::clamp(columns, 2, kMaxCols);
@@ -1157,8 +1165,8 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
 
     const double zc            = std::max(0.05, static_cast<double>(zCurve));
     const double bottomY       = H;                       // plot floor
-    const double depthSpan     = H * kDepthSpanFrac;
-    const double frontMaxRidge = H * kFrontMaxRidgeFrac;
+    const double depthSpan     = H * m_depthSpan;
+    const double frontMaxRidge = H * maxRidgeFrac(m_depthSpan);
     // Match dss_mesh.vert's depth parametrization exactly (v = rr / rows), so
     // the CPU fallback and the GPU mesh place rows at the same depth.
     const double denom         = kVisibleRows;

@@ -404,6 +404,7 @@ The 3D view is not part of the history: it always shows the live signal, also wh
 | **3D Floor** | 0–24, default 6 | How far below the noise floor the surface starts. |
 | **3D Gain** | 0–100, default 70 | Ridge height. |
 | **3D Span** | 0–100, default 100 | How far the nearest rows overhang the plot edges. 100 fills edge to edge; 0 gives a narrowing trapezoid. |
+| **3D Tilt** | 10–90, default 58 | Height of the back edge, as a percentage of the plot. Lower is flatter; higher looks down on the surface from above. Near the top of the range the ridges get shorter so that strong signals still fit. |
 
 #### SYSTEM
 

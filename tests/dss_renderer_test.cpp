@@ -1122,6 +1122,50 @@ int testSmoothSurface()
     return 0;
 }
 
+int testTilt()
+{
+    if (DssRenderer::depthSpanForTilt(DssRenderer::kDefaultTiltPct) != DssRenderer::kDepthSpanFrac
+        || DssRenderer::maxRidgeFrac(DssRenderer::kDepthSpanFrac)
+            != DssRenderer::kFrontMaxRidgeFrac) {
+        return fail("the default tilt must keep the original view");
+    }
+    DssRenderer renderer;
+    for (int i = 0; i < DssRenderer::kRows; ++i) {
+        renderer.pushRow(QVector<float>(DssRenderer::kCols, -60.0f), 14.1, 0.2);
+    }
+    const auto palette = [](float) { return qRgb(0, 60, 120); };
+    double lastBack = 1.0;
+    for (const int tilt : {-5, 10, 30, 58, 75, 90, 200}) {
+        const float span = DssRenderer::depthSpanForTilt(tilt);
+        const double back = DssRenderer::projectPerspective(0.5f, 1.0f, span).y();
+        const double peak = DssRenderer::projectSurface(
+            0.5f, 1.0f, 0.0f, -120.0f, 60.0f, 1.0f, span).y();
+        if (back > lastBack || peak >= back || peak < -0.0001) {
+            return fail("a higher tilt must raise the back edge and keep ridges in the plot");
+        }
+        lastBack = back;
+        // The software picture must use the same tilt.
+        renderer.setDepthSpan(span);
+        const QImage& image = renderer.image(
+            QSize(400, 200), 0, -120.0f, 60.0f, 1.0f, palette, 1, QColor(0, 0, 0));
+        int top = 0;
+        while (top < image.height() && image.pixelColor(200, top).blue() < 20) {
+            ++top;
+        }
+        // On a flat view the taller front ridges reach above the back row.
+        double expected = 200.0;
+        for (int age = 0; age < DssRenderer::kVisibleRows; ++age) {
+            const float depth = static_cast<float>(age) / DssRenderer::kVisibleRows;
+            expected = std::min(expected, 200.0 * DssRenderer::projectSurface(
+                0.5f, depth, -60.0f, -120.0f, 60.0f, 1.0f, span).y());
+        }
+        if (std::abs(top - expected) > 2.0) {
+            return fail("the software picture must follow the tilt");
+        }
+    }
+    return 0;
+}
+
 int testDetailColumns()
 {
     constexpr int kCols = DssRenderer::kDetailCols;
@@ -1223,6 +1267,7 @@ int main()
 {
     if (int rc = testSmoothSurface(); rc != 0) { return rc; }
     if (int rc = testDetailColumns(); rc != 0) { return rc; }
+    if (int rc = testTilt(); rc != 0) { return rc; }
     if (int rc = testSmoothSurfaceHasNoRidgeOutline(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }

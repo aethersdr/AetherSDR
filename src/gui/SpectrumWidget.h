@@ -880,10 +880,13 @@ public:
     // widest useful span. Capped by the offscreen spectrum the source provides.
     void setDssRowSpan(int pct);
     int  dssRowSpan() const { return m_dssRowSpanPct; }
+    // 3DSS tilt (10-90): height of the back edge as a percentage of the plot.
+    void setDssTilt(int pct);
+    int  dssTilt() const { return m_dssTiltPct; }
     // Re-read the owned 3D config object (profile recall re-applies it per pan).
     // legacyGain seeds 3D Gain when no object has been written yet.
     void loadDisplay3DSettings(int legacyGain = 70);
-    // Restore both 3D controls to defaults and persist the object as a unit.
+    // Restore the 3D controls to defaults and persist the object as a unit.
     void resetDisplay3DSettings();
     void resetWfTimeScale();
     int   wfColorGain() const          { return m_wfColorGain; }
@@ -1787,7 +1790,7 @@ private:
     bool captureNoiseFloorTargetFromCurrentScale(bool notify, bool persist);
     // ── Display3DSettings — the 3D view's owned configuration object ───────
     // Principle V: one self-contained, versioned, atomically-written object
-    // rather than loose flat keys. Holds the 3D Gain and 3D Span controls.
+    // rather than loose flat keys. Holds the 3D Gain, 3D Span and 3D Tilt controls.
     // (3D Floor is per-source and already owned by DisplaySourceTraceSettings.)
     QString display3DSettingsKey() const;
     // FFT Smooth + FFT De-comb: one owned object per pan (Principle V).
@@ -2149,6 +2152,7 @@ private:
     // does not know to look gets the intended view. Do not flip this to 0
     // without also solving the discoverability side.
     int   m_dssRowSpanPct{100};
+    int   m_dssTiltPct{DssRenderer::kDefaultTiltPct};
     float m_dssFloorAnchorDbm{-1000.0f};
     bool  m_dssFloorAnchorValid{false};
     DssZoomFloorSyncGate m_dssZoomFloorSync;

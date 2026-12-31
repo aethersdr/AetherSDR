@@ -2618,6 +2618,21 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         emit dssRowSpanChanged(v);
     });
 
+    // ── 3D tilt — how high the back edge sits ─────────────────────────────
+    makeRow("3D Tilt:", 10, 90, 58, m_dssTiltSlider, m_dssTiltLabel);
+    m_dssTiltSlider->setObjectName("dssTiltSlider");
+    m_dssTiltSlider->setAccessibleName(tr("3D Tilt"));
+    m_dssTiltSlider->setAccessibleDescription(
+        tr("Height of the back edge of the 3D view, as a percentage of the "
+           "plot. Lower is flatter; higher looks down on it from above."));
+    m_dssTiltSlider->setToolTip(
+        tr("Height of the back edge of the 3D view.\nLower = flatter; "
+           "higher = seen more from above."));
+    connect(m_dssTiltSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_dssTiltLabel->setText(QString::number(v));
+        emit dssTiltChanged(v);
+    });
+
     makeHeader("SYSTEM");
 
     // ── Render GPU (multi-GPU systems only) ───────────────────────────────
@@ -2872,7 +2887,8 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
                                                int dssFloorDepth,
                                                int dssGain,
                                                const QColor& lineColor,
-                                               int dssRowSpan)
+                                               int dssRowSpan,
+                                               int dssTilt)
 {
     if (!m_avgSlider) return;  // panel not built yet
 
@@ -2950,6 +2966,11 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
         if (m_dssRowSpanLabel) {
             m_dssRowSpanLabel->setText(QString::number(dssRowSpan));
         }
+    }
+    if (m_dssTiltSlider) {
+        QSignalBlocker bt(m_dssTiltSlider);
+        m_dssTiltSlider->setValue(dssTilt);
+        m_dssTiltLabel->setText(QString::number(dssTilt));
     }
 }
 

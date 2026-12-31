@@ -1449,7 +1449,7 @@ void MainWindow::syncKiwiSdrPanadapterUiState(const QString& panId)
             spectrum->fftLineWidth(), spectrum->wfAutoBlackRadioSide(),
             spectrum->spectrumRenderMode(), spectrum->dssFloorDepth(),
             spectrum->dssGain(), spectrum->fftLineColor(),
-            spectrum->dssRowSpan());
+            spectrum->dssRowSpan(), spectrum->dssTilt());
     };
 
     // Capture the pre-sync display source: leaving kiwi display is the
