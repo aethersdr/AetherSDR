@@ -19,6 +19,7 @@
 #include <barrier>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <thread>
 
 namespace AetherSDR {
@@ -29,6 +30,15 @@ public:
     static void stopTimer(AudioEngine& engine)
     {
         engine.m_rxTimer->stop();
+    }
+
+    static qint64 silenceAfterDrain(AudioEngine& engine, int waitMs)
+    {
+        engine.m_lineOutCaptureEnabled = true;
+        engine.m_lastAudioFeedTime.start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+        engine.drainRxAudio(0, 0);
+        return engine.m_lastAudioFeedTime.elapsed();
     }
 
     static void waitInitialization(AudioEngine& engine)
@@ -653,6 +663,24 @@ bool checkSingleAuxiliaryFeed()
 
 } // namespace
 
+// The silence watchdog restarts the speaker on the thread that also sends the
+// microphone, so silence while transmitting must not count towards it.
+static bool checkTransmitSilenceIsNotCounted()
+{
+    using Access = AetherSDR::AudioEngineRatesTestAccess;
+    constexpr int kWaitMs = 200;
+    AetherSDR::AudioEngine engine;
+    Access::stopTimer(engine);
+    const bool receiving = Access::silenceAfterDrain(engine, kWaitMs) >= kWaitMs;
+    engine.setRadioTransmitting(true, true);
+    const bool transmitting = Access::silenceAfterDrain(engine, kWaitMs) < kWaitMs;
+    engine.setRadioTransmitting(false, true);
+    const bool after = Access::silenceAfterDrain(engine, kWaitMs) >= kWaitMs;
+    const bool ok = receiving && transmitting && after;
+    std::printf("%s: receive silence counts only while not transmitting\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     const TestSettingsProfile profile(QStringLiteral("audio-engine-pcm-lifetime"));
@@ -669,6 +697,7 @@ int main(int argc, char** argv)
     const bool deviceRateNrChecks = checkDeviceRateKeepsNrChain();
     const bool meterChecks = checkPresentedMeters();
     const bool singleFeedChecks = checkSingleAuxiliaryFeed();
+    const bool transmitSilenceChecks = checkTransmitSilenceIsNotCounted();
     AetherSDR::AudioEngine engine;
     AetherSDR::AudioEngineRatesTestAccess::stopTimer(engine);
     engine.setRn2Enabled(true);
@@ -730,7 +759,7 @@ int main(int argc, char** argv)
         && AetherSDR::AudioEngineRatesTestAccess::sourcePrepared(engine, sourceId);
     const unsigned initializations = completedInitializations.load(std::memory_order_relaxed);
     const bool passed = speakerChecks && durationChecks && invalidProcessingChecks && revocationDuringDspChecks
-        && deviceRateNrChecks && meterChecks && singleFeedChecks
+        && deviceRateNrChecks && meterChecks && singleFeedChecks && transmitSilenceChecks
         && initialized.load(std::memory_order_relaxed)
         && initializations == kRetirementCycles && retiredEpochs == kRetirementCycles && prepared;
     std::printf("%s: %d typed epochs retired; %u concurrent initialization attempts; final source %s\n",

@@ -1426,6 +1426,8 @@ private:
     QElapsedTimer m_opusTxPaceClock;
     QElapsedTimer m_opusTxDropLogTimer;
     quint64       m_opusTxDropsSinceLog{0};
+    qint64        m_opusTxLastTickMs{0};     // for the overflow warning: was this
+    qint64        m_opusTxLongestGapMs{0};   // thread late, or the microphone fast?
 
     // Client-side PC mic metering (accumulated over ~50ms window)
     float         m_pcMicPeak{0.0f};

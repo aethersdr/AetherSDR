@@ -2057,12 +2057,18 @@ AudioEngine::AudioEngine(QObject* parent)
     m_opusTxPaceTimer->setInterval(10);
     m_opusTxPaceClock.start();
     connect(m_opusTxPaceTimer, &QTimer::timeout, this, [this]() {
+        const qint64 now = m_opusTxPaceClock.elapsed();
+        m_opusTxLongestGapMs = std::max(m_opusTxLongestGapMs, now - m_opusTxLastTickMs);
+        m_opusTxLastTickMs = now;
         OpusTxPacer::DrainResult drain =
-            m_opusTxPacer.takeDue(m_opusTxPaceClock.elapsed(),
+            m_opusTxPacer.takeDue(now,
                                   TxCoordinator::monotonicMs(),
                                   m_txPacketCount);
         for (const OpusTxPacer::Packet& packet : drain.packets) {
             emit txPacketReady(packet.payload, packet.context);
+        }
+        if (m_opusTxPacer.queueDepth() <= OpusTxPacer::kMaxPacketsPerDrain) {
+            m_opusTxLongestGapMs = 0;   // caught up: an older wait explains no later drop
         }
     });
     m_opusTxPaceTimer->start();
@@ -2283,6 +2289,11 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     // the audio backend may have silently stopped (CoreAudio after
     // extended idle, or the radio stopped sending VITA-49 packets).
     // Restart the sink to re-acquire a fresh handle. (#1411)
+    // Not while transmitting: receive audio is then rightly silent, and the restart
+    // holds this thread, which also sends the microphone, for a few hundred ms.
+    if (m_lastAudioFeedTime.isValid() && m_radioTransmitting.load(std::memory_order_acquire)) {
+        m_lastAudioFeedTime.start();
+    }
     if (m_lastAudioFeedTime.isValid()
         && m_lastAudioFeedTime.elapsed() > kAudioLivenessTimeoutMs
         && m_rxBuffer.isEmpty()
@@ -10595,7 +10606,10 @@ void AudioEngine::onTxAudioReady()
                         << "AudioEngine: Opus TX pacing queue overflow — dropped"
                         << m_opusTxDropsSinceLog
                         << "oldest 10 ms packet(s); queue depth"
-                        << m_opusTxPacer.queueDepth();
+                        << m_opusTxPacer.queueDepth()
+                        << "; longest wait between sends" << m_opusTxLongestGapMs << "ms; transmitting"
+                        << m_transmitting.load(std::memory_order_acquire);
+                    m_opusTxLongestGapMs = 0;
                     m_opusTxDropsSinceLog = 0;
                     m_opusTxDropLogTimer.restart();
                 }
