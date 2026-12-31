@@ -389,6 +389,10 @@ AgcCalibrationDialog::AgcCalibrationDialog(RadioModel* radio,
             m_recLabel->setText(tr("Stopped: no audio on this computer. Is PC Audio on?"));
         }
     });
+    connect(&m_engine, &AgcTCalibrator::noKnee, this, [this] {
+        m_recShowsRecommendation = false;
+        m_recLabel->setText(tr("No knee found, AGC-T unchanged. Is the slice muted?"));
+    });
     connect(&m_engine, &AgcTCalibrator::manualNoAudio, this, [this] {
         // A manual move recorded nothing. Nothing stopped, and the point it
         // skipped leaves any recommendation on show still valid.

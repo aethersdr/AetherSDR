@@ -205,6 +205,7 @@
 #include "core/UlanziDialBackend.h"
 #include "UlanziDialMapperDialog.h"
 #include "AetherRxDialog.h"
+#include "StripAgcPanel.h"
 #include "core/TxKeyingMarker.h"
 #include "ModeFilterPresets.h"
 #include "StripEqPanel.h"
@@ -2760,6 +2761,11 @@ MainWindow::~MainWindow()
         delete m_agcCalibrationDialog.data();
         m_agcCalibrationDialog = nullptr;
     }
+    // The same sweep on AetherRX's AGC page: put AGC-T back while there is a
+    // radio to put it back on.
+    if (m_rxDialog) {
+        m_rxDialog->agcPanel()->stopSweep({});
+    }
 
 #ifdef HAVE_WEBSOCKETS
     // Stop TCI producers while both the model and audio consumer are alive.
@@ -3311,6 +3317,16 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
     m_rxDialog->activateWindow();
     if (wasFresh) {
         if (auto* w = m_rxDialog->widget()) wireAetherDspWidget(w);
+        m_rxDialog->agcPanel()->setRadio(&m_radioModel);
+        // A band change can replace the active slice by one of the same number.
+        // Queued: the active slice settles after the signal.
+        const auto giveSlice = [this] {
+            if (m_rxDialog) m_rxDialog->agcPanel()->setSlice(activeSlice());
+        };
+        connect(&m_radioModel, &RadioModel::sliceAdded, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
+        connect(&m_radioModel, &RadioModel::sliceRemoved, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
         // The EQ page's width buttons: turn a labelled width into the passband
         // that width means in this mode, through the same rule the VFO's filter
         // grid uses, and send it to the slice.
@@ -8785,6 +8801,7 @@ void MainWindow::pushRxFilterCutoffsToEq()
     // AetherRX's own EQ page draws the same edges, and carries the width row
     // beneath its toolbar -- so it gets the ladder for the mode as well.
     if (m_rxDialog && m_rxDialog->eqPanel()) {
+        m_rxDialog->agcPanel()->setSlice(activeSlice());
         StripEqPanel* eq = m_rxDialog->eqPanel();
         m_rxDialog->setFilterEdges(audioLow, audioHigh);
         if (auto* s = activeSlice()) {

@@ -2080,6 +2080,8 @@ set(GUI_SOURCES
     src/gui/DemoApplet.cpp                # demo mode — noise-scene control tile (RFC #4288)
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
+    src/gui/AgcKneeView.cpp
+    src/gui/StripAgcPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientTubeApplet.cpp

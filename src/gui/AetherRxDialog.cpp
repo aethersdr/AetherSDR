@@ -8,6 +8,7 @@
 #include "StagePage.h"
 #include "StageTabBar.h"
 #include "RxStageReorder.h"
+#include "StripAgcPanel.h"
 #include "StripCompPanel.h"
 #include "StripEqPanel.h"
 #include "StripGatePanel.h"
@@ -53,7 +54,7 @@ namespace {
 // The size this window opens at, every time — see setLaunchSize().
 constexpr QSize kLaunchSize(720, 480);
 
-// Stage <-> RxChainStage. Only five of the seven tabs are chain stages; the
+// Stage <-> RxChainStage. Only five of the eight tabs are chain stages; the
 // rest have no place in the order and are pinned at the ends.
 bool isChainStage(AetherRxDialog::Stage s)
 {
@@ -168,6 +169,10 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherRxDialog::showSettings);
 
+    // -- AGC: ahead of everything here. Its row leads the column, its page is
+    // appended to the stack below. No checkbox: the page's speeds hold Off.
+    m_tabs->addStage(Agc, QStringLiteral("AGC"), /*wantsCheckbox=*/false);
+
     // -- AetherNR: the noise-reduction body, method strip and all --------
     m_widget = new AetherDspWidget(audio, this);
     m_widget->setDialogMode(true);
@@ -209,6 +214,11 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
         col->addWidget(m_waveform, 1);
         addStage(Output, QStringLiteral("Final Output"), page);
     }
+
+    m_agc = new StripAgcPanel(audio, this);
+    const int agcIndex = m_stack->addWidget(buildStagePage(m_agc));
+    Q_ASSERT(agcIndex == Agc);
+    Q_UNUSED(agcIndex);
 
     // REC / PLAY on one row above BYPASS, as in AetherTX -- but recording
     // the receive audio itself, through the same path as the VFO flag's
@@ -622,7 +632,7 @@ void AetherRxDialog::selectTab(const QString& name)
     static const struct { Stage stage; const char* label; } kStages[] = {
         {Nr, "AetherNR"},   {Gate, "Gate"},        {Eq, "EQ"},
         {Comp, "Compressor"}, {Tube, "Tube"},      {Voice, "Exciter"},
-        {Output, "Final Output"},
+        {Output, "Final Output"}, {Agc, "AGC"},
         {Gate, "AGC-G"},    {Comp, "AGC-C"},      {Voice, "AetherVoice"},
         {Output, "Out"},
     };
