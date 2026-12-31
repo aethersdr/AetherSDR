@@ -421,6 +421,13 @@ void testCreateResponseParsing()
           "overflowing stream id is refused");
     check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("id=00000012")) == QStringLiteral("0x00000012"),
           "pan id fallback preserves leading-zero hex");
+    check(normalizedFlexId(QStringLiteral("  0XABc  ")) == QStringLiteral("0x00000abc")
+              && normalizedFlexId(QStringLiteral("FFFFFFFF")) == QStringLiteral("0xffffffff"),
+          "display ids normalize mixed case, whitespace and the full unsigned range");
+    check(normalizedFlexId(QStringLiteral("0")) == QStringLiteral("0x00000000")
+              && normalizedFlexId(QStringLiteral("0x")).isEmpty()
+              && normalizedFlexId(QStringLiteral("100000000")).isEmpty(),
+          "an explicit zero stays distinct from missing or overflowing display ids");
     check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("pan=bad-id id=40000000")).isEmpty(),
           "invalid pan cannot adopt the fallback id");
     check(streamCommandId(0x0400000A) == QStringLiteral("0400000a"),

@@ -218,6 +218,16 @@ void recordManualCurve(AgcTCalibrator& calibrator)
     }
 }
 
+bool oneManualNotice(QSignalSpy& notices)
+{
+    if (!QTest::qWaitFor([&] { return !notices.isEmpty(); }, 1000)) {
+        return false;
+    }
+    // A queued duplicate can arrive after the first signal wakes the waiter.
+    QTest::qWait(50);
+    return notices.size() == 1;
+}
+
 void staleManualCurve()
 {
     Fixture f;
@@ -231,8 +241,7 @@ void staleManualCurve()
     QSignalSpy noAudio(&calibrator, &AgcTCalibrator::noAudio);
     QSignalSpy manualNoAudio(&calibrator, &AgcTCalibrator::manualNoAudio);
     calibrator.onValueChanged(10);
-    check(QTest::qWaitFor([&] { return manualNoAudio.size() == 1; }, 1000)
-              && calibrator.curve().isEmpty() && noAudio.isEmpty(),
+    check(oneManualNotice(manualNoAudio) && calibrator.curve().isEmpty() && noAudio.isEmpty(),
           "a manual settle with no audio since the move records no point and reports "
           "manualNoAudio, not the sweep's noAudio");
     recordManualCurve(calibrator);
@@ -275,7 +284,7 @@ void ownWriteEchoRaisesNoNotice()
     QTest::qWait(140);
     check(manualNoAudio.isEmpty(), "the echo of the calibrator's own apply raises no notice");
     calibrator.onValueChanged(applied); // now the operator's own move
-    check(QTest::qWaitFor([&] { return manualNoAudio.size() == 1; }, 1000),
+    check(oneManualNotice(manualNoAudio),
           "a later silent move to the same value still raises the notice");
 }
 

@@ -195,7 +195,7 @@ QString hexCode(int value)
 QString normalizePanadapterId(QString text)
 {
     const QString trimmed = text.trimmed();
-    const QString normalized = RadioStatusOwnership::normalizedFlexId(trimmed);
+    const QString normalized = normalizedFlexId(trimmed);
     return normalized.isEmpty() ? trimmed : normalized;
 }
 
@@ -12984,11 +12984,8 @@ void RadioModel::createDefaultSliceOnPan(const QString& panId,
 
 void RadioModel::applyProfileChanges(const ProfileDelta& d)
 {
-    // Database import/export flags arrive without a profile type. They never
-    // co-occur with a list/current in one delta (the backend emits either a
-    // flags delta or a type/list-current delta), but a single flags kv-set may
-    // carry both — apply each independently (change-gated), matching the old
-    // handleProfileStatus's two separate ifs, then fall through to type routing.
+    // A database status can carry both import and export flags without a
+    // profile type. Apply each independently before routing typed profiles.
     bool flagHandled = false;
     if (d.importing) {
         if (m_profileDatabaseImporting != *d.importing) {

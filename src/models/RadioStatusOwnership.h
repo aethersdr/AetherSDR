@@ -25,22 +25,6 @@ inline QString streamCommandId(quint32 value)
         : QString::number(value, 16).rightJustified(8, QLatin1Char('0'));
 }
 
-inline QString normalizedFlexId(QString text)
-{
-    text = text.trimmed();
-    if (text.isEmpty()) {
-        return QString();
-    }
-
-    if (text.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)) {
-        text = text.mid(2);
-    }
-
-    bool ok = false;
-    const quint32 id = text.toUInt(&ok, 16);
-    return ok ? hexId(id) : QString();
-}
-
 inline quint32 parseFlexId(QString text)
 {
     return parseStatusHandle(std::move(text));

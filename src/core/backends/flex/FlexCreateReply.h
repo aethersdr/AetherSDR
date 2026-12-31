@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CommandParser.h"
-#include "models/RadioStatusOwnership.h"
+#include "core/StreamStatus.h"
 
 #include <QMap>
 #include <QString>
@@ -13,14 +13,14 @@ inline QString parsePanafallCreatePanId(const QString& body)
 {
     const QMap<QString, QString> kvs = CommandParser::parseKVs(body);
     if (kvs.contains(QStringLiteral("pan"))) {
-        return RadioStatusOwnership::normalizedFlexId(kvs.value(QStringLiteral("pan")));
+        return normalizedFlexId(kvs.value(QStringLiteral("pan")));
     }
     if (kvs.contains(QStringLiteral("id"))) {
-        return RadioStatusOwnership::normalizedFlexId(kvs.value(QStringLiteral("id")));
+        return normalizedFlexId(kvs.value(QStringLiteral("id")));
     }
 
     const QStringList parts = body.trimmed().split(QLatin1Char(','));
-    return parts.isEmpty() ? QString() : RadioStatusOwnership::normalizedFlexId(parts.constFirst());
+    return parts.isEmpty() ? QString() : normalizedFlexId(parts.constFirst());
 }
 
 // Create replies use hexadecimal even for a bare, digits-only stream ID.

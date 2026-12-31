@@ -489,9 +489,8 @@ void FlexStatusIngress::decodeProfileStatus(const QString& profileType, const QS
 {
     // rawBody is everything after "profile <type> ", e.g.
     //   "list=Default^Default FHM-1^…"  |  "current=Default FHM-1"
-    // Values may contain spaces, so parse key=value by hand (verbatim from the
-    // old RadioModel::handleProfileStatusRaw). The database importing/exporting
-    // flags arrive on this same line regardless of type.
+    // Split at the first '=' to preserve spaces in names. Database import
+    // and export flags can arrive for any profile type.
     const int eq = rawBody.indexOf('=');
     if (eq < 0) return;
     const QString key = rawBody.left(eq).trimmed();
@@ -557,9 +556,7 @@ void FlexStatusIngress::decodeGpsStatus(const QString& rawBody)
     // Flex GPS status: '#'-separated key=value tokens, keys case-insensitive.
     //   "status=..#tracked=8#visible=11#grid=..#altitude=644 m#lat=..#lon=..
     //    #time=..#speed=0 kts#track=0.0#freq_error=0 ppb"
-    // A token with no '=' (or an empty key, eq<1) is skipped, verbatim from the
-    // old RadioModel::handleGpsStatus. We map into a QMap and lean on the shared
-    // carriers so the numeric counts are ok-guarded present-only.
+    // Ignore missing or empty keys. Only valid counts update the model.
     QMap<QString, QString> kvs;
     const QStringList tokens = rawBody.split('#', Qt::SkipEmptyParts);
     for (const QString& token : tokens) {
@@ -620,7 +617,7 @@ void FlexStatusIngress::decodeMeterStatus(const QString& rawBody)
     // Meter status body (FlexLib Radio.cs ParseMeterStatus):
     //   Tokens separated by '#', each token is "index.key=value".
     //   e.g. "7.src=SLC#7.num=0#7.nam=LEVEL#7.unit=dBm#7.low=-150.0#7.hi=20.0"
-    // Removal: "7 removed". Parsing verbatim from the old RadioModel path.
+    // A removal has the form "7 removed".
     if (rawBody.contains(QStringLiteral("removed"))) {
         const QStringList words = rawBody.split(' ', Qt::SkipEmptyParts);
         if (!words.isEmpty()) {

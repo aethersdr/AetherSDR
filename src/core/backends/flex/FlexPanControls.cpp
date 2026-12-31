@@ -1,6 +1,6 @@
 #include "FlexBackend.h"
 #include "FlexCreateReply.h"
-#include "models/RadioStatusOwnership.h"
+#include "core/StreamStatus.h"
 
 #include <QPointer>
 #include <QStringList>
@@ -11,7 +11,7 @@ namespace {
 
 QString displayId(const QString& id)
 {
-    return id.size() <= 16 ? RadioStatusOwnership::normalizedFlexId(id) : QString();
+    return id.size() <= 16 ? normalizedFlexId(id) : QString();
 }
 
 bool radioRejected(const RadioControlReply& reply)

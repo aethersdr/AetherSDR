@@ -522,9 +522,9 @@ lowers its EB3 baseline.
 
 ### The Flex status ingress
 
-Every Flex wire line (status and message) enters the model through
-`FlexStatusIngress` (`src/core/backends/flex/`), one per transport: the LAN
-`RadioConnection` and a SmartLink `WanConnection`.
+Each `FlexBackend` owns one `FlexStatusIngress` (`src/core/backends/flex/`).
+It binds to the active transport, either a LAN `RadioConnection` or a
+SmartLink `WanConnection`, and delivers typed events to the model.
 
 - **One entry.** A transport emits `lineReceived(line, epoch)` once per line,
   and only the ingress subscribes. No model, dialog or tool reads raw status:
@@ -563,6 +563,9 @@ Every Flex wire line (status and message) enters the model through
 - **No raw line is handed to `RadioModel`.** The handle notice arms startup
   suppression before connection, and the model sees message text and severity.
   Both forms of slice waveform status use `WaveformStatusDelta::Kind::Report`.
+  The decoder rejects reports with an object longer than 64 UTF-16 code units,
+  more than 256 incoming fields, or more than 65,536 UTF-16 code units across
+  field names and values. The slice ID comes from the object.
   A band report refreshes TUNE once, even without a valid suppression value.
   `lineAccepted` is a backend test probe only.
 
