@@ -30,7 +30,8 @@ struct DecoderAudioModel::Impl {
     };
     DecoderAudioModel* owner;
     QPointer<RadioModel> radio;
-    QPointer<SliceModel> slice;
+    QPointer<SliceModel> selected;
+    QPointer<SliceModel> slice; // the bound one: selected, or null while disconnected
     Consumer consumer;
     bool enabled = false;
     RouteStatus routeStatus = RouteStatus::Inactive;
@@ -317,15 +318,23 @@ DecoderAudioModel::DecoderAudioModel(RadioModel& radio, Consumer consumer, QObje
     m_impl->consumer = consumer;
     connect(&radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
-            setSlice(nullptr);
+            bindSlice(nullptr);
         } else {
             m_impl->rebind();
+        }
+    });
+    // A reconnect gives the selected slice its slot back without sliceAdded.
+    // Its reported values, the DAX channel included, are all applied by then.
+    connect(&radio, &RadioModel::slotOccupancyChanged, this, [this](int id) {
+        SliceModel* const slice = m_impl->selected;
+        if (slice && slice->sliceId() == id && m_impl->radio && m_impl->radio->slice(id) == slice) {
+            bindSlice(slice);
         }
     });
     connect(&radio, &RadioModel::backendRebuilt, this, [this] { setSlice(nullptr); });
     connect(&radio, &RadioModel::sliceRemoved, this, [this](int id) {
         m_impl->adapter.retireRoute(DecoderPcmAdapter::RouteLane::NativeSlice, id);
-        if (m_impl->slice && m_impl->slice->sliceId() == id) {
+        if (m_impl->selected && m_impl->selected->sliceId() == id) {
             setSlice(nullptr);
         }
     });
@@ -338,6 +347,14 @@ DecoderAudioModel::~DecoderAudioModel()
 }
 
 void DecoderAudioModel::setSlice(SliceModel* slice)
+{
+    m_impl->selected = slice;
+    // Only remembered while disconnected: a slice bound then would count as
+    // already bound when it comes back, and its route would never be set up.
+    bindSlice(m_impl->radio && m_impl->radio->isConnected() ? slice : nullptr);
+}
+
+void DecoderAudioModel::bindSlice(SliceModel* slice)
 {
     Impl& d = *m_impl;
     if (d.slice == slice) {
