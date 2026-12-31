@@ -365,7 +365,7 @@ void assignDiversityPairDirections(const QVector<VfoPos>& vfos,
 
     // One pan can hold more than one pair (#7468). In sort order, the first of
     // a pair is its DIV parent when the radio reports one, else the lower slice
-    // ID: it locks RIGHT to match SmartSDR, its partner LEFT.
+    // ID: it locks LEFT to match SmartSDR, its partner RIGHT (#7640).
     for (int i = 0; i < diversityIndices.size(); ++i) {
         const VfoPos& first = vfos[diversityIndices[i]];
         if (dirMap.contains(first.sliceId)) {
