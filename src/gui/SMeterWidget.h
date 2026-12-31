@@ -1,12 +1,18 @@
 #pragma once
 
+#include <QRectF>
+#include <QVector>
 #include <QWidget>
 #include <limits>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPixmap>
+#include <QRect>
+#include <QString>
 
 #include "AnalogMeterFaceTheme.h"
+#include "SharedTxMeterSelection.h"
 #include "core/KiwiSdrProtocol.h"
 #include "models/RadioSwrValidityFilter.h"
 #include "MeterSmoother.h"
@@ -47,6 +53,21 @@ public:
     AnalogMeterFaceTheme faceTheme() const { return m_faceTheme; }
     QString faceThemeId() const;
     QString accessibleValueText() const;
+    // Where the last paint put the TX value text (the box of its font, in
+    // widget coordinates; empty when no TX value was painted) and its font.
+    struct PaintedTextForTest {
+        QRect box;
+        QFont font;
+        qreal scale{1.0};  // font is in design pixels times this
+    };
+    PaintedTextForTest txValueTextForTest() const { return m_txValueText; }
+    // On the multi-scale face, the text the last paint's EST mark qualifies:
+    // the watts in the readout, or the "PO" after it. Empty with no mark.
+    PaintedTextForTest multiScaleMarkedTextForTest() const { return m_multiScaleMarkedText; }
+    // Ink of the outside (S scale) labels and the EST label's box, backing
+    // included, from the last paint; the box is empty without an EST label.
+    QVector<QRectF> outsideLabelInkForTest() const { return m_outsideLabelInk; }
+    QRectF estLabelBoxForTest() const { return m_estLabelBox; }
 
     // Let a detached meter consume its resizable window while preserving the
     // compact fixed-height sidebar layout when docked.
@@ -100,7 +121,14 @@ public slots:
     void setRxMode(const QString& mode);
 
     // Set TX power gauge scale: barefoot (120W), Aurora (600W), amplifier (2000W).
-    void setPowerScale(int maxWatts, bool hasAmplifier);
+    // fittedRedStartWatts above 0: the arc is exactly maxWatts (a passive
+    // amplifier's, see passiveAmpArcWatts) and red from that power.
+    void setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts = 0);
+
+    // Marks TX power as estimated for an amplifier with no data
+    // link. The radio's SWR is then the amplifier input's and is not shown.
+    void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
+    TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
 
     // Peak hold configuration.
     void setPeakHoldEnabled(bool enabled);
@@ -121,6 +149,7 @@ private:
     QString unavailableRxMeterLabel() const;
     QString sUnitsTextFor(float dbm) const;
     void scheduleAccessibleValue();
+    void updateDescription();
     void publishAccessibleValue();
     void rebuildBackgroundLayer();
     void drawPhysicalNeedle(QPainter& painter, const QPointF& pivot,
@@ -236,8 +265,15 @@ private:
     // setPowerScale() no-ops when neither input moved (#4845) — it's called
     // on every RadioModel::infoChanged, most of which carry no scale-relevant
     // change, and this forces a needle-target recompute plus repaint.
+    TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
+    PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
+    PaintedTextForTest m_multiScaleMarkedText;  // for tests
+    QVector<QRectF> m_outsideLabelInk;  // for tests
+    QRectF m_estLabelBox;               // for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
+    int  m_lastFittedRedStartWatts{0};
     bool m_havePowerScale{false};
 };
 

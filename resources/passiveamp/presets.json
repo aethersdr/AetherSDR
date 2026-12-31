@@ -1,0 +1,306 @@
+{
+    "schema": 1,
+    "presets": [
+        {
+            "id": "60dbm-100w-hf6m",
+            "displayName": "60dBm 100 W HF/6m (2x RD100HHF1)",
+            "nominalWatts": 100,
+            "maxOutputWatts": 125,
+            "maxInputWatts": 5,
+            "defaultGainDb": 14.0,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 4,
+                "outputWatts": 100
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m",
+                "6m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Maker's product page: 3-5 W drive depending on band for 100 W, 125 W maximum, 5 W maximum input, 4 dB gain flatness 1.8-50 MHz. Gain derived from 4 W for 100 W. Not measured."
+            },
+            "sourceUrl": "https://60dbm.com/product/100-watt-hf-6m-power-amplifier-for-yaesu-ft-817-icom-ic-703-705-elecraft-kx3-automatic-band-switching/"
+        },
+        {
+            "id": "60dbm-50w-hf6m",
+            "displayName": "60dBm 50 W HF/6m",
+            "nominalWatts": 50,
+            "maxOutputWatts": 65,
+            "maxInputWatts": 5,
+            "defaultGainDb": 13.5,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 2.25,
+                "outputWatts": 50
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m",
+                "6m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Maker's product page: 1.5-3 W drive for 50 W. Gain derived from 2.25 W (the middle of that range) for 50 W. Not measured."
+            },
+            "sourceUrl": "https://60dbm.com/product/50-watt-hf-6m-power-amplifier-for-yaesu-ft-817-icom-ic-703-705-elecraft-kx3-auto/"
+        },
+        {
+            "id": "xiegu-xpa125b",
+            "displayName": "Xiegu XPA125B",
+            "nominalWatts": 100,
+            "maxOutputWatts": 100,
+            "maxInputWatts": 5,
+            "defaultGainDb": 13.0,
+            "gainKind": "stated",
+            "bandGainDb": {},
+            "bandNominalWatts": {
+                "6m": 80
+            },
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m",
+                "6m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Instruction manual: 100 W output, 80 W on 6 m, gain 13 dB +/- 1 dB. Not measured."
+            },
+            "sourceUrl": "https://alexsradioshop.de/wp-content/uploads/2023/12/XPA125B-Instruction-Manual.pdf",
+            "notes": "The 5 W maximum input is a retailer's figure, not the manual's."
+        },
+        {
+            "id": "rmitaly-hla305v",
+            "displayName": "RM Italy HLA305V",
+            "nominalWatts": 200,
+            "maxOutputWatts": 250,
+            "maxInputWatts": 15,
+            "defaultGainDb": 16.5,
+            "gainKind": "stated",
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Datasheet: 200 W nominal, 250 W maximum, 15 W maximum input, gain 16.5 dB at P1dB. No 6 m. Not measured."
+            },
+            "sourceUrl": "https://dnd.hu/uploads/termek_doc/RMItaly-HLA305.pdf"
+        },
+        {
+            "id": "rmitaly-bla350",
+            "displayName": "RM Italy BLA350",
+            "nominalWatts": 300,
+            "maxOutputWatts": 300,
+            "maxInputWatts": 14,
+            "defaultGainDb": 14.0,
+            "gainKind": "stated",
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 300 W output, 14 W maximum input, gain 14 dB. No 6 m. Not measured."
+            },
+            "sourceUrl": "https://rcqsl.com/manuals/287.pdf"
+        },
+        {
+            "id": "ameritron-al-811h",
+            "displayName": "Ameritron AL-811H",
+            "nominalWatts": 600,
+            "maxOutputWatts": 800,
+            "maxInputWatts": 85,
+            "defaultGainDb": 9.7,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 65,
+                "outputWatts": 600
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 600 W CW continuous, 800 W SSB PEP, 85 W maximum drive, 65 W typical drive for 600 W. Gain derived from 65 W for 600 W. 10 m on export models. Not measured."
+            },
+            "sourceUrl": "https://cdn.shopify.com/s/files/1/0289/7782/3843/files/AL-811H.pdf"
+        },
+        {
+            "id": "ameritron-al-80b",
+            "displayName": "Ameritron AL-80B",
+            "nominalWatts": 800,
+            "maxOutputWatts": 1000,
+            "maxInputWatts": 100,
+            "defaultGainDb": 10.7,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 85,
+                "outputWatts": 1000
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 800 W CW continuous, 1000 W SSB PEP from 85 W drive, 100 W maximum drive. Gain derived from 85 W for 1000 W. 10 m on export models. Not measured."
+            },
+            "sourceUrl": "https://cdn.shopify.com/s/files/1/0289/7782/3843/files/AL-80B.pdf"
+        },
+        {
+            "id": "ameritron-als-600",
+            "displayName": "Ameritron ALS-600",
+            "nominalWatts": 500,
+            "maxOutputWatts": 600,
+            "maxInputWatts": 100,
+            "defaultGainDb": 7.8,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 100,
+                "outputWatts": 600
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 600 W from less than 100 W drive, 500 W CW steady-carrier limit. Gain derived from 100 W for 600 W, so it is a lower bound. Not measured."
+            },
+            "sourceUrl": "https://cdn.shopify.com/s/files/1/0289/7782/3843/files/ALS-600.pdf",
+            "notes": "Covers 160-15 m; export models also 12 and 10 m (tick them if yours is one)."
+        },
+        {
+            "id": "ameritron-als-1306",
+            "displayName": "Ameritron ALS-1306",
+            "nominalWatts": 1200,
+            "maxOutputWatts": 1200,
+            "maxInputWatts": 100,
+            "defaultGainDb": 11.0,
+            "gainKind": "stated",
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m",
+                "6m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 1200 W PEP, approximately 11 dB gain, 100 W maximum drive. Not measured."
+            },
+            "sourceUrl": "https://cdn.shopify.com/s/files/1/0289/7782/3843/files/ALS-1306_Manual_V2.pdf"
+        },
+        {
+            "id": "acom-1000",
+            "displayName": "ACOM 1000",
+            "nominalWatts": 1000,
+            "maxOutputWatts": 1000,
+            "maxInputWatts": 60,
+            "defaultGainDb": 12.2,
+            "gainKind": "derived",
+            "derivedFrom": {
+                "driveWatts": 60,
+                "outputWatts": 1000
+            },
+            "bandGainDb": {},
+            "coveredBands": [
+                "160m",
+                "80m",
+                "60m",
+                "40m",
+                "30m",
+                "20m",
+                "17m",
+                "15m",
+                "12m",
+                "10m",
+                "6m"
+            ],
+            "provenance": {
+                "kind": "datasheet",
+                "source": "Manual: 1000 W output from under 60 W drive. Gain derived from 60 W for 1000 W, so it is a lower bound. Not measured."
+            },
+            "sourceUrl": "https://woo.gpscentral.ca/wp-content/uploads/ACOM_A1000_Manual.pdf"
+        }
+    ]
+}

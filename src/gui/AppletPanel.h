@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "SharedTxMeterSelection.h"
 #include "VuMeterSettings.h"
 
 #include <QWidget>
@@ -40,6 +41,7 @@ class DemoApplet;
 class AcomApplet;
 class SpeApplet;
 class VkampApplet;
+class PassiveAmpApplet;
 class Kpa500Applet;
 class Kat500Applet;
 class Kxpa100Applet;
@@ -119,7 +121,12 @@ public:
                                          float swr,
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
-    void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // fittedRedStartWatts above 0: a passive amplifier's fitted S-Meter arc
+    // (SharedTxMeterSelection::fittedRedStartWatts).
+    void setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts = 0);
+    // The shared TX power is an estimated or measured output of an amplifier
+    // with no data link (None: the source reports its own power).
+    void setMeterTxPowerQualifier(TxPowerQualifier qualifier);
     // The shared TX meter source changed; call before setMeterPowerScale().
     void meterSourceChanged();
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
@@ -130,6 +137,7 @@ public:
     VkampApplet*  vkampApplet()   { return m_vkampApplet; }
     Kat500Applet* kat500Applet() { return m_kat500Applet; }
     Kxpa100Applet* kxpa100Applet() { return m_kxpa100Applet; }
+    PassiveAmpApplet* passiveAmpApplet() { return m_passiveAmpApplet; }
     Kpa500Applet* kpa500Applet()  { return m_kpa500Applet; }
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
@@ -237,6 +245,10 @@ public:
     // amplifier connection. Independent of every other amplifier applet for
     // the same reason setKpa1500Visible is.
     void setRfkitVisible(bool visible);
+
+    // Show/hide the PAMP button and applet: a passive amplifier (no data link)
+    // is listed under Peripherals. There is no connection to gate on.
+    void setPassiveAmpVisible(bool visible);
 
     // Show/hide the LP100 button and applet from the direct LP-100A connection,
     // independent of any amplifier applet. Gated on the connection like
@@ -471,6 +483,7 @@ private:
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
     Kxpa100Applet* m_kxpa100Applet{nullptr};
+    PassiveAmpApplet* m_passiveAmpApplet{nullptr};
     Kpa500Applet* m_kpa500Applet{nullptr};
     QPushButton*  m_kpa500Btn{nullptr};
     TxApplet*      m_txApplet{nullptr};

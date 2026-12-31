@@ -17,6 +17,7 @@
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
+#include "PassiveAmpApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -902,6 +903,18 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         m_appletOrder.append(entry);
     }
 
+    // An amplifier with no data link: shown while it is listed under
+    // Peripherals. Its output is an estimate.
+    m_passiveAmpApplet = new PassiveAmpApplet;
+    {
+        auto entry = makeEntry("PAMP", "Passive Amplifier", m_passiveAmpApplet, false,
+                               m_drawer, m_drawerLayout);
+        entry.btn->setObjectName(QStringLiteral("passiveAmpBarButton"));
+        entry.btn->setAccessibleName(tr("Passive amplifier, no data link"));
+        markHardwareConditional("PAMP");
+        m_appletOrder.append(entry);
+    }
+
     // Elecraft KPA500 serial/raw-TCP amplifier, independent
     // of every other amplifier applet. See
     // docs/architecture/elecraft-kpa500-kat500-design.md.
@@ -1363,10 +1376,18 @@ void AppletPanel::meterSourceChanged()
     }
 }
 
-void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
+void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts)
 {
-    m_sMeter->setPowerScale(maxWatts, amplifierActive);
+    m_sMeter->setPowerScale(maxWatts, amplifierActive, fittedRedStartWatts);
     m_crossNeedleApplet->setPowerScale(maxWatts, amplifierActive);
+}
+
+void AppletPanel::setMeterTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    m_sMeter->setTxPowerQualifier(qualifier);
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->setTxPowerQualifier(qualifier);
+    }
 }
 
 void AppletPanel::persistVuMeterSettings() const
@@ -1437,6 +1458,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("KAT500"), QStringLiteral("Transmit")},
         {QStringLiteral("KXPA100"), QStringLiteral("Transmit")},
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
+        {QStringLiteral("PAMP"),  QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("RFKIT"), QStringLiteral("Amplifiers")},
         {QStringLiteral("EQ"),    QStringLiteral("Audio & DSP")},
@@ -1886,6 +1908,12 @@ void AppletPanel::setSpeVisible(bool visible)
 void AppletPanel::setVkampVisible(bool visible)
 {
     updateHardwareAvailability("VKAMP", "Applet_VKAMP", visible);
+    applyBarLayout();
+}
+
+void AppletPanel::setPassiveAmpVisible(bool visible)
+{
+    updateHardwareAvailability("PAMP", "Applet_PAMP", visible);
     applyBarLayout();
 }
 

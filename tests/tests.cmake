@@ -144,6 +144,7 @@ function(aether_add_test_desktop_object name source)
 endfunction()
 aether_add_test_desktop_object(aether_test_radio_setup_dialog src/gui/RadioSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_radio_setup_dialog_peripherals src/gui/RadioSetupDialog_Peripherals.cpp)
+aether_add_test_desktop_object(aether_test_passive_amp_settings_widget src/gui/PassiveAmpSettingsWidget.cpp)
 aether_add_test_desktop_object(aether_test_antenna_genius_setup_dialog src/gui/AntennaGeniusSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_tuner_genius_setup_dialog src/gui/TunerGeniusSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_power_genius_setup_dialog src/gui/PowerGeniusSetupDialog.cpp)
@@ -5639,6 +5640,7 @@ add_executable(flex_control_visibility_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5673,6 +5675,7 @@ add_executable(radio_setup_no_transient_window_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5716,6 +5719,7 @@ add_executable(radio_setup_region_field_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5749,6 +5753,7 @@ add_executable(radio_setup_operations_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5787,6 +5792,7 @@ add_executable(radio_setup_label_theme_token_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5819,6 +5825,7 @@ add_executable(radio_setup_window_size_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5851,6 +5858,7 @@ add_executable(radio_setup_pair_grid_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5889,6 +5897,7 @@ add_executable(radio_setup_max_power_field_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5924,6 +5933,7 @@ add_executable(radio_setup_tx_timing_fields_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5960,6 +5970,7 @@ add_executable(radio_setup_recording_mode_dim_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -5997,6 +6008,7 @@ add_executable(radio_setup_headphone_output_gate_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -6031,6 +6043,7 @@ add_executable(hl2_codec_suggestion_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -6065,6 +6078,7 @@ add_executable(hl2_ioboard_status_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -6105,6 +6119,7 @@ add_executable(radio_nickname_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -6178,6 +6193,7 @@ add_executable(radio_setup_show_tx_waterfall_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
     $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
@@ -8049,6 +8065,80 @@ add_test(NAME cross_needle_meter_test COMMAND cross_needle_meter_test)
 set_tests_properties(cross_needle_meter_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Passive amplifier (no data link): output estimate, band windows, settings
+# round trip, bundled presets and the shared-meter source priority. No sockets.
+add_executable(passive_amp_model_test
+    tests/passive_amp_model_test.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(passive_amp_model_test PRIVATE src tests)
+target_link_libraries(passive_amp_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME passive_amp_model_test COMMAND passive_amp_model_test)
+
+# Passive amplifier form, applet and the estimated/measured mark on the shared
+# TX meters, offscreen. No sockets, no radio.
+add_executable(passive_amp_gui_test
+    tests/passive_amp_gui_test.cpp
+    src/gui/PassiveAmpApplet.cpp
+    src/gui/PassiveAmpSettingsWidget.cpp
+    src/models/PassiveAmpModel.cpp
+    src/gui/AnalogMeterFaceTheme.cpp
+    src/models/RadioSwrValidityFilter.cpp
+    src/gui/MultiScaleMeterFace.cpp
+    src/gui/SMeterGeometry.cpp
+    src/gui/SMeterWidget.cpp
+    src/gui/CrossNeedleMeterGeometry.cpp
+    src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(passive_amp_gui_test PRIVATE src tests)
+target_link_libraries(passive_amp_gui_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(passive_amp_gui_test PROPERTIES AUTOMOC ON)
+add_test(NAME passive_amp_gui_test COMMAND passive_amp_gui_test)
+set_tests_properties(passive_amp_gui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The passive amplifier row on Radio Setup -> Peripherals: Add, its form page
+# without connection controls, the list line. Offscreen, no sockets, no radio.
+add_executable(passive_amp_peripherals_test
+    tests/passive_amp_peripherals_test.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_passive_amp_settings_widget>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_tuner_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_power_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
+    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(passive_amp_peripherals_test PRIVATE src tests)
+target_link_libraries(passive_amp_peripherals_test PRIVATE
+    aetherdesktop_support Qt6::Widgets Qt6::Test)
+set_target_properties(passive_amp_peripherals_test PROPERTIES AUTOMOC ON)
+add_test(NAME passive_amp_peripherals_test COMMAND passive_amp_peripherals_test)
+set_tests_properties(passive_amp_peripherals_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 # Shared meter source and power range must follow the same hardware selection.
 add_executable(kat500_meter_source_test tests/kat500_meter_source_test.cpp)
 target_include_directories(kat500_meter_source_test PRIVATE src)
@@ -8231,6 +8321,7 @@ add_executable(peripheral_auth_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/ControlAvailabilityRegistry.cpp
     src/gui/RadioSetupDialog_Peripherals.cpp
+    src/gui/PassiveAmpSettingsWidget.cpp
     src/gui/AntennaGeniusSetupDialog.cpp
     src/gui/TunerGeniusSetupDialog.cpp
     src/gui/PowerGeniusSetupDialog.cpp
@@ -9036,6 +9127,7 @@ add_executable(microham_trio_peripherals_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/ControlAvailabilityRegistry.cpp
     src/gui/RadioSetupDialog_Peripherals.cpp
+    src/gui/PassiveAmpSettingsWidget.cpp
     src/gui/AntennaGeniusSetupDialog.cpp
     src/gui/TunerGeniusSetupDialog.cpp
     src/gui/PowerGeniusSetupDialog.cpp
@@ -14525,6 +14617,9 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    passive_amp_model_test
+    passive_amp_gui_test
+    passive_amp_peripherals_test
     status_bar_clock_test
     connection_panel_rtl_server_test
     spot_feed_silence_test
