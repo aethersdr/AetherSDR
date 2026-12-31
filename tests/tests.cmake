@@ -9023,6 +9023,83 @@ target_compile_definitions(worked_before_test PRIVATE
 target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
 add_test(NAME worked_before_test COMMAND worked_before_test)
 
+# FT8/FT4 settings document (Ft8ToolConfig): unknown keys, other sets and a newer schema survive a save.
+# Pure JSON, no AppSettings.
+add_executable(ft8_config_test tests/ft8_config_test.cpp)
+target_include_directories(ft8_config_test PRIVATE src)
+target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_config_test COMMAND ft8_config_test)
+
+# FT8/FT4 saving (Ft8Saver): ALL.TXT is appended to, and the 30-day cleanup removes only our .wav files. In a temp dir.
+add_executable(ft8_saver_test tests/ft8_saver_test.cpp)
+target_include_directories(ft8_saver_test PRIVATE src)
+target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
+
+# The control words jt9 is driven by, WSJT-X 3.0's and 3.2's. Pure header.
+add_executable(ft8_jt9_ipc_test tests/ft8_jt9_ipc_test.cpp)
+target_include_directories(ft8_jt9_ipc_test PRIVATE src)
+target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
+add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
+
+# FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
+add_executable(ft8_window_test
+    tests/ft8_window_test.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_test PRIVATE src tests)
+target_link_libraries(ft8_window_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(ft8_window_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(AETHER_GPU_SPECTRUM)   # the map as the app has it: on macOS its first globe makes the native window anew
+    target_compile_definitions(ft8_window_test PRIVATE AETHER_GPU_SPECTRUM)
+endif()
+set_target_properties(ft8_window_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_test COMMAND ft8_window_test)
+set_tests_properties(ft8_window_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
+# FT8/FT4 receive model and decoder: slots with a stand-in decoder, the accepted jt9 releases, a crashed run's cleanup,
+# and, with an installed WSJT-X of a supported release, two decoders side by side. Exit 77 (skipped) without one.
+add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)
+target_include_directories(ft8_receive_model_test PRIVATE src tests)
+target_link_libraries(ft8_receive_model_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+target_compile_definitions(ft8_receive_model_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_receive_model_test COMMAND ft8_receive_model_test)
+set_tests_properties(ft8_receive_model_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 300)
+
+# Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
+# (tools/ft8-parity). Not a test and not in the default build.
+add_executable(ft8_live_decode EXCLUDE_FROM_ALL tools/ft8-parity/ft8_live_decode.cpp)
+target_include_directories(ft8_live_decode PRIVATE src tests)
+target_link_libraries(ft8_live_decode PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets)
+
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>

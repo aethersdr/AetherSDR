@@ -36,6 +36,7 @@
 #include "AccessoryPanelWidgets.h"   // kRelayMeterFreshnessMs
 #include "AppletPanel.h"
 #include "DbmRangeTransition.h"
+#include "PanDbmRangeGuard.h"
 #include "MainWindowHelpers.h"
 #include "OwnedSingleShotTimer.h"
 #include "PanCloseCenterLock.h"
@@ -3190,10 +3191,7 @@ void MainWindow::reacquireNoiseFloorLocksAfterProfileLoad()
 
         SpectrumWidget* sw = applet->spectrumWidget();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->setDbmRange(
-                    pan->panStreamId(), pan->minDbm(), pan->maxDbm());
-            }
+            m_radioModel.setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
             if (!sw->noiseFloorAutoAdjustEnabled()) {
                 sw->setDbmRange(pan->minDbm(), pan->maxDbm());
             }
@@ -3337,12 +3335,8 @@ void MainWindow::sendPanDimensionsToRadio(const QString& panId,
             if (currentPan->fftYPixels() == ypix) {
                 return;
             }
-            // Telling the radio the new scale is Flex-only — a non-Flex backend
-            // (HL2) owns no PanadapterStream (#4448) — but the local widget
-            // rescale below must still happen.
-            if (m_radioModel.panStream()) {
-                m_radioModel.panStream()->setYPixels(streamId, ypix);
-            }
+            // The local widget also rescales on backends without a pixel decoder.
+            m_radioModel.setReceiveHeight(currentPan, ypix);
             swGuard->prepareForFftPixelScaleChange();
             swGuard->setEncoderYPixels(ypix);
         };
@@ -4367,10 +4361,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         SpectrumDecodeScale decodeScale;
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
             sw->setEncoderYPixels(pan->fftYPixels());
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                decodeScale = m_radioModel.panStream()->setDbmRange(
-                    pan->panStreamId(), minDbm, maxDbm, waitForEcho);
-            }
+            decodeScale = m_radioModel.setReceiveRange(pan, minDbm, maxDbm, waitForEcho);
         }
         sw->setEncoderDbmRange(minDbm, maxDbm, decodeScale.generation);
     };
@@ -4379,9 +4370,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                                       (const DbmRangeTransition::Range& range) {
         sw->cancelPendingDbmRangeChange();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->cancelPendingDbmRange(pan->panStreamId());
-            }
+            m_radioModel.cancelReceiveRange(pan);
         }
         setStreamDbmRange(range.minDbm, range.maxDbm);
         if (*encoderRecoveryPending) {
@@ -4412,9 +4401,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // every subsequent FFT bin until another status happened to arrive.
         sw->cancelPendingDbmRangeChange();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->cancelPendingDbmRange(pan->panStreamId());
-            }
+            m_radioModel.cancelReceiveRange(pan);
         }
         if (*encoderRecoveryPending) {
             *encoderRecoveryPending = false;
@@ -4432,17 +4419,21 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             retireDbmRangeWithoutEcho();
         }
     };
-    auto armDbmRangeHandshake = [sw, pendingDbm, finishDbmRangeHandshake, rangeWiringEpoch]
+    auto armDbmRangeHandshake = [this, applet, sw, pendingDbm, finishDbmRangeHandshake,
+                                 encoderRecoveryPending, rangeWiringEpoch]
                                 (float minDbm, float maxDbm) {
         const quint64 generation = pendingDbm->arm(
             minDbm, maxDbm, QDateTime::currentMSecsSinceEpoch());
-        QTimer::singleShot(kDbmRangeHandshakeTimeoutMs, sw,
-            [sw, pendingDbm, finishDbmRangeHandshake, generation, rangeWiringEpoch]() {
-                if (sw->dbmRangeWireEpoch() != rangeWiringEpoch) {
-                    return;
-                }
-                finishDbmRangeHandshake(generation);
-            });
+        const QString id = applet->panId();
+        DbmRangeTransition::watchPanRange(sw, m_radioModel, m_radioModel.panadapter(id),
+            pendingDbm, generation, kDbmRangeHandshakeTimeoutMs,
+            [sw, applet = QPointer<PanadapterApplet>(applet), rangeWiringEpoch, id] {
+                return sw->dbmRangeWireEpoch() == rangeWiringEpoch && applet && applet->panId() == id;
+            },
+            [sw, encoderRecoveryPending] {
+                *encoderRecoveryPending = false;
+                sw->cancelPendingDbmRangeChange();
+            }, finishDbmRangeHandshake);
         return generation;
     };
     auto sendDbmRangeCommand =
@@ -4969,7 +4960,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         }
         if (profileLoadPanDisplaySettling(applet->panId()) && autoFloorChange) {
             if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-                if (pan->panStreamId() && m_radioModel.panStream()) {
+                if (pan->panStreamId() && dbmCaps.radioOwnsDbmScale && !dbmCaps.panBinsAbsolute()) {
                     setStreamDbmRange(pan->minDbm(), pan->maxDbm());
                 }
                 sw->setDbmRange(pan->minDbm(), pan->maxDbm());
@@ -4980,7 +4971,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
 
         const bool localOnly = profileLoadHeld || autoFloorChange;
         if (localOnly) {
-            // Local-only dBm changes must not update PanadapterStream. The
+            // Local-only dBm changes must not update the decoder. The
             // stream decodes radio FFT pixel values using the radio's actual
             // min_dbm/max_dbm; changing that decoder without sending the same
             // range to the radio creates a feedback loop where the estimated

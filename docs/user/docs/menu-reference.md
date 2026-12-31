@@ -69,6 +69,7 @@ See [Profile Management](./profile-management.md).
 | **CW Keyer** | Checkable. Shows the CW keyer panel. See [CWX Panel](./cwx-panel.md). |
 | **Copy Assist** | Checkable. Speech-to-text panel (builds with speech-to-text only). See [Copy Assist](./copy-assist.md). |
 | **AetherModem...** | Packet and HF modem workspace. See [AetherModem Packet Radio](./aethermodem-packet-radio.md). |
+| **FT8/FT4...** | Decodes FT8 and FT4 with an installed WSJT-X's `jt9`. See [FT8 and FT4](./ft8-ft4.md). |
 | **Configure KiwiSDR...** | Opens Radio Setup → Antennas. |
 | **Start SWR Scan...** | **Transmits.** Runs an SWR sweep. See [AetherSweep](./aethersweep.md). |
 | **Pre-tune ATU Bands...** | **Transmits.** Steps the ATU through your bands. |

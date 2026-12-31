@@ -180,7 +180,10 @@ applies. See [Transmit time-out](./tx-controls.md#transmit-time-out).
 On **Receive → Frequency Offset**, **Start** begins radio-side calibration.
 Disconnecting cancels the displayed calibration attempt; reconnect before starting again.
 An accepted request is not a completed calibration; completion comes from the
-radio's status. The reference frequency and correction reset must each be
+radio's status. **Freq Offset** then shows the offset the radio measured, even
+if the cursor is in that field, unless you are typing a new value there. Leaving
+the field or pressing Enter saves only what you typed; an untouched field sends
+nothing. The reference frequency and correction reset must each be
 accepted before calibration starts. A rejected or unanswered step stops the
 operation. If the connection ends, the operation stops waiting and shows
 **Disconnected**.

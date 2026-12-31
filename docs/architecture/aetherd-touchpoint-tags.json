@@ -1205,6 +1205,72 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (time span, CQs only); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReceiveModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ToolConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ctr2ProxyModel.h": {
   "tag": "peripheral(ctr2)",
   "note": "CTR2-Max controller relay: an operator-enabled opaque byte relay between the controller (TCP listener in Wi-Fi mode, USB HID link in USB mode) and a dedicated radio TCP connection. The CTR2 is an independent radio client; nothing passes RadioModel, a backend socket or IRadioBackend. A device that negotiates link extensions (HID Feature report 0x02; never a stock CTR2) also receives AetherSDR's own audio spectrum, from the GUI's Ctr2AudioSpectrumFeeder, beside the relayed stream. A peripheral accessory transport, NOT behind the radio seam. See docs/ctr2-tcp-proxy-design.md and docs/ctr2-usb-relay-design.md (RFC #6091).",
@@ -1706,6 +1772,12 @@
  "core/CtcssTones.h": {
   "tag": "universal",
   "note": "Canonical CTCSS tone vocabulary shared by operator controls and automation validation. Radio-family-neutral state and validation data.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
   "split": "",
   "confidence": "high"
  },

@@ -99,11 +99,43 @@ redefines its metadata. Receipt time is captured before queueing: monotonic time
 controls freshness; UTC remains the public observation timestamp. The daemon
 projection preserves the original age instead of restarting it at delivery.
 
+## Receive stream management
+
+The model submits the full set of owned panadapter and waterfall IDs through
+`IRadioBackend::syncReceiveDisplays`. A waterfall needs a current parent and
+a compatible owner. Flex retires removed IDs before admitting replacements.
+Within a session, an unchanged ID keeps its lease, partial frames and pending
+dBm transition. Starting another session clears the previous registrations
+and orphan history even without a disconnect. Only admitted IDs appear in
+diagnostics. Sync retries refused IDs, so each refusal increments `rejected`,
+including repeated attempts for the same ID.
+
+Removing a pan discards its pixel height and dBm calibration. After a change
+of owner or reconnect, the decoder uses 700 pixels until a height is available.
+If a configured pan returns without a height, the desktop requests its
+widget dimensions once through the normal resize path. The first valid height refreshes FFT scaling and smoothing even
+when it matches the previous owner's height.
+
+The decoder returns the dBm scale generation synchronously. A matching status
+echo can complete a pending request even when the model value is unchanged.
+An ownership change cancels a pending UI edit even if the range is unchanged.
+A reply or timeout cannot apply the prior edit to a replacement pan or session.
+Live buffer and packet-loss concealment changes run on the UDP worker under
+the current binding. Each new bind reloads the saved preferences.
+
+The automation bridge reads a local snapshot of registrations, recently seen
+orphan streams and the raw kernel buffer grant. The setup dialog converts the
+grant for display. Reset clears orphan observations while preserving the
+registration history needed to detect continued traffic. The radio inventory
+and its refresh command have independent sources. Demo reports its synthetic
+displays directly. A backend without diagnostics returns no snapshot.
+
 ## Diagnostics and compatibility
 
 A 250 ms worker snapshot preserves cumulative transport bytes, packets, VITA
-sequence errors and traffic-category counters. Endpoint and timing observations
-are retired with the session. It does not enter the TCP-ping/heartbeat path.
+sequence errors and traffic-category counters. Session end and a UDP bind
+retry clear endpoint and timing observations, even when the retry fails.
+The snapshot does not enter the TCP-ping/heartbeat path.
 The troubleshooting snapshot adds `network.receive_delivery` queue replacement,
 drop, rejection and current/peak byte counters. Those are application delivery
 statistics, never added to VITA loss or used to change adaptive FPS policy.
@@ -120,7 +152,10 @@ protocol implementation to that model.
 normalization, definition revision, retired producer leases and wake generations.
 `flex_receive_path_test` drives the production decoder on its worker without
 opening a radio transport, observes the owner-thread seam/model relays, and checks
-reentrant retirement, ID reuse, receipt age and telemetry/ping separation.
+reentrant retirement, ID reuse, admission refusal, calibration,
+orphan reset, receipt age and telemetry/ping separation.
+`flex_display_observation_test` exercises headless ownership changes.
+`radio_setup_no_transient_window_test` checks the setup dialog's live readback.
 `control_telemetry_test` covers receipt-aware daemon expiry. The focused tests
 join the normal full/sanitizer graph without expanding the frozen PR test gate.
 
