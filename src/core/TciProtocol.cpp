@@ -4,6 +4,7 @@
 #include "LogManager.h"
 #include "TciRoutingState.h"
 #include "TciTrxMap.h"
+#include "core/backends/ModelControlRequest.h"
 #include "core/backends/RadioCapabilities.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
@@ -33,6 +34,21 @@ int activeOutputVolumePercent(const RadioModel* model)
     return model ? model->activeOutputVolumePercent()
                  : AppSettings::instance()
                        .value(QStringLiteral("MasterVolume"), QStringLiteral("100")).toInt();
+}
+
+// The RIT/XIT offset the slice will hold. Limiting happens inside
+// setRit()/setXit(), so a repeated out-of-range offset gives the slice relay
+// nothing new to announce: the confirmation has to carry the limited value.
+int limitedTuningOffsetHz(const RadioModel* model, int hz)
+{
+    int limit = kIncrementalTuningMaxHz;
+    if (model) {
+        const auto dsp = model->backendCapabilities().receiveDspControl;
+        if (dsp && dsp->maximumRitOffsetHz > 0) {
+            limit = std::min(limit, dsp->maximumRitOffsetHz);
+        }
+    }
+    return std::clamp(hz, -limit, limit);
 }
 
 }  // namespace
@@ -1064,6 +1080,7 @@ QString TciProtocol::cmdRitOffset(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     int offset = 0;
     if (!argToInt(args, 1, offset)) return {};
+    offset = limitedTuningOffsetHz(m_model, offset);
     bool on = s->ritOn();
     QMetaObject::invokeMethod(s, [s, on, offset]() {
         s->setRit(on, offset);
@@ -1117,6 +1134,7 @@ QString TciProtocol::cmdXitOffset(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     int offset = 0;
     if (!argToInt(args, 1, offset)) return {};
+    offset = limitedTuningOffsetHz(m_model, offset);
     bool on = s->xitOn();
     QMetaObject::invokeMethod(s, [s, on, offset]() {
         s->setXit(on, offset);
@@ -1498,10 +1516,9 @@ QString TciProtocol::cmdMute(const QStringList& args, bool isSet)
     bool mute = false;
     if (!argToBool(args, 1, mute)) return {};
     auto* s = sliceForTrx(trx);
-    if (s) {
-        QMetaObject::invokeMethod(s, [s, mute]() { s->setAudioMute(mute); },
-                                  Qt::QueuedConnection);
-    }
+    if (!s) return {};
+    QMetaObject::invokeMethod(s, [s, mute]() { s->setAudioMute(mute); },
+                              Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("mute:%1,%2;")
                                 .arg(trx).arg(mute ? "true" : "false");
