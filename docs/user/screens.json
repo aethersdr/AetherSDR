@@ -2396,7 +2396,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Overview tab after a few minutes of running.",
-      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes."
+      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "network-diagnostics",
@@ -2970,7 +2972,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Threads tab: every thread with its CPU use.",
-      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads."
+      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "vfo-meter-selector",
