@@ -32,6 +32,8 @@ On the **AetherSDR 2027** theme, **View → VFO Flag Style** switches every VFO 
 | **Anchored Edge Glass** | Translucent obsidian with a luminous rail and soft inward glow along the edge touching the VFO tuning line (flips sides with the flag and shifts warm red while transmitting). |
 | **Adaptive Frost** | Clear Obsidian while compact, stepping to Frosted Obsidian whenever a tab or meter selector is open. |
 
+<img src="/img/vfo/flag-styles.png" width="940" alt="The same VFO flag at 14.225.000 in each style. Chrome Prism has a bright chrome rim, a dark recessed frequency well with glowing digits and a cyan edge. Clear Obsidian is see-through dark glass. Frosted Obsidian is denser and grainy. Anchored Edge Glass has a bright rail down its right edge. Adaptive Frost looks like Clear Obsidian, and like Frosted Obsidian with its DSP tab open." />
+
 ### Tuning indicator (CW and RTTY)
 
 In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only. While the **DUP+** or **DUP−** badge shows, the indicator is hidden: click the badge to set simplex and it returns.

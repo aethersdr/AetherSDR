@@ -435,11 +435,9 @@ QString ThemeManager::legacyDarkThemeName()
 QString ThemeManager::resolveThemeAlias(const QString& name) const
 {
     // Existing installs persisted "Default Dark" before the theme was renamed
-    // to "AetherSDR 2026". Map it transparently when no literal "Default Dark"
-    // file exists so upgrading users keep their exact 2026 appearance.
-    if (name == QLatin1String("Default Dark")
-        && !m_themePaths.contains(name)
-        && m_themePaths.contains(legacyDarkThemeName())) {
+    // to "AetherSDR 2026". The old name stays reserved (scanAvailableThemes), so
+    // upgrading users keep their exact 2026 appearance.
+    if (name == QLatin1String("Default Dark")) {
         return legacyDarkThemeName();
     }
     return name;
@@ -503,7 +501,7 @@ void ThemeManager::scanAvailableThemes()
             if (err.error != QJsonParseError::NoError || !doc.isObject()) continue;
             const QString name = doc.object().value("name").toString();
             if (name.isEmpty()) continue;
-            const auto existing = m_themePaths.constFind(name);
+            const auto existing = m_themePaths.constFind(resolveThemeAlias(name));
             if (existing != m_themePaths.constEnd()
                 && existing.value().startsWith(QStringLiteral(":/themes/"))) {
                 qCWarning(lcGui) << "ThemeManager: ignoring user-dir theme"

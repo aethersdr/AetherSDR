@@ -10,7 +10,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -85,7 +85,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -123,7 +123,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -4127,7 +4127,7 @@
       "cleanup": [
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         },
         {
@@ -5316,7 +5316,7 @@
         },
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         }
       ],

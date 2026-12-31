@@ -25,8 +25,7 @@ namespace AetherSDR {
 
 namespace {
 
-// The bar is dark in every theme, and so are these tokens' grounds. Dimmed
-// while the device the gear configures is offline.
+// Dimmed while the device the gear configures is offline.
 constexpr const char* kSettingsBtnStyle =
     "QPushButton { background: transparent; border: none; "
     "color: {{color.titlebar.applet.glyph}}; font-size: 13px; padding: 0px; } "

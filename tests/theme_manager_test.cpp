@@ -129,6 +129,13 @@ int main(int argc, char** argv)
                 QStandardPaths::GenericConfigLocation)
             + QStringLiteral("/AetherSDR");
         QDir(sandboxAppDir).removeRecursively();
+        // Older builds ignored a user theme with a built-in's name. "Default
+        // Dark" was one, so a leftover file must not take over after an upgrade.
+        QDir().mkpath(sandboxAppDir + QStringLiteral("/themes"));
+        QFile stale(sandboxAppDir + QStringLiteral("/themes/stale.json"));
+        if (stale.open(QIODevice::WriteOnly)) {
+            stale.write(R"({"name":"Default Dark","schemaVersion":1,"tokens":{}})");
+        }
     }
 
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
@@ -175,6 +182,8 @@ int main(int argc, char** argv)
     EXPECT_TRUE(themes.contains("Default Light"));
 
     // Legacy "Default Dark" alias maps cleanly to "AetherSDR 2026".
+    EXPECT_TRUE(!tm.availableThemes().contains(QStringLiteral("Default Dark")));
+    EXPECT_TRUE(tm.isBuiltInTheme(QStringLiteral("Default Dark")));
     EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
     EXPECT_EQ(tm.activeTheme(), QString("AetherSDR 2026"));
     EXPECT_EQ(tm.value("style.chrome"), QString("2026"));

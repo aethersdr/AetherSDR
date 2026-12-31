@@ -1282,7 +1282,7 @@ void TokenEditorWidget::onOkClicked()
 {
     if (m_currentToken.isEmpty() || !m_dirty) return;
 
-    // Built-in bundled themes ("Default Dark" / "Default Light") are
+    // Built-in bundled themes are
     // read-only — overwriting them would silently shadow the bundled
     // copy from the user dir.  Defer the commit, hand the dialog a
     // chance to run Save As, and let it call back into

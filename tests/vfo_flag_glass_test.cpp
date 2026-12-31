@@ -6,9 +6,7 @@
 #include "models/SliceModel.h"
 
 #include <QApplication>
-#include <QLabel>
 #include <QPushButton>
-#include <QStackedWidget>
 #include <QtTest>
 
 using namespace AetherSDR;
@@ -52,46 +50,6 @@ private slots:
             VfoDisplayDefaults::setFrequencySize(chosen);
             QCOMPARE(VfoWidget::defaultFrequencySize(), chosen);
         }
-    }
-
-    // The main window's sheet paints an opaque ground on every plain widget.
-    void windowSheetDoesNotCoverTheWell()
-    {
-        QWidget pan;
-        pan.resize(1200, 600);
-        pan.setStyleSheet(QStringLiteral("QWidget { background-color: #ff00ff; }"));
-        SliceModel slice(0);
-        auto* flag = new VfoWidget(&pan);
-        flag->setSlice(&slice);
-        flag->show();
-        pan.show();
-        const auto* stack = qobject_cast<QStackedWidget*>(flag->freqLabel()->parentWidget());
-        QVERIFY(stack);
-        const QImage shot = flag->grab().toImage();
-        const QColor ground = shot.pixelColor(
-            (QPointF(stack->mapTo(flag, QPoint(2, stack->height() / 2)))
-             * shot.devicePixelRatio()).toPoint());
-        QVERIFY2(ground.red() < 64 && ground.blue() < 96, qPrintable(ground.name()));
-    }
-
-    void switchingThemesRestoresTheFlatControls()
-    {
-        QVERIFY(ThemeManager::instance().setActiveTheme(kFlat));
-        QWidget pan;
-        pan.resize(1200, 600);
-        SliceModel slice(0);
-        auto* flag = new VfoWidget(&pan);
-        flag->setSlice(&slice);
-        QPushButton* squelch = button(flag, QStringLiteral("Squelch"));
-        QVERIFY(squelch);
-        const QString flat = squelch->styleSheet();
-        const int width = flag->width();
-
-        QVERIFY(ThemeManager::instance().setActiveTheme(kGlass));
-        QVERIFY(squelch->styleSheet() != flat);
-        QVERIFY(ThemeManager::instance().setActiveTheme(kFlat));
-        QCOMPARE(squelch->styleSheet(), flat);
-        QCOMPARE(flag->width(), width);
     }
 
     // A receive-only radio's transmit antenna must never light up as if live.

@@ -92,6 +92,7 @@ FramelessWindowTitleBar::FramelessWindowTitleBar(const QString& title, QWidget* 
         btn->setIconSize(QSize(13, 13));
         btn->setCursor(Qt::PointingHandCursor);
         btn->setToolTip(tip);
+        btn->setAccessibleName(tip);
         // Title-bar buttons must never become the dialog's default button, or
         // pressing Return in a text field would trigger them (on macOS this
         // minimized the window). Keep them out of the Return/Tab focus chain.

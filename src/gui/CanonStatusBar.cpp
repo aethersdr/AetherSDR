@@ -160,6 +160,9 @@ void CanonStatusBar::paintEvent(QPaintEvent* ev)
         || !qFuzzyCompare(m_backdropCache.devicePixelRatio(), dpr)
         || qAbs(spotX - m_backdropSpotlightX) > 1.0) {
         rebuildBackdrop();
+        if (!ev->rect().contains(rect())) {
+            update();  // the light moved along the whole bar, not just the dirty part
+        }
     }
 
     if (!m_backdropCache.isNull()) {

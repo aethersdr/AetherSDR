@@ -97,7 +97,7 @@ appends, so a snapshot carries it too.
 
 `static/img/screens/` holds screenshots captured by
 `tools/docs/capture_screenshots.py` from the steps in `screens.json`, each in
-a fresh settings profile with the default dark theme. Most are taken on a real
+a fresh settings profile with the AetherSDR 2026 theme. Most are taken on a real
 FlexRadio on 20 m, so they show real signals; shots tagged `"radio": "demo"`
 are shot against the demo simulator. Shots tagged `"offscreen": true` (popup
 menus, which need a focused window on Wayland, and a few others) run in a

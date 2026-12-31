@@ -242,12 +242,12 @@
               "background": "#ffffff"
             },
             "applet": {
-              "glyph":          "#c8d8e8",
-              "glyph.hover":    "#ffffff",
-              "glyph.disabled": "#5ac8d8e8",
-              "link.direct":    "#4dd87a",
-              "link.relayed":   "#ffb84d",
-              "link.offline":   "#ff8080"
+              "glyph":          "#3c546e",
+              "glyph.hover":    "#0f2436",
+              "glyph.disabled": "#5a3c546e",
+              "link.direct":    "#117a3c",
+              "link.relayed":   "#914d00",
+              "link.offline":   "#b31616"
             },
             "caption": {
               "glyph":       "{color.gray.100}",

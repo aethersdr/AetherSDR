@@ -965,6 +965,9 @@ void TitleBar::paintEvent(QPaintEvent* ev)
         || !qFuzzyCompare(m_backdropCache.devicePixelRatio(), dpr)
         || qAbs(tabX - m_backdropTabCenterX) > 2.0) {
         rebuildBackdrop();
+        if (!ev->rect().contains(rect())) {
+            update();  // the light moved along the whole bar, not just the dirty part
+        }
     }
 
     QPainter p(this);
@@ -1769,7 +1772,6 @@ void TitleBar::updateTxTimerText()
 
 void TitleBar::setOperatorTransmitting(bool active)
 {
-    setTransmitting(active);
     if (active) {
         if (m_txTimerRunning)
             return;   // duplicate rising edge — keep the in-progress timer
