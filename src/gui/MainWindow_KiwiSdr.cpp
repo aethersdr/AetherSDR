@@ -1085,19 +1085,25 @@ SliceModel* MainWindow::kiwiSdrDisplaySliceForPan(const QString& panId) const
         return nullptr;
     }
 
-    // Diversity pans have one visual source, and it follows the parent slice.
-    // If only the child is using Kiwi, keep the pan/FFT/waterfall on the
-    // parent's Flex source while the child contributes audio only.
+    // A diversity pan has one visual source, and it follows a parent slice.
+    // A pan can hold more than one pair: take the first parent using Kiwi.
+    // If only a child is using Kiwi, keep the pan/FFT/waterfall on the Flex
+    // source while the child contributes audio only.
+    bool hasDiversityParent = false;
     for (SliceModel* slice : m_radioModel.slices()) {
         if (!slice || slice->panId() != panId
             || !m_radioModel.sliceMayBelongToUs(slice->sliceId())
             || !slice->isDiversityParent()) {
             continue;
         }
-        return m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
-                   .isEmpty()
-            ? nullptr
-            : slice;
+        hasDiversityParent = true;
+        if (!m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
+                 .isEmpty()) {
+            return slice;
+        }
+    }
+    if (hasDiversityParent) {
+        return nullptr;
     }
 
     QVector<SliceModel*> candidates;
