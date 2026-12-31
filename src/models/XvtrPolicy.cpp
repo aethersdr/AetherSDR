@@ -112,6 +112,7 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
     // so take a valid one whose RF lies in the band-plan entry (#7662). With
     // several: the highest RF at or below the target, else the lowest setup
     // order, then index; an entry with no order sorts last (#7738).
+    // A transverter has no upper limit, so one picked may stop short of the target.
     if (const BandDef* band = bandPlanEntry(bandName)) {
         const auto reaches = [targetMhz](const Transverter& xvtr) {
             return targetMhz && xvtr.rfFreqMhz <= *targetMhz;
