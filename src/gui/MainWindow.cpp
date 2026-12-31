@@ -2635,6 +2635,11 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS

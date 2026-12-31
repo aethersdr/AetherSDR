@@ -19,6 +19,9 @@
 #include <QSharedMemory>
 #include <QStandardPaths>
 #include <QThread>
+#include <QFutureWatcher>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTimeZone>
 #include <QTimer>
 
@@ -80,17 +83,28 @@ public:
         }
         waiters().push_back({QPointer<QObject>(ctx), std::move(fn)});
     }
-    // At shutdown (the decoder's destructor): the jt9s still exiting get up to a second each, then are killed. This is
-    // the one wait on the GUI thread, made only as the program ends, like its other shutdown joins.
+    // The application event loop may have stopped. Hand the remaining process
+    // and its segment to the pool together so the final detach follows exit.
     static void finishAll()
     {
         while (!pending().empty()) {
-            QProcess* p = pending().front().proc;
-            if (p->state() != QProcess::NotRunning && !p->waitForFinished(1000)) {
-                p->kill();
-                p->waitForFinished(1000);
-            }
-            finish(p);
+            const Entry entry = pending().back();
+            pending().pop_back();
+            entry.proc->disconnect();
+            entry.proc->moveToThread(nullptr);
+            entry.shm->moveToThread(nullptr);
+            QThreadPool::globalInstance()->start([entry] {
+                QProcess* p = entry.proc;
+                p->moveToThread(QThread::currentThread());
+                entry.shm->moveToThread(QThread::currentThread());
+                std::unique_ptr<QProcess> process(p);
+                if (p->state() != QProcess::NotRunning && !p->waitForFinished(1000)) {
+                    p->kill();
+                    p->waitForFinished(1000);
+                }
+                process.reset();
+                release(entry.shm);
+            });
         }
     }
 
@@ -206,7 +220,9 @@ Ft8Jt9Decoder::~Ft8Jt9Decoder()
 {
     blockSignals(true);   // the receive model may be half gone
     stop();
-    Jt9Reaper::finishAll();
+    if (!QCoreApplication::instance() || QThread::currentThread()->loopLevel() == 0) {
+        Jt9Reaper::finishAll();
+    }
 }
 
 QString Ft8Jt9Decoder::defaultProgram() { return ft8PickJt9(ft8DefaultJt9Candidates()); }
@@ -220,7 +236,7 @@ Ft8MultithreadSettings Ft8Jt9Decoder::effectiveMultithread() const
 {
     Ft8MultithreadSettings mt = m_settings.multithread;
     // The stored "on" is kept in the settings and ignored here, not overwritten.
-    if (mt.enabled && !Ft8Jt9Version::detect(program()).supportsMultithread()) mt.enabled = false;
+    if (mt.enabled && !m_multithreadAvailable) mt.enabled = false;
     return mt;
 }
 
@@ -245,7 +261,7 @@ void Ft8Jt9Decoder::withLock(const std::function<void()>& fn)
 
 bool Ft8Jt9Decoder::start()
 {
-    if (m_running) return true;
+    if (m_running || m_startDeferred) { return true; }
     // An earlier run's jt9 is still exiting (normally ~10 ms; 3 s at most): start once it has, so the new block of
     // shared memory is never asked for while the old one is held. Nothing waits here.
     if (Jt9Reaper::busy()) {
@@ -264,8 +280,10 @@ bool Ft8Jt9Decoder::start()
         // Their jt9s need a moment to go (10 ms when idle); then letting go frees the memory.
         m_startDeferred = true;
         auto held = std::make_shared<decltype(dead)>(std::move(dead));
-        QTimer::singleShot(300, this, [this, held] {
+        const quint64 probe = ++m_probe;
+        QTimer::singleShot(300, this, [this, held, probe] {
             held->clear();
+            if (probe != m_probe) { return; }
             if (!m_startDeferred) return;   // stopped meanwhile
             m_startDeferred = false;
             start();
@@ -279,8 +297,26 @@ bool Ft8Jt9Decoder::start()
                               "WSJT-X website), or set its path in Settings, then close and reopen the window.").arg(jt9));
         return false;
     }
-    // Read the jt9's release now (cached), not in the middle of a slot. Only the releases checked are run.
-    const Ft8Jt9Version jt9Version = Ft8Jt9Version::detect(jt9);
+    m_startDeferred = true;
+    const quint64 probe = ++m_probe;
+    auto* watcher = new QFutureWatcher<Ft8Jt9Version>(this);
+    connect(watcher, &QFutureWatcher<Ft8Jt9Version>::finished, this, [this, watcher, probe, jt9] {
+        watcher->deleteLater();
+        if (probe != m_probe || !m_startDeferred) { return; }
+        m_startDeferred = false;
+        if (QFileInfo(program()).absoluteFilePath() != jt9) {
+            start();
+            return;
+        }
+        launch(jt9, watcher->result());
+    });
+    watcher->setFuture(QtConcurrent::run([jt9] { return Ft8Jt9Version::detect(jt9); }));
+    return true;
+}
+
+bool Ft8Jt9Decoder::launch(const QString& jt9, const Ft8Jt9Version& jt9Version)
+{
+    m_multithreadAvailable = jt9Version.supportsMultithread();
     if (!jt9Version.supported()) {
         const QString which = jt9Version.valid() ? tr("This jt9 is from WSJT-X %1").arg(jt9Version.text())
                                                  : tr("This jt9's WSJT-X version could not be read");
@@ -291,8 +327,8 @@ bool Ft8Jt9Decoder::start()
     }
     if (m_settings.multithread.enabled && !jt9Version.supportsMultithread()) {
         emit problem(jt9Version.valid()
-            ? tr("Multithreaded decoder off: this jt9 is WSJT-X %1 and needs 3.0.2 or later.").arg(jt9Version.text())
-            : tr("Multithreaded decoder off: this jt9's WSJT-X version is unknown and it needs 3.0.2 or later."));
+            ? tr("Multithreaded decoder off: this jt9 is WSJT-X %1 and needs 3.0.2.").arg(jt9Version.text())
+            : tr("Multithreaded decoder off: this jt9's WSJT-X version is unknown and it needs 3.0.2."));
     }
 
     // This run's key and folder: this process's id and a count of its runs (every decoder's), so nothing shares them.
@@ -334,12 +370,12 @@ bool Ft8Jt9Decoder::start()
         const QByteArray err = proc->readAllStandardError().trimmed();
         if (!err.isEmpty()) qCWarning(lcFt8).noquote() << "jt9 stderr:" << QString::fromLocal8Bit(err);
     });
-    connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus status) {
+    connect(proc, &QProcess::finished, this, [this, proc, jt9Version](int code, QProcess::ExitStatus status) {
         if (!m_running || m_proc.get() != proc) return;   // stop() asked for it, or an earlier run's
         qCWarning(lcFt8) << "jt9 exited" << code << status;
         readLines();   // what it said last
         if (!m_running || m_proc.get() != proc) return;   // a receiver of its last decodes stopped us
-        const QString release = Ft8Jt9Version::detect(proc->program()).text();
+        const QString release = jt9Version.text();
         const bool incompatible = m_incompatible;
         stop();
         if (incompatible) {
@@ -385,6 +421,7 @@ bool Ft8Jt9Decoder::start()
 
 void Ft8Jt9Decoder::stop()
 {
+    ++m_probe;
     m_startDeferred = false;   // a start waiting for an earlier jt9 is called off
     if (!m_running) return;
     m_running = false;

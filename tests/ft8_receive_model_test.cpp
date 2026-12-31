@@ -188,9 +188,10 @@ void versionGate()
         model.setConfig(cfg);
         QStringList said;
         QObject::connect(&model, &Ft8ReceiveModel::statusChanged, [&said](const QString& t) { said << t; });
-        const bool started = model.start();
+        check(model.start(), "version probe accepted asynchronously");
+        waitFor([&] { return said.join(QString()).contains(QLatin1String(c.says)); });
         const QString text = said.join(QLatin1Char('\n'));
-        check(!started && !model.isRunning() && text.contains(QLatin1String(c.says))
+        check(!model.isRunning() && text.contains(QLatin1String(c.says))
                   && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1 and 3.0.2"))
                   && text.contains(QLatin1String("official package")),
               qPrintable(QStringLiteral("version gate: %1 is refused, saying so").arg(QLatin1String(c.says))));

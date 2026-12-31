@@ -46,6 +46,9 @@ private:
     void finishStage();
     void readLines();
     QString program() const;
+    bool launch(const QString& jt9, const struct Ft8Jt9Version& version);
+    quint64 m_probe = 0;
+    bool m_multithreadAvailable = false;
 
     Ft8DecoderSettings m_settings;
 

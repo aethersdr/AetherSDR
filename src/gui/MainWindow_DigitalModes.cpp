@@ -288,6 +288,15 @@ void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
         return;
     }
 
+    const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
+    const double hz = mhz * 1.0e6;
+    if ((!mode.isEmpty() && !slice->modeList().isEmpty() && !slice->modeList().contains(mode))
+        || (mhz <= 54.0 && ((backendCaps.tuningMinHz > 0 && hz < backendCaps.tuningMinHz)
+                            || (backendCaps.tuningMaxHz > 0 && hz > backendCaps.tuningMaxHz)))) {
+        if (m_ft8Window) { m_ft8Window->showWarning(tr("Frequency or mode unavailable on this slice")); }
+        return;
+    }
+
     // As in tuneToNet(): a band above 54 MHz may be transverter-only, and an
     // AbsoluteJump skips the band-stack check that would refuse it (#3930).
     if (mhz > 54.0 || slice->frequency() > 54.0) {
@@ -295,7 +304,6 @@ void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
         const QString currentBand = BandSettings::bandForFrequency(slice->frequency());
         if (targetBand != currentBand) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
-            const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
             const auto admissibility = XvtrPolicy::evaluateBandTune(
                 backendCaps.radioBandStack.has_value(), targetBand, mhz,
                 backendCaps.tuningMinHz, backendCaps.tuningMaxHz, xvtrs,

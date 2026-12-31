@@ -40,7 +40,13 @@ public:
     QColor markerColor() const;
     // "%d dB" of the reading rounded to the nearest dB.
     static QString readingText(float pxDb);
-    QString readingText() const { return readingText(m_px); }
+    QString readingText() const
+    {
+        const QString db = readingText(m_px);
+        if (state() == Level::Clipping) { return tr("%1 CLIP").arg(db); }
+        if (state() == Level::TooLow) { return tr("%1 LOW").arg(db); }
+        return db;
+    }
 
     static constexpr float kMaxDb = 90.0f;
     static constexpr int kPeakCount = 10;

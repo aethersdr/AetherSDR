@@ -4,6 +4,10 @@
 #include "core/AppSettings.h"
 #include "core/DxccColorProvider.h"
 #include "gui/Ft8Window.h"
+#include "gui/Ft8InputMeter.h"
+#include <QComboBox>
+#include <QPushButton>
+#include <QTest>
 #include "models/BandSettings.h"
 #include "models/Ft8Decoder.h"
 #include "models/Ft8ReceiveModel.h"
@@ -93,6 +97,28 @@ int main(int argc, char** argv)
         settle();
         check(model.isRunning() && window.warningText().contains(QLatin1String("no active slice")),
               "the window decodes when it opens, and says that there is no slice");
+        auto* band = window.findChild<QComboBox*>(QStringLiteral("ft8BandCombo"));
+        auto* mode = window.findChild<QComboBox*>(QStringLiteral("ft8Mode"));
+        check(band && !band->accessibleName().isEmpty() && !band->isEnabled()
+              && !band->accessibleDescription().isEmpty(), "band explains why it is unavailable");
+        check(mode && !mode->accessibleName().isEmpty(), "mode has a name");
+        if (mode) {
+            const int before = mode->currentIndex();
+            QTest::keyClick(mode, Qt::Key_Down);
+            check(mode->currentIndex() == before, "closed selector ignores arrow keys");
+        }
+        window.showWarning(QStringLiteral("<b>sample</b>"));
+        auto* warning = window.findChild<QPushButton*>(QStringLiteral("ft8Warning"));
+        check(warning && warning->accessibleName() == QStringLiteral("<b>sample</b>")
+              && warning->toolTip().contains(QStringLiteral("&lt;b&gt;")), "warning escapes markup");
+        if (warning) { QTest::keyClick(warning, Qt::Key_Space); }
+        check(window.warningText().isEmpty(), "Space dismisses the warning");
+        Ft8InputMeter meter;
+        meter.setLevel(1, 1);
+        check(meter.readingText().contains(QStringLiteral("LOW")), "low input has text");
+        meter.setLevel(30, 90);
+        check(meter.readingText().contains(QStringLiteral("CLIP"))
+              && meter.accessibleDescription() == meter.readingText(), "clipping has accessible text");
         // QOpenGLWidget::resizeEvent needs a working GL context for the globe.
         if (qEnvironmentVariableIsSet("AETHERSDR_TEST_RADAR_GL")) {
             auto* globe = window.findChild<QCheckBox*>(QStringLiteral("ft8MapGlobe"));

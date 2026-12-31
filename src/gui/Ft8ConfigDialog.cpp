@@ -23,6 +23,8 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QFontDialog>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -73,6 +75,8 @@ QWidget* formRow(const QString& label, QWidget* field, QLabel* error = nullptr)
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     auto* l = new QLabel(label);
+    l->setBuddy(field);
+    field->setAccessibleName(label);
     l->setMinimumWidth(150);
     h->addWidget(l);
     h->addWidget(field);
@@ -141,6 +145,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     , m_gpsGrid(gpsGrid)
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
+    setAccessibleName(tr("FT8/FT4 Settings"));
     theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8ConfigDialogGeometry"));
     setReturnClicksDefault(false);   // Return in the search box must not press OK
@@ -366,6 +371,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     QGroupBox* program = makeGroup(tr("Decoder program"), &pv);
     m_jt9Path = new QLineEdit(m_result.decoder.jt9Path);
     m_jt9Path->setObjectName(QStringLiteral("ft8CfgJt9Path"));
+    m_jt9Path->setAccessibleName(tr("jt9 program"));
     m_jt9Path->setPlaceholderText(Ft8ReceiveModel::defaultJt9Path());
     auto* browse = plainButton(tr("Browse..."));
     browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
@@ -432,28 +438,27 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_mtHideDupes->setChecked(mt.hideDupes);
     mv->addWidget(m_mtHideDupes);
     mv->addWidget(hint(tr("WSJT-X uses these only with the multithreaded decoder, which needs the jt9 "
-                          "from WSJT-X 3.0.2 or later (3.0.0's fails live). Takes effect at the next slot.")));
+                          "from WSJT-X 3.0.2 (3.0.0's fails live). Takes effect at the next slot.")));
     // The jt9 in use: the typed path, else the platform default. Its WSJT-X release gates the group:
     // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
-    const auto syncMt = [this] {
-        QString jt9 = m_jt9Path->text().trimmed();
-        if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
-        const Ft8Jt9Version v = Ft8Jt9Version::detect(jt9);
+    const auto syncMt = [this](const Ft8Jt9Version& v) {
         const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
         m_jt9Version->setText(v.supported() ? release
                                             : tr("%1: not supported (use WSJT-X %2)").arg(release, Ft8Jt9Version::supportedText()));
         const bool allowed = v.supportsMultithread();
         const QString why = allowed ? QString()
-            : v.valid() ? tr("Needs WSJT-X 3.0.2 or later; this jt9 is %1").arg(v.text())
-                        : tr("Needs WSJT-X 3.0.2 or later; this jt9's version could not be read");
+            : v.valid() ? tr("Needs WSJT-X 3.0.2; this jt9 is %1").arg(v.text())
+                        : tr("Needs WSJT-X 3.0.2; this jt9's version could not be read");
         const bool on = m_mtEnabled->isChecked();
         m_mtEnabled->setEnabled(allowed);
         m_mtEnabled->setToolTip(why);
+        m_mtEnabled->setAccessibleDescription(why);
         for (QWidget* w : {static_cast<QWidget*>(m_mtThreads), static_cast<QWidget*>(m_mtCycles),
                            static_cast<QWidget*>(m_mtSensitivity), static_cast<QWidget*>(m_mtStart),
                            static_cast<QWidget*>(m_mtRxSens), static_cast<QWidget*>(m_mtWideDx),
                            static_cast<QWidget*>(m_mtHideDupes)}) {
             w->setEnabled(allowed && on);
+            w->setAccessibleDescription(allowed && !on ? tr("Enable multithreaded decoding first") : why);
             // m_mtStart carries its own explanation; keep it when the group is allowed.
             if (w != m_mtStart) w->setToolTip(why);
             else w->setToolTip(allowed ? tr("When jt9 decodes in the slot: 2-Stage at 11.8 and 14.1 s, "
@@ -461,9 +466,24 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                             "Late 14.4 s.") : why);
         }
     };
-    connect(m_mtEnabled, &QCheckBox::toggled, this, syncMt);
-    connect(m_jt9Path, &QLineEdit::textChanged, this, syncMt);
-    syncMt();
+    const auto probe = [this, syncMt] {
+        const QString input = m_jt9Path->text().trimmed();
+        const QString jt9 = input.isEmpty() ? Ft8ReceiveModel::defaultJt9Path() : input;
+        const QFileInfo file(jt9);
+        const QString name = file.fileName().toLower();
+        syncMt({});
+        if (!file.isFile() || (name != QLatin1String("jt9") && name != QLatin1String("jt9.exe"))) { return; }
+        auto* watcher = new QFutureWatcher<Ft8Jt9Version>(this);
+        connect(watcher, &QFutureWatcher<Ft8Jt9Version>::finished, this, [this, watcher, input, syncMt] {
+            watcher->deleteLater();
+            if (input == m_jt9Path->text().trimmed()) { syncMt(watcher->result()); }
+        });
+        watcher->setFuture(QtConcurrent::run([jt9] { return Ft8Jt9Version::detect(jt9); }));
+    };
+    connect(m_mtEnabled, &QCheckBox::toggled, this, probe);
+    connect(m_jt9Path, &QLineEdit::editingFinished, this, probe);
+    connect(browse, &QPushButton::clicked, this, probe);
+    probe();
 
     QList<QWidget*> parts = {decode, program, freq, display, multi};
     return scrollPage(parts);
@@ -553,6 +573,7 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     align->setChecked(true);
     align->setEnabled(false);
     align->setToolTip(tr("Always: AetherSDR shows these in columns"));
+    align->setAccessibleDescription(align->toolTip());
     av->addWidget(align);
     m_eraseOnBand = check("ft8CfgEraseOnBand", tr("Erase decodes after band change"), d.eraseOnBandChange,
                           tr("Erase Band activity and the RX/QSO pane when the band changes."));

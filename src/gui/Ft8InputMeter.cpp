@@ -3,6 +3,8 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8InputMeter.h"
 
+#include <QAccessible>
+
 #include "core/ThemeManager.h"
 
 #include <QFont>
@@ -45,10 +47,16 @@ Ft8InputMeter::Ft8InputMeter(QWidget* parent)
 
 void Ft8InputMeter::setLevel(float pxDb, float pxMaxDb)
 {
+    const Level previous = state();
     m_px = pxDb;
     m_pxMax = pxMaxDb;
     m_recent[size_t(m_next)] = pxDb;
     m_next = (m_next + 1) % kPeakCount;
+    if (state() != previous || accessibleDescription().isEmpty()) {
+        setAccessibleDescription(readingText());
+        QAccessibleValueChangeEvent event(this, readingText());
+        QAccessible::updateAccessibility(&event);
+    }
     m_smooth.setTarget(std::clamp(pxDb, 0.0f, kMaxDb) / kMaxDb);
     if (!isVisible()) {
         m_smooth.snapToTarget();
@@ -102,7 +110,7 @@ QSize Ft8InputMeter::sizeHint() const
 {
     QFont f = font();
     f.setPixelSize(11);
-    return {kBarWidth + 6 + QFontMetrics(f).horizontalAdvance(QStringLiteral("90 dB")),
+    return {kBarWidth + 6 + QFontMetrics(f).horizontalAdvance(tr("90 dB CLIP")),
             std::max(kBarHeight + 4, QFontMetrics(f).height())};
 }
 

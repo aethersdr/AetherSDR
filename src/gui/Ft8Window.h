@@ -50,6 +50,7 @@ public:
     ~Ft8Window() override;
 
     void refreshSlice();
+    void showWarning(const QString& text);
     // The header chip's whole text (empty: nothing to warn of).
     QString warningText() const;
     // Decoding starts when the window opens, unless it is running already.
@@ -75,8 +76,6 @@ private:
     QWidget* buildHeaderBar();
     void buildStationControls();
     QWidget* buildBottomStrip();
-    // A problem for the header's chip (and the log); an empty text clears it.
-    void showWarning(const QString& text);
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
                       const QList<QWidget*>& headerRight = {});
     // The two main splitters' positions, kept as the first pane's share of the whole (so a window of
@@ -217,6 +216,7 @@ private:
 
     QString m_myCall;                 // base call, for "to me" / "from me"
     double m_homeLat = 0, m_homeLon = 0;
+    QString m_homeGrid;
     bool m_haveHome = false;
 
     struct SlotHeader {

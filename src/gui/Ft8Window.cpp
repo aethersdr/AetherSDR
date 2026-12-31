@@ -37,6 +37,7 @@
 #include <QUrl>
 #include <QMenu>
 #include <QComboBox>
+#include <QKeyEvent>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -182,23 +183,26 @@ static void showAboutFt8(QWidget* window)
 
 // The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
 // notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
-class WsjtxCreditLabel : public QLabel {
+class WsjtxCreditButton : public QPushButton {
 public:
-    explicit WsjtxCreditLabel(QWidget* parent) : QLabel(QString::fromUtf8(Ft8WsjtxCredit::kShortCredit), parent)
+    explicit WsjtxCreditButton(QWidget* parent) : QPushButton(QString::fromUtf8(Ft8WsjtxCredit::kShortCredit), parent)
     {
         setObjectName(QStringLiteral("ft8WsjtxCredit"));
         setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        setFlat(true);
+        setAutoDefault(false);
         setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
         const QString notice = QString::fromLatin1(Ft8WsjtxCredit::kNotice);
         // Rich text, so the tooltip wraps instead of running one line across the screen.
         setToolTip(QStringLiteral("<qt>%1</qt>").arg(notice.toHtmlEscaped()));
         setAccessibleName(tr("WSJT-X copyright notice"));
         setAccessibleDescription(notice);
+        connect(this, &QPushButton::clicked, this, &WsjtxCreditButton::openNotice);
     }
 
-protected:
-    void mousePressEvent(QMouseEvent*) override
+private:
+    void openNotice()
     {
         // The style guide's message box, as the rest of the window is.
         auto* box = new CanonMessageBox(tr("WSJT-X copyright notice"), QString::fromLatin1(Ft8WsjtxCredit::kNotice), window());
@@ -212,19 +216,24 @@ protected:
 
 // The header's warning chip: one line, elided to the room there is, the whole text in its tooltip. A click
 // dismisses it. Hidden while there is nothing to say.
-class WarningChip : public QLabel {
+class WarningChip : public QPushButton {
 public:
-    explicit WarningChip(QWidget* parent) : QLabel(parent)
+    explicit WarningChip(QWidget* parent) : QPushButton(parent)
     {
         setObjectName(QStringLiteral("ft8Warning"));
-        setTextFormat(Qt::PlainText);
+        setFlat(true);
+        setAutoDefault(false);
+        connect(this, &QPushButton::clicked, this, [this] { setFullText(QString()); });
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
         hide();
     }
     void setFullText(const QString& text)
     {
         m_full = text;
+        setAccessibleName(text);
+        setAccessibleDescription(tr("Press Space to dismiss"));
         setToolTip(text.isEmpty() ? QString() : tr("<qt>%1<br>(click to dismiss)</qt>").arg(text.toHtmlEscaped()));
         setVisible(!text.isEmpty());
         elide();
@@ -232,26 +241,24 @@ public:
     const QString& fullText() const { return m_full; }
     // The whole text's width, rounded up from the font's fractional advance: a whole-pixel advance can be a fraction
     // short, and a chip that size cut a short warning ("My Call is not s…") with the header's room to spare beside it.
-    QSize sizeHint() const override { return {textWidth() + kPad, QLabel::sizeHint().height()}; }
-    QSize minimumSizeHint() const override { return {60, QLabel::sizeHint().height()}; }
+    QSize sizeHint() const override { return {textWidth() + kPad, QPushButton::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {60, QPushButton::sizeHint().height()}; }
 
 protected:
     void resizeEvent(QResizeEvent* event) override
     {
-        QLabel::resizeEvent(event);
+        QPushButton::resizeEvent(event);
         elide();
     }
     // The sheet's font comes with the polish, after the text may have been set.
     void changeEvent(QEvent* event) override
     {
-        QLabel::changeEvent(event);
+        QPushButton::changeEvent(event);
         if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
             updateGeometry();
             elide();
         }
     }
-    void mousePressEvent(QMouseEvent*) override { setFullText(QString()); }
-
 private:
     // The sheet's padding and the rounded ends, which the label's own width includes.
     static constexpr int kPad = 24;
@@ -260,7 +267,8 @@ private:
     {
         const int room = std::max(0, width() - kPad);
         // Whole whenever it fits; elidedText alone could still cut a text that fits by its fraction of a pixel.
-        setText(room >= textWidth() ? m_full : fontMetrics().elidedText(m_full, Qt::ElideRight, room));
+        QString visible = room >= textWidth() ? m_full : fontMetrics().elidedText(m_full, Qt::ElideRight, room);
+        setText(visible.replace(QLatin1Char('&'), QStringLiteral("&&")));
         updateGeometry();
     }
     QString m_full;
@@ -312,7 +320,7 @@ protected:
             return;
         }
         p.drawText(QRectF(0, 0, width(), height() - 9), Qt::AlignLeft | Qt::AlignVCenter,
-                   QObject::tr("Slot %1").arg(slot));
+                   m_running ? QObject::tr("Slot %1").arg(slot) : QObject::tr("Stopped"));
         p.drawText(QRectF(0, 0, width(), height() - 9), Qt::AlignRight | Qt::AlignVCenter,
                    QStringLiteral("%1 s").arg(s, 0, 'f', 1));
     }
@@ -418,8 +426,8 @@ QComboBox QAbstractItemView {
     outline: 0;
 }
 QSplitter::handle { background: transparent; }
-QLabel#ft8WsjtxCredit { color: {{color.canon.inkSoft}}; font-size: 11px; }
-QLabel#ft8Warning { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
+QPushButton#ft8WsjtxCredit { border: none; background: transparent; padding: 0px; color: {{color.canon.inkSoft}}; font-size: 11px; }
+QPushButton#ft8Warning { border: none; color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 )");
     });
@@ -549,6 +557,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 
     buildStationControls();
     root->addWidget(buildBottomStrip());
+    m_activity->viewport()->installEventFilter(this);
+    m_qso->viewport()->installEventFilter(this);
     m_activity->setAccessibleName(tr("FT8 Band activity"));
     m_qso->setAccessibleName(tr("FT8 RX/QSO"));
     m_waterfall->setObjectName(QStringLiteral("ft8Waterfall"));
@@ -615,6 +625,16 @@ void Ft8Window::startMonitoringAtOpen()
 
 bool Ft8Window::eventFilter(QObject* watched, QEvent* event)
 {
+    if ((watched == m_mode || watched == m_band) && event->type() == QEvent::KeyPress) {
+        auto* combo = static_cast<QComboBox*>(watched);
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if (ControlsLock::isLocked()) { return true; }
+        if (!combo->view()->isVisible() && (key == Qt::Key_Up || key == Qt::Key_Down
+            || key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Home || key == Qt::Key_End
+            || key == Qt::Key_PageUp || key == Qt::Key_PageDown)) {
+            return true;
+        }
+    }
     if (event->type() == QEvent::Resize && m_activity && m_qso) {
         for (QTableWidget* t : {m_activity, m_qso})
             if (watched == t->viewport()) fitMessageColumn(t);
@@ -643,7 +663,7 @@ QWidget* Ft8Window::buildHeaderBar()
     m_warning->setAccessibleName(tr("FT8 warning"));
     row->addWidget(m_warning);
     row->addStretch(1);
-    row->addWidget(new WsjtxCreditLabel(bar));   // right-justified, against the close button
+    row->addWidget(new WsjtxCreditButton(bar));   // right-justified, against the close button
     row->addSpacing(40);   // clear of the window's close button
     return bar;
 }
@@ -652,7 +672,9 @@ QWidget* Ft8Window::buildHeaderBar()
 void Ft8Window::buildStationControls()
 {
     // The band selector: tunes the slice and sets DIGU.
-    m_band = new QComboBox(bodyWidget());
+    m_band = new GuardedComboBox(bodyWidget());
+    m_band->setAccessibleName(tr("Working frequency"));
+    m_band->installEventFilter(this);
     m_band->setObjectName(QStringLiteral("ft8BandCombo"));
     m_band->setMinimumContentsLength(6);   // narrow: it must not widen the left grid
     m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -661,7 +683,9 @@ void Ft8Window::buildStationControls()
     m_band->setToolTip(bandTip);
     m_band->setProperty("baseTip", bandTip);   // updateBandOffList adds the off-list line
     connect(m_band, &QComboBox::currentIndexChanged, this, [this] { updateBandOffList(); });
-    m_mode = new QComboBox(bodyWidget());
+    m_mode = new GuardedComboBox(bodyWidget());
+    m_mode->setAccessibleName(tr("Decoder mode"));
+    m_mode->installEventFilter(this);
     m_mode->setObjectName(QStringLiteral("ft8Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
@@ -694,6 +718,7 @@ void Ft8Window::buildStationControls()
             const QString dir = m_model->outputDir();
             m_outputAction->setEnabled(!dir.isEmpty());
             m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir);
+            m_outputAction->setStatusTip(m_outputAction->toolTip());
         });
         menu->addSeparator();
         auto* about = menu->addAction(tr("About FT8/FT4..."), this, [this] { showAboutFt8(this); });
@@ -879,6 +904,7 @@ void Ft8Window::tick()
     syncBandCombo(s);
     m_waterfall->setBand(s ? BandSettings::bandForFrequency(s->frequency()) : QString());   // each slot's band label
     m_myCall = Ft8Message::baseCall(m_model->myCall());
+    if (m_homeGrid != m_model->myGrid()) { applyMyGrid(); }
     m_clock->update();
     if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
 }
@@ -886,6 +912,7 @@ void Ft8Window::tick()
 void Ft8Window::applyMyGrid()
 {
     const QString grid = m_model->myGrid();
+    m_homeGrid = grid;
     m_haveHome = MaidenheadLocator::toLatLon(grid, m_homeLat, m_homeLon);
     if (m_haveHome) {
         m_map->setHomePosition(m_homeLat, m_homeLon, m_model->myCall());
@@ -925,7 +952,7 @@ void Ft8Window::onModeActivated(int)
 bool Ft8Window::switchMode(const QString& name)
 {
     if (name == m_model->config().decoder.mode) return true;
-    if (m_model->isTransmitting()) {   // WSJT-X disables the Mode menu while transmitting
+    if (ControlsLock::isLocked() || m_model->isTransmitting()) {   // WSJT-X disables the Mode menu while transmitting
         m_mode->setCurrentText(m_model->config().decoder.mode);
         return false;
     }
@@ -988,7 +1015,14 @@ void Ft8Window::rebuildBandCombo()
 // The entry the slice's dial is on, or "Other". Off while transmitting.
 void Ft8Window::syncBandCombo(SliceModel* slice)
 {
-    m_band->setEnabled(slice && !m_model->isTransmitting());
+    const QString reason = !slice ? tr("No active slice") : m_model->isTransmitting()
+        ? tr("Cannot tune while transmitting") : slice->isLocked() ? tr("Unlock the slice to tune")
+        : !slice->modeList().isEmpty() && !slice->modeList().contains(QStringLiteral("DIGU"))
+        ? tr("DIGU is unavailable on this slice") : QString();
+    m_band->setEnabled(reason.isEmpty());
+    m_band->setAccessibleDescription(reason);
+    if (!reason.isEmpty()) { m_band->setToolTip(reason); }
+    else if (m_band->toolTip() != m_band->property("baseTip").toString()) { updateBandOffList(); }
     if (m_band->view()->isVisible()) return;   // the operator is choosing
     int entry = -1;
     if (slice) {
@@ -1016,6 +1050,7 @@ void Ft8Window::updateBandOffList()
         m_band->style()->polish(m_band);
         m_band->update();
     }
+    if (!m_band->isEnabled()) { return; }
     const QString baseTip = m_band->property("baseTip").toString();
     m_band->setToolTip(off ? baseTip + QLatin1Char('\n')
                                  + tr("The dial is not on a frequency in the list (Settings, Frequencies)")
@@ -1028,7 +1063,7 @@ void Ft8Window::onBandActivated(int index)
     SliceModel* s = m_model->slice();
     const int entry = data.isValid() ? data.toInt() : -1;
     // Ignored while transmitting, and with no slice; the selector snaps back.
-    if (entry < 0 || entry >= m_bandEntries.size() || !s || m_model->isTransmitting()) {
+    if (ControlsLock::isLocked() || entry < 0 || entry >= m_bandEntries.size() || !s || m_model->isTransmitting()) {
         syncBandCombo(s);
         return;
     }
@@ -1128,6 +1163,7 @@ QFrame* Ft8Window::buildDisplayPanel()
         auto* c = new QCheckBox(QString::fromLatin1(name), ny);
         c->setEnabled(false);
         c->setToolTip(tr("Not yet in AetherSDR's FT8 tool"));
+        c->setAccessibleDescription(c->toolTip());
         grid->addWidget(c, n / 3, n % 3);
         ++n;
     }
@@ -1444,6 +1480,7 @@ void Ft8Window::refreshMap()
 void Ft8Window::onRunningChanged(bool running)
 {
     m_clock->setRunning(running);
+    m_clock->setStages(m_model->stageSeconds());
 }
 
 void Ft8Window::onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding)

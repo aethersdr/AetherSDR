@@ -15,6 +15,8 @@ platforms: ["Linux", "macOS", "Windows"]
 
 The **FT8/FT4** window decodes the active slice's audio and shows the stations in two lists, on a waterfall and on a map. It takes the audio straight from the radio, so it needs no virtual audio device and no CAT link. It can't transmit yet.
 
+Press Space on a focused warning to dismiss it. Decoder version checks run in the background.
+
 Decoding is done by `jt9`, the decoder of an installed WSJT-X; WSJT-X itself does not need to be running. The window follows WSJT-X 3.0.2's behavior wherever it can, and parts of it are derived from WSJT-X (see **File → About FT8/FT4...**).
 
 This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs on the radio itself.
@@ -45,11 +47,11 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 
 The window decodes whenever it is open, and stops when you close it.
 
-- Choose the band and the mode (**FT8** or **FT4**) at the bottom left. The band selector tunes the slice to the working frequency and sets DIGU. It reads **Other**, in red, when the dial is not on a frequency in the list. The list is on the **Frequencies** page of the settings.
+- Choose the band and the mode (**FT8** or **FT4**) at the bottom left. Selecting another slice moves decoding and tuning to that slice. The band selector tunes the active slice to the working frequency and sets DIGU. It reads **Other**, in red, when the dial is not on a frequency in the list. The list is on the **Frequencies** page of the settings.
 - **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset and those addressed to you.
 - The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it.
 - The map shows the stations that sent a grid. **Display** sets how long they stay, and the globe, paths and a dark map.
-- **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; red means that the peaks may clip.
+- **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; **LOW** indicates a weak signal and **CLIP** warns that peaks may clip.
 
 A slot is not decoded if its audio started more than a second late (half a second for FT4), if audio is missing in it, or if the radio transmitted during it.
 
