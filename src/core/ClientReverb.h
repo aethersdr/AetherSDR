@@ -1,10 +1,26 @@
 #pragma once
 
+#include "core/dsp/LiveSnapshot.h"
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <vector>
 
 namespace AetherSDR {
+
+// What the reverb did last, for a display: the level of the voice and of the
+// reverb as they are mixed, one pair every kHopMs, both channels together.
+struct ReverbLive {
+    static constexpr int kHopMs = 5;
+    static constexpr int kHops = 64;
+    struct Hop {
+        float voiceDb;
+        float reverbDb;
+    };
+    std::uint32_t hops{0};              // ever; the newest is at (hops - 1) % kHops
+    std::array<Hop, kHops> recent{};
+};
 
 // Client-side TX reverb (Freeverb): eight lowpass-feedback combs in parallel into
 // four series allpasses per channel, behind a pre-delay ring. L and R use matched
@@ -40,6 +56,15 @@ public:
     float inputPeakDb() const noexcept;
     float outputPeakDb() const noexcept;
     float wetRmsDb()   const noexcept;
+
+    // UI thread. When the first echo of a sound comes back, and how far apart
+    // the echoes after it are on average, at the present settings.
+    float firstEchoMs() const noexcept;
+    float echoSpacingMs() const noexcept;
+
+    // Any thread. Runs while the reverb is on. False before it first was, or
+    // if the writer was in the way.
+    bool readLive(ReverbLive& live) const noexcept { return m_live.read(live); }
 
     double sampleRate() const noexcept { return m_sampleRate; }
 
@@ -81,6 +106,7 @@ private:
     };
 
     void recacheIfDirty() noexcept;
+    void finishLiveHop() noexcept;
 
     // Reference comb + allpass lengths at 44.1 kHz (Jezar's original
     // public-domain Freeverb tunings).  Scaled by sampleRate/44100 in
@@ -114,6 +140,17 @@ private:
     int m_maxAllpassLen[kNumAllpasses]{};
 
     uint64_t m_lastVersion{0};
+
+    // Audio thread only, but for m_live's readers.
+    struct LiveHop {
+        float voiceSq{0.0f};
+        float reverbSq{0.0f};
+        int   filled{0};
+    };
+    LiveHop    m_liveHop;
+    int        m_liveHopFrames{1};
+    ReverbLive m_liveScratch{};
+    LiveSnapshot<ReverbLive> m_live;
 
     // Meters (UI-thread readable).
     std::atomic<float> m_inputPeakDb{-120.0f};

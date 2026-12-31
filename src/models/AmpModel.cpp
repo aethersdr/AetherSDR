@@ -61,7 +61,7 @@ void AmpModel::setDirectConnection(PgxlConnection* conn)
         // longer talking to. Zero watts is what we now know.
         m_directFwdWatts = 0.0f;
         m_directSwr = 1.0f;
-        emit directMetersChanged(m_directFwdWatts, m_directSwr);
+        emit directMetersChanged(m_directFwdWatts, m_directSwr, -1.0f);
         // The setup group is only knowable over this link, and writing it back
         // is only safe while the four values we would have to resend are
         // current. Both go with the connection.
@@ -145,7 +145,11 @@ void AmpModel::applyDirectStatus(const QMap<QString, QString>& kvs)
     // Emitted unconditionally when the fields are present, never gated on the
     // value having moved: a meter that settles on one number is still a live
     // meter, and suppressing the repeat is what freezes a gauge (#1530).
-    if (meters) emit directMetersChanged(m_directFwdWatts, m_directSwr);
+    if (meters) {
+        const auto peak = kvs.constFind(QStringLiteral("peakfwd"));
+        emit directMetersChanged(m_directFwdWatts, m_directSwr,
+                                 peak == kvs.cend() ? -1.0f : std::pow(10.0f, peak->toFloat() / 10.0f) / 1000.0f);
+    }
 
     // meffa and fanmode appear ONLY here, never in the `setup read` reply, and
     // a `setup` write has to send them back. Held for that, and for the panel.

@@ -22,6 +22,7 @@ public:
         FlexCommandTestAccess::inject(radio, &connection);
         radio.m_flexBackend = backend;
     }
+    static void serial(RadioModel& radio, const QString& serial) { radio.m_lastInfo.serial = serial; }
     static void release(RadioModel& radio) { FlexCommandTestAccess::inject(radio, nullptr); }
     static void status(RadioModel& radio, const QString& object, const QMap<QString, QString>& values)
     { radio.handleStatusForTest(object, values); }
@@ -31,6 +32,7 @@ public:
     static void settle(RadioModel& radio) { radio.settlePanCreations(); }
     static void newSession(RadioModel& radio) { ++radio.m_sessionGeneration; radio.settlePanCreations(); }
     static void disconnected(RadioModel& radio) { radio.onDisconnected(); }
+    static void connected(RadioModel& radio) { radio.onConnected(); }
     static void resetAudio(RadioModel& radio) { radio.resetAudioControls(); }
     static int pendingAudio(const RadioModel& radio) { return radio.m_audioPending.size(); }
     static void audioTransport(RadioModel& radio, RadioConnection& connection, FlexBackend& backend,
@@ -62,7 +64,8 @@ public:
     std::vector<Write> writes;
     std::function<void(const QString&)> onWrite;
     bool admit{true};
-    bool isConnected() const override { return true; }
+    bool connected{true};
+    bool isConnected() const override { return connected; }
     RecordingPanBackend()
     {
         setModelProvider([] { return QStringLiteral("FLEX-6700"); });

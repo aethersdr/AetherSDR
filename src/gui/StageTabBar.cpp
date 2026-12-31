@@ -19,8 +19,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <functional>
 
 namespace AetherSDR {
@@ -55,6 +57,9 @@ public:
     }
 
     static constexpr int kGripWidth = 12;
+    static constexpr int kDotRows = 4;
+    static constexpr qreal kDotStep = 4.0;
+    static constexpr qreal kDotRadius = 1.1;
 
 protected:
     bool event(QEvent* event) override
@@ -83,15 +88,12 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(ModemChrome::colour(ModemChrome::Colour::TextDim, this));
-        constexpr int kRows = 4;
-        constexpr qreal kStep = 4.0;
-        constexpr qreal kDot = 1.1;
-        const qreal spanY = (kRows - 1) * kStep;
-        const qreal x0 = width() / 2.0 - kStep / 2.0;
+        const qreal spanY = (kDotRows - 1) * kDotStep;
+        const qreal x0 = width() / 2.0 - kDotStep / 2.0;
         const qreal y0 = height() / 2.0 - spanY / 2.0;
-        for (int r = 0; r < kRows; ++r) {
+        for (int r = 0; r < kDotRows; ++r) {
             for (int c = 0; c < 2; ++c) {
-                p.drawEllipse(QPointF(x0 + c * kStep, y0 + r * kStep), kDot, kDot);
+                p.drawEllipse(QPointF(x0 + c * kDotStep, y0 + r * kDotStep), kDotRadius, kDotRadius);
             }
         }
         if (hasFocus()) {
@@ -185,6 +187,21 @@ QPushButton* makeStageTab(const QString& text)
     return b;
 }
 
+// A row as the chrome sheet draws it, and the lowest that still holds its text.
+constexpr int kRowHeight = 30;
+constexpr int kLowestRow = 16;
+constexpr int kFooterGap = 8;
+
+int tabFontPx(int rowHeight)
+{
+    return rowHeight < 20 ? 12 : 13;
+}
+
+int rowSpacing(int rowHeight)
+{
+    return rowHeight >= 27 ? 2 : rowHeight >= 20 ? 1 : 0;
+}
+
 } // namespace
 
 StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
@@ -200,9 +217,7 @@ StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
     // three points more is enough to push the minus sign out of a knob's 76 px
     // value editor. The column lives only in the canon windows (AetherRX,
     // AetherTX), so it wears the chrome's canon look.
-    applyCanonSheet(this, [] {
-        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
-    });
+    applyCanonSheet(this, [this] { return sheet(); });
     setFixedWidth(180);
     setAcceptDrops(true);
     installEventFilter(this);
@@ -214,6 +229,114 @@ StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
     m_group = new QButtonGroup(this);
     m_group->setExclusive(true);
     connect(m_group, &QButtonGroup::idClicked, this, &StageTabBar::stageSelected);
+}
+
+QString StageTabBar::sheet() const
+{
+    const QString chrome =
+        ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
+    if (m_rowHeight == 0 || m_rowHeight == kRowHeight) {
+        return chrome;
+    }
+    return chrome + QStringLiteral(
+        "QFrame QPushButton[chrome=\"tab\"] { min-height: %1px; padding-top: 0; "
+        "padding-bottom: 0; font-size: %2px; }")
+        .arg(m_rowHeight - 2).arg(tabFontPx(m_rowHeight));
+}
+
+void StageTabBar::fitRows(int entries)
+{
+    m_fitEntries = entries;
+    refitRows();
+}
+
+void StageTabBar::refitRows()
+{
+    if (m_fitEntries == 0) {
+        return;
+    }
+    int fixed = kFooterGap + m_rows->contentsMargins().top() + m_rows->contentsMargins().bottom();
+    for (const QWidget* w : m_footerWidgets) {
+        fixed += w->sizeHint().height();
+    }
+    int twoLined = 0;
+    for (const Row& r : m_stages) {
+        twoLined += r.note.isEmpty() ? 0 : 1;
+    }
+    const int entries = std::max(m_fitEntries, static_cast<int>(m_stages.size()));
+    const int rows = entries + m_toggleRows;
+    int row = kRowHeight;
+    for (; row > kLowestRow; --row) {
+        QFont text = font();
+        text.setPixelSize(tabFontPx(row));
+        const int twoLines = std::max(row, 2 * QFontMetrics(text).lineSpacing()
+                                                + (row == kRowHeight ? 10 : 2));
+        const int gaps = rows + static_cast<int>(m_footerWidgets.size());
+        if (fixed + (rows - twoLined) * row + twoLined * twoLines + gaps * rowSpacing(row)
+            <= height()) {
+            break;
+        }
+    }
+    if (row == m_rowHeight) {
+        return;
+    }
+    m_rowHeight = row;
+    m_rows->setSpacing(rowSpacing(row));
+    ThemeManager::instance().applyStyleSheet(this, sheet());
+    if (m_gear) {
+        m_gear->setFixedHeight(row);
+    }
+}
+
+void StageTabBar::resizeEvent(QResizeEvent* event)
+{
+    QFrame::resizeEvent(event);
+    refitRows();
+    update();
+}
+
+bool StageTabBar::event(QEvent* event)
+{
+    if (event->type() == QEvent::LayoutRequest) {
+        update();   // the bars follow the rows
+    }
+    return QFrame::event(event);
+}
+
+// Two bars in the columns of the grips' dots, joined at both ends, along each
+// run of rows that cannot be moved. A single such row has none.
+void StageTabBar::paintEvent(QPaintEvent* event)
+{
+    QFrame::paintEvent(event);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(ModemChrome::colour(ModemChrome::Colour::TextDim, this), 1.5));
+    const QWidget* first = nullptr;
+    const QWidget* last = nullptr;
+    const auto draw = [&] {
+        if (first != last) {
+            const qreal reach = (StageGrip::kDotRows - 1) * StageGrip::kDotStep / 2.0;
+            const auto middle = [this](const QWidget* pad) {
+                return QRectF(QPointF(pad->mapTo(this, QPoint())), QSizeF(pad->size())).center();
+            };
+            const QPointF top = middle(first) - QPointF(StageGrip::kDotStep / 2.0, reach);
+            const QPointF foot = middle(last) + QPointF(StageGrip::kDotStep / 2.0, reach);
+            p.drawRoundedRect(QRectF(top, foot), 1.5, 1.5);
+        }
+        first = last = nullptr;
+    };
+    for (int i = 0; i < m_rows->count(); ++i) {
+        const QWidget* row = m_rows->itemAt(i)->widget();
+        const auto stage = std::find_if(m_stages.cbegin(), m_stages.cend(),
+                                        [row](const Row& r) { return row && r.row == row; });
+        if (stage == m_stages.cend() || !stage->indent) {
+            draw();
+            continue;
+        }
+        first = first ? first : stage->indent;
+        last = stage->indent;
+    }
+    draw();
 }
 
 void StageTabBar::setHost(Host host)
@@ -287,6 +410,7 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
 
     m_rows->addWidget(row);
     m_stages.append(entry);
+    refitRows();
 }
 
 void StageTabBar::beginFooter()
@@ -311,6 +435,8 @@ void StageTabBar::addFooterWidget(QWidget* w)
     box->addWidget(pad);
     box->addWidget(w, 1);
     m_rows->addWidget(row);
+    m_footerWidgets.append(w);
+    refitRows();
 }
 
 QPushButton* StageTabBar::addFooterToggle(const QString& label, const QString& objectName,
@@ -350,6 +476,8 @@ QVector<QPushButton*> StageTabBar::addFooterToggleRow(const QVector<FooterToggle
     }
     m_rows->addWidget(row);
     m_lastToggleRow = rowBox;
+    ++m_toggleRows;
+    refitRows();
     return made;
 }
 
@@ -380,6 +508,7 @@ void StageTabBar::addFooterGearButton(const QString& accessibleName,
         "                    border-color: {{color.border.strong}}; }"));
     connect(button, &QPushButton::clicked, this, &StageTabBar::footerButtonClicked);
 
+    m_gear = button;
     if (m_lastToggleRow) {
         // Exactly as tall as the toggle it sits beside: the larger glyph
         // would otherwise push it a couple of pixels past the row.
@@ -423,12 +552,14 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
         r.note = note;
         auto* tab = qobject_cast<QPushButton*>(m_group->button(id));
         if (!tab) return;
+        // The box's own height would cap a row that has a second line.
+        if (r.check && !note.isEmpty()) r.row->layout()->setAlignment(r.check, Qt::AlignVCenter);
         tab->setText(note.isEmpty() ? r.label : r.label + QLatin1Char('\n') + note);
         // Dimmed, never hidden: the word says why, the tone only follows it.
         ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
             ? QStringLiteral("text-align: left;")
             : QStringLiteral("QPushButton { text-align: left; color: {{color.text.secondary}}; }"));
-        tab->setAccessibleDescription(reason);
+        tab->setAccessibleDescription(note.isEmpty() ? r.hint : reason);
         QAccessibleEvent tabEvent(tab, QAccessible::DescriptionChanged);
         QAccessible::updateAccessibility(&tabEvent);
         if (r.check) {
@@ -436,7 +567,27 @@ void StageTabBar::setStageNote(int id, const QString& note, const QString& reaso
             QAccessibleEvent boxEvent(r.check, QAccessible::DescriptionChanged);
             QAccessible::updateAccessibility(&boxEvent);
         }
+        refitRows();
         return;
+    }
+}
+
+void StageTabBar::setStageHint(int id, const QString& hint)
+{
+    for (Row& r : m_stages) {
+        if (r.id != id) continue;
+        r.hint = hint;
+        auto* tab = m_group->button(id);
+        if (!tab) return;
+        tab->setToolTip(hint);
+        if (r.note.isEmpty()) tab->setAccessibleDescription(hint);
+    }
+}
+
+void StageTabBar::setStageAvailable(int id, bool available)
+{
+    for (const Row& r : m_stages) {
+        if (r.id == id && r.check) r.check->setEnabled(available);
     }
 }
 

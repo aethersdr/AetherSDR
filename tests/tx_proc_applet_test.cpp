@@ -313,7 +313,7 @@ void writesThroughTheBackend()
               && applet.owners().tciVoice(F::Compressor) == O::Radio,
           "T-UI-5: nothing on in AetherTX: the radio runs what is wanted, for both sources");
     check(cessbChip->text() == QStringLiteral("Off"), "T-UI-5: CESSB is always Off on this branch");
-    applet.setAetherTxRunning(aetherTxRunningMask(true, 0, true, 0.0f, false));
+    applet.setAetherTxRunning(aetherTxRunningMask(true, {.enabled = true, .ratio = 3.0f}, false));
     check(applet.owners().mic(F::Compressor) == O::AetherTx
               && applet.owners().tciVoice(F::Compressor) == O::Radio
               && compChip->text() == QStringLiteral("AetherTX · TCI Radio")
@@ -497,6 +497,13 @@ void otherSurfaces()
               && reason->text() == QStringLiteral("In use by AetherTX: its Compressor is on.")
               && !reason->isHidden(),
           "T-UI-9: AetherTX owns it: the Source line says so in words, with the reason line");
+    phone.setAetherTxCompression(false, true);
+    check(reason->text() == QStringLiteral("In use by AetherTX: its AetherVoice is on.")
+              && !source->accessibleDescription().contains(QStringLiteral("Compressor")),
+          "T-UI-9: ... naming AetherVoice when that is the stage in use");
+    phone.setAetherTxCompression(true, true);
+    check(reason->text() == QStringLiteral("In use by AetherTX: its Compressor and AetherVoice are on."),
+          "T-UI-9: ... and both when both are");
     phone.setCompressorSource(O::Radio, true);
     check(source->accessibleDescription().startsWith(QStringLiteral("Radio")) && reason->isHidden(),
           "T-UI-9: the radio owns it: the status reads Radio");

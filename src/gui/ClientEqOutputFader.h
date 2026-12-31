@@ -69,11 +69,6 @@ private:
     void rebuildLabelLayout();
     void paintVertical(QPainter& p);
     void paintHorizontal(QPainter& p);
-    // A level in dB to its hole-local position in SmartMTR UNITS.
-    double posUnitsForDb(double db) const;
-    // Where the hole sits, in pixels, for the current size and font. Paint and
-    // the label layout both read it so the caps cannot drift off the meter.
-    QRectF holeRect() const;
     // Keep the "OUT" and value caps centred on the hole rather than on the
     // widget, which the ticks and labels above push them off.
     void centreCapsOnHole();
@@ -84,6 +79,15 @@ private:
     class QLabel* m_levelLabel{nullptr};
     class QLabel* m_endLabel{nullptr};   // the "OUT" cap
     Qt::Orientation m_orientation{Qt::Vertical};
+
+protected:
+    // What a subclass that paints for itself draws.
+
+    // A level in dB to its hole-local position in SmartMTR UNITS.
+    double posUnitsForDb(double db) const;
+    // Where the hole sits, in pixels, for the current size and font. Paint and
+    // the label layout both read it so the caps cannot drift off the meter.
+    QRectF holeRect() const;
 
     // Peak / trough sweep markers, the same tracker the VFO flag's meter uses.
     // Driven from setPeakLinear(), which the panel's FFT timer already calls at

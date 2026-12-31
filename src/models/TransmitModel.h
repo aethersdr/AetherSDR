@@ -376,6 +376,21 @@ public:
     // release directly); hardware PTT wired to the radio unkeys at the radio.
     void setTxOffDelayMs(int ms);
     [[nodiscard]] int txOffDelayMs() const { return m_txOffDelayMs; }
+    // How far behind the microphone the transmit audio runs, in ms, when a stage
+    // delays it; 0 when none does. Asked at each release of the operator's own
+    // PTT with a PC mic in a voice mode; the hold grows by it, so that the last
+    // word airs, and the mic is silent for it.
+    void setVoiceTailGetter(std::function<int()> tailMs) { m_voiceTailMs = std::move(tailMs); }
+    // Ends a hold that carries a stage's tail, and unkeys, before this returns.
+    // Called ahead of a command that would move the transmitter, and before
+    // another source keys. The operator's own TX off delay, without a tail, is
+    // left to run.
+    void finishVoiceTail();
+    // What the held transmission is on (slice, mode, band, inhibit), for the
+    // changes the radio reports. A hold with a tail ends on the next turn once
+    // this reads differently; txTargetMayHaveChanged() asks.
+    void setTxTargetGetter(std::function<QString()> target) { m_txTarget = std::move(target); }
+    void txTargetMayHaveChanged();
     [[nodiscard]] bool txOffDelayPending() const { return m_txOffDelayTimer != nullptr; }
     // PC mic only: true once the audio window has passed in a longer hold.
     [[nodiscard]] bool txOffDelayMicMuted() const { return m_txOffDelayMicMuted; }
@@ -703,6 +718,7 @@ private:
     void cancelPendingQuindarOff();
     void cancelPendingTxOffDelay();
     bool txOffDelayApplies() const;
+    int voiceTailMs() const;
     void cancelTxOffDelayMicTimer();
     void setTxOffDelayMicMuted(bool muted);
     void continuePttOff(const PttRelease& release);
@@ -724,6 +740,11 @@ private:
     QTimer*                  m_pendingMoxOffTimer{nullptr};
     bool                     m_quindarOutroInFlight{false};
     int                      m_txOffDelayMs{0};
+    std::function<int()>     m_voiceTailMs;
+    std::function<QString()> m_txTarget;
+    QString                  m_heldTxTarget;
+    // Set exactly while the held release waits for a stage's tail.
+    std::optional<PttRelease> m_tailRelease;
     // Non-null exactly while a held release is waiting; invalidatePttRelease()
     // clears it, so a re-key, reset or stop always drops the pending unkey.
     QTimer*                  m_txOffDelayTimer{nullptr};
@@ -756,6 +777,11 @@ private:
     std::optional<int> m_driveCeilingPercent;
     double m_driveCeilingWatts{0.0};
     bool   m_tune{false};
+    // Selecting two tones just before TUNE makes the radio report its whole
+    // transmit state, still with tune=0. That report is held until the radio
+    // answers TUNE itself; unanswered, it counts.
+    QTimer* m_tuneAnswer{nullptr};
+    bool    m_tuneOffHeld{false};
     bool   m_mox{false};
     double m_transmitFreq{0.0};   // MHz — last reported "transmit freq=..."
     bool m_transmitting{false};
