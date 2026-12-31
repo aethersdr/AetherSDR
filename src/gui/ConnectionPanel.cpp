@@ -2155,9 +2155,15 @@ bool ConnectionPanel::automationConnectByIp(const QString& hostOrIp,
     if (!wantedFamily.isEmpty())
         setManualFamily(wantedFamily);
     if (wantedFamily == QLatin1String(kFamilyHl2)) {
-        // The port saved with this address, not the one shown for another.
-        m_manualHl2PortSpin->setValue(
-            hl2PortFromProfile(loadRoutedProfiles().value(normalizeManualIp(target)).toObject()));
+        // The port saved with this address, not the one shown for another. The
+        // routed profile holds one family per host; fall back to the saved HL2
+        // connection when another family was last used there.
+        const QString host = normalizeManualIp(target);
+        QJsonObject profile = loadRoutedProfiles().value(host).toObject();
+        if (!profile.contains("hl2")) {
+            profile = savedManualPath(host, QString::fromLatin1(kFamilyHl2)).value("route").toObject();
+        }
+        m_manualHl2PortSpin->setValue(hl2PortFromProfile(profile));
     }
     if (wantedFamily == QLatin1String(kFamilyRtl)) {
         // Not whatever port the page last showed for another server.
@@ -5756,6 +5762,10 @@ void ConnectionPanel::restoreWorkspaceManual(const QJsonObject& path)
     // connection rather than from whichever saved one shares its host.
     const QJsonObject rtl = path.value("route").toObject().value("rtl").toObject();
     if (!rtl.isEmpty()) { selectRtlServerSettings(withLastRtlRate(path.value("host").toString(), rtl)); }
+    // Likewise one host can relay several HL2s, each on its own port.
+    if (path.value("family").toString() == QLatin1String(kFamilyHl2)) {
+        m_manualHl2PortSpin->setValue(hl2PortFromProfile(path.value("route").toObject()));
+    }
     updateManualFamilyHints();
     const int civIndex = m_manualIcomCivCombo->findData(path.value("civ").toString());
     if (civIndex >= 0) { m_manualIcomCivCombo->setCurrentIndex(civIndex); }
