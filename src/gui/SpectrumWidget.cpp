@@ -13396,6 +13396,14 @@ bool SpectrumWidget::eventFilter(QObject* watched, QEvent* event)
         return true;
     }
 
+    // The passband is left out under each flag, so a flag that changes size or
+    // visibility needs a frame that redraws it.
+    if ((event->type() == QEvent::Resize || event->type() == QEvent::Show
+         || event->type() == QEvent::Hide)
+        && qobject_cast<VfoWidget*>(widget)) {
+        update();
+    }
+
     bool vfoDescendant = false;
     for (QWidget* current = widget; current && current != this;
          current = current->parentWidget()) {
@@ -18106,6 +18114,22 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
 // or pan/zoom (#3617).
 void SpectrumWidget::repositionVfoFlags(const QRect& specRect)
 {
+    placeVfoFlags(specRect);
+
+    QVector<QRect> areas;
+    for (const VfoWidget* flag : std::as_const(m_vfoWidgets)) {
+        if (flag->isVisibleTo(this)) {
+            areas.append(flag->geometry());
+        }
+    }
+    if (areas != m_vfoFlagAreas) {
+        m_vfoFlagAreas = areas;
+        markFrequencyOverlayDirty("vfoFlagMoved");
+    }
+}
+
+void SpectrumWidget::placeVfoFlags(const QRect& specRect)
+{
     QVector<VfoPos> vfos;
     for (const SliceOverlay& so : m_sliceOverlays) {
         if (VfoWidget* flag = m_vfoWidgets.value(so.sliceId, nullptr)) {
@@ -20183,6 +20207,16 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
     const double startMhz = m_centerMhz - effectiveBandwidthMhz() / 2.0;
     const double endMhz   = m_centerMhz + effectiveBandwidthMhz() / 2.0;
 
+    // The flags are see-through glass. A passband under one would tint it and
+    // look painted on top, so passbands stop at the flags.
+    QPainterPath passbandArea;
+    passbandArea.addRect(QRectF(rect()));
+    for (const QRect& flag : std::as_const(m_vfoFlagAreas)) {
+        QPainterPath area;
+        area.addRoundedRect(QRectF(flag), 6.0, 6.0);
+        passbandArea -= area;
+    }
+
     // Draw inactive slices first, then active slice on top
     auto drawOne = [&](const SliceOverlay& so) {
         if (so.freqMhz < startMhz || so.freqMhz > endMhz) return;
@@ -20268,6 +20302,8 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
         // Default stays spectrum-only because the waterfall is a historical
         // record of received signals (#1270). The waterfall fill is opt-in.
         const QColor passbandFill(bandCol.red(), bandCol.green(), bandCol.blue(), 35);
+        p.save();
+        p.setClipPath(passbandArea, Qt::IntersectClip);
         p.fillRect(QRect(fX1, specRect.top(), fW, specRect.height()), passbandFill);
         if (m_extendedPassband && !wfRect.isEmpty()) {
             p.fillRect(QRect(fX1, wfRect.top(), fW, wfRect.height()), passbandFill);
@@ -20279,6 +20315,7 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
             p.drawLine(fX1, specRect.top(), fX1, specRect.bottom());
             p.drawLine(fX2, specRect.top(), fX2, specRect.bottom());
         }
+        p.restore();
 
         // ── RTTY: mark/space lines replace the VFO center line ───────────
         // For RTTY the RF frequency IS the mark (the radio applies the IF
