@@ -25,7 +25,9 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace AetherSDR {
 
@@ -180,6 +182,16 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
         b->setCheckable(true);
         widest(b, {tr("Run B"), tr("Run B \u2713"), QStringLiteral("\u25cf 0:00")});
     }
+    // These four are one set, and of one size.
+    const std::array results{m_runs[0], m_runs[1], m_report, m_clear};
+    QSize size;
+    for (QPushButton* b : results) {
+        size = size.expandedTo(b->sizeHint()).expandedTo(b->minimumSize());
+    }
+    for (QPushButton* b : results) {
+        b->setMinimumWidth(size.width());
+        b->setFixedHeight(size.height());
+    }
     // Empty while all is well: the picture speaks for itself.
     m_status = label(head, tr("Status"));
     m_status->setObjectName(QStringLiteral("txLinearityStatus"));
@@ -189,17 +201,16 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     if (compact) {
         auto* runs = new QHBoxLayout;
         runs->setSpacing(6);
-        for (QPushButton* b : {m_runs[0], m_runs[1], m_report, m_clear}) {
+        for (QPushButton* b : results) {
             runs->addWidget(b, 1);
         }
         col->addLayout(runs);
         buttons->addWidget(m_correction, 1);
         buttons->addWidget(m_run, 1);
     } else {
-        buttons->addWidget(m_runs[0]);
-        buttons->addWidget(m_runs[1]);
-        buttons->addWidget(m_report);
-        buttons->addWidget(m_clear);
+        for (QPushButton* b : results) {
+            buttons->addWidget(b);
+        }
         buttons->addStretch(1);
         buttons->addWidget(m_correction);
         buttons->addWidget(m_run);
@@ -252,8 +263,10 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     auto* col = new QVBoxLayout(foot);
     col->setContentsMargins(0, 2, 0, 0);
     col->setSpacing(4);
+    std::vector<QLabel*> names;
     const auto choice = [&](QBoxLayout* into, const QString& name, const QString& objectName, int stretch) {
-        auto* pair = new QHBoxLayout;
+        // Side by side they share one row, so that equal stretch is equal width.
+        QBoxLayout* const pair = stretch > 0 && !compact ? into : new QHBoxLayout;
         QLabel* text = label(foot, name);
         text->setText(name);
         text->setWordWrap(false);
@@ -263,9 +276,12 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
         combo->setObjectName(objectName);
         combo->setAccessibleName(name);
         text->setBuddy(combo);
+        names.push_back(text);
         pair->addWidget(text);
         pair->addWidget(combo, 1);
-        into->addLayout(pair, stretch);
+        if (pair != into) {
+            into->addLayout(pair, stretch);
+        }
         return combo;
     };
     const auto across = [&] {
@@ -282,8 +298,17 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     col->addLayout(power);
     // Where the radio transmits, and where its sample comes back in.
     auto* antennas = across();
-    m_outputChoice = choice(antennas, tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 2);
-    m_feedbackChoice = choice(antennas, tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 3);
+    m_outputChoice = choice(antennas, tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 1);
+    if (!compact) {
+        antennas->addSpacing(14);
+    }
+    m_feedbackChoice = choice(antennas, tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 1);
+    if (compact) {
+        // One above the other: the names take the same room.
+        const int room = std::max(names[1]->sizeHint().width(), names[2]->sizeHint().width());
+        names[1]->setMinimumWidth(room);
+        names[2]->setMinimumWidth(room);
+    }
     col->addLayout(antennas);
 
     connect(m_powerChoice, &QComboBox::activated, this, [this](int index) {

@@ -154,7 +154,7 @@ int main(int argc, char** argv)
         meter.resize(500, 24);
         TxLinearityModel::PowerReading reading{true, 100.0, 100.0, 100.0, 100.0};
         meter.setReading(reading, {});
-        check(meter.pillCount() > 200 && meter.lit() < 0.1, "a reading doesn't make the row jump");
+        check(meter.pillCount() > 100 && meter.lit() < 0.1, "a reading doesn't make the row jump");
         const auto runs = [&meter](double to) {
             bool smooth = true;
             const double way = std::abs(to - meter.lit());
@@ -277,6 +277,17 @@ int main(int argc, char** argv)
         before = b;
     }
     save(page, "runs-small");
+    const auto even = [](QWidget& view) {
+        const QSize size = find<QPushButton>(view, "txLinearityRunA")->size();
+        bool same = true;
+        for (const char* name : {"txLinearityRunB", "txLinearityReportButton", "txLinearityClear"}) {
+            const QSize other = find<QPushButton>(view, name)->size();
+            same = same && other.height() == size.height() && std::abs(other.width() - size.width()) <= 1;
+        }
+        return same && std::abs(find<QComboBox>(view, "txLinearityOutputChoice")->width()
+                                - find<QComboBox>(view, "txLinearityFeedbackChoice")->width()) <= 1;
+    };
+    check(even(page) && even(applet), "the four buttons are of one size, and so are the two lists");
     page.resize(760, 560);
     save(applet, "runs-applet");
     r.key(false);

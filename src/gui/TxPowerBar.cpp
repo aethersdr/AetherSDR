@@ -19,8 +19,8 @@ constexpr qint64 kPeakHoldMs = 2000;
 constexpr double kPullPerMs = 0.04;    // of the spring: nine tenths of the way in 0.1 s
 constexpr double kLongestStepMs = 20.0;
 constexpr double kNumberWidth = 78.0;
-constexpr double kPitch = 2.0;         // from pill to pill
-constexpr double kPill = 1.2;
+constexpr double kPitch = 4.0;         // from pill to pill
+constexpr double kPill = 2.4;
 constexpr std::array kScales{12.0, 25.0, 60.0, 120.0, 250.0, 600.0, 1200.0, 2000.0, 3000.0, 6000.0, 12000.0};
 
 double scaleFor(double watts)
@@ -194,7 +194,7 @@ void TxPowerBar::paintEvent(QPaintEvent*)
         const double pill = std::min(std::floor(share(m_peak) * pillCount()), pillCount() - 1.0);
         p.setPen(Qt::NoPen);
         p.setBrush(c.peak);
-        p.drawRoundedRect(QRectF(pill * kPitch - 0.5, 0.0, 2.0, height()), 1.0, 1.0);
+        p.drawRoundedRect(QRectF(pill * kPitch - 0.5, 0.0, 3.0, height()), 1.5, 1.5);
     }
 
     const double left = wide + 6.0;
