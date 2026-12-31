@@ -1095,3 +1095,20 @@ The license ships as Contents/Resources/OpenSSL-LICENSE.txt.
              Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
   License:   Apache-2.0
   Source:    https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
+
+
+47. SGP4 — satellite orbit model (ported code in-binary)
+-------------------------------------------------------------------------------
+The near-earth SGP4 in src/core/satcore/satcore.cpp (initOrbit, propagate) is a
+C++ port of sgp4init and sgp4 from the reference code that accompanies
+"Revisiting Spacetrack Report #3" (AIAA 2006-6753), with that code's names and
+its WGS-72 constants. The deep-space part is not ported. The element reading,
+look angles, Doppler and pass search in the same file are AetherSDR's.
+
+  Authors:   David A. Vallado, Paul Crawford, Richard Hujsak, T.S. Kelso
+  License:   None. CelesTrak's FAQ for the code says: "There is no license
+             associated with the code and you may use it for any purpose".
+             It asks for a citation in documentation and source, given here
+             and in satcore.cpp.
+  Source:    https://celestrak.org/publications/AIAA/2006-6753/
+             https://celestrak.org/publications/AIAA/2006-6753/faq.php

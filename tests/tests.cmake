@@ -4376,6 +4376,7 @@ add_executable(weather_radar_loading_test
     src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
     src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
     src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp)
 target_include_directories(weather_radar_loading_test PRIVATE src)
@@ -4398,6 +4399,7 @@ set(_weather_radar_loading_cases
         changingRegionsRetiresPreviousProduct
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
+        forecastHeatGlobeIsTheRightWayRound
         cityLightsFlatWrapAndOpacity
         flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
@@ -10052,6 +10054,18 @@ target_include_directories(receiver_slot_count_test PRIVATE src tests)
 target_link_libraries(receiver_slot_count_test PRIVATE
     aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME receiver_slot_count_test COMMAND receiver_slot_count_test)
+
+# Satellite passes and Doppler (RFC #8282): SGP4 against the published check
+# values, element files, the shipped list and the element cache. No socket: the
+# cache is exercised on a temporary folder and never fetches.
+add_executable(satellite_local_test
+    tests/satellite_local_test.cpp
+)
+target_include_directories(satellite_local_test PRIVATE src)
+target_compile_definitions(satellite_local_test PRIVATE
+    SATELLITES_JSON="${CMAKE_SOURCE_DIR}/resources/satellites.json")
+target_link_libraries(satellite_local_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME satellite_local_test COMMAND satellite_local_test)
 
 add_executable(health_applet_test
     tests/health_applet_test.cpp
@@ -15728,6 +15742,56 @@ target_include_directories(flex_slice_observation_test PRIVATE src tests)
 target_link_libraries(flex_slice_observation_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(flex_slice_observation_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_slice_observation_test COMMAND flex_slice_observation_test)
+# Path forecast engine against the Python reference; damaged weights are refused.
+# Fixtures: tools/path_forecast/make_test_fixture.py.
+add_executable(path_forecast_model_test
+    tests/path_forecast_model_test.cpp
+    src/core/PathForecast.cpp
+    src/core/PathForecastModel.cpp
+)
+target_include_directories(path_forecast_model_test PRIVATE src)
+target_link_libraries(path_forecast_model_test PRIVATE Qt6::Core Qt6::Test)
+target_compile_definitions(path_forecast_model_test PRIVATE
+    PATH_FORECAST_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/path_forecast")
+set_target_properties(path_forecast_model_test PROPERTIES AUTOMOC ON)
+add_test(NAME path_forecast_model_test COMMAND path_forecast_model_test)
+
+# Own-report history: bounds, bad input, restart, damaged and newer files, and
+# what it hands to the forecast.
+add_executable(path_report_store_test
+    tests/path_report_store_test.cpp
+    src/core/PathReportStore.cpp
+    src/core/SettingsDatabase.cpp
+    src/core/SettingsPaths.cpp
+)
+target_include_directories(path_report_store_test PRIVATE src tests)
+target_link_libraries(path_report_store_test PRIVATE aether_sqlite3 Qt6::Core Qt6::Test)
+set_target_properties(path_report_store_test PROPERTIES AUTOMOC ON)
+add_test(NAME path_report_store_test COMMAND path_report_store_test)
+
+# The opt-in collector: off by default, own signal only, choice persisted.
+add_executable(path_report_collector_test tests/path_report_collector_test.cpp)
+target_include_directories(path_report_collector_test PRIVATE src tests)
+target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
+
+# The history file's own thread: order, saving at the end, damaged files (NO sockets).
+add_executable(path_report_history_test tests/path_report_history_test.cpp)
+target_include_directories(path_report_history_test PRIVATE src)
+target_link_libraries(path_report_history_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_history_test COMMAND path_report_history_test)
+
+# What the map's forecast layer says and shows: words, solar fallback, places,
+# the weights file, shared settings, heat placement, and the table by keyboard.
+add_executable(path_forecast_view_test
+    tests/path_forecast_view_test.cpp
+    src/gui/PathForecastTable.cpp
+    src/gui/map/PathForecastHeat.cpp)
+target_include_directories(path_forecast_view_test PRIVATE src src/gui tests)
+target_link_libraries(path_forecast_view_test PRIVATE aethercore Qt6::Core Qt6::Gui
+    Qt6::Widgets Qt6::Concurrent Qt6::Test)
+add_test(NAME path_forecast_view_test COMMAND path_forecast_view_test)
+
 # M4 waveform/file-transfer admission, wire encoding and staged export validation.
 add_executable(file_transfer_control_test tests/file_transfer_control_test.cpp)
 target_include_directories(file_transfer_control_test PRIVATE src tests)

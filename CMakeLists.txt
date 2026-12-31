@@ -1439,7 +1439,18 @@ set(CORE_SOURCES
     src/core/EibiCodeMaps.cpp
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
+    src/core/PathForecast.cpp
+    src/core/PathForecastSettings.cpp
+    src/core/PathForecastView.cpp
+    src/core/PathForecastWeights.cpp
+    src/core/PathForecastModel.cpp
+    src/core/PathReportCollector.cpp
+    src/core/PathReportHistory.cpp
+    src/core/PathReportStore.cpp
     src/core/PropForecastClient.cpp
+    src/core/SatelliteLocal.cpp           # satellite passes and Doppler (RFC #8282)
+    src/core/SatelliteElementsStore.cpp   # public orbit-element cache
+    src/core/satcore/satcore.cpp          # SGP4, plain C++17
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
     src/core/MqttAntennaAlias.cpp
@@ -1719,6 +1730,7 @@ set(MODEL_SOURCES
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
+    src/models/PathForecastLayerModel.cpp
     src/models/CwxModel.cpp
     src/models/DvkModel.cpp
     src/models/VoiceKeyer.cpp
@@ -1785,10 +1797,16 @@ set(GUI_SOURCES
     src/gui/map/MapMarkerBatchItem.cpp
     src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp
+    src/gui/map/PathForecastHeat.cpp
+    src/gui/map/PathForecastPathItem.cpp
+    src/gui/map/PathForecastRoute.cpp
     src/gui/map/MapTerminatorItem.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp
     src/gui/map/WeatherRadarSource.cpp
     src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/PathForecastCaption.cpp
+    src/gui/PathForecastFeature.cpp
+    src/gui/PathForecastTable.cpp
     src/gui/PskReporterMapDialog.cpp
     src/gui/GpsLocationDialog.cpp
     src/gui/GpsSkyPlot.cpp
@@ -2432,6 +2450,13 @@ qt_add_resources(RESOURCES resources/resources.qrc resources/radar.qrc)
 # WDSP 2.00 is an engine-only dependency for raw-IQ radio backends. Its C API,
 # platform shims, and FFTW dependency remain private to aethercore.
 add_subdirectory(third_party/wdsp EXCLUDE_FROM_ALL)
+
+# Checked against a Python reference: a fused multiply-add can put an input on
+# the other side of a tree's threshold. MSVC's default (/fp:precise) has none.
+if(NOT MSVC)
+    set_source_files_properties(src/core/PathForecast.cpp
+        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 
 # aetherd RFC step 1: engine static library — src/core + src/models
 # plus the vendored C/C++ sources those engine files compile against

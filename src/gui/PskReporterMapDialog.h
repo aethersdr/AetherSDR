@@ -27,6 +27,8 @@ class PskReporterClient;
 class RadioModel;
 class TransmitModel;
 class WsprSpotFeed;
+class PathForecastFeature;
+class PathForecastLayerModel;
 struct PskReporterSpot;
 
 // AetherMap, the PSK Reporter reception map (Tools menu): a CanonWindow
@@ -42,11 +44,10 @@ public:
     // propForecast may be null; the band-conditions row is simply hidden
     // when no propagation client is available.
     // wsprFeed may be null: the WSPR receiver's decodes are then not shown.
-    explicit PskReporterMapDialog(AudioEngine* audioEngine,
-                                  RadioModel* radioModel,
-                                  PropForecastClient* propForecast = nullptr,
-                                  WsprSpotFeed* wsprFeed = nullptr,
-                                  QWidget* parent = nullptr);
+    // `pathForecast` must not be null.
+    PskReporterMapDialog(AudioEngine* audioEngine, RadioModel* radioModel,
+                         PropForecastClient* propForecast, WsprSpotFeed* wsprFeed,
+                         PathForecastLayerModel* pathForecast, QWidget* parent = nullptr);
     ~PskReporterMapDialog() override;
 
     // Every way the window closes ends here: the close button and the window
@@ -59,6 +60,8 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    void showHistoryStatus();
+    void confirmDeleteHistory();
     void rebuildMarkers();
     void updateHomeFromRadio();
     void onLookbackChanged(int index);
@@ -117,6 +120,11 @@ private:
     // The WSPR receiver on the radio: stations this station heard, as
     // reports, shown alongside PSK Reporter's.
     QPointer<WsprSpotFeed> m_wsprFeed;
+    QCheckBox* m_collectReportsCheck{nullptr};
+    QPushButton* m_deleteHistoryButton{nullptr};
+    QLabel* m_historyProblem{nullptr};
+    PathForecastFeature* m_pathForecast{nullptr};
+    QPointer<PathForecastLayerModel> m_forecastModel;
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};
     MapDisplayWidget*   m_mapView{nullptr};

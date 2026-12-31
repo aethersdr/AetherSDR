@@ -26,6 +26,10 @@ QString backupsDir();
 // Quarantined corrupt stores: <configDir>/settings-quarantine
 QString quarantineDir();
 
+// The path forecast's history of the operator's own reports:
+// <configDir>/path-reports.db (SQLite)
+QString pathReportsPath();
+
 } // namespace SettingsPaths
 
 } // namespace AetherSDR
