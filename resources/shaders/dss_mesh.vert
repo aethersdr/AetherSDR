@@ -55,6 +55,8 @@ layout(std140, binding = 0) uniform U {
     // a matching static_assert against DssRenderer::kRows; update both shaders
     // and the frame-age clamp below if that row count changes.
     vec4  rowFrames[104];     // FFT centre/bw, supplemental centre/bw; age order
+    // Smooth surface style (AetherSDR 2027): sheen rgb, a > 0.5 = enabled.
+    vec4  surfaceSheen;
 };
 
 // RGBA16F ring rows: RG = exact FFT dBm/coverage; BA = calibrated native
@@ -73,6 +75,8 @@ layout(location = 7) flat out float vOverlayLayer;
 // Distance to this row's silhouette in plot-width units. vFrequency can no
 // longer serve: past the plot edge it leaves [0,1] and reads as "outside".
 layout(location = 8) out float vSideDistance;
+layout(location = 9) out float vLight;    // smooth style: diffuse light, 1 = level
+layout(location = 10) out float vSheen;   // smooth style: glint strength 0..1
 
 vec4 sampleHistory(float texU, float sourceAge, float rows)
 {
@@ -154,6 +158,14 @@ vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
     return vec2(floorDbm, 0.0);
 }
 
+// Ridge height at a surface point as a fraction of the plot height.
+float surfaceHeightAt(float freqUnit, float sampleAge, float rows)
+{
+    float dbm = effectiveDbmAt(freqUnit, sampleAge, rows).x;
+    float strength = clamp((dbm - floorDbm) / max(rangeDb, 1.0), 0.0, 1.0);
+    return pow(strength, max(zCurve, 0.05)) * frontMaxRidgeFrac;
+}
+
 vec2 ridgeNdcAt(float freqUnit, float dbm, float geometryV)
 {
     float strengthLinear = clamp(
@@ -220,6 +232,18 @@ void main()
         sampleAge = sourceAge;
         geometryV = (sourceAge - remainingRows) / depthRows;
         vLayerAlpha = overlayLayer ? 1.0 : 0.0;
+    }
+
+    // Smooth style: an interior row is a ribbon of surface reaching to the next
+    // nearer row instead of a curtain hanging to the plot floor, so its lower
+    // edge IS that row's crest. Both edges keep their exact retained row and
+    // move together, so heights are still never interpolated in time. The
+    // fixed front and back rows stay curtains and close the surface.
+    bool smoothSurface = surfaceSheen.a > 0.5 && !ribbonOutline;
+    if (smoothSurface && !boundaryRow && edge > 0.5) {
+        sampleAge -= 1.0;
+        geometryV -= 1.0 / depthRows;
+        edge = 0.0;
     }
 
     // Sample texel CENTRES on both axes so Nearest filtering can't pick up the
@@ -315,4 +339,27 @@ void main()
     vBoundaryFade = clamp(validRows - sampleAge, 0.0, 1.0)
         * max(insideViewport, sampled.y);
     vOverlayLayer = overlayLayer ? 1.0 : 0.0;
+
+    // Light the crest from the upper left, slightly in front. Slopes come from
+    // the retained rows themselves, so the light travels with the surface.
+    vLight = 1.0;
+    vSheen = 0.0;
+    if (smoothSurface && edge < 0.5) {
+        float du = 3.0 / max(texCols - 1.0, 1.0);
+        float left = surfaceHeightAt(freqUnit - du, sampleAge, rows);
+        float right = surfaceHeightAt(freqUnit + du, sampleAge, rows);
+        float farther = surfaceHeightAt(freqUnit, sampleAge + 2.0, rows);
+        float center = sH * frontMaxRidgeFrac;
+        float aspect = max(plotHeightPx, 1.0) / max(plotWidthPx, 1.0);
+        // Compress the slopes: noise gets a gentle relief and the cliff beside
+        // a strong signal stays colored instead of falling into black.
+        float across = (left - right) * aspect / (2.0 * du);
+        float along = (center - farther) * 5.0;
+        vec3 normal = normalize(vec3(
+            across / (1.0 + abs(across)), 1.9, along / (1.0 + abs(along))));
+        const vec3 lightDir = vec3(-0.4650, 0.7750, 0.4280);
+        float level = 0.7750;
+        vLight = 1.0 + (dot(normal, lightDir) - level) * 1.1;
+        vSheen = pow(clamp(dot(normal, vec3(-0.5145, 0.7717, 0.3738)), 0.0, 1.0), 24.0);
+    }
 }

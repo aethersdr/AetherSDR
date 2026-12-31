@@ -932,6 +932,80 @@ double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
     return m_live->rowSupplementalBandwidthMhz[(m_head + age) % kRows];
 }
 
+void DssRenderer::setSmoothSurface(bool on)
+{
+    if (on != m_smoothSurface) {
+        m_smoothSurface = on;
+        m_dirty = true;
+    }
+}
+
+void DssRenderer::softenedRow(int age, float* out, bool supplemental) const
+{
+    if (!m_live || age < 0 || age >= m_count) {
+        return;
+    }
+    // Differences well below kSoftenDb are noise and average away; larger ones
+    // are signal and lose their weight. Nearly all the averaging runs along
+    // time: noise differs from row to row while a weak steady signal does not.
+    // Averaging across bins would flatten a one-bin signal into the floor.
+    constexpr float kSoftenDb = 5.0f;
+    constexpr int kOlderRows = 9;
+    constexpr int kReach = 1;
+    constexpr std::array<float, kOlderRows + 1> kRowWeight{
+        1.0f, 1.0f, 0.95f, 0.85f, 0.75f, 0.65f, 0.5f, 0.4f, 0.3f, 0.2f};
+    constexpr std::array<float, kReach + 1> kColWeight{1.0f, 0.15f};
+
+    const LiveStorage& live = *m_live;
+    const auto& values = supplemental ? live.rowSupplemental : live.rows;
+    const auto& coverage =
+        supplemental ? live.rowSupplementalCoverage : live.rowCoverage;
+    const auto& centers =
+        supplemental ? live.rowSupplementalCenterMhz : live.rowCenterMhz;
+    const auto& bandwidths =
+        supplemental ? live.rowSupplementalBandwidthMhz : live.rowBandwidthMhz;
+
+    const int ring = (m_head + age) % kRows;
+    std::array<int, kOlderRows + 1> rings{};
+    int rowsUsed = 0;
+    for (int n = 0; n <= kOlderRows && age + n < m_count; ++n) {
+        const int other = (m_head + age + n) % kRows;
+        // Bins of a row from another frequency frame are other frequencies.
+        if (n > 0 && (centers[other] != centers[ring]
+                      || bandwidths[other] != bandwidths[ring])) {
+            break;
+        }
+        rings[rowsUsed++] = other;
+    }
+
+    for (int c = 0; c < kCols; ++c) {
+        const float own = values[ring][c];
+        if (coverage[ring][c] == 0) {
+            out[c] = own;
+            continue;
+        }
+        float sum = 0.0f;
+        float total = 0.0f;
+        const int first = std::max(0, c - kReach);
+        const int last = std::min(kCols - 1, c + kReach);
+        for (int n = 0; n < rowsUsed; ++n) {
+            for (int k = first; k <= last; ++k) {
+                if (coverage[rings[n]][k] == 0) {
+                    continue;
+                }
+                const float d = values[rings[n]][k] - own;
+                const float r = d / kSoftenDb;
+                const float r2 = r * r;
+                const float w = kRowWeight[n] * kColWeight[std::abs(k - c)]
+                    / (1.0f + r2 * r2);
+                sum += w * d;
+                total += w;
+            }
+        }
+        out[c] = total > 0.0f ? own + sum / total : own;
+    }
+}
+
 const QImage& DssRenderer::image(const QSize& px, int scaleStripPx,
                                  float floorDbm, float rangeDb, float zCurve,
                                  const PaletteFn& palette,
@@ -1015,7 +1089,11 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
         const double maxRidge     = frontMaxRidge * rowWidthFrac;
         const double dim          = kMinDim + (1.0 - kMinDim) * (1.0 - depthFrac);
 
-        const auto& row = rowAt(age);
+        std::array<float, kCols> softened;
+        if (m_smoothSurface) {
+            softenedRow(age, softened.data());
+        }
+        const auto& row = m_smoothSurface ? softened : rowAt(age);
         const int ring = (m_head + age) % kRows;
         const auto& coverage = m_live->rowCoverage[ring];
         // Pass 1: geometry — noise-floor-anchored ridge heights, with the same
@@ -1053,6 +1131,10 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
                  << QPointF(pts[c].x(), bottomY);
             p.setBrush(cols[c]);
             p.drawPolygon(poly);
+        }
+
+        if (m_smoothSurface) {
+            continue;  // one continuous surface: no outline between rows
         }
 
         // Ridge line — bright per-amplitude rim, AA on for a crisp crest.

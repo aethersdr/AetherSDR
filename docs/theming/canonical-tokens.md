@@ -328,7 +328,7 @@ theme defines these tokens so custom themes derived from any base stay complete.
 
 | Token group | Role |
 |---|---|
-| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags and Canon light default meter faces; `"2026"` for classic flat chrome |
+| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags, a smooth lit 3D panadapter surface and Canon light default meter faces; `"2026"` for classic flat chrome |
 | `color.titlebar.gradientTop`, `.gradientBottom` | main title bar vertical obsidian backdrop gradient |
 | `color.titlebar.bloomBrand`, `.bloomTab`, `.bloomTx` | ambient radial blooms behind the brand mark, active radio tab, and while transmitting |
 | `color.titlebar.waveCore`, `.waveHalo`, `.waveTxCore`, `.waveTxHalo` | 5% dual-wave RF ribbon drifting in the title bar drag gutter (RX and TX) |

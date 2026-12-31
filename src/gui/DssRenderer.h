@@ -244,6 +244,17 @@ public:
                         const PaletteFn& palette, quint64 paletteToken,
                         const QColor& bgFill);
 
+    // Smooth surface style (AetherSDR 2027): softened rows, lit surface and no
+    // ridge outlines. Off keeps the stacked-trace look.
+    void setSmoothSurface(bool on);
+    bool smoothSurface() const { return m_smoothSurface; }
+
+    // One display row with its noise softened for the smooth style: out must
+    // hold kCols values. Only small differences are averaged, so a signal
+    // keeps its level and edges. It looks at the row itself and OLDER rows
+    // only, so a row never changes after it has been drawn once.
+    void softenedRow(int age, float* out, bool supplemental = false) const;
+
     void invalidate() { m_dirty = true; }
     bool hasData() const { return m_count > 0; }
     // Forget temporal filter inputs without discarding already-decoded dBm
@@ -385,6 +396,7 @@ private:
     int     m_head  = 0;         // index of the newest row
     int     m_count = 0;         // number of valid rows (0..kRows)
     bool    m_dirty = true;
+    bool m_smoothSurface{false};
     quint64 m_generation = 0;    // bumped on each rebuild
     quint64 m_rowGeneration = 0; // bumped whenever stored row contents change
 

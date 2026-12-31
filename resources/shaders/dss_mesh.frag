@@ -13,6 +13,8 @@ layout(location = 5) in float vLayerAlpha;
 layout(location = 6) in float vRibbonCoord;
 layout(location = 7) flat in float vOverlayLayer;
 layout(location = 8) in float vSideDistance;  // to the row silhouette, plot units
+layout(location = 9) in float vLight;
+layout(location = 10) in float vSheen;
 
 layout(std140, binding = 0) uniform U {
     float rowOffset;
@@ -45,6 +47,7 @@ layout(std140, binding = 0) uniform U {
     // Must match DssRenderer::kRows; SpectrumWidget enforces 104 with a
     // static_assert so a C++ row-count change cannot silently overrun this UBO.
     vec4  rowFrames[104];
+    vec4  surfaceSheen;   // smooth style: sheen rgb, a > 0.5 = enabled
 };
 
 layout(binding = 2) uniform sampler2D paletteLut;  // 256x1 RGBA8, floor(0)->peak(1)
@@ -143,6 +146,15 @@ void main()
     }
 
     vec3 c = texture(paletteLut, vec2(clamp(vLut, 0.0, 1.0), 0.5)).rgb;
+    if (surfaceSheen.a > 0.5) {
+        // Lit, continuous surface: the palette keeps its hue and the light
+        // only shapes it. The front face sinks into the plot background.
+        // Strong signals add a little light of their own.
+        float signal = smoothstep(0.35, 1.0, vLut);
+        c *= clamp(vLight, 0.55, 1.45) * (1.0 + 0.15 * signal);
+        c += surfaceSheen.rgb * (0.10 * vSheen * (0.35 + 0.65 * fade));
+        c = mix(c, bgFill.rgb, mix(0.80, 0.45, signal) * smoothstep(0.0, 1.0, vEdge));
+    }
     c = mix(c, bgFill.rgb, clamp(vDepth * haze, 0.0, 1.0));
     c = mix(bgFill.rgb, c, vBoundaryFade);
     c = applySliceShadow(c, shadowFade);

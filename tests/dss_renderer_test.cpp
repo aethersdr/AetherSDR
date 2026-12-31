@@ -4,6 +4,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -1024,10 +1025,117 @@ int testSurfaceProjection()
     return 0;
 }
 
+int testSmoothSurface()
+{
+    constexpr int kSignal = 300;
+    constexpr int kWeak = 500;
+    DssRenderer renderer;
+    quint32 seed = 1;
+    const auto push = [&](double centerMhz) {
+        QVector<float> bins(DssRenderer::kCols);
+        for (float& bin : bins) {
+            seed = seed * 1664525u + 1013904223u;
+            bin = -120.0f + static_cast<float>(seed >> 16) / 65536.0f * 6.0f;
+        }
+        for (int c = kSignal - 4; c <= kSignal + 4; ++c) {
+            bins[c] = -50.0f;
+        }
+        bins[kWeak] += 5.0f;
+        renderer.pushRowWithSupplemental(bins, centerMhz, 0.2, {}, 0.0, 0.0, true);
+    };
+    for (int i = 0; i < 60; ++i) {
+        push(14.1);
+    }
+
+    std::array<float, DssRenderer::kCols> soft;
+    renderer.softenedRow(0, soft.data());
+    const float* raw = renderer.rowDataRing(renderer.headRing());
+    double rawRough = 0.0;
+    double softRough = 0.0;
+    for (int c = 1; c < kSignal - 20; ++c) {
+        rawRough += std::abs(raw[c] - raw[c - 1]);
+        softRough += std::abs(soft[c] - soft[c - 1]);
+    }
+    if (softRough > rawRough * 0.6) {
+        return fail("smooth surface must calm the noise floor");
+    }
+    if (std::abs(soft[kSignal] - raw[kSignal]) > 0.1f
+        || std::abs(soft[kSignal + 4] - raw[kSignal + 4]) > 0.1f
+        || soft[kSignal + 6] > -110.0f) {
+        return fail("smooth surface must keep a signal's level and edges");
+    }
+
+    // A steady one-bin signal 5 dB over the noise must stay visible.
+    double weakLift = 0.0;
+    for (int age = 0; age < 48; ++age) {
+        std::array<float, DssRenderer::kCols> row;
+        renderer.softenedRow(age, row.data());
+        weakLift += (row[kWeak] + 117.0f) / 48.0;
+    }
+    if (weakLift < 3.5) {
+        return fail("smooth surface must not flatten a weak steady signal");
+    }
+
+    // A row that changed after it was drawn would bounce as it scrolls back.
+    push(14.1);
+    std::array<float, DssRenderer::kCols> later;
+    renderer.softenedRow(1, later.data());
+    if (later != soft) {
+        return fail("a softened row must not change when newer rows arrive");
+    }
+
+    // The first row of a new frequency frame must not mix in the old frame.
+    DssRenderer alone;
+    push(14.2);
+    const float* newest = renderer.rowDataRing(renderer.headRing());
+    alone.pushRowWithSupplemental(
+        QVector<float>(newest, newest + DssRenderer::kCols),
+        14.2, 0.2, {}, 0.0, 0.0, true);
+    std::array<float, DssRenderer::kCols> expected;
+    alone.softenedRow(0, expected.data());
+    renderer.softenedRow(0, soft.data());
+    if (soft != expected) {
+        return fail("softening must not mix rows from different frequency frames");
+    }
+    return 0;
+}
+
+int testSmoothSurfaceHasNoRidgeOutline()
+{
+    // One flat palette color: without outlines nothing is drawn brighter than
+    // the palette, apart from the slope light.
+    DssRenderer renderer;
+    for (int i = 0; i < 20; ++i) {
+        renderer.pushRow(QVector<float>(DssRenderer::kCols, -100.0f), 14.1, 0.2);
+    }
+    const auto palette = [](float) { return qRgb(0, 60, 120); };
+    const auto brightest = [&]() {
+        const QImage& image = renderer.image(
+            QSize(400, 200), 0, -120.0f, 60.0f, 1.0f, palette, 1, QColor(0, 0, 0));
+        int blue = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                blue = std::max(blue, image.pixelColor(x, y).blue());
+            }
+        }
+        return blue;
+    };
+    if (brightest() <= 125) {
+        return fail("the stacked-trace style must keep its ridge outlines");
+    }
+    renderer.setSmoothSurface(true);
+    if (brightest() > 125) {
+        return fail("the smooth style must draw no ridge outline");
+    }
+    return 0;
+}
+
 } // namespace
 
 int main()
 {
+    if (int rc = testSmoothSurface(); rc != 0) { return rc; }
+    if (int rc = testSmoothSurfaceHasNoRidgeOutline(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }
     if (int rc = testFrequencyReprojection(); rc != 0) {

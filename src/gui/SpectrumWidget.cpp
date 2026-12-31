@@ -2704,10 +2704,12 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
             this, [this]() {
         m_wfTimeMarkerAtlasDirty = true;
         rebuildWfStopsCacheFromTheme();
+        refreshDssSurfaceStyle();
         recolorWaterfallViewport();
         markOverlayDirty("theme");
         update();
     });
+    refreshDssSurfaceStyle();
 
     // Phase 5 PR 3 — inspector coverage.  SpectrumWidget paints through
     // raw QPainter calls keyed off ThemeManager::instance().color(),
@@ -13969,6 +13971,7 @@ const QImage& SpectrumWidget::buildDssImage(const QSize& px,
         const float r = (colorRangeDb > 0.0f) ? colorRangeDb : 1.0f;
         return dssStrengthToRgb((dbm - floorDbm) / r);
     };
+    m_dss.setSmoothSurface(m_dssSmoothSurface);
     return m_dss.image(px, scaleStripPx, floorDbm, rangeDb, m_dssZCurve,
                        palette, dssPaletteToken(), m_bgFillColor);
 }
@@ -14028,6 +14031,18 @@ void SpectrumWidget::pushDssRowForWaterfallStream(bool kiwiStream,
     retainDssHistoryRow(dss, dssBins,
                         stampFrame.centerMhz, stampFrame.bandwidthMhz,
                         fallbackDbm);
+}
+
+void SpectrumWidget::refreshDssSurfaceStyle()
+{
+    const ThemeManager& theme = ThemeManager::instance();
+    m_dssSmoothSurface = theme.value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+    m_dssSheenColor = theme.color(
+        this, QStringLiteral("color.vfoFlag.lightHot"));
+    // Softened and exact rows share the height texture, so a style change has
+    // to send every row again.
+    resetDssUploadState();
 }
 
 void SpectrumWidget::resetDssUploadState()
@@ -16770,6 +16785,18 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             const int head = m_dss.headRing();
             const int valid = m_dss.rowCount();
             const quint64 rowGeneration = m_dss.rowGeneration();
+            std::array<float, DssRenderer::kCols> softRow;
+            std::array<float, DssRenderer::kCols> softSupplementalRow;
+            const auto dssUploadRow = [&](int ring, bool supplemental) {
+                const int age = (ring - head + rows) % rows;
+                if (!m_dssSmoothSurface || age >= valid) {
+                    return supplemental ? m_dss.rowSupplementalDataRing(ring)
+                                        : m_dss.rowDataRing(ring);
+                }
+                auto& soft = supplemental ? softSupplementalRow : softRow;
+                m_dss.softenedRow(age, soft.data(), supplemental);
+                return static_cast<const float*>(soft.data());
+            };
             // Catch-up upload: pushRow runs per FFT block (often faster than
             // vsync), so the ring head can advance by >1 between frames. Small
             // catch-ups upload only changed ring slots; large catch-ups refresh the
@@ -16796,10 +16823,10 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                     char* textureData = m_dssTextureScratch.data();
                     for (int ring = 0; ring < rows; ++ring) {
                         qfloat16* dst = reinterpret_cast<qfloat16*>(textureData + ring * rowBytes);
-                        const float* srcRow = m_dss.rowDataRing(ring);
+                        const float* srcRow = dssUploadRow(ring, false);
                         const quint8* coverage = m_dss.rowCoverageRing(ring);
                         const float* supplemental =
-                            m_dss.rowSupplementalDataRing(ring);
+                            dssUploadRow(ring, true);
                         const quint8* supplementalCoverage =
                             m_dss.rowSupplementalCoverageRing(ring);
                         for (int c = 0; c < cols; ++c) {
@@ -16827,10 +16854,10 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                         cols * kChannels * int(sizeof(qfloat16)));
                     for (int n = 0; n < newRows; ++n) {
                         const int ring = (head + n) % rows;  // head..head+newRows-1
-                        const float* srcRow = m_dss.rowDataRing(ring);
+                        const float* srcRow = dssUploadRow(ring, false);
                         const quint8* coverage = m_dss.rowCoverageRing(ring);
                         const float* supplemental =
-                            m_dss.rowSupplementalDataRing(ring);
+                            dssUploadRow(ring, true);
                         const quint8* supplementalCoverage =
                             m_dss.rowSupplementalCoverageRing(ring);
                         qfloat16* dst = reinterpret_cast<qfloat16*>(m_dssRowScratch.data());
@@ -17122,9 +17149,15 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
 
             static_assert(
-                kDssRowFramesOffset + DssRenderer::kRows * 4
+                kDssRowFramesOffset + DssRenderer::kRows * 4 + 4
                     == kDssMeshUboFloats,
-                "DSS row frames must fill the mesh UBO");
+                "DSS row frames and the surface style must fill the mesh UBO");
+            constexpr int kDssSheenOffset =
+                kDssRowFramesOffset + DssRenderer::kRows * 4;
+            ubo.at(kDssSheenOffset) = static_cast<float>(m_dssSheenColor.redF());
+            ubo.at(kDssSheenOffset + 1) = static_cast<float>(m_dssSheenColor.greenF());
+            ubo.at(kDssSheenOffset + 2) = static_cast<float>(m_dssSheenColor.blueF());
+            ubo.at(kDssSheenOffset + 3) = m_dssSmoothSurface ? 1.0f : 0.0f;
             if (m_dss.visibleRowCount() > 0 && m_dssMeshFillPipeline && m_dssMeshSrb) {
                 batch->updateDynamicBuffer(
                     m_dssMeshUbo, 0, sizeof(ubo), ubo.data());
@@ -17387,7 +17420,8 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 cb->draw(drawnRows * dssFillVerticesPerRow(), 1,
                          skippedRows * dssFillVerticesPerRow(), 0);
             }
-            dssMeshOutlineRows = drawnRows;
+            // The smooth style is one lit surface with no line between rows.
+            dssMeshOutlineRows = m_dssSmoothSurface ? 0 : drawnRows;
             dssMeshOutlineSkippedRows = skippedRows;
         }
     } else if (is3D && m_ovPipeline && m_dssSrb && m_dssTexW > 0) {

@@ -1869,6 +1869,7 @@ private:
                                       double frameBandwidthMhz = -1.0,
                                       bool updateLiveSurface = true);
     void resetDssUploadState();
+    void refreshDssSurfaceStyle();
     // Token folding the dbmToRgb() palette inputs so the 3DSS cache rebuilds
     // when the colour mapping (scheme/gain/floor) changes.
     quint64 dssPaletteToken() const;
@@ -2448,6 +2449,9 @@ private:
     bool    m_extendedPassband{false};
     bool    m_extendedTnf{false};
     bool    m_threeDSliceDepth{false};
+    // AetherSDR 2027: the 3D surface is smooth and lit, without ridge outlines.
+    bool    m_dssSmoothSurface{false};
+    QColor  m_dssSheenColor;
     bool    m_isFloating{false};
     bool    m_tuneGuideVisible{false};
     QTimer* m_tuneGuideTimer{nullptr};
@@ -2770,9 +2774,9 @@ private:
     // std140 UBO float count — must match dss_mesh.{vert,frag}'s U block AND the
     // ubo writer in renderGpuFrame(): 21 scalars padded out to a vec4 boundary,
     // bgFill, eight slice band descriptors, eight slice styles, shadow metadata,
-    // and one frequency-frame vec4 for every live-ring age.
+    // one frequency-frame vec4 for every live-ring age, and the surface sheen.
     static constexpr int kDssMeshUboFloats =
-        96 + DssRenderer::kRows * 4;
+        96 + DssRenderer::kRows * 4 + 4;
     static_assert(
         DssRenderer::kRows == 104,
         "dss_mesh.{vert,frag} declare rowFrames[104] and clamp frame ages "
