@@ -242,7 +242,7 @@ KNOWN_VENDOR_INCLUDE_BASELINE = {
     "src/gui/MainWindow_Wiring.cpp": ["KiwiSdrManager", "KiwiSdrProtocol"],
     "src/gui/MemoryDialog.cpp": ["MemoryCsvCompat"],
     "src/gui/ProfileImportExportDialog.h": ["ProfileTransfer"],
-    "src/gui/RadioSetupDialog.cpp": ["Hl2Discovery", "KiwiSdrManager", "PanadapterStream"],
+    "src/gui/RadioSetupDialog.cpp": ["Hl2Discovery", "KiwiSdrManager"],
     "src/gui/RxApplet.cpp": ["KiwiSdrManager", "KiwiSdrProtocol"],
     "src/gui/SMeterWidget.h": ["KiwiSdrProtocol"],
     "src/gui/SpectrumOverlayMenu.cpp": ["KiwiSdrManager"],

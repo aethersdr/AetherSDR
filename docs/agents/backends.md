@@ -283,6 +283,10 @@ to avoid waiting for display rendering. Demo alone connects directly to
 model relay. Client recording policy depends on whether the feed
 requires PC Audio, independently of which backend supplies the frames.
 
+Use the model's receive controls for display registration, decoder calibration,
+UDP buffer and concealment changes, and stream diagnostics. Only the backend
+owns the decoder and publishes the admitted IDs.
+
 Spectrum has one producer and one path: `spectrumFrameReady` is consumed by
 `RadioModel::onBackendSpectrumFrame` and re-emitted on the neutral `panFeed`
 path every backend renders. Do not draw it a second time at the seam.

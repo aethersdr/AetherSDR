@@ -33,7 +33,6 @@
 #include "core/backends/hl2/Hl2FreqCal.h"     // manual frequency calibration (Calibration page)
 #include "core/NetworkSettings.h"
 #include "core/TxOffDelaySettings.h"
-#include "core/backends/flex/PanadapterStream.h"
 #include "core/KiwiSdrManager.h"
 #include "KiwiPublicReceiverPicker.h"
 #include "core/LogManager.h"
@@ -2612,9 +2611,16 @@ QWidget* RadioSetupDialog::buildNetworkTab()
 
         auto* bufGrantedLabel = new QLabel;
         bufGrantedLabel->setObjectName(QStringLiteral("vitaReceiveBufferGranted"));
-        if (m_model && m_model->panStream()) {
-            bufGrantedLabel->setText(formatGrant(savedRequest,
-                m_model->panStream()->grantedReceiveBufferBytes()));
+        if (m_model) {
+            const auto refreshGrant = [this, bufGrantedLabel, formatGrant] {
+                const auto snapshot = m_model->receiveStreamDiagnostics();
+                bufGrantedLabel->setText(formatGrant(NetworkSettings::vitaReceiveBufferBytes(),
+                    snapshot ? snapshot->kernelReceiveBufferBytes : 0));
+            };
+            connect(m_model, &RadioModel::receiveBufferChanged, bufGrantedLabel, refreshGrant);
+            connect(m_model, &RadioModel::connectionStateChanged, bufGrantedLabel, refreshGrant);
+            connect(m_model, &RadioModel::backendRebuilt, bufGrantedLabel, refreshGrant);
+            refreshGrant();
         }
         m_vitaReceiveBufferStatus = bufGrantedLabel;
         grid->addWidget(bufGrantedLabel, 7, 1);
@@ -2624,22 +2630,10 @@ QWidget* RadioSetupDialog::buildNetworkTab()
             const int bytes = kRcvBufPresets[std::clamp(idx, 0, kRcvBufPresetCount - 1)];
             bufValLabel->setText(fmtBytes(bytes));
             AetherSDR::NetworkSettings::setVitaReceiveBufferBytes(bytes);
-            // Re-apply live on the network worker thread (the socket lives there).
-            if (m_model && m_model->panStream()) {
-                QMetaObject::invokeMethod(
-                    m_model->panStream(),
-                    [stream = m_model->panStream(), bytes]() {
-                        stream->setReceiveBufferSizeBytes(bytes);
-                    });
+            if (m_model) {
+                m_model->setReceiveBufferBytes(bytes);
             }
         });
-        // Live granted-size feedback (cross-thread → queued).
-        if (m_model && m_model->panStream()) {
-            connect(m_model->panStream(), &PanadapterStream::receiveBufferApplied, this,
-                    [bufGrantedLabel, formatGrant](int requested, int kernelBytes) {
-                bufGrantedLabel->setText(formatGrant(requested, kernelBytes));
-            });
-        }
 
         for (auto* lbl : group->findChildren<QLabel*>())
             if (!hasTone(lbl)) applyLabelStyle(lbl);
@@ -6264,16 +6258,8 @@ QWidget* RadioSetupDialog::buildAudioTab()
             auto& s = AppSettings::instance();
             s.setValue("AudioPacketLossConcealment", on ? "True" : "False");
             s.save();
-            // PanadapterStream lives on the network worker thread (#502);
-            // route the toggle through QueuedConnection so the atomic and
-            // map mutations happen on the owning thread.
-            if (m_model && m_model->panStream()) {
-                QMetaObject::invokeMethod(
-                    m_model->panStream(),
-                    [stream = m_model->panStream(), on]() {
-                        stream->setPacketLossConcealment(on);
-                    },
-                    Qt::QueuedConnection);
+            if (m_model) {
+                m_model->setReceiveConcealment(on);
             }
         });
         connectionBox->addWidget(plcCheck);
