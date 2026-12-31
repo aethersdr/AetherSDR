@@ -273,6 +273,23 @@ void damagedSettingsRestoreDefaults()
 // (vi) HL2, then a Flex, then an HL2 again in one process. The Flex's status
 // fills the model; one HL2 edit must not save those values over the saved
 // layout. Replays MainWindow's connect-edge order through the same policy.
+void mixedOwnership()
+{
+    EqualizerModel::State local;
+    local.rxBands[0] = 5;
+    check(local.hasLayout(false) && !local.hasLayout(true), "an RX edit cannot claim TX");
+    EqualizerModel::State remote;
+    remote.txEnabled = true;
+    remote.txBands[1] = -6;
+    remote.rxBands[0] = -4;
+    auto combined = remote;
+    combined.copyPath(local, false);
+    check(combined.rxBands == local.rxBands && combined.txBands == remote.txBands && combined.txEnabled,
+          "reload only the host path, retaining radio TX settings");
+    combined.copyPath(local, true);
+    check(combined == local, "saving a mixed layout preserves the stored host TX settings");
+}
+
 void flexSessionLeavesSavedLayout()
 {
     clearStored();
@@ -330,6 +347,7 @@ int main(int argc, char** argv)
     layoutIsDerived();
     untouchedWritesNothing();
     damagedSettingsRestoreDefaults();
+    mixedOwnership();
     flexSessionLeavesSavedLayout();
 
     if (g_failures == 0)

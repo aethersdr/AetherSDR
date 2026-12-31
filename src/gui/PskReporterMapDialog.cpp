@@ -1924,7 +1924,7 @@ bool PskReporterMapDialog::applyBeaconBand()
     }
 
     // The speech chain is deliberately NOT borrowed here — it is taken at the
-    // key, in reassertBeaconChannel(). See borrowBeaconSpeechChain().
+    // key, in reassertBeaconChannel(). See suspendWsprProcessing().
 
     // WSPR uses USB on every band; keep both passbands around the 1400–1600 Hz
     // offset. DIGU selects the TX sideband on every family (Flex slice mode;
@@ -2007,42 +2007,12 @@ bool PskReporterMapDialog::reassertBeaconChannel(QString* reason)
     if (!current()) { return false; }
     tx.setTxFilter(1200, 1800);
     if (!current()) { return false; }
-    borrowBeaconSpeechChain(tx);
-    return current();
-}
-
-// Switch off station audio processing that would misshape the 4-FSK frame
-// (speech processor, compander, TX EQ — station-wide on Flex, not bypassed by
-// DIGU; WSJT-X advises the same) and remember what restoreBorrowedTxState()
-// hands back. Done at KEY, not arm (arming can precede the key by 120 s, ~6 min
-// with deferrals), so the saved copy is the real state at key time and an armed
-// beacon leaves the station (including VOX) untouched.
-void PskReporterMapDialog::borrowBeaconSpeechChain(TransmitModel& tx)
-{
-    if (m_beaconTxChainSaved || m_radioModel == nullptr
-        || !m_radioModel->usesFlexCommandPlane()) {
-        return;
+    // Only borrow station processing at the slot, never while armed or deferred.
+    if (!m_radioModel->suspendWsprProcessing(m_beaconProcessing, current)) {
+        if (!self) { return false; }
+        return fail(tr("Station audio processing could not be suspended"));
     }
-    EqualizerModel& eq = m_radioModel->equalizerModel();
-    m_beaconPrevSpeechProc = tx.speechProcessorEnable();
-    m_beaconPrevCompander = tx.dexpOn();
-    m_beaconPrevVox = tx.voxEnable();
-    m_beaconPrevTxEq = eq.txEnabled();
-    m_beaconTxChainSaved = true;
-    const QPointer<PskReporterMapDialog> self(this);
-    const TxCoordinator::Request original = m_beaconRequest;
-    const auto current = [&] { return self && self->m_radioModel && original.valid()
-        && original.sameRequest(self->m_beaconRequest); };
-    if (m_beaconPrevSpeechProc) tx.setSpeechProcessorEnable(false);
-    if (!current()) { return; }
-    if (m_beaconPrevCompander) tx.setDexp(false);
-    if (!current()) { return; }
-    // VOX is not audio shaping — it is a second thing that can key and unkey
-    // the transmitter. Ours is a 111.6 s frame held by an explicit MOX, and a
-    // VOX release part-way through would truncate it.
-    if (m_beaconPrevVox) tx.setVoxEnable(false);
-    if (!current()) { return; }
-    if (m_beaconPrevTxEq) eq.setTxEnabled(false);
+    return current();
 }
 
 // Restore the station-wide TX state the beacon borrowed: the transmit
@@ -2052,30 +2022,16 @@ void PskReporterMapDialog::borrowBeaconSpeechChain(TransmitModel& tx)
 void PskReporterMapDialog::restoreBorrowedTxState(const TxCoordinator::Request& original)
 {
     const bool filter = std::exchange(m_beaconTxFilterSaved, false);
-    const bool chain = std::exchange(m_beaconTxChainSaved, false);
+    const auto processing = std::exchange(m_beaconProcessing, {});
     const int low = m_beaconPrevTxFilterLow;
     const int high = m_beaconPrevTxFilterHigh;
-    const bool speech = m_beaconPrevSpeechProc;
-    const bool compander = m_beaconPrevCompander;
-    const bool vox = m_beaconPrevVox;
-    const bool eq = m_beaconPrevTxEq;
     const QPointer<PskReporterMapDialog> self(this);
     const QPointer<RadioModel> radio = m_radioModel;
     const auto current = [&] { return self && radio && original.originalSessionCurrent(); };
     if (!current()) { return; }
     if (filter) { radio->transmitModel().setTxFilter(low, high); }
     if (!current()) { return; }
-    if (chain) {
-        // Only what was actually on gets switched back on, so a restore can
-        // never enable something the operator had off.
-        if (speech) { radio->transmitModel().setSpeechProcessorEnable(true); }
-        if (!current()) { return; }
-        if (compander) { radio->transmitModel().setDexp(true); }
-        if (!current()) { return; }
-        if (vox) { radio->transmitModel().setVoxEnable(true); }
-        if (!current()) { return; }
-        if (eq) { radio->equalizerModel().setTxEnabled(true); }
-    }
+    radio->restoreWsprProcessing(processing, current);
 }
 
 void PskReporterMapDialog::scheduleBeacon()
@@ -2341,7 +2297,7 @@ void PskReporterMapDialog::stopBeacon(const QString& status, BeaconStopOutcome o
         restoreBorrowedTxState(request);
     } else {
         m_beaconTxFilterSaved = false;
-        m_beaconTxChainSaved = false;
+        m_beaconProcessing = {};
     }
     if (!self) {
         return;

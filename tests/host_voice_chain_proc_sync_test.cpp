@@ -42,7 +42,7 @@ struct Chain {
     TransmitModel tx;
     ClientComp comp;
     bool hostModulates{true};    // a host-modulating backend is attached
-    bool owned{false};           // m_hostVoiceChainOwned
+    bool owned{false};           // m_hostCompressorOwned
     int appliedLevel{-1};        // m_procAppliedLevel
     bool movedWhileAway{false};  // m_procMovedWhileAway
     bool otherRadio{false};      // a radio that is not host-modulating is connected

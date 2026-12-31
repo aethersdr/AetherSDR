@@ -55,6 +55,7 @@
 #include "SliceRecreatePolicy.h"
 #include "TransmitInhibitPolicy.h"
 #include "HostCwTextEngine.h"
+#include "core/backends/CwTextRequest.h"
 #include "ModeVocabulary.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -2094,7 +2095,6 @@ QJsonObject RadioModel::automationInterlockProbe(const QString& source,
     QJsonArray snapshots;
     QJsonArray meterEdges;
     QJsonArray audioEdges;
-    QJsonArray commands;
     QJsonArray keyingIntents;
     bool audioGate = false;
     bool cwxActive = false;
@@ -2103,8 +2103,6 @@ QJsonObject RadioModel::automationInterlockProbe(const QString& source,
     TransmitModel transmit;
     QObject::connect(&transmit, &TransmitModel::transmittingChanged, &transmit,
                      [&](bool on) { meterEdges.append(on); });
-    QObject::connect(&transmit, &TransmitModel::commandReady, &transmit,
-                     [&](const QString& command) { commands.append(command); });
     QObject::connect(&transmit, &TransmitModel::moxCommandIssued, &transmit,
                      [&](bool on) { keyingIntents.append(QStringLiteral("mox:%1").arg(on)); });
     QObject::connect(&transmit, &TransmitModel::tuneCommandIssued, &transmit,
@@ -2136,7 +2134,8 @@ QJsonObject RadioModel::automationInterlockProbe(const QString& source,
         {QStringLiteral("source"), source}, {QStringLiteral("voxEnabled"), voxEnabled},
         {QStringLiteral("txOwnedByUs"), txOwnedByUs}, {QStringLiteral("snapshots"), snapshots},
         {QStringLiteral("transmittingEdges"), meterEdges}, {QStringLiteral("audioGateEdges"), audioEdges},
-        {QStringLiteral("commands"), commands}, {QStringLiteral("keyingIntents"), keyingIntents}};
+        // Keep the retired raw-command array in the bridge response.
+        {QStringLiteral("commands"), QJsonArray{}}, {QStringLiteral("keyingIntents"), keyingIntents}};
 }
 
 RadioModel::RadioModel(QObject* parent)
@@ -2646,7 +2645,7 @@ RadioModel::RadioModel(QObject* parent)
         emitKeyObjectionNotice(message, QStringLiteral("tuner-autotune"));
     });
     connect(&m_tunerModel, &TunerModel::autotuneRequested, this, [this](){
-        // TX interlock gate (was a commandReady string-sniff on "tgxl autotune").
+        // TX interlock gate.
         if (transmitStartBlockedByInhibit(QStringLiteral("tgxl-autotune")))
             return;
         if (!applyTuneInhibit()) {
@@ -5823,6 +5822,7 @@ bool RadioModel::refuseKeyWithInterlock(const QString& message, const QString& k
 
 void RadioModel::applyBackendTransmitDelta(const TransmitDelta& delta)
 {
+    const RadioControlSession sourceSession = controlSession();
     const TxCoordinator::Operation operation = m_txOperation;
     const TxCoordinator::Intent atuIntent = m_atuCommandIntent;
     const quint64 atuEpoch = m_atuCommandEpoch;
@@ -5865,8 +5865,12 @@ void RadioModel::applyBackendTransmitDelta(const TransmitDelta& delta)
             endLocalTxActivity(atuIntent);
         }
     }
-    if (delta.cwSpeed && !usesFlexCommandPlane()) {
-        m_cwxModel.adoptSpeed(*delta.cwSpeed);
+    if (delta.cwSpeed && controlSessionCurrent(sourceSession)) {
+        // Only a text keyer with its own speed control has independent WPM.
+        const auto text = backendCapabilities().cwTextControl;
+        if (!text || !text->supports(CwTextRequest::Field::Speed)) {
+            m_cwxModel.adoptSpeed(*delta.cwSpeed);
+        }
     }
 }
 
@@ -11708,6 +11712,16 @@ void RadioModel::dispatchTransmitControl(const TransmitControlRequest& request)
     answerUnsentDax.dismiss();  // the backend, or the fallback below, answers now
     const ReceiveDispatch result = backend->requestTransmitControl(request, tuneContext);
     if (!alive || !backend || m_backendReceiverGeneration != generation) { return; }
+    if (result == ReceiveDispatch::Dispatched
+        && revision == m_transmitModel.m_controlIntentRevisions[static_cast<size_t>(request.field)]) {
+        using Field = TransmitControlRequest::Field;
+        switch (request.field) {
+        case Field::ProcessorEnabled: m_processingDispatched.processor = revision; break;
+        case Field::ExpanderEnabled: m_processingDispatched.expander = revision; break;
+        case Field::VoxEnabled: m_processingDispatched.vox = revision; break;
+        default: break;
+        }
+    }
     reportReceiveDispatch(result, request.label());
     // A caller waiting on the radio's answer gets one even from a backend that
     // cannot hear it: applied only when the host applied it itself (LocalOnly).

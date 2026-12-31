@@ -827,6 +827,18 @@ public:
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
     bool prepareWsprTransmit(const TxCoordinator::Request& input);
     void releaseWsprTransmit(const TxCoordinator::Request& input);
+
+    // Revisions of controls the beacon switched off. A later edit, including
+    // an edit back to the same value, supersedes the corresponding restore.
+    struct WsprProcessing {
+        RadioControlSession session{};
+        std::optional<quint64> processor;
+        std::optional<quint64> expander;
+        std::optional<quint64> vox;
+        std::optional<quint64> txEq;
+    };
+    bool suspendWsprProcessing(WsprProcessing& saved, const RadioControlFence& current);
+    void restoreWsprProcessing(WsprProcessing saved, const RadioControlFence& current);
     // "The WSPR beacon's transmit-audio route is ready." On a Flex that is
     // literally a `dax_tx` stream; on a seam-audio backend (HL2 or Icom) there
     // is no stream to own — the pump feeds the backend through
@@ -1946,9 +1958,6 @@ public:
     // .extensionNamespaces"), and a family-string comparison asks a subtly
     // different question. (#5262 M1)
     [[nodiscard]] bool backendDeclaresExtension(const QString& ns) const;
-    // Flex-specific model policy retained until capability routing replaces it.
-    bool usesFlexCommandPlane() const { return m_family == QLatin1String("flex"); }
-
     // True when the ENGINE owns display rate shaping rather than the radio —
     // i.e. a backend that streams raw spectra and has no radio-side display
     // engine to ask. The single predicate behind requestPanDisplayRates' branch
@@ -2070,6 +2079,8 @@ private:
     QHash<quint32, AudioStreamIdentity> m_audioStreams;
     QHash<quint32, quint64> m_audioRetirements;
     QHash<quint64, std::shared_ptr<PendingAudioControl>> m_audioPending;
+    // Synchronous dispatch receipts, never evidence of radio readback.
+    WsprProcessing m_processingDispatched;
     QHash<int, AudioControlGuard> m_graphicEqGuards;
     quint64 m_audioTicket{0};
     quint64 m_audioRetirementSerial{0};
@@ -2385,9 +2396,7 @@ private:
     // family change.
     QString m_offlineHealthFamily;
     QVector<TxPowerBand> m_txPowerBands;
-    // The CW pitch last handed to THIS m_backend through setCwPitch(), -1 when
-    // none has been; teardownBackend() resets it. The commandReady forward uses
-    // it to tell a dropped `cw pitch N` from one the backend already holds.
+    // Last pitch handed to this backend, reset on teardown.
     int m_cwPitchHandedToBackend{-1};
     double m_activeTxPowerBandLowHz = 0.0;
     double m_activeTxPowerBandHighHz = 0.0;

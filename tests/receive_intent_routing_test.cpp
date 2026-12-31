@@ -199,7 +199,6 @@ void confirmedReceiveControls()
     SliceModel* s = f.slice();
     QSignalSpy changed(s, &SliceModel::agcModeChanged);
     QSignalSpy nbChanged(s, &SliceModel::nbChanged);
-    QSignalSpy raw(s, &SliceModel::commandReady);
     s->setAgcMode(QStringLiteral("fast"));
     s->setAgcThreshold(37);
     s->setAgcOffLevel(22);
@@ -216,7 +215,7 @@ void confirmedReceiveControls()
     s->setApfLevel(61);
     s->setRit(true, 130);
     check(!s->nbOn() && !s->apfOn() && !s->ritOn() && s->ritFreq() == 0
-              && nbChanged.isEmpty() && raw.isEmpty(),
+              && nbChanged.isEmpty(),
           "confirmed DSP and RIT edits remain intent and emit no raw wire command");
     check(f.backend->dsps.size() == 4
               && f.backend->dsps[0].requestedBlanker() == NoiseBlankerKind::Advanced
@@ -251,7 +250,7 @@ void confirmedReceiveControls()
               && f.backend->dsps[priorDspRequests + 2].feature == SliceDspRequest::Feature::Anf
               && f.backend->dsps.last().feature == SliceDspRequest::Feature::Mn
               && f.backend->dsps.last().field == SliceDspRequest::Field::Level
-              && f.backend->dsps.last().level == 28 && raw.isEmpty(),
+              && f.backend->dsps.last().level == 28,
           "NR ANF and manual notch dispatch selected fields without raw commands");
     SliceDelta acceptedFilters;
     acceptedFilters.nr = true; acceptedFilters.nrLevel = 72;
@@ -268,20 +267,19 @@ void confirmedReceiveControls()
     RadioModelSliceLifecycleTestAccess::publishCapabilities(f.radio);
     TransmitModel& tx = f.radio.transmitModel();
     QSignalSpy pitchChanged(&tx, &TransmitModel::cwPitchChanged);
-    QSignalSpy pitchRaw(&tx, &TransmitModel::commandReady);
+    QSignalSpy pitchControls(&tx, &TransmitModel::controlRequested);
     tx.setCwPitch(720);
-    check(tx.cwPitch() == 600 && pitchChanged.isEmpty() && pitchRaw.isEmpty()
+    check(tx.cwPitch() == 600 && pitchChanged.isEmpty() && pitchControls.isEmpty()
               && f.backend->pitches == QList<int>{720} && f.backend->keyCalls == 0,
-          "receive pitch sends one intent without optimistic readback wire command or TX");
+          "receive pitch sends one intent without optimistic readback or TX");
     TransmitDelta pitchAccepted; pitchAccepted.cwPitch = 720;
     tx.applyChanges(pitchAccepted);
     check(tx.cwPitch() == 720 && pitchChanged.size() == 1 && f.backend->pitches.size() == 1,
           "accepted receive pitch updates presentation without feeding back into backend");
     f.backend->confirmed = false;
     RadioModelSliceLifecycleTestAccess::publishCapabilities(f.radio);
-    QSignalSpy pitchControls(&tx, &TransmitModel::controlRequested);
     tx.setCwPitch(800);
-    check(tx.cwPitch() == 800 && pitchRaw.isEmpty() && pitchControls.size() == 1
+    check(tx.cwPitch() == 800 && pitchControls.size() == 1
               && qvariant_cast<TransmitControlRequest>(pitchControls.first().first()).field
                     == TransmitControlRequest::Field::CwPitch
               && std::get<int>(qvariant_cast<TransmitControlRequest>(pitchControls.first().first()).value) == 800,
@@ -370,7 +368,6 @@ void externalReceiveHandoffOrdering()
 {
     Fixture f;
     SliceModel* s = f.slice();
-    QSignalSpy raw(s, &SliceModel::commandReady);
     s->setExternalReceiveAudioReplacementMute(true, false);
     check(f.backend->audio.size() == 1 && f.backend->audio.last().value == 1
               && f.backend->audio.last().origin == SliceAudioRequest::Origin::ExternalReceiveSuppression,
@@ -390,8 +387,7 @@ void externalReceiveHandoffOrdering()
     f.radio.requestPanBand(f.radio.panadapters().first()->panId(), QStringLiteral("20"));
     check(order == QStringList{"restore primary mute", "continue band attempt"}
               && f.backend->audio.size() == 2 && f.backend->audio.last().value == 0
-              && f.backend->audio.last().origin == SliceAudioRequest::Origin::ExternalReceiveSuppression
-              && raw.isEmpty(),
+              && f.backend->audio.last().origin == SliceAudioRequest::Origin::ExternalReceiveSuppression,
           "typed Kiwi mute handoff completes before band dispatch continues, without a raw bypass");
 }
 
@@ -402,7 +398,6 @@ void creationPaths()
         SliceModel* s = f.slice();
         RadioModelSliceLifecycleTestAccess::wire(f.radio, s);
         RadioModelSliceLifecycleTestAccess::wire(f.radio, s);
-        QSignalSpy raw(s, &SliceModel::commandReady);
         QStringList order;
         QObject::connect(s, &SliceModel::frequencyChanged, s, [&](double) { order << "display"; });
         QObject::connect(s, &SliceModel::frequencyCommandIssued, s, [&](double) { order << "provenance"; });
@@ -441,8 +436,8 @@ void creationPaths()
               "AGC keeps selected field and DSP pair; default off-level remains unsupported");
         const int calls = f.backend->calls();
         emit f.backend->sliceChanged(0, report(14.3));
-        check(f.backend->calls() == calls && raw.isEmpty() && f.backend->keyCalls == 0,
-              "status emits no receive request, migrated setters emit no raw text, and none keys TX");
+        check(f.backend->calls() == calls && f.backend->keyCalls == 0,
+              "status emits no receive request and none of these operations key TX");
         s->setLocked(true);
         s->setFrequency(14.4);
         s->tuneAndRecenter(14.5);
@@ -457,7 +452,6 @@ void receiveControls()
         SliceModel* s = f.slice();
         RadioModelSliceLifecycleTestAccess::wire(f.radio, s);
         RadioModelSliceLifecycleTestAccess::wire(f.radio, s);
-        QSignalSpy raw(s, &SliceModel::commandReady);
         // Every desktop feature, not merely one representative setter.
         const std::array toggles{&SliceModel::setNb, &SliceModel::setNr, &SliceModel::setAnf,
             &SliceModel::setMn, &SliceModel::setApf, &SliceModel::setNrl, &SliceModel::setNrs,
@@ -527,7 +521,7 @@ void receiveControls()
                   && refused.size() == 1,
               "a refused compatibility-origin mute is logged, not raised as the operator's unsupported-control notice");
         s->setExternalReceiveAudioReplacementMute(false, false);
-        check(raw.isEmpty() && f.backend->keyCalls == 0, "whole migrated group sends no raw wire text or TX request");
+        check(f.backend->keyCalls == 0, "receive controls never key TX");
     }
 }
 

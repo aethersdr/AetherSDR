@@ -160,18 +160,18 @@ client, a band button or a profile load can move the slice in that window. The
 same staleness argument applies to the speech chain, which is additionally why
 a station that is merely *armed* keeps its own audio processing and VOX intact.
 
-TCP COMMAND PIPELINE (bidirectional):
-  GUI widget ──→ SliceModel.setXxx() ──→ emit commandReady("slice ...")  [MAIN]
-                 TransmitModel          ──→ emit commandReady("xmit ...")
-                 TunerModel             ──→ emit commandReady("tgxl ...")
-                 EqualizerModel         ──→ emit commandReady("eq ...")
-                 TnfModel               ──→ emit commandReady("tnf ...")
-                        │
-                        ▼
-                 RadioModel.sendCmd(cmd)                                  [MAIN]
-                   │ stores callback in m_pendingCallbacks
-                   │ allocates sequence number
-                   ▼ [QMetaObject::invokeMethod → queued to CONN thread]
+FLEX COMMAND PIPELINE
+  GUI widget ──→ model setter ──→ typed request                      [MAIN]
+                                       │
+                                       ▼
+                         RadioModel checks session and authority
+                                       │
+                                       ▼
+                         IRadioBackend → FlexBackend encodes
+                                       │
+                         Flex session selects LAN or SmartLink
+                   ┌───────────────────┘
+                   ▼
               ┌─────────────────┐
               │ RadioConnection  │  ◄── CONNECTION THREAD
               │ writeCommand()   │      heap-allocated, moveToThread
@@ -193,19 +193,12 @@ TCP COMMAND PIPELINE (bidirectional):
         RadioConnection.processLine()
               │ emits statusReceived, commandResponse
               ▼ [auto-queued signal to MAIN]
-        RadioModel.onStatusReceived()                                    [MAIN]
-              │
-              ├─→ SliceModel.applyStatus()      ──→ GUI signals
-              ├─→ PanadapterModel.applyStatus()  ──→ SpectrumWidget
-              ├─→ TransmitModel.applyStatus()    ──→ TxApplet
-              ├─→ TunerModel.applyStatus()       ──→ TunerApplet
-              ├─→ EqualizerModel.applyStatus()   ──→ EqApplet
-              ├─→ MeterModel.registerMeter()     ──→ meter definitions
-              └─→ Multi-Flex client tracking     ──→ TitleBar badge
+        Flex status decoding and model routing                       [MAIN]
+              ├─→ slice and display observations   ──→ GUI signals
+              ├─→ transmit and EQ deltas           ──→ applets
+              └─→ meter and client state           ──→ meters and title bar
 
-        RadioModel.onCommandResponse()                                   [MAIN]
-              │ looks up callback by sequence number
-              └─→ invokes callback on main thread (safe model access)
+        Command replies return to their originating session and callback.
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD
   FlexControl (USB serial) ──→ FlexControlManager ──┐

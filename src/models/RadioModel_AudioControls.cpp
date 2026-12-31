@@ -1,5 +1,6 @@
 #include "RadioModel.h"
 #include "core/LogManager.h"
+#include "core/backends/TransmitDelta.h"
 
 #include <QPointer>
 #include <QThread>
@@ -20,6 +21,7 @@ void RadioModel::resetAudioControls()
     for (PanadapterModel* pan : m_panadapters) { pan->cancelIqBinding(); }
     for (const AudioControlGuard& guard : m_graphicEqGuards) { guard.revoke(); }
     m_graphicEqGuards.clear();
+    m_processingDispatched = {};
     m_audioStreams.clear();
     m_audioRetirements.clear();
     ++m_audioRetirementEpoch;
@@ -266,6 +268,112 @@ ReceiveDispatch RadioModel::requestAudioStream(AudioStreamRequest request, const
     return result;
 }
 
+bool RadioModel::suspendWsprProcessing(WsprProcessing& saved, const RadioControlFence& current)
+{
+    if (QThread::currentThread() != thread() || saved.processor || saved.expander
+        || saved.vox || saved.txEq) {
+        return false;
+    }
+    const QPointer<RadioModel> alive(this);
+    const RadioControlSession session = controlSession();
+    const auto valid = [&] {
+        return alive && controlSessionCurrent(session) && current()
+            && !m_transmitModel.isTransmitting() && !m_transmitModel.isTuning();
+    };
+    if (!valid()) { return false; }
+    const RadioCapabilities caps = backendCapabilities();
+    if (!caps.wsprProcessingControl) { return true; }
+    using Field = RadioCapabilities::WsprProcessingControl::Field;
+    using Tx = TransmitControlRequest::Field;
+    const auto& bypass = caps.wsprProcessingControl->bypass;
+    // Validate the complete profile before touching any station setting.
+    if (!caps.canTransmit
+        || (bypass.contains(Field::Processor) && !caps.speechProcessorControl)
+        || (bypass.contains(Field::Expander) && !caps.hasDownwardExpander)
+        || (bypass.contains(Field::Vox) && !caps.voxControl)
+        || (bypass.contains(Field::TxEq) && !caps.ownsGraphicEq(GraphicEqRequest::Path::Transmit))) {
+        return false;
+    }
+
+    saved.session = session;
+    auto& tx = m_transmitModel;
+    // A setter may synchronously cancel the beacon. Record the expected
+    // revision first so that even a partial preparation can be unwound.
+    const auto suspend = [&](Field feature, Tx field, bool enabled, auto setter, auto member) {
+        if (!bypass.contains(feature) || !enabled) { return true; }
+        const auto& revision = tx.m_controlIntentRevisions[static_cast<size_t>(field)];
+        const quint64 expected = revision + 1;
+        saved.*member = expected;
+        (tx.*setter)(false);
+        if (!valid() || revision != expected) { return false; }
+        if (m_processingDispatched.*member == expected) { return true; }
+
+        // A synchronous refusal changed only the optimistic model. Undo it
+        // locally, without sending an enable to a radio we never disabled.
+        (saved.*member).reset();
+        TransmitDelta rollback;
+        if (field == Tx::ProcessorEnabled) {
+            rollback.speechProcEnable = true;
+        } else if (field == Tx::ExpanderEnabled) {
+            rollback.compander = true;
+        } else {
+            // A rejected VOX write gives no new confirmation from the radio.
+            tx.m_voxEnable = true;
+            emit tx.phoneStateChanged();
+            return false;
+        }
+        tx.applyChanges(rollback);
+        return false;
+    };
+    if (!suspend(Field::Processor, Tx::ProcessorEnabled, tx.speechProcessorEnable(),
+                 &TransmitModel::setSpeechProcessorEnable, &WsprProcessing::processor)
+        || !suspend(Field::Expander, Tx::ExpanderEnabled, tx.dexpOn(),
+                    &TransmitModel::setDexp, &WsprProcessing::expander)
+        || !suspend(Field::Vox, Tx::VoxEnabled, tx.voxEnable(),
+                    &TransmitModel::setVoxEnable, &WsprProcessing::vox)) {
+        return false;
+    }
+    if (bypass.contains(Field::TxEq) && m_equalizerModel.txEnabled()) {
+        const quint64 expected = m_equalizerModel.txEnableIntentMark() + 1;
+        saved.txEq = expected;
+        m_equalizerModel.setTxEnabled(false);
+        if (!valid() || m_equalizerModel.txEnableIntentMark() != expected) { return false; }
+        if (m_processingDispatched.txEq != expected) {
+            saved.txEq.reset();
+            auto state = m_equalizerModel.state();
+            state.txEnabled = true;
+            m_equalizerModel.restoreState(state);
+            return false;
+        }
+    }
+    return (!bypass.contains(Field::Processor) || !tx.speechProcessorEnable())
+        && (!bypass.contains(Field::Expander) || !tx.dexpOn())
+        && (!bypass.contains(Field::Vox) || !tx.voxEnable())
+        && (!bypass.contains(Field::TxEq) || !m_equalizerModel.txEnabled());
+}
+
+void RadioModel::restoreWsprProcessing(WsprProcessing saved, const RadioControlFence& current)
+{
+    if (QThread::currentThread() != thread()) { return; }
+    const QPointer<RadioModel> alive(this);
+    const auto valid = [&] {
+        return alive && controlSessionCurrent(saved.session) && current();
+    };
+    using Tx = TransmitControlRequest::Field;
+    auto& tx = m_transmitModel;
+    const auto restore = [&](std::optional<quint64> revision, Tx field, auto setter) {
+        if (revision && valid() && *revision == tx.m_controlIntentRevisions[static_cast<size_t>(field)]) {
+            (tx.*setter)(true);
+        }
+    };
+    restore(saved.processor, Tx::ProcessorEnabled, &TransmitModel::setSpeechProcessorEnable);
+    restore(saved.expander, Tx::ExpanderEnabled, &TransmitModel::setDexp);
+    restore(saved.vox, Tx::VoxEnabled, &TransmitModel::setVoxEnable);
+    if (saved.txEq && valid() && *saved.txEq == m_equalizerModel.txEnableIntentMark()) {
+        m_equalizerModel.setTxEnabled(true);
+    }
+}
+
 ReceiveDispatch RadioModel::requestGraphicEq(GraphicEqRequest request)
 {
     if (QThread::currentThread() != thread() || !request.valid()) { return ReceiveDispatch::Unsupported; }
@@ -278,7 +386,16 @@ ReceiveDispatch RadioModel::requestGraphicEq(GraphicEqRequest request)
     m_graphicEqGuards.value(key).revoke();
     request.guard = AudioControlGuard::create(30000);
     m_graphicEqGuards.insert(key, request.guard);
-    return m_backend->requestGraphicEq(request);
+    const QPointer<RadioModel> alive(this);
+    const quint64 revision = m_equalizerModel.txEnableIntentMark();
+    const ReceiveDispatch result = m_backend->requestGraphicEq(request);
+    if (alive && result == ReceiveDispatch::Dispatched && request.guard.permits()
+        && request.path == GraphicEqRequest::Path::Transmit
+        && request.field == GraphicEqRequest::Field::Enabled
+        && m_equalizerModel.txEnableIntentMark() == revision) {
+        m_processingDispatched.txEq = revision;
+    }
+    return result;
 }
 
 ReceiveDispatch RadioModel::requestPanIqBinding(PanadapterModel* pan, int channel)
