@@ -73,6 +73,63 @@ constexpr const char* kTitleDragHandleProperty = "aetherTitleDragHandle";
 // Stall timeout for the GitHub latest-release version check (#4688 §6).
 constexpr int kTransferTimeoutMs = 15000;
 
+// Smooth-painted pill button for PC Audio on AetherSDR 2027: QSS border-radius
+// on a 24 px pill renders jagged curved ends at 1x, whereas an antialiased
+// QPainterPath inset by 0.5 px matches RadioTab's smooth corners across 1x and
+// Retina scales while preserving the exact pill shape and theme tokens.
+class PcAudioPillButton : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+
+protected:
+    void paintEvent(QPaintEvent* ev) override
+    {
+        auto& tm = ThemeManager::instance();
+        const bool is2027 = tm.value(this, QStringLiteral("style.chrome"))
+            == QLatin1String("2027");
+        if (!is2027) {
+            QPushButton::paintEvent(ev);
+            return;
+        }
+
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const qreal radius = r.height() * 0.5;
+        QPainterPath pill;
+        pill.addRoundedRect(r, radius, radius);
+
+        const bool on = isChecked();
+        const bool hovered = isEnabled() && underMouse();
+        const QColor fill = tm.color(
+            this, on ? QStringLiteral("color.background.success")
+                     : (hovered ? QStringLiteral("color.background.2")
+                                : QStringLiteral("color.background.1")));
+        const QColor border = tm.color(
+            this, on ? QStringLiteral("color.accent.success")
+                     : QStringLiteral("color.border.strong"));
+        const QColor textColor = tm.color(
+            this, on ? QStringLiteral("color.text.primary")
+                     : QStringLiteral("color.text.secondary"));
+
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawPath(pill);
+
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(border, 1.0));
+        p.drawPath(pill);
+
+        QFont f = font();
+        f.setPixelSize(10);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(textColor);
+        p.drawText(rect(), Qt::AlignCenter, text());
+    }
+};
+
 // Build a 16×18 dock-side indicator: hollow rectangle (the main window)
 // with a thin shaded strip flush against one inner wall, representing
 // the applet panel docked on that side.  Visual language matches the
@@ -310,6 +367,10 @@ TitleBar::TitleBar(QWidget* parent)
             update(m_dragGutter->geometry());
         }
     });
+    if (const QAccessibilityHints* hints = QGuiApplication::styleHints()->accessibility()) {
+        connect(hints, &QAccessibilityHints::motionPreferenceChanged,
+                this, [this](Qt::MotionPreference) { syncWaveTimer(); });
+    }
 
     // ── 5. Audio cluster ────────────────────────────────────────────────────
     // Grouped into its own container so the bar's 16 px inter-group gap applies
@@ -412,7 +473,8 @@ TitleBar::TitleBar(QWidget* parent)
     });
 
     // PC Audio pill
-    m_pcBtn = new QPushButton("PC Audio");
+    m_pcBtn = new PcAudioPillButton("PC Audio");
+    m_pcBtn->setAttribute(Qt::WA_Hover, true);
     m_pcBtn->setObjectName(QStringLiteral("pcAudioBtn"));
     m_pcBtn->setCheckable(true);
     m_pcBtn->setFixedHeight(24);
@@ -659,6 +721,7 @@ void TitleBar::applyBarStyle()
     m_barFill = over(theme.color(this, QStringLiteral("color.titlebar.background")));
     m_barBorder = over(theme.color(this, QStringLiteral("color.titlebar.border")));
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    applyPcAudioStyle();
     syncWaveTimer();
     invalidateBackdrop();
 }
@@ -1486,6 +1549,17 @@ void TitleBar::setPcAudioEnabled(bool on)
 void TitleBar::applyPcAudioStyle()
 {
     if (!m_pcBtn) {
+        return;
+    }
+    const bool is2027 = ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+    if (is2027) {
+        // PcAudioPillButton custom-paints the antialiased pill on 2027; keep
+        // the widget background transparent so QSS doesn't double-paint.
+        ThemeManager::instance().applyStyleSheet(
+            m_pcBtn,
+            QStringLiteral("QPushButton { background: transparent; border: none; }"));
+        m_pcBtn->update();
         return;
     }
     const QString style = m_pcBtn->isChecked()

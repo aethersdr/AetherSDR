@@ -18,6 +18,7 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QtMath>
+#include <cmath>
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
@@ -78,6 +79,41 @@ QIcon buildCloseGlyph(const QColor& stroke)
         p.drawLine(QPointF(3.8, 3.8), QPointF(10.2, 10.2));
         p.drawLine(QPointF(10.2, 3.8), QPointF(3.8, 10.2));
     });
+}
+
+QIcon buildSettingsGlyph(const QColor& enabledStroke, const QColor& disabledStroke)
+{
+    auto renderFor = [](const QColor& stroke, qreal dpr) {
+        const int sz = int(qRound(14.0 * dpr));
+        QPixmap pm(sz, sz);
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QPointF c(7.0, 7.0);
+        // Six radial teeth + outer gear ring + inner hub
+        p.setPen(QPen(stroke, 1.35, Qt::SolidLine, Qt::RoundCap));
+        for (int i = 0; i < 6; ++i) {
+            const qreal a = i * (M_PI / 3.0);
+            const QPointF p1(c.x() + std::cos(a) * 3.6, c.y() + std::sin(a) * 3.6);
+            const QPointF p2(c.x() + std::cos(a) * 5.2, c.y() + std::sin(a) * 5.2);
+            p.drawLine(p1, p2);
+        }
+        p.setPen(QPen(stroke, 1.25));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(c, 3.1, 3.1);
+        p.setPen(Qt::NoPen);
+        p.setBrush(stroke);
+        p.drawEllipse(c, 1.05, 1.05);
+        p.end();
+        return pm;
+    };
+    QIcon icon;
+    for (const qreal dpr : {1.0, 2.0, 3.0}) {
+        icon.addPixmap(renderFor(enabledStroke, dpr), QIcon::Normal);
+        icon.addPixmap(renderFor(disabledStroke, dpr), QIcon::Disabled);
+    }
+    return icon;
 }
 
 // Match the active radio tab's dot (RadioTabBar). The glow is limited to the
@@ -187,17 +223,23 @@ void ContainerStatusLight::paintEvent(QPaintEvent*)
     using PeripheralConnectionSource::Source;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor color = ThemeManager::instance().color(this,
+    auto& tm = ThemeManager::instance();
+    const bool is2027 = tm.value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+    const QColor color = tm.color(this,
         m_source == Source::Offline ? QStringLiteral("color.titlebar.applet.link.offline")
         : m_source == Source::Radio ? QStringLiteral("color.titlebar.applet.link.relayed")
                                     : QStringLiteral("color.titlebar.applet.link.direct"));
     const QPointF center = QRectF(rect()).center();
 
-    if (m_pulseLevel > 0.0) {
+    // On 2027, keep a soft ambient resting halo while online so the indicator
+    // reads as a lit LED embedded in the Frosted Obsidian rail.
+    const qreal ambientGlow = (is2027 && m_source != Source::Offline) ? 0.28 : 0.0;
+    const qreal glowStrength = qMax(ambientGlow, 0.8 * m_pulseLevel * m_pulseLevel);
+    if (glowStrength > 0.0) {
         const qreal radius = kLightSizePx / 2.0;
         QColor inner = color;
-        // Stronger than the radio tab's glow, which has more room to spread.
-        inner.setAlphaF(0.8 * m_pulseLevel * m_pulseLevel);
+        inner.setAlphaF(glowStrength);
         QColor outer = color;
         outer.setAlphaF(0.0);
         QRadialGradient glow(center, radius);
@@ -219,6 +261,23 @@ void ContainerStatusLight::paintEvent(QPaintEvent*)
         p.setPen(Qt::NoPen);
         p.setBrush(color);
         p.drawEllipse(center, r, r);
+        if (is2027) {
+            // Subtle dark housing ring + tiny top-left specular glint.
+            QColor bezel = tm.color(this, QStringLiteral("color.appletHeader.bottomLine"));
+            if (bezel.isValid()) {
+                bezel.setAlphaF(0.65);
+                p.setPen(QPen(bezel, 0.75));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(center, r + 0.15, r + 0.15);
+            }
+            if (m_source != Source::Offline) {
+                QColor glint = tm.color(this, QStringLiteral("color.appletHeader.titleHover"));
+                glint.setAlphaF(0.65);
+                p.setPen(Qt::NoPen);
+                p.setBrush(glint);
+                p.drawEllipse(center + QPointF(-0.9, -0.9), 0.9, 0.9);
+            }
+        }
     }
 }
 
@@ -311,6 +370,10 @@ void ContainerTitleBar::refreshTheme()
         "QPushButton:hover { background: {{color.appletHeader.iconHoverBg}}; }");
     tm.applyStyleSheet(m_floatBtn, iconBtnSheet);
     tm.applyStyleSheet(m_closeBtn, iconBtnSheet);
+    if (m_settingsBtn) {
+        tm.applyStyleSheet(m_settingsBtn, is2027 ? iconBtnSheet
+                                                 : QString::fromLatin1(kSettingsBtnStyle));
+    }
     tm.applyStyleSheet(
         m_pinBtn,
         QStringLiteral(
@@ -337,22 +400,36 @@ void ContainerTitleBar::refreshActionIcons()
     if (m_closeBtn) {
         m_closeBtn->setIcon(buildCloseGlyph(stroke));
     }
+    if (m_settingsBtn) {
+        const bool is2027 = tm.value(this, QStringLiteral("style.chrome"))
+            == QLatin1String("2027");
+        if (is2027) {
+            const QColor disabledStroke = tm.color(
+                this, QStringLiteral("color.titlebar.applet.glyph.disabled"));
+            m_settingsBtn->setText(QString());
+            m_settingsBtn->setIcon(buildSettingsGlyph(stroke, disabledStroke));
+            m_settingsBtn->setIconSize(QSize(13, 13));
+        } else {
+            m_settingsBtn->setIcon(QIcon());
+            m_settingsBtn->setText(QString::fromUtf8("\xe2\x9a\x99"));  // ⚙
+        }
+    }
 }
 
 QPushButton* ContainerTitleBar::addSettingsButton(const QString& accessibleName)
 {
     if (m_settingsBtn) return m_settingsBtn;
 
-    m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), this);  // ⚙
-    ThemeManager::instance().applyStyleSheet(m_settingsBtn, QString::fromLatin1(kSettingsBtnStyle));
+    m_settingsBtn = new QPushButton(this);
     m_settingsBtn->setFixedSize(16, 16);
     m_settingsBtn->setObjectName(QStringLiteral("containerSettings"));
     m_settingsBtn->setAccessibleName(accessibleName);
-    m_settingsBtn->setCursor(Qt::ArrowCursor);
+    m_settingsBtn->setCursor(Qt::PointingHandCursor);
     auto* bar = static_cast<QHBoxLayout*>(layout());
     bar->insertWidget(bar->indexOf(m_floatBtn), m_settingsBtn);
     setTabOrder(m_pinBtn, m_settingsBtn);
     setTabOrder(m_settingsBtn, m_floatBtn);
+    refreshTheme();
     return m_settingsBtn;
 }
 

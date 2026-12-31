@@ -189,6 +189,7 @@ public:
     static QString legacyDarkThemeName();
     QStringList availableThemes() const;        // built-in + user-dir themes
     QString     activeTheme() const;
+    QString     activeThemeBase() const;
     bool        setActiveTheme(const QString& name);
 
     // Phase 5 — editor support.  Enumerate every token and mutate

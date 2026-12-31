@@ -319,6 +319,28 @@ code must not follow a dark theme's inversion.
 | `color.qr.dark` | `#000000` | QR code modules (Remote Access sign-in) |
 | `color.qr.light` | `#ffffff` | QR code ground and quiet zone |
 
+### AetherSDR 2027 chrome (`style.chrome`, `color.titlebar.*`, `color.statusbar.*`, `color.appletHeader.*`, `color.brand.*`)
+
+Themes set `style.chrome` to `"2027"` to opt into the Canon Light window chrome
+and glass VFO flags, or `"2026"` for the classic flat dark chrome. Every bundled
+theme defines these tokens so custom themes derived from any base stay complete.
+
+| Token group | Role |
+|---|---|
+| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags and Canon light default meter faces; `"2026"` for classic flat chrome |
+| `color.titlebar.gradientTop`, `.gradientBottom` | main title bar vertical obsidian backdrop gradient |
+| `color.titlebar.bloomBrand`, `.bloomTab`, `.bloomTx` | ambient radial blooms behind the brand mark, active radio tab, and while transmitting |
+| `color.titlebar.waveCore`, `.waveHalo`, `.waveTxCore`, `.waveTxHalo` | 5% dual-wave RF ribbon drifting in the title bar drag gutter (RX and TX) |
+| `color.titlebar.causticEdge`, `.causticEdgePeak`, `.causticEdgeTx`, `.causticEdgeTxPeak` | 1 px caustic bottom hairline peaking beneath the active radio tab |
+| `color.titlebar.tab.active.{fillTop,fillBottom,innerGlow,topGlint,rimStart,rimMid,rimEnd}` | active radio tab glass fill, internal lower caustic bounce, 1 px top catchlight and directional rim |
+| `color.statusbar.{gradientTop,gradientBottom}` | main footer vertical obsidian-mirror backdrop |
+| `color.statusbar.{horizonCore,horizonOuter,horizonTxCore,horizonTxOuter}` | elliptical horizon spotlight anchored behind the station callsign |
+| `color.statusbar.{causticEdge,causticEdgePeak,causticEdgeTx,causticEdgeTxPeak}` | 1 px top caustic hairline peaking above the station callsign |
+| `color.appletHeader.{gradientTop,gradientMid,gradientBottom,hoverTop,hoverMid,hoverBottom,bloom}` | Frosted Obsidian 3-stop sheen and cobalt bloom for docked applets and frameless pop-out window frames |
+| `color.appletHeader.{topLineStart,topLineMid,topLineEnd,bottomLine}` | 1 px top specular rim and bottom rail separator on applet and pop-out headers |
+| `color.appletHeader.{title,titleHover,grip,gripHover,icon,iconHover,iconHoverBg,pinChecked}` | header title, painted 2×3 grip dots, vector action icons, hover pills and pin state |
+| `color.brand.{wavePrimary,waveSecondary,waveHalo,waveTxPrimary,waveTxSecondary,causticGradient}` | luminous dual-wave emblem and `"SDR"` caustic wordmark gradient on 2027 |
+
 ### VFO flag (`color.vfoFlag.*`)
 
 The glass flag, drawn when a theme sets `style.chrome` to `2027`. Other themes

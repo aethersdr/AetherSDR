@@ -691,6 +691,12 @@ QString ThemeManager::activeTheme() const
     return m_activeTheme;
 }
 
+QString ThemeManager::activeThemeBase() const
+{
+    return m_activeThemeBase.isEmpty() ? QStringLiteral("AetherSDR 2026")
+                                       : m_activeThemeBase;
+}
+
 bool ThemeManager::applyTheme(const QString& name, bool persist)
 {
     const QString resolved = resolveThemeAlias(name);
