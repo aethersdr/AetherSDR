@@ -8847,6 +8847,7 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                         if (!current()) { return; }
                         // Listed slices we don't own yet: their statuses are still
                         // coming, so the window closes in the deferred check below.
+                        // In Multi-Flex the list may be only other clients' slices.
                         const bool awaitingStatuses = reply.accepted()
                             && !reply.slices.isEmpty() && m_slices.isEmpty();
                         if (!awaitingStatuses) {
