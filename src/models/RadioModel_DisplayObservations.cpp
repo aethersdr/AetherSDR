@@ -89,7 +89,8 @@ DisplayObservation RadioModel::takeDeferredDisplayObservation(const DisplayObser
     return result;
 }
 
-bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation)
+bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation,
+                                    bool reclaimed)
 {
     const QPointer<RadioModel> self(this);
     const QPointer<PanadapterModel> original(pan);
@@ -128,7 +129,9 @@ bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservati
     const auto tiny = [](const std::optional<int>& size) {
         return size && *size > 0 && *size <= kDefaultDisplayDimension;
     };
-    if (tiny(v.xPixels) || tiny(v.yPixels)) {
+    // A configured pan keeps its widget across handoff but loses decoder calibration.
+    const bool needsHeight = reclaimed && pan->isResized() && pan->fftYPixels() <= kDefaultDisplayDimension;
+    if (needsHeight || tiny(v.xPixels) || tiny(v.yPixels)) {
         emit panDimensionsNeeded(pan->panId());
         if (!current()) { return false; }
     }
@@ -232,13 +235,14 @@ void RadioModel::applyDisplayObservation(const DisplayObservation& observation)
             ensureOwnedPanadapter(id, &merged);
             return;
         }
+        const bool reclaimed = !pan->ownedByClient(clientHandle());
         pan->setOwnerHandle(owner);
         if (!current() || !pan || m_panadapters.value(id) != pan) { return; }
         if (merged.pairedId) {
             replaceDisplayWaterfall(pan, *merged.pairedId);
             if (!current() || !pan || m_panadapters.value(id) != pan) { return; }
         }
-        if (!applyDisplayValues(pan, merged) || !current()) { return; }
+        if (!applyDisplayValues(pan, merged, reclaimed) || !current()) { return; }
         const PendingDisplayObservation pending = m_pendingDisplayObservations.take(pan->waterfallId());
         if (displayObservationCurrent(pending.observation) && m_displayObservationClock.isValid()
             && m_displayObservationClock.elapsed() - pending.insertedMs <= kDeferredDisplayAgeMs) {

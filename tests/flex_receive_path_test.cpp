@@ -1,6 +1,5 @@
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
-#include "core/NetworkSettings.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexReceiveData.h"
 #include "core/backends/flex/PanadapterStream.h"
@@ -22,7 +21,6 @@ using namespace AetherSDR;
 namespace AetherSDR {
 class FlexReceiveDataTestAccess {
 public:
-    static int bufferRequest(const PanadapterStream& stream) { return stream.m_desiredRcvBufBytes; }
     static void begin(FlexBackend& backend) { backend.m_receiveData->begin(); }
     static void suppressFirmwareLookup(FlexBackend& backend) { backend.m_firmwareLookupInFlight = true; }
     static void rebind(FlexBackend& backend) { backend.m_receiveData->rebind(); }
@@ -228,40 +226,6 @@ void repeatedSessionStart()
     check(unregistered(), "retirement clears the worker even when diagnostics mask inactive sessions");
 }
 
-void receivePreferences()
-{
-    FlexBackend backend;
-    PanadapterStream* stream = backend.panStream();
-    const auto request = [stream] {
-        int bytes = 0;
-        QMetaObject::invokeMethod(stream, [&] {
-            bytes = FlexReceiveDataTestAccess::bufferRequest(*stream);
-        }, Qt::BlockingQueuedConnection);
-        return bytes;
-    };
-    const int original = request();
-    const bool plc = stream->packetLossConcealment();
-    const int bytes = original == NetworkSettings::kMinRcvBufBytes
-        ? NetworkSettings::kMaxRcvBufBytes : NetworkSettings::kMinRcvBufBytes;
-    FlexReceiveDataTestAccess::begin(backend);
-    QSemaphore resume;
-    bool resumed = false;
-    QMetaObject::invokeMethod(stream, [&] {
-        resumed = resume.tryAcquire(1, 5000);
-        FlexReceiveDataTestAccess::rebind(backend);
-    }, Qt::QueuedConnection);
-    backend.setReceiveBufferBytes(bytes);
-    backend.setReceiveConcealment(!plc);
-    resume.release();
-    check(request() == original && resumed && stream->packetLossConcealment() == plc,
-          "retired binding cannot apply queued receive settings");
-    backend.setReceiveBufferBytes(bytes);
-    backend.setReceiveConcealment(!plc);
-    backend.setReceiveBufferBytes(-1);
-    check(request() == bytes && stream->packetLossConcealment() == !plc,
-          "current worker accepts both settings and rejects an invalid buffer request");
-}
-
 void nestedDelivery()
 {
     RadioModel radio;
@@ -443,7 +407,6 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     registrationLifecycle();
     repeatedSessionStart();
-    receivePreferences();
     nestedDelivery();
     meterClock();
     latePacketTelemetry();

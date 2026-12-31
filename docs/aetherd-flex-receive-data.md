@@ -111,8 +111,9 @@ diagnostics. Sync retries refused IDs, so each refusal increments `rejected`,
 including repeated attempts for the same ID.
 
 Removing a pan discards its pixel height and dBm calibration. After a change
-of owner or reconnect, the decoder uses 700 pixels until the radio reports
-the height. The first valid height refreshes FFT scaling and smoothing even
+of owner or reconnect, the decoder uses 700 pixels until a height is available.
+If a configured pan returns without a height, the desktop requests its
+widget dimensions once through the normal resize path. The first valid height refreshes FFT scaling and smoothing even
 when it matches the previous owner's height.
 
 The decoder returns the dBm scale generation synchronously. A matching status
@@ -151,10 +152,9 @@ protocol implementation to that model.
 normalization, definition revision, retired producer leases and wake generations.
 `flex_receive_path_test` drives the production decoder on its worker without
 opening a radio transport, observes the owner-thread seam/model relays, and checks
-reentrant retirement, ID reuse, admission refusal, calibration, queued settings,
+reentrant retirement, ID reuse, admission refusal, calibration,
 orphan reset, receipt age and telemetry/ping separation.
 `flex_display_observation_test` exercises headless ownership changes.
-`lan_udp_keepalive_test` covers grant invalidation after a failed rebind.
 `radio_setup_no_transient_window_test` checks the setup dialog's live readback.
 `control_telemetry_test` covers receipt-aware daemon expiry. The focused tests
 join the normal full/sanitizer graph without expanding the frozen PR test gate.

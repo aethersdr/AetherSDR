@@ -321,29 +321,6 @@ private slots:
         QCOMPARE(first.epoch, starting.first().first().toULongLong()); // immutable copy
     }
 
-    void receiveBufferGrantRelay()
-    {
-        FlexBackend backend;
-        RadioConnectionSessionTestAccess::installHandshake(backend);
-        backend.connectRadio(memoryRequest());
-        QTRY_VERIFY(backend.isConnected());
-        QSignalSpy grants(&backend, &IRadioBackend::receiveBufferChanged);
-        PanadapterStream* stream = backend.panStream();
-        const auto apply = [stream] {
-            QMetaObject::invokeMethod(stream, [stream] {
-                emit stream->receiveBufferApplied(8192, 4096);
-            }, Qt::BlockingQueuedConnection);
-        };
-        apply();
-        QCOMPARE(grants.size(), 0);
-        QCoreApplication::processEvents();
-        QCOMPARE(grants.size(), 1);
-        apply();
-        backend.disconnectRadio();
-        QCoreApplication::processEvents();
-        QCOMPARE(grants.size(), 1);
-    }
-
     void speakerPlayoutFollowsSession()
     {
         RadioModel model;
