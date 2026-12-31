@@ -1495,8 +1495,8 @@ void Ft8Window::applyMapLook()
     m_map->setPathsVisible(mp.paths);
     m_map->setDayNightTerminatorVisible(mp.dayNight);
     m_map->setBasemapDarkEnabled(mp.dark);
-    // Each callsign in its dot and path color, with no outline, on either basemap; the station's own in the plain
-    // color, as an "Other" station's.
+    // Each callsign in its dot and path color (outlined on the light basemap); the station's own in the plain color,
+    // as an "Other" station's.
     m_map->setColoredMarkerLabels(true, mapMarkerColor(QColor()));
     m_map->setBasemapBrightness(mp.brightness);
 }

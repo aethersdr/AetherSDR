@@ -53,12 +53,13 @@ void MapMarkerItem::setMarker(const MapView::Marker& marker)
     refresh();
 }
 
-void MapMarkerItem::setLabelColor(const QColor& color)
+void MapMarkerItem::setLabelColor(const QColor& color, const QColor& outline)
 {
-    if (color == m_labelColor) {
+    if (color == m_labelColor && outline == m_labelOutline) {
         return;
     }
     m_labelColor = color;
+    m_labelOutline = outline;
     repaint();
 }
 
@@ -181,9 +182,10 @@ void MapMarkerItem::projPaint(QPainter* painter)
     if (!m_marker.label.isEmpty()) {
         const QRectF lbl = labelRect();
         painter->setFont(markerFont());
-        if (!m_labelColor.isValid()) {
+        const QColor halo = m_labelColor.isValid() ? m_labelOutline : QColor(255, 255, 255, 220);
+        if (halo.isValid()) {
             // Halo for readability on any tile background.
-            painter->setPen(QColor(255, 255, 255, 220));
+            painter->setPen(halo);
             for (const QPointF d : { QPointF{1, 0}, QPointF{-1, 0},
                                      QPointF{0, 1}, QPointF{0, -1} }) {
                 painter->drawText(lbl.translated(d), Qt::TextSingleLine,
