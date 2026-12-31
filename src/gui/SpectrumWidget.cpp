@@ -7509,6 +7509,10 @@ QRect SpectrumWidget::waterfallTimeScaleRect(const QRect& wfRect) const
 
 QRect SpectrumWidget::waterfallLiveButtonRect(const QRect& wfRect) const
 {
+    // No LIVE badge with scrollback off: the waterfall is always live.
+    if (!m_wfScrollback.enabled) {
+        return {};
+    }
     const QRect strip = waterfallTimeScaleRect(wfRect);
     const int buttonW = 32;
     const int buttonH = 16;
@@ -20646,22 +20650,24 @@ void SpectrumWidget::drawTimeScale(QPainter& p, const QRect& wfRect)
     p.drawLine(stripX, wfRect.top(), stripX, wfRect.bottom());
 
     const QRect liveRect = waterfallLiveButtonRect(wfRect);
-    p.setPen(AetherSDR::ThemeManager::instance().color("color.meter.bar.fill"));
-    // Dedicated, independently-themable tokens for the waterfall LIVE chip
-    // (decoupled from the shared accent.danger / text.label semantics, #3744).
-    // Red while live, grey while viewing history; recolor either via the theme
-    // editor's color.waterfall.live / color.waterfall.history tokens.
-    p.setBrush(m_wfLive
-        ? AetherSDR::ThemeManager::instance().color("color.waterfall.live")
-        : AetherSDR::ThemeManager::instance().color("color.waterfall.history"));
-    p.drawRoundedRect(liveRect, 3, 3);
+    if (!liveRect.isEmpty()) {
+        p.setPen(AetherSDR::ThemeManager::instance().color("color.meter.bar.fill"));
+        // Dedicated, independently-themable tokens for the waterfall LIVE chip
+        // (decoupled from the shared accent.danger / text.label semantics, #3744).
+        // Red while live, grey while viewing history; recolor either via the theme
+        // editor's color.waterfall.live / color.waterfall.history tokens.
+        p.setBrush(m_wfLive
+            ? AetherSDR::ThemeManager::instance().color("color.waterfall.live")
+            : AetherSDR::ThemeManager::instance().color("color.waterfall.history"));
+        p.drawRoundedRect(liveRect, 3, 3);
 
-    QFont liveFont = p.font();
-    liveFont.setPointSize(7);
-    liveFont.setBold(true);
-    p.setFont(liveFont);
-    p.setPen(m_wfLive ? AetherSDR::ThemeManager::instance().color("color.text.primary") : Qt::white);
-    p.drawText(liveRect, Qt::AlignCenter, "LIVE");
+        QFont liveFont = p.font();
+        liveFont.setPointSize(7);
+        liveFont.setBold(true);
+        p.setFont(liveFont);
+        p.setPen(m_wfLive ? AetherSDR::ThemeManager::instance().color("color.text.primary") : Qt::white);
+        p.drawText(liveRect, Qt::AlignCenter, "LIVE");
+    }
 
     const float msPerRow =
         std::max(1.0f, waterfallTimeScaleMsPerRow());

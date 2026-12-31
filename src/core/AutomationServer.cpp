@@ -7215,7 +7215,7 @@ QJsonObject AutomationServer::doConnect(const QString& action,
     }
 
     if (a == QLatin1String("ip")) {
-        // connect ip <host-or-ip> [flex|hl2|icom]
+        // connect ip <host-or-ip> [radio type]
         // Without a family, discovery decides: an advertised address is probed with that
         // entry's family (#4912); an unadvertised one (e.g. off-subnet) falls back to the
         // connect dialog's radio-type selector. The reply's `familySource` says which
@@ -7230,15 +7230,14 @@ QJsonObject AutomationServer::doConnect(const QString& action,
         QString family;
         if (ipTokens.size() > 1) {
             family = ipTokens.at(1).toLower();
-            if (family != QLatin1String("flex") && family != QLatin1String("hl2")
-                && family != QLatin1String("icom")) {
-                return err(QStringLiteral(
-                               "connect ip radio type must be flex, hl2 or icom, got '%1'")
-                               .arg(ipTokens.at(1)));
+            const QStringList families = conn->automationConnectFamilies();
+            if (!families.contains(family)) {
+                return err(QStringLiteral("connect ip radio type must be one of %1, got '%2'")
+                               .arg(families.join(QStringLiteral(", ")), ipTokens.at(1)));
             }
         }
         if (ipTokens.size() > 2) {
-            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|icom]"));
+            return err(QStringLiteral("connect ip takes at most <host-or-ip> [radio type]"));
         }
 
         // Match on the textual address the list itself publishes, so a caller
@@ -13369,12 +13368,13 @@ QJsonObject AutomationServer::doStreams(const QString& action)
     }
 
     // Layer A — VITA-49 UDP-orphan detector (needs the stream receiver).
-    PanadapterStream* ps = m_radioModel->panStream();
-    if (!ps)
+    const auto snapshot = m_radioModel->receiveStreamDiagnostics();
+    if (!snapshot) {
         return err(QStringLiteral("no panadapter stream available"));
+    }
 
     if (action.compare(QLatin1String("reset"), Qt::CaseInsensitive) == 0) {
-        ps->resetOrphanStreams();
+        m_radioModel->resetReceiveOrphans();
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("streams"), QStringLiteral("reset")}};
     }
@@ -13384,12 +13384,12 @@ QJsonObject AutomationServer::doStreams(const QString& action)
                                     " 'resync' to force a re-dump, or 'reset')"));
 
     QJsonArray panReg;
-    for (quint32 id : ps->registeredPanStreams()) panReg.append(hex(id));
+    for (quint32 id : snapshot->registered.pans) panReg.append(hex(id));
     QJsonArray wfReg;
-    for (quint32 id : ps->registeredWfStreams()) wfReg.append(hex(id));
+    for (quint32 id : snapshot->registered.waterfalls) wfReg.append(hex(id));
 
     QJsonArray orphans;
-    for (const auto& o : ps->orphanStreams())
+    for (const auto& o : snapshot->orphans)
         orphans.append(QJsonObject{
             {QStringLiteral("streamId"), hex(o.streamId)},
             {QStringLiteral("kind"), o.waterfall ? QStringLiteral("waterfall")
@@ -13463,16 +13463,11 @@ QJsonObject AutomationServer::memorySnapshot() const
         {QStringLiteral("visiblePanCount"), visiblePanCount},
         {QStringLiteral("pans"), pans},
     };
-    if (m_radioModel && m_radioModel->panStream()) {
-        PanadapterStream* stream = m_radioModel->panStream();
-        panDetails[QStringLiteral("registeredPanStreams")] =
-            stream->registeredPanStreams().size();
-        panDetails[QStringLiteral("registeredWaterfallStreams")] =
-            stream->registeredWfStreams().size();
-        panDetails[QStringLiteral("orphanStreamCount")] =
-            stream->orphanStreams().size();
-        panDetails[QStringLiteral("kernelReceiveBufferBytes")] =
-            stream->grantedReceiveBufferBytes();
+    if (const auto snapshot = m_radioModel ? m_radioModel->receiveStreamDiagnostics() : std::nullopt) {
+        panDetails[QStringLiteral("registeredPanStreams")] = snapshot->registered.pans.size();
+        panDetails[QStringLiteral("registeredWaterfallStreams")] = snapshot->registered.waterfalls.size();
+        panDetails[QStringLiteral("orphanStreamCount")] = snapshot->orphans.size();
+        panDetails[QStringLiteral("kernelReceiveBufferBytes")] = snapshot->kernelReceiveBufferBytes;
     }
     subsystems[QStringLiteral("panadapter")] = QJsonObject{
         {QStringLiteral("trackedBytes"), static_cast<double>(panTrackedBytes)},

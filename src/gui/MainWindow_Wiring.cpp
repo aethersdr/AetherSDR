@@ -15,6 +15,7 @@
 #include "StatusIndicator.h"
 #include "StatusBarMessageOverlay.h"
 #include "models/CwDecodeSettings.h"
+#include "models/ModeVocabulary.h"
 #include "PeripheralAuthStore.h"
 #include "core/backends/AutoRfGainControl.h"
 #include "core/ClientDisplaySettings.h"
@@ -35,6 +36,7 @@
 #include "AccessoryPanelWidgets.h"   // kRelayMeterFreshnessMs
 #include "AppletPanel.h"
 #include "DbmRangeTransition.h"
+#include "PanDbmRangeGuard.h"
 #include "MainWindowHelpers.h"
 #include "OwnedSingleShotTimer.h"
 #include "PanCloseCenterLock.h"
@@ -50,6 +52,8 @@
 #include "RadioMessagePresenter.h"
 #include "RadioSetupDialog.h"
 #include "GpsLocationDialog.h"
+#include "SatelliteApplet.h"
+#include "core/aprs/AprsPacket.h"
 #include "RxApplet.h"
 #include "ModeFilterPresets.h"
 #include "DisplaySquelchRouting.h"
@@ -69,6 +73,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "LpMeterSettingsDialog.h"
 #include "Lp500MeterApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
@@ -259,6 +264,28 @@ void MainWindow::showGpsLocationDialog()
     m_gpsLocationDialog->show();
     m_gpsLocationDialog->raise();
     m_gpsLocationDialog->activateWindow();
+}
+
+// The SAT applet works from the radio's own position while it has a fix,
+// and from the position typed into it otherwise (RFC #8282). Runs once at
+// construction.
+void MainWindow::wireSatellitePosition()
+{
+    const auto update = [this] {
+        if (!m_appletPanel || !m_appletPanel->satelliteApplet()) {
+            return;
+        }
+        double lat = 0.0;
+        double lon = 0.0;
+        const bool fix = m_radioModel.isConnected()
+            && m_radioModel.backendCapabilities().hasGpsLocation
+            && m_radioModel.gpsPositionValid()
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLat(), lat)
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLon(), lon);
+        m_appletPanel->satelliteApplet()->setRadioPosition(fix, lat, lon);
+    };
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, update);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, update);
 }
 
 void MainWindow::noteBandRecallForPan(const QString& panId)
@@ -2264,9 +2291,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         bool isDigital = false;
         for (auto* sl : m_radioModel.slices()) {
             if (sl->isTxSlice()) {
-                const QString& m = sl->mode();
-                isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
-                          || m == "DFM"  || m == "NFM"  || m == "NT");
+                isDigital = isDaxTxMode(sl->mode());
                 break;
             }
         }
@@ -3190,10 +3215,7 @@ void MainWindow::reacquireNoiseFloorLocksAfterProfileLoad()
 
         SpectrumWidget* sw = applet->spectrumWidget();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->setDbmRange(
-                    pan->panStreamId(), pan->minDbm(), pan->maxDbm());
-            }
+            m_radioModel.setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
             if (!sw->noiseFloorAutoAdjustEnabled()) {
                 sw->setDbmRange(pan->minDbm(), pan->maxDbm());
             }
@@ -3337,12 +3359,8 @@ void MainWindow::sendPanDimensionsToRadio(const QString& panId,
             if (currentPan->fftYPixels() == ypix) {
                 return;
             }
-            // Telling the radio the new scale is Flex-only — a non-Flex backend
-            // (HL2) owns no PanadapterStream (#4448) — but the local widget
-            // rescale below must still happen.
-            if (m_radioModel.panStream()) {
-                m_radioModel.panStream()->setYPixels(streamId, ypix);
-            }
+            // The local widget also rescales on backends without a pixel decoder.
+            m_radioModel.setReceiveHeight(currentPan, ypix);
             swGuard->prepareForFftPixelScaleChange();
             swGuard->setEncoderYPixels(ypix);
         };
@@ -3547,9 +3565,7 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
             }
 
             if (slice->isTxSlice()) {
-                const QString mode = slice->mode();
-                txSliceIsDigital = (mode == "DIGU" || mode == "DIGL" || mode == "RTTY"
-                                  || mode == "DFM"  || mode == "NFM"  || mode == "NT");
+                txSliceIsDigital = isDaxTxMode(slice->mode());
             }
 
             const int channel = slice->daxChannel();
@@ -4369,10 +4385,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         SpectrumDecodeScale decodeScale;
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
             sw->setEncoderYPixels(pan->fftYPixels());
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                decodeScale = m_radioModel.panStream()->setDbmRange(
-                    pan->panStreamId(), minDbm, maxDbm, waitForEcho);
-            }
+            decodeScale = m_radioModel.setReceiveRange(pan, minDbm, maxDbm, waitForEcho);
         }
         sw->setEncoderDbmRange(minDbm, maxDbm, decodeScale.generation);
     };
@@ -4381,9 +4394,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                                       (const DbmRangeTransition::Range& range) {
         sw->cancelPendingDbmRangeChange();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->cancelPendingDbmRange(pan->panStreamId());
-            }
+            m_radioModel.cancelReceiveRange(pan);
         }
         setStreamDbmRange(range.minDbm, range.maxDbm);
         if (*encoderRecoveryPending) {
@@ -4414,9 +4425,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // every subsequent FFT bin until another status happened to arrive.
         sw->cancelPendingDbmRangeChange();
         if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-            if (pan->panStreamId() && m_radioModel.panStream()) {
-                m_radioModel.panStream()->cancelPendingDbmRange(pan->panStreamId());
-            }
+            m_radioModel.cancelReceiveRange(pan);
         }
         if (*encoderRecoveryPending) {
             *encoderRecoveryPending = false;
@@ -4434,17 +4443,21 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             retireDbmRangeWithoutEcho();
         }
     };
-    auto armDbmRangeHandshake = [sw, pendingDbm, finishDbmRangeHandshake, rangeWiringEpoch]
+    auto armDbmRangeHandshake = [this, applet, sw, pendingDbm, finishDbmRangeHandshake,
+                                 encoderRecoveryPending, rangeWiringEpoch]
                                 (float minDbm, float maxDbm) {
         const quint64 generation = pendingDbm->arm(
             minDbm, maxDbm, QDateTime::currentMSecsSinceEpoch());
-        QTimer::singleShot(kDbmRangeHandshakeTimeoutMs, sw,
-            [sw, pendingDbm, finishDbmRangeHandshake, generation, rangeWiringEpoch]() {
-                if (sw->dbmRangeWireEpoch() != rangeWiringEpoch) {
-                    return;
-                }
-                finishDbmRangeHandshake(generation);
-            });
+        const QString id = applet->panId();
+        DbmRangeTransition::watchPanRange(sw, m_radioModel, m_radioModel.panadapter(id),
+            pendingDbm, generation, kDbmRangeHandshakeTimeoutMs,
+            [sw, applet = QPointer<PanadapterApplet>(applet), rangeWiringEpoch, id] {
+                return sw->dbmRangeWireEpoch() == rangeWiringEpoch && applet && applet->panId() == id;
+            },
+            [sw, encoderRecoveryPending] {
+                *encoderRecoveryPending = false;
+                sw->cancelPendingDbmRangeChange();
+            }, finishDbmRangeHandshake);
         return generation;
     };
     auto sendDbmRangeCommand =
@@ -4971,7 +4984,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         }
         if (profileLoadPanDisplaySettling(applet->panId()) && autoFloorChange) {
             if (auto* pan = m_radioModel.panadapter(applet->panId())) {
-                if (pan->panStreamId() && m_radioModel.panStream()) {
+                if (pan->panStreamId() && dbmCaps.radioOwnsDbmScale && !dbmCaps.panBinsAbsolute()) {
                     setStreamDbmRange(pan->minDbm(), pan->maxDbm());
                 }
                 sw->setDbmRange(pan->minDbm(), pan->maxDbm());
@@ -4982,7 +4995,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
 
         const bool localOnly = profileLoadHeld || autoFloorChange;
         if (localOnly) {
-            // Local-only dBm changes must not update PanadapterStream. The
+            // Local-only dBm changes must not update the decoder. The
             // stream decodes radio FFT pixel values using the radio's actual
             // min_dbm/max_dbm; changing that decoder without sending the same
             // range to the radio creates a feedback loop where the estimated
@@ -8630,11 +8643,14 @@ void MainWindow::wireMeters()
             [this](bool flowing) {
         m_appletPanel->lpMeterApplet()->setDataFlowing(flowing);
     });
+    connect(m_appletPanel->lpMeterSettingsButton(), &QPushButton::clicked, this, [this]() {
+        LpMeterSettingsDialog::open(&m_lpMeterConn, m_appletPanel->lpMeterApplet(), this);
+    });
     // Power-range full scale is a display preference owned by the applet, so
     // the applet is where it is edited; the connection only consumes it.
     connect(m_appletPanel->lpMeterApplet(), &LpMeterApplet::ceilingsChanged, this,
             [this](const AetherSDR::LpMeter::RangeCeilings& c, int editedRange) {
-        // From the context menu, so it is authoritative and overrides an
+        // From the settings window, so it is authoritative and overrides an
         // auto-expanded ceiling -- see RangeTracker::CeilingSource.
         m_lpMeterConn.setRangeCeilings(
             c, AetherSDR::LpMeter::RangeTracker::CeilingSource::OperatorEdit,
@@ -8978,6 +8994,31 @@ void MainWindow::wireMeters()
     connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
             this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
+    // The amplifier's drive ceiling goes to every backend from construction;
+    // the applet shows what the connected radio holds.
+    const auto pushPassiveAmpCeiling = [this]() {
+        m_radioModel.setTransmitDriveCeiling(m_passiveAmpModel.driveCeiling());
+    };
+    pushPassiveAmpCeiling();
+    connect(&m_passiveAmpModel, &PassiveAmpModel::driveCeilingChanged, this, pushPassiveAmpCeiling);
+    const auto feedPassiveAmpHeldCeiling = [this]() {
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        PassiveAmpRadioDrive drive;
+        drive.supported = m_radioModel.isConnected() && caps.transmitDriveCeiling.has_value();
+        drive.heldPercent = m_radioModel.transmitModel().driveCeilingPercent();
+        drive.heldWatts = m_radioModel.transmitModel().driveCeilingWatts();
+        if (drive.supported) {
+            drive.fullDriveWatts = caps.txPowerMaxWattsAt(m_passiveAmpModel.txFrequencyMhz() * 1.0e6);
+            drive.fullDriveOutputWatts = caps.transmitDriveCeiling->fullDriveOutputWatts;
+            drive.lowestStepWatts = caps.transmitDriveCeiling->lowestStepWatts;
+        }
+        m_passiveAmpModel.setRadioDriveCeiling(drive);
+    };
+    feedPassiveAmpHeldCeiling();
+    connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,
+            this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, this, feedPassiveAmpHeldCeiling);
     connect(&m_radioModel.amplifier(), &AmpModel::presenceChanged, this, updatePowerScale);
     connect(&m_radioModel.amplifier(), &AmpModel::stateChanged, this, updatePowerScale);
     // Re-evaluate scale when KPA500 operate state changes or disconnects.

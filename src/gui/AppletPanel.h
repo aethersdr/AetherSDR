@@ -79,6 +79,7 @@ class GreenHeronApplet;
 class MeterApplet;
 class ProfileSwitcherApplet;
 class HealthApplet;
+class SatelliteApplet;
 class MqttApplet;
 class KiwiSdrApplet;
 class FavoritesPickerDialog;
@@ -192,6 +193,7 @@ public:
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    QPushButton* lpMeterSettingsButton() { return m_lpMeterSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
@@ -200,6 +202,7 @@ public:
     MeterApplet*  meterApplet()  { return m_meterApplet; }
     ProfileSwitcherApplet* profileSwitcherApplet() { return m_profApplet; }
     HealthApplet* healthApplet() { return m_healthApplet; }
+    SatelliteApplet* satelliteApplet() { return m_satelliteApplet; }
     KiwiSdrApplet* kiwiSdrApplet() { return m_kiwiSdrApplet; }
 #ifdef HAVE_RADE_V2
     RadeApplet*   radeApplet()   { return m_radeApplet; }
@@ -479,6 +482,7 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    QPushButton* m_lpMeterSettingsBtn{nullptr};   // gear in the applet's title bar
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
@@ -523,6 +527,7 @@ private:
     MeterApplet* m_meterApplet{nullptr};
     ProfileSwitcherApplet* m_profApplet{nullptr};
     HealthApplet* m_healthApplet{nullptr};
+    SatelliteApplet* m_satelliteApplet{nullptr};
     KiwiSdrApplet* m_kiwiSdrApplet{nullptr};
 #ifdef HAVE_RADE_V2
     RadeApplet*  m_radeApplet{nullptr};

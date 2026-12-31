@@ -497,6 +497,11 @@ void DaxApplet::setDaxRxLevel(int channel, float rms)
     // Exponential smoothing: fast attack (α=0.4), slow decay (α=0.08)
     static float smoothed[kChannels]{};
     float& s = smoothed[channel - 1];
+    // An exact zero is a channel reset or silence, and a bar without a live
+    // level has emptied: neither may carry the old level forward (#8334).
+    if (rms <= 0.0f || !m_daxRxMeter[channel - 1]->hasLiveLevel()) {
+        s = 0.0f;
+    }
     float alpha = (rms > s) ? 0.4f : 0.08f;
     s = alpha * rms + (1.0f - alpha) * s;
     m_daxRxMeter[channel - 1]->setLevel(std::clamp(s * 2.0f, 0.0f, 1.0f));

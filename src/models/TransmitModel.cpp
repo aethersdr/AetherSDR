@@ -68,6 +68,8 @@ void TransmitModel::resetState()
     m_mox = false;
     m_transmitting = false;
     m_maxPowerLevel = 100;
+    m_driveCeilingPercent.reset();
+    m_driveCeilingWatts = 0.0;
     m_atuEnabled = false;
     m_atuStatus = ATUStatus::None;
     m_userAbortedAtu = false;
@@ -227,6 +229,19 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
 
     // ── Misc TX (max_power_level / tx_slice_mode emit inline, like the old code) ──
     if (assign(d.maxPowerLevel, m_maxPowerLevel)) { changed = true; emit maxPowerLevelChanged(m_maxPowerLevel); }
+    if (d.driveCeilingPercent || d.driveCeilingWatts) {
+        std::optional<int> percent = m_driveCeilingPercent;
+        if (d.driveCeilingPercent) {
+            percent = *d.driveCeilingPercent < 0 ? std::nullopt
+                                                 : std::optional<int>(*d.driveCeilingPercent);
+        }
+        const double watts = d.driveCeilingWatts.value_or(m_driveCeilingWatts);
+        if (percent != m_driveCeilingPercent || watts != m_driveCeilingWatts) {
+            m_driveCeilingPercent = percent;
+            m_driveCeilingWatts = watts;
+            emit driveCeilingChanged();
+        }
+    }
     // After both power assigns: m_haveMaxPowerLevel latches earlier but
     // m_maxPowerLevel is written on the line above, so an earlier emit would show a
     // synchronous consumer the compiled-in 100 as confirmed (#5733). Emitted even

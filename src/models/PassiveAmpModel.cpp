@@ -94,29 +94,51 @@ const QStringList& passiveAmpBandKeys()
     return keys;
 }
 
-QString passiveAmpBandForMhz(double mhz)
+const QVector<PassiveAmpBandWindow>& passiveAmpBandWindows()
 {
     // The same broad windows the KPA500 band classifier uses.
-    struct Window {
-        double lowMhz;
-        double highMhz;
-        const char* key;
+    static const QVector<PassiveAmpBandWindow> windows = {
+        {QStringLiteral("160m"), 1.5, 2.5},   {QStringLiteral("80m"), 3.0, 4.5},
+        {QStringLiteral("60m"), 5.0, 5.6},    {QStringLiteral("40m"), 6.5, 7.5},
+        {QStringLiteral("30m"), 9.8, 10.4},   {QStringLiteral("20m"), 13.5, 14.8},
+        {QStringLiteral("17m"), 17.5, 18.5},  {QStringLiteral("15m"), 20.5, 21.8},
+        {QStringLiteral("12m"), 24.5, 25.3},  {QStringLiteral("10m"), 27.5, 30.0},
+        {QStringLiteral("6m"), 49.0, 55.0},
     };
-    static constexpr Window kWindows[] = {
-        {1.5, 2.5, "160m"},   {3.0, 4.5, "80m"},    {5.0, 5.6, "60m"},
-        {6.5, 7.5, "40m"},    {9.8, 10.4, "30m"},   {13.5, 14.8, "20m"},
-        {17.5, 18.5, "17m"},  {20.5, 21.8, "15m"},  {24.5, 25.3, "12m"},
-        {27.5, 30.0, "10m"},  {49.0, 55.0, "6m"},
-    };
+    return windows;
+}
+
+QString passiveAmpBandForMhz(double mhz)
+{
     if (!std::isfinite(mhz)) {
         return {};
     }
-    for (const Window& w : kWindows) {
+    for (const PassiveAmpBandWindow& w : passiveAmpBandWindows()) {
         if (mhz >= w.lowMhz && mhz <= w.highMhz) {
-            return QLatin1String(w.key);
+            return w.key;
         }
     }
     return {};
+}
+
+TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config)
+{
+    TransmitDriveCeiling ceiling;
+    // No gain entered anywhere: the amplifier is not described yet, and the
+    // drive is not limited, as before an amplifier was listed.
+    if (!config.invalidReason().isEmpty() || !config.anyGainEntered()) {
+        return ceiling;
+    }
+    // The maximum input is the amplifier input's, not a band's: an uncovered
+    // band, or a covered one without a gain of its own while another band has
+    // one, still holds it.
+    for (const PassiveAmpBandWindow& w : passiveAmpBandWindows()) {
+        const double watts = config.driveLimitWatts(w.key).value_or(config.maxInputWatts);
+        ceiling.ranges.append({w.lowMhz * 1.0e6, w.highMhz * 1.0e6, watts});
+        ceiling.otherwiseWatts = ceiling.otherwiseWatts
+            ? std::min(*ceiling.otherwiseWatts, watts) : watts;
+    }
+    return ceiling;
 }
 
 QString passiveAmpNoGainReason()
@@ -210,6 +232,19 @@ double PassiveAmpConfig::nominalForBand(const QString& band) const
     return bandNominalWatts.value(band, nominalWatts);
 }
 
+std::optional<double> PassiveAmpConfig::driveLimitWatts(const QString& band) const
+{
+    // Without an entered gain there is no drive for the nominal output to
+    // derive: a not-entered gain reads 0 dB, which would cap drive at the
+    // maximum input on an amplifier nobody described.
+    if (!invalidReason().isEmpty() || !coversBand(band) || !gainForBand(band).entered()) {
+        return std::nullopt;
+    }
+    const double driveForNominal =
+        nominalForBand(band) / std::pow(10.0, gainForBand(band).db / 10.0);
+    return std::min(maxInputWatts, driveForNominal);
+}
+
 QJsonObject PassiveAmpConfig::toJson() const
 {
     QJsonObject obj;
@@ -240,6 +275,7 @@ QJsonObject PassiveAmpConfig::toJson() const
     obj[QStringLiteral("BandNominalWatts")] = nominals;
     obj[QStringLiteral("UncoveredBands")] = QJsonArray::fromStringList(uncoveredBands);
     obj[QStringLiteral("InLine")] = inLine;
+    obj[QStringLiteral("LimitDrive")] = limitDrive;
     obj[QStringLiteral("MeasureFromFeedback")] = measureFromFeedback;
     if (feedbackAttenuationDb) {
         obj[QStringLiteral("FeedbackAttenuationDb")] = *feedbackAttenuationDb;
@@ -300,6 +336,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         }
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
+    c.limitDrive = obj.value(QStringLiteral("LimitDrive")).toBool(false);
     c.measureFromFeedback = obj.value(QStringLiteral("MeasureFromFeedback")).toBool(false);
     if (const QJsonValue v = obj.value(QStringLiteral("FeedbackAttenuationDb")); v.isDouble()) {
         c.feedbackAttenuationDb = v.toInt();
@@ -330,7 +367,7 @@ bool PassiveAmpConfig::operator==(const PassiveAmpConfig& o) const
         && maxOutputWatts == o.maxOutputWatts && maxInputWatts == o.maxInputWatts
         && defaultGain == o.defaultGain && bandGain == o.bandGain && learnedGain == o.learnedGain
         && bandNominalWatts == o.bandNominalWatts && a == b
-        && inLine == o.inLine && radio == o.radio
+        && inLine == o.inLine && limitDrive == o.limitDrive && radio == o.radio
         && measureFromFeedback == o.measureFromFeedback
         && feedbackAttenuationDb == o.feedbackAttenuationDb
         && feedbackPortLossDb == o.feedbackPortLossDb && samplerCouplingDb == o.samplerCouplingDb;
@@ -541,6 +578,7 @@ PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base, const Passi
     PassiveAmpConfig c = preset.config;
     c.name = base.name.isEmpty() ? preset.displayName : base.name;
     c.inLine = base.inLine;
+    c.limitDrive = base.limitDrive;
     c.radio = base.radio;
     c.presetId = preset.id;
     return c;
@@ -574,6 +612,7 @@ void PassiveAmpModel::setPresent(bool present)
     }
     m_present = present;
     bindIfUnbound();
+    updateDriveCeiling();
     emit stateChanged();
     emit estimateChanged();
 }
@@ -584,6 +623,7 @@ void PassiveAmpModel::setConnectedRadio(const PassiveAmpRadio& radio)
         return;
     }
     m_connectedRadio = radio;
+    updateDriveCeiling();
     emit stateChanged();
     emit estimateChanged();
 }
@@ -617,6 +657,56 @@ void PassiveAmpModel::bindIfUnbound()
     }
 }
 
+bool PassiveAmpModel::driveLimitApplies() const
+{
+    // Only an amplifier tied to a radio limits drive: untied, it is no radio's
+    // and connecting one does not tie it (#8137). Tied and no radio connected
+    // yet, the limit is held so the backend has it before the link comes up;
+    // it lifts once the connected radio turns out to be another one.
+    // The TX output's metering (setTxOutputMetering) is deliberately not a
+    // condition: on an output the radio cannot meter (the HL2's RF1) the
+    // estimate is refused because it would read a forward power that is not
+    // measured, but the limit comes from the configured figures, not from a
+    // measurement, and only ever lowers drive. The HL2 holds it on every
+    // output alike.
+    return m_present && m_config.inLine && m_config.limitDrive && !m_config.radio.isEmpty()
+        && !otherRadioConnected();
+}
+
+std::optional<double> PassiveAmpModel::driveLimitWattsNow() const
+{
+    return m_driveCeiling.wattsAt(m_txMhz * 1.0e6);
+}
+
+void PassiveAmpModel::updateDriveCeiling()
+{
+    const bool valid = m_config.invalidReason().isEmpty();
+    if (valid) {
+        m_lastValidConfig = m_config;
+    }
+    TransmitDriveCeiling next;
+    bool held = false;
+    if (driveLimitApplies() && m_lastValidConfig) {
+        next = passiveAmpDriveCeiling(*m_lastValidConfig);
+        held = !valid;
+    }
+    m_driveCeilingHeld = held;
+    if (next == m_driveCeiling) {
+        return;
+    }
+    m_driveCeiling = next;
+    emit driveCeilingChanged();
+}
+
+void PassiveAmpModel::setRadioDriveCeiling(const PassiveAmpRadioDrive& drive)
+{
+    if (drive == m_radioDrive) {
+        return;
+    }
+    m_radioDrive = drive;
+    emit stateChanged();
+}
+
 void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
 {
     PassiveAmpConfig next = config;
@@ -640,10 +730,11 @@ void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
     const bool wasEstimating = estimating();
     const bool inLineChanged = next.inLine != m_config.inLine;
     m_config = next;
-    if (!PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), m_config.toJson())) {
-        qCWarning(lcPassiveAmp) << "Passive amplifier settings were not saved: the settings "
-                                   "store refused the write; they apply to this session only";
+    if (m_config.invalidReason().isEmpty()) {
+        m_lastValidConfig = m_config;
     }
+    writeSettings();
+    updateDriveCeiling();
     emit configChanged();
     if (inLineChanged) {
         emit stateChanged();
@@ -651,6 +742,20 @@ void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
         emitStateIfChanged(wasEstimating);
     }
     emit estimateChanged();
+}
+
+// Invalid figures are saved as edited, with the last valid ones beside them,
+// so the drive limit they held survives a restart.
+void PassiveAmpModel::writeSettings()
+{
+    QJsonObject obj = m_config.toJson();
+    if (!m_config.invalidReason().isEmpty() && m_lastValidConfig) {
+        obj[QLatin1String(kLastValidLimitsKey)] = m_lastValidConfig->toJson();
+    }
+    if (!PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), obj)) {
+        qCWarning(lcPassiveAmp) << "Passive amplifier settings were not saved: the settings "
+                                   "store refused the write; they apply to this session only";
+    }
 }
 
 void PassiveAmpModel::setInLine(bool inLine)
@@ -663,7 +768,13 @@ void PassiveAmpModel::setInLine(bool inLine)
 void PassiveAmpModel::setTxFrequencyMhz(double mhz)
 {
     const QString band = passiveAmpBandForMhz(mhz);
+    const bool limitMoved = driveLimitWattsNow()
+        != m_driveCeiling.wattsAt(std::isfinite(mhz) ? mhz * 1.0e6 : 0.0);
+    m_txMhz = std::isfinite(mhz) ? mhz : 0.0;
     if (band == m_band) {
+        if (limitMoved) {
+            emit stateChanged();
+        }
         return;
     }
     m_band = band;
@@ -916,6 +1027,13 @@ void PassiveAmpModel::loadFromSettings()
 {
     const QJsonObject obj = PeripheralSettings::deviceObject(QLatin1String(kSettingsGroup));
     const PassiveAmpConfig c = obj.isEmpty() ? PassiveAmpConfig{} : PassiveAmpConfig::fromJson(obj);
+    const QJsonObject lastValid = obj.value(QLatin1String(kLastValidLimitsKey)).toObject();
+    if (!c.invalidReason().isEmpty() && !lastValid.isEmpty()) {
+        const PassiveAmpConfig held = PassiveAmpConfig::fromJson(lastValid);
+        if (held.invalidReason().isEmpty()) {
+            m_lastValidConfig = held;
+        }
+    }
     const bool wasEstimating = estimating();
     const bool changed = c != m_config;
     m_config = c;
@@ -930,6 +1048,7 @@ void PassiveAmpModel::loadFromSettings()
     }
     // Settings that name no radio stay unbound: they are not tied to whichever
     // radio happens to be connected without the user choosing it.
+    updateDriveCeiling();
     if (presentChanged) {
         emit stateChanged();
     } else {
@@ -946,6 +1065,7 @@ void PassiveAmpModel::clearSettings()
     const bool wasEstimating = estimating();
     if (m_config != PassiveAmpConfig{}) {
         m_config = PassiveAmpConfig{};
+        updateDriveCeiling();
         emit configChanged();
     }
     emitStateIfChanged(wasEstimating);

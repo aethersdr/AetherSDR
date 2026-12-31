@@ -348,6 +348,7 @@ public:
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
+    void setRadeTuneHint(int direction);
 #endif
 
 Q_SIGNALS:
@@ -918,10 +919,12 @@ private:
 
 #ifdef HAVE_RADE_V2
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
+    QLabel*  m_radeTuneHintLabel{nullptr}; // freq row: ← / → mistune arrow (RAD2 only)
     QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};
+    int      m_radeTuneHint{0};
     QString  m_radeLabel{"RADE"};          // badge prefix: "RADE" or "FreeDV"
 #endif
 

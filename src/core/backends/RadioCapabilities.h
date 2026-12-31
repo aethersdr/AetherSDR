@@ -558,6 +558,12 @@ struct RadioCapabilities {
     // backend only ever sees its native IF.
     std::optional<ClientTransverterSupport> clientTransverters;
 
+    // The radio keeps its own band stack, keyed by band and transverter name, and preselects it on a band change
+    // (Flex: `display pan band=`). Absent: a tune is admitted on the declared tuning range alone
+    // (XvtrPolicy::evaluateBandTune). A record, not a family check.
+    struct RadioBandStack {};
+    std::optional<RadioBandStack> radioBandStack;
+
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
     int maxNotchFilters = 0;
@@ -601,6 +607,16 @@ struct RadioCapabilities {
         bool tunePowerAppliesLive = false;
     };
     std::optional<TransmitDriveControl> transmitDriveControl;
+    // IRadioBackend::setTransmitDriveCeiling() is honored: the backend turns
+    // watts into its own drive control and holds every drive it writes at or
+    // under the ceiling. Absent: no watts-to-drive mapping, nothing is held.
+    // The TUNE carrier is held under the same ceiling as RF power.
+    struct TransmitDriveCeilingControl {
+        // For display: output at full drive, and the lowest drive step. 0: unknown.
+        double fullDriveOutputWatts = 0.0;
+        double lowestStepWatts = 0.0;
+    };
+    std::optional<TransmitDriveCeilingControl> transmitDriveCeiling;
     std::optional<TuneOutputSuppressionControl> tuneOutputSuppression;
 
     // "Show TX in Waterfall" on a radio that neither stores nor echoes it.

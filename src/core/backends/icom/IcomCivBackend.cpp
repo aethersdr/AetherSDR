@@ -480,6 +480,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
         c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
             SliceFrequencyControl::Authority::Radio, true};
     }
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
 
     for (const std::string_view mode : modeListFor(m))
         if (icom::modeIsReceiveOnly(m, mode))
@@ -627,20 +628,17 @@ RadioCapabilities IcomCivBackend::capabilities() const
                 c.sliceFilterControls.insert(receiver, control);
             }
             c.rxFilterControl = c.sliceFilterControls.value(m_dualFocus);
+            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
+            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         } else {
-            c.rxFilterControl = makeControl(currentLadderMode().toStdString(), m_filter,
-                                            passbandWidthIsCurrent() ? m_ifWidthHz : 0);
-        }
-        if (!hasDualReceivers()) {
-            auto widths = filterWidthsForMode(currentLadderMode().toStdString());
-            if (widths.size() == 3 && passbandWidthIsCurrent() && m_ifWidthHz > 0 && m_filter >= 1 && m_filter <= 3) {
-                widths[3 - m_filter] = m_ifWidthHz;
+            const FilterCapabilitiesKey key = filterCapabilitiesKey();
+            c.rxFilterControl = makeControl(key.ladder, key.preset, key.widthHz);
+            auto widths = filterWidthsForMode(key.ladder);
+            if (widths.size() == 3 && key.widthHz > 0 && key.preset >= 1 && key.preset <= 3) {
+                widths[3 - key.preset] = key.widthHz;
                 std::sort(widths.begin(), widths.end());
             }
             c.rxFilterWidthsHz = QList<int>(widths.begin(), widths.end());
-        } else {
-            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
-            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         }
     }
 
@@ -704,6 +702,7 @@ void IcomCivBackend::publishCapabilities()
         m_repeaterDtcsRxReverse.reset();
         m_repeaterTxFrequencyHz.reset();
     }
+    m_publishedFilterKey = filterCapabilitiesKey();
     emit capabilitiesChanged();
 }
 
@@ -756,6 +755,11 @@ QString IcomCivBackend::currentLadderMode() const
     return QString::fromStdString(filterMode(m_mode, m_dataMode));
 }
 
+IcomCivBackend::FilterCapabilitiesKey IcomCivBackend::filterCapabilitiesKey() const
+{
+    return {filterMode(m_mode, m_dataMode), m_filter, passbandWidthIsCurrent() ? m_ifWidthHz : 0};
+}
+
 void IcomCivBackend::publishModeState()
 {
     const QString neutral = currentNeutralMode();
@@ -767,7 +771,11 @@ void IcomCivBackend::publishModeState()
     s.filterLow  = low;
     s.filterHigh = high;
     emit sliceChanged(sliceId(), s);
-    publishCapabilities();
+    // Preserve every radio confirmation. Only a change to the filter controls
+    // warrants a capability refresh (and a new TCI permission announcement).
+    if (m_publishedFilterKey != filterCapabilitiesKey()) {
+        publishCapabilities();
+    }
 }
 
 bool IcomCivBackend::passbandWidthIsCurrent() const

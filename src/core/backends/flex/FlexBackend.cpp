@@ -76,6 +76,11 @@ FlexBackend::FlexBackend(QObject* parent)
     m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
+    // The notice carries no cached grant. Readers always sample the current socket,
+    // including if another bind completed while this wake was queued.
+    connect(m_panStream, &PanadapterStream::receiveBufferApplied, this, [this] {
+        if (isConnected()) { emit receiveBufferChanged(); }
+    }, Qt::QueuedConnection);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
 
     m_connThread = new QThread(this);
@@ -630,6 +635,11 @@ void FlexBackend::setRadioReportedCapacity(int maxSlices, int maxPanadapters)
 // operator without a verdict (PR #6177 review).
 void FlexBackend::onRadioSessionEstablished()
 {
+    // A replacement session can arrive without an intervening disconnect.
+    // Revoke the worker's display registrations along with their delivery leases.
+    if (m_receiveData->sessionLease()) {
+        retireReceiveData();
+    }
     m_receiveData->begin();
     refreshPublishedFirmwareVersion();
 }
@@ -951,6 +961,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // Tune power reaches a Flex as command-plane text, not setTunePower().
     caps.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Radio, /*tunePowerAppliesLive=*/false};
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     // A Flex transmits in every mode it demodulates, so there is nothing for the
     // receive-only mode guard to refuse. Stated rather than defaulted, per the
     // "adding a field" rule in RadioCapabilities.h.
@@ -1030,6 +1041,7 @@ RadioCapabilities FlexBackend::capabilities() const
     }
     caps.hasAmCarrierLevel = true;
     caps.voxControl = RadioCapabilities::VoxControl{/*hasDelay*/ true};
+    caps.radioBandStack = RadioCapabilities::RadioBandStack{};
     caps.txMonitorControl = RadioCapabilities::TxMonitorControl{};
     caps.lineoutControl = RadioCapabilities::LineoutControl{};
     // The radio stores "Show TX in Waterfall" and echoes it in transmit status.

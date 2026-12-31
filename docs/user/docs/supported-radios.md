@@ -34,7 +34,7 @@ The rest of this documentation describes FlexRadio operation unless a page says 
 | Networked Icom: IC-9700, IC-7610, IC-7760, IC-7851, IC-905 | **Experimental** | Add by IP, then select the saved radio | [Model list](./networked-icom.md#models) |
 | Networked Icom: IC-7110 | **Experimental, receive-only** | Add by IP, then select the saved radio | [Model list](./networked-icom.md#models) |
 | ANAN-G2 | **Experimental, receive-only** | LAN discovery, or Connect by IP | [ANAN-G2](./anan-g2.md) |
-| RTL-SDR USB dongles | **Experimental, receive-only** | USB discovery (builds with the RTL-SDR backend) | [RTL-SDR](./rtl-sdr.md) |
+| RTL-SDR dongles | **Experimental, receive-only** | USB discovery, or Connect by IP to an `rtl_tcp` server (builds with the RTL-SDR backend) | [RTL-SDR](./rtl-sdr.md) |
 | KiwiSDR and Web-888 | Public receivers used as receive-only antennas for a slice | Radio Setup → Antennas | [KiwiSDR and Web-888](./kiwisdr-and-web-888.md) |
 | Demo | Built-in simulator, cannot transmit | The Connect to Radio list | [Demo Mode](./demo-mode.md) |
 
@@ -47,7 +47,7 @@ While an ANAN-G2, an experimental Icom model, or a Hermes-Lite 2 on gateware oth
 How you reach each family from the **Connect to Radio** window (**File → Connect to Radio...**):
 
 - **On This Network** lists FlexRadio, Hermes-Lite 2 and ANAN-G2 radios on your LAN, RTL-SDR dongles on USB, and the demo.
-- **Connect by IP** has a **Radio type:** list (FlexRadio, Hermes-Lite 2, ANAN-G2, Icom (network), RTL-SDR (USB)). Add a networked Icom here and use **Save connection** to keep them in the chooser. See [Manual Connection](./manual-connection.md).
+- **Connect by IP** has a **Radio type:** list (FlexRadio, Hermes-Lite 2, ANAN-G2, Icom (network), RTL-SDR (network)). Add a networked Icom here and use **Save connection** to keep them in the chooser. See [Manual Connection](./manual-connection.md).
 - **KiwiSDR and Web-888** receivers are configured under **Tools → Configure KiwiSDR...** and chosen as a slice's RX antenna.
 
 ## Reference

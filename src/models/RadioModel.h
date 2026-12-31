@@ -5,6 +5,7 @@
 #include "core/TxGrantManager.h"
 #include "core/SpotRequestQueue.h"
 #include "core/SpectrumDecodeScale.h"
+#include "core/ReceiveData.h"
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
 
@@ -181,6 +182,8 @@ public:
     DvkModel&         dvkModel()         { return m_dvkModel; }
     NavtexModel&      navtexModel()      { return m_navtexModel; }
     UsbCableModel&    usbCableModel()    { return m_usbCableModel; }
+    // True while a cable edit still has its status request to send.
+    bool usbCableStatusPending() const { return m_usbCableStatusTimer.isActive(); }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
     void enableDaxIqOutputs() { m_daxIqModel.enableOutputs(); }
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
@@ -1152,6 +1155,11 @@ public:
     // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
     // microphone input is off whenever the computer microphone is.
     void setHostMicrophoneHeld(bool held);
+    // A ceiling on transmit drive, in watts at the radio's output, handed to
+    // every backend from construction (IRadioBackend::setTransmitDriveCeiling).
+    // A backend without RadioCapabilities::transmitDriveCeiling holds nothing.
+    void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling);
+    const TransmitDriveCeiling& transmitDriveCeiling() const { return m_transmitDriveCeiling; }
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -1798,6 +1806,7 @@ signals:
     // quality: "Off", "Excellent", "Very Good", "Good", "Fair", "Poor"
     // pingMs: round-trip time in milliseconds
     void networkQualityChanged(const QString& quality, int pingMs);
+    void receiveBufferChanged();
     // Emitted when the radio assigns a TX audio stream ID (DAX TX).
     void txAudioStreamReady(quint32 streamId);
     void daxTxOwnershipChanged();
@@ -2147,12 +2156,13 @@ private:
     bool observationSessionCurrent(quint64 statusEpoch) const;
     bool displayObservationCurrent(const DisplayObservation& observation) const;
     void applyDisplayObservation(const DisplayObservation& observation);
-    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation);
+    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation,
+                            bool reclaimed = false);
     void deferDisplayObservation(const DisplayObservation& observation);
     DisplayObservation takeDeferredDisplayObservation(const DisplayObservation& observation);
     void retireDisplayPan(const QString& id);
     void replaceDisplayWaterfall(PanadapterModel* pan, const QString& id);
-    void syncDisplayStream(PanadapterModel* pan, bool rangeChanged = false, bool scaleReported = false);
+    void syncDisplayStream(PanadapterModel* pan, bool rangeReported = false, bool scaleReported = false);
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();
@@ -2570,6 +2580,7 @@ private:
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
     void wireBackendMemories();
+    bool ownsReceivePan(const PanadapterModel* pan) const;
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -2835,6 +2846,8 @@ private:
     DvkModel         m_dvkModel;
     NavtexModel         m_navtexModel;
     UsbCableModel       m_usbCableModel;
+    QTimer              m_usbCableStatusTimer;  // combines quick cable edits
+    RadioControlSession m_usbCableStatusSession;
     DaxIqModel          m_daxIqModel;
     FlexWaveformModel   m_flexWaveformModel;
     bool m_waveformEnvApplyActive{false};
@@ -2970,6 +2983,7 @@ private:
     TxCoordinator::Producer m_radioPttProducer;
     TxCoordinator::Producer m_radioMicProducer;
     bool                    m_hostMicHeld{false};
+    TransmitDriveCeiling    m_transmitDriveCeiling;
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)
@@ -3690,6 +3704,13 @@ public:
 
     // Per-category stream stats (Audio, FFT, Waterfall, Meter, DAX)
     ReceiveStreamStats::Counters categoryStats(ReceiveStreamStats::Category cat) const;
+    SpectrumDecodeScale setReceiveRange(PanadapterModel* pan, float low, float high, bool waitForEcho = false);
+    void cancelReceiveRange(PanadapterModel* pan);
+    void setReceiveHeight(PanadapterModel* pan, int pixels);
+    void setReceiveBufferBytes(int bytes);
+    void setReceiveConcealment(bool enabled);
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const;
+    void resetReceiveOrphans();
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     void resetAudioStreamDiagnostics();
 

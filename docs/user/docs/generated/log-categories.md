@@ -60,6 +60,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | External Services | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar), once per service, host, error and HTTP status, with TLS errors and the TLS backend in use; URLs are logged as scheme://host only |
 | QRZ Lookup | `aether.qrz` | QRZ.com callsign lookups: session, cache, CW callsign spotting, photos |
 | AetherClock | `aether.clock` | WWV/WWVB time-signal decoder: state transitions, per-second alignment, frame decodes, voter verdicts |
+| FT8/FT4 | `aether.ft8ft4` | FT8/FT4 tool: decoder start/stop and errors, per-decode and per-stage lines |
 | Hermes-Lite 2 | `aether.hl2` | HL2 backend: band changes, J16 companion-filter selection, LNA gain, and radio health telemetry |
 | Hermes-Lite 2 TX | `aether.hl2.tx` | HL2 transmit telemetry — TWO different instruments on one toggle, and the difference is the point. The RADIO’s DSIQ FIFO depth with its underflow/overflow flags and the forward/reflected power counts; AND the HOST queue’s own starvation lines, which are NOT that FIFO and which that FIFO cannot see. Separate toggle — ticking "Hermes-Lite 2" does NOT enable this (high-rate) |
 | Icom Session | `aether.icom.session` | Icom RS-BA1 session: handshake, token/auth, capabilities, keepalive |

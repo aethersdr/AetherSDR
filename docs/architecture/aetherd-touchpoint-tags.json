@@ -755,6 +755,24 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SatelliteElementsStore.h": {
+  "tag": "ui-support",
+  "note": "Downloads and caches public orbit-element files for the SAT applet's pass list; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SatelliteLocal.h": {
+  "tag": "ui-support",
+  "note": "Passes and Doppler worked out from orbit elements and the shipped satellite list for the SAT applet; pure logic, no network or radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SatelliteSettings.h": {
+  "tag": "ui-support",
+  "note": "The satellite feature's own client-side settings object (station position, lowest pass listed); no radio state",
+  "split": "",
+  "confidence": "high"
+ },
  "core/PropForecastClient.h": {
   "tag": "ui-support",
   "note": "Web client fetching NOAA SWPC/hamqsl propagation data for dashboards; no radio state, external integration",
@@ -860,6 +878,12 @@
  "core/SignalClassifier.h": {
   "tag": "universal",
   "note": "ONNX CNN voice/carrier classifier over spectrogram patches; radio-agnostic engine DSP/analysis feature",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
   "split": "",
   "confidence": "high"
  },
@@ -1196,6 +1220,72 @@
  "models/FlexWaveformModel.h": {
   "tag": "vendor(flex)",
   "note": "Flex waveform/WFP status mirror with typed management intents; the backend encodes commands.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (time span, CQs only); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReceiveModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ToolConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
   "split": "",
   "confidence": "high"
  },
@@ -1700,6 +1790,12 @@
  "core/CtcssTones.h": {
   "tag": "universal",
   "note": "Canonical CTCSS tone vocabulary shared by operator controls and automation validation. Radio-family-neutral state and validation data.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
   "split": "",
   "confidence": "high"
  },

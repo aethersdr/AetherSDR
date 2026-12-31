@@ -1,10 +1,12 @@
 #include "FlexRadioStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
+#include "TestWindowActivation.h"
 #include "core/AppSettings.h"
 #include "gui/RadioSetupDialog.h"
 #include "gui/TxBandDialog.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -171,6 +173,49 @@ private slots:
         QVERIFY(start->isEnabled());
     }
 
+    // Start passes focus to the offset field. The calibration result must still
+    // show there, and leaving the field must not send the old offset back.
+    void calibrationResultIsNotOverwrittenByTheOldOffset()
+    {
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        const auto reportOffset = [&radio](const QString& ppb) {
+            FlexSetupStatusTestPeer::deliver(radio, "radio", {{"freq_error_ppb", ppb}});
+        };
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("Receive"));
+        dialog.show();
+        activateForTest(dialog);
+        QGroupBox* group = groupNamed(dialog, QStringLiteral("Frequency Offset"));
+        QVERIFY(group);
+        QLineEdit* frequency = editNextTo(*group, QStringLiteral("Cal Frequency (MHz):"));
+        QLineEdit* offset = nullptr;
+        for (QLineEdit* edit : group->findChildren<QLineEdit*>()) {
+            if (edit->accessibleName() == QStringLiteral("Frequency offset in ppb")) { offset = edit; }
+        }
+        QVERIFY(frequency && offset);
+        // Arrives with the dialog open: Qt emits editingFinished on focus loss
+        // only when the text has changed, and this change is what armed it.
+        reportOffset(QStringLiteral("-2010"));
+        QCOMPARE(offset->text(), QStringLiteral("-2010"));
+
+        offset->setFocus();
+        QVERIFY(offset->hasFocus());
+        reportOffset(QStringLiteral("0"));
+        reportOffset(QStringLiteral("-3170"));
+        frequency->setFocus();
+        QCOMPARE(backend->commands, QStringList());
+        QCOMPARE(offset->text(), QStringLiteral("-3170"));
+
+        // Assistive technology sets the text without typing it; that is an edit.
+        offset->setFocus();
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(offset);
+        QVERIFY(accessible);
+        accessible->setText(QAccessible::Value, QStringLiteral("63"));
+        frequency->setFocus();
+        QCOMPARE(backend->commands, QStringList{"radio set freq_error_ppb=63"});
+    }
+
     void calibrationFailureDisconnectAndDialogClose()
     {
         RadioModel radio;
@@ -274,6 +319,83 @@ private slots:
         dialog.reset();
         RadioSetupControlTestAccess::transverter(radio, 4);
         QCOMPARE(radio.xvtrList().size(), 2);
+    }
+
+    // A transverter field that merely has focus must follow the radio, and
+    // leaving it must not send the value it held before.
+    void transverterFieldsAreNotOverwrittenByOldValues_data()
+    {
+        QTest::addColumn<QString>("caption");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<QString>("after");
+        QTest::addColumn<QString>("shown");
+        QTest::addColumn<QString>("edited");
+        QTest::addColumn<QString>("sent");
+        QTest::newRow("name") << "Name:" << "name" << "2M" << "70CM-A" << "70CM" << "23CM" << "name=23CM";
+        QTest::newRow("rf") << "RF Freq (MHz):" << "rf_freq" << "144.000000" << "432.000000" << "432.000" << "1296.000" << "rf_freq=1296.000000";
+        QTest::newRow("if") << "IF Freq (MHz):" << "if_freq" << "28.000000" << "21.000000" << "21.000" << "14.000" << "if_freq=14.000000";
+        QTest::newRow("lo-error") << "LO Error (MHz):" << "lo_error" << "0.001000" << "0.002000" << "0.002000" << "0.003000" << "lo_error=0.003000";
+        QTest::newRow("rx-gain") << "RX Gain (dB):" << "rx_gain" << "10.0" << "12.0" << "12.0" << "15.0" << "rx_gain=15.0";
+        QTest::newRow("max-power") << "Max Power (dBm):" << "max_power" << "5.0" << "7.0" << "7.0" << "6.0" << "max_power=6.0";
+    }
+    void transverterFieldsAreNotOverwrittenByOldValues()
+    {
+        QFETCH(QString, caption);
+        QFETCH(QString, key);
+        QFETCH(QString, before);
+        QFETCH(QString, after);
+        QFETCH(QString, shown);
+        QFETCH(QString, edited);
+        QFETCH(QString, sent);
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{"name", "2M"}, {"rf_freq", "144.000000"},
+            {"if_freq", "28.000000"}, {"lo_error", "0.000000"}, {"rx_gain", "0.0"},
+            {"max_power", "0.0"}, {"is_valid", "1"}});
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("Transverters"));
+        dialog.show();
+        activateForTest(dialog);
+        QWidget* editor = nullptr;
+        for (QWidget* widget : dialog.findChildren<QWidget*>()) {
+            if (widget->property("transverterId").isValid()) { editor = widget; }
+        }
+        QVERIFY(editor);
+        QLineEdit* field = editNextTo(*editor, caption);
+        QLineEdit* other = editNextTo(*editor, QStringLiteral("LO Freq (MHz):"));
+        QVERIFY(field && other);
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{key, before}});
+        backend->commands.clear();
+
+        field->setFocus();
+        QVERIFY(field->hasFocus());
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{key, after}});
+        other->setFocus();
+        QCOMPARE(backend->commands, QStringList());
+        QCOMPARE(field->text(), shown);
+
+        // The same value again must leave the cursor alone, also where the
+        // field's length limit shortened what the radio sent.
+        field->setFocus();
+        field->setCursorPosition(1);
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{key, after}});
+        QCOMPARE(field->cursorPosition(), 1);
+        other->setFocus();
+        QCOMPARE(backend->commands, QStringList());
+
+        field->setFocus();
+        field->selectAll();
+        QTest::keyClicks(field, edited);
+        other->setFocus();
+        QVERIFY2(!backend->commands.isEmpty() && backend->commands.first().contains(sent),
+                 qPrintable(backend->commands.join(QLatin1Char('|'))));
+
+        // An IF edit reformats the power field; that is not the operator's edit.
+        backend->commands.clear();
+        editNextTo(*editor, QStringLiteral("Max Power (dBm):"))->setFocus();
+        other->setFocus();
+        QCOMPARE(backend->commands, QStringList());
     }
 
     void transverterNameUsesTheRadioLimit()
@@ -490,8 +612,9 @@ private slots:
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
         QVERIFY(backend->commands.isEmpty());
         detail->setCurrentText(QStringLiteral("ANT1"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source_tx_ant=ANT1"), reread}));
         // The radio refused it: the status it sends back restores its own value.
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_ant"}, {"source_tx_ant", "ANT2"}});
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
 
@@ -509,23 +632,25 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
 
         source->setCurrentText(QStringLiteral("RX Ant"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=rx_ant"), reread}));
         QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
         detail->setCurrentText(QStringLiteral("ANT2"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_rx_ant=ANT2"), reread}));
 
         backend->commands.clear();
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
-        QCOMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
+        QTRY_COMPARE(backend->commands, (QStringList{prefix + QStringLiteral("source=ordinal_slice"), reread}));
         QCOMPARE(detail->count(), radio.maxSlices());
         QCOMPARE(detail->currentIndex(), -1);
         detail->setCurrentText(QStringLiteral("B"));
-        QCOMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_COMPARE(backend->commands.mid(2), (QStringList{prefix + QStringLiteral("source_slice=B"), reread}));
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "B"}});
         source->setCurrentText(QStringLiteral("TX Slice"));
         source->setCurrentText(QStringLiteral("Ordinal Slice"));
         QCOMPARE(detail->currentText(), QStringLiteral("B"));
 
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         backend->commands.clear();
         FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "ordinal_slice"}, {"source_slice", "A"}});
         QCOMPARE(detail->currentText(), QStringLiteral("A"));
@@ -577,6 +702,7 @@ private slots:
                                                 QStringLiteral("RX_A"), QStringLiteral("XVTR")};
         transverter.txAntennaList = QStringList{QStringLiteral("XVTR")};
         slice->applyChanges(transverter);
+        QTRY_VERIFY(!radio.usbCableStatusPending());
         FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source_tx_ant", "ANT1"}});
         QCOMPARE(ports(), (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("XVTR")}));
         QCOMPARE(detail->currentText(), QStringLiteral("ANT1"));

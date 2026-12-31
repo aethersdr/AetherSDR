@@ -10,11 +10,57 @@
 
 #include "core/backends/WaveformSession.h"
 #include "core/backends/flex/FlexBackend.h"
-#include "core/backends/sim/SimBackend.h"
+#include "core/backends/flex/RadioConnection.h"
 
 Q_DECLARE_METATYPE(AetherSDR::WaveformSessionRequest)
 
 using namespace AetherSDR;
+
+namespace AetherSDR {
+// Connects the production RadioConnection without an OS socket. The Demo serial
+// no longer gives a Flex backend a synthetic session, so the test brings its own.
+class RadioConnectionSessionTestAccess {
+public:
+    class MemorySocket final : public QTcpSocket {
+    public:
+        explicit MemorySocket(QObject* parent) : QTcpSocket(parent)
+        {
+            open(ReadWrite);
+            setSocketState(ConnectedState);
+        }
+        void disconnectFromHost() override
+        {
+            setSocketState(UnconnectedState);
+            emit disconnected();
+        }
+        bool waitForBytesWritten(int) override { return true; }
+    protected:
+        qint64 writeData(const char*, qint64 size) override { return size; }
+    };
+    static void installHandshake(FlexBackend& backend)
+    {
+        RadioConnection* wire = backend.connection();
+        QMetaObject::invokeMethod(wire, [wire] {
+            wire->m_connectForTest = [wire](const RadioInfo&) {
+                wire->m_testTransport = true;
+                wire->resetSessionState();
+                wire->m_socket->disconnect(wire);
+                wire->m_socket->deleteLater();
+                wire->m_socket = new MemorySocket(wire);
+                QObject::connect(wire->m_socket, &QTcpSocket::disconnected,
+                                 wire, &RadioConnection::onSocketDisconnected);
+                wire->setState(ConnectionState::Connecting);
+                emit wire->versionReceived(QStringLiteral("1.4.0.0"));
+                wire->m_handle = 0xDE300001u;
+                wire->setState(ConnectionState::Connected);
+                emit wire->connected();
+                return true;
+            };
+        }, Qt::BlockingQueuedConnection);
+    }
+};
+} // namespace AetherSDR
+
 
 namespace {
 
@@ -268,8 +314,11 @@ private slots:
         FakeRadio radio;
         auto backend = makeBackend(radio);
         QSignalSpy connected(backend.get(), &IRadioBackend::connected);
+        RadioConnectionSessionTestAccess::installHandshake(*backend);
         RadioConnectRequest request;
-        request.serial = SimBackend::demoSerial();
+        request.serial = QStringLiteral("TEST-LAN");
+        request.host = QStringLiteral("127.0.0.1");
+        request.port = 4992;
         backend->connectRadio(request);
         QTRY_COMPARE(connected.count(), 1);
         QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);

@@ -2895,6 +2895,13 @@ if(AETHER_BACKEND_RTL)
     target_link_libraries(rtl_usb_controls_test PRIVATE Qt6::Core)
     add_test(NAME rtl_usb_controls_test COMMAND rtl_usb_controls_test)
 
+    # rtl_tcp framing, control and read loop over an injected link; no sockets.
+    add_executable(rtl_tcp_device_test tests/rtl_tcp_device_test.cpp)
+    target_include_directories(rtl_tcp_device_test PRIVATE src)
+    target_link_libraries(rtl_tcp_device_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME rtl_tcp_device_test COMMAND rtl_tcp_device_test)
+    set_tests_properties(rtl_tcp_device_test PROPERTIES TIMEOUT 30)
+
     add_executable(rtl_runtime_settings_test tests/rtl_runtime_settings_test.cpp)
     target_include_directories(rtl_runtime_settings_test PRIVATE src tests)
     target_link_libraries(rtl_runtime_settings_test PRIVATE aethercore Qt6::Core)
@@ -4369,6 +4376,7 @@ add_executable(weather_radar_loading_test
     src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
     src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
     src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp)
 target_include_directories(weather_radar_loading_test PRIVATE src)
@@ -4391,6 +4399,7 @@ set(_weather_radar_loading_cases
         changingRegionsRetiresPreviousProduct
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
+        forecastHeatGlobeIsTheRightWayRound
         cityLightsFlatWrapAndOpacity
         flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
@@ -8068,6 +8077,20 @@ target_include_directories(passive_amp_model_test PRIVATE src tests)
 target_link_libraries(passive_amp_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME passive_amp_model_test COMMAND passive_amp_model_test)
 
+# The HL2 holds every drive path under the passive amplifier's drive ceiling,
+# read on the EP2 drive bytes. Socket-free, nothing keyed on air.
+add_executable(hl2_drive_ceiling_test tests/hl2_drive_ceiling_test.cpp)
+target_include_directories(hl2_drive_ceiling_test PRIVATE src tests)
+target_link_libraries(hl2_drive_ceiling_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_drive_ceiling_test COMMAND hl2_drive_ceiling_test)
+
+# CAT, rigctl, TCI and TransmitModel drive edits reach the one backend verb the
+# ceiling holds; backends without a watts-to-drive mapping hold nothing.
+add_executable(transmit_drive_ceiling_seam_test tests/transmit_drive_ceiling_seam_test.cpp)
+target_include_directories(transmit_drive_ceiling_seam_test PRIVATE src tests)
+target_link_libraries(transmit_drive_ceiling_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME transmit_drive_ceiling_seam_test COMMAND transmit_drive_ceiling_seam_test)
+
 # Passive amplifier form, applet and the estimated/measured mark on the shared
 # TX meters, offscreen. No sockets, no radio.
 add_executable(passive_amp_gui_test
@@ -8357,6 +8380,23 @@ target_link_libraries(antenna_genius_setup_test PRIVATE
     aetherdesktop_support Qt6::Widgets Qt6::Test)
 add_test(NAME antenna_genius_setup_test COMMAND antenna_genius_setup_test)
 set_tests_properties(antenna_genius_setup_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+# LP-100A settings window against an in-memory meter. Binds no port or socket.
+add_executable(lp100a_settings_dialog_test
+    tests/lp100a_settings_dialog_test.cpp
+    src/gui/LpMeterApplet.cpp
+    src/gui/LpMeterSettingsDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>)
+target_include_directories(lp100a_settings_dialog_test PRIVATE src tests)
+target_link_libraries(lp100a_settings_dialog_test PRIVATE
+    aetherdesktop_support Qt6::Widgets)
+set_target_properties(lp100a_settings_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp100a_settings_dialog_test COMMAND lp100a_settings_dialog_test)
+set_tests_properties(lp100a_settings_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
 # Tuner Genius XL setup window against an in-memory tuner behind the
@@ -8996,6 +9036,83 @@ target_compile_definitions(worked_before_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
 add_test(NAME worked_before_test COMMAND worked_before_test)
+
+# FT8/FT4 settings document (Ft8ToolConfig): unknown keys, other sets and a newer schema survive a save.
+# Pure JSON, no AppSettings.
+add_executable(ft8_config_test tests/ft8_config_test.cpp)
+target_include_directories(ft8_config_test PRIVATE src)
+target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_config_test COMMAND ft8_config_test)
+
+# FT8/FT4 saving (Ft8Saver): ALL.TXT is appended to, and the 30-day cleanup removes only our .wav files. In a temp dir.
+add_executable(ft8_saver_test tests/ft8_saver_test.cpp)
+target_include_directories(ft8_saver_test PRIVATE src)
+target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
+
+# The control words jt9 is driven by, WSJT-X 3.0's and 3.2's. Pure header.
+add_executable(ft8_jt9_ipc_test tests/ft8_jt9_ipc_test.cpp)
+target_include_directories(ft8_jt9_ipc_test PRIVATE src)
+target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
+add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
+
+# FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
+add_executable(ft8_window_test
+    tests/ft8_window_test.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_test PRIVATE src tests)
+target_link_libraries(ft8_window_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(ft8_window_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(AETHER_GPU_SPECTRUM)   # the map as the app has it: on macOS its first globe makes the native window anew
+    target_compile_definitions(ft8_window_test PRIVATE AETHER_GPU_SPECTRUM)
+endif()
+set_target_properties(ft8_window_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_test COMMAND ft8_window_test)
+set_tests_properties(ft8_window_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
+# FT8/FT4 receive model and decoder: slots with a stand-in decoder, the accepted jt9 releases, a crashed run's cleanup,
+# and, with an installed WSJT-X of a supported release, two decoders side by side. Exit 77 (skipped) without one.
+add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)
+target_include_directories(ft8_receive_model_test PRIVATE src tests)
+target_link_libraries(ft8_receive_model_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+target_compile_definitions(ft8_receive_model_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_receive_model_test COMMAND ft8_receive_model_test)
+set_tests_properties(ft8_receive_model_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 300)
+
+# Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
+# (tools/ft8-parity). Not a test and not in the default build.
+add_executable(ft8_live_decode EXCLUDE_FROM_ALL tools/ft8-parity/ft8_live_decode.cpp)
+target_include_directories(ft8_live_decode PRIVATE src tests)
+target_link_libraries(ft8_live_decode PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets)
 
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
@@ -10028,6 +10145,35 @@ target_include_directories(receiver_slot_count_test PRIVATE src tests)
 target_link_libraries(receiver_slot_count_test PRIVATE
     aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME receiver_slot_count_test COMMAND receiver_slot_count_test)
+
+# Satellite passes and Doppler (RFC #8282): SGP4 against the published check
+# values, element files, the shipped list and the element cache. No socket: the
+# cache is exercised on a temporary folder and never fetches.
+add_executable(satellite_local_test
+    tests/satellite_local_test.cpp
+)
+target_include_directories(satellite_local_test PRIVATE src)
+target_compile_definitions(satellite_local_test PRIVATE
+    SATELLITES_JSON="${CMAKE_SOURCE_DIR}/resources/satellites.json")
+target_link_libraries(satellite_local_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME satellite_local_test COMMAND satellite_local_test)
+
+# The SAT applet (RFC #8282): which pass is shown as time moves on, the later
+# list, and where the station position comes from. Socket-free: no folder is
+# set, so nothing is fetched.
+add_executable(satellite_applet_test
+    tests/satellite_applet_test.cpp
+    src/gui/SatelliteApplet.cpp
+    src/gui/CanonSurface.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+)
+target_include_directories(satellite_applet_test PRIVATE src tests)
+target_link_libraries(satellite_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(satellite_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME satellite_applet_test COMMAND satellite_applet_test)
+set_tests_properties(satellite_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(health_applet_test
     tests/health_applet_test.cpp
@@ -12084,6 +12230,27 @@ set_target_properties(connection_panel_source_pick_test PROPERTIES AUTOMOC ON)
 add_test(NAME connection_panel_source_pick_test COMMAND connection_panel_source_pick_test)
 set_tests_properties(connection_panel_source_pick_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The rtl_tcp server choice: its port row, endpoint identity and saved port.
+# Stops at the connect request; socket-free.
+if(AETHER_BACKEND_RTL)
+    add_executable(connection_panel_rtl_server_test
+        tests/connection_panel_rtl_server_test.cpp
+        $<TARGET_OBJECTS:aether_test_connection_panel>
+        $<TARGET_OBJECTS:aether_test_canon_window>
+        $<TARGET_OBJECTS:aether_test_persistent_dialog>
+        $<TARGET_OBJECTS:aether_test_frameless_resizer>
+        $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    )
+    target_include_directories(connection_panel_rtl_server_test PRIVATE src tests)
+    target_link_libraries(connection_panel_rtl_server_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::Widgets
+    )
+    set_target_properties(connection_panel_rtl_server_test PROPERTIES AUTOMOC ON)
+    add_test(NAME connection_panel_rtl_server_test COMMAND connection_panel_rtl_server_test)
+    set_tests_properties(connection_panel_rtl_server_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 # Leaving minimal mode after a launch in it must not draw the spectrum's first
 # QRhi frame inside the exit's resize cascade (#5915; #4363, #4990). Plain
@@ -14602,6 +14769,7 @@ set(AETHER_SETTINGS_CONSUMERS
     passive_amp_gui_test
     passive_amp_peripherals_test
     status_bar_clock_test
+    connection_panel_rtl_server_test
     spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
@@ -14929,6 +15097,7 @@ set(AETHER_SETTINGS_CONSUMERS
     amp_applet_test
     lp500_meter_applet_test
     lp_meter_pill_contrast_test
+    lp100a_settings_dialog_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test
@@ -15690,6 +15859,56 @@ target_include_directories(flex_slice_observation_test PRIVATE src tests)
 target_link_libraries(flex_slice_observation_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(flex_slice_observation_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_slice_observation_test COMMAND flex_slice_observation_test)
+# Path forecast engine against the Python reference; damaged weights are refused.
+# Fixtures: tools/path_forecast/make_test_fixture.py.
+add_executable(path_forecast_model_test
+    tests/path_forecast_model_test.cpp
+    src/core/PathForecast.cpp
+    src/core/PathForecastModel.cpp
+)
+target_include_directories(path_forecast_model_test PRIVATE src)
+target_link_libraries(path_forecast_model_test PRIVATE Qt6::Core Qt6::Test)
+target_compile_definitions(path_forecast_model_test PRIVATE
+    PATH_FORECAST_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/path_forecast")
+set_target_properties(path_forecast_model_test PROPERTIES AUTOMOC ON)
+add_test(NAME path_forecast_model_test COMMAND path_forecast_model_test)
+
+# Own-report history: bounds, bad input, restart, damaged and newer files, and
+# what it hands to the forecast.
+add_executable(path_report_store_test
+    tests/path_report_store_test.cpp
+    src/core/PathReportStore.cpp
+    src/core/SettingsDatabase.cpp
+    src/core/SettingsPaths.cpp
+)
+target_include_directories(path_report_store_test PRIVATE src tests)
+target_link_libraries(path_report_store_test PRIVATE aether_sqlite3 Qt6::Core Qt6::Test)
+set_target_properties(path_report_store_test PROPERTIES AUTOMOC ON)
+add_test(NAME path_report_store_test COMMAND path_report_store_test)
+
+# The opt-in collector: off by default, own signal only, choice persisted.
+add_executable(path_report_collector_test tests/path_report_collector_test.cpp)
+target_include_directories(path_report_collector_test PRIVATE src tests)
+target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
+
+# The history file's own thread: order, saving at the end, damaged files (NO sockets).
+add_executable(path_report_history_test tests/path_report_history_test.cpp)
+target_include_directories(path_report_history_test PRIVATE src)
+target_link_libraries(path_report_history_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_history_test COMMAND path_report_history_test)
+
+# What the map's forecast layer says and shows: words, solar fallback, places,
+# the weights file, shared settings, heat placement, and the table by keyboard.
+add_executable(path_forecast_view_test
+    tests/path_forecast_view_test.cpp
+    src/gui/PathForecastTable.cpp
+    src/gui/map/PathForecastHeat.cpp)
+target_include_directories(path_forecast_view_test PRIVATE src src/gui tests)
+target_link_libraries(path_forecast_view_test PRIVATE aethercore Qt6::Core Qt6::Gui
+    Qt6::Widgets Qt6::Concurrent Qt6::Test)
+add_test(NAME path_forecast_view_test COMMAND path_forecast_view_test)
+
 # M4 waveform/file-transfer admission, wire encoding and staged export validation.
 add_executable(file_transfer_control_test tests/file_transfer_control_test.cpp)
 target_include_directories(file_transfer_control_test PRIVATE src tests)

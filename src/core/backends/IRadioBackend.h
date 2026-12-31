@@ -36,6 +36,7 @@
 #include "core/backends/AmpDelta.h"
 #include "core/backends/AudioControlRequest.h"
 #include "core/backends/DaxTxStream.h"
+#include "core/backends/TransmitDriveCeiling.h"
 #include "core/backends/GpsDelta.h"
 #include "core/backends/MemoryDelta.h"
 #include "core/backends/MeterDef.h"
@@ -949,6 +950,12 @@ public:
     // TransmitDriveControl::tunePowerAppliesLive promises it is implemented.
     virtual void setTunePower(int percent) { Q_UNUSED(percent); }
 
+    // A ceiling on every drive this backend writes, in watts at the radio's
+    // output (TransmitDriveCeiling.h). Owner thread. Declaring
+    // RadioCapabilities::transmitDriveCeiling promises it is honored on every
+    // drive path; the held percent comes back as TransmitDelta::driveCeiling*.
+    virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
+
     // The operator's CW pitch, in Hz (TransmitModel's range: 100..6000). A
     // host-demodulating backend needs it to place its passband: the marker sits on
     // the signal and the receiver produces the pitch from a BFO (see
@@ -1333,6 +1340,17 @@ public:
         QString localEndpoint;
     };
     virtual LinkStats linkStats() const { return {}; }
+    // Local receive management. The model supplies its complete owned display set.
+    // Range changes synchronously return the scale stamped on subsequent frames.
+    virtual void syncReceiveDisplays(const ReceiveDisplays&) {}
+    virtual SpectrumDecodeScale setReceiveRange(quint32, float, float, bool) { return {}; }
+    virtual void cancelReceiveRange(quint32) {}
+    virtual void setReceiveHeight(quint32, int) {}
+    virtual void setReceiveBufferBytes(int) {}
+    virtual void setReceiveConcealment(bool) {}
+    virtual std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const { return {}; }
+    virtual void resetReceiveOrphans() {}
+
     // Separate display/meter transport snapshots do not confirm a TCP ping.
     virtual std::optional<ReceiveTelemetry> receiveTelemetry() const { return {}; }
     // Revoke buffered and detached receive payloads before model/session teardown.
@@ -1680,6 +1698,7 @@ signals:
     // two-argument connection. One emission owns spectrum + paced history.
     void spectrumFrameReady(int panId, const QByteArray& frame,
                             const AetherSDR::SpectrumCoverage& coverage = AetherSDR::SpectrumCoverage());
+    void receiveBufferChanged();
     void receiveSpectrumReady(const AetherSDR::ReceiveSpectrumFrame& frame);
     void receiveWaterfallReady(const AetherSDR::ReceiveWaterfallRow& row);
     void receiveMetersReady(const AetherSDR::ReceiveMeterBatch& batch);
