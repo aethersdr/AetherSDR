@@ -594,14 +594,17 @@ The page has these fields:
   shown on the 150 W scale.
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
   flagged in the applet, judged on the highest forward-power sample of the
-  last second so that short SSB peaks count. AetherSDR does not limit the
-  drive.
+  last second so that short SSB peaks count.
+- **Limit drive to protect the amplifier input**: off by default; tick it to
+  hold the radio's drive. While the amplifier is in line, the drive is then
+  held under a limit; see [The drive limit](#the-drive-limit).
 - **Gain**: the gain in dB on every covered band without a value of its own.
   A new entry reads **Not entered**: until you choose a preset or enter a
   gain, there is no estimate and the meters show the radio's own power.
 - **Bands**: the grid's columns are **Band covered**, **Gain** and
   **Nominal output**. Untick a band the amplifier does not cover; there is no output reading
-  on it and the meters show the radio's own power. Each band can have its own
+  on it and the meters show the radio's own power, while the drive limit
+  still holds the maximum input there. Each band can have its own
   gain and its own nominal output (an amplifier rated 100 W on HF and 80 W on
   6 m, for example); **Default** uses the figure above.
 
@@ -645,7 +648,8 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 
 - **In line** / **Bypass**: tell AetherSDR whether the amplifier is in the
   signal path. It switches nothing on the amplifier. Bypassed, the meters show
-  the radio's own power.
+  the radio's own power and a drive limit lifts, so drive returns to your
+  setting.
 - The output, as **Estimated output 100 W**, or why there is none
   (bypassed, no gain entered, band not covered, transmit frequency outside
   the amplifier's bands, or a TX output the radio cannot measure, such as
@@ -655,12 +659,80 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   with its date.
 - The radio's drive against the maximum input, and the **Radio input SWR**:
   the radio's own SWR, at the amplifier input.
+- The drive limit: **Drive held to** the radio's drive percent, with the
+  limit in watts at the radio's rating, or why drive is not limited (with
+  another radio connected: which radio it is set up for). At 100 % it says
+  the drive is not limited by this radio, because the limit is at or above
+  the radio's full drive. The tooltip gives the figures the limit comes from
+  and what the percent cannot promise.
 - Warnings: drive above the maximum input, output capped at the maximum
   (saturated), or output above the nominal. The first two use the highest
   forward-power sample of the last second, so a short peak shows them for
   about a second.
 - With another radio connected than the one it is set up for, which radio
   that is, in place of an output.
+
+### The drive limit
+
+With **Limit drive to protect the amplifier input** ticked, AetherSDR holds
+the radio's drive setting so the amplifier input is meant to stay at or under
+
+> drive limit on a band = the lower of the **Maximum input** and
+> nominal output ÷ 10^(gain ÷ 10)
+
+using the band's own nominal output and gain where it has them. With 100 W
+nominal, 14 dB and the default 5 W maximum input that is 3.98 W: 100 W ÷
+25.1, which is under 5 W.
+
+The limit needs a gain. Until you choose a preset or enter a gain, drive is
+not limited and the applet says **Drive not limited: no gain entered**. With a
+gain on some bands only, a covered band without one holds the **Maximum
+input**.
+
+- The limit only ever lowers drive. **RF Power** and **Tune Pwr** keep your
+  setting; the radio writes the lower of the setting and the limit. While the
+  limit is under a setting, the TX applet shows **≤** and the held percent
+  next to that slider, and the slider's tooltip says why.
+- It holds on every way drive is set: the TX applet, CAT, TCI, MIDI and other
+  controllers, the per-band drive the radio restores on a band change, and
+  the TUNE carrier.
+- It follows the transmit frequency, so a band change applies the new band's
+  limit before the next transmission. Outside every amplifier band the
+  lowest band limit holds. On a band you unticked the **Maximum input**
+  holds: it belongs to the amplifier's input, not to a band.
+- A lower limit applies at once, also during a transmission. A higher limit,
+  or the limit lifting, waits for the end of the transmission, so a carrier
+  on air never steps up into the amplifier.
+- It lifts, and your setting comes back exactly, when you choose **Bypass**,
+  untick **Limit drive**, remove the amplifier, or connect a radio other than
+  the one it is set up for. With another radio connected the applet says so
+  and names the radio the amplifier is set up for.
+- An amplifier tied to no radio does not limit drive, and connecting a radio
+  does not tie it: the applet says **Drive not limited: not tied to a
+  radio** until you choose **Use with the connected radio**. Tied to a radio
+  that is not connected yet, the limit is held until the connected radio is
+  known.
+- On a TX output the radio cannot measure (the Hermes-Lite 2's RF1) there is
+  no estimate, but the drive limit still holds: it comes from the figures on
+  the Peripherals page, not from a measurement.
+- While a figure on the Peripherals page is not valid, the last valid limit
+  stays in force rather than lifting, also after AetherSDR restarts: the
+  page keeps your edited figures, and the last valid ones are saved beside
+  them until the figures are valid again.
+
+The radio turns the limit in watts into its own drive control, and only a
+radio that can do so is limited:
+
+- **Hermes-Lite 2**: drive percent = limit ÷ 5 W × 100, rounded down, from
+  the radio's declared 5 W rating. That is a drive setting, not a measured
+  output. The HL2 makes about 5.6 W at full drive and its drive steps are
+  not linear in watts, so the output at that percent can be above the
+  limit, most of all for a limit above about 4.5 W; a limit under the
+  lowest drive step (about 0.2 W) cannot be met. A limit of 5 W or more is
+  100 %: nothing is held, and the applet says so. Measure with a wattmeter
+  if the margin matters.
+- **Other radios**: not limited. The applet says **Drive not limited: this
+  radio cannot be limited**; keep the drive at or under the limit yourself.
 
 ### Calibrate the gain
 
@@ -810,7 +882,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive not limited until **Limit drive** is ticked and a gain is entered |
 
 ## Troubleshooting
 
