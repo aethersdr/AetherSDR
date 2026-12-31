@@ -3,6 +3,7 @@
 #include <array>
 #include <complex>
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -33,8 +34,11 @@ public:
 
     static constexpr double kMaxGain = 2.0;
 
-    // `wanted` is the slice's passband, `interference` a part of the spectrum
-    // with only what has to go: the neighbor's own signal, or band noise.
+    // `wanted` is the slice's passband, `interference` the neighbor's own
+    // signal beside it. How much of the neighbor reaches the passband is
+    // measured in the pauses of the wanted signal, so a clean neighbor is left
+    // alone. The pauses must fill about a fifth of the time, as in speech;
+    // with fewer, wanted signal is taken for splatter.
     DiversitySteering(double sampleRate, Band wanted, Band interference);
 
     // How long the measurement looks back, in seconds.
@@ -52,12 +56,16 @@ public:
     void process(const std::complex<float>* a, const std::complex<float>* b, std::size_t count);
 
     // The offset between the IQ's phase and the ESC phase, from the ESC level
-    // (linear power) at phases 0, 120 and 240 degrees with equal gain.
+    // (linear power) at phases 0, 120 and 240 degrees with equal gain. Take the
+    // levels while these samples come in: it averages up to the last 3 s.
     std::optional<double> escOffset(const std::array<double, 3>& power) const;
 
     // The setting to move to, or nothing while there is too little to go by or
     // the one in use is good enough.
     std::optional<Setting> advise(double offsetRad, double phaseRad, double gain) const;
+
+    // How much of the neighbor's power reaches the passband, as last measured.
+    std::optional<double> splatterShare() const;
 
 private:
     // Second-order statistics of the two antennas in one band.
@@ -74,19 +82,37 @@ private:
         std::vector<std::complex<double>> a;
         std::vector<std::complex<double>> b;
         Stats stats;
+        Stats step;  // since the last entry in m_history
+        int stepCount{0};
+    };
+
+    // Both bands over one short step, for finding the pauses.
+    struct Step {
+        Stats wanted;
+        Stats neighbor;
+    };
+
+    // What disturbs the passband: the neighbor's share of it, and the noise.
+    struct Disturbance {
+        double share{0.0};
+        double noiseA{0.0};
+        double noiseB{0.0};
     };
 
     Channel makeChannel(Band band) const;
     void run(Channel& channel, double keep) const;
-    double ratio(std::complex<double> weight) const;
+    void remember();
+    std::optional<Disturbance> disturbance() const;
+    double ratio(std::complex<double> weight, const Disturbance& d) const;
 
     double m_sampleRate;
-    double m_memorySeconds{0.5};
-    double m_deadBandDb{0.5};
+    double m_memorySeconds{0.2};
+    double m_deadBandDb{1.0};
     double m_seconds{0.0};
     std::size_t m_step{1};
     std::size_t m_phase{0};
     bool m_held{false};
+    std::deque<Step> m_history;
     Channel m_wanted;
     Channel m_interference;
 };

@@ -30,20 +30,24 @@ struct Scene {
     Cplx wantedOnB{0.8, 0.0};
     Cplx neighborOnB{0.0, 0.7};
     double neighbor{10.0};
-    double noise{0.03};
+    double splatter{0.02};  // of the neighbor, inside the passband
+    double noise{0.01};
+    bool pauses{true};
 };
 
-// Many tones per band, so each band acts like speech or noise.
+// Many tones per band, switched like syllables, so each band acts like speech.
 void feed(DiversitySteering& s, const Scene& scene, double seconds, unsigned seed = 1)
 {
     std::mt19937 rng(seed);
     std::normal_distribution<double> gauss;
     std::uniform_real_distribution<double> any(0.0, 2.0 * kPi);
-    struct Tone { double hz; double phase; bool wanted; };
+    enum Kind { Wanted, Neighbor, Splatter };
+    struct Tone { double hz; double phase; Kind kind; };
     std::vector<Tone> tones;
     for (int i = 0; i < 24; ++i) {
-        tones.push_back({400.0 + i * 93.7, any(rng), true});
-        tones.push_back({3400.0 + i * 93.7, any(rng), false});
+        tones.push_back({400.0 + i * 93.7, any(rng), Wanted});
+        tones.push_back({3400.0 + i * 93.7, any(rng), Neighbor});
+        tones.push_back({420.0 + i * 91.3, any(rng), Splatter});
     }
     const int count = static_cast<int>(seconds * kRate);
     std::vector<std::complex<float>> a(count);
@@ -52,9 +56,17 @@ void feed(DiversitySteering& s, const Scene& scene, double seconds, unsigned see
         Cplx w;
         Cplx q;
         for (const Tone& t : tones) {
-            (t.wanted ? w : q) += std::polar(0.2, t.phase + 2.0 * kPi * t.hz * n / kRate);
+            const Cplx v = std::polar(0.2, t.phase + 2.0 * kPi * t.hz * n / kRate);
+            if (t.kind == Wanted) {
+                w += v;
+            } else {
+                q += t.kind == Neighbor ? v : scene.splatter * v;
+            }
         }
-        q *= scene.neighbor;
+        if (scene.pauses && std::fmod(n / kRate, 0.31) < 0.13) {
+            w = 0.0;
+        }
+        q *= std::fmod(n / kRate, 0.47) < 0.12 ? 0.0 : scene.neighbor;
         a[n] = std::complex<float>(w + q + scene.noise * Cplx(gauss(rng), gauss(rng)));
         b[n] = std::complex<float>(w * scene.wantedOnB + q * scene.neighborOnB
                                    + scene.noise * Cplx(gauss(rng), gauss(rng)));
@@ -66,6 +78,14 @@ void feed(DiversitySteering& s, const Scene& scene, double seconds, unsigned see
 }
 
 double db(double power) { return 10.0 * std::log10(power); }
+// Wanted over splatter and noise in the passband, against antenna a alone.
+double betterDb(const Scene& s, Cplx w)
+{
+    const double bad = std::norm(s.neighbor * s.splatter);
+    const double noise = 2.0 * s.noise * s.noise * 0.1 / (0.04 * 24.0);  // in the passband
+    return db(std::norm(1.0 + w * s.wantedOnB) * (bad + noise)
+              / (bad * std::norm(1.0 + w * s.neighborOnB) + noise * (1.0 + std::norm(w))));
+}
 Cplx weight(const DiversitySteering::Setting& s, double offset)
 {
     return std::polar(s.gain, offset - s.phaseRad);
@@ -88,7 +108,7 @@ int main()
             const double wanted = db(std::norm(1.0 + w * scene.wantedOnB));
             std::printf("       neighbor %.1f dB, wanted %.1f dB, expected better %.1f dB\n",
                         neighbor, wanted, best->improvementDb);
-            report("the neighbor drops by 25 dB or more", neighbor < -25.0);
+            report("the neighbor drops by 20 dB or more", neighbor < -20.0);
             report("the wanted signal stays", wanted > -3.0);
             report("the setting is one the radio takes", best->phaseRad >= 0.0
                        && best->phaseRad < 2.0 * kPi && best->gain >= 0.0
@@ -105,6 +125,30 @@ int main()
         const auto best = s.advise(offset, 0.0, 1.0);
         const Cplx w = best ? weight(*best, offset) : std::polar(1.0, offset);
         report("a loud wanted signal is never nulled", db(std::norm(1.0 + w * scene.wantedOnB)) > -3.0);
+    }
+    {
+        // A strong neighbor that stays in his own channel. Nulling him would
+        // cost most of the wanted signal, which comes from nearly the same way.
+        DiversitySteering s(kRate, kWanted, kNeighbor);
+        Scene scene;
+        scene.splatter = 0.0;
+        scene.noise = 0.1;  // 25 dB below the wanted signal
+        scene.neighborOnB = {0.8, 0.15};
+        feed(s, scene, 4.0);
+        const auto best = s.advise(offset, 0.0, 0.0);
+        const Cplx w = best ? weight(*best, offset) : Cplx{};
+        std::printf("       clean neighbor: %.1f dB against one antenna\n", betterDb(scene, w));
+        report("a clean neighbor is left alone", betterDb(scene, w) > -1.0);
+        const auto share = s.splatterShare();
+        report("and no splatter is measured", share && db(*share + 1e-12) < -40.0);
+    }
+    {
+        DiversitySteering s(kRate, kWanted, kNeighbor);
+        const Scene scene;
+        feed(s, scene, 4.0);
+        const auto share = s.splatterShare();
+        std::printf("       splatter share %.1f dB, true -34.0\n", share ? db(*share) : 0.0);
+        report("the splatter share is right within 3 dB", share && std::abs(db(*share) + 34.0) < 3.0);
     }
     {
         // Both from the same direction: nothing to gain, so nothing moves far.
@@ -136,7 +180,12 @@ int main()
         feed(s, scene, 2.0);
         std::array<double, 3> power{};
         for (int i = 0; i < 3; ++i) {
-            power[i] = std::norm(1.0 + std::polar(1.0, offset - 2.0 * kPi * i / 3.0) * scene.wantedOnB);
+            // The radio's level holds the wanted signal and the splatter, each
+            // for the share of the time it is on.
+            const Cplx w = std::polar(1.0, offset - 2.0 * kPi * i / 3.0);
+            power[i] = (1.0 - 0.13 / 0.31) * std::norm(1.0 + w * scene.wantedOnB)
+                + (1.0 - 0.12 / 0.47) * std::norm(scene.neighbor * scene.splatter)
+                    * std::norm(1.0 + w * scene.neighborOnB);
         }
         const auto found = s.escOffset(power);
         report("three levels give the radio's phase offset",
@@ -156,7 +205,7 @@ int main()
         feed(s, moved, 2.0);
         const auto best = s.advise(offset, 0.0, 0.0);
         report("only what came after the release counts",
-               best && db(std::norm(1.0 + weight(*best, offset) * moved.neighborOnB)) < -25.0);
+               best && db(std::norm(1.0 + weight(*best, offset) * moved.neighborOnB)) < -20.0);
     }
     {
         // The neighbor turns up from elsewhere: the measurement follows.
@@ -167,7 +216,7 @@ int main()
         feed(s, moved, 4.0, 2);
         const auto best = s.advise(offset, 0.0, 0.0);
         report("the setting follows a change",
-               best && db(std::norm(1.0 + weight(*best, offset) * moved.neighborOnB)) < -25.0);
+               best && db(std::norm(1.0 + weight(*best, offset) * moved.neighborOnB)) < -20.0);
     }
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
