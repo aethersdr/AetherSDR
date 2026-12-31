@@ -175,8 +175,10 @@ double DiversityModel::offsetHz() const
 
 double DiversityModel::widestHz() const
 {
-    return m_slice ? std::max(std::abs(offsetHz() + m_slice->filterLow()),
-                              std::abs(offsetHz() + m_slice->filterHigh())) + kNeighborHz : 0.0;
+    if (!m_slice) { return 0.0; }
+    const double passband = std::max(std::abs(offsetHz() + m_slice->filterLow()),
+                                     std::abs(offsetHz() + m_slice->filterHigh()));
+    return std::max(passband + kNeighborHz, std::abs(offsetHz()) + EscAutopilot::kMeterHz);
 }
 
 int DiversityModel::rateFor(double widest) const
@@ -405,7 +407,7 @@ void DiversityModel::beginSpot()
     m_kept = current;
     if (m_testing && !m_held) { apply(current.phaseRad, current.gain, false); }
     const EscAutopilot::Spot spot{static_cast<double>(m_rate), offsetHz() + m_slice->filterLow(),
-                                  offsetHz() + m_slice->filterHigh()};
+                                  offsetHz() + m_slice->filterHigh(), offsetHz()};
     ++m_run;  // what the worker still says is about the old spot
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, spot, current, held = m_held || m_tooFar] {
         worker->start(run);

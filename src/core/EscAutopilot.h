@@ -32,7 +32,12 @@ public:
         double sampleRate{48000.0};
         double lowHz{0.0};  // the slice's passband from the IQ center
         double highHz{0.0};
+        double carrierHz{0.0};
     };
+
+    // What the radio's ESC level meter covers on either side of the carrier,
+    // whatever the filter: FLEX-8600, firmware 4.3.19, measured 2026-12-31.
+    static constexpr double kMeterHz = 10000.0;
 
     static constexpr double kStillSeconds = 2.0;
     static constexpr double kRetrySeconds = 30.0;
@@ -69,6 +74,7 @@ private:
 
     // One for a neighbor below the passband, one for above.
     std::vector<DiversitySteering> m_engines;
+    std::optional<DiversitySteering> m_meter;  // the same, over what the meter covers
     std::size_t m_side{0};
     Spot m_spot;
     State m_state{State::Settling};
@@ -84,6 +90,7 @@ private:
     double m_checkedFrom{0.0};
     std::size_t m_untilStep{0};
     int m_stage{0};
+    double m_testGain{1.0};
     bool m_held{false};
 };
 

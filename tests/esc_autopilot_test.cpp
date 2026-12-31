@@ -87,9 +87,7 @@ struct Radio {
                 const Cplx nb = 0.05 * Cplx(gauss(rng), gauss(rng));
                 a[i] = std::complex<float>(wanted + near + bad + na);
                 b[i] = std::complex<float>(wanted * wantedOnB + (near + bad) * neighborOnB + nb);
-                const Cplx passband = wanted * (1.0 + w * wantedOnB) + bad * (1.0 + w * neighborOnB)
-                    + 0.2 * (na + w * nb);
-                meter += std::norm(passband);
+                meter += std::norm(Cplx(a[i]) + w * Cplx(b[i]));  // not only the passband
                 wantedOut += std::norm(wanted * (1.0 + w * wantedOnB));
                 wantedOne += std::norm(wanted);
                 badOut += std::norm(bad * (1.0 + w * neighborOnB) + 0.2 * (na + w * nb));
@@ -166,6 +164,13 @@ int main()
         r.run(5.0);
         std::printf("       below: %.1f dB better\n", r.betterDb());
         report("a neighbor on the other side is found too", r.betterDb() > 6.0);
+    }
+    {
+        Radio r;  // 10 dB weaker, as an antenna can be
+        r.wantedOnB *= 0.316;
+        r.neighborOnB *= 0.316;
+        r.run(6.0);
+        report("a weak second antenna can still be measured", r.pilot.state() == State::Steering);
     }
     {
         Radio r;

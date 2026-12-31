@@ -9,7 +9,6 @@ namespace AetherSDR {
 
 namespace {
 constexpr double kPi = std::numbers::pi;
-constexpr double kTransitionHz = 400.0;  // filter skirt
 constexpr int kPhaseSteps = 72;
 constexpr double kStepSeconds = 0.02;    // short enough to fall inside a pause
 constexpr std::size_t kHistory = 150;    // 3 s of steps
@@ -18,8 +17,9 @@ constexpr std::size_t kHeardSteps = 10;  // a setting is in use for about 200 ms
 constexpr double kLeastReplayedDb = 0.5;       // less than this doesn't pay
 constexpr int kLeastReadings = 9;
 constexpr int kLagSteps = 15;            // 0.3 s
-constexpr double kMostErrorDb = 1.5;     // of a usable phase measurement
-constexpr double kLeastContrastDb = 1.0;
+constexpr double kMostErrorDb = 2.5;     // of a usable phase measurement
+constexpr double kLeastContrast = 2.0;   // the worst phase against the best
+constexpr double kLeastContrastDb = 0.5;
 constexpr double kMovedErrorDb = 2.5;
 
 double quantile(std::vector<double> values, double q)
@@ -42,13 +42,14 @@ double DiversitySteering::Stats::power(std::complex<double> weight) const
     return aa + std::norm(weight) * bb + 2.0 * std::real(std::conj(weight) * ab);
 }
 
-DiversitySteering::DiversitySteering(double sampleRate, Band wanted, Band interference)
+DiversitySteering::DiversitySteering(double sampleRate, Band wanted, Band interference, double skirtHz)
     : m_sampleRate(sampleRate)
+    , m_skirtHz(skirtHz)
 {
     const double widest = std::max(wanted.highHz - wanted.lowHz,
                                    interference.highHz - interference.lowHz);
     m_step = std::max<std::size_t>(
-        1, static_cast<std::size_t>(sampleRate / (widest + 2.0 * kTransitionHz)));
+        1, static_cast<std::size_t>(sampleRate / (widest + 2.0 * m_skirtHz)));
     m_wanted = makeChannel(wanted);
     m_interference = makeChannel(interference);
 }
@@ -56,7 +57,7 @@ DiversitySteering::DiversitySteering(double sampleRate, Band wanted, Band interf
 DiversitySteering::Channel DiversitySteering::makeChannel(Band band) const
 {
     // Blackman-windowed low-pass, shifted to the band's center.
-    const int count = static_cast<int>(5.5 * m_sampleRate / kTransitionHz) | 1;
+    const int count = static_cast<int>(5.5 * m_sampleRate / m_skirtHz) | 1;
     const double center = 0.5 * (band.lowHz + band.highHz) / m_sampleRate;
     const double half = 0.5 * (band.highHz - band.lowHz) / m_sampleRate;
     Channel channel;
@@ -385,7 +386,8 @@ DiversitySteering::compare(const std::vector<EscReading>& readings, double lag) 
     return result;
 }
 
-double DiversitySteering::misfit(const std::vector<Compared>& compared, double offset)
+double DiversitySteering::misfit(const std::vector<Compared>& compared, double offset,
+                                 std::optional<double> reference, double* mean)
 {
     const std::complex<double> turn = std::polar(1.0, offset);
     double weights = 0.0;
@@ -395,15 +397,29 @@ double DiversitySteering::misfit(const std::vector<Compared>& compared, double o
         // A deep null is never as deep as calculated.
         const double most = c.heard.aa + std::norm(c.setting) * c.heard.bb;
         const double predicted = std::max(c.heard.power(turn * c.setting), 0.02 * most) + 1e-30;
-        const double error = c.levelDb - 10.0 * std::log10(predicted);
+        double level = c.levelDb;
+        if (reference) { level = std::max(level, *reference + 10.0 * std::log10(0.02 * most + 1e-30)); }
+        const double error = level - 10.0 * std::log10(predicted);
         weights += c.weight;
         sum += c.weight * error;
         squares += c.weight * error * error;
     }
     if (weights <= 0.0) { return 0.0; }
-    // The mean comes off: the meter has a reference of its own.
-    const double mean = sum / weights;
-    return std::sqrt(std::max(0.0, squares / weights - mean * mean));
+    const double average = sum / weights;
+    if (mean) { *mean = average; }
+    const double off = reference.value_or(average);
+    return std::sqrt(std::max(0.0, squares / weights - 2.0 * off * average + off * off));
+}
+
+std::optional<double> DiversitySteering::balance() const
+{
+    double a = 0.0;
+    double b = 0.0;
+    for (const Step& s : m_history) {
+        a += s.wanted.aa;
+        b += s.wanted.bb;
+    }
+    return b > 0.0 ? std::optional<double>(std::sqrt(a / b)) : std::nullopt;
 }
 
 bool DiversitySteering::escMoved(const std::vector<EscReading>& readings, const EscFit& fit) const
@@ -411,10 +427,10 @@ bool DiversitySteering::escMoved(const std::vector<EscReading>& readings, const 
     if (m_held) { return false; }
     const std::vector<Compared> compared = compare(readings, fit.lagSeconds);
     if (compared.empty()) { return false; }
-    const double now = misfit(compared, fit.offsetRad);
+    const double now = misfit(compared, fit.offsetRad, fit.referenceDb);
     double best = now;
     for (int i = 0; i < kPhaseSteps; ++i) {
-        best = std::min(best, misfit(compared, 2.0 * kPi * i / kPhaseSteps));
+        best = std::min(best, misfit(compared, 2.0 * kPi * i / kPhaseSteps, fit.referenceDb));
     }
     return now > kMovedErrorDb && best < 0.5 * now;
 }
@@ -448,7 +464,7 @@ DiversitySteering::escOffset(const std::vector<EscReading>& readings) const
     }
     // With antennas that share nothing, or are far from equally loud, every
     // offset fits as well as the next.
-    if (!found || found->errorDb > kMostErrorDb || worst < found->errorDb + kLeastContrastDb) {
+    if (!found || found->errorDb > kMostErrorDb || worst < kLeastContrast * found->errorDb + kLeastContrastDb) {
         return std::nullopt;
     }
     for (double step = kPi / kPhaseSteps; step > 0.002; step *= 0.5) {
@@ -460,6 +476,7 @@ DiversitySteering::escOffset(const std::vector<EscReading>& readings) const
             }
         }
     }
+    misfit(compared, found->offsetRad, std::nullopt, &found->referenceDb);
     found->offsetRad = wrap(found->offsetRad);
     return found;
 }

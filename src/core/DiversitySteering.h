@@ -38,7 +38,7 @@ public:
     // measured in the pauses of the wanted signal, so a clean neighbor is left
     // alone. The pauses must fill about a fifth of the time, as in speech;
     // with fewer, wanted signal is taken for splatter.
-    DiversitySteering(double sampleRate, Band wanted, Band interference);
+    DiversitySteering(double sampleRate, Band wanted, Band interference, double skirtHz = 400.0);
 
     // How long the measurement looks back, in seconds.
     void setMemory(double seconds);
@@ -68,12 +68,16 @@ public:
         double offsetRad{0.0};
         double lagSeconds{0.0};  // of the meter behind the IQ
         double errorDb{0.0};     // rms, between the readings and the IQ
+        double referenceDb{0.0}; // the meter's 0 dB in terms of the IQ
     };
 
-    // The offset between the IQ's phase and the ESC phase. Every reading is held
+    // The offset between the IQ's phase and the ESC phase, with what the meter
+    // measures as the wanted band. Every reading is held
     // against what the antennas had at that moment, so speech doesn't disturb
     // it. Needs readings at three phases or so, from the last 3 s.
     std::optional<EscFit> escOffset(const std::vector<EscReading>& readings) const;
+    // How much stronger the first antenna is in the wanted band, as amplitude.
+    std::optional<double> balance() const;
     // Whether the readings clearly speak for another offset by now.
     bool escMoved(const std::vector<EscReading>& readings, const EscFit& fit) const;
 
@@ -139,9 +143,13 @@ private:
         double weight;
     };
     std::vector<Compared> compare(const std::vector<EscReading>& readings, double lag) const;
-    static double misfit(const std::vector<Compared>& compared, double offset);  // rms dB
+    // The rms error in dB, against `reference` or else against the mean error,
+    // which it then gives back.
+    static double misfit(const std::vector<Compared>& compared, double offset,
+                         std::optional<double> reference = {}, double* mean = nullptr);
 
     double m_sampleRate;
+    double m_skirtHz;
     double m_memorySeconds{0.2};
     double m_delaySeconds{0.14};
     double m_deadBandDb{1.0};

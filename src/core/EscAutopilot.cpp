@@ -16,11 +16,14 @@ constexpr double kCheckSeconds = 2.5;  // of readings, within the engine's histo
 constexpr double kNeighborGapHz = 600.0;
 constexpr double kNeighborWidthHz = 2400.0;
 constexpr double kSideMarginDb = 1.0;
+constexpr double kMeterSkirtHz = 3000.0;
+constexpr double kLeastTestGain = 0.25;
 } // namespace
 
 void EscAutopilot::resetEngines()
 {
     for (DiversitySteering& engine : m_engines) { engine.reset(); }
+    if (m_meter) { m_meter->reset(); }
     m_readings.clear();
     m_checkedFrom = m_now;
 }
@@ -41,6 +44,9 @@ void EscAutopilot::begin(const Spot& spot, const Setting& current)
     const double far = kNeighborGapHz + kNeighborWidthHz;
     m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.lowHz - far, spot.lowHz - near});
     m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.highHz + near, spot.highHz + far});
+    const DiversitySteering::Band meter{spot.carrierHz - kMeterHz, spot.carrierHz + kMeterHz};
+    m_meter.emplace(spot.sampleRate, meter, meter, kMeterSkirtHz);
+    m_meter->setHeld(m_held);
     for (DiversitySteering& engine : m_engines) { engine.setHeld(m_held); }
     m_readings.clear();
     m_checkedFrom = m_now;
@@ -51,6 +57,7 @@ void EscAutopilot::setHeld(bool held)
     if (held == m_held) { return; }
     m_held = held;
     for (DiversitySteering& engine : m_engines) { engine.setHeld(held); }
+    if (m_meter) { m_meter->setHeld(held); }
     if (held) { return; }
     resetEngines();
     m_steeredAt = m_now;
@@ -97,6 +104,7 @@ void EscAutopilot::process(const std::complex<float>* a, const std::complex<floa
     while (count > 0) {
         const std::size_t part = std::min(count, most - m_untilStep);
         for (DiversitySteering& engine : m_engines) { engine.process(a, b, part); }
+        m_meter->process(a, b, part);
         a += part;
         b += part;
         count -= part;
@@ -114,7 +122,11 @@ void EscAutopilot::measure(int stage)
     m_state = State::Measuring;
     m_stage = stage;
     m_since = m_now;
-    set({2.0 * std::numbers::pi * stage / kStages, 1.0});
+    // Turning the phase shows most with both equally loud.
+    if (stage == 0) {
+        m_testGain = std::clamp(m_meter->balance().value_or(1.0), kLeastTestGain, DiversitySteering::kMaxGain);
+    }
+    set({2.0 * std::numbers::pi * stage / kStages, m_testGain});
 }
 
 void EscAutopilot::step()
@@ -135,7 +147,7 @@ void EscAutopilot::step()
             return;
         }
         if (passed < kStageSeconds + kLastLag) { return; }
-        m_fit = m_engines.front().escOffset(readings(0.0));
+        m_fit = m_meter->escOffset(readings(0.0));
         m_since = m_now;
         m_checkedFrom = m_now;
         if (!m_fit) {
@@ -165,7 +177,7 @@ void EscAutopilot::steer()
 {
     m_steeredAt = m_now;
     if (m_now - m_checkedFrom >= kCheckSeconds) {
-        if (m_engines.front().escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
+        if (m_meter->escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
             m_before = m_current;
             m_readings.clear();
             measure(0);
