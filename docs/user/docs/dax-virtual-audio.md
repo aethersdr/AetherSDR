@@ -186,7 +186,11 @@ The program sends to the wrong device, the TX slice is in a voice mode, or the w
 3. With the radio idle and your local TX slice selected, click the **TX stream** toggle. Wait for **Selected** without **Audio blocked**, then initiate a new transmission in your program.
 4. If taking is disabled, read its tooltip for the current reason. Resolve an active transmission or profile load before requesting a handoff.
 
-On a FlexRadio, **MOX** or a PTT footswitch can key a DIGU or DIGL slice. With DAX enabled in the radio's TX settings, the radio uses its selected DAX TX stream. With DAX disabled, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies.
+On a FlexRadio, **MOX** uses the selected DAX TX stream when DAX is on. With DAX off, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies.
+
+**If MOX works but the footswitch does not**, check [PTT Mic Override](./tx-controls.md#hardware-ptt-and-the-tx-source). On Flex firmware v4.3 and later, leave it off to send the selected DAX audio with a footswitch or mic PTT. With the override on, or on earlier firmware, hardware PTT selects the analog microphone.
+
+On macOS and Linux, AetherSDR starts feeding **AetherSDR TX** only when the radio confirms that this station is transmitting from hardware PTT alone, with DAX and the local stream already selected. If the source or stream changes during transmission, release PTT, verify the settings and key again.
 
 ### A DAX row is missing
 

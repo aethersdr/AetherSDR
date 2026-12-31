@@ -1168,6 +1168,7 @@ public:
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
     void noteDaxTxInput(const TxCoordinator::Request& request);
+    void bindDaxTxBridge(QObject* endpoint, std::function<void(const TxCoordinator::Context&)> publish);
     DaxTxAudioPermit daxTxAudioPermit() const { return m_daxTxAudioPermit; }
     bool setProducerTransmit(const TxCoordinator::Request& request, bool tx,
                              TransmitModel::PttSource source = TransmitModel::PttSource::Dax);
@@ -2182,6 +2183,9 @@ private:
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();
+    void beginHardwareDax(const QString& source);
+    void retireHardwareDax();
+    Q_SIGNAL void daxBridgeMediaReady(const TxCoordinator::Context& context);
     void retireDaxTxInputs();
     void observeDaxTxStream(const DaxTxStreamDelta& delta);
     void publishDaxTxOwnership();
@@ -3486,6 +3490,11 @@ private:
     bool m_daxTxUncertain{false};
     QString m_daxTxOutcome;
     QString m_daxTxError;
+    TxCoordinator::Producer m_daxBridgeProducer;
+    QMetaObject::Connection m_daxBridgeConnection;
+    std::shared_ptr<std::atomic_bool> m_hardwareDaxLive;
+    int m_hardwareDaxSlice{-1};
+    QString m_hardwareDaxSource;
     bool        m_wsprTxOwnershipRequested{false};
     TxCoordinator::Request m_wsprTxInput;
     bool        m_wsprTxTransition{false};
