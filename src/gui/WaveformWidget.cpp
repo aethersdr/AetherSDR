@@ -77,9 +77,15 @@ inline QColor kBarPeakHold(const QWidget* w) { return AetherSDR::ThemeManager::i
 QColor waveformColor(const QWidget* w)
 {
     // The operator's spectrum color; until one is chosen, a glass window's own.
-    const QString glass = AetherSDR::ThemeManager::instance().value(w, QStringLiteral("color.canon.wave"));
-    QColor c(AppSettings::instance().value("DisplayFftFillColor", glass.isEmpty() ? QStringLiteral("#00e5ff") : glass)
-                 .toString());
+    // "Reset display defaults" saves the factory color, so that is not a choice.
+    const QColor factory(0x00, 0xe5, 0xff);
+    QColor c(AppSettings::instance().value("DisplayFftFillColor", factory.name()).toString());
+    if (c == factory) {
+        const QString glass = AetherSDR::ThemeManager::instance().value(w, QStringLiteral("color.canon.wave"));
+        if (!glass.isEmpty()) {
+            c = QColor(glass);
+        }
+    }
     return c.isValid() ? c : kWaveFallback(w);
 }
 

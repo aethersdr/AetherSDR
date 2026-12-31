@@ -6545,6 +6545,7 @@ add_executable(waveform_scope_accessibility_test
     tests/waveform_scope_accessibility_test.cpp
     src/gui/WaveformScopeModel.cpp
     src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(waveform_scope_accessibility_test PRIVATE src)
 target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
