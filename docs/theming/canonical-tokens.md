@@ -181,6 +181,7 @@ fault and TX use `color.accent.danger`, and off or unknown uses
 | `color.meter.thresh` | `#ffb84d` | threshold marker |
 | `color.meter.peak` | `#e6f0fa` | peak-hold tick |
 | `color.meter.gainReduction` | `#f2c14e` | GR meter bar |
+| `color.meter.gainReductionText` | `#f2c14e` | Gold numbers and lamp text; darker than the bar in the light theme so it reads at 4.5:1 |
 | `color.meter.bar.fill` | `#405060` | meter bar inactive fill (~31 refs) |
 
 ### CW decoder confidence (specialised — paint code only)

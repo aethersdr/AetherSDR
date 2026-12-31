@@ -2219,9 +2219,26 @@ RadioModel::RadioModel(QObject* parent)
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateTuneAvailability);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
+        // A held release must not air on another frequency, antenna, slice or mode.
+        const auto target = [this] { m_transmitModel.txTargetMayHaveChanged(); };
+        connect(slice, &SliceModel::frequencyChanged, this, target);
+        connect(slice, &SliceModel::modeChanged, this, target);
+        connect(slice, &SliceModel::txSliceChanged, this, target);
+        connect(slice, &SliceModel::txAntennaChanged, this, target);
+        connect(slice, &SliceModel::xitChanged, this, target);
         updateTuneAvailability();
         updateAtuAvailability();
     });
+    m_transmitModel.setTxTargetGetter([this]() -> QString {
+        const SliceModel* s = txSlice();
+        return s ? QStringLiteral("%1 %2 %3 %4 %5").arg(s->sliceId()).arg(s->mode(), s->txAntenna())
+                       .arg(std::llround(s->frequency() * 1e6) + (s->xitOn() ? s->xitFreq() : 0))
+                       .arg(m_panTransmitInhibitReasons.contains(s->panId()))
+                 : QString();
+    });
+    connect(this, &RadioModel::sliceRemoved, &m_transmitModel, &TransmitModel::txTargetMayHaveChanged);
+    connect(this, &RadioModel::panTransmitInhibitChanged,
+            &m_transmitModel, &TransmitModel::txTargetMayHaveChanged);
     connect(this, &RadioModel::sliceRemoved, this, &RadioModel::updateTuneAvailability);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::updateTuneAvailability);
     qRegisterMetaType<DisplayObservation>();
@@ -4042,6 +4059,12 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
     return QString();
 }
 
+bool RadioModel::txKeyedByVox() const
+{
+    return m_radioTransmitting && m_txOwnedByUs && !m_txRequested && m_transmitModel.voxEnable()
+        && !RadioStatusOwnership::interlockHasHardwarePtt(m_lastInterlockSource);
+}
+
 void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
 {
     {
@@ -4746,6 +4769,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
 
 void RadioModel::disconnectFromRadio(bool requestStandby)
 {
+    if (isConnected() && !m_txSessionClosing) { emit aboutToDisconnect(); }
     ++m_connectionIntentRevision;
     const RadioDisconnectRequest cleanup{
         m_rxAudio.streamId, RadioDisconnectRequest::Completion::Wait,
@@ -5105,8 +5129,25 @@ double RadioModel::transmitFrequencyMhz(const SliceModel* slice) const
     return reported != m_xvtrReportedRadioMhz.constEnd() ? *reported + t->txLo() : 0.0;
 }
 
+void RadioModel::finishVoiceTailBefore(const SliceModel* moved)
+{
+    if (!moved || moved->isTxSlice()) {
+        m_transmitModel.finishVoiceTail();
+    }
+}
+
+void RadioModel::finishVoiceTailOnPan(const QString& panId)
+{
+    if (const SliceModel* tx = txSlice(); tx && tx->panId() == panId) {
+        m_transmitModel.finishVoiceTail();
+    }
+}
+
 QString RadioModel::requestBackendSliceTune(int sliceId, const SliceTuneRequest& request)
 {
+    if (const SliceModel* target = slice(sliceId)) {
+        finishVoiceTailBefore(target);
+    }
     if (!m_backend) {
         return tr("Radio connection is not ready.");
     }
@@ -5971,6 +6012,10 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             (void)noticeDaxTxKeyRefused(QStringLiteral("DAX"));
         }
         return false;
+    }
+    // CAT and some TCI key-downs come here directly, not through requestPttOn().
+    if (tx && source != TransmitModel::PttSource::Mox && source != TransmitModel::PttSource::Footswitch) {
+        m_transmitModel.finishVoiceTail();
     }
     TxCoordinator::Intent intent;
     if (request && !tx) {
@@ -6973,6 +7018,9 @@ bool RadioModel::requestConfirmedReceiveTune(int sliceId, double mhz, IRadioBack
     const auto* receiver = slice(sliceId);
     if (!receiver || receiver->isLocked() || !sliceMayBelongToUs(sliceId)
         || !receiveControlPanId(receiver->panId())) { return false; }
+    const QPointer<RadioModel> alive(this);
+    finishVoiceTailBefore(receiver);
+    if (!alive || !m_backend || !isConnected()) { return false; }
     // A client transverter translates FIRST and the radio's own range judges
     // the IF, so a wheel step past either edge of the RF window is held at the
     // edge by the translator instead of refused here against the RF bounds.
@@ -7488,6 +7536,8 @@ bool RadioModel::dispatchPanBand(const QString& panId, const QString& bandKey)
     const QPointer<RadioModel> alive(this);
     const QPointer<PanadapterModel> original(panadapter(panId));
     const RadioControlSession session = controlSession();
+    finishVoiceTailOnPan(panId);
+    if (!alive) { return false; }
     emit panBandAboutToDispatch(panId);
     if (!alive) { return false; }
     // In flight until the reply, which follows the new band's own pan and
@@ -8834,8 +8884,15 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                 requestSessionControl({SessionControlField::SliceInventory},
                     [this, current](const SessionControlReply& reply) {
                         if (!current()) { return; }
-                        emit sliceConnectEnumerationFinished();
-                        if (!current()) { return; }
+                        // Listed slices we don't own yet: their statuses are still
+                        // coming, so the window closes in the deferred check below.
+                        // In Multi-Flex the list may be only other clients' slices.
+                        const bool awaitingStatuses = reply.accepted()
+                            && !reply.slices.isEmpty() && m_slices.isEmpty();
+                        if (!awaitingStatuses) {
+                            emit sliceConnectEnumerationFinished();
+                            if (!current()) { return; }
+                        }
                         const quint64 restoreGeneration = m_sessionModelGeneration;
                         QTimer::singleShot(kSessionRestorePruneDelayMs, this, [this, current, restoreGeneration]() {
                             if (current()) { pruneStaleSessionModels(restoreGeneration); }
@@ -8852,7 +8909,7 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                             // Radio reports no slices. Reuse an already-restored pan if we
                             // have one; only create a fresh panafall otherwise (#3212).
                             ensureDefaultSlicePreferringRestoredPan();
-                        } else if (m_slices.isEmpty()) {
+                        } else if (awaitingStatuses) {
                             // Radio has slices but we haven't matched any to our
                             // client_handle yet (status messages still in flight).
                             // Defer the decision to give status messages time to
@@ -8860,6 +8917,8 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                             qCDebug(lcProtocol) << "RadioModel: radio has" << ids.size()
                                      << "slice(s) but none matched yet — deferring 500ms";
                             QTimer::singleShot(500, this, [this, current]() {
+                                if (!current()) { return; }
+                                emit sliceConnectEnumerationFinished();
                                 if (!current()) { return; }
                                 if (m_slices.isEmpty() && isConnected()) {
                                     qCDebug(lcProtocol) << "RadioModel: deferred check — still no owned slices, creating default";
@@ -11206,6 +11265,9 @@ void RadioModel::dispatchSliceMode(const QString& mode)
 {
     if (SliceModel* source = receiveCommandSource()) {
         const auto apply = [this, target = QPointer<SliceModel>(source), mode] {
+            if (target) {
+                finishVoiceTailBefore(target);
+            }
             if (target && m_backend && slice(target->sliceId()) == target) {
                 m_backend->setSliceMode(target->sliceId(), mode);
             }
@@ -11647,6 +11709,10 @@ void RadioModel::dispatchSliceControl(const SliceControlRequest& request)
     }
     const QPointer<RadioModel> alive(this);
     const quint64 generation = m_backendReceiverGeneration;
+    if (request.movesTransmitter()) {
+        finishVoiceTailBefore(source);
+        if (!alive || !m_backend || m_backendReceiverGeneration != generation) { return; }
+    }
     // A radio that cannot transmit has no TX slice to move, so choosing one is
     // refused without spending the once-per-session unsupported-control notice.
     const bool noticeEligible = request.origin == SliceControlRequest::Origin::Operator

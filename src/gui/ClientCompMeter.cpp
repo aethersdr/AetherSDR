@@ -405,7 +405,7 @@ void ClientCompMeter::paintEvent(QPaintEvent*)
         };
         const int textRight = leftPad - kTickGap - kMakeupHandleOver - kMakeupCaretW;
         for (const auto& t : kTicks) {
-            const float norm = (t.db - kMakeupMinDb) / (kMakeupMaxDb - kMakeupMinDb);
+            const float norm = (t.db - m_makeupMinDb) / (m_makeupMaxDb - m_makeupMinDb);
             const int   y    = static_cast<int>(bar.bottom() - norm * bar.height());
             const QString label = QString::fromLatin1(t.label);
             const int tw = fm.horizontalAdvance(label);
@@ -511,9 +511,17 @@ void ClientCompMeter::setMakeupControlEnabled(bool on)
     update();
 }
 
+void ClientCompMeter::setMakeupRange(float minDb, float maxDb)
+{
+    m_makeupMinDb = minDb;
+    m_makeupMaxDb = maxDb;
+    m_makeupDb = std::clamp(m_makeupDb, minDb, maxDb);
+    update();
+}
+
 void ClientCompMeter::setMakeupDb(float db)
 {
-    const float clamped = std::clamp(db, kMakeupMinDb, kMakeupMaxDb);
+    const float clamped = std::clamp(db, m_makeupMinDb, m_makeupMaxDb);
     if (std::fabs(clamped - m_makeupDb) < 0.01f) return;
     m_makeupDb = clamped;
     update();
@@ -521,12 +529,12 @@ void ClientCompMeter::setMakeupDb(float db)
 
 float ClientCompMeter::makeupNorm() const
 {
-    return (m_makeupDb - kMakeupMinDb) / (kMakeupMaxDb - kMakeupMinDb);
+    return (m_makeupDb - m_makeupMinDb) / (m_makeupMaxDb - m_makeupMinDb);
 }
 
 void ClientCompMeter::commitMakeup(float db)
 {
-    const float clamped = std::clamp(db, kMakeupMinDb, kMakeupMaxDb);
+    const float clamped = std::clamp(db, m_makeupMinDb, m_makeupMaxDb);
     if (std::fabs(clamped - m_makeupDb) < 0.01f) return;
     m_makeupDb = clamped;
     update();
@@ -541,7 +549,7 @@ void ClientCompMeter::setMakeupFromY(int y)
 {
     const float norm = 1.0f - std::clamp(
         static_cast<float>(y - m_barTop) / static_cast<float>(m_barH), 0.0f, 1.0f);
-    commitMakeup(kMakeupMinDb + norm * (kMakeupMaxDb - kMakeupMinDb));
+    commitMakeup(m_makeupMinDb + norm * (m_makeupMaxDb - m_makeupMinDb));
 }
 
 void ClientCompMeter::mousePressEvent(QMouseEvent* ev)

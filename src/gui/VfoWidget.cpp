@@ -2334,7 +2334,7 @@ void VfoWidget::buildTabContent()
         m_aetherVoiceBtn->setFixedHeight(26);
         skin(m_aetherVoiceBtn, kDspToggle);
         m_aetherVoiceBtn->setAccessibleName("AetherTX");
-        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
+        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, multiband, CFC, compressor, exciter, reverb, output");
         connect(m_aetherVoiceBtn, &QPushButton::clicked, this,
                 &VfoWidget::aetherVoiceRequested);
 

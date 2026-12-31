@@ -90,7 +90,7 @@ public:
     QString generateInitBurst();
 
     // After handleCommand(), if the command changed radio state,
-    // this returns a notification to broadcast to other clients.
+    // this returns a notification to broadcast to every client.
     // Returns empty if no broadcast needed.
     QString pendingNotification();
     std::optional<VfoRequest> takeVfoRequest();

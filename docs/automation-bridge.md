@@ -739,6 +739,9 @@ like `grab`.
 ← {"ok":true,"target":"Master volume","class":"QSlider","action":"setValue","newValue":"35"}
 ```
 
+Sliders and integer fields take a whole number, decimal fields and the DSP pages'
+knobs and gain handles any number in the control's own unit.
+
 `newValue` echoes the control's state *after* the action (same field `dumpTree`
 reports) — a free round-trip confirmation.
 
@@ -754,7 +757,7 @@ the no-op is an explicit, assertable signal.
 | `click` | any `QAbstractButton` | — |
 | `toggle` | any `QAbstractButton` (checkable → toggle, else click) | — |
 | `setChecked` | checkable button | `true`/`false`/`on`/`off`/`1`/`0` |
-| `setValue` | slider / scrollbar / spinbox | integer (or number for double-spin) |
+| `setValue` | slider / scrollbar / spinbox; also a knob, fader or gain handle of our own that takes keyboard focus and has an accessible value | integer (a number for a double-spin and our own controls) |
 | `wheel` | any visible widget | one wheel notch: `-1` or `1` |
 | `setText` | `QLineEdit` | the text (side-effect-free — does **not** submit) |
 | `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** and AetherMap's **Forecast destination**) | text, including empty; a changed value marks the field modified without committing |

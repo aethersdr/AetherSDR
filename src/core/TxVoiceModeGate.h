@@ -38,4 +38,13 @@ inline bool txVoiceStagesAllowed(const QString& mode, TxAudioSource source,
         && isVoiceTransmitMode(mode.toUpper(), receiveOnlyModes);
 }
 
+// The mode half of the same question, for AetherTX's AetherVoice stage: may it
+// touch microphone audio while the transmit slice is in `mode`? An empty mode
+// means there is no transmit slice, so nothing can go out; the stage then stays
+// audible in REC / PLAY.
+inline bool txAetherVoiceAllowed(const QString& mode, const QStringList& receiveOnlyModes)
+{
+    return mode.isEmpty() || isVoiceTransmitMode(mode.toUpper(), receiveOnlyModes);
+}
+
 }  // namespace AetherSDR

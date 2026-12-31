@@ -23,7 +23,7 @@ constexpr const char* kWindowStyle =
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
 }
 
-StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
+StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
@@ -87,6 +87,11 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_windowLbl, "QLabel { background: transparent; color: {{color.text.secondary}};"
         " font-size: 10px; font-weight: bold; }");
 
+    if (look == StageLook::Light) {
+        stagelight::styleChip(m_modeBtn);
+        stagelight::styleSlider(m_windowSlider);
+    }
+
     auto* titleRow = new QHBoxLayout;
     titleRow->setContentsMargins(0, 0, 0, 0);
     titleRow->setSpacing(4);
@@ -123,6 +128,11 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     // re-wires the source tap to the RX-side scope signal.
     m_waveform->setTransmitting(true);
     root->addWidget(m_waveform);
+
+    if (look == StageLook::Light) {
+        // The page's picture stands above; the scope gives way to it.
+        m_waveform->setMinimumHeight(94);
+    }
 
     applyViewMode();
 

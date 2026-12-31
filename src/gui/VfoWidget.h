@@ -364,7 +364,7 @@ Q_SIGNALS:
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
-    void aetherVoiceRequested();   // user clicked the AetherVoice button on the DSP tab
+    void aetherVoiceRequested();   // user clicked the AetherTX button; ids keep its older name
     void splitToggled();
     void swapRequested();
     // Right-click on the SPLIT/SWAP badge. The menu itself is built by

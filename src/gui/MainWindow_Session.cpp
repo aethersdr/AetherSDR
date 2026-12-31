@@ -2234,7 +2234,7 @@ void MainWindow::wireRadioModel()
         // Keep TX audio source strictly aligned with the local MOX edge for all
         // modes (SSB + DAX). Waiting for interlock introduces audible lag.
         if (m_audio) {
-            m_audio->setTransmitting(tx);
+            m_audio->setTransmitting(tx, tx && m_radioModel.txKeyedByVox());
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
         if (m_daxBridge)

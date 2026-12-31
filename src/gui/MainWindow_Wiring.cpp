@@ -2177,6 +2177,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
         const auto nowMs = QDateTime::currentMSecsSinceEpoch();
         if (m_connectSliceEnumeration.expiredUnused(nowMs)) {
             qCWarning(lcProtocol) << "MainWindow: connect slice enumeration window expired unused; falling back to TopologyFallback";
+        } else if (m_connectSliceEnumeration.cancelled()) {
+            qCDebug(lcProtocol) << "MainWindow: first slice arrived after connect slice enumeration closed";
         }
         const RadioSliceSelectionSource source =
             firstSliceSelectionSource(m_connectSliceEnumeration.isActive(nowMs));
@@ -7012,7 +7014,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // AetherDSP button on the per-slice DSP tab — toggles the modeless
     // m_rxDialog (press to open, press again to close) so it matches its
-    // sibling AetherVoice button instead of being a one-way launcher (#3877).
+    // sibling AetherTX button instead of being a one-way launcher (#3877).
     // The Settings menu action and the RX chain double-click keep pure open
     // semantics by calling ensureAetherRxDialog() directly.
     connect(w, &VfoWidget::aetherDspRequested, this, [this] {
@@ -7043,7 +7045,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         syncAetherDsp();  // apply current state to this freshly-wired slice
     }
 
-    // AetherVoice button on the per-slice DSP tab — toggles the Aetherial
+    // AetherTX button on the per-slice DSP tab — toggles the Aetherial
     // Audio Channel Strip, matching the existing menu / chain entry points.
     connect(w, &VfoWidget::aetherVoiceRequested,
             this, &MainWindow::toggleAetherialStrip);

@@ -718,7 +718,7 @@ private slots:
         for (const char* source : {"MIC", "RCA", "ACC", "SW"}) {
             Bench b;
             connect(&b.radio.transmitModel(), &TransmitModel::moxChanged,
-                    &b.audio, &AudioEngine::setTransmitting);
+                    &b.audio, [&b](bool tx) { b.audio.setTransmitting(tx); });
             const bool local = QByteArray(source) == "SW";
             if (local) { b.key(); }
             b.interlock("PTT_REQUESTED", source);

@@ -49,10 +49,12 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
 ┌───────────────────────────────────────────────────────────────────┐
 │  CHAIN widget — drag-drop ordered 48 kHz float TX DSP pipeline     │
 │                                                                     │
-│  [TUBE] → [EQ] → [COMP] → [PUDU] → [VERB]                          │
+│  [TUBE] → [EQ] → [MB] → [CFC] → [COMP] → [PUDU] → [VERB]           │
 │                                                                     │
 │  ClientTube    — dynamic tube preamp/saturator (3 models)           │
 │  ClientEq      — 10-band parametric, 4 filter families, #1660      │
+│  ClientMultiband — four-band compressor, no delay (#4836)           │
+│  ClientCfc     — WDSP CFC multiband compressor, standalone (#4836)  │
 │  ClientComp    — Pro-XL-style compressor + brickwall limiter, #1661 │
 │  ClientPudu    — exciter (Aphex-even / Behringer-odd harmonics)     │
 │  ClientReverb  — Freeverb (disabled by default)                     │
@@ -65,6 +67,9 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
           │   tap, ClientPudu wet RMS, ClientReverb wet RMS)
           │
           ▼
+     ClientClarity ("AetherVoice", off by default; docs/architecture/tx-clarity.md)
+          │
+          ▼
      PC mic gain → Quindar → final limiter → meters/scopes
           │
           ▼
@@ -73,6 +78,39 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
           ▼
      Opus remote_audio_tx / VITA encode → UDP → radio
 ```
+
+### Delay these stages add
+
+At 48 kHz, on top of Opus and the network. A stage that is off adds nothing.
+
+| Stage | Delay |
+|---|---|
+| Tube, EQ, Multiband, Compressor, Exciter, Reverb | none |
+| CFC, 2048-point (the default and smallest) | 42.7 ms |
+| CFC, 16384-point (the largest) | 341.3 ms |
+| AetherVoice | 55.9 ms |
+| Final Output's limiter, 1.5 ms look-ahead (on by default) | 1.5 ms |
+| **All on, CFC at its default** | **100.1 ms** |
+
+The CFC's delay is its FFT length: a shorter one has bins too wide to tell voice
+bands apart. While the CFC or AetherVoice is on, releasing PTT holds the
+transmitter for that delay so the last syllable goes out.
+
+The Multiband's defaults even out each band by about 0.8 to 1.6 dB at Amount
+50 %, with loudness and peaks unchanged on average over the same 24 development
+voices as below. They lift quiet sounds and room noise by 1 to 2.5 dB, 3 to 4 dB
+together with the CFC's.
+
+The CFC starts from its own profile, not WDSP's `create_txa()` one. That one
+never reached the ceiling at any microphone level tried, so it did not compress:
+it was a treble boost of up to 9.6 dB with peaks 6 dB higher. The default
+Pre-comp of 28 dB brings ordinary speech to the ceiling, and a Post gain of
+-29 dB takes the lift back out; unlike in WDSP, Post works with the post-EQ off
+too. On 24 development voices it brought
+loud and soft in the lows and mids about 2 dB closer at a normal level, with
+loudness -0.2 dB and peaks -0.5 dB on average. It hardly acts on a very quiet
+microphone and holds back more on a hot one, and it lifts quiet sounds and room
+noise by 1 to 2.5 dB.
 
 The chain is bypassed entirely on the DAX/TCI TX path so digital-mode
 tones (WSJT-X, fldigi) reach the radio unshaped. PC mic voice TX runs

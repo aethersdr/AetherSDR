@@ -1,9 +1,24 @@
 #pragma once
 
+#include "dsp/LiveSnapshot.h"
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 
 namespace AetherSDR {
+
+// The voice and what the exciter adds to it, for a display: the last samples,
+// mono, of the dry signal and of each band after its Mix. What comes out is
+// their sum.
+struct ExciterLive {
+    static constexpr int kSamples = 2048;
+    std::uint32_t frames{0};              // ever processed; the newest sample
+                                          // is at (frames - 1) % kSamples
+    std::array<float, kSamples> dry{};
+    std::array<float, kSamples> body{};
+    std::array<float, kSamples> clarity{};
+};
 
 // Client-side TX exciter (#1661), two parallel bands, mode-selectable:
 //   Mode A (Aphex):
@@ -71,6 +86,10 @@ public:
     // the applet — dim at silence, bright when the exciter is
     // actively adding content.
     float wetRmsDb() const noexcept;
+
+    // Any thread — at most 10 ms old while process() runs with the exciter on.
+    // False before it first did, or if the writer was in the way.
+    bool readLive(ExciterLive& live) const noexcept { return m_live.read(live); }
 
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
@@ -147,6 +166,11 @@ private:
     // Aphex mode treats them as a dynamic-EQ level detector; Behringer
     // mode treats them as a compressor sidechain.
     float        m_lfEnvLin{0.0f};
+
+    // Audio thread only, but for m_live's readers.
+    ExciterLive  m_liveScratch;
+    int          m_liveUnpublished{0};
+    LiveSnapshot<ExciterLive> m_live;
 };
 
 } // namespace AetherSDR

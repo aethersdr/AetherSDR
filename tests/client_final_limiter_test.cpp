@@ -20,6 +20,7 @@
 #include <vector>
 
 using AetherSDR::ClientFinalLimiter;
+using AetherSDR::LimiterLive;
 
 namespace {
 
@@ -390,6 +391,69 @@ void testDisabledPassesThrough()
     report("disabled, the signal passes untouched and undelayed", buf == in);
 }
 
+// The display's hops are the audio's, over blocks that do not fit them, and
+// reading them leaves the audio as it was.
+void testLiveHopsMatchTheAudio()
+{
+    ClientFinalLimiter lim;
+    ClientFinalLimiter unread;
+    for (ClientFinalLimiter* one : {&lim, &unread}) {
+        configure(*one, 0.0f, -6.0f);
+        one->setOutputTrimDb(6.0f);
+        one->prepare(kRate);
+    }
+    LimiterLive live;
+    report("live: nothing before audio", !lim.readLive(live));
+    const int hop = static_cast<int>(kRate) * LimiterLive::kHopMs / 1000;
+    const int hops = 100;
+    std::vector<float> in(static_cast<std::size_t>(hops * hop) * 2);
+    for (std::size_t i = 0; i < in.size() / 2; ++i) {
+        const float t = static_cast<float>(i);
+        in[i * 2] = (0.5f + 0.4f * std::sin(t * 0.0009f)) * std::sin(t * 0.17f);
+        in[i * 2 + 1] = 0.6f * in[i * 2];
+    }
+    std::vector<float> out = in;
+    std::vector<float> plain = in;
+    for (int at = 0; at < hops * hop; at += 101) {
+        const int n = std::min(101, hops * hop - at);
+        lim.process(out.data() + at * 2, n, 2);
+        unread.process(plain.data() + at * 2, n, 2);
+        lim.readLive(live);
+    }
+    report("live: reading changes no sample", out == plain);
+    report("live: counts every hop", live.hops == static_cast<unsigned>(hops) && live.limiting == 1,
+           "hops=" + std::to_string(live.hops));
+    const auto db = [](float lin) { return 20.0f * std::log10(std::max(lin, 1e-6f)); };
+    float worst = 0.0f;
+    float deepest = 0.0f;
+    float off = 0.0f;
+    for (int h = hops - LimiterLive::kHops; h < hops; ++h) {
+        const LimiterLive::Hop& got = live.recent[static_cast<std::size_t>(h % LimiterLive::kHops)];
+        float inPeak = 0.0f;
+        float outPeak = 0.0f;
+        float least = 1.0f;
+        for (int i = h * hop * 2; i < (h + 1) * hop * 2; ++i) {
+            inPeak = std::max(inPeak, std::fabs(in[static_cast<std::size_t>(i)]) * dbToLin(6.0f));
+            outPeak = std::max(outPeak, std::fabs(out[static_cast<std::size_t>(i)]));
+            const float went = std::fabs(in[static_cast<std::size_t>(i)]) * dbToLin(6.0f);
+            if (went > 0.01f) {
+                least = std::min(least, std::fabs(out[static_cast<std::size_t>(i)]) / went);
+            }
+        }
+        off = std::max(off, std::fabs(got.gainDb - db(least)));
+        worst = std::max({worst, std::fabs(got.inputDb - db(inPeak)),
+                          std::fabs(got.outputDb - db(outPeak)), std::fabs(got.ceilingDb + 6.0f)});
+        deepest = std::min(deepest, got.gainDb);
+    }
+    report("live: levels are the audio's", worst < 0.01f, "worst=" + num(worst));
+    report("live: the gain is the limiter's", off < 0.05f && deepest < -6.0f,
+           "off=" + num(off) + " deepest=" + num(deepest));
+    lim.setEnabled(false);
+    lim.process(out.data(), 2 * hop, 2);
+    report("live: says when the limiter is off", lim.readLive(live) && live.limiting == 0
+           && live.recent[(live.hops - 1) % LimiterLive::kHops].gainDb == 0.0f);
+}
+
 }  // namespace
 
 int main()
@@ -403,6 +467,7 @@ int main()
     testChangeDuringAFadeDoesNotJump();
     testCeilingChangeWhileLimiting();
     testDisabledPassesThrough();
+    testLiveHopsMatchTheAudio();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

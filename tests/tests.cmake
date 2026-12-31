@@ -3330,6 +3330,15 @@ set_tests_properties(stage_tab_bar_drag_test PROPERTIES
 add_executable(aethertx_control_accessibility_test
     tests/aethertx_control_accessibility_test.cpp
     src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/OutputView.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
     src/gui/ClientEqCurveWidget.cpp
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
@@ -4882,6 +4891,8 @@ add_test(NAME tx_chain_layout_test COMMAND tx_chain_layout_test)
 # names from a hand-edited file or an imported preset are dropped, not packed.
 # Isolated settings (TestSettingsProfile); no audio device, no radio.
 add_executable(tx_chain_settings_test tests/tx_chain_settings_test.cpp)
+target_compile_definitions(tx_chain_settings_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(tx_chain_settings_test PRIVATE src tests)
 target_link_libraries(tx_chain_settings_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME tx_chain_settings_test COMMAND tx_chain_settings_test)
@@ -4889,6 +4900,8 @@ add_test(NAME tx_chain_settings_test COMMAND tx_chain_settings_test)
 add_executable(tx_voice_processor_test
     tests/tx_voice_processor_test.cpp
 )
+target_compile_definitions(tx_voice_processor_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(tx_voice_processor_test PRIVATE src)
 target_link_libraries(tx_voice_processor_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_voice_processor_test COMMAND tx_voice_processor_test)
@@ -7076,6 +7089,43 @@ add_executable(client_pudu_test
 target_include_directories(client_pudu_test PRIVATE src)
 add_test(NAME client_pudu_test COMMAND client_pudu_test)
 
+# ClientClarity against the offline prototype (tests/fixtures/clarity, written
+# by tools/clarity_weights.py), and its streaming, ceiling and file guards.
+add_executable(tx_clarity_test tests/tx_clarity_test.cpp)
+target_compile_definitions(tx_clarity_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
+target_include_directories(tx_clarity_test PRIVATE src tests)
+target_link_libraries(tx_clarity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_clarity_test COMMAND tx_clarity_test)
+# ClientCfc, the AetherTX stage around WDSP's CFC (RFC #4836): unity, delay
+# equal to the reported latency, per-band gain, post-EQ, range limits, and an
+# FFT-size change with no gap and no leaked block. Socket-free.
+add_executable(client_cfc_test tests/client_cfc_test.cpp)
+target_include_directories(client_cfc_test PRIVATE src)
+target_link_libraries(client_cfc_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_cfc_test COMMAND client_cfc_test)
+
+# ClientMultiband, the AetherTX four-band compressor (RFC #4836): flat sum, no
+# delay, curves, Amount, range limits, solo off the air, live view. Socket-free.
+add_executable(client_multiband_test tests/client_multiband_test.cpp)
+target_include_directories(client_multiband_test PRIVATE src)
+target_link_libraries(client_multiband_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_multiband_test COMMAND client_multiband_test)
+
+# Runs a WAV through AetherTX's Multiband and CFC (see the file's header).
+# not registered: offline tool that needs a user-supplied recording.
+add_executable(tx_tone_replay EXCLUDE_FROM_ALL tools/tx_tone_replay.cpp)
+target_include_directories(tx_tone_replay PRIVATE src)
+target_link_libraries(tx_tone_replay PRIVATE aethercore Qt6::Core)
+
+# AetherSDR WDSP patch 28: the standalone RFC #4836 CFC's gain
+# reduction against a real TXA channel given the same settings and audio,
+# and no WDSP allocation when settings are applied on the audio thread.
+add_executable(wdsp_patch_parity_test tests/wdsp_patch_parity_test.cpp)
+target_include_directories(wdsp_patch_parity_test PRIVATE src)
+target_link_libraries(wdsp_patch_parity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_patch_parity_test COMMAND wdsp_patch_parity_test)
+
 add_executable(client_reverb_test
     tests/client_reverb_test.cpp
     src/core/ClientReverb.cpp
@@ -8777,6 +8827,11 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME wdsp_test_links_checker
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_wdsp_test_links.py)
+    # tools/check_wdsp_patch_twins.py: AetherSDR WDSP patch 28's
+    # object-scoped setters still match their SetTXA* twins.
+    add_test(NAME wdsp_patch_twins_check
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_wdsp_patch_twins.py)
     # tools/check_shared_core_flags.py, the gate that keeps static and
     # AETHER_SHARED_CORE compile flags equal, on synthetic build directories.
     if(NOT WIN32)
@@ -10663,6 +10718,8 @@ add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
 # The maxi owner policy wired to the stages: one owner per function between
 # the AetherTX strip and the radio, per block, never two (exhaustive).
 add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)
+target_compile_definitions(hl2_tx_voice_owners_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
 target_include_directories(hl2_tx_voice_owners_test PRIVATE src tests)
 target_link_libraries(hl2_tx_voice_owners_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_tx_voice_owners_test COMMAND hl2_tx_voice_owners_test)
@@ -13540,6 +13597,102 @@ target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network
 add_test(NAME cquam_model_test COMMAND cquam_model_test)
 set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
+# TX linearity measurement core. Hardware-free: every expected value comes in
+# closed form from the amplifier model in tests/TxLinearityTestSignals.h.
+add_executable(tx_linearity_spectrum_test tests/tx_linearity_spectrum_test.cpp)
+target_include_directories(tx_linearity_spectrum_test PRIVATE src tests)
+target_link_libraries(tx_linearity_spectrum_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_spectrum_test COMMAND tx_linearity_spectrum_test)
+set_tests_properties(tx_linearity_spectrum_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_imd_test tests/tx_linearity_imd_test.cpp)
+target_include_directories(tx_linearity_imd_test PRIVATE src tests)
+target_link_libraries(tx_linearity_imd_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_imd_test COMMAND tx_linearity_imd_test)
+set_tests_properties(tx_linearity_imd_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_safety_test tests/tx_linearity_safety_test.cpp)
+target_include_directories(tx_linearity_safety_test PRIVATE src tests)
+target_link_libraries(tx_linearity_safety_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_safety_test COMMAND tx_linearity_safety_test)
+set_tests_properties(tx_linearity_safety_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_settings_test tests/tx_linearity_settings_test.cpp)
+target_include_directories(tx_linearity_settings_test PRIVATE src tests)
+target_link_libraries(tx_linearity_settings_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_settings_test COMMAND tx_linearity_settings_test)
+set_tests_properties(tx_linearity_settings_test PROPERTIES TIMEOUT 60)
+
+add_executable(tx_linearity_live_test tests/tx_linearity_live_test.cpp)
+target_include_directories(tx_linearity_live_test PRIVATE src tests)
+target_link_libraries(tx_linearity_live_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_live_test COMMAND tx_linearity_live_test)
+set_tests_properties(tx_linearity_live_test PROPERTIES TIMEOUT 120)
+
+# What the sampler's IQ sounds like, by mode.
+add_executable(on_air_recorder_test tests/on_air_recorder_test.cpp)
+target_include_directories(on_air_recorder_test PRIVATE src)
+target_link_libraries(on_air_recorder_test PRIVATE aethercore)
+add_test(NAME on_air_recorder_test COMMAND on_air_recorder_test)
+set_tests_properties(on_air_recorder_test PROPERTIES TIMEOUT 60)
+
+# REC and PLAY around a transmission: it waits for the operator, never keys, and
+# plays nothing while they transmit.
+add_executable(on_air_monitor_test tests/on_air_monitor_test.cpp)
+target_include_directories(on_air_monitor_test PRIVATE src tests)
+target_link_libraries(on_air_monitor_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME on_air_monitor_test COMMAND on_air_monitor_test)
+set_tests_properties(on_air_monitor_test PROPERTIES TIMEOUT 60)
+
+# The linearity check through RadioModel, the DAX IQ path and TxController:
+# feedback to figures, the interlocks, and that live mode never keys.
+add_executable(tx_linearity_model_test tests/tx_linearity_model_test.cpp)
+target_include_directories(tx_linearity_model_test PRIVATE src tests)
+target_link_libraries(tx_linearity_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME tx_linearity_model_test COMMAND tx_linearity_model_test)
+set_tests_properties(tx_linearity_model_test PROPERTIES TIMEOUT 120)
+
+add_executable(tx_linearity_panel_test
+    tests/tx_linearity_panel_test.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TxLinearityLiveView.cpp
+    src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
+    src/gui/TxLinearityReportView.cpp
+    src/gui/TxLinearitySpectrumView.cpp
+    src/gui/TxPowerBar.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tx_linearity_panel_test PRIVATE src tests)
+target_link_libraries(tx_linearity_panel_test PRIVATE aethercore Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME tx_linearity_panel_test COMMAND tx_linearity_panel_test)
+set_tests_properties(tx_linearity_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
+# What the Linearity pictures draw, and that Stop outranks everything while a
+# test transmits.
+add_executable(tx_linearity_picture_test
+    tests/tx_linearity_picture_test.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TxLinearityLiveView.cpp
+    src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
+    src/gui/TxLinearityReportView.cpp
+    src/gui/TxLinearitySpectrumView.cpp
+    src/gui/TxPowerBar.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tx_linearity_picture_test PRIVATE src tests)
+target_link_libraries(tx_linearity_picture_test PRIVATE aethercore Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME tx_linearity_picture_test COMMAND tx_linearity_picture_test)
+set_tests_properties(tx_linearity_picture_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
@@ -14068,6 +14221,14 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientReverbApplet.cpp
     src/gui/StripReverbPanel.cpp
+    src/gui/CfcView.cpp
+    src/gui/CompView.cpp
+    src/gui/OutputView.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
     src/gui/StripTubePanel.cpp
     src/gui/StripCompPanel.cpp
     src/gui/ClientCompEditorCanvas.cpp
@@ -14076,9 +14237,19 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/ClientCompThresholdFader.cpp
     src/gui/ClientPuduApplet.cpp
     src/gui/ClientPuduEditor.cpp
+    src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
+    src/gui/MultibandView.cpp
+    src/gui/ReverbView.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
     src/gui/StripPuduPanel.cpp
     src/gui/PooDooLogo.cpp
     src/gui/ClientLevelMeter.cpp
+    src/gui/ClientCfcApplet.cpp
+    src/gui/ClientMultibandApplet.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/EditorFramelessTitleBar.cpp
 )
 target_include_directories(client_dsp_knob_dispatch_test PRIVATE src tests)
@@ -14516,6 +14687,121 @@ add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
 set_tests_properties(tx_proc_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# AetherTX's AetherVoice control, through the real window. Socket-free.
+add_executable(tx_aether_voice_ui_test
+    tests/tx_aether_voice_ui_test.cpp
+    src/gui/AetherTxSettingsDialog.cpp
+    src/gui/AetherialAudioStrip.cpp
+    src/gui/ClientCompEditorCanvas.cpp
+    src/gui/ClientCompCurveWidget.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientEqApplet.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqEditorCanvas.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
+    src/gui/ClientEqIconRow.cpp
+    src/gui/ClientEqOutputFader.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/ClientTubeCurveWidget.cpp
+    src/gui/CompactMetrics.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    src/gui/PooDooLogo.cpp
+    src/gui/StagePage.cpp
+    src/gui/StageTabBar.cpp
+    src/gui/StripCompPanel.cpp
+    src/gui/StripEqPanel.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    src/gui/StripPuduPanel.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
+    src/gui/AetherVoiceDial.cpp
+    src/gui/StripAetherVoicePanel.cpp
+    src/gui/StripReverbPanel.cpp
+    src/gui/CfcView.cpp
+    src/gui/CompView.cpp
+    src/gui/OutputView.cpp
+    src/gui/EqView.cpp
+    src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
+    src/gui/MultibandView.cpp
+    src/gui/ReverbView.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
+    src/gui/StripTubePanel.cpp
+    src/gui/StripWaveformPanel.cpp
+    src/gui/WaveformScopeModel.cpp
+    src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_compile_definitions(tx_aether_voice_ui_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(tx_aether_voice_ui_test PRIVATE src tests)
+target_link_libraries(tx_aether_voice_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME tx_aether_voice_ui_test COMMAND tx_aether_voice_ui_test)
+set_tests_properties(tx_aether_voice_ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The pictures on AetherTX's stage pages. Socket-free.
+add_executable(tx_showcase_ui_test
+    tests/tx_showcase_ui_test.cpp
+    src/gui/ClientCompCurveWidget.cpp
+    src/gui/ClientCompEditorCanvas.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqEditorCanvas.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
+    src/gui/ClientEqIconRow.cpp
+    src/gui/ClientEqOutputFader.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/ClientTubeCurveWidget.cpp
+    src/gui/CfcView.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/CompView.cpp
+    src/gui/OutputView.cpp
+    src/gui/EqView.cpp
+    src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
+    src/gui/MultibandView.cpp
+    src/gui/ReverbView.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/PooDooLogo.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/StripCompPanel.cpp
+    src/gui/StripEqPanel.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/StripMultibandPanel.cpp
+    src/gui/StripPuduPanel.cpp
+    src/gui/StripReverbPanel.cpp
+    src/gui/StripTubePanel.cpp
+    src/gui/TubeView.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+    src/gui/ClientChainWidget.cpp)
+target_include_directories(tx_showcase_ui_test PRIVATE src tests)
+target_link_libraries(tx_showcase_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME tx_showcase_ui_test COMMAND tx_showcase_ui_test)
+set_tests_properties(tx_showcase_ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.
@@ -14810,6 +15096,11 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    tx_linearity_panel_test
+    tx_linearity_picture_test
+    tx_linearity_model_test
+    on_air_monitor_test
+    tx_linearity_settings_test
     passive_amp_model_test
     passive_amp_gui_test
     passive_amp_peripherals_test

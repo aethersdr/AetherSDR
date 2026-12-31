@@ -104,6 +104,8 @@ signals:
     void controlRequested(const AetherSDR::AudioStreamRequest& request);
     void iqLevelReady(int channel, float rms);
     void iqSamplesReady(int channel, QVector<float> iqInterleaved, int sampleRate);
+    // Samples were lost before the next iqSamplesReady().
+    void iqGap(int channel);
 
 private:
     ReceiveDispatch dispatch(AudioStreamRequest request, const AudioStreamCompletion& completion = {});

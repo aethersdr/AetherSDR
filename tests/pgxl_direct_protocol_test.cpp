@@ -205,6 +205,8 @@ int main(int argc, char** argv)
         const QList<QVariant> last = meters.last();
         // 42.2 dBm = 16.6 W.
         CHECK(std::fabs(last.at(0).toFloat() - 16.6f) < 0.2f);
+        // peakfwd=43.6 dBm = 22.9 W, the amplifier's own peak.
+        CHECK(std::fabs(last.at(2).toFloat() - 22.9f) < 0.2f);
         // Return loss 60 dB is a matched load: rho = 0.001, SWR 1.002:1.
         CHECK(std::fabs(last.at(1).toFloat() - 1.002f) < 0.01f);
 

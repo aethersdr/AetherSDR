@@ -6,16 +6,26 @@
 #include <QDebug>
 #include <QTimer>
 #include <QThread>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
 namespace AetherSDR {
 
 TransmitModel::TransmitModel(QObject* parent)
-    : QObject(parent), m_introFlash(new QTimer(this))
+    : QObject(parent), m_introFlash(new QTimer(this)), m_tuneAnswer(new QTimer(this))
 {
     m_introFlash->setSingleShot(true);
     connect(m_introFlash, &QTimer::timeout, this, [this] { setQuindarActive(false); });
+    m_tuneAnswer->setSingleShot(true);
+    m_tuneAnswer->setInterval(1000);
+    connect(m_tuneAnswer, &QTimer::timeout, this, [this] {
+        if (std::exchange(m_tuneOffHeld, false) && m_tune) {
+            m_tune = false;
+            emit tuneChanged(false);
+            emit stateChanged();
+        }
+    });
 }
 
 TransmitModel::~TransmitModel()
@@ -65,6 +75,8 @@ void TransmitModel::resetState()
     resetPowerProvenance();
     m_tunePower = 10;
     m_tune = false;
+    m_tuneAnswer->stop();
+    m_tuneOffHeld = false;
     m_mox = false;
     m_transmitting = false;
     m_maxPowerLevel = 100;
@@ -153,7 +165,15 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
     }
     if (assign(d.rfPower, m_rfPower))   { changed = true; emit rfPowerChanged(m_rfPower); }
     if (assign(d.tunePower, m_tunePower)) { changed = true; emit tunePowerChanged(m_tunePower); }
-    if (assign(d.tune, m_tune)) { changed = true; tuneChanged_ = true; }
+    if (d.tune && !*d.tune && m_tune && m_tuneAnswer->isActive()) {
+        m_tuneOffHeld = true;
+    } else {
+        if (d.tune) {
+            m_tuneAnswer->stop();
+            m_tuneOffHeld = false;
+        }
+        if (assign(d.tune, m_tune)) { changed = true; tuneChanged_ = true; }
+    }
     // Backend MOX is observed radio state, not this client's transmit intent.
     // RadioModel publishes it on radioTransmittingChanged for presentation
     // consumers.  Routing it through setTransmitting() would emit moxChanged
@@ -578,6 +598,7 @@ void TransmitModel::requestTune(PttSource source, bool twoTone, const KeyingRout
     if (!m_tuneAvailable) {
         return;
     }
+    finishVoiceTail();  // the carrier starts from an unkeyed radio
     if (!runPttPreflight(source, false)) {
         return;
     }
@@ -613,6 +634,10 @@ void TransmitModel::requestTune(PttSource source, bool twoTone, const KeyingRout
     // backends that send it.
     if (!m_tune) {
         m_tune = true;
+        if (twoTone) {
+            m_tuneOffHeld = false;
+            m_tuneAnswer->start();
+        }
         emit tuneChanged(true);
     }
     if (intentEpoch == m_tuneIntentEpoch && (!permit || permit())) {
@@ -652,6 +677,8 @@ void TransmitModel::stopTune(const KeyingRoute& route)
         return;
     }
     const quint64 intentEpoch = ++m_tuneIntentEpoch;
+    m_tuneAnswer->stop();
+    m_tuneOffHeld = false;
     if (m_tune) {
         m_tune = false;
         emit tuneChanged(false);
@@ -718,6 +745,9 @@ void TransmitModel::requestAtu(bool start, const KeyingRoute& route)
 {
     if (start && !m_atuAvailable) {
         return;
+    }
+    if (start) {
+        finishVoiceTail();  // the carrier starts from an unkeyed radio
     }
     const KeyingPermit permit = route.admit ? route.admit(start)
         : start && m_keyingAdmission ? m_keyingAdmission(KeyingIntent::Atu, true) : KeyingPermit{};
@@ -1573,6 +1603,7 @@ void TransmitModel::cancelPendingTxOffDelay()
         m_txOffDelayTimer->deleteLater();
         m_txOffDelayTimer = nullptr;
     }
+    m_tailRelease.reset();
     cancelTxOffDelayMicTimer();
     setTxOffDelayMicMuted(false);
 }
@@ -1600,8 +1631,48 @@ void TransmitModel::expireTxOffDelayNow()
     // nothing left to protect, so finish the release on the next loop turn
     // through the same path instead of waiting out the timer.
     if (m_txOffDelayTimer) {
+        if (m_tailRelease && m_quindarTone) {
+            m_quindarTone->forceIdle();  // an outro would hold the key again
+        }
         m_txOffDelayTimer->start(0);
     }
+}
+
+void TransmitModel::finishVoiceTail()
+{
+    if (!m_tailRelease) {
+        return;
+    }
+    const PttRelease release = *std::exchange(m_tailRelease, std::nullopt);
+    m_txOffDelayTimer->stop();
+    m_txOffDelayTimer->deleteLater();
+    m_txOffDelayTimer = nullptr;
+    cancelTxOffDelayMicTimer();
+    if (m_quindarTone) {
+        m_quindarTone->forceIdle();  // an outro would hold the key again
+    }
+    if (release.current()) {
+        continuePttOff(release);
+    }
+}
+
+void TransmitModel::txTargetMayHaveChanged()
+{
+    if (m_tailRelease && m_txTarget && m_txTarget() != m_heldTxTarget) {
+        expireTxOffDelayNow();
+    }
+}
+
+int TransmitModel::voiceTailMs() const
+{
+    const bool operatorPtt = m_activePttSource == PttSource::Mox
+        || m_activePttSource == PttSource::Footswitch;
+    // A radio-side mic does not pass through this client's stages.
+    if (!m_voiceTailMs || !operatorPtt || m_micSelection != QLatin1String("PC")
+        || !m_txModeGetter || !isVoiceMode(m_txModeGetter())) {
+        return 0;
+    }
+    return std::clamp(m_voiceTailMs(), 0, TxOffDelaySettings::kMaxVoiceTailMs);
 }
 
 void TransmitModel::setTxOffDelayMs(int ms)
@@ -1699,6 +1770,10 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
     if (!runPttPreflight(source)) {
         return;
     }
+    // Only the operator's own second press continues a held voice over.
+    if (source != PttSource::Mox && source != PttSource::Footswitch) {
+        finishVoiceTail();
+    }
     const KeyingPermit permit = admit ? admit()
         : m_keyingAdmission ? m_keyingAdmission(KeyingIntent::Mox, true) : KeyingPermit{};
     if ((admit || m_keyingAdmission) && (!permit || !permit())) {
@@ -1779,16 +1854,29 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
         return; // a duplicate release must not truncate an in-flight normal tail
     }
     const PttRelease release = capturePttRelease(std::move(scopedRelease));
-    if (!txOffDelayApplies()) {
+    const int operatorMs = txOffDelayApplies() ? m_txOffDelayMs : 0;
+    const int tailMs = voiceTailMs();
+    if (operatorMs == 0 && tailMs == 0) {
         continuePttOff(release);
         return;
+    }
+    // What the mic hears in the operator's own delay still has to come out of
+    // the stage, so the tail follows it.
+    const int micMs = std::min(operatorMs, TxOffDelaySettings::kAudioWindowMs);
+    const int holdMs = tailMs > 0 ? std::max(operatorMs, micMs + tailMs) : operatorMs;
+    if (tailMs > 0 && m_txTarget) {
+        m_heldTxTarget = m_txTarget();
     }
 
     // A PC mic is muted when the audio window passes. A radio-side mic (MIC, BAL,
     // LINE, ACC) never passes through this client, so it stays live for the whole
     // hold; the operator chooses that length, and the setting's tooltip says so.
-    if (m_micSelection == QLatin1String("PC")
-        && m_txOffDelayMs > TxOffDelaySettings::kAudioWindowMs) {
+    if (micMs == 0) {
+        setTxOffDelayMicMuted(true);
+        if (!release.current()) {
+            return;
+        }
+    } else if (m_micSelection == QLatin1String("PC") && holdMs > micMs) {
         m_txOffDelayMicTimer = new QTimer(this);
         m_txOffDelayMicTimer->setSingleShot(true);
         m_txOffDelayMicTimer->setTimerType(Qt::PreciseTimer);
@@ -1796,7 +1884,7 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
             cancelTxOffDelayMicTimer();
             setTxOffDelayMicMuted(true);
         });
-        m_txOffDelayMicTimer->start(TxOffDelaySettings::kAudioWindowMs);
+        m_txOffDelayMicTimer->start(micMs);
     }
 
     // The timer only ever completes a release; it cannot key. A stale release
@@ -1811,11 +1899,15 @@ void TransmitModel::requestPttOff(PttSource /*source*/, PttRelease scopedRelease
             return;
         }
         m_txOffDelayTimer = nullptr;
+        m_tailRelease.reset();
         if (release.current()) {
             continuePttOff(release);
         }
     });
-    m_txOffDelayTimer->start(m_txOffDelayMs);
+    if (tailMs > 0) {
+        m_tailRelease = release;
+    }
+    m_txOffDelayTimer->start(holdMs);
 }
 
 void TransmitModel::continuePttOff(const PttRelease& release)

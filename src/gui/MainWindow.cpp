@@ -13,6 +13,8 @@
 #include "core/RadeV2Controller.h"
 #endif
 #include "models/CquamModel.h"
+#include "models/OnAirMonitor.h"
+#include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -27,6 +29,7 @@
 
 #include "models/Ctr2ProxyModel.h"
 #include "models/CwDecodeSettings.h"
+#include "core/TxVoiceModeGate.h"
 #include "core/TxOffDelaySettings.h"
 #include "RttyDecodeSettings.h"
 #include "DisplaySettings.h"
@@ -110,6 +113,8 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "AetherialAudioStrip.h"
 #include "StripFinalOutputPanel.h"
 #include "ClientChainApplet.h"
@@ -1360,6 +1365,8 @@ MainWindow::MainWindow(QWidget* parent)
         return QString();
     });
     m_radioModel.transmitModel().setTxOffDelayMs(TxOffDelaySettings::delayMs());
+    m_radioModel.transmitModel().setVoiceTailGetter(
+        [this] { return m_audio ? m_audio->txVoiceTailMs() : 0; });
     // QUIN chip flash via signal hop — see TransmitModel::quindarActiveChanged.
     // Strip is created lazily; the lambda checks for existence each fire so
     // we don't need to re-connect when the strip pops up.
@@ -1440,6 +1447,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     buildMenuBar();
     buildUI();
+    wireTxLinearity();
     loadCenterLockSettings();
     loadViewLockSettings();
     registerShortcutActions();
@@ -2646,6 +2654,7 @@ MainWindow::~MainWindow()
     }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
+    m_radioModel.transmitModel().setVoiceTailGetter({});
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif
@@ -2705,6 +2714,8 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_onAirMonitor.reset();
+    m_txLinearity.reset();
     m_cquam->deactivate();
 #ifdef AETHER_ENABLE_RADE_V2
     if (m_radeV2) {
@@ -2732,6 +2743,10 @@ MainWindow::~MainWindow()
         delete m_ax25HfPacketDecodeDialog.data();
         m_ax25HfPacketDecodeDialog = nullptr;
     }
+
+    // Its pages read the AetherTX stages, also while they hide.
+    delete m_aetherialStrip;
+    m_aetherialStrip = nullptr;
 
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
@@ -3152,6 +3167,14 @@ void MainWindow::onTxChainStageEnabledChanged(
     } else if (stage == AudioEngine::TxChainStage::Reverb) {
         if (m_appletPanel->clientReverbApplet())
             m_appletPanel->clientReverbApplet()->refreshEnableFromEngine();
+    } else if (stage == AudioEngine::TxChainStage::Cfc) {
+        if (m_appletPanel->clientCfcApplet()) {
+            m_appletPanel->clientCfcApplet()->refreshEnableFromEngine();
+        }
+    } else if (stage == AudioEngine::TxChainStage::Multiband) {
+        if (m_appletPanel->clientMultibandApplet()) {
+            m_appletPanel->clientMultibandApplet()->syncFromEngine();
+        }
     }
     // Cross-paint: nudge whichever chain widget didn't initiate the
     // change.  Engine state is the source of truth — both widgets read
@@ -10609,6 +10632,7 @@ void MainWindow::toggleAetherialStrip()
     if (!windowIsShowing(m_aetherialStrip) && showTxAudioPathErrorIfBlocked()) return;
     if (!m_aetherialStrip) {
         m_aetherialStrip = new AetherialAudioStrip(m_audio, this);
+        wireTxLinearity();
         // Seed the embedded EQ with the current TX filter cutoff values
         // so the dashed yellow guide lines render immediately rather than
         // waiting for the next txFilterCutoffChanged signal.
@@ -10621,32 +10645,29 @@ void MainWindow::toggleAetherialStrip()
                 this, &MainWindow::onEqCutoffsDragRequested);
         // A stage the HL2's own modulator runs shows as "In use by the radio".
         syncTxProcOwners();
+        connect(m_aetherialStrip, &AetherialAudioStrip::radioProcessorOffRequested, this, [this] {
+            if (m_radioModel.isConnected()) {
+                m_radioModel.transmitModel().setSpeechProcessorEnable(false);
+            }
+        });
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.
         connect(m_aetherialStrip, &AetherialAudioStrip::stageEnabledChanged,
                 this, &MainWindow::onTxChainStageEnabledChanged);
 
-        // PUDU monitor record / play — same toggle logic as the docked
-        // ClientChainApplet.
+        // PUDU monitor record / play — the same clicks as the docked
+        // ClientChainApplet's.
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorRecordClicked,
-                this, [this]() {
-            if (m_finalMonitor->isRecording()) {
-                m_finalMonitor->stopRecording();
-            } else {
-                if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-                m_finalMonitor->startRecording();
-            }
-        });
+                m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorPlayClicked,
-                this, [this]() {
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            else                            m_finalMonitor->startPlayback();
-        });
-        // Seed the strip with the monitor's current state.
-        m_aetherialStrip->setMonitorRecording(m_finalMonitor->isRecording());
-        m_aetherialStrip->setMonitorPlaying(m_finalMonitor->isPlaying());
-        m_aetherialStrip->setMonitorHasRecording(m_finalMonitor->hasRecording());
+                m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorOnAirClicked,
+                m_onAirMonitor.get(), &OnAirMonitor::setOnAir);
+        // The receiver is not kept waiting behind a closed window.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
+        refreshMonitorButtons();
         // Seed the chain's MIC-ready + TX-active indicators (reuse the
         // tx alias declared above for the EQ cutoff seeding).
         const bool ready = txMicChainReady();
@@ -11106,6 +11127,8 @@ void MainWindow::updateKeyerAvailability()
     // coverage the mirror needs. No TX slice (receive-only) parses as not-CW.
     if (m_audio) {
         m_audio->setTxModeCw(isCwMode(txMode));
+        m_audio->setTxVoiceMode(txAetherVoiceAllowed(
+            txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
     }
     // Both keyers AND a family capability into the availability that drives
     // enabled state, panel auto-hide and F1-F12 arming: the F-keys are

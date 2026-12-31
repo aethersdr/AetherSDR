@@ -1128,3 +1128,15 @@ The GPL text is at LICENSE.
              of the WSJT Development Group
   License:   GPL-3.0-or-later
   Source:    https://github.com/WSJTX/wsjtx
+
+
+49. LibriSpeech — recordings AetherVoice's weights were trained on
+-------------------------------------------------------------------------------
+resources/clarity/tx-clarity.bin was trained on speech of 251 speakers from
+LibriSpeech's train-clean-100. No recording is in AetherSDR.
+
+  Authors:   Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur:
+             "LibriSpeech: an ASR corpus based on public domain audio books",
+             ICASSP 2015
+  License:   CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Source:    https://www.openslr.org/12

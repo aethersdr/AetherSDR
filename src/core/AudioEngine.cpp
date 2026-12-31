@@ -16,11 +16,19 @@
 #include "core/dsp/FftwPlannerLock.h"
 #include "ClientEq.h"
 #include "ClientComp.h"
+#include "ClientCompOffState.h"
 #include "ClientGate.h"
 #include "ClientTube.h"
 #include "ClientPudu.h"
 #include "ClientPuduMonitor.h"
 #include "ClientReverb.h"
+#include "ClientClarity.h"
+#include "ClientClarityJson.h"
+#include "core/dsp/ClarityLive.h"
+#include "ClientCfc.h"
+#include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
@@ -111,6 +119,13 @@ static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Enh)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Enh));
 static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Reverb)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Reverb));
+static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Cfc)
+              == static_cast<uint8_t>(TxVoiceProcessor::Stage::Cfc));
+static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Multiband)
+              == static_cast<uint8_t>(TxVoiceProcessor::Stage::Multiband));
+static_assert(static_cast<unsigned>(AudioEngine::TxChainStage::Multiband)
+              <= TxChainLayout::kMaxStageValue,
+              "every TX chain stage value must fit one packed slot");
 static_assert(AudioEngine::kMaxTxChainStages == TxVoiceProcessor::kMaxStages);
 
 static QString wisdomDir();
@@ -132,6 +147,7 @@ static void copyDfnrSettings(const DeepFilterFilter& source,
 
 namespace {
 constexpr qint64 kTxAutoRestartMinRuntimeMs = 60000;
+constexpr auto kClientCompTxKey = "ClientCompTx";   // {"version": 2}
 constexpr qint64 kScopeEmitMinIntervalMs = 25;  // ~40 fps, per RX/TX source
 // The strip's "Waveform CE-SSB" panel renders at higher refresh than
 // the floating Waveform applet, so its dedicated post-chain emit
@@ -1884,6 +1900,9 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientPuduTx(std::make_unique<ClientPudu>())
     , m_clientPuduRx(std::make_unique<ClientPudu>())
     , m_clientReverbTx(std::make_unique<ClientReverb>())
+    , m_clientClarityTx(std::make_unique<ClientClarity>())
+    , m_clientCfcTx(std::make_unique<ClientCfc>())
+    , m_clientMultibandTx(std::make_unique<ClientMultiband>())
     , m_clientFinalLimiterTx(std::make_unique<ClientFinalLimiter>())
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
@@ -1970,6 +1989,9 @@ AudioEngine::AudioEngine(QObject* parent)
     txProcessors.tube = m_clientTubeTx.get();
     txProcessors.pudu = m_clientPuduTx.get();
     txProcessors.reverb = m_clientReverbTx.get();
+    txProcessors.clarity = m_clientClarityTx.get();
+    txProcessors.cfc = m_clientCfcTx.get();
+    txProcessors.multiband = m_clientMultibandTx.get();
     txProcessors.finalLimiter = m_clientFinalLimiterTx.get();
     txProcessors.testTone = m_clientTxTestTone.get();
     txProcessors.quindar = m_clientQuindarTone.get();
@@ -1994,6 +2016,10 @@ AudioEngine::AudioEngine(QObject* parent)
     loadClientTubeSettings();    // restore persisted tube params
     loadClientPuduSettings();    // restore persisted PUDU params
     loadClientReverbSettings();  // restore persisted reverb params
+    loadClientClarityData();
+    loadClientClaritySettings();
+    loadClientCfcSettings();
+    loadClientMultibandSettings();
     loadClientFinalLimiterSettings();  // restore persisted final-limiter params
     loadClientQuindarSettings();       // restore persisted Quindar tone params
     loadClientRxChainOrder();    // restore persisted RX chain order (Phase 0+)
@@ -2031,12 +2057,18 @@ AudioEngine::AudioEngine(QObject* parent)
     m_opusTxPaceTimer->setInterval(10);
     m_opusTxPaceClock.start();
     connect(m_opusTxPaceTimer, &QTimer::timeout, this, [this]() {
+        const qint64 now = m_opusTxPaceClock.elapsed();
+        m_opusTxLongestGapMs = std::max(m_opusTxLongestGapMs, now - m_opusTxLastTickMs);
+        m_opusTxLastTickMs = now;
         OpusTxPacer::DrainResult drain =
-            m_opusTxPacer.takeDue(m_opusTxPaceClock.elapsed(),
+            m_opusTxPacer.takeDue(now,
                                   TxCoordinator::monotonicMs(),
                                   m_txPacketCount);
         for (const OpusTxPacer::Packet& packet : drain.packets) {
             emit txPacketReady(packet.payload, packet.context);
+        }
+        if (m_opusTxPacer.queueDepth() <= OpusTxPacer::kMaxPacketsPerDrain) {
+            m_opusTxLongestGapMs = 0;   // caught up: an older wait explains no later drop
         }
     });
     m_opusTxPaceTimer->start();
@@ -2257,6 +2289,11 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     // the audio backend may have silently stopped (CoreAudio after
     // extended idle, or the radio stopped sending VITA-49 packets).
     // Restart the sink to re-acquire a fresh handle. (#1411)
+    // Not while transmitting: receive audio is then rightly silent, and the restart
+    // holds this thread, which also sends the microphone, for a few hundred ms.
+    if (m_lastAudioFeedTime.isValid() && m_radioTransmitting.load(std::memory_order_acquire)) {
+        m_lastAudioFeedTime.start();
+    }
     if (m_lastAudioFeedTime.isValid()
         && m_lastAudioFeedTime.elapsed() > kAudioLivenessTimeoutMs
         && m_rxBuffer.isEmpty()
@@ -6462,6 +6499,8 @@ QString stageName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return "Tube";
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
+        case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -6476,6 +6515,8 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
     if (name == "Tube")   return AudioEngine::TxChainStage::Tube;
     if (name == "Enh")    return AudioEngine::TxChainStage::Enh;
     if (name == "Reverb") return AudioEngine::TxChainStage::Reverb;
+    if (name == "Cfc")    return AudioEngine::TxChainStage::Cfc;
+    if (name == "Multiband") return AudioEngine::TxChainStage::Multiband;
     return AudioEngine::TxChainStage::None;
 }
 
@@ -6488,6 +6529,8 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
 constexpr AudioEngine::TxChainStage kCanonicalTxChain[] = {
     AudioEngine::TxChainStage::Tube,
     AudioEngine::TxChainStage::Eq,
+    AudioEngine::TxChainStage::Multiband,  // broad and slow, ahead of the CFC's fine detail
+    AudioEngine::TxChainStage::Cfc,   // ahead of Comp, as WDSP's xtxa() runs CFC before COMP
     AudioEngine::TxChainStage::Comp,
     AudioEngine::TxChainStage::Enh,
     AudioEngine::TxChainStage::Reverb,
@@ -6512,6 +6555,22 @@ QVector<AudioEngine::TxChainStage> withoutRetiredTxStages(
 QVector<AudioEngine::TxChainStage> defaultChain()
 {
     return {std::begin(kCanonicalTxChain), std::end(kCanonicalTxChain)};
+}
+
+// An order from settings or a preset, completed with the stages it lacks. The
+// first five follow the rest, as they always have; Multiband and the CFC go to
+// their place behind the EQ, wherever the operator has that.
+QVector<AudioEngine::TxChainStage> withEveryTxStage(
+    const QVector<AudioEngine::TxChainStage>& stages)
+{
+    using Stage = AudioEngine::TxChainStage;
+    static const QVector<Stage> kFirstFive{Stage::Tube, Stage::Eq, Stage::Comp, Stage::Enh,
+                                           Stage::Reverb};
+    const QVector<Stage> order = TxChainLayout::withMissingAppended(
+        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)), kFirstFive);
+    return TxChainLayout::withInsertedAfter(
+        TxChainLayout::withInsertedAfter(order, Stage::Multiband, Stage::Eq),
+        Stage::Cfc, Stage::Multiband);
 }
 
 bool isRetiredTxStageName(const QString& name)
@@ -6622,9 +6681,7 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
     // Every canonical stage stays in the chain, as on load: a preset saved
     // before a stage existed must not remove it. Persist what was packed, so
     // the settings file and the audio thread agree about the order.
-    const uint64_t packed = packChain(TxChainLayout::withMissingAppended(
-        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
-        defaultChain()));
+    const uint64_t packed = packChain(withEveryTxStage(stages));
     m_txVoiceProcessor->setStageOrder(packed);
     QStringList names;
     for (auto s : unpackChain(packed)) {
@@ -6690,6 +6747,18 @@ void AudioEngine::setTxBypassed(bool on)
                     saveClientReverbSettings();
                 }
                 break;
+            case TxChainStage::Cfc:
+                if (m_clientCfcTx) {
+                    m_clientCfcTx->setEnabled(enabled);
+                    saveClientCfcSettings();
+                }
+                break;
+            case TxChainStage::Multiband:
+                if (m_clientMultibandTx) {
+                    m_clientMultibandTx->setEnabled(enabled);
+                    saveClientMultibandSettings();
+                }
+                break;
             case TxChainStage::None:
                 break;
         }
@@ -6704,6 +6773,9 @@ void AudioEngine::setTxBypassed(bool on)
             case TxChainStage::Tube:   return m_clientTubeTx   && m_clientTubeTx->isEnabled();
             case TxChainStage::Enh:    return m_clientPuduTx   && m_clientPuduTx->isEnabled();
             case TxChainStage::Reverb: return m_clientReverbTx && m_clientReverbTx->isEnabled();
+            case TxChainStage::Cfc:    return m_clientCfcTx    && m_clientCfcTx->isEnabled();
+            case TxChainStage::Multiband:
+                return m_clientMultibandTx && m_clientMultibandTx->isEnabled();
             case TxChainStage::None:   return false;
         }
         return false;
@@ -6715,6 +6787,8 @@ void AudioEngine::setTxBypassed(bool on)
         TxChainStage::Tube,
         TxChainStage::Enh,
         TxChainStage::Reverb,
+        TxChainStage::Cfc,
+        TxChainStage::Multiband,
     };
 
     if (on) {
@@ -6734,11 +6808,15 @@ void AudioEngine::setTxBypassed(bool on)
         // is suppressed.  See #3054.
         m_txBypassSnapshotRn2 = rn2TxEnabled();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(false);
+        m_txBypassSnapshotClarity = clientClarityTxEnabled();
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(false);
     } else {
         for (auto s : m_txBypassSnapshot) setStageEnabled(s, true);
         m_txBypassSnapshot.clear();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(true);
         m_txBypassSnapshotRn2 = false;
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(true);
+        m_txBypassSnapshotClarity = false;
     }
 
     m_txBypassActive = on;
@@ -7078,9 +7156,39 @@ AudioEngine::TxChainOrder AudioEngine::txChainOrder() const
                                         : TxChainOrder::CompThenEq;
 }
 
+void AudioEngine::migrateClientCompOffState()
+{
+    auto& s = AppSettings::instance();
+    // The flat key: test builds of this change wrote it.
+    if (s.contains(kClientCompTxKey) || s.contains("ClientCompTxVersion")) return;
+    ClientCompOffState c;
+    c.enabled = s.value("ClientCompTxEnabled", "False").toString() == "True";
+    c.ratio = s.value("ClientCompTxRatio", c.ratio).toFloat();
+    c.makeupDb = s.value("ClientCompTxMakeupDb", c.makeupDb).toFloat();
+    c.driveDb = s.value("ClientCompTxDriveDb", c.driveDb).toFloat();
+    c.phaseRotatorStages = s.value("ClientCompTxPhaseRotatorStages", c.phaseRotatorStages).toInt();
+    c.limiterEnabled = s.value("ClientCompTxLimEnabled", "True").toString() == "True";
+    c.limiterCeilingDb = s.value("ClientCompTxLimCeilingDb", c.limiterCeilingDb).toFloat();
+    if (c.usedWhileOff()) {
+        qCInfo(lcAudioSummary) << "AetherTX Compressor: off now includes Drive, Phase and the limiter."
+                        << "This one was off with them in use, so it is on at 1:1 to sound the"
+                        << "same. Before: ratio" << c.ratio << "makeup" << c.makeupDb
+                        << "dB, drive" << c.driveDb << "dB (now the makeup)";
+        c.keepSound();
+        s.setValue("ClientCompTxEnabled", "True");
+        s.setValue("ClientCompTxRatio", QString::number(c.ratio));
+        s.setValue("ClientCompTxMakeupDb", QString::number(c.makeupDb));
+        s.setValue("ClientCompTxDriveDb", QString::number(c.driveDb));
+    }
+    s.setValue(kClientCompTxKey, QString::fromUtf8(
+        QJsonDocument(QJsonObject{{"version", 2}}).toJson(QJsonDocument::Compact)));
+    s.save();
+}
+
 void AudioEngine::loadClientCompSettings()
 {
     if (!m_clientCompTx) return;
+    migrateClientCompOffState();
     auto& s = AppSettings::instance();
     m_clientCompTx->setEnabled(
         s.value("ClientCompTxEnabled", "False").toString() == "True");
@@ -7130,9 +7238,7 @@ void AudioEngine::loadClientCompSettings()
     // upgrade appears in the chain widget without a second migration.
     // A saved order may still name the retired gate or de-esser; they are
     // dropped and the rest keep their order.
-    stages = TxChainLayout::withMissingAppended(
-        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
-        defaultChain());
+    stages = withEveryTxStage(stages);
 
     m_txVoiceProcessor->setStageOrder(packChain(stages));
 }
@@ -7512,6 +7618,195 @@ void AudioEngine::loadClientReverbSettings()
         s.value("ClientReverbTxPreDelayMs", "20.0").toFloat());
     m_clientReverbTx->setMix(
         s.value("ClientReverbTxMix", "0.15").toFloat());
+}
+
+AudioEngine::ClarityData AudioEngine::loadClientClarityData(const QString& path)
+{
+    if (!QFile::exists(path)) {
+        qCWarning(lcAudio) << "TX AetherVoice is not available: no data file at" << path;
+        m_clientClarityData = ClarityData::Missing;
+    } else {
+        m_clientClarityData = m_clientClarityTx->loadWeights(path) ? ClarityData::Ready
+                                                                   : ClarityData::Unusable;
+    }
+    emit clientClarityStateChanged();
+    return m_clientClarityData;
+}
+
+void AudioEngine::loadClientCfcSettings()
+{
+    if (!m_clientCfcTx) return;
+    const QString raw = AppSettings::instance().value("ClientCfcTx", "{}").toString();
+    QJsonParseError err;
+    const auto doc = QJsonDocument::fromJson(raw.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return;  // absent or unreadable: the stage keeps its defaults
+    }
+    applyClientCfcJson(*m_clientCfcTx, doc.object());
+}
+
+void AudioEngine::saveClientCfcSettings()
+{
+    if (!m_clientCfcTx) return;
+    auto& s = AppSettings::instance();
+    s.setValue("ClientCfcTx", QString::fromUtf8(
+        QJsonDocument(clientCfcToJson(*m_clientCfcTx)).toJson(QJsonDocument::Compact)));
+    m_clientCfcTx->collectRetiredBlocks();
+    emit clientCfcStateChanged();
+}
+
+void AudioEngine::loadClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    const QString raw = AppSettings::instance().value("ClientMultibandTx", "{}").toString();
+    // Absent or unreadable is an empty object: the stage keeps its defaults.
+    applyClientMultibandJson(*m_clientMultibandTx,
+                             QJsonDocument::fromJson(raw.toUtf8()).object());
+}
+
+void AudioEngine::saveClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    AppSettings::instance().setValue("ClientMultibandTx", QString::fromUtf8(
+        QJsonDocument(clientMultibandToJson(*m_clientMultibandTx)).toJson(QJsonDocument::Compact)));
+    emit clientMultibandStateChanged();
+}
+
+void AudioEngine::refreshMultibandOnAir()
+{
+    if (m_clientMultibandTx) {
+        m_clientMultibandTx->setOnAir(
+            m_transmitting
+            || (m_radioTransmitting.load() && m_radioTxOwnedByUs.load(std::memory_order_acquire)));
+    }
+}
+
+void AudioEngine::loadClientClaritySettings()
+{
+    const QByteArray raw =
+        AppSettings::instance().value("ClientClarityTx", "{}").toString().toUtf8();
+    // Absent or unreadable: an empty object, so the stage keeps its defaults.
+    applyClientClarityJson(*m_clientClarityTx, QJsonDocument::fromJson(raw).object());
+}
+
+void AudioEngine::saveClientClaritySettings()
+{
+    AppSettings::instance().setValue("ClientClarityTx", QString::fromUtf8(
+        QJsonDocument(clientClarityToJson(*m_clientClarityTx)).toJson(QJsonDocument::Compact)));
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::clientClarityTxEnabled() const
+{
+    return m_clientClarityTx->isEnabled();
+}
+
+void AudioEngine::setClientClarityTxEnabled(bool on)
+{
+    m_clientClarityTx->setEnabled(on);
+    saveClientClaritySettings();
+}
+
+int AudioEngine::clientClarityTxPercent() const
+{
+    return qRound(m_clientClarityTx->amount() * 100.0f);
+}
+
+void AudioEngine::setClientClarityTxPercent(int percent)
+{
+    m_clientClarityTx->setAmount(static_cast<float>(qBound(0, percent, 100)) / 100.0f);
+    saveClientClaritySettings();
+}
+
+AudioEngine::VoiceMode AudioEngine::clientClarityTxMode() const
+{
+    return static_cast<VoiceMode>(m_clientClarityTx->mode());
+}
+
+void AudioEngine::setClientClarityTxMode(VoiceMode mode)
+{
+    m_clientClarityTx->setMode(static_cast<ClientClarity::Mode>(mode));
+    saveClientClaritySettings();
+}
+
+double AudioEngine::clientClarityTxDelayMs() const
+{
+    return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;
+}
+
+int AudioEngine::txVoiceTailMs() const
+{
+    if (!voiceProcessorRunning()) {
+        return 0;
+    }
+    return voiceTailMsFor(m_txVoiceProcessor->voiceStageDelayFrames());
+}
+
+int AudioEngine::voiceTailMsFor(int frames48)
+{
+    const double ms = 1000.0 * frames48 / TxVoiceProcessor::kDspRate;
+    return 10 * static_cast<int>(std::ceil(ms / 10.0));
+}
+
+AudioEngine::AudioBand AudioEngine::clientClarityTxBand() const
+{
+    const auto band = m_clientClarityTx->outputBand();
+    return {band.lowHz, band.highHz};
+}
+
+void AudioEngine::setTxAudioPassband(int lowHz, int highHz)
+{
+    const AudioBand before = txAudioPassband();
+    m_clientClarityTx->setRadioFilter(lowHz, highHz);
+    if (txAudioPassband() != before) {
+        emit clientClarityStateChanged();
+    }
+}
+
+AudioEngine::AudioBand AudioEngine::txAudioPassband() const
+{
+    const auto band = m_clientClarityTx->radioFilter();
+    return {band.lowHz, band.highHz};
+}
+
+bool AudioEngine::clientClarityTxCoversPassband() const
+{
+    return m_clientClarityTx->coversRadioFilter();
+}
+
+bool AudioEngine::clientClarityTxLive(ClarityLive& live) const
+{
+    return m_clientClarityTx->readLive(live);
+}
+
+float AudioEngine::takeClientClarityTxEnvelopeDb()
+{
+    return m_clientClarityTx->takeEnvelopePeakDb() - m_clientClarityTx->outputDb();
+}
+
+bool AudioEngine::clientClarityTxRuns() const
+{
+    return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode()
+        && m_clientClarityTx->coversRadioFilter();
+}
+
+bool AudioEngine::clientClarityTxHoldsPhase() const
+{
+    return m_txVoiceProcessor->clarityRuns();
+}
+
+void AudioEngine::setTxVoiceMode(bool voice)
+{
+    if (m_txVoiceProcessor->voiceMode() == voice) {
+        return;
+    }
+    m_txVoiceProcessor->setVoiceMode(voice);
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::txVoiceMode() const
+{
+    return m_txVoiceProcessor->voiceMode();
 }
 
 void AudioEngine::saveClientReverbSettings()
@@ -10184,6 +10479,14 @@ void AudioEngine::onTxAudioReady()
     // Radio-authoritative mode/passband filtering remains downstream.
     // Both routes return the same transport Int16 in `data`, so every tap,
     // monitor, meter and the Opus encoder below are untouched by this branch.
+    const quint32 txEdge = m_micCaptureTxEdge.load(std::memory_order_acquire);
+    const bool keyDown = txEdge != m_voiceTxEdgeSeen
+        && m_transmitting.load(std::memory_order_acquire)
+        && !m_keyedByVox.load(std::memory_order_relaxed);
+    m_voiceTxEdgeSeen = txEdge;
+    if (keyDown) {
+        m_txVoiceProcessor->noteKeyDown();
+    }
     const bool voiceProcessed = capturedFloat32
         ? m_txVoiceProcessor->processCapturedFloat32(data)
         : m_txVoiceProcessor->processCapturedInt16(data);
@@ -10234,6 +10537,13 @@ void AudioEngine::onTxAudioReady()
     accumulatePcMicMeterInt16Stereo(data);
 
     emitScopeFromInt16Stereo(data, DEFAULT_SAMPLE_RATE, true);
+
+    // From here on it is for the radio, which gets nothing said before the key-down.
+    if (keyDown && m_txVoiceProcessor->holdsAudioFromBeforeKeyDown()) {
+        m_opusTxAccumulator.clear();
+        m_opusTxPacer.clear();
+    }
+    m_txVoiceProcessor->muteBeforeKeyDown(data);
 
     // Local monitor/recorder/meter delivery above is independent of transport
     // authority. Retain the capture's context through buffering and pacing.
@@ -10309,7 +10619,10 @@ void AudioEngine::onTxAudioReady()
                         << "AudioEngine: Opus TX pacing queue overflow — dropped"
                         << m_opusTxDropsSinceLog
                         << "oldest 10 ms packet(s); queue depth"
-                        << m_opusTxPacer.queueDepth();
+                        << m_opusTxPacer.queueDepth()
+                        << "; longest wait between sends" << m_opusTxLongestGapMs << "ms; transmitting"
+                        << m_transmitting.load(std::memory_order_acquire);
+                    m_opusTxLongestGapMs = 0;
                     m_opusTxDropsSinceLog = 0;
                     m_opusTxDropLogTimer.restart();
                 }
@@ -10698,10 +11011,12 @@ void AudioEngine::clearTxAccumulators()
     m_accumulatorContext = {};
 }
 
-void AudioEngine::setTransmitting(bool tx)
+void AudioEngine::setTransmitting(bool tx, bool byVox)
 {
     if (m_transmitting == tx) return;
+    m_keyedByVox.store(byVox, std::memory_order_relaxed);
     m_transmitting = tx;
+    refreshMultibandOnAir();
     m_micCaptureTxEdge.fetch_add(1, std::memory_order_acq_rel);
 
     // A new over always starts with a live mic, whatever ended the last one.
@@ -10718,6 +11033,7 @@ void AudioEngine::setRadioTransmitting(bool tx, bool ownedByUs)
     // the two arrive here as one consistent snapshot (#4281).
     m_radioTxOwnedByUs.store(ownedByUs, std::memory_order_release);
     const bool previous = m_radioTransmitting.exchange(tx);
+    refreshMultibandOnAir();
     if (previous == tx)
         return;
 

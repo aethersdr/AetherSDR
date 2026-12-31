@@ -7,6 +7,7 @@
 #include "core/AetherTxProfiles.h"
 #include "core/ChannelStripPresets.h"
 #include "core/AudioEngine.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/AppSettings.h"
 #include "core/SettingsPaths.h"
@@ -49,9 +50,11 @@ private slots:
     void aRefusedWriteKeepsTheLibraryAndReportsFailure();
     void roundTripsTheLiveTransmitChain();
     void aLegacyGateProfileTurnsRn2On();
+    void roundTripsTheCfcStage();
     void exportsAndRestoresCompressorDriveAndPhase();
     void legacyCompressorProfilesKeepCurrentDriveAndPhase();
     void importedCompressorValuesAreClamped();
+    void anOldProfileWithDriveInACompressorThatIsOffSoundsTheSame();
     void aReceiveExportIsRefusedByKind();
     void legacyPresetsMigrateOnFirstOpen();
     void migrationDoesNotUndoADeliberateDelete();
@@ -327,6 +330,33 @@ void AetherTxProfilesTest::aLegacyGateProfileTurnsRn2On()
     QVERIFY(!engine.txChainStages().contains(AudioEngine::TxChainStage::DeEss));
 }
 
+// The CFC rides in a profile as the same object as its settings key.
+void AetherTxProfilesTest::roundTripsTheCfcStage()
+{
+    AudioEngine engine;
+    AetherTxProfiles lib(&engine, nullptr);
+    ClientCfc* cfc = engine.clientCfcTx();
+    QVERIFY(cfc);
+    const std::vector<ClientCfc::Band> saved{{300.0f, 4.0f, 2.0f}, {1200.0f, 9.0f, 0.0f},
+                                             {3300.0f, 6.0f, -1.0f}};
+    cfc->setEnabled(true);
+    cfc->setFftSize(2048);
+    cfc->setPrecompDb(5.0f);
+    cfc->setBands(saved);
+    QVERIFY(lib.saveFromCurrent("CFC Round Trip"));
+
+    cfc->setEnabled(false);
+    cfc->setFftSize(16384);
+    cfc->setPrecompDb(0.0f);
+    cfc->setBands(ClientCfc::defaultBands());
+    QVERIFY(lib.loadProfile("CFC Round Trip"));
+
+    QVERIFY(cfc->isEnabled());
+    QCOMPARE(cfc->fftSize(), 2048);
+    QCOMPARE(cfc->precompDb(), 5.0f);
+    QVERIFY(cfc->bands() == saved);
+}
+
 void AetherTxProfilesTest::exportsAndRestoresCompressorDriveAndPhase()
 {
     AudioEngine engine;
@@ -378,6 +408,62 @@ void AetherTxProfilesTest::legacyCompressorProfilesKeepCurrentDriveAndPhase()
     QVERIFY(qAbs(comp->driveDb() - 9.0f) < 0.01f);
     QCOMPARE(comp->phaseRotatorStages(), 5);
     QVERIFY(qAbs(comp->thresholdDb() - (-24.0f)) < 0.01f);
+}
+
+// From before the Compressor's switch covered Drive, Phase and the limiter:
+// saved in the library or imported from a file, it is applied the same way.
+void AetherTxProfilesTest::anOldProfileWithDriveInACompressorThatIsOffSoundsTheSame()
+{
+    AudioEngine engine;
+    AetherTxProfiles lib(&engine, nullptr);
+    auto* comp = engine.clientCompTx();
+    comp->setEnabled(false);
+    comp->setRatio(5.0f);
+    comp->setMakeupDb(3.0f);
+    comp->setDriveDb(7.5f);
+    comp->setPhaseRotatorStages(4);
+
+    // Saved by this version: off, and it stays off.
+    QVERIFY(lib.saveFromCurrent("New"));
+    comp->setEnabled(true);
+    QVERIFY(lib.loadProfile("New"));
+    QVERIFY(!comp->isEnabled());
+    QCOMPARE(comp->driveDb(), 7.5f);
+    QCOMPARE(comp->ratio(), 5.0f);
+
+    // The same profile as an older version wrote it.
+    QJsonObject old = ChannelStripPresets::captureTxJson(&engine);
+    QJsonObject oldComp = old.value("comp").toObject();
+    oldComp.remove("version");
+    old["comp"] = oldComp;
+    QString name;
+    QString error;
+    const QString path = m_home.filePath("old.json");
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QJsonDocument(old).toJson());
+    f.close();
+    QVERIFY(lib.addProfile("Old", AetherTxProfiles::readFile(path, &name, &error)));
+    QVERIFY(lib.loadProfile("Old"));
+    QVERIFY(comp->isEnabled());
+    QCOMPARE(comp->ratio(), 1.0f);
+    QCOMPARE(comp->makeupDb(), 7.5f);
+    QCOMPARE(comp->driveDb(), 0.0f);
+    QCOMPARE(comp->phaseRotatorStages(), 4);
+
+    // Nothing of it in use: off stays off.
+    oldComp["driveDb"] = 0.0;
+    oldComp["phaseRotatorStages"] = 0;
+    old["comp"] = oldComp;
+    ChannelStripPresets::applyTxJson(&engine, old);
+    QVERIFY(!comp->isEnabled());
+    QCOMPARE(comp->ratio(), 5.0f);
+    // A ceiling somebody set is in use.
+    oldComp["limiterCeilingDb"] = -6.0;
+    old["comp"] = oldComp;
+    ChannelStripPresets::applyTxJson(&engine, old);
+    QVERIFY(comp->isEnabled());
+    QCOMPARE(comp->limiterCeilingDb(), -6.0f);
 }
 
 void AetherTxProfilesTest::importedCompressorValuesAreClamped()

@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -55,7 +56,62 @@ QByteArray makeWavHeader(quint32 payloadBytes)
     return h;
 }
 
+void writeWav(const QString& name, const char* pcm, qsizetype bytes)
+{
+    // Overwritten on each recording.  Purely for offline inspection; playback
+    // uses the in-memory buffer.
+    // The folder is shared with other users: a new file, for its owner only.
+    const QString path = QDir::temp().filePath(name);
+    QFile::remove(path);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return;
+    f.write(makeWavHeader(static_cast<quint32>(bytes)));
+    f.write(pcm, bytes);
+}
+
 } // namespace
+
+// The two versions of a recording as one source for the sink, which may read
+// from its own thread: both are complete before it opens, and only the choice
+// changes after that.
+class SwitchedPcm final : public QIODevice {
+public:
+    SwitchedPcm(QByteArray chain, QByteArray onAir, bool playOnAir)
+        : m_pcm{std::move(chain), std::move(onAir)}
+        , m_onAir(playOnAir)
+    {
+        const qsizetype length = std::max(m_pcm[0].size(), m_pcm[1].size());
+        for (QByteArray& pcm : m_pcm) {
+            pcm.append(length - pcm.size(), '\0');   // silence in both PCM formats
+        }
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+    void choose(bool onAir) { m_onAir.store(onAir, std::memory_order_release); }
+    qint64 size() const override { return m_pcm[0].size(); }
+
+protected:
+    qint64 readData(char* data, qint64 most) override
+    {
+        const QByteArray& pcm = m_pcm[m_onAir.load(std::memory_order_acquire) ? 1 : 0];
+        const qint64 n = std::clamp<qint64>(pcm.size() - pos(), 0, most);
+        std::memcpy(data, pcm.constData() + pos(), static_cast<std::size_t>(n));
+        return n;
+    }
+    qint64 writeData(const char*, qint64) override { return -1; }
+
+private:
+    QByteArray m_pcm[2];
+    std::atomic<bool> m_onAir;
+};
+
+ClientPuduMonitor::~ClientPuduMonitor()
+{
+    if (m_playSink) {
+        m_playSink->disconnect(this);
+        delete m_playSink;   // before what it reads
+    }
+}
 
 ClientPuduMonitor::ClientPuduMonitor(QObject* parent) : QObject(parent)
 {
@@ -80,6 +136,7 @@ void ClientPuduMonitor::startRecording()
     m_writeBytes.store(0, std::memory_order_release);
     m_recordedBytes = 0;
     m_recordedMs = 0;
+    m_onAir = {};
     m_recElapsed.restart();
     m_recording.store(true, std::memory_order_release);
     // Disconnect live RX audio for the entire record+playback cycle
@@ -108,9 +165,34 @@ void ClientPuduMonitor::stopRecording()
     // write count.
     m_recordedBytes = m_writeBytes.load(std::memory_order_acquire);
     m_recordedMs    = static_cast<int>(m_recElapsed.elapsed());
+    finishRecording();
+}
 
+void ClientPuduMonitor::finishRecording()
+{
+    if (m_onAirSource) {
+        m_onAir = m_onAirSource({reinterpret_cast<const std::int16_t*>(m_buffer.constData()),
+                                 static_cast<std::size_t>(m_recordedBytes) / sizeof(std::int16_t)});
+    }
     writeWavFile();
     emit recordingStopped(m_recordedMs);
+}
+
+void ClientPuduMonitor::setPlayOnAir(bool on)
+{
+    m_playOnAir = on;
+    if (m_play) m_play->choose(on && hasOnAir());
+}
+
+void ClientPuduMonitor::setPlaybackBlocked(bool blocked)
+{
+    m_playbackBlocked = blocked;
+    if (blocked) stopPlayback();
+}
+
+void ClientPuduMonitor::skipPlayback()
+{
+    if (!m_playing && !isRecording()) emit muteRxRequested(false);
 }
 
 void ClientPuduMonitor::onAutoStop()
@@ -121,22 +203,20 @@ void ClientPuduMonitor::onAutoStop()
         m_recordedBytes = m_writeBytes.load(std::memory_order_acquire);
         m_recordedMs    = static_cast<int>(m_recElapsed.elapsed());
     }
-    writeWavFile();
-    emit recordingStopped(m_recordedMs);
+    finishRecording();
 }
 
-bool ClientPuduMonitor::preparePlaybackPcm(int sinkRateHz)
+QByteArray ClientPuduMonitor::pcmAtRate(const QByteArray& recorded, int sinkRateHz)
 {
     // Source payload — int16 stereo 24 kHz, exactly what we captured.
-    const char* src = m_buffer.constData();
-    const int srcBytes = m_recordedBytes;
-    if (srcBytes <= 0) return false;
+    const char* src = recorded.constData();
+    const int srcBytes = static_cast<int>(recorded.size());
+    if (srcBytes <= 0) return {};
 
     if (sinkRateHz == kSampleRate) {
         // Passthrough — sink opens at 24 kHz so int16 bytes transfer
         // 1:1.  Most PipeWire / ALSA sinks take this on Linux.
-        m_playPcm = QByteArray(src, srcBytes);
-        return true;
+        return QByteArray(src, srcBytes);
     }
 
     // Sink wants a different rate — resample via r8brain.  Run L and
@@ -144,7 +224,7 @@ bool ClientPuduMonitor::preparePlaybackPcm(int sinkRateHz)
     // (Resampler::processStereoToStereo down-mixes to mono first,
     // which would collapse PUDU's Behringer-mode all-pass rotator).
     const int srcFrames = srcBytes / kBytesPerFrame;
-    if (srcFrames <= 0) return false;
+    if (srcFrames <= 0) return {};
 
     std::vector<float> lIn(srcFrames);
     std::vector<float> rIn(srcFrames);
@@ -165,10 +245,10 @@ bool ClientPuduMonitor::preparePlaybackPcm(int sinkRateHz)
     const int lOutFrames = lOut.size() / static_cast<int>(sizeof(float));
     const int rOutFrames = rOut.size() / static_cast<int>(sizeof(float));
     const int outFrames  = std::min(lOutFrames, rOutFrames);
-    if (outFrames <= 0) return false;
+    if (outFrames <= 0) return {};
 
-    m_playPcm.resize(outFrames * kBytesPerFrame);
-    auto* dst = reinterpret_cast<int16_t*>(m_playPcm.data());
+    QByteArray out(outFrames * kBytesPerFrame, Qt::Uninitialized);
+    auto* dst = reinterpret_cast<int16_t*>(out.data());
     const auto* lf = reinterpret_cast<const float*>(lOut.constData());
     const auto* rf = reinterpret_cast<const float*>(rOut.constData());
     // A NaN passes std::clamp and its cast is undefined, so zero it first.
@@ -180,7 +260,7 @@ bool ClientPuduMonitor::preparePlaybackPcm(int sinkRateHz)
         dst[i * 2 + 1] = static_cast<int16_t>(
             std::clamp(r * 32768.0f, -32768.0f, 32767.0f));
     }
-    return true;
+    return out;
 }
 
 void ClientPuduMonitor::startPlayback()
@@ -195,7 +275,7 @@ void ClientPuduMonitor::startPlayback()
     };
 
     if (m_playing) return;
-    if (m_recordedBytes <= 0) { bail(); return; }
+    if (!hasRecording() || m_playbackBlocked) { bail(); return; }
 
     // Output device: the user's Radio Settings > Audio choice (m_outputDevice) only
     // if still present in audioOutputs() (hotplug), else the system default. Mirrors
@@ -245,33 +325,38 @@ void ClientPuduMonitor::startPlayback()
             .arg(c.sampleRate()).arg(c.channelCount())
             .arg(AudioSummaryLogger::sampleFormatName(c.sampleFormat()));
 
-        // preparePlaybackPcm() resamples from the recorded 24 kHz buffer to
-        // this rung's rate; must run per-rung since the rate varies across
-        // the ladder and the sink is opened in pull mode against the result.
-        if (!preparePlaybackPcm(c.sampleRate())) continue;
-        if (channels == 1) {
-            LocalPlaybackPcm::foldInt16StereoToMono(m_playPcm);
-        }
-        if (c.sampleFormat() == QAudioFormat::Float) {
-            const qsizetype samples = m_playPcm.size() / sizeof(int16_t);
-            QByteArray floatPcm(samples * sizeof(float), '\0');
-            const auto* src16 = reinterpret_cast<const int16_t*>(m_playPcm.constData());
-            auto*       dstF  = reinterpret_cast<float*>(floatPcm.data());
-            for (qsizetype i = 0; i < samples; ++i) {
-                dstF[i] = src16[i] / 32768.0f;
+        // Resampled from the recorded 24 kHz to this rung's rate; must run
+        // per-rung since the rate varies across the ladder and the sink is
+        // opened in pull mode against the result.
+        const auto forSink = [&](const QByteArray& recorded) {
+            QByteArray pcm = pcmAtRate(recorded, c.sampleRate());
+            if (channels == 1) {
+                LocalPlaybackPcm::foldInt16StereoToMono(pcm);
             }
-            m_playPcm = std::move(floatPcm);
-        }
+            if (c.sampleFormat() == QAudioFormat::Float) {
+                const qsizetype samples = pcm.size() / qsizetype(sizeof(int16_t));
+                QByteArray floatPcm(samples * qsizetype(sizeof(float)), '\0');
+                const auto* src16 = reinterpret_cast<const int16_t*>(pcm.constData());
+                auto*       dstF  = reinterpret_cast<float*>(floatPcm.data());
+                for (qsizetype i = 0; i < samples; ++i) {
+                    dstF[i] = src16[i] / 32768.0f;
+                }
+                return floatPcm;
+            }
+            return pcm;
+        };
+        QByteArray chainPcm = forSink(m_buffer.first(m_recordedBytes));
+        QByteArray onAirPcm = forSink(QByteArray(reinterpret_cast<const char*>(m_onAir.stereo.data()),
+            static_cast<qsizetype>(m_onAir.stereo.size() * sizeof(std::int16_t))));
+        if ((m_playOnAir ? onAirPcm : chainPcm).isEmpty()) continue;
 
-        // ── QBuffer → QAudioSink (pull mode) ───────────────────────
-        // Sink pulls from QBuffer at its own cadence.  No timer, no
+        // ── SwitchedPcm → QAudioSink (pull mode) ───────────────────
+        // Sink pulls from it at its own cadence.  No timer, no
         // RX-buffer routing — the sink's internal
         // ring buffer absorbs scheduler jitter so the audio comes out
-        // cleanly on every platform.  When QBuffer hits end-of-data the
+        // cleanly on every platform.  When it hits end-of-data the
         // sink transitions to IdleState and we stop cleanly.
-        m_playBuffer.close();
-        m_playBuffer.setBuffer(&m_playPcm);
-        if (!m_playBuffer.open(QIODevice::ReadOnly)) continue;
+        m_play = std::make_unique<SwitchedPcm>(std::move(chainPcm), std::move(onAirPcm), m_playOnAir);
 
         auto* sink = new QAudioSink(dev, c, this);
         // Ask for a generous 300 ms internal ring buffer before start().
@@ -283,11 +368,11 @@ void ClientPuduMonitor::startPlayback()
         // device's period granularity; not an error if the effective
         // size is slightly smaller.
         sink->setBufferSize(c.bytesForDuration(300'000));
-        sink->start(&m_playBuffer);
+        sink->start(m_play.get());
         if (sink->state() == QAudio::StoppedState && sink->error() != QAudio::NoError) {
             lastOpenError = QString::number(static_cast<int>(sink->error()));
             delete sink;
-            m_playBuffer.close();
+            m_play.reset();
             continue;
         }
 
@@ -358,10 +443,12 @@ void ClientPuduMonitor::endPlayback(bool playedToEnd)
         else
             m_playSink->reset();
         m_playSink->disconnect(this);
+        // It may read until it is gone, so what it reads goes with it.
+        if (m_play) m_play.release()->setParent(m_playSink);
         m_playSink->deleteLater();
         m_playSink = nullptr;
     }
-    if (m_playBuffer.isOpen()) m_playBuffer.close();
+    m_play.reset();
 
     // End of the record+playback cycle — restore live RX audio.
     emit muteRxRequested(false);
@@ -403,16 +490,11 @@ void ClientPuduMonitor::feedTxPostDsp(const QByteArray& pcm) noexcept
 
 void ClientPuduMonitor::writeWavFile()
 {
-    // /tmp/pudu_monitor.wav — overwritten on each recording.  Purely
-    // for offline inspection; playback uses the in-memory buffer.
-    const QString path = QDir::temp().filePath("pudu_monitor.wav");
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    const QByteArray header = makeWavHeader(
-        static_cast<quint32>(m_recordedBytes));
-    f.write(header);
-    f.write(m_buffer.constData(), m_recordedBytes);
-    f.close();
+    writeWav(QStringLiteral("pudu_monitor.wav"), m_buffer.constData(), m_recordedBytes);
+    if (!m_onAir.empty()) {
+        writeWav(QStringLiteral("pudu_monitor_on_air.wav"), reinterpret_cast<const char*>(m_onAir.stereo.data()),
+                 static_cast<qsizetype>(m_onAir.stereo.size() * sizeof(std::int16_t)));
+    }
 }
 
 } // namespace AetherSDR
