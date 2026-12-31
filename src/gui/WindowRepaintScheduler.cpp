@@ -32,6 +32,8 @@ WindowRepaintScheduler* WindowRepaintScheduler::ensureFor(QWidget* window, bool 
 
 void WindowRepaintScheduler::watch(QWidget* window)
 {
+    if (!window) { return; }
+    window = window->window();
     if (window->findChild<WindowRepaintScheduler*>(
             QStringLiteral("windowRepaintScheduler"), Qt::FindDirectChildrenOnly)) { return; }
     (new WindowRepaintScheduler(window, false))->m_pacingChosen = false;
@@ -148,7 +150,8 @@ void WindowRepaintScheduler::setEnabled(bool enabled)
 void WindowRepaintScheduler::setEnabledForProcess(bool enabled)
 {
     s_processOverride = enabled;
-    setEnabled(enabled);
+    // A window that is only watched has no pan to pace; ensureFor() applies the override if it gets one.
+    if (m_pacingChosen) { setEnabled(enabled); }
 }
 
 void WindowRepaintScheduler::clearProcessOverride()

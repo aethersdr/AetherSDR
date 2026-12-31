@@ -1149,9 +1149,12 @@ QRhi software drivers (WARP, llvmpipe, etc.). QPainter builds
 (`AETHER_GPU_SPECTRUM=OFF`) and legacy native-pan windows start disabled.
 After a `repaintScheduling` call, windows that join later (for example a pan
 floated afterwards) start in the requested state instead, for the rest of the
-process. Disabling delivers any pending final update immediately.
+process. Disabling delivers any pending final update immediately, or for a
+minimized or hidden window once it is shown again.
 
-`get repaintstats [reset]` reports one entry per participating window:
+`get repaintstats [reset]` reports one entry per window, including those without
+a pan. These are never paced (`enabled` is false), only held while minimized or
+hidden. Each entry has
 `enabled`, `frameIntervalMs`, `requests`, `deferredRequests`,
 `updateDeliveries`, `updateDeliveriesPerSec`, `pending`, and `sinceSeconds`.
 These count QWidget update-request deliveries, not screen presentations,
