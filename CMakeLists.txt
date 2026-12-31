@@ -1339,6 +1339,8 @@ set(CORE_SOURCES
     src/core/txlinearity/LiveMonitor.cpp
     src/core/txlinearity/OnAirRecorder.cpp
     src/core/txlinearity/TxLinearityController.cpp
+    src/core/iq/SigMfWriter.cpp
+    src/core/iq/IqRecorder.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
