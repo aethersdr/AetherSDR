@@ -1,0 +1,124 @@
+#include "core/dsp/AetherAgcStage.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace AetherSDR {
+
+AetherAgcStage::Place AetherAgcStage::defaultPlace(NrMethod method)
+{
+    switch (method) {
+    case NrMethod::None:
+    case NrMethod::Nr2:
+        return Place::AfterNr;
+    case NrMethod::Nr4:
+    case NrMethod::Mnr:
+    case NrMethod::Dfnr:
+    case NrMethod::Rn2:
+    case NrMethod::Bnr:
+    case NrMethod::Nnr:
+        return Place::BeforeNr;
+    }
+    return Place::AfterNr;
+}
+
+void AetherAgcStage::setPlace(NrMethod method, std::optional<Place> place)
+{
+    m_places[static_cast<std::size_t>(method)] = place;
+}
+
+AetherAgcStage::Place AetherAgcStage::place(NrMethod method) const
+{
+    return m_places[static_cast<std::size_t>(method)].value_or(defaultPlace(method));
+}
+
+void AetherAgcStage::setEnabled(bool on)
+{
+    if (on && !m_enabled) {
+        m_lastMethod.reset();  // whatever it heard last is old
+        if (m_agc) {
+            m_agc->reset();
+        }
+    }
+    m_enabled = on;
+}
+
+void AetherAgcStage::setSpeed(const WcpAgc::Speed& speed)
+{
+    m_speed = speed;
+    if (m_agc) {
+        m_agc->setSpeed(speed);
+    }
+}
+
+void AetherAgcStage::setOutputDb(double dbfs)
+{
+    if (!std::isfinite(dbfs)) {
+        return;
+    }
+    m_outputDb = dbfs;
+    if (m_agc) {
+        m_agc->setOutputDb(dbfs);
+    }
+}
+
+void AetherAgcStage::setThresholdDb(double dbfs)
+{
+    if (!std::isfinite(dbfs)) {
+        return;
+    }
+    m_auto = false;
+    m_thresholdDb = std::clamp(dbfs, -120.0, -1.0);
+    if (m_agc) {
+        m_agc->setThresholdDb(m_thresholdDb);
+    }
+}
+
+void AetherAgcStage::setAuto(bool on, std::optional<double> startDb)
+{
+    m_auto = on;
+    if (on) {
+        m_autoThreshold.restart(startDb);
+    }
+}
+
+bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int frames,
+                             int sampleRate, bool transmitting)
+{
+    if (!m_enabled || here != place(method)) {
+        return false;
+    }
+    m_autoThreshold.setHolding(transmitting);
+    if (transmitting || !stereo || frames <= 0) {
+        return false;
+    }
+    if (!m_agc || sampleRate != m_rate) {
+        m_rate = sampleRate;
+        m_agc = std::make_unique<WcpAgc>(sampleRate, m_speed);
+        m_agc->setOutputDb(m_outputDb);
+        m_agc->setThresholdDb(m_thresholdDb);
+    }
+    if (!m_agc->isValid()) {
+        return false;
+    }
+    if (m_lastMethod && (*m_lastMethod != method || m_lastPlace != here)) {
+        // Another noise reduction leaves another noise. Start from what stands.
+        m_autoThreshold.restart(m_autoThreshold.thresholdDb());
+        if (m_lastPlace != here) {
+            m_agc->reset();
+        }
+    }
+    m_lastMethod = method;
+    m_lastPlace = here;
+    if (m_auto) {
+        m_autoThreshold.feed(stereo, frames, sampleRate);
+        if (const auto threshold = m_autoThreshold.thresholdDb()) {
+            m_thresholdDb = std::clamp(*threshold, -120.0, -1.0);
+            m_agc->setThresholdDb(m_thresholdDb);
+        }
+    }
+    m_agc->process(stereo, frames);
+    return true;
+}
+
+}  // namespace AetherSDR

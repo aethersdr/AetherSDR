@@ -16,6 +16,8 @@ constexpr int kRecoverPieces = 5;    // after transmitting
 // the quietest moments is often a station that doesn't pause.
 constexpr double kUpDbPerSec = 0.5;
 constexpr double kDownDbPerSec = 2.0;
+// Until the first seconds are full: they may have begun in the middle of a word.
+constexpr double kStartingDownDbPerSec = 40.0;
 
 }  // namespace
 
@@ -33,7 +35,10 @@ void AutoAgcThreshold::setMarginDb(double db)
 
 void AutoAgcThreshold::setHolding(bool holding)
 {
-    if (m_holding && !holding) {
+    if (m_holding == holding) {
+        return;
+    }
+    if (!holding) {
         m_skip = kRecoverPieces;
     }
     m_holding = holding;
@@ -95,8 +100,9 @@ void AutoAgcThreshold::endPiece()
     m_noiseDb = *quiet;
 
     const double wanted = *m_noiseDb + m_marginDb;
+    const double down = m_count < kPieces ? kStartingDownDbPerSec : kDownDbPerSec;
     m_thresholdDb = m_thresholdDb
-        ? *m_thresholdDb + std::clamp(wanted - *m_thresholdDb, -kDownDbPerSec * kPieceSec,
+        ? *m_thresholdDb + std::clamp(wanted - *m_thresholdDb, -down * kPieceSec,
                                       kUpDbPerSec * kPieceSec)
         : wanted;
 }

@@ -1981,6 +1981,13 @@ add_executable(auto_agc_noise_test tests/auto_agc_noise_test.cpp)
 target_link_libraries(auto_agc_noise_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME auto_agc_noise_test COMMAND auto_agc_noise_test)
 
+# AetherAGC: its place around the noise reduction, and the hand-off with the
+# radio's AGC (#5704). No sockets, no audio device.
+add_executable(aether_agc_test tests/aether_agc_test.cpp)
+target_include_directories(aether_agc_test PRIVATE src tests)
+target_link_libraries(aether_agc_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME aether_agc_test COMMAND aether_agc_test)
+
 add_executable(nnr_filter_test tests/nnr_filter_test.cpp)
 target_link_libraries(nnr_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_filter_test COMMAND nnr_filter_test)

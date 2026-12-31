@@ -129,6 +129,21 @@ private slots:
         QVERIFY(std::abs(*a.thresholdDb() - before) < 1.0);
     }
 
+    // Switched on while somebody talks: right within a second of the first pause.
+    void itMayStartInTheMiddleOfSpeech()
+    {
+        Band band;
+        band.voiceDb = -20.0;
+        band.pauseShare = 0.0;
+        AutoAgcThreshold a;
+        feed(a, band.play(4.0));
+        QVERIFY(*a.thresholdDb() > settledDb(-80.0) + 15.0);
+        band.voiceDb = -200.0;
+        feed(a, band.play(1.5));
+        const double off = *a.thresholdDb() - settledDb(-80.0);
+        QVERIFY2(std::abs(off) < 2.0, qPrintable(QString::number(off)));
+    }
+
     void staticDoesNotMoveIt()
     {
         Band band;
