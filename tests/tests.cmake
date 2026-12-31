@@ -1971,6 +1971,11 @@ set_tests_properties(nr2_post2_test PROPERTIES TIMEOUT 120)
 # Real audio through WDSP's NNR: noise down, voice-shaped content through, the
 # controls moving the result the direction they claim, and the NnrControls.h
 # markers still describing the WDSP being linked.
+# WDSP's AGC block outside a channel (#5704, #4836).
+add_executable(wcp_agc_test tests/wcp_agc_test.cpp)
+target_link_libraries(wcp_agc_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME wcp_agc_test COMMAND wcp_agc_test)
+
 add_executable(nnr_filter_test tests/nnr_filter_test.cpp)
 target_link_libraries(nnr_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_filter_test COMMAND nnr_filter_test)
