@@ -211,9 +211,19 @@ below that, the level leaks down, never under the floor, so a loud noise cannot
 leave it stuck above speech. After half a second at full scale, speech 30 dB
 down is back to its usual output level within 4 s.
 
+## Room noise in pauses
+
+The gains follow the level, so the stage lifts what is left when nobody speaks.
+With a voice at -22 dBFS and steady noise at
+-60 dBFS, 7 s into a pause the noise comes out at -28 dBFS in Contest (75 %),
+-48 in DX (33 %) and -54 in Rag Chew (20 %). With RN2 ahead of the stage it is
+below -85 dBFS in all three, and the voice level is the same. The stage has no gate
+of its own.
+
 ## Prototype
 
-The stage repeats an offline Python prototype. Three things differ:
+The stage repeats an offline Python prototype, `tools/clarity/model3.py`. Its
+README has the training runs. Three things differ:
 
 - The prototype has the whole file. The stage's hop grid starts where the
   filters ahead of it put the first sample, so both cut the signal into the
@@ -236,7 +246,7 @@ up-samples them with SciPy and applies its own copy of the limiter. To check rea
 weights:
 
 ```bash
-CHAIN="--model model3.py --look 1 --drive 10 --passes 3"
+CHAIN="--model tools/clarity/model3.py --look 1 --drive 10 --passes 3"
 tools/clarity_weights.py export net.pt net.bin $CHAIN
 tools/clarity_weights.py verify net.pt net.bin $CHAIN --input voice-48k.wav
 ```

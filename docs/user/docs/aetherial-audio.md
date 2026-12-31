@@ -46,7 +46,7 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 >   sounds as before; an old profile does the same when you load it. The ratio
 >   and makeup it had saved are written to the log.
 
-<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain stages Gate (selected), EQ, De-esser, Compressor, Tube, Exciter, Reverb and Final Output, with MIC and TX indicators, REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the gate's level graph with View (Level, Curve), Mode (Gate, Expander), RN2 and Peek controls, and six knobs: Thresh, Return, Hold, Release, Floor and Ratio." />
+<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on) and Final Output, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
@@ -742,6 +742,11 @@ keeps its own slider position:
 Set the low cut of the radio's transmit filter at or below that figure;
 otherwise the filter removes the low end again and your peaks rise a little.
 The lower the slider below, the more of the low end you hear.
+
+:::tip
+Switch **RN2** on, on the **Tube** page. AetherVoice also lifts room noise while
+you pause, most of all in Contest. RN2 takes it out first.
+:::
 
 The arc is one slider, from **Natural** (0 %) to **Pile-up** (100 %). Drag it,
 turn the mouse wheel over it, or use the arrow, Page and Home/End keys:
