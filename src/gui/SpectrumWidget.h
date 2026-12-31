@@ -34,6 +34,7 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
+#include "WaterfallPanFilter.h"
 #include "WaterfallScrollback.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
@@ -2245,6 +2246,7 @@ private:
     // expected cadence.  RX uses paced FFT-derived rows only as a stale-native
     // fallback so slow requested waterfall rates do not look falsely timed out.
     bool m_hasNativeWaterfall{false};
+    WaterfallPanFilter m_wfPanFilter;
     qint64 m_lastNativeTileMs{0};    // timestamp of last native tile (for fallback)
     bool m_waterfallFallbackActive{false};
     qint64 m_nextFallbackWaterfallRowMs{0};

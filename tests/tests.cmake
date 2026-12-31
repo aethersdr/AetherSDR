@@ -6999,6 +6999,11 @@ target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
 
+add_executable(waterfall_pan_filter_test tests/waterfall_pan_filter_test.cpp)
+target_include_directories(waterfall_pan_filter_test PRIVATE src)
+target_link_libraries(waterfall_pan_filter_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_pan_filter_test COMMAND waterfall_pan_filter_test)
+
 # 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
 add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
 target_include_directories(waterfall_value_test PRIVATE src)

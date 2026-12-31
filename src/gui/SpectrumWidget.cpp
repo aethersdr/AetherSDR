@@ -9858,13 +9858,13 @@ void SpectrumWidget::updateSpectrum(const QVector<float>& binsDbm, const Spectru
     coalescedUpdate();
 }
 
-void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
+void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
                                         double lowFreqMhz, double highFreqMhz,
                                         quint32 timecode, bool coherentSpectrumCoverage)
 {
     PerfUpdateScope perfScope(PerfUpdateScope::Kind::Waterfall);
     // Native waterfall tiles carry intensity values (int16/128.0f, ~96-120 on HF).
-    if (binsIntensity.isEmpty()) return;
+    if (rawIntensity.isEmpty()) return;
     if (coherentSpectrumCoverage && (!std::isfinite(lowFreqMhz) || !std::isfinite(highFreqMhz)
         || lowFreqMhz < 0 || highFreqMhz <= lowFreqMhz)) { return; }
     // Record the extent this row claims, before any early-out below, so an
@@ -9916,7 +9916,14 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     }
 
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-    Q_UNUSED(timecode);
+    const bool nativeFlex = !m_wfRateShapedLocally && !m_panBinsAbsolute
+        && !coherentSpectrumCoverage && !m_transmitting;
+    if (!nativeFlex || !m_hasNativeWaterfall) {
+        m_wfPanFilter = {};
+    }
+    const QVector<float> binsIntensity = nativeFlex
+        ? m_wfPanFilter.process(rawIntensity, lowFreqMhz, highFreqMhz, timecode, m_wfMsPerRow)
+        : rawIntensity;
 
     // Client-side auto-black: track the noise floor from tile data and adjust
     // the black threshold to sit just above it. This replaces the radio's
