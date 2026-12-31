@@ -1,5 +1,5 @@
 #include "FlexSliceStatusTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
+#include "FlexStatusTestSupport.h"
 // #6506: production receive routing and firmware status, injected without sockets.
 #include "TestSettingsProfile.h"
 #include "core/AgcTCalibrator.h"

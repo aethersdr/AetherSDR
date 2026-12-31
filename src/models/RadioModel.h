@@ -9,7 +9,7 @@
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
 
-#include "core/backends/flex/CommandParser.h"   // MessageSeverity for radioMessageReceived
+#include "core/RadioMessageTypes.h"
 #include "core/GuiClientRegistrationState.h"
 #include "models/LicenseEntitlement.h"
 #include "core/RadioDiscovery.h"
@@ -89,7 +89,6 @@
 namespace AetherSDR {
 class TxController;
 class SerialPortController;
-class FlexStatusIngress;
 struct TxBandDelta;
 struct StreamStatusDelta;
 struct InterlockStatusDelta;
@@ -852,7 +851,6 @@ public:
 
     // Memory channel cache
     const QMap<int, MemoryEntry>& memories() const { return m_memories; }
-    void handleMemoryStatus(int index, const QMap<QString, QString>& kvs);
 
     // True when the working memory model lives in the database on THIS host —
     // including every Icom (radio sync is an ingestion path), HL2/Kiwi/demo,
@@ -2027,7 +2025,6 @@ public:
     QString protocolVersion() const { return m_protocolVersion; }
 
 private slots:
-    void onStatusReceived(const QString& object, const QMap<QString, QString>& kvs);
     void onConnected();
     void onDisconnected();
     void onConnectionError(const QString& msg);
@@ -2112,14 +2109,10 @@ private:
     QTimer m_licenseExpiryTimer;
     void resetGpsState();
     void wireGpsSessionReceivers();
-    // A fresh status epoch for the connect about to be issued: every wire line
-    // queued so far is refused (one strict fence for status and message lines).
-    quint64 beginStatusSession();
-    // Return the status ingress from a SmartLink session to the LAN connection.
+    Q_SIGNAL void statusSessionRetired(quint64 epoch);
     void connectToRadioRequest(const RadioInfo& info, const std::optional<RemoteRadioRequest>& remote);
     void wireStatusIngress(quint64 generation);
     void applyTxBandChanges(const TxBandDelta& delta);
-    QPointer<FlexStatusIngress> m_statusIngress;   // the backend's; model thread
     quint64 m_statusEpoch{0};            // the epoch of the session being run
     // Display and setup reports apply only from the session being run, and not
     // after it has begun to end (RadioModel_DisplayObservations.cpp,
@@ -2129,7 +2122,7 @@ private:
     quint64 m_observationEpoch{0};
     bool m_observationSessionOpen{true};
     quint64 m_connectedStatusEpoch{0};   // the epoch onConnected() last ran for
-    void handleMessageReceived(const ParsedMessage& msg);
+    void handleRadioMessage(const QString& text, MessageSeverity severity);
     // Asks for the CW profile list once per session, whenever the backend's CW
     // capability is (or later becomes) engaged.
     void refreshCwProfilesIfSupported();
@@ -2391,14 +2384,8 @@ private:
     int m_cwPitchHandedToBackend{-1};
     double m_activeTxPowerBandLowHz = 0.0;
     double m_activeTxPowerBandHighHz = 0.0;
-    // RFC #4288 Route A: when true, m_backend is a wire-less SimBackend (the demo
-    // simulator) instead of a FlexBackend. Selected per-connection from the target
-    // — see connectToRadio(). Also generalizes to future non-Flex backends (HL2).
-    // Transitional (aetherd RFC 2.3): RadioModel drives the backend's Flex
-    // status decode from its status choke points while touchpoints convert
-    // one at a time. Non-owning alias of m_backend; goes away once the backend
-    // owns status ingress (the protocol step). Concrete type because the decode
-    // input is vendor-specific; the outputs are normalized interface signals.
+    // Non-owning alias for Flex-only commands and family-specific policy.
+    // Status delivery also works with injected backends that leave this null.
     FlexBackend* m_flexBackend{nullptr};
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
     // aetherd Gap B (Step 2c): geometry + row counter for backends that deliver
@@ -2449,17 +2436,6 @@ public:
         observation.statusEpoch = m_observationEpoch;
         applySliceObservation(observation);
     }
-    // Feed a decoded status line straight into the router. Used to pin the TNF
-    // removal-status handling — the wire says the notch is gone, and the router
-    // must not upsert it back into TnfModel.
-    // One wire line as the status ingress delivers it (decoders, then the
-    // model's own handling), without the session fence. handleStatusForTest()
-    // rebuilds the line from its object and key/value pairs, in key order, so
-    // raw-line objects (typed profile, gps, meter, ntp_sources) need
-    // handleLineForTest().
-    void handleLineForTest(const QString& line);
-    void deliverLineForTest(const ParsedMessage& message);
-    void handleStatusForTest(const QString& object, const QMap<QString, QString>& kvs);
     // Fire the LAN auto-reconnect timer's handler now instead of waiting for it.
     // Drives the REAL handler, not a copy of its body, so a test can pin what the
     // reconnect restores — see the licensed-capacity case in
@@ -2506,6 +2482,7 @@ private:
     friend class RadioModelSliceLifecycleTestAccess;
     friend class FlexRadioStatusTestPeer;
     friend class RadioNicknameTestAccess;
+    friend class FlexStatusTestPeer;
     friend class TuneOutputControlTestAccess;
     friend class TuneOutputDialogTestAccess;
     friend class TxOperationIntegrationTestAccess;

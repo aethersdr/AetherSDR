@@ -191,9 +191,9 @@ TCP COMMAND PIPELINE (bidirectional):
               │
               ▼ CONNECTION THREAD
         RadioConnection.processLine()
-              │ emits statusReceived, commandResponse
-              ▼ [auto-queued signal to MAIN]
-        RadioModel.onStatusReceived()                                    [MAIN]
+              │ emits lineReceived(line, epoch)
+              ▼ [one queued hop to MAIN]
+        FlexStatusIngress → FlexBackend → typed model receivers           [MAIN]
               │
               ├─→ SliceModel.applyStatus()      ──→ GUI signals
               ├─→ PanadapterModel.applyStatus()  ──→ SpectrumWidget
@@ -203,8 +203,8 @@ TCP COMMAND PIPELINE (bidirectional):
               ├─→ MeterModel.registerMeter()     ──→ meter definitions
               └─→ Multi-Flex client tracking     ──→ TitleBar badge
 
-        RadioModel.onCommandResponse()                                   [MAIN]
-              │ looks up callback by sequence number
+        RadioConnection.commandResponse → FlexCommandSession              [MAIN]
+              │ matches the session and sequence number
               └─→ invokes callback on main thread (safe model access)
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD

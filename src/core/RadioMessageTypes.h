@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QMetaType>
+
 namespace AetherSDR {
 
 // Generic radio-message classification enums, split out of the (vendor-tagged)
@@ -37,3 +39,5 @@ enum class MessageSeverity {
 };
 
 }  // namespace AetherSDR
+
+Q_DECLARE_METATYPE(AetherSDR::MessageSeverity)

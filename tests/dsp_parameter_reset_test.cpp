@@ -1,5 +1,5 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
 // Production VFO/model/Flex encoder; no default socket, firmware peer or RF.
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
@@ -90,7 +90,7 @@ public:
     {
         radio.stageSessionModelsForReconnect();
         startCommands(radio);
-        radio.beginStatusSession();   // as the reconnect's connect does
+        FlexStatusTestPeer::beginSession(radio);   // as the reconnect's connect does
         identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
         own(radio, true);
         FlexBackend* previous = radio.m_flexBackend;

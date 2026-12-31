@@ -19,7 +19,6 @@
 #include "core/backends/flex/FlexStreamStatus.h"
 #include "models/RadioStatusOwnership.h"
 
-#include <QPointer>
 #include <QRegularExpression>
 #include <QThread>
 #include <QStringList>
@@ -102,6 +101,14 @@ std::optional<quint32> daxTxIdentity(const QString& text)
 
 void FlexStatusIngress::decodeLine(const ParsedMessage& line)
 {
+    if (line.type == MessageType::Handle) {
+        emit clientHandleReceived();
+        return;
+    }
+    if (line.type == MessageType::Message) {
+        emit radioMessageReceived(line.object, line.severity);
+        return;
+    }
     if (line.type != MessageType::Status) { return; }
     if (line.object.startsWith(QLatin1String("display "))) {
         if (auto display = decodeFlexDisplayStatus(line.object, line.kvs)) {
@@ -122,7 +129,15 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
         }
         return;
     }
-    if (FlexSliceStatus::isSlice(line.object) && !line.kvs.contains(QStringLiteral("waveform_status"))) {
+    if (line.object.startsWith(QLatin1String("slice"))
+        && (line.object.endsWith(QLatin1String("waveform_status"))
+            || line.kvs.contains(QStringLiteral("waveform_status")))) {
+        if (const auto report = flexSliceWaveformStatus(line.object, line.kvs)) {
+            emit waveformStatusObserved(*report);
+        }
+        return;
+    }
+    if (FlexSliceStatus::isSlice(line.object)) {
         if (auto slice = FlexSliceStatus::decode(line.object, line.kvs)) {
             slice->statusEpoch = m_epoch;
             emit sliceObserved(*slice);
@@ -189,16 +204,16 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
     const QMap<QString, QString>& kvs = line.kvs;
     // Stream lifecycle first, for every line, as the model saw it before:
     // audio streams, DAX TX ownership, NetCW removal.
-    const QPointer<FlexStatusIngress> alive(this);
+    const auto current = deliveryGuard();
     decodeStreamStatus(object, kvs);
-    if (!alive) { return; }
+    if (!current()) { return; }
     if (const auto stream = flexStreamStatus(object, kvs)) {
         emit streamStatusObserved(*stream);
         return;
     }
     if (object.startsWith(QLatin1String("atu"))) {
         decodeAtuStatus(kvs);   // the radio's own ATU → TransmitModel
-        if (!alive) { return; }
+        if (!current()) { return; }
         // An external TGXL also reports through atu (#4092/#4198): the handle
         // it was last named, else the one this object names. Without either,
         // RadioModel applies it only while a tuner is present (a direct TGXL
@@ -237,9 +252,13 @@ void FlexStatusIngress::decodeLine(const ParsedMessage& line)
     if (object.startsWith(QLatin1String("interlock band"))) {
         if (const auto m = interlockBandRe.match(object); m.hasMatch()) {
             decodeInterlockBandStatus(m.captured(1).toInt(), kvs);
-            if (!alive) { return; }
+            if (!current()) { return; }
         }
-        decodeTuneOutputStatus(object, kvs);
+        // A confirmed suppression refreshes the control itself. A partial
+        // report can still change which outputs are available.
+        if (!decodeTuneOutputStatus(object, kvs) && current()) {
+            emit tuneOutputAvailabilityChanged();
+        }
         return;
     }
     // Untyped profile objects: the space-free flags ("profile importing=1").
@@ -515,7 +534,7 @@ void FlexStatusIngress::decodeProfileFlags(const QMap<QString, QString>& kvs)
     // kv-parser (e.g. "profile importing=1"). Only the database flags land here;
     // list/current always route through decodeProfileStatus. Emit nothing when
     // neither flag is present (matches the old handler's no-op path).
-    const QPointer<FlexStatusIngress> alive(this);   // a handler may end the backend
+    const auto current = deliveryGuard();
     ProfileDelta d;
     carry(kvs, "importing", d.importing);
     carry(kvs, "exporting", d.exporting);
@@ -528,7 +547,7 @@ void FlexStatusIngress::decodeProfileFlags(const QMap<QString, QString>& kvs)
             ProfileDelta unsaved;
             unsaved.type = it.key().mid(unsavedPrefix.size());
             unsaved.unsavedChanges = it.value() == QLatin1String("1");
-            if (!alive) { return; }
+            if (!current()) { return; }
             emit profileChanged(unsaved);
         }
     }
@@ -597,7 +616,7 @@ void FlexStatusIngress::decodeGpsStatus(const QString& rawBody)
 }
 void FlexStatusIngress::decodeMeterStatus(const QString& rawBody)
 {
-    const QPointer<FlexStatusIngress> alive(this);
+    const auto current = deliveryGuard();
     // Meter status body (FlexLib Radio.cs ParseMeterStatus):
     //   Tokens separated by '#', each token is "index.key=value".
     //   e.g. "7.src=SLC#7.num=0#7.nam=LEVEL#7.unit=dBm#7.low=-150.0#7.hi=20.0"
@@ -659,7 +678,7 @@ void FlexStatusIngress::decodeMeterStatus(const QString& rawBody)
         carry(f, "low", def.low);
         carry(f, "hi", def.high);
         carry(f, "desc", def.description);
-        if (!alive) { return; }   // a meter handler may end the backend
+        if (!current()) { return; }
         emit meterDefined(def);
     }
 }
@@ -824,13 +843,13 @@ void FlexStatusIngress::decodeDaxTxStatus(const QString& object, const QMap<QStr
 }
 void FlexStatusIngress::decodeStreamStatus(const QString& object, const QMap<QString, QString>& kvs)
 {
-    const QPointer<FlexStatusIngress> alive(this);
+    const auto current = deliveryGuard();
     if (const quint32 netCw = FlexCwControls::removedStreamId(object, kvs)) {
         emit cwStreamRemoved(netCw);
-        if (!alive) { return; }
+        if (!current()) { return; }
     }
     decodeAudioStreamStatus(object, kvs);
-    if (alive) { decodeDaxTxStatus(object, kvs); }
+    if (current()) { decodeDaxTxStatus(object, kvs); }
 }
 void FlexStatusIngress::decodeTxBandStatus(int bandId, const QMap<QString, QString>& kvs)
 {
@@ -865,14 +884,14 @@ void FlexStatusIngress::decodeInterlockBandStatus(int bandId, const QMap<QString
     d.tx3 = flag("tx3_enabled");
     emit txBandChanged(d);
 }
-void FlexStatusIngress::decodeTuneOutputStatus(const QString& object, const QMap<QString, QString>& kvs)
+bool FlexStatusIngress::decodeTuneOutputStatus(const QString& object, const QMap<QString, QString>& kvs)
 {
     // Subscription readback can precede info's software_ver on reconnect or
     // manual-IP connections. Validate observations now; gate edits on capability.
     static const QRegularExpression bandPattern(QStringLiteral("^interlock band ([0-9]{1,3})$"));
     const QRegularExpressionMatch match = bandPattern.match(object);
     if (!match.hasMatch()) {
-        return;
+        return false;
     }
     const int bandId = match.captured(1).toInt();
     const QString value = kvs.value(QStringLiteral("tune_tx_suppress"));
@@ -880,7 +899,9 @@ void FlexStatusIngress::decodeTuneOutputStatus(const QString& object, const QMap
         && (value == QLatin1String("0") || value == QLatin1String("1"))) {
         m_tuneOutputKnownBands.insert(bandId);
         emit tuneOutputSuppressionObserved(bandId, value == QLatin1String("1"));
+        return true;
     }
+    return false;
 }
 void FlexStatusIngress::decodeTnfStatus(int notchId, bool removed, const QMap<QString, QString>& kvs)
 {

@@ -9,6 +9,7 @@
 //
 // Run:  ./build/key_objection_gate_test
 
+#include "FlexStatusTestSupport.h"
 #include "FlexTransmitServiceStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 
@@ -615,7 +616,7 @@ void testVoxEnable()
 // The radio's interlock report, as a Flex sends it while break-in holds TX.
 void radioReportsKeyed(Fixture& f, bool keyed)
 {
-    f.radio.handleStatusForTest(
+    FlexStatusTestPeer::status(f.radio,
         QStringLiteral("interlock"),
         {{QStringLiteral("state"), keyed ? QStringLiteral("TRANSMITTING") : QStringLiteral("READY")},
          {QStringLiteral("source"), QStringLiteral("SW")}});
@@ -694,7 +695,7 @@ void testCwOncePerMessage()
         f.radio.sendCwKey(true);
         radioReportsKeyed(f, true);
         f.radio.sendCwKey(false);
-        f.radio.handleStatusForTest(
+        FlexStatusTestPeer::status(f.radio,
             QStringLiteral("interlock"),
             {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
              {QStringLiteral("tx_client_handle"), QStringLiteral("0x7F000001")},

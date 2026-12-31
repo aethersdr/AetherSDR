@@ -1,4 +1,5 @@
 #pragma once
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 
 #include "core/backends/flex/FlexBackend.h"
@@ -24,7 +25,7 @@ public:
     }
     static void release(RadioModel& radio) { FlexCommandTestAccess::inject(radio, nullptr); }
     static void status(RadioModel& radio, const QString& object, const QMap<QString, QString>& values)
-    { radio.handleStatusForTest(object, values); }
+    { FlexStatusTestPeer::status(radio, object, values); }
     static int pending(const RadioModel& radio) { return radio.m_pendingPanCreations.size(); }
     static int history(const RadioModel& radio) { return radio.m_displayRetirements.size(); }
     static void retire(RadioModel& radio, const QString& id) { radio.retireDisplayResource(id); }

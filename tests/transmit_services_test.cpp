@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Production encoding and model-to-terminal dispatch, with no socket peer or RF.
 #include "FlexTransmitServiceStatusTestSupport.h"
@@ -390,9 +391,9 @@ void stopOrderingAndRadioState()
 void statusIngress()
 {
     Fixture f;
-    f.radio.handleStatusForTest("dvk", {{"status", "playback"}, {"id", "2"}, {"enabled", "1"}});
-    f.radio.handleStatusForTest("dvk added", {{"id", "3"}, {"name", "\"CQ test\""}, {"duration", "1500"}});
-    f.radio.handleStatusForTest("navtex", {{"status", "Active"}});
+    FlexStatusTestPeer::status(f.radio, "dvk", {{"status", "playback"}, {"id", "2"}, {"enabled", "1"}});
+    FlexStatusTestPeer::status(f.radio, "dvk added", {{"id", "3"}, {"name", "\"CQ test\""}, {"duration", "1500"}});
+    FlexStatusTestPeer::status(f.radio, "navtex", {{"status", "Active"}});
     check(f.radio.dvkModel().status() == VoiceKeyer::Playback && f.radio.dvkModel().activeId() == 2
               && f.radio.navtexModel().status() == NavtexStatus::Active,
           "DVK and NAVTEX status reach their models through the ingress");
@@ -402,8 +403,8 @@ void statusIngress()
     }
     check(named, "a DVK recording report keeps its quoted name and duration");
     TxOperationIntegrationTestAccess::closeObservations(f.radio);
-    f.radio.handleStatusForTest("dvk", {{"status", "idle"}, {"enabled", "1"}});
-    f.radio.handleStatusForTest("navtex", {{"status", "Inactive"}});
+    FlexStatusTestPeer::status(f.radio, "dvk", {{"status", "idle"}, {"enabled", "1"}});
+    FlexStatusTestPeer::status(f.radio, "navtex", {{"status", "Inactive"}});
     check(f.radio.dvkModel().status() == VoiceKeyer::Playback && f.radio.navtexModel().status() == NavtexStatus::Active,
           "a session that has begun to end applies no DVK or NAVTEX status");
 }
