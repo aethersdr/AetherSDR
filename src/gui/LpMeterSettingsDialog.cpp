@@ -146,9 +146,11 @@ LpMeterSettingsDialog::LpMeterSettingsDialog(LpMeterConnection* connection, LpMe
     screenRow->addWidget(screens, 1);
     root->addWidget(screenBox);
     connect(m_screen, &QPushButton::clicked, this, [this] {
+        m_failed = false;
         if (m_connection) {
             m_connection->showNextScreen();
         }
+        refresh();
     });
 
     auto* scaleBox = new QGroupBox(tr("Power gauge full scale"));

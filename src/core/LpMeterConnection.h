@@ -154,7 +154,8 @@ signals:
     void gaugeCeilingChanged(double ceilingW, bool autoExpanded);
     // Link is up but the meter has gone quiet, or has started talking again.
     void dataFlowingChanged(bool flowing);
-    // The meter did not follow changeSetting().
+    // The meter did not follow changeSetting(), or showNextScreen() could not be
+    // sent.
     void settingNotChanged();
 
 private slots:
@@ -180,8 +181,10 @@ private:
     bool writePoll();
     bool writeCommand(char command);
     struct Steps;
-    // True when this tick went to a step of a setting instead of a poll.
-    bool stepSetting(Steps& steps, int current, qint64 now);
+    // True when this tick went to a command instead of a poll.
+    bool sendPendingCommand(qint64 now);
+    bool sendStep(Steps& steps, int current, qint64 now);
+    static void followReading(Steps& steps, int current, qint64 atMs);
     void forgetSettings();
     void evaluateRadioCable(const LpMeter::CableSnapshot& cable);
     void failRadioCable(const QString& reason);
@@ -269,6 +272,7 @@ private:
     Steps m_powerSteps{LpMeter::kPeakAvgCommand, LpMeter::kPeakHoldModeCount};
     Steps m_alarmSteps{LpMeter::kAlarmCommand, LpMeter::kAlarmSetPointCount};
     int   m_screensToGo{0};
+    bool  m_pollDue{false};       // the last tick went to a command
     // Start of the silence a logged dim reported, or -1 when none is open.
     // Survives reconnects to the same endpoint; changing the target clears it.
     qint64 m_silenceSinceMs{-1};

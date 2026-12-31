@@ -153,7 +153,7 @@ public:
             sink.accepted.clear();
             connection.changeSetting(Setting::PowerReading, 2);
             warnings.clear();
-            for (int i = 0; i < 14; ++i) {
+            for (int i = 0; i < 20; ++i) {
                 connection.pollTick();
                 record(connection, '1');
                 connection.m_powerSteps.atMs -= 2000;   // a lost step
@@ -173,7 +173,7 @@ public:
             sink.accepted.clear();
             record(connection, '1', '4');
             connection.changeSetting(Setting::SwrAlarm, 0);
-            for (const char alarm : {'4', '5', '0', '0'}) {
+            for (const char alarm : {'4', '5', '5', '0', '0'}) {
                 record(connection, '1', alarm);
                 connection.pollTick();
             }
@@ -197,6 +197,62 @@ public:
             connection.pollTick();
             check("power arriving mid-change cancels the alarm before Off, even after power drops",
                   sink.accepted.count(LpMeter::kAlarmCommand) == 1 && !connection.isChangingSetting());
+
+            // The slowest interval, where every tick is past the deadline: the
+            // order of the bytes, with readings only where the test puts them.
+            for (const bool alarm : {false, true}) {
+                PollSink wire;
+                LpMeterConnection slow;
+                slow.setPollIntervalMs(LpMeter::PollGate::kMaxSoloPollIntervalMs);
+                start(slow, wire);
+                record(slow, '1', '4');
+                const QByteArray command(1, alarm ? LpMeter::kAlarmCommand : LpMeter::kPeakAvgCommand);
+                LpMeterConnection::Steps& steps = alarm ? slow.m_alarmSteps : slow.m_powerSteps;
+                slow.changeSetting(alarm ? Setting::SwrAlarm : Setting::PowerReading, alarm ? 5 : 2);
+                slow.pollTick();
+                steps.atMs -= 1001;
+                slow.pollTick();
+                slow.pollTick();
+                check(alarm ? "an alarm step is not repeated while no reading answers"
+                            : "a power reading step is not repeated while no reading answers",
+                      wire.accepted == command + "PP");
+                record(slow, '1', '4');   // still the old value, too late to be from before
+                slow.pollTick();
+                slow.pollTick();
+                check("it is repeated after a reading that still has the old value, and polled again",
+                      wire.accepted == command + "PP" + command + "P");
+                record(slow, alarm ? '1' : '2', alarm ? '5' : '4');
+                steps.atMs -= 1001;
+                slow.pollTick();
+                slow.pollTick();
+                check("and not once it is shown",
+                      wire.accepted == command + "PP" + command + "PPP" && !slow.isChangingSetting());
+            }
+            {
+                PollSink wire;
+                LpMeterConnection both;
+                start(both, wire);
+                record(both, '1', '4');
+                both.changeSetting(Setting::PowerReading, 2);
+                both.changeSetting(Setting::SwrAlarm, 5);
+                both.showNextScreen();
+                for (int i = 0; i < 6; ++i) {
+                    both.pollTick();
+                }
+                check("every command is followed by a poll", wire.accepted == "FPAPMP");
+                wire.accepted.clear();
+                wire.result = -1;
+                warnings.clear();
+                int failures = 0;
+                QObject::connect(&both, &LpMeterConnection::settingNotChanged, &both, [&failures] { ++failures; });
+                both.showNextScreen();
+                both.pollTick();
+                wire.result = 1;
+                both.pollTick();
+                check("a screen command the transport refuses is reported and not kept",
+                      failures == 1 && containsWarning(QStringLiteral("next-screen command could not be sent"))
+                      && !wire.accepted.contains(LpMeter::kModeCommand));
+            }
 
             for (const bool disconnect : {false, true}) {
                 PollSink pending;

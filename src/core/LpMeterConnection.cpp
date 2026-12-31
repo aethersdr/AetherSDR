@@ -16,8 +16,9 @@ static_assert(kDataTimeoutMs > LpMeter::PollGate::kMaxQuietMs + LpMeter::PollGat
 // Reconnect cadence, matching AcomConnection/SpeConnection: retry forever
 // until the meter returns or the operator disconnects.
 constexpr int kReconnectMs = 5000;
-// A step that no reading has shown after this long was lost.
-constexpr qint64 kStepShownMs = 1000;
+// A reading this long after a step answers a poll from after it (kReplyExpiryMs):
+// if it still has the old value, the step was lost.
+constexpr qint64 kStepShownMs = LpMeter::PollGate::kReplyExpiryMs;
 // How long the poll gate must hold one state before it is worth reporting.
 // Comfortably longer than the startup flap it exists to absorb.
 constexpr int kGateSettleMs = 1500;
@@ -575,15 +576,13 @@ void LpMeterConnection::pollTick()
     if (!m_connected || (m_mode != Mode::Radio && !m_device)) { return; }
 
     const qint64 now = nowMs();
-    if (stepSetting(m_powerSteps, m_lastReading.peakHoldMode, now)
-        || stepSetting(m_alarmSteps, m_lastReading.alarmSetPoint, now)) {
+    // A command takes the place of one poll, and the next tick polls: at the
+    // slowest interval a second command could otherwise go out unseen.
+    if (!m_pollDue && sendPendingCommand(now)) {
+        m_pollDue = true;
         return;
     }
-    if (m_screensToGo > 0) {
-        --m_screensToGo;
-        writeCommand(LpMeter::kModeCommand);
-        return;
-    }
+    m_pollDue = false;
     const bool poll = m_gate.shouldPoll(now);
 
     // Report the gate's state only once it settles (m_gateSettleTimer). Restart only
@@ -627,6 +626,8 @@ void LpMeterConnection::changeSetting(Setting setting, int value)
     // twice.
     steps.wanted = value;
     steps.sent = 0;
+    followReading(steps, setting == Setting::PowerReading ? m_lastReading.peakHoldMode
+                                                          : m_lastReading.alarmSetPoint, m_lastRecordMs);
 }
 
 bool LpMeterConnection::isChangingSetting() const
@@ -646,19 +647,31 @@ void LpMeterConnection::forgetSettings()
     m_powerSteps.wanted = m_powerSteps.before = -1;
     m_alarmSteps.wanted = m_alarmSteps.before = -1;
     m_screensToGo = 0;
+    m_pollDue = false;
 }
 
-bool LpMeterConnection::stepSetting(Steps& steps, int current, qint64 now)
+bool LpMeterConnection::sendPendingCommand(qint64 now)
 {
-    if (steps.wanted < 0 || !m_dataFlowing) { return false; }
-    if (steps.before == current && now - steps.atMs < kStepShownMs) {
-        return false;   // polls go on, one of them will show it
+    if (sendStep(m_powerSteps, m_lastReading.peakHoldMode, now)
+        || sendStep(m_alarmSteps, m_lastReading.alarmSetPoint, now)) {
+        return true;
     }
-    steps.before = -1;
-    if (current == steps.wanted) {
-        steps.wanted = -1;
-        return false;
+    if (m_screensToGo == 0) { return false; }
+    // Never repeated once the transport has taken it: no reading would show
+    // that it arrived.
+    if (writeCommand(LpMeter::kModeCommand)) {
+        --m_screensToGo;
+        return true;
     }
+    qCWarning(lcTuner) << "LpMeterConnection: the next-screen command could not be sent.";
+    m_screensToGo = 0;
+    emit settingNotChanged();
+    return false;
+}
+
+bool LpMeterConnection::sendStep(Steps& steps, int current, qint64 now)
+{
+    if (steps.wanted < 0 || steps.before >= 0 || !m_dataFlowing) { return false; }
     // Every value once, and as many again for steps that were lost.
     if (steps.sent >= 2 * steps.count) {
         qCWarning(lcTuner) << "LpMeterConnection: the meter did not follow command" << steps.command;
@@ -671,6 +684,17 @@ bool LpMeterConnection::stepSetting(Steps& steps, int current, qint64 now)
     steps.before = current;
     steps.atMs = now;
     return true;
+}
+
+// Only a reading ends the wait for a step: one with another value, or one that
+// still has the old value too late to be an answer from before the step.
+void LpMeterConnection::followReading(Steps& steps, int current, qint64 atMs)
+{
+    if (steps.before == current && atMs - steps.atMs < kStepShownMs) { return; }
+    steps.before = -1;
+    if (current == steps.wanted) {
+        steps.wanted = -1;
+    }
 }
 
 void LpMeterConnection::onReading(const LpMeter::Reading& reading)
@@ -688,6 +712,8 @@ void LpMeterConnection::onReading(const LpMeter::Reading& reading)
 
     m_lastReading = reading;
     setDataFlowing(true);
+    followReading(m_powerSteps, reading.peakHoldMode, now);
+    followReading(m_alarmSteps, reading.alarmSetPoint, now);
     // A later step can pass through Off even if the first was safe.
     if (seesPower()) {
         m_alarmSteps.wanted = m_alarmSteps.before = -1;

@@ -108,7 +108,7 @@ public:
         meter.deaf = true;
         turns(1);
         button("lpMeterPower", 2)->click();
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < 16; ++i) {
             turns(1);
             link.m_powerSteps.atMs -= 2000;
         }

@@ -300,8 +300,8 @@ QString LpMeterApplet::diagnosticTooltip() const
                           ? tr(" (widened automatically — a reading exceeded "
                                "the configured ceiling)")
                           : QString());
-    lines << tr("Set the per-range full scale from this tile's right-click "
-                "menu; it must match the ranges configured on the meter.");
+    lines << tr("Set the per-range full scale in LP-100A Settings, from the gear "
+                "in the title bar; it must match the ranges configured on the meter.");
     return lines.join(QLatin1Char('\n'));
 }
 
