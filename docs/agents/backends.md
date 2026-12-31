@@ -106,6 +106,15 @@ Contract: [`docs/aetherd-stage4-tx-coordinator.md`](../aetherd-stage4-tx-coordin
   through backend queues and retries. Producer identity does not confer an
   independent actor grant.
 
+Keep three decisions independent in `IRadioBackend::txRoutingPolicy()`.
+The default publishes backend TX events with the existing readback and command
+fallback rules, times every transmission and offers no client DAX selection.
+Flex uses interlock for radio-wide TX, times only the local client's interval
+and implements client stream selection. Ownership can change without a TX
+edge. It never grants permission to key. A WSPR request waits for its own
+stream selection to finish even when an audio permit is already available.
+The policy is an owner-thread query and adds no daemon capability or method.
+
 ## Radio and client status observations
 
 `FlexStatusIngress` decodes Flex `radio`, `radio oscillator`,

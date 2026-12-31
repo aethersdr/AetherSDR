@@ -836,18 +836,7 @@ public:
     // if it goes false, so the host-modulated flag must stay latched from
     // prepareWsprTransmit() to releaseWsprTransmit() rather than being derived
     // from anything that can flicker.
-    bool hasWsprTxStream() const
-    {
-        // Re-check the latch against the CURRENTLY connected radio's
-        // capabilities: a stale latch surviving a family switch must never
-        // report a route ready on a radio that has no dax_tx stream (it would
-        // key a full 111.6 s frame). teardownBackend() also clears it; this is
-        // the transmitter-safety backstop.
-        if (wsprSeamAudioRouteReady(m_wsprTxSeamAudioArmed,
-                                    backendCapabilities()))
-            return true;
-        return (!m_wsprTxOwnershipRequested || m_wsprTxInput.valid()) && daxTxStreamReady();
-    }
+    bool hasWsprTxStream() const;
     QJsonObject troubleshootingSnapshot() const;
 
     // Memory channel cache
@@ -2678,6 +2667,7 @@ private:
     TxCoordinator m_txCoordinator;
     TxTimeoutGuard m_txTimeout{[this] { return m_txCoordinator.currentTimeMs(); }};
     QTimer* m_txTimeoutTimer{nullptr};
+    quint64 m_txTimeoutInterval{0};
     std::optional<TxTimeoutSettings> m_txTimeoutStored;
     // Releases made inside a key-down call (a refusal rolling itself back) or
     // by the time-out's own stop are not an input letting go.
@@ -2735,6 +2725,7 @@ private:
     std::chrono::steady_clock::time_point m_cwInputNotBefore{};
     static qint64 txMonotonicMs();
     bool beginLocalTxActivity(TxActivity activity);
+    bool txTimeoutApplies() const;
     void onTxTimeoutTransmitting(bool transmitting);
     void onTxTimeoutTick();
     void expireTransmitTimeout();

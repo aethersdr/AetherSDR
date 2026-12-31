@@ -492,6 +492,14 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
     } else if (delta.tx && m_daxTxClientHandle == ourClientHandle()) {
         m_daxTxKnown = true;
         m_daxTxActive = *delta.tx;
+        // Once the radio has deselected the stream, the beacon has nothing
+        // left to return. A later selection of this same ID belongs to its
+        // new owner, even if cleanup was deferred until receive.
+        if (!m_daxTxActive && !m_daxTxOwnershipIntent) {
+            m_wsprTxOwnershipRequested = false;
+            m_wsprTxYieldAfterUse = false;
+            m_wsprTxReleaseWhenReady = false;
+        }
         if (m_daxTxUncertain) {
             m_daxTxUncertain = false;
             m_daxTxOutcome.clear();
@@ -654,6 +662,9 @@ void RadioModel::finishDaxTxOwnership(bool success, const QString& reason)
     const quint64 session = m_daxTxSession;
     if (m_daxTxOwnershipIntent) { m_daxTxOwnershipIntent->guard.revoke(); }
     if (!success) {
+        // An unconfirmed or retired take cannot justify a later deselect,
+        // even if a new stream has the same numeric ID.
+        m_wsprTxYieldAfterUse = false;
         m_daxTxCreateGuard.revoke();
         ++m_daxTxCreateTicket;
         m_daxTxCreatePending = false;
@@ -681,6 +692,7 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
     m_daxTxCreatePending = false;
     m_daxTxOwnershipIntent.reset();
     m_daxTxUncertain = m_daxTxUncertain || written;
+    m_wsprTxYieldAfterUse = false;
     m_wsprTxReleaseWhenReady = false;
     m_daxTxOutcome = QStringLiteral("timed-out");
     m_daxTxError = tr("DAX TX stream selection was not confirmed. No retry or rollback was sent.");
@@ -706,6 +718,7 @@ void RadioModel::releaseWsprDaxTxOwnership()
         ++m_daxTxTicket;
         m_daxTxCreatePending = false;
         m_daxTxOwnershipIntent.reset();
+        m_wsprTxReleaseWhenReady = written;
         if (written) {
             m_daxTxUncertain = true;
             m_daxTxOutcome = QStringLiteral("unknown");
