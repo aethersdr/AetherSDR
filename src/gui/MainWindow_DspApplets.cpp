@@ -10,6 +10,7 @@
 #include "AppletPanel.h"
 #include "AetherialAudioStrip.h"
 #include "TxLinearityPanel.h"
+#include "models/OnAirMonitor.h"
 #include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
@@ -174,7 +175,9 @@ void MainWindow::updateTxAudioPathNotice()
     }
 
     if (m_aetherialStrip) {
-        m_aetherialStrip->setAudioPathNotice(detail, warning);
+        // A blocked microphone path comes first: nothing is recorded without it.
+        const bool onAir = detail.isEmpty() && !m_onAirNotice.isEmpty();
+        m_aetherialStrip->setAudioPathNotice(onAir ? m_onAirNotice : detail, warning || onAir);
     }
     if (m_appletPanel && m_appletPanel->clientChainApplet()) {
         m_appletPanel->clientChainApplet()->setTxAudioPathNotice(compact, warning);
@@ -246,6 +249,16 @@ void MainWindow::wireTxLinearity()
             }
             return on;
         });
+        m_onAirMonitor = std::make_unique<OnAirMonitor>(*m_finalMonitor, *m_txLinearity);
+        connect(m_onAirMonitor.get(), &OnAirMonitor::changed, this, &MainWindow::refreshMonitorButtons);
+        if (m_appletPanel && m_appletPanel->clientChainApplet()) {
+            auto* chain = m_appletPanel->clientChainApplet();
+            connect(chain, &ClientChainApplet::monitorRecordClicked,
+                    m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
+            connect(chain, &ClientChainApplet::monitorPlayClicked,
+                    m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        }
+        refreshMonitorButtons();
     }
     if (m_appletPanel) {
         m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());
@@ -254,6 +267,31 @@ void MainWindow::wireTxLinearity()
         auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
         page->setModel(m_txLinearity.get());
         m_aetherialStrip->setLinearityPage(page);
+    }
+}
+
+// REC, PLAY and ON AIR show what is so, in both windows.
+void MainWindow::refreshMonitorButtons()
+{
+    using State = OnAirMonitor::State;
+    const State state = m_onAirMonitor->state();
+    const bool waiting = state == State::Preparing || state == State::Waiting;
+    const auto show = [&](auto* view) {
+        view->setMonitorRecording(m_finalMonitor->isRecording());
+        view->setMonitorPlaying(m_finalMonitor->isPlaying());
+        view->setMonitorHasRecording(m_finalMonitor->hasRecording());
+    };
+    if (m_appletPanel && m_appletPanel->clientChainApplet()) {
+        show(m_appletPanel->clientChainApplet());
+        m_appletPanel->clientChainApplet()->setMonitorWaiting(waiting);
+    }
+    if (m_aetherialStrip) {
+        show(m_aetherialStrip);
+        m_aetherialStrip->setMonitorOnAir(m_onAirMonitor->available(), m_onAirMonitor->onAir(),
+                                          waiting, state == State::Waiting);
+    }
+    if (std::exchange(m_onAirNotice, m_onAirMonitor->notice()) != m_onAirMonitor->notice()) {
+        updateTxAudioPathNotice();
     }
 }
 
@@ -1015,8 +1053,8 @@ void MainWindow::wireDspApplets()
     });
 
     // ── PUDU monitor wiring ─────────────────────────────────────
+    // REC and PLAY go through OnAirMonitor; see wireTxLinearity().
     auto* chainApplet = m_appletPanel->clientChainApplet();
-    chainApplet->setMonitorHasRecording(m_finalMonitor->hasRecording());
 
     // Easter-egg nub on the chain applet → toggle the Aetherial Audio
     // Channel Strip.  Stubbed in step 1 of the strip plan (#2301);
@@ -1024,69 +1062,6 @@ void MainWindow::wireDspApplets()
     connect(chainApplet, &ClientChainApplet::aetherialStripToggleRequested,
             this, &MainWindow::toggleAetherialStrip);
 
-    // User-click → start/stop based on current monitor state.  The
-    // monitor's own signals drive the button visuals back.
-    connect(chainApplet, &ClientChainApplet::monitorRecordClicked,
-            this, [this]() {
-        if (m_finalMonitor->isRecording()) {
-            m_finalMonitor->stopRecording();
-        } else {
-            // Don't record while playing — button shouldn't be
-            // enabled in that state, but guard anyway.
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            m_finalMonitor->startRecording();
-        }
-    });
-    connect(chainApplet, &ClientChainApplet::monitorPlayClicked,
-            this, [this]() {
-        if (m_finalMonitor->isPlaying()) {
-            m_finalMonitor->stopPlayback();
-        } else {
-            m_finalMonitor->startPlayback();
-        }
-    });
-
-    // Monitor state → UI updates.  RX audio gating is handled
-    // separately via the muteRxRequested wiring above.  State is
-    // forwarded both to the docked ClientChainApplet AND to the
-    // AetherialAudioStrip's mirrored buttons (when the strip exists).
-    connect(m_finalMonitor, &ClientPuduMonitor::recordingStarted,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorRecording(true);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorRecording(true);
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::recordingStopped,
-            this, [this](int /*durationMs*/) {
-        if (m_appletPanel && m_appletPanel->clientChainApplet()) {
-            auto* a = m_appletPanel->clientChainApplet();
-            a->setMonitorRecording(false);
-            a->setMonitorHasRecording(true);
-        }
-        if (m_aetherialStrip) {
-            m_aetherialStrip->setMonitorRecording(false);
-            m_aetherialStrip->setMonitorHasRecording(true);
-        }
-        // Auto-start playback — the mute stays installed across the
-        // transition because the monitor only emits muteRxRequested
-        // (false) at stopPlayback().
-        m_finalMonitor->startPlayback();
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::playbackStarted,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorPlaying(true);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorPlaying(true);
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::playbackStopped,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorPlaying(false);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorPlaying(false);
-    });
     // TX chain applet visibility is independent of bypass state — the
     // user controls show/hide via the applet header ✕ and toolbar
     // toggles, persisted via Applet_<ID>.  Bypassing a stage just

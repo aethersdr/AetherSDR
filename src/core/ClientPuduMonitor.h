@@ -1,8 +1,9 @@
 #pragma once
 
+#include "core/txlinearity/OnAirRecorder.h"
+
 #include <QAudio>
 #include <QAudioDevice>
-#include <QBuffer>
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QObject>
@@ -11,10 +12,15 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
 
 class QAudioSink;
 
 namespace AetherSDR {
+
+class SwitchedPcm;
 
 // PUDU monitor: records up to 30 s of post-DSP TX audio in memory and plays it
 // back through the RX sink, so the operator hears the chain without keying. On
@@ -22,12 +28,16 @@ namespace AetherSDR {
 // feedTxPostDsp() runs on the audio thread (single writer, atomics, early-out
 // when not recording); everything else is UI thread, with a queued hand-off at
 // the 30 s cap.
+//
+// A recording may have a second version, what the radio really sent
+// (OnAirMonitor). Both start together and playback can go from one to the
+// other at the same word.
 class ClientPuduMonitor : public QObject {
     Q_OBJECT
 
 public:
     explicit ClientPuduMonitor(QObject* parent = nullptr);
-    ~ClientPuduMonitor() override = default;
+    ~ClientPuduMonitor() override;
 
     // UI-thread transitions.  All idempotent — calling start while
     // already started, or stop while already stopped, is a no-op.
@@ -38,7 +48,20 @@ public:
 
     bool isRecording()  const noexcept { return m_recording.load(std::memory_order_acquire); }
     bool isPlaying()    const noexcept { return m_playing; }
-    bool hasRecording() const noexcept { return m_recordedBytes > 0; }
+    // The version that PLAY would play.
+    bool hasRecording() const noexcept { return m_playOnAir ? !m_onAir.empty() : m_recordedBytes > 0; }
+    bool hasOnAir() const noexcept { return !m_onAir.empty(); }
+    const txlin::OnAirTake& onAir() const noexcept { return m_onAir; }
+
+    // Called when a recording ends, before recordingStopped(), with what
+    // AetherTX sent; returns the other version, or an empty one.
+    using OnAirSource = std::function<txlin::OnAirTake(std::span<const std::int16_t>)>;
+    void setOnAirSource(OnAirSource source) { m_onAirSource = std::move(source); }
+    // Which version plays, also while one is playing.
+    void setPlayOnAir(bool on);
+    // While the operator transmits nothing plays: an open microphone would put
+    // it on the air. Ends a playback.
+    void setPlaybackBlocked(bool blocked);
     int  recordedMs()   const noexcept;
 
     // Audio output device the playback sink opens.  When null, falls back to
@@ -81,12 +104,12 @@ private slots:
     void onPlaybackSinkState(QAudio::State state);
 
 private:
+    void finishRecording();
     void endPlayback(bool playedToEnd);
     void writeWavFile();
-    // Materialise the captured buffer at the sink's native rate so
-    // QAudioSink's pull-mode can consume it directly.  Returns true
-    // on success with m_playPcm populated.
-    bool preparePlaybackPcm(int sinkRateHz);
+    // A recording at the sink's native rate, int16 stereo, so that
+    // QAudioSink's pull-mode can consume it directly; empty on failure.
+    static QByteArray pcmAtRate(const QByteArray& recorded, int sinkRateHz);
 
     // ── Audio-thread-visible state ──────────────────────────────────
     std::atomic<bool>     m_recording{false};
@@ -99,6 +122,10 @@ private:
     // ── UI-thread-only state ────────────────────────────────────────
     int                   m_recordedBytes{0};     // snapshot of m_writeBytes after stop
     int                   m_recordedMs{0};
+    txlin::OnAirTake      m_onAir;
+    OnAirSource           m_onAirSource;
+    bool                  m_playOnAir{false};
+    bool                  m_playbackBlocked{false};
     bool                  m_playing{false};
     QElapsedTimer         m_recElapsed;
 
@@ -106,12 +133,11 @@ private:
     // monitor is fully decoupled from the RX sink's resample path and
     // timer cadence — sink's pull-mode consumes at its native rate,
     // which means macOS/Windows CoreAudio/WASAPI glitches from
-    // timer jitter go away.  m_playPcm holds the full captured
-    // buffer pre-converted to the sink's rate, channels and format.
+    // timer jitter go away.  m_play holds the full
+    // recording pre-converted to the sink's rate, channels and format.
     QAudioSink*            m_playSink{nullptr};
     QPointer<QIODevice>    m_playSource;
-    QByteArray             m_playPcm;
-    QBuffer                m_playBuffer;
+    std::unique_ptr<SwitchedPcm> m_play;
     QAudioDevice           m_outputDevice;
 };
 

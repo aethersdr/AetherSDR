@@ -10,6 +10,7 @@
 
 #include "MainWindow.h"
 #include "models/CquamModel.h"
+#include "models/OnAirMonitor.h"
 #include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
@@ -2710,6 +2711,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_onAirMonitor.reset();
     m_txLinearity.reset();
     m_cquam->deactivate();
 #ifdef HAVE_RADE
@@ -10658,26 +10660,18 @@ void MainWindow::toggleAetherialStrip()
         connect(m_aetherialStrip, &AetherialAudioStrip::stageEnabledChanged,
                 this, &MainWindow::onTxChainStageEnabledChanged);
 
-        // PUDU monitor record / play — same toggle logic as the docked
-        // ClientChainApplet.
+        // PUDU monitor record / play — the same clicks as the docked
+        // ClientChainApplet's.
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorRecordClicked,
-                this, [this]() {
-            if (m_finalMonitor->isRecording()) {
-                m_finalMonitor->stopRecording();
-            } else {
-                if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-                m_finalMonitor->startRecording();
-            }
-        });
+                m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorPlayClicked,
-                this, [this]() {
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            else                            m_finalMonitor->startPlayback();
-        });
-        // Seed the strip with the monitor's current state.
-        m_aetherialStrip->setMonitorRecording(m_finalMonitor->isRecording());
-        m_aetherialStrip->setMonitorPlaying(m_finalMonitor->isPlaying());
-        m_aetherialStrip->setMonitorHasRecording(m_finalMonitor->hasRecording());
+                m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorOnAirClicked,
+                m_onAirMonitor.get(), &OnAirMonitor::setOnAir);
+        // The receiver is not kept waiting behind a closed window.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
+        refreshMonitorButtons();
         // Seed the chain's MIC-ready + TX-active indicators (reuse the
         // tx alias declared above for the EQ cutoff seeding).
         const bool ready = txMicChainReady();

@@ -304,6 +304,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     });
     m_monRecBtn  = pair.at(0);
     m_monPlayBtn = pair.at(1);
+    // Its own row: three labels do not fit the column.
+    m_monOnAirBtn = m_tabs->addFooterToggle(tr("ON AIR"), QStringLiteral("aetherTxMonitorOnAir"), QString());
     // The short labels fit the row; the spoken names stay whole words
     // (#4896).
     m_monRecBtn->setAccessibleName(tr("Record"));
@@ -323,6 +325,12 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         askOnly(m_monPlayBtn);
         emit monitorPlayClicked();
     });
+    connect(m_monOnAirBtn, &QPushButton::clicked, this, [this, askOnly](bool on) {
+        askOnly(m_monOnAirBtn);
+        emit monitorOnAirClicked(on);
+    });
+    m_monOnAirBtn->setAccessibleName(tr("On air"));
+    setMonitorOnAir(false, false, false, false);
     // Nothing recorded yet, and why PLAY is greyed out has to reach the
     // accessible channel too, not just the tooltip (#4896).
     setMonitorHasRecording(false);
@@ -645,6 +653,35 @@ void AetherialAudioStrip::setMonitorHasRecording(bool has)
                  "Use REC first."));
 }
 
+void AetherialAudioStrip::setMonitorOnAir(bool available, bool on, bool waiting, bool ready)
+{
+    if (!m_monOnAirBtn) return;
+    const QSignalBlocker block(m_monOnAirBtn);
+    m_monOnAirBtn->setChecked(on);
+    m_monOnAirBtn->setEnabled(available);
+    const QString what = available
+        ? tr("Record and play what the radio puts out, heard on the sampler input.")
+        : tr("This radio cannot hear its own transmitter.");
+    m_monOnAirBtn->setToolTip(what);
+    m_monOnAirBtn->setAccessibleDescription(what);
+
+    m_monRecBtn->setText(!waiting ? tr("REC") : ready ? tr("KEY UP") : tr("WAIT"));
+    const QString rec = waiting
+        ? (ready ? tr("Transmit to start the recording. Click to cancel.")
+                 : tr("Setting up the sampler input. Click to cancel."))
+        : on ? tr("Record your next transmission, up to 30 s. It starts when you "
+                  "transmit and plays when you stop. REC does not key the radio.")
+             : tr("Record up to 30 s of processed transmit audio (MIC must be set "
+                  "to PC and DAX off). Click again to stop; playback starts by "
+                  "itself.");
+    m_monRecBtn->setToolTip(rec);
+    if (m_monRecBtn->accessibleDescription() != rec) {
+        m_monRecBtn->setAccessibleDescription(rec);
+        QAccessibleEvent event(m_monRecBtn, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
 void AetherialAudioStrip::setMicInputReady(bool ready)
 {
     if (m_micReady == ready) return;
@@ -703,6 +740,7 @@ void AetherialAudioStrip::hideEvent(QHideEvent* ev)
     s.setValue("AetherialStripVisible", "False");
     s.save();
     CanonWindow::hideEvent(ev);
+    emit stripHidden();
 }
 
 // ──────────────────────────────────────────────────────────────────

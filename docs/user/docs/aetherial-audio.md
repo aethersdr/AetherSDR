@@ -169,6 +169,30 @@ quiet countryside" covers most sounds.
 Each recording is also written to `pudu_monitor.wav` in the system temporary
 folder, overwritten every time, so you can inspect it in an audio editor.
 
+#### ON AIR: hear what the radio puts out
+
+**ON AIR** records your signal after the radio and amplifier, through the
+sampler input. It needs a radio that can hear its own transmitter; see
+[TX Linearity Check](./tx-linearity-check.md) for the input.
+
+1. Choose the sampler input on the **Linearity** tab, if you have not yet.
+2. Turn on **ON AIR** and press **REC**. The button shows **KEY UP** when it is
+   ready.
+3. Transmit and talk. **REC** does not key the radio; click it to cancel.
+4. Stop transmitting. The recording plays by itself.
+
+Both versions of the same words are kept. Turn **ON AIR** off and on, also
+during playback, to compare what AetherTX sent with what went out. They play
+equally loud. On-air audio passes through a plain receiver without automatic
+gain or noise reduction.
+
+It works in SSB, AM, FM and digital modes, not in CW. Receive audio may be
+muted from **REC** until the recording ends, as on the Linearity tab. Nothing
+plays while you transmit. If a message says the sampler was too strong, reduce
+its level: the distortion you hear is the receiver's.
+
+The on-air version is also written to `pudu_monitor_on_air.wav`.
+
 ### BYPASS
 
 **BYPASS** switches every transmit stage off at once, including RN2 and AetherVoice, so the

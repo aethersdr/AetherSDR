@@ -13301,6 +13301,21 @@ target_link_libraries(tx_linearity_live_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_linearity_live_test COMMAND tx_linearity_live_test)
 set_tests_properties(tx_linearity_live_test PROPERTIES TIMEOUT 120)
 
+# What the sampler's IQ sounds like, by mode.
+add_executable(on_air_recorder_test tests/on_air_recorder_test.cpp)
+target_include_directories(on_air_recorder_test PRIVATE src)
+target_link_libraries(on_air_recorder_test PRIVATE aethercore)
+add_test(NAME on_air_recorder_test COMMAND on_air_recorder_test)
+set_tests_properties(on_air_recorder_test PROPERTIES TIMEOUT 60)
+
+# REC and PLAY around a transmission: it waits for the operator, never keys, and
+# plays nothing while they transmit.
+add_executable(on_air_monitor_test tests/on_air_monitor_test.cpp)
+target_include_directories(on_air_monitor_test PRIVATE src tests)
+target_link_libraries(on_air_monitor_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME on_air_monitor_test COMMAND on_air_monitor_test)
+set_tests_properties(on_air_monitor_test PROPERTIES TIMEOUT 60)
+
 # The linearity check through RadioModel, the DAX IQ path and TxController:
 # feedback to figures, the interlocks, and that live mode never keys.
 add_executable(tx_linearity_model_test tests/tx_linearity_model_test.cpp)
@@ -14578,6 +14593,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_linearity_panel_test
     tx_linearity_picture_test
     tx_linearity_model_test
+    on_air_monitor_test
     tx_linearity_settings_test
     status_bar_clock_test
     spot_feed_silence_test

@@ -94,7 +94,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_monitor.setFullScale(kIqFullScale);
     connect(&m_monitor, &txlin::LiveMonitor::snapshotReady, this,
             [this](const txlin::LiveMonitor::SnapshotPtr& snapshot) {
-                if (!active()) {
+                if (m_views.isEmpty()) {
                     return;   // queued before the last view closed
                 }
                 const QString blocked = liveUnavailable();
@@ -345,11 +345,11 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
                                      [this, view] { setViewVisible(view, false); }));
     } else {
         disconnect(m_views.take(view));
-        if (!active() || view == m_runView) {
+        if (m_views.isEmpty() || view == m_runView) {
             // The Stop button is gone with the view.
             m_controller.stopRun(txlin::AbortReason::OperatorStop);
         }
-        if (!active()) {
+        if (m_views.isEmpty()) {
             finishRun();
         }
     }
@@ -392,7 +392,7 @@ void TxLinearityModel::updateActivity()
                     tr("Paused"));
     }
     // Live pauses during the test; both use the same feedback.
-    m_monitor.setRunning(active() && !m_controller.running());
+    m_monitor.setRunning(!m_views.isEmpty() && !m_controller.running());
     updateLiveConfig();
     updateKeyed();
 }
@@ -404,6 +404,50 @@ void TxLinearityModel::updateKeyed()
     const bool keyed = m_radio.txOwnedByUs() && !tx.isTuning()
         && (tx.isTransmitting() || m_radio.isRadioTransmitting());
     m_monitor.setKeyed(keyed);
+    // The end of a tune is reported before the end of its transmission.
+    m_tuneOnAir = tx.isTuning() || (m_tuneOnAir && (tx.isTransmitting() || m_radio.isRadioTransmitting()));
+    const bool voice = keyed && !m_tuneOnAir;
+    if (std::exchange(m_voiceKeyed, voice) != voice) {
+        emit voiceKeyedChanged(voice);
+    }
+}
+
+void TxLinearityModel::holdForTake(bool on)
+{
+    if (on == m_heldForTake) {
+        return;
+    }
+    if (on && !m_target && m_awaitedInput.isEmpty()) {
+        m_feedbackTried = false;   // the operator asks for it now
+    }
+    m_heldForTake = on;
+    updateActivity();
+}
+
+QString TxLinearityModel::takeProblem() const
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (m_feedback.state == FeedbackState::Unsupported) {
+        return m_feedback.text;
+    }
+    if (!slice) {
+        return tr("Choose a transmit slice");
+    }
+    if (isCwMode(slice->mode())) {
+        return tr("CW cannot be recorded on air");
+    }
+    if (m_controller.running()) {
+        return tr("Stop the two-tone test first");
+    }
+    if (m_feedback.state == FeedbackState::NotSetUp) {
+        if (isFreeingAny()) {
+            return {};   // starts as soon as the radio frees the channel
+        }
+        return m_radio.isRadioTransmitting() ? tr("Stop transmitting, then press REC")
+            : m_feedback.text == kChooseInput() || m_feedback.text == tr("Paused")
+                ? tr("Choose a sampler input on the Linearity tab") : m_feedback.text;
+    }
+    return m_feedbackPan && !passband() ? tr("Center the panadapter on your frequency") : QString();
 }
 
 // ── Live ───────────────────────────────────────────────────────────────────
@@ -1059,6 +1103,7 @@ void TxLinearityModel::makeLease()
     connect(m_lease.get(), &DaxIqChannelLease::iqSamples, this, &TxLinearityModel::onFeedbackIq);
     connect(m_lease.get(), &DaxIqChannelLease::iqGap, this, [this] {
         m_monitor.noteGap();
+        m_take.gap();
         if (m_capture) {
             m_capture->noteGap();
         }
@@ -1163,6 +1208,13 @@ void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
         updateLiveConfig();
     }
     m_monitor.submitIq(iq, rate);
+    if (m_take.recording()) {
+        std::optional<txlin::OnAirRecorder::Signal> signal;
+        if (const auto pass = passband()) {
+            signal = {*pass, double(m_radio.txSlice()->fmDeviation())};
+        }
+        m_take.feed({iq.constData(), std::size_t(iq.size())}, rate, kIqFullScale, epochMs(), signal);
+    }
     if (m_capture) {
         m_capture->feed({iq.constData(), std::size_t(iq.size())}, double(rate));
     }
@@ -1300,7 +1352,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     if (m_feedback.state != FeedbackState::Connected || !m_feedbackPan) {
         return refuse(tr("No feedback yet"));
     }
-    if (!active()) {
+    if (m_views.isEmpty()) {
         return refuse(tr("Open the Linearity tab first"));
     }
 
@@ -1550,7 +1602,7 @@ TxLinearityRun::Setup TxLinearityModel::setup() const
 void TxLinearityModel::recordRun(RunSlot slot)
 {
     finishRun();
-    if (!active()) {
+    if (m_views.isEmpty()) {
         return;
     }
     m_recording = {};

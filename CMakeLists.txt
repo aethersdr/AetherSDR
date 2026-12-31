@@ -1049,6 +1049,7 @@ set(CORE_SOURCES
     src/core/txlinearity/IqStreamCapture.cpp
     src/core/txlinearity/LiveAnalyzer.cpp
     src/core/txlinearity/LiveMonitor.cpp
+    src/core/txlinearity/OnAirRecorder.cpp
     src/core/txlinearity/TxLinearityController.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
@@ -1447,6 +1448,7 @@ set(MODEL_SOURCES
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
     src/models/TxLinearityModel.cpp
+    src/models/OnAirMonitor.cpp
     src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp

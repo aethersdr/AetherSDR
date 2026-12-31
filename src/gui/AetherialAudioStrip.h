@@ -76,7 +76,10 @@ public:
     void setMonitorRecording(bool on);
     void setMonitorPlaying(bool on);
     void setMonitorHasRecording(bool has);
-
+    // ON AIR: REC waits for the operator's transmission and records what the
+    // radio puts out; PLAY plays that version. `waiting` for it now, `ready`
+    // when they may key.
+    void setMonitorOnAir(bool available, bool on, bool waiting, bool ready);
 
     // MIC goes green when the PC mic is selected and DAX is off (i.e. this
     // chain is actually in the TX signal path).  TX lights while the user is
@@ -112,6 +115,8 @@ signals:
     // ClientChainApplet::monitorRecordClicked / monitorPlayClicked.
     void monitorRecordClicked();
     void monitorPlayClicked();
+    void monitorOnAirClicked(bool on);
+    void stripHidden();
 
 
     // Raised from setStageEnabled(), which the stage column's per-row
@@ -129,11 +134,12 @@ protected:
 private:
     void refreshIndicators();
 
-    // The REC / PLAY pair on one row at the foot of the stage column, above
+    // REC and PLAY on one row, ON AIR under them, at the foot of the stage column, above
     // BYPASS. Owned by the StageTabBar; lit by MainWindow through the
     // setMonitor* setters.
     QPushButton* m_monRecBtn{nullptr};
     QPushButton* m_monPlayBtn{nullptr};
+    QPushButton* m_monOnAirBtn{nullptr};
 
     QLabel* m_micDot{nullptr};
     QLabel* m_pcAudioNotice{nullptr};

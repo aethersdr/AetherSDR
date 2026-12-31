@@ -2,6 +2,7 @@
 
 #include "core/txlinearity/IqStreamCapture.h"
 #include "core/txlinearity/LiveMonitor.h"
+#include "core/txlinearity/OnAirRecorder.h"
 #include "core/txlinearity/ReferenceLimits.h"
 #include "core/txlinearity/TxLinearityController.h"
 #include "models/TxLinearityRun.h"
@@ -110,7 +111,7 @@ public:
 
     // Nothing is computed and no radio stream is held unless a view is visible.
     void setViewVisible(QObject* view, bool visible);
-    [[nodiscard]] bool active() const { return !m_views.isEmpty(); }
+    [[nodiscard]] bool active() const { return !m_views.isEmpty() || m_heldForTake; }
 
     [[nodiscard]] const txlin::LiveSnapshot& live() const { return *m_live; }
     [[nodiscard]] const Feedback& feedback() const { return m_feedback; }
@@ -164,6 +165,19 @@ public:
     [[nodiscard]] TxLinearityRun::Setup setup() const;
     void setChainProvider(std::function<QStringList()> provider) { m_chain = std::move(provider); }
 
+    // ── Listening to a transmission (OnAirMonitor) ─────────────────────────
+    // Holds the feedback without a view, on the operator's sampler input.
+    // Nothing is measured for it, and it keeps neither a test nor a run going.
+    void holdForTake(bool on);
+    // Why a take cannot be made, or empty: also while the feedback starts.
+    [[nodiscard]] QString takeProblem() const;
+    // The operator transmits their own signal, not a tune carrier or a test.
+    [[nodiscard]] bool voiceKeyed() const { return m_voiceKeyed; }
+    void beginTake() { m_take.start(epochMs()); }
+    // The transmission is over; what is still on its way belongs to it.
+    void endTake() { m_take.end(epochMs()); }
+    [[nodiscard]] txlin::OnAirTake finishTake(std::span<const std::int16_t> chain) { return m_take.finish(chain); }
+
     // ── Output power ───────────────────────────────────────────────────────
     enum class PowerSource { Radio, Amplifier, Lp100a };
     struct PowerReading {
@@ -192,6 +206,7 @@ signals:
     void feedbackChanged();
     void diagnosticChanged();
     void runsChanged();
+    void voiceKeyedChanged(bool keyed);
 
 private:
     struct FeedbackTarget {
@@ -252,6 +267,11 @@ private:
     const BandPlanManager* m_bandPlan{nullptr};
     std::function<qint64()> m_clock;
     QHash<QObject*, QMetaObject::Connection> m_views;
+
+    bool m_heldForTake{false};
+    bool m_voiceKeyed{false};
+    bool m_tuneOnAir{false};
+    txlin::OnAirRecorder m_take;
 
     txlin::LiveMonitor m_monitor;
     std::shared_ptr<const txlin::LiveSnapshot> m_live;
