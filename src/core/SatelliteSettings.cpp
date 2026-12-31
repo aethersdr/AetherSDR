@@ -39,15 +39,19 @@ void SatelliteSettings::setMinElevation(int degrees)
     writeObj(obj);
 }
 
+// The field is named "locator" because that is a name the log and settings
+// redaction rules know (LogRedactionPolicy.h): the position, as a locator or
+// as coordinates, is then masked in a support bundle's settings dump. A name
+// they do not know would leave it readable there.
 QString SatelliteSettings::station()
 {
-    return readObj().value(QStringLiteral("station")).toString().left(kMaxStationLength);
+    return readObj().value(QStringLiteral("locator")).toString().left(kMaxStationLength);
 }
 
 void SatelliteSettings::setStation(const QString& text)
 {
     QJsonObject obj = readObj();
-    obj.insert(QStringLiteral("station"), text.trimmed().left(kMaxStationLength));
+    obj.insert(QStringLiteral("locator"), text.trimmed().left(kMaxStationLength));
     writeObj(obj);
 }
 

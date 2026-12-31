@@ -48,6 +48,9 @@ public:
     static constexpr int kOutOfDateNames = 4;   // named in the status line; the rest are counted
     void updateDisplay(const QDateTime& now);
     void onTick(const QDateTime& now);
+    // Why the user's own satellites.json was not used; empty when it was, or
+    // when there is none. Shown, because a file with a mistake is ignored whole.
+    void setListError(const QString& error);
     QDateTime workedOutAt() const { return m_workedOutAt; }
     SatelliteElementsStore& store() { return m_store; }
     // Pure: is something last done at `last` to be done again at `now`? Yes
@@ -94,6 +97,7 @@ private:
     QDateTime m_fetchCheckedAt;
     QString m_problem;              // why there is no list
     QString m_stationProblem;       // what is wrong with the position as typed
+    QString m_listError;            // why the user's satellites.json was not used
     QStringList m_refusedHosts;     // as of the last refresh
     std::optional<SatPassList> m_list;
     std::optional<PassId> m_chosen; // not set = follow whichever is next

@@ -32,9 +32,9 @@ it works with no radio connected.
 
 ## Setup
 
-1. Right-click the applet button bar, choose **Customize Button Bar**, and
-   move **SAT** (in the *Station* group) into the active list. Then press
-   **SAT**.
+1. Open the applet drawer with the **▼** button and press **SAT**. To move
+   it into the top row, right-click the bar and choose **Customize Button
+   Bar**.
 2. The applet opens on its settings. In the position box, type your locator
    (for example `FM19la`) or your latitude and longitude in decimal degrees
    (for example `39.12, -76.54`), and press **Enter**.
@@ -112,8 +112,10 @@ decimal numbers separated by a comma, with south and west negative.
 
 ### The applet says "No orbit elements yet"
 
-Orbit data has not been fetched. Check the internet connection and leave the
-applet open: it asks again after 30 minutes.
+Orbit data has not been fetched. After a fetch that failed, the applet says
+why in its place, for example **Could not fetch orbit elements from …**.
+Check the internet connection and leave the applet open: it asks again after
+30 minutes.
 
 ### The applet says "Orbit data is … days old"
 
@@ -157,6 +159,13 @@ by itself.
 If the applet names it under **Not shown**, see the two entries above.
 Otherwise it isn't in the list: add it to your own `satellites.json` as
 described above.
+
+### The applet says "Your satellites.json was not used"
+
+The file has a mistake, such as a missing comma, an entry with no `key`, or
+the same `key` twice. A file with a mistake is ignored as a whole, so none
+of your entries is in the list. The message gives the reason. Correct the
+file, then close the applet and open it again.
 
 ## See also
 

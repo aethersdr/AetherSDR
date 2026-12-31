@@ -411,14 +411,21 @@ void SatelliteApplet::start(const QDateTime& now)
         QString listError;
         m_local.setList(m_store.list(&listError));
         m_local.setElements(m_store.elements());
-        if (!listError.isEmpty()) {
+        if (!listError.isEmpty() && listError != m_listError) {
             qCWarning(lcDevices).noquote() << "SAT applet: your satellites.json was not used:" << listError;
         }
+        m_listError = listError;
         m_store.refreshIfDue(now);
         m_fetchCheckedAt = now;
     }
     applyStation();
     refresh(now);
+}
+
+void SatelliteApplet::setListError(const QString& error)
+{
+    m_listError = error;
+    updateDisplay(QDateTime::currentDateTimeUtc());
 }
 
 void SatelliteApplet::refresh(const QDateTime& now)
@@ -626,11 +633,23 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
         lines << m_stationProblem;
     }
     if (!m_problem.isEmpty()) {
-        QString why = m_store.busy() ? tr("Fetching orbit elements") : m_problem;
-        if (!m_store.busy() && !m_store.lastError().isEmpty() && m_local.newestEpoch().isNull()) {
-            why = m_store.lastError();
+        // How the fetch stands, when that is why there is nothing to show.
+        QString fetch;
+        if (m_store.busy()) {
+            fetch = tr("Fetching orbit elements");
+        } else if (!m_store.lastError().isEmpty() && m_local.newestEpoch().isNull()) {
+            fetch = m_store.lastError();
         }
-        lines << why;
+        if (!m_radioStation && !SatelliteLocal::parseStation(m_typedStation)) {
+            // A position is needed whatever the fetch does: a failed fetch
+            // must not hide the request for one.
+            lines << m_problem;
+            if (!fetch.isEmpty()) {
+                lines << fetch;
+            }
+        } else {
+            lines << (fetch.isEmpty() ? m_problem : fetch);
+        }
     } else if (m_list && !m_list->outOfDate.isEmpty() && m_list->passes.isEmpty()) {
         // Every satellite's elements are too old (or dated ahead of the
         // clock) to give a pass or a frequency that could be trusted.
@@ -656,6 +675,9 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
         if (m_local.overLimit() > 0) {
             lines << tr("Only the first %1 satellites in the list are used").arg(SatelliteLocal::kMaxSatellites);
         }
+    }
+    if (!m_listError.isEmpty()) {
+        lines << tr("Your satellites.json was not used: %1").arg(m_listError);
     }
     for (const QString& host : m_refusedHosts) {
         lines << tr("%1 refused the request for orbit data, so it is not asked again. "

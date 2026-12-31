@@ -5,6 +5,7 @@
 
 #include "core/AppSettings.h"
 #include "core/SatelliteSettings.h"
+#include "core/SettingsSanitizer.h"
 #include "gui/SatelliteApplet.h"
 
 #include <QApplication>
@@ -253,7 +254,7 @@ void testStation()
     check("a four-character locator is enough for a pass list", text(a, "satelliteName") != "<hidden>", typedFirst);
     check("it is kept in the feature's own settings object, not a loose key",
           SatelliteSettings::station() == "FN20"
-              && AppSettings::instance().value("Satellite", QString()).toString().contains("\"station\":\"FN20\"")
+              && AppSettings::instance().value("Satellite", QString()).toString().contains("\"locator\":\"FN20\"")
               && AppSettings::instance().value("Satellite", QString()).toString().contains("\"version\":1"),
           AppSettings::instance().value("Satellite", QString()).toString());
 
@@ -323,6 +324,26 @@ void testStation()
         b.applyList(some, now);
         check("the out-of-date list uses the names the boxes use",
               text(b, "satelliteStatus").contains("orbit data out of date: Example One"), text(b, "satelliteStatus"));
+    }
+
+    {
+        // The settings dump goes into a support bundle that is attached to a
+        // public issue. The position must not be readable in it.
+        const QString withLocator = SettingsSanitizer::dump();
+        SatelliteSettings::setStation("39.1234, -76.5678");
+        const QString withPair = SettingsSanitizer::dump();
+        SatelliteSettings::setStation("FN20");
+        check("the settings dump keeps the Satellite row but not the locator",
+              withLocator.contains("Satellite") && !withLocator.contains("FN20"));
+        check("nor a latitude and longitude",
+              withPair.contains("Satellite") && !withPair.contains("39.1234") && !withPair.contains("76.5678"));
+
+        a.setListError("line 3: a comma is missing");
+        check("a mistake in the user's satellites.json is shown, since the file is ignored whole",
+              text(a, "satelliteStatus").contains("Your satellites.json was not used: line 3: a comma is missing"),
+              text(a, "satelliteStatus"));
+        a.setListError(QString());
+        check("and goes when the file is right", !text(a, "satelliteStatus").contains("satellites.json"));
     }
 
     SatelliteApplet again;
