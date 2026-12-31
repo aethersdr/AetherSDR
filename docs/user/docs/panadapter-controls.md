@@ -380,7 +380,7 @@ The 3D view is not part of the history: it always shows the live signal, also wh
 | Control | What it does |
 |---------|-------------|
 | **Background: Choose…** | Pick a background image. The picker can show small icons or thumbnails. |
-| **Clear** | Back to the theme's default background. |
+| **Clear** | Back to the default background, which is the same in every theme. |
 | **Off** | No background image. |
 | **Silk Wave** | Use the built-in Canon Light Silk Wave background. It stays when you change theme. |
 | **BG Opacity** | 0–100, default 80. |

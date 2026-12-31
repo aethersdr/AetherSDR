@@ -2409,7 +2409,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         clearBtn->setObjectName("displayBgClearBtn");
         clearBtn->setFixedHeight(18);
         clearBtn->setStyleSheet(btnStyle);
-        clearBtn->setToolTip("Revert to the theme's default background.");
+        clearBtn->setToolTip("Revert to the default background.");
         connect(clearBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageCleared();
         });

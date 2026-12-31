@@ -5682,11 +5682,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     });
     connect(menu, &SpectrumOverlayMenu::backgroundImageCleared,
             this, [sw] {
-        const bool is2027 = ThemeManager::instance().value(
-            QStringLiteral("style.chrome")) == QLatin1String("2027");
-        const QString defaultBg = is2027
-            ? QStringLiteral(":/bg-2027.jpg")
-            : QStringLiteral(":/bg-default.jpg");
+        const QString defaultBg = QString::fromLatin1(SpectrumWidget::kDefaultBackground);
         sw->setBackgroundImage(defaultBg);
         auto& s = AppSettings::instance();
         s.setValue(sw->settingsKey("BackgroundImage"), defaultBg);
@@ -5765,11 +5761,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
         sw->setShowGrid(true);
-        const bool is2027 = ThemeManager::instance().value(
-            QStringLiteral("style.chrome")) == QLatin1String("2027");
-        const QString defaultBg = is2027
-            ? QStringLiteral(":/bg-2027.jpg")
-            : QStringLiteral(":/bg-default.jpg");
+        const QString defaultBg = QString::fromLatin1(SpectrumWidget::kDefaultBackground);
         sw->setBackgroundImage(defaultBg);
         sw->setBackgroundOpacity(80);
         sw->setBackgroundFillColor(QColor(0x0a, 0x0a, 0x14));

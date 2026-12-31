@@ -740,20 +740,6 @@ static QImage coverCrop(const QImage& image, const QSize& targetSize)
     return expanded.copy(cx, cy, targetSize.width(), targetSize.height());
 }
 
-static bool isBundledDefaultBackground(const QString& path)
-{
-    return path == QLatin1String(":/bg-default.jpg")
-        || path == QLatin1String(":/bg-2027.jpg");
-}
-
-static QString activeBundledDefaultBackground(const QWidget* scope)
-{
-    const bool is2027 = ThemeManager::instance().value(
-        scope, QStringLiteral("style.chrome")) == QLatin1String("2027");
-    return is2027 ? QStringLiteral(":/bg-2027.jpg")
-                  : QStringLiteral(":/bg-default.jpg");
-}
-
 static QImage decodeBackgroundImage(const QByteArray& encoded)
 {
     QBuffer buffer;
@@ -2719,12 +2705,6 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         m_wfTimeMarkerAtlasDirty = true;
         rebuildWfStopsCacheFromTheme();
         recolorWaterfallViewport();
-        if (isBundledDefaultBackground(m_bgImagePath)) {
-            const QString wanted = activeBundledDefaultBackground(this);
-            if (wanted != m_bgImagePath) {
-                setBackgroundImage(wanted);
-            }
-        }
         markOverlayDirty("theme");
         update();
     });
@@ -2988,11 +2968,9 @@ void SpectrumWidget::loadSettings()
     m_extendedTnf = DisplaySettings::extendedTnf();
     m_threeDSliceDepth = DisplaySettings::threeDSliceDepth();
 
-    // Background image — bundled default follows the active theme (Canon Light
-    // Minimal on AetherSDR 2027, legacy logo on AetherSDR 2026); "none" = explicitly cleared.
-    // Custom user paths and explicit overrides are always preserved untouched.
-    const QString defaultBgPath = activeBundledDefaultBackground(this);
-    QString bgPath = s.value(settingsKey("BackgroundImage"), defaultBgPath).toString();
+    // Background image: the bundled default on every theme until the operator
+    // picks one; "none" = explicitly cleared.
+    QString bgPath = s.value(settingsKey("BackgroundImage"), kDefaultBackground).toString();
     if (bgPath != "none" && !bgPath.isEmpty())
         setBackgroundImage(bgPath);
     m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), "80").toInt();
@@ -13238,8 +13216,9 @@ const QImage& SpectrumWidget::scaledBackground(const QSize& size)
 
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
-    const QString resolved = isBundledDefaultBackground(path)
-        ? activeBundledDefaultBackground(this)
+    // Clear and Reset saved the old default's path, so it is not an operator's pick.
+    const QString resolved = path == QLatin1String(":/bg-default.jpg")
+        ? QString::fromLatin1(kDefaultBackground)
         : path;
     m_bgImagePath = resolved;
     m_bgImageData.clear();
