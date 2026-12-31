@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QWidget>
 
@@ -78,6 +79,7 @@ private:
     QComboBox* m_outputChoice{nullptr};
     QComboBox* m_feedbackChoice{nullptr};
     QTimer* m_powerTimer{nullptr};
+    QElapsedTimer m_clockAge;
     QTimer* m_reportTimer{nullptr};
     QTimer* m_noticeTimer{nullptr};
     QPointer<TxLinearityReportDialog> m_reportDialog;

@@ -20,6 +20,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QScreen>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -125,7 +126,7 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     m_compact = compact;
 
     m_powerTimer = new QTimer(this);
-    m_powerTimer->setInterval(50);
+    m_powerTimer->setTimerType(Qt::PreciseTimer);
     connect(m_powerTimer, &QTimer::timeout, this, &TxLinearityPanel::updatePower);
     m_reportTimer = new QTimer(this);
     m_reportTimer->setInterval(1000);
@@ -276,6 +277,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     m_powerChoice = choice(power, tr("Power"), QStringLiteral("txLinearityPowerChoice"), 0);
     m_powerChoice->setAccessibleName(tr("Power measured by"));
     m_powerChoice->addItems({tr("Radio"), tr("Amp"), tr("LP-100A")});   // in the order of PowerSource
+    m_powerBar->setFixedHeight(m_powerChoice->sizeHint().height());
     power->addWidget(m_powerBar, 1);
     col->addLayout(power);
     // Where the radio transmits, and where its sample comes back in.
@@ -372,7 +374,9 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
     updateTest();
     updatePower();
     updateRuns();
-    m_powerTimer->start();
+    // A frame of the power bar.
+    const double rate = screen() ? screen()->refreshRate() : 60.0;
+    m_powerTimer->start(std::clamp(int(1000.0 / std::max(rate, 1.0)), 7, 16));
 }
 
 // The applet column gives a widget its minimum height, and wrapped text needs
@@ -505,7 +509,8 @@ void TxLinearityPanel::updatePower()
         : source == Source::Radio   ? tr("No radio")
         : source == Source::Lp100a  ? tr("No LP-100A")
                                     : tr("No amp"));
-    if (m_model->recordingRun()) {
+    if (m_model->recordingRun() && (!m_clockAge.isValid() || m_clockAge.elapsed() >= 100)) {
+        m_clockAge.start();
         updateRuns();   // the clock
     }
 }

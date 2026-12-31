@@ -168,7 +168,8 @@ public:
     enum class PowerSource { Radio, Amplifier, Lp100a };
     struct PowerReading {
         bool connected{false};
-        std::optional<double> watts;   // none: nothing current
+        std::optional<double> watts;   // steady enough to read; none: nothing current
+        double nowWatts{0.0};          // the newest sample as it came
         double peakWatts{0.0};         // of this reading
         double fullScaleWatts{0.0};
     };

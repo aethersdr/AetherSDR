@@ -146,6 +146,38 @@ int main(int argc, char** argv)
     refresh();
     check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
     save(page, "power-lp100a");
+    check(bar->height() == source->height()
+              && bar->mapTo(&page, QPoint()).y() == source->mapTo(&page, QPoint()).y(), "the bar lines up with the list beside it");
+    {
+        // Up and down through every value in between, quickly, and not past it.
+        TxPowerBar meter;
+        meter.resize(500, 24);
+        TxLinearityModel::PowerReading reading{true, 100.0, 100.0, 100.0, 100.0};
+        meter.setReading(reading, {});
+        check(meter.pillCount() > 200 && meter.lit() < 0.1, "a reading doesn't make the row jump");
+        const auto runs = [&meter](double to) {
+            bool smooth = true;
+            const double way = std::abs(to - meter.lit());
+            const bool up = to > meter.lit();
+            for (int ms = 0; ms < 250; ms += 8) {
+                const double was = meter.lit();
+                meter.advance(8.0);
+                const double step = up ? meter.lit() - was : was - meter.lit();
+                smooth = smooth && step >= 0.0 && step < 0.15 * way && (up ? meter.lit() <= to : meter.lit() >= to);
+                if (ms == 120) {
+                    smooth = smooth && std::abs(meter.lit() - to) < 0.1 * way;
+                }
+            }
+            return smooth && meter.lit() == to;
+        };
+        check(runs(meter.share(100.0)), "it runs up to it");
+        reading.nowWatts = 1.0;   // the steady figure has not followed yet
+        meter.setReading(reading, {});
+        check(runs(meter.share(1.0)) && meter.spokenState().startsWith(QLatin1String("100 watts")), "and down again");
+        reading.watts.reset();
+        meter.setReading(reading, QStringLiteral("No reading"));
+        check(runs(0.0) && meter.spokenState() == QLatin1String("No reading"), "no reading lights nothing");
+    }
 
     // The open list is AetherTX's own, and the keyboard works in it.
     page.activateWindow();

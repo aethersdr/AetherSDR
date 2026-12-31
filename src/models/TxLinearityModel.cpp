@@ -1761,6 +1761,7 @@ TxLinearityModel::PowerReading TxLinearityModel::power(PowerSource source) const
         out.fullScaleWatts = m_radio.transmitModel().maxPowerLevel();
         if (const auto watts = meters.fwdPowerIfLive(); watts && out.connected) {
             out.watts = *watts;
+            out.nowWatts = meters.fwdPowerInstant();
             out.peakWatts = std::max(*watts, meters.fwdPowerInstant());
         }
         return out;
@@ -1774,7 +1775,7 @@ TxLinearityModel::PowerReading TxLinearityModel::power(PowerSource source) const
         out.fullScaleWatts = std::max(out.fullScaleWatts, feed.fullScaleWatts);
         if (feed.watts && now - feed.atMs <= MeterModel::kTxMeterStaleMs) {
             out.watts = std::max(out.watts.value_or(0.0), *feed.watts);
-            out.peakWatts = *out.watts;
+            out.nowWatts = out.peakWatts = *out.watts;
         }
     }
     return out;

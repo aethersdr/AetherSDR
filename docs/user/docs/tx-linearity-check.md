@@ -146,7 +146,7 @@ Choose under **Power** which meter the bar follows. The choice is kept.
 | **Amp** | A connected amplifier's output, for example a Power Genius XL. If several are connected, the one that delivers the most |
 | **LP-100A** | A connected TelePost LP-100A wattmeter |
 
-The bar grows with the square root of the power, as on a wattmeter, so that a few watts still show. The gold mark is the peak of the last two seconds. If the source is not connected, or has not sent a reading for two seconds, the bar says so.
+The bar follows every reading of the meter; the watts beside it are steadier, so that you can read them. It grows with the square root of the power, as on a wattmeter, so that a few watts still show. The gold mark is the peak of the last two seconds. If the source is not connected, or has not sent a reading for two seconds, the bar says so.
 
 ### Modes
 
