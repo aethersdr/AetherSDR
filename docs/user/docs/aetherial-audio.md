@@ -307,6 +307,11 @@ readers announce the band number and parameter for each edit field.
 In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
 with its numeric readout at the end of the strip.
 
+On radios that use your computer for graphic EQ, the **EQ** applet controls
+the first eight bands of the corresponding AetherRX or AetherTX EQ. You can
+edit those bands or switch the EQ off while disconnected. The change takes
+effect on the computer immediately.
+
 Toolbar controls:
 
 <img src="/img/screens/aethertx-eq.png" width="720" alt="AetherTX window with EQ selected in the stage column. Ref:, Smoothing, Peak Hold and Reset controls run along the top, above a row of filter-shape buttons. The main area plots the live microphone spectrum with ten band handles on a flat line, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges marked, and the band frequencies and gains listed beneath. An output level meter runs along the bottom." />
@@ -353,6 +358,11 @@ effect when you turn **PROC** on, also after the radio reconnects. Turning
 **PROC** off and on again, or switching the compressor here, keeps your own
 settings. A compressor you switch off here while the radio is disconnected stays
 off when it reconnects.
+
+If you use **PROC** on a Hermes-Lite 2 and then connect to a FlexRadio or a
+transmit-capable Icom, AetherSDR switches off the compressor that **PROC**
+controlled. The radio handles speech processing and your compressor settings
+stay available. If you enabled the compressor only in AetherTX, it stays on.
 
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the center, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 

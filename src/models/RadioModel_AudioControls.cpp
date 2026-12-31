@@ -1,4 +1,5 @@
 #include "RadioModel.h"
+#include "core/ClientEq.h"
 #include "core/LogManager.h"
 #include "core/backends/TransmitDelta.h"
 
@@ -303,6 +304,7 @@ bool RadioModel::suspendWsprProcessing(WsprProcessing& saved, const RadioControl
         if (!bypass.contains(feature) || !enabled) { return true; }
         const auto& revision = tx.m_controlIntentRevisions[static_cast<size_t>(field)];
         const quint64 expected = revision + 1;
+        const bool voxWasConfirmed = tx.voxStateConfirmed();
         saved.*member = expected;
         (tx.*setter)(false);
         if (!valid() || revision != expected) { return false; }
@@ -317,8 +319,11 @@ bool RadioModel::suspendWsprProcessing(WsprProcessing& saved, const RadioControl
         } else if (field == Tx::ExpanderEnabled) {
             rollback.compander = true;
         } else {
-            // A rejected VOX write gives no new confirmation from the radio.
+            // The optimistic setter clears confirmation. Any confirmation
+            // received during dispatch is newer than the saved state.
+            if (tx.voxStateConfirmed()) { return false; }
             tx.m_voxEnable = true;
+            tx.m_voxUnconfirmed = !voxWasConfirmed;
             emit tx.phoneStateChanged();
             return false;
         }
@@ -372,6 +377,41 @@ void RadioModel::restoreWsprProcessing(WsprProcessing saved, const RadioControlF
     if (saved.txEq && valid() && *saved.txEq == m_equalizerModel.txEnableIntentMark()) {
         m_equalizerModel.setTxEnabled(true);
     }
+}
+
+bool RadioModel::applyClientGraphicEq(GraphicEqRequest::Path path, ClientEq& eq) const
+{
+    using Path = GraphicEqRequest::Path;
+    // The selected backend retains its EQ paths across disconnects. Local
+    // sliders must still drive ClientEq, including on receive-only radios.
+    if (QThread::currentThread() != thread() || !m_backend
+        || (path != Path::Receive && path != Path::Transmit)
+        || backendCapabilities().ownsGraphicEq(path)) {
+        return false;
+    }
+    // ClientEq shares the first eight slots with the graphic EQ. Q 1.4
+    // spans one octave between adjacent centres. Keep flat bands active so
+    // returning a slider to zero also clears the previous gain.
+    static constexpr float kCentresHz[EqualizerModel::BandCount] = {
+        63.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f
+    };
+    const bool transmit = path == Path::Transmit;
+    for (int i = 0; i < EqualizerModel::BandCount; ++i) {
+        const auto band = static_cast<EqualizerModel::Band>(i);
+        const int gainDb = transmit ? m_equalizerModel.txBand(band) : m_equalizerModel.rxBand(band);
+        ClientEq::BandParams p;
+        p.freqHz = kCentresHz[i];
+        p.gainDb = static_cast<float>(gainDb);
+        p.q = 1.4f;
+        p.type = ClientEq::FilterType::Peak;
+        p.enabled = true;
+        eq.setBand(i, p);
+    }
+    if (eq.activeBandCount() < EqualizerModel::BandCount) {
+        eq.setActiveBandCount(EqualizerModel::BandCount);
+    }
+    eq.setEnabled(transmit ? m_equalizerModel.txEnabled() : m_equalizerModel.rxEnabled());
+    return true;
 }
 
 ReceiveDispatch RadioModel::requestGraphicEq(GraphicEqRequest request)

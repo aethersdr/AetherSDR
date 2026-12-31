@@ -83,20 +83,17 @@ int main()
                                         kNotOwned),
           "a plain Flex disconnect leaves the operator's Aetherial chain alone");
 
-    // The case the unwind exists for: graphic EQ moved on an HL2, then a Flex
-    // attaches in the same process. Every apply now returns early on the family
-    // check, but ClientEq still holds our eight peaking filters and is still
-    // enabled — the radio's hardware EQ and ours would both apply.
+    // A radio-side processor replaces a compressor claimed by HL2 PROC.
     check(hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kRadioControl,
                                        kOwned),
-          "a Flex attaching after an HL2 session takes our layout out of circuit");
+          "a radio processor takes over from HL2 PROC");
 
-    // Not on a Flex: nothing double-applies, so nothing is disabled. This is the
-    // ordinary HL2 disconnect, where the operator's bands must survive for the
-    // reconnect to restore them.
+    check(!hostVoiceChainUnwindRequired(kConnected, kRadioModulates,
+                                        kLocalControl, kOwned),
+          "a radio without a processor leaves the host compressor alone");
     check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates,
                                         kLocalControl, kOwned),
-          "an HL2 disconnect leaves the operator's bands in place for reconnect");
+          "a disconnect alone leaves the host compressor enabled");
 
     check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates,
                                          kRadioControl, kOwned),

@@ -1,6 +1,7 @@
 #include "FlexCommandTestSupport.h"
 // Socket-free production model/encoder and routing checks. No radio peer or TX.
 #include "TestSettingsProfile.h"
+#include "core/ClientEq.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -190,6 +191,7 @@ void sliceEncoding()
 class ConnectedBackend final : public FlexBackend {
 public:
     bool connected{true};
+    bool refuseVox{false};
     std::optional<RadioCapabilities> overrideCaps;
     bool isConnected() const override { return connected; }
     RadioCapabilities capabilities() const override
@@ -197,7 +199,111 @@ public:
         if (overrideCaps) { return *overrideCaps; }
         return FlexBackend::capabilities();
     }
+    ReceiveDispatch requestTransmitControl(const TransmitControlRequest& request,
+                                            TunePowerContext context) override
+    {
+        if (refuseVox && request.field == TransmitControlRequest::Field::VoxEnabled) {
+            return ReceiveDispatch::Unsupported;
+        }
+        return FlexBackend::requestTransmitControl(request, context);
+    }
 };
+
+void refusedBeaconVox()
+{
+    QStringList commands;
+    RadioModel radio;
+    auto owned = std::make_unique<ConnectedBackend>();
+    auto* backend = owned.get();
+    backend->setCommandSinkForTest([&](const QString& command) { commands << command; });
+    backend->overrideCaps = backend->capabilities();
+    using Processing = RadioCapabilities::WsprProcessingControl;
+    backend->overrideCaps->wsprProcessingControl = Processing{{Processing::Field::Vox}};
+    radio.setBackendForTest(std::move(owned), QStringLiteral("beacon-vox"));
+    auto& tx = radio.transmitModel();
+    const RadioControlFence current = [] { return true; };
+    const auto refuse = [&] {
+        commands.clear();
+        backend->refuseVox = true;
+        RadioModel::WsprProcessing saved;
+        const quint64 before = tx.voxIntentMark();
+        check(!radio.suspendWsprProcessing(saved, current) && !saved.vox
+                  && tx.voxIntentMark() == before + 1,
+              "a refused VOX bypass aborts preparation without owing a restore");
+        radio.restoreWsprProcessing(saved, current);
+        check(commands.isEmpty(), "a refused bypass never sends a compensating VOX enable");
+    };
+    tx.setVoxEnable(true);
+    refuse();
+    check(tx.voxEnable() && !tx.voxStateConfirmed(), "rollback keeps an optimistic VOX value unconfirmed");
+    TransmitDelta status;
+    status.voxEnable = true;
+    radio.applyBackendTransmitDeltaForTest(status);
+    check(tx.voxStateConfirmed(), "radio status confirms VOX before preparation");
+    refuse();
+    check(tx.voxEnable() && tx.voxStateConfirmed(), "rollback preserves the confirmed VOX setting");
+
+    const auto observer = QObject::connect(&tx, &TransmitModel::phoneStateChanged, &radio, [&] {
+        if (!tx.voxEnable() && !tx.voxStateConfirmed()) {
+            status.voxEnable = false;
+            radio.applyBackendTransmitDeltaForTest(status);
+        }
+    });
+    refuse();
+    QObject::disconnect(observer);
+    check(!tx.voxEnable() && tx.voxStateConfirmed(), "a newer VOX status supersedes rollback");
+}
+
+void offlineGraphicEq()
+{
+    using Path = GraphicEqRequest::Path;
+    ClientEq rx;
+    ClientEq tx;
+    RadioModel radio;
+    auto owned = std::make_unique<ConnectedBackend>();
+    auto* backend = owned.get();
+    backend->overrideCaps = RadioCapabilities{};
+    auto& caps = *backend->overrideCaps;
+    caps.canTransmit = false;
+    caps.hostModulates = false;
+    radio.setBackendForTest(std::move(owned), QStringLiteral("client-eq"));
+    auto& eq = radio.equalizerModel();
+    QObject::connect(&eq, &EqualizerModel::rxStateChanged, &radio, [&] {
+        (void)radio.applyClientGraphicEq(Path::Receive, rx);
+    });
+    QObject::connect(&eq, &EqualizerModel::txStateChanged, &radio, [&] {
+        (void)radio.applyClientGraphicEq(Path::Transmit, tx);
+    });
+    eq.setRxEnabled(true);
+    check(rx.isEnabled(), "the local RX EQ is active before disconnect");
+    backend->connected = false;
+    eq.setRxEnabled(false);
+    eq.setRxBand(EqualizerModel::B1k, -4);
+    check(!radio.isConnected() && !rx.isEnabled() && rx.band(EqualizerModel::B1k).gainDb == -4.0f,
+          "offline RX edits reach ClientEq even on a receive-only backend");
+    backend->connected = true;
+    check(!rx.isEnabled(), "reconnect needs no TX-capable host or further edit to bypass RX EQ");
+
+    backend->connected = false;
+    caps.hostModulates = true;
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Transmit}};
+    eq.setTxEnabled(true);
+    eq.setRxEnabled(true);
+    check(rx.isEnabled() && !tx.isEnabled(), "an offline radio-owned TX EQ leaves local RX available");
+    caps.hostModulates = false;
+    caps.canTransmit = true;
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Receive}};
+    eq.setRxEnabled(false);
+    eq.setTxBand(EqualizerModel::B63, 6);
+    check(rx.isEnabled() && tx.isEnabled() && tx.band(0).gainDb == 6.0f,
+          "an offline radio-owned RX EQ leaves local TX available");
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Receive, Path::Transmit}};
+    eq.setTxEnabled(false);
+    eq.setRxBand(EqualizerModel::B1k, 3);
+    check(tx.isEnabled() && rx.band(EqualizerModel::B1k).gainDb == -4.0f,
+          "an idle radio with both hardware paths cannot overwrite either client EQ");
+}
+
 void processingAndSpeedOwnership()
 {
     QStringList commands;
@@ -523,6 +629,8 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     transmitEncoding();
     sliceEncoding();
+    offlineGraphicEq();
+    refusedBeaconVox();
     processingAndSpeedOwnership();
     routingAndReentrancy();
     noOpReentrancy();

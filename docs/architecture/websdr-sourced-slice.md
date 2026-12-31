@@ -22,18 +22,14 @@ volume, same client DSP — as if it were "another antenna" on that slice. The
 compelling use case is an **RF-quiet remote ear on the frequency you're already
 watching** (kills local shack noise: SMPSUs, PLC, LED drivers).
 
-**The constraint that shapes everything:** a `SliceModel` today is *welded to
-the physical radio* and cannot be cheaply made virtual:
+**The core constraint** is that a Flex slice belongs to its radio session.
 
-- It is **only ever constructed** from a radio status frame —
-  [`RadioModel::handleSliceStatus()`](../../src/models/RadioModel.cpp), gated on
-  `in_use=1` + `RF_frequency`. There is no virtual/local/synthetic slice path
-  anywhere in the model.
-- Its **id is radio-assigned** (the app sends `slice create`, the radio returns
-  the index from its 0–7 pool).
-- **Every setter emits `commandReady` → the radio**
-  ([`SliceModel.cpp:41`](../../src/models/SliceModel.cpp#L41)) — frequency,
-  mode, filter, gain, antenna, NB/NR all leave as `slice set …`.
+- [`RadioModel::applySliceObservation()`](../../src/models/RadioModel_SliceObservations.cpp)
+  reconciles the slice with observations from the backend. The radio assigns
+  the slice ID.
+- [`SliceModel`](../../src/models/SliceModel.cpp) emits typed control requests
+  for operator changes such as antenna selection. `RadioModel` routes those
+  requests to the current backend. A WebSDR receiver needs its own controls.
 - A slice is **rendered as a flag on a Flex panadapter** at its frequency. A
   WebSDR feed has its *own* spectrum on its *own* band, which the Flex is not
   tuned to.
@@ -98,10 +94,9 @@ This is exclusive ("instead of the antenna"), which matches the antenna-menu UX
 
 ### 3.2 v2 — virtual WebSDR receiver (optional, later)
 
-A standalone `WebSdrReceiver` object — **not** a radio slice: created locally,
-synthetic id (use **negative ids** to never collide with the radio's 0–7 pool),
-never emits `commandReady`, owns its **own** mini-spectrum view, and routes
-audio through its own aux source. This lets a
+A standalone `WebSdrReceiver` uses a local negative ID, owns a mini-spectrum
+view and routes audio through its own aux source. Its controls never send
+requests to the radio's slice. This lets a
 radio slice and a WebSDR receiver play **simultaneously**, each with independent
 client-side gain/pan/mute. More work; defer until v1 proves the path.
 

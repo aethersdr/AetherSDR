@@ -87,6 +87,7 @@
 #include <QElapsedTimer>
 
 namespace AetherSDR {
+class ClientEq;
 class TxController;
 class SerialPortController;
 class FlexStatusIngress;
@@ -176,6 +177,7 @@ public:
     TunerModel&       tunerModel()       { return m_tunerModel; }
     TransmitModel&    transmitModel()    { return m_transmitModel; }
     EqualizerModel&   equalizerModel()   { return m_equalizerModel; }
+    [[nodiscard]] bool applyClientGraphicEq(GraphicEqRequest::Path path, ClientEq& eq) const;
     TnfModel&         tnfModel()         { return m_tnfModel; }
     SpotModel&        spotModel()        { return m_spotModel; }
     CwxModel&         cwxModel()         { return m_cwxModel; }

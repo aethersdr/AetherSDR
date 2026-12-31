@@ -1103,14 +1103,6 @@ void MainWindow::wireDspApplets()
     });
 }
 
-// Speech processor on a host-modulating backend. PROC and NOR/DX/DX+ map to
-// `transmit set speech_processor_*`, which reach nothing without a Flex command
-// plane, so they drive the ClientComp already in AudioEngine's TX chain — the
-// same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only
-// when the operator's level differs from the one last applied
-// (procCompressorStep).
-
 bool MainWindow::hostModulatesTxAudio() const
 {
     // The same capability pair MainWindow_Session.cpp tests before opening the
@@ -1152,13 +1144,9 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
     }
     m_procAppliedLevel = step.appliedLevel;
 
-    // OPERATOR INTENT ONLY claims the shared compressor.
-    //
-    // The observe path reaches here too, from the 20 Hz mirror below reporting a
-    // STRIP-originated enable. That must not count: claiming ownership from it
-    // would arm the family-swap unwind against settings this code never made, so
-    // the operator's own strip compressor would be switched off the next time
-    // they connected a Flex. See core/HostVoiceChainPolicy.h.
+    // Only an explicit PROC edit claims the shared compressor. The 20 Hz
+    // mirror also sees changes made in the strip, which must survive a
+    // switch to a radio with its own speech processor.
     if (operatorIntent) {
         m_hostCompressorOwned = true;
     }
@@ -1169,59 +1157,23 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         m_appletPanel->clientCompTxApplet()->refreshEnableFromEngine();
 }
 
-// 8-band graphic EQ on a host-modulating backend: drives ClientEq (TX via
-// TxVoiceProcessor, RX via processMixedRxAudioData) since `eq TXsc/RXsc` has no
-// receiver. Bands use ClientEq slots 0..7, shared with the Aetherial strip, so
-// this writes only on an actual EQ-applet change. Q 1.4 = one octave between
-// -3 dB points, matching the 63/125/250… spacing.
 void MainWindow::applyGraphicEqToClientEq(bool transmit)
 {
+    if (!m_audio) { return; }
     using Path = GraphicEqRequest::Path;
     const auto path = transmit ? Path::Transmit : Path::Receive;
-    if (!m_audio || !m_radioModel.isConnected()
-        || m_radioModel.backendCapabilities().ownsGraphicEq(path)) {
-        return;
-    }
     ClientEq* eq = transmit ? m_audio->clientEqTx() : m_audio->clientEqRx();
-    if (!eq)
-        return;
+    if (!eq || !m_radioModel.applyClientGraphicEq(path, *eq)) { return; }
 
-    const auto& model = m_radioModel.equalizerModel();
-    const bool enabled = transmit ? model.txEnabled() : model.rxEnabled();
-
-    // Centres in Hz, matching EqualizerModel::Band order exactly. Kept here as
-    // numbers rather than parsed from bandKey() so a protocol-string change
-    // cannot silently retune the filters.
-    static constexpr float kCentresHz[EqualizerModel::BandCount] = {
-        63.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f
-    };
-
-    for (int i = 0; i < EqualizerModel::BandCount; ++i) {
-        const auto band = static_cast<EqualizerModel::Band>(i);
-        const int gainDb = transmit ? model.txBand(band) : model.rxBand(band);
-        ClientEq::BandParams p;
-        p.freqHz = kCentresHz[i];
-        p.gainDb = static_cast<float>(gainDb);
-        p.q = 1.4f;
-        p.type = ClientEq::FilterType::Peak;
-        // A 0 dB band still runs, and must: leaving it disabled would make the
-        // slider's return to centre a different operation from never having
-        // moved it, and the two have to sound identical.
-        p.enabled = true;
-        eq->setBand(i, p);
-    }
-    if (eq->activeBandCount() < EqualizerModel::BandCount)
-        eq->setActiveBandCount(EqualizerModel::BandCount);
-    eq->setEnabled(enabled);
-
-    (transmit ? m_txGraphicEq : m_rxGraphicEq).owned = true;
+    auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+    binding.owned = true;
+    binding.pending = false;
 
     // The strip's own EQ tile reads its checked state from the engine.
     if (m_appletPanel) {
         auto* tile = transmit ? m_appletPanel->clientEqTxApplet()
                               : m_appletPanel->clientEqRxApplet();
-        if (tile)
-            tile->refreshEnableFromEngine();
+        if (tile) { tile->refreshEnableFromEngine(); }
     }
 }
 
@@ -1282,7 +1234,6 @@ void MainWindow::syncGraphicEqOwnership(const RadioCapabilities& caps)
     for (bool transmit : {false, true}) {
         auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
         if (!binding.fromRadio && hostVoiceChainRepushAllowed(true, host, binding.owned || binding.pending)) {
-            binding.pending = false;
             applyGraphicEqToClientEq(transmit);
             repush = true;
         }
@@ -1317,8 +1268,8 @@ void MainWindow::wireHostModulatedVoiceChain()
             applyGraphicEqToClientEq(false);
     });
 
-    // Remember explicit edits while disconnected, without claiming a strip
-    // or persisting a layout left in the model by the previous radio.
+    // An offline edit stays pending until its state signal writes ClientEq.
+    // An idle radio can still own the path, so keep its settings separate.
     connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested,
             this, [this](const GraphicEqRequest& edit) {
         if (m_radioModel.isConnected()) { return; }
