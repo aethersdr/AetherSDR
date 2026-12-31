@@ -2177,6 +2177,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
         const auto nowMs = QDateTime::currentMSecsSinceEpoch();
         if (m_connectSliceEnumeration.expiredUnused(nowMs)) {
             qCWarning(lcProtocol) << "MainWindow: connect slice enumeration window expired unused; falling back to TopologyFallback";
+        } else if (m_connectSliceEnumeration.cancelled()) {
+            qCDebug(lcProtocol) << "MainWindow: first slice arrived after connect slice enumeration closed";
         }
         const RadioSliceSelectionSource source =
             firstSliceSelectionSource(m_connectSliceEnumeration.isActive(nowMs));

@@ -8834,8 +8834,15 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                 requestSessionControl({SessionControlField::SliceInventory},
                     [this, current](const SessionControlReply& reply) {
                         if (!current()) { return; }
-                        emit sliceConnectEnumerationFinished();
-                        if (!current()) { return; }
+                        // Listed slices we don't own yet: their statuses are still
+                        // coming, so the window closes in the deferred check below.
+                        // In Multi-Flex the list may be only other clients' slices.
+                        const bool awaitingStatuses = reply.accepted()
+                            && !reply.slices.isEmpty() && m_slices.isEmpty();
+                        if (!awaitingStatuses) {
+                            emit sliceConnectEnumerationFinished();
+                            if (!current()) { return; }
+                        }
                         const quint64 restoreGeneration = m_sessionModelGeneration;
                         QTimer::singleShot(kSessionRestorePruneDelayMs, this, [this, current, restoreGeneration]() {
                             if (current()) { pruneStaleSessionModels(restoreGeneration); }
@@ -8852,7 +8859,7 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                             // Radio reports no slices. Reuse an already-restored pan if we
                             // have one; only create a fresh panafall otherwise (#3212).
                             ensureDefaultSlicePreferringRestoredPan();
-                        } else if (m_slices.isEmpty()) {
+                        } else if (awaitingStatuses) {
                             // Radio has slices but we haven't matched any to our
                             // client_handle yet (status messages still in flight).
                             // Defer the decision to give status messages time to
@@ -8860,6 +8867,8 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                             qCDebug(lcProtocol) << "RadioModel: radio has" << ids.size()
                                      << "slice(s) but none matched yet — deferring 500ms";
                             QTimer::singleShot(500, this, [this, current]() {
+                                if (!current()) { return; }
+                                emit sliceConnectEnumerationFinished();
                                 if (!current()) { return; }
                                 if (m_slices.isEmpty() && isConnected()) {
                                     qCDebug(lcProtocol) << "RadioModel: deferred check — still no owned slices, creating default";
