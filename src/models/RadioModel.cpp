@@ -2779,6 +2779,19 @@ RadioModel::RadioModel(QObject* parent)
                                              << t->name << "-" << refusal;
                 return refusal;
             }
+        } else if (const int held = clientTransverterHeldPowerCap();
+                   held > 0
+                   && (!m_transmitModel.rfPowerIsFromRadio()
+                       || m_transmitModel.rfPower() > held)) {
+            // A Radio Setup edit (rename, disable, remove) leaves no active
+            // transverter while the radio is still on its IF: the held cap
+            // applies to VOX as it does to a client key-on.
+            qCInfo(lcProtocol) << "RadioModel: transverter Max Power: VOX refused while power is"
+                               << "held at" << held << "on the IF; radio RF power"
+                               << m_transmitModel.rfPower();
+            return tr("VOX not turned on: the radio is still on a transverter IF and has not "
+                      "confirmed an RF power at or below the %1% Max Power held there. Lower RF "
+                      "power or tune off the IF.").arg(held);
         }
         return firstKeyObjection();
     });

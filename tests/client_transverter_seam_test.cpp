@@ -717,6 +717,18 @@ static void anEditOnTheIfStillGatesKeyOnAtTheHeldCap(int edit)
           qPrintable(what + QStringLiteral(" the row on the IF: the refused MOX leaves "
                                            "nothing latched")));
 
+    // IC-705 bench test 5 (31-12): VOX is held to the same cap. Before, it
+    // was admitted above it and only turned off on the next power report.
+    f.interlocks.clear();
+    f.radio.transmitModel().setVoxEnable(true);
+    bool voxTold = false;
+    for (const QString& key : std::as_const(f.interlocks)) {
+        voxTold = voxTold || key.endsWith(QStringLiteral("vox-enable"));
+    }
+    check(!f.radio.transmitModel().voxEnable() && f.backend->voxRequests.isEmpty() && voxTold,
+          qPrintable(what + QStringLiteral(" the row on the IF: VOX above the held cap is "
+                                           "refused and the operator is told")));
+
     // Lowered at the radio to the held cap: the key goes out.
     f.reportRfPower(5);
     f.interlocks.clear();
@@ -724,6 +736,11 @@ static void anEditOnTheIfStillGatesKeyOnAtTheHeldCap(int edit)
     check(f.backend->keys == 1 && f.interlocks.isEmpty(),
           qPrintable(what + QStringLiteral(" the row on the IF: MOX at the held cap keys")));
     f.radio.transmitModel().setMox(false);
+    f.settle();
+    f.radio.transmitModel().setVoxEnable(true);
+    check(f.radio.transmitModel().voxEnable() && f.backend->voxRequests == QVector<bool>{true},
+          qPrintable(what + QStringLiteral(" the row on the IF: VOX at the held cap turns on")));
+    f.radio.transmitModel().setVoxEnable(false);
     f.settle();
 
     // Off the IF the hold ends, and so does the gate.
