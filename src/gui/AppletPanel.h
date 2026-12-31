@@ -192,6 +192,7 @@ public:
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    QPushButton* lpMeterSettingsButton() { return m_lpMeterSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
@@ -479,6 +480,7 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    QPushButton* m_lpMeterSettingsBtn{nullptr};   // gear in the applet's title bar
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};

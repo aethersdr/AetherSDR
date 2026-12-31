@@ -109,11 +109,24 @@ public:
     // Operator-configured gauge ceilings. The meter reports WHICH range is
     // active but never what that range's ceiling in watts is — see
     // LpMeter::RangeCeilings.
-    // `source` distinguishes a stored-config load from a deliberate context-menu
+    // `source` distinguishes a stored-config load from a deliberate settings
     // edit; see LpMeter::RangeTracker::CeilingSource for why that matters.
     void setRangeCeilings(const LpMeter::RangeCeilings& ceilings,
                           LpMeter::RangeTracker::CeilingSource source,
                           std::optional<int> editedRange = std::nullopt);
+
+    // What the meter can be told. It has only "next" commands without an
+    // answer, so each step waits until a reading shows the change, and
+    // lastReading() is the only place that says what is set.
+    enum class Setting { PowerReading, SwrAlarm };
+    // `value` as in the reading: peakHoldMode, alarmSetPoint. Ignored while no
+    // readings arrive, and for the alarm while there is power: on its way it
+    // passes through Off.
+    void changeSetting(Setting setting, int value);
+    bool isChangingSetting() const;
+    // Like the meter's Mode button. No reading tells which screen it shows.
+    void showNextScreen();
+    bool seesPower() const { return m_dataFlowing && m_lastReading.powerW >= 1.0; }
 
     const LpMeter::Reading& lastReading() const { return m_lastReading; }
 
@@ -141,6 +154,9 @@ signals:
     void gaugeCeilingChanged(double ceilingW, bool autoExpanded);
     // Link is up but the meter has gone quiet, or has started talking again.
     void dataFlowingChanged(bool flowing);
+    // The meter did not follow changeSetting(), or showNextScreen() could not be
+    // sent.
+    void settingNotChanged();
 
 private slots:
     void onReadyRead();
@@ -148,6 +164,7 @@ private slots:
 private:
     friend class LpMeterConnectionTest;
     friend class LpMeterConnectionClockTest;
+    friend class LpMeterSettingsDialogTest;
 
     enum class Mode { None, Serial, Network, Radio };
 
@@ -162,6 +179,13 @@ private:
     void setDataFlowing(bool flowing);
     void ingest(const QByteArray& chunk);
     bool writePoll();
+    bool writeCommand(char command);
+    struct Steps;
+    // True when this tick went to a command instead of a poll.
+    bool sendPendingCommand(qint64 now);
+    bool sendStep(Steps& steps, int current, qint64 now);
+    static void followReading(Steps& steps, int current, qint64 atMs);
+    void forgetSettings();
     void evaluateRadioCable(const LpMeter::CableSnapshot& cable);
     void failRadioCable(const QString& reason);
     // Monotonic: every PollGate and RangeTracker decision is a difference of
@@ -236,6 +260,19 @@ private:
     qint64 m_firstBytesMs{-1};
     // When the transport last accepted a poll byte, for the dim warning.
     qint64 m_lastPollMs{-1};
+    // On the way to a setting: the value asked for, or -1, and its steps.
+    struct Steps {
+        char   command;
+        int    count;             // of its values
+        int    wanted{-1};
+        int    sent{0};
+        int    before{-1};        // -1: no step is waiting for its effect
+        qint64 atMs{-1};
+    };
+    Steps m_powerSteps{LpMeter::kPeakAvgCommand, LpMeter::kPeakHoldModeCount};
+    Steps m_alarmSteps{LpMeter::kAlarmCommand, LpMeter::kAlarmSetPointCount};
+    int   m_screensToGo{0};
+    bool  m_pollDue{false};       // the last tick went to a command
     // Start of the silence a logged dim reported, or -1 when none is open.
     // Survives reconnects to the same endpoint; changing the target clears it.
     qint64 m_silenceSinceMs{-1};
