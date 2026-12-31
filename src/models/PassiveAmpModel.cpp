@@ -240,8 +240,9 @@ std::optional<double> PassiveAmpConfig::driveLimitWatts(const QString& band) con
     if (!invalidReason().isEmpty() || !coversBand(band) || !gainForBand(band).entered()) {
         return std::nullopt;
     }
+    // At the ceiling gain: a learned gain below the stored one never raises it.
     const double driveForNominal =
-        nominalForBand(band) / std::pow(10.0, gainForBand(band).db / 10.0);
+        nominalForBand(band) / std::pow(10.0, ceilingGainDb(band) / 10.0);
     return std::min(maxInputWatts, driveForNominal);
 }
 

@@ -490,8 +490,18 @@ void ceilingGain()
            near(c.ceilingGainDb(band), 14.0)
            && c.nominalForBand(band) / std::pow(10.0, c.ceilingGainDb(band) / 10.0)
                <= storedLimit + 1e-12, num(c.ceilingGainDb(band)));
+    // The premise: at the learned 8.5 dB the drive for nominal is above the stored limit.
+    report("drive limit: a learned low gain does not raise it",
+           c.nominalForBand(band) / std::pow(10.0, 8.5 / 10.0) > storedLimit
+           && near(c.driveLimitWatts(band).value_or(-1), std::min(c.maxInputWatts, storedLimit), 1e-12),
+           num(c.driveLimitWatts(band).value_or(-1)));
     c.learnedGain.insert(band, {15.0, PassiveAmpGainSource::Measured, QDate()});
     report("ceiling: a learned higher gain is the ceiling gain", near(c.ceilingGainDb(band), 15.0));
+    report("drive limit: a learned higher gain lowers it",
+           near(c.driveLimitWatts(band).value_or(-1),
+                std::min(c.maxInputWatts, c.nominalForBand(band) / std::pow(10.0, 1.5)), 1e-12)
+           && c.driveLimitWatts(band).value_or(-1) < storedLimit,
+           num(c.driveLimitWatts(band).value_or(-1)));
     report("ceiling: learned gains survive json", PassiveAmpConfig::fromJson(c.toJson()) == c);
     c.bandGain.insert(band, {12.0, PassiveAmpGainSource::User, QDate()});
     report("ceiling: a user gain wins over a learned one",

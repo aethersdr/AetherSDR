@@ -784,6 +784,9 @@ the sampler coupling discards what was learned. A gain you entered yourself is n
 while the drive is above the maximum input, near the maximum output or
 falling are not used.
 
+The drive limit uses the higher of the learned and the stored gain, so a
+learned gain can lower the limit but never raise it.
+
 ### Presets
 
 Every preset comes from the maker's datasheet or manual; none is measured.

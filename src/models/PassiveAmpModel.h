@@ -111,7 +111,8 @@ struct PassiveAmpConfig {
     double nominalForBand(const QString& band) const;
     // The most drive the amplifier takes on `band`: the lower of the maximum
     // input and the drive that gives the band's nominal output at its gain,
-    // min(P_in,max, P_nom(band) / 10^(G(band)/10)). nullopt when the limits are
+    // min(P_in,max, P_nom(band) / 10^(G(band)/10)), G at ceilingGainDb() so a
+    // learned gain never raises it. nullopt when the limits are
     // invalid, the band is not covered, or the band has no entered gain.
     std::optional<double> driveLimitWatts(const QString& band) const;
 

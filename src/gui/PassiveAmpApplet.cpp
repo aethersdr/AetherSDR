@@ -301,7 +301,7 @@ void PassiveAmpApplet::refreshDriveLimit()
              "nominal %3 W at %4 dB.")
               .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
               .arg(config.nominalForBand(band), 0, 'g', 5)
-              .arg(config.gainForBand(band).db, 0, 'f', 1);
+              .arg(config.ceilingGainDb(band), 0, 'f', 1);
     if (m_model->driveCeilingHeld()) {
         detail += QLatin1Char(' ') + tr("The figures on the Peripherals page are not valid, "
                                         "so the last valid limit is held.");
