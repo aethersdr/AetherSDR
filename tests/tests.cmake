@@ -1976,6 +1976,11 @@ add_executable(wcp_agc_test tests/wcp_agc_test.cpp)
 target_link_libraries(wcp_agc_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME wcp_agc_test COMMAND wcp_agc_test)
 
+# Auto AGC's threshold follows the noise between words (#5704).
+add_executable(auto_agc_noise_test tests/auto_agc_noise_test.cpp)
+target_link_libraries(auto_agc_noise_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME auto_agc_noise_test COMMAND auto_agc_noise_test)
+
 add_executable(nnr_filter_test tests/nnr_filter_test.cpp)
 target_link_libraries(nnr_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_filter_test COMMAND nnr_filter_test)

@@ -1377,6 +1377,7 @@ set(CORE_SOURCES
     src/core/StereoBiquad.cpp
     src/core/ClientEq.cpp
     src/core/dsp/NrTap.cpp
+    src/core/dsp/AutoAgcThreshold.cpp
     src/core/dsp/WcpAgc.cpp
     src/core/ClientComp.cpp
     src/core/ClientGate.cpp
