@@ -266,6 +266,8 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamModel;
+class OnAirMonitor;
+class TxLinearityModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -750,6 +752,7 @@ private:
     // from the constructor, in original order, defined in its subject TU.
     void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
+    void wireSatellitePosition();   // MainWindow_Wiring.cpp
     void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
     // RadioSession precursors (#3351 Phase 2c / #3445) — MainWindow_Session.cpp
@@ -1193,7 +1196,7 @@ private:
 
     // Toggle helper for the AetherDSP Settings dialog: open it when hidden,
     // close it when visible.  Gives the per-slice DSP-tab ADSP button the same
-    // press-to-open / press-again-to-close semantics as its sibling AetherVoice
+    // press-to-open / press-again-to-close semantics as its sibling AetherTX
     // button (#3877).  close() deletes the WA_DeleteOnClose dialog and clears
     // the QPointer, so the next press re-creates and re-wires via
     // ensureAetherRxDialog()'s wasFresh path.  Only the DSP-tab button toggles;
@@ -2729,6 +2732,12 @@ private:
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
 
+    std::unique_ptr<TxLinearityModel> m_txLinearity;
+    std::unique_ptr<OnAirMonitor> m_onAirMonitor;   // before the model it listens to
+    void refreshMonitorButtons();
+    QString m_onAirNotice;
+    void wireTxLinearity();
+    void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

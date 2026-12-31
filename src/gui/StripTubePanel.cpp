@@ -5,6 +5,7 @@
 #include "ClientTubeCurveWidget.h"
 #include "EditorFramelessTitleBar.h"
 #include "Theme.h"
+#include "TubeView.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientTube.h"
@@ -49,10 +50,12 @@ const QString kModelStyle = QStringLiteral(
 
 } // namespace
 
-StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
+StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
+    , m_look(look)
 {
+    const bool light = m_look == StageLook::Light;
     setWindowTitle("Aetherial Dynamic Tube Pre-Amp");
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
@@ -102,7 +105,14 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
         "FDV, CW) bypass it. Saved per AetherTX profile, and switched off by "
         "BYPASS with every other voice stage."));
     m_rn2Btn->setAccessibleDescription(m_rn2Btn->toolTip());
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rn2Btn, kModelStyle);
+    const auto styleSwitch = [light](QPushButton* btn) {
+        if (light) {
+            stagelight::styleToggle(btn);
+        } else {
+            AetherSDR::ThemeManager::instance().applyStyleSheet(btn, kModelStyle);
+        }
+    };
+    styleSwitch(m_rn2Btn);
     connect(m_rn2Btn, &QPushButton::toggled, this, [this](bool on) {
         // The engine is the single source of truth; it emits
         // rn2TxEnabledChanged for any other observer.
@@ -127,7 +137,7 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
             auto* btn = new QPushButton(label);
             btn->setObjectName(QStringLiteral("tubeModel") + label);
             btn->setCheckable(true);
-            AetherSDR::ThemeManager::instance().applyStyleSheet(btn, kModelStyle);
+            styleSwitch(btn);
             btn->setFixedHeight(22);
             m_modelGroup->addButton(btn, idx);
             toolbar->addWidget(btn);
@@ -138,7 +148,7 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
         m_modelC = addModelBtn("C", 2);
     }
 
-    toolbar->addStretch(1);
+    toolbar->addStretch(light ? 0 : 1);
 
     // Dry/Wet is the mix, not a shaping control: it reads as a slider at the
     // right-hand end of the toolbar, where the gate puts Peek and the
@@ -153,12 +163,21 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
     m_dryWet->setPageStep(10);
     // Twice the gate's Peek width: Peek has five stops, this has a hundred,
     // so it earns the travel.
-    m_dryWet->setFixedWidth(240);
+    if (light) {
+        m_dryWet->setMinimumWidth(60);
+        m_dryWet->setMaximumWidth(240);
+    } else {
+        m_dryWet->setFixedWidth(240);
+    }
     m_dryWet->setToolTip(
         "Dry/Wet: how much of the saturated signal is blended back over "
         "the clean one. 100 % is fully saturated.");
-    applyPrimarySliderStyle(m_dryWet);
-    toolbar->addWidget(m_dryWet);
+    if (light) {
+        stagelight::styleSlider(m_dryWet);
+    } else {
+        applyPrimarySliderStyle(m_dryWet);
+    }
+    toolbar->addWidget(m_dryWet, light ? 1 : 0);
 
     m_dryWetValue = new QLabel;
     m_dryWetValue->setFixedWidth(42);
@@ -180,14 +199,20 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
     auto* body = new QHBoxLayout;
     body->setSpacing(12);
 
-    m_curve = new ClientTubeCurveWidget;
-    m_curve->setCompactMode(false);
-    m_curve->setMinimumHeight(180);
-    body->addWidget(m_curve, 1);
+    if (light) {
+        m_view = new TubeView;
+        m_view->setAccessibleName(tr("Tube picture"));
+        body->addWidget(m_view, 1);
+    } else {
+        m_curve = new ClientTubeCurveWidget;
+        m_curve->setCompactMode(false);
+        m_curve->setMinimumHeight(180);
+        body->addWidget(m_curve, 1);
+    }
 
     // Output level meter — far-right column, mirrors the EQ editor. It keeps
     // its default Expanding policy and fills the full column on both sides.
-    m_outMeter = new ClientLevelMeter;
+    m_outMeter = light ? new LightLevelMeter : new ClientLevelMeter;
     {
         auto* meterCol = new QVBoxLayout;
         meterCol->setContentsMargins(0, 0, 0, 0);
@@ -198,9 +223,15 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
 
     // ── Foot: every knob in one row ─────────────────────────────────
     auto* knobs = new QHBoxLayout;
-    knobs->setSpacing(8);
+    knobs->setSpacing(light ? 4 : 8);
 
     const auto makeKnob = [&](const QString& label) {
+        if (m_look == StageLook::Light) {
+            auto* light = new LightKnob(label);
+            m_lightKnobs.push_back(light);
+            knobs->addWidget(light, 1);
+            return static_cast<ClientCompKnob*>(light);
+        }
         auto* k = new ClientCompKnob;
         k->setCenterLabelMode(true);
         k->setLabel(label);
@@ -287,9 +318,7 @@ StripTubePanel::StripTubePanel(AudioEngine* engine, QWidget* parent)
     root->addLayout(body, 1);
     root->addLayout(knobs);
 
-    if (m_audio && tube()) {
-        m_curve->setTube(tube());
-    }
+    bindPicture();
 
     syncControlsFromEngine();
 
@@ -308,6 +337,33 @@ ClientTube* StripTubePanel::tube() const
                               : m_audio->clientTubeTx();
 }
 
+void StripTubePanel::bindPicture()
+{
+    if (!tube()) return;
+    if (m_curve) m_curve->setTube(tube());
+    if (m_view) m_view->setTube(tube());
+}
+
+void StripTubePanel::refreshPicture()
+{
+    if (m_curve) m_curve->update();
+    if (!m_view || !tube()) return;
+    m_view->setRunning(tube()->isEnabled());
+    m_view->syncSettings();
+    for (LightKnob* knob : m_lightKnobs) knob->setLit(tube()->isEnabled());
+}
+
+bool StripTubePanel::isLive()
+{
+    // The meters keep their last reading when the stage stops being called:
+    // bypassed, or no microphone. The Classic look has always shown it.
+    if (m_look == StageLook::Classic) return true;
+    const quint32 updates = tube()->liveUpdates();
+    m_quietTicks = updates != m_lastUpdates ? 0 : m_quietTicks + 1;
+    m_lastUpdates = updates;
+    return m_quietTicks * kPanelTickMs < 200;
+}
+
 void StripTubePanel::saveTubeSettings() const
 {
     if (!m_audio) return;
@@ -319,7 +375,7 @@ void StripTubePanel::showForTx()
 {
     m_side = Side::Tx;
     m_rn2Btn->setVisible(true);
-    if (m_curve && tube()) m_curve->setTube(tube());
+    bindPicture();
     const QString title = QString::fromUtf8(
         "Aetherial Dynamic Tube Pre-Amp \xe2\x80\x94 TX");
     if (m_titleBar)
@@ -341,7 +397,7 @@ void StripTubePanel::showForRx()
 {
     m_side = Side::Rx;
     m_rn2Btn->setVisible(false);
-    if (m_curve && tube()) m_curve->setTube(tube());
+    bindPicture();
     const QString title = QString::fromUtf8(
         "Aetherial Dynamic Tube Pre-Amp \xe2\x80\x94 RX");
     if (m_titleBar)
@@ -386,7 +442,8 @@ void StripTubePanel::syncControlsFromEngine()
     { QSignalBlocker b(m_envelope); m_envelope->setValue(t->envelopeAmount()); }
     { QSignalBlocker b(m_release);  m_release->setValue(t->releaseMs()); }
 
-    if (m_outMeter) m_outMeter->setPeakDb(t->outputPeakDb());
+    if (m_outMeter) m_outMeter->setPeakDb(isLive() ? t->outputPeakDb() : -120.0f);
+    refreshPicture();
 
     m_restoring = false;
 }
@@ -410,7 +467,7 @@ void StripTubePanel::applyModel(int idx)
         idx == 2 ? ClientTube::Model::C :
                    ClientTube::Model::A);
     saveTubeSettings();
-    if (m_curve) m_curve->update();
+    refreshPicture();
 }
 
 void StripTubePanel::applyDrive(float db)
@@ -418,7 +475,7 @@ void StripTubePanel::applyDrive(float db)
     if (m_restoring || !m_audio) return;
     tube()->setDriveDb(db);
     saveTubeSettings();
-    if (m_curve) m_curve->update();
+    refreshPicture();
 }
 
 void StripTubePanel::applyBias(float v)
@@ -426,7 +483,7 @@ void StripTubePanel::applyBias(float v)
     if (m_restoring || !m_audio) return;
     tube()->setBiasAmount(v);
     saveTubeSettings();
-    if (m_curve) m_curve->update();
+    refreshPicture();
 }
 
 void StripTubePanel::applyTone(float v)

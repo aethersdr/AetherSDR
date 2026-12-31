@@ -166,12 +166,35 @@ the plain `CanonSurface` chrome.
 
 ### Motion
 
-The spark is the only animation in the canon: a point of light circling a
-border, once every 7 s for the brand (cyan) and every 3 s for recognition
+Two things move in the canon: the spark, and a picture of live audio (below).
+
+The spark is a point of light circling a border, once every 7 s for the brand (cyan) and every 3 s for recognition
 (gold). Sparks run only while visible, tick slowly while their window is not
 exposed, and **hold still when the OS asks for reduced motion**
 (`QAccessibilityHints::motionPreference`). Do not add other animation
 without an RFC.
+
+### Live pictures
+
+A page that sets up an audio stage has one large live picture above its
+controls that shows what the stage does to the audio (#8331). AetherTX's
+pages do; `StageView` (`src/gui/StageView.h`) is the base class.
+
+- **Colors mean the same everywhere:** cyan is what goes in, mint what comes
+  out, gold a peak or what is held back, red over a limit. Gold is the
+  `color.meter.gainReduction` pair, never `color.canon.sparkGold`.
+- **Never color alone:** lamps fill, buttons carry a mark, and every picture
+  describes itself to a screen reader (`spokenState()`).
+- **Motion comes from the audio.** The pictures and the transmit power bar
+  time themselves and do not use `MeterSmoother`. Trails and glides are left
+  out when the OS asks for reduced motion.
+- **Cost:** at most 30 frames a second, and only while visible.
+- **Watching changes nothing:** reading a stage never alters its audio, and a
+  test checks that.
+- **Controls on these pages** come from the same set: `LightKnob`,
+  `LightLevelMeter`, `LightLimiterButton` and `LightCombo`. `LightCombo` draws its own
+  field and list, so the rule that a canon drop-down list sits on
+  `color.canon.nested` (#6764) does not apply to it.
 
 **The Updates window's** primary action (File → Update..., RFC #5304),
 **Get AetherSDR x**, uses the brand gradient under the same accepted

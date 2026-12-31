@@ -1,5 +1,7 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QWidget>
 
 class QPushButton;
@@ -23,8 +25,10 @@ class StripWaveformPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    explicit StripWaveformPanel(AudioEngine* engine,
-                                QWidget* parent = nullptr);
+    // AetherRX keeps the Classic look; Light draws the title row's controls as
+    // AetherTX's pages do.
+    explicit StripWaveformPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                                StageLook look = StageLook::Classic);
     ~StripWaveformPanel() override;
 
     void showForTx();

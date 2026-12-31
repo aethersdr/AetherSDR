@@ -101,4 +101,16 @@ template <typename Container>
     return stored;
 }
 
+// The stored order with `stage` right after `anchor` if it lacks it: a stage
+// added by an upgrade that belongs in the middle of the chain.
+template <typename Container, typename Stage>
+[[nodiscard]] Container withInsertedAfter(Container stored, Stage stage, Stage anchor)
+{
+    if (std::find(stored.begin(), stored.end(), stage) == stored.end()) {
+        const auto at = std::find(stored.begin(), stored.end(), anchor);
+        stored.insert(at == stored.end() ? at : at + 1, stage);
+    }
+    return stored;
+}
+
 }  // namespace AetherSDR::TxChainLayout

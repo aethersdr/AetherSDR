@@ -188,6 +188,8 @@ public:
     bool usbCableStatusPending() const { return m_usbCableStatusTimer.isActive(); }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
     void enableDaxIqOutputs() { m_daxIqModel.enableOutputs(); }
+    // Whether any program, this one or another, streams IQ from the panadapter.
+    [[nodiscard]] bool panHasIqStream(const QString& panId, int channel) const;
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
     DStarModel&        dstarModel()        { return m_dstarModel; }
     const DigitalVoiceWaveformMetrics& digitalVoiceWaveformMetrics() const;
@@ -266,6 +268,9 @@ public:
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
     bool  txOwnedByUs() const { return m_txOwnedByUs; }
+    // Whether our transmission was started by the radio's VOX: no request of ours
+    // and no PTT switch stands behind it.
+    bool  txKeyedByVox() const;
     // True while the local operator is keying a phone/data mode (MOX/PTT/VOX/
     // tune), false for TCI-hardware, DAX, and CW transmits. See
     // operatorTransmitChanged().
@@ -1169,6 +1174,11 @@ public:
     // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
     // microphone input is off whenever the computer microphone is.
     void setHostMicrophoneHeld(bool held);
+    // A ceiling on transmit drive, in watts at the radio's output, handed to
+    // every backend from construction (IRadioBackend::setTransmitDriveCeiling).
+    // A backend without RadioCapabilities::transmitDriveCeiling holds nothing.
+    void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling);
+    const TransmitDriveCeiling& transmitDriveCeiling() const { return m_transmitDriveCeiling; }
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -1631,6 +1641,12 @@ signals:
     // each slice sharing that pan without inferring anything from TX ownership.
     void panTransmitInhibitChanged(const QString& panId);
     void transmitSessionInvalidated();
+    // This client is about to close a live session. Commands still reach the
+    // radio, so whoever holds a radio setting can give it back here.
+    void aboutToDisconnect();
+    // The desktop's own TUNE control asked to stop a tune that another
+    // producer holds. It released nothing; the holder may end its own.
+    void localTuneStopUnheld();
     // The backend's RadioCapabilities changed, or a connect/disconnect edge
     // changed which backend answers; this one signal covers both. `connected`
     // lets surfaces tell "radio lacks this" from "no radio", which restores the
@@ -1659,8 +1675,9 @@ signals:
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
-    // Emitted when the "slice list" reply arrives during connect handshake,
-    // closing the connect-time slice enumeration window.
+    // Emitted when connect-time slice enumeration ends, closing the window: on
+    // the "slice list" reply, or from the 500 ms deferred check when that reply
+    // lists slices and none of ours has arrived yet.
     void sliceConnectEnumerationFinished();
     void rawSliceModeListsChanged();
     void metersChanged();
@@ -2372,6 +2389,7 @@ private:
     void publishCapabilities(bool connected);
     void updateTuneAvailability();
     void updateAtuAvailability();
+    void finishVoiceTailOnPan(const QString& panId);
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
@@ -2989,6 +3007,7 @@ private:
     TxCoordinator::Producer m_radioPttProducer;
     TxCoordinator::Producer m_radioMicProducer;
     bool                    m_hostMicHeld{false};
+    TransmitDriveCeiling    m_transmitDriveCeiling;
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)
@@ -3262,6 +3281,10 @@ public:
     // client transverter with its own TX LO (QO-100: RX 10489.540 transmits on
     // 2400.040), which TCI tx_frequency and logging must report.
     double transmitFrequencyMhz(const SliceModel* slice) const;
+    // Ahead of a command that moves the transmitter: a release still held for a
+    // stage's tail unkeys first. Pass the slice the command is for (nothing
+    // happens unless it transmits), or null when it may move any of them.
+    void finishVoiceTailBefore(const SliceModel* moved);
     // Seam entry points for the headless control plane, which tunes a slice or
     // pan without a SliceModel intent. They carry the same RF->IF translation
     // as the desktop path; calling the backend directly would send RF raw.

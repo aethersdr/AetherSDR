@@ -63,6 +63,7 @@ const sidebars = {
         "tx-controls",
         "meters",
         "aetherial-audio",
+        "tx-linearity-check",
         "multi-slice-operation",
         "split-operation",
         "diversity-and-esc",
@@ -111,6 +112,7 @@ const sidebars = {
         "aethersweep",
         "net-scheduler",
         "aetherclock-and-gps",
+        "satellite-passes",
         "callsign-lookup"
       ]
     },

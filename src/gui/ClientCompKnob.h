@@ -91,6 +91,14 @@ protected:
     void focusInEvent(QFocusEvent* ev) override;
     void focusOutEvent(QFocusEvent* ev) override;
 
+    // For a subclass that paints the same knob another way.
+    QString formatValue() const;
+    QRect valueRect() const;          // bottom-area rect for the value text
+    QString label() const { return m_label; }
+    float norm() const { return m_norm; }
+    // Where 0 sits on a range that has it inside, else the start.
+    float originNorm() const;
+
 private:
     friend class ClientCompKnobAccessible;
     void applyNorm(float norm);
@@ -101,8 +109,6 @@ private:
     static QString continuousKeyDescription();
     void applyAccessibleLabel(const QString& name);
     void scheduleAccessibleAnnouncement();
-    QString formatValue() const;
-    QRect valueRect() const;          // bottom-area rect for the value text
     void layoutValueEditor();          // position m_valueEdit over valueRect
     void commitValueEdit();            // parse text → setValue → emit
     void refreshValueEditDisplay();    // when not focused: show formatted value

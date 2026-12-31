@@ -1,10 +1,22 @@
 #pragma once
 
+#include "dsp/LiveSnapshot.h"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
 
 namespace AetherSDR {
+
+// What the EQ heard and what it made of it, for a display: the last samples
+// before and after, mono, from the same process() calls.
+struct EqLive {
+    static constexpr int kSamples = 2048;
+    std::uint32_t frames{0};              // ever processed; the newest sample
+                                          // is at (frames - 1) % kSamples
+    std::array<float, kSamples> input{};
+    std::array<float, kSamples> output{};
+};
 
 // Client-side parametric EQ for the RX and TX audio paths (independent of the
 // radio-side EQ). Up to 16 bands: peak, low/high shelf, low/high pass. UI thread
@@ -82,6 +94,11 @@ public:
     // `channels` must be 1 or 2. `frames` is samples-per-channel.
     // RT-safe: no allocations, no locks, no exceptions.
     void process(float* interleaved, int frames, int channels) noexcept;
+
+    // Any thread — the audio before and after, at most 10 ms old while
+    // process() runs. False before it first did, or if the writer was in the
+    // way.
+    bool readLive(EqLive& live) const noexcept { return m_live.read(live); }
 
     // Audio thread — clear filter state (z1/z2) between discontinuous
     // bursts (e.g. transmit on/off). Leaves coefficients alone.
@@ -175,6 +192,16 @@ private:
 
     std::array<AtomicBand, kMaxBands> m_bands;
     std::array<Runtime,    kMaxBands> m_runtime;
+
+    // Audio-thread helper: keeps the mono mix of a block's newest frames, the
+    // block starting at frame m_liveScratch.frames.
+    void keepLive(std::array<float, EqLive::kSamples>& ring, const float* interleaved,
+                  int frames, int channels) const noexcept;
+
+    // Audio thread only, but for m_live's readers.
+    EqLive m_liveScratch;
+    int    m_liveUnpublished{0};
+    LiveSnapshot<EqLive> m_live;
 };
 
 } // namespace AetherSDR

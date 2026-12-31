@@ -737,6 +737,20 @@
       ]
     },
     {
+      "path": "src/models/TxLinearityModel.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Tune"
+      ]
+    },
+    {
       "path": "src/models/VoiceKeyerController.cpp",
       "creates": [],
       "calls": [

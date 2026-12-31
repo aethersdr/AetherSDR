@@ -52,6 +52,8 @@
 #include "RadioMessagePresenter.h"
 #include "RadioSetupDialog.h"
 #include "GpsLocationDialog.h"
+#include "SatelliteApplet.h"
+#include "core/aprs/AprsPacket.h"
 #include "RxApplet.h"
 #include "ModeFilterPresets.h"
 #include "DisplaySquelchRouting.h"
@@ -262,6 +264,28 @@ void MainWindow::showGpsLocationDialog()
     m_gpsLocationDialog->show();
     m_gpsLocationDialog->raise();
     m_gpsLocationDialog->activateWindow();
+}
+
+// The SAT applet works from the radio's own position while it has a fix,
+// and from the position typed into it otherwise (RFC #8282). Runs once at
+// construction.
+void MainWindow::wireSatellitePosition()
+{
+    const auto update = [this] {
+        if (!m_appletPanel || !m_appletPanel->satelliteApplet()) {
+            return;
+        }
+        double lat = 0.0;
+        double lon = 0.0;
+        const bool fix = m_radioModel.isConnected()
+            && m_radioModel.backendCapabilities().hasGpsLocation
+            && m_radioModel.gpsPositionValid()
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLat(), lat)
+            && aprs::parseGpsCoordinate(m_radioModel.gpsLon(), lon);
+        m_appletPanel->satelliteApplet()->setRadioPosition(fix, lat, lon);
+    };
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, update);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, update);
 }
 
 void MainWindow::noteBandRecallForPan(const QString& panId)
@@ -2153,6 +2177,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
         const auto nowMs = QDateTime::currentMSecsSinceEpoch();
         if (m_connectSliceEnumeration.expiredUnused(nowMs)) {
             qCWarning(lcProtocol) << "MainWindow: connect slice enumeration window expired unused; falling back to TopologyFallback";
+        } else if (m_connectSliceEnumeration.cancelled()) {
+            qCDebug(lcProtocol) << "MainWindow: first slice arrived after connect slice enumeration closed";
         }
         const RadioSliceSelectionSource source =
             firstSliceSelectionSource(m_connectSliceEnumeration.isActive(nowMs));
@@ -6969,7 +6995,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // AetherDSP button on the per-slice DSP tab — toggles the modeless
     // m_rxDialog (press to open, press again to close) so it matches its
-    // sibling AetherVoice button instead of being a one-way launcher (#3877).
+    // sibling AetherTX button instead of being a one-way launcher (#3877).
     // The Settings menu action and the RX chain double-click keep pure open
     // semantics by calling ensureAetherRxDialog() directly.
     connect(w, &VfoWidget::aetherDspRequested, this, [this] {
@@ -7000,7 +7026,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         syncAetherDsp();  // apply current state to this freshly-wired slice
     }
 
-    // AetherVoice button on the per-slice DSP tab — toggles the Aetherial
+    // AetherTX button on the per-slice DSP tab — toggles the Aetherial
     // Audio Channel Strip, matching the existing menu / chain entry points.
     connect(w, &VfoWidget::aetherVoiceRequested,
             this, &MainWindow::toggleAetherialStrip);
@@ -8959,6 +8985,31 @@ void MainWindow::wireMeters()
     connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
             this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
+    // The amplifier's drive ceiling goes to every backend from construction;
+    // the applet shows what the connected radio holds.
+    const auto pushPassiveAmpCeiling = [this]() {
+        m_radioModel.setTransmitDriveCeiling(m_passiveAmpModel.driveCeiling());
+    };
+    pushPassiveAmpCeiling();
+    connect(&m_passiveAmpModel, &PassiveAmpModel::driveCeilingChanged, this, pushPassiveAmpCeiling);
+    const auto feedPassiveAmpHeldCeiling = [this]() {
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        PassiveAmpRadioDrive drive;
+        drive.supported = m_radioModel.isConnected() && caps.transmitDriveCeiling.has_value();
+        drive.heldPercent = m_radioModel.transmitModel().driveCeilingPercent();
+        drive.heldWatts = m_radioModel.transmitModel().driveCeilingWatts();
+        if (drive.supported) {
+            drive.fullDriveWatts = caps.txPowerMaxWattsAt(m_passiveAmpModel.txFrequencyMhz() * 1.0e6);
+            drive.fullDriveOutputWatts = caps.transmitDriveCeiling->fullDriveOutputWatts;
+            drive.lowestStepWatts = caps.transmitDriveCeiling->lowestStepWatts;
+        }
+        m_passiveAmpModel.setRadioDriveCeiling(drive);
+    };
+    feedPassiveAmpHeldCeiling();
+    connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,
+            this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, this, feedPassiveAmpHeldCeiling);
     connect(&m_radioModel.amplifier(), &AmpModel::presenceChanged, this, updatePowerScale);
     connect(&m_radioModel.amplifier(), &AmpModel::stateChanged, this, updatePowerScale);
     // Re-evaluate scale when KPA500 operate state changes or disconnects.
