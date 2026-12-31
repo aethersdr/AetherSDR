@@ -26,6 +26,7 @@ constexpr const char* kWindowStyle =
 StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
+    , m_look(look)
 {
     const QString title = QString::fromUtf8("Aetherial Waveform \xe2\x80\x94 TX");
     setWindowTitle(title);
@@ -91,6 +92,8 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, Sta
     if (look == StageLook::Light) {
         stagelight::styleChip(m_modeBtn);
         stagelight::styleSlider(m_windowSlider);
+        m_windowSlider->setMinimumWidth(60);
+        m_windowSlider->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     }
 
     auto* titleRow = new QHBoxLayout;
@@ -199,6 +202,13 @@ void StripWaveformPanel::showForRx()
     // RX side wants the widget to render its RX buffer — flip the
     // transmitting pin off so the StripWaveform falls back to RX.
     if (m_waveform) m_waveform->setTransmitting(false);
+    if (m_look == StageLook::Light) {
+        // AetherRX's last page has no picture above: the scope has the room.
+        auto* column = static_cast<QVBoxLayout*>(layout());
+        column->setStretch(0, 0);
+        m_waveform->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        column->setStretch(column->indexOf(m_waveform), 1);
+    }
     // Restore the RX-side saved zoom window (independent of TX).
     const int savedSec = std::clamp(
         AppSettings::instance().value(windowSettingsKey(), "20").toInt(),

@@ -1376,6 +1376,7 @@ set(CORE_SOURCES
     src/core/Biquad.cpp
     src/core/StereoBiquad.cpp
     src/core/ClientEq.cpp
+    src/core/dsp/NrTap.cpp
     src/core/ClientComp.cpp
     src/core/ClientGate.cpp
     src/core/ClientTube.cpp
@@ -1935,6 +1936,9 @@ set(GUI_SOURCES
     src/gui/AetherRxSettingsDialog.cpp
     src/gui/AetherTxSettingsDialog.cpp
     src/gui/AetherDspWidget.cpp
+    src/gui/AetherDspWidgetLight.cpp
+    src/gui/NrView.cpp
+    src/gui/GateView.cpp
     src/gui/CompactMetrics.cpp
     src/gui/ModeFilterPresets.cpp
     src/gui/ModemChrome.cpp

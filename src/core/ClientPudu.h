@@ -18,6 +18,7 @@ struct ExciterLive {
     std::array<float, kSamples> dry{};
     std::array<float, kSamples> body{};
     std::array<float, kSamples> clarity{};
+    float rate{0.0f};                     // of these samples
 };
 
 // Client-side TX exciter (#1661), two parallel bands, mode-selectable:

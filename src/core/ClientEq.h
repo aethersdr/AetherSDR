@@ -16,6 +16,7 @@ struct EqLive {
                                           // is at (frames - 1) % kSamples
     std::array<float, kSamples> input{};
     std::array<float, kSamples> output{};
+    float rate{0.0f};                     // of these samples
 };
 
 // Client-side parametric EQ for the RX and TX audio paths (independent of the
@@ -99,6 +100,8 @@ public:
     // process() runs. False before it first did, or if the writer was in the
     // way.
     bool readLive(EqLive& live) const noexcept { return m_live.read(live); }
+    // Audio owner: show the audio of a presented auxiliary source.
+    void copyLiveFrom(const ClientEq& source) noexcept;
 
     // Audio thread — clear filter state (z1/z2) between discontinuous
     // bursts (e.g. transmit on/off). Leaves coefficients alone.

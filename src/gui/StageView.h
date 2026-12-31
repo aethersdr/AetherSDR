@@ -13,7 +13,7 @@ class QTimer;
 
 namespace AetherSDR {
 
-// The picture on an AetherTX stage page: what the stage is doing to the voice
+// The picture on a stage page of AetherTX or AetherRX: what the stage is doing to the voice
 // right now. The base owns what the pictures share: when they move, what is
 // drawn once and kept, the colors, and the few strokes of light they are made
 // of. A subclass reads its stage in advance() and draws in paintStill() and
@@ -40,6 +40,9 @@ public:
     // Whether the stage is in the audio. Not running, the picture is dormant.
     void setRunning(bool running);
     [[nodiscard]] bool isRunning() const { return m_running; }
+    // The stage works on received audio, not on the operator's voice.
+    virtual void setReceiving(bool receiving);
+    [[nodiscard]] bool isReceiving() const { return m_receiving; }
     // Reduced motion shows the readings without trails or glides. Follows the
     // OS; public so a test can apply one the platform does not report.
     void setMotionPreference(Qt::MotionPreference preference);
@@ -116,6 +119,7 @@ private:
     QTimer* m_timer{nullptr};
     QElapsedTimer m_clock;
     bool m_running{false};
+    bool m_receiving{false};
     bool m_hearing{false};
     bool m_motionReduced{false};
 

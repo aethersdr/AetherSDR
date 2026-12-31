@@ -37,10 +37,24 @@ ExciterView::ExciterView(QWidget* parent)
 {
     m_voiceBars.fill(kFloorDb);
     m_addedBars.fill(kFloorDb);
-    setToolTip(tr("Your voice hangs under the line, low tones left and high tones right. What the "
-                  "Exciter adds to it rises over the line. Drag the two marks to tune Body and "
-                  "Clarity."));
+    setReceiving(false);
     setMouseTracking(true);
+}
+
+void ExciterView::setReceiving(bool receiving)
+{
+    StageView::setReceiving(receiving);
+    if (receiving) {
+        setAccessibleName(tr("What the Exciter adds to the received audio"));
+        setToolTip(tr("The received audio hangs under the line, low tones left and high tones right. "
+                      "What the Exciter adds to it rises over the line. Drag the two marks to tune "
+                      "Body and Clarity."));
+    } else {
+        setAccessibleName(tr("What the Exciter adds to your voice"));
+        setToolTip(tr("Your voice hangs under the line, low tones left and high tones right. What the "
+                      "Exciter adds to it rises over the line. Drag the two marks to tune Body and "
+                      "Clarity."));
+    }
 }
 
 void ExciterView::setExciter(ClientPudu* exciter)
@@ -110,7 +124,7 @@ bool ExciterView::advance(qint64 nowMs)
         && !sounds(m_live->clarity, kFloorDb)) {
         return false;
     }
-    m_rate = m_exciter->sampleRate();
+    m_rate = m_live->rate;  // a KiwiSDR's is not the stage's own
 
     const auto level = [](const auto& samples) {
         double sum = 0.0;
@@ -189,7 +203,8 @@ QString ExciterView::spokenState() const
     if (!isHearing()) {
         return tr("No audio");
     }
-    return tr("Adds %1 % to your voice: body %2 %, clarity %3 %")
+    return (isReceiving() ? tr("Adds %1 % to the audio: body %2 %, clarity %3 %")
+                          : tr("Adds %1 % to your voice: body %2 %, clarity %3 %"))
         .arg(qRound(m_added)).arg(qRound(m_body)).arg(qRound(m_clarity));
 }
 
@@ -240,7 +255,8 @@ void ExciterView::paintStill(QPainter& p, const Palette& c)
     }
     drawKeys(p, c, {0.0, 0.0, static_cast<double>(width()), kTopInset - 3.0},
              {{tr("Added by the Exciter"), tr("Added"), c.bright, 3.0},
-              {tr("Your voice"), tr("Voice"), c.accent, 3.0}});
+              {isReceiving() ? tr("Received audio") : tr("Your voice"),
+               isReceiving() ? tr("Audio") : tr("Voice"), c.accent, 3.0}});
 }
 
 void ExciterView::paintLive(QPainter& p, const Palette& c)

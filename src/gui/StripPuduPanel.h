@@ -24,7 +24,7 @@ class StripPuduPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    // AetherRX keeps the Classic look; Light is AetherTX's.
+    // Light is the look of AetherTX and AetherRX.
     explicit StripPuduPanel(AudioEngine* engine, QWidget* parent = nullptr,
                             StageLook look = StageLook::Classic);
     ~StripPuduPanel() override;

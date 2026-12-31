@@ -177,7 +177,7 @@ without an RFC.
 ### Live pictures
 
 A page that sets up an audio stage has one large live picture above its
-controls that shows what the stage does to the audio (#8331). AetherTX's
+controls that shows what the stage does to the audio (#8331). AetherTX's and AetherRX's
 pages do; `StageView` (`src/gui/StageView.h`) is the base class.
 
 - **Colors mean the same everywhere:** `color.canon.cyan` is what goes

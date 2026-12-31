@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include "RxChainRunner.h"
+#include "dsp/NrTap.h"
 #include "TxChainLayout.h"
 
 #include <QAudioSink>
@@ -395,6 +396,9 @@ public:
     // the fact and would otherwise draw an empty strip until the next block.
     float nrGain() const { return m_nrGain.load(std::memory_order_relaxed); }
     bool  nrGainActive() const { return m_nrGainActive.load(std::memory_order_relaxed); }
+    // The received audio before and after the noise reduction, for a picture
+    // of it. Kept only while watched.
+    NrTap& nrTap() { return m_nrTap; }
     QJsonObject opusTxPacingDiagnostics() const;
     // Tell the engine the main RX source is (or is not) the demo, so the main NR2
     // filter uses the original 256/2 geometry the demo's tiny frames need. Rebuilds
@@ -798,6 +802,8 @@ public:
     static constexpr int kClientEqTapSize = 2048;  // ~85ms at 24 kHz
     bool copyRecentClientEqRxSamples(float* out, int count) const;
     bool copyRecentClientEqTxSamples(float* out, int count) const;
+    // Of the received samples: a KiwiSDR's is not the main stage's.
+    double clientEqRxTapRate() const { return m_clientEqTapRxRate.load(std::memory_order_relaxed); }
 
     // Load/save all EQ state (enable flag, active band count, per-band
     // params) via AppSettings. `path` is "Rx" or "Tx" — used as the key
@@ -1262,6 +1268,11 @@ private:
     // RX pudu operates on the post-Tube float32 stereo buffer.
     void applyClientPuduRxFloat32(QByteArray& float32);
     void updateAuxiliaryClientEffectMeters(RxClientEffects& source);
+    // Whose audio the RX pictures and meters show while the main source is
+    // off: of several, the first, until it has been quiet for a moment.
+    bool auxiliaryOwnsDisplay(const RxClientEffects* source);
+    const RxClientEffects* m_shownAuxiliary{nullptr};  // only compared
+    std::int64_t m_shownAuxiliaryMs{0};
 
     void accumulatePcMicMeterInt16Stereo(const QByteArray& int16stereo);
     void logTxInputChannelDiagnostics(const TxMicChannelNormalizer::Diagnostics& diagnostics,
@@ -1647,6 +1658,7 @@ private:
     // blocks. Written on the audio path, read from the GUI thread.
     std::atomic<float> m_nrGain{1.0f};
     std::atomic<bool>  m_nrGainActive{false};
+    NrTap              m_nrTap;
     // Last values actually emitted, so a block that reports the same reading
     // costs nothing. Audio thread only.
     float              m_lastPublishedNrGain{-1.0f};
@@ -1743,6 +1755,7 @@ private:
     float              m_clientEqTapRx[kClientEqTapSize]{};
     float              m_clientEqTapTx[kClientEqTapSize]{};
     int                m_clientEqTapRxWrite{0};
+    std::atomic<double> m_clientEqTapRxRate{24000.0};
     int                m_clientEqTapTxWrite{0};
     void tapClientEqRxStereo(const float* stereoInterleaved, int frames);
     void tapClientEqTxFloat32(const float* f32, int samples, int channels);

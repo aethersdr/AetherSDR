@@ -304,6 +304,7 @@ LightThresholdFader::LightThresholdFader(QWidget* parent)
     ThemeManager::instance().applyStyleSheet(findChild<QLabel*>(), QStringLiteral(
         "QLabel { color: {{color.canon.inkSoft}}; font-size: 9px; font-weight: 600; "
         "background: transparent; border: none; }"));
+    setFixedWidth(width() + 6);  // for the whole value
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, qOverload<>(&QWidget::update));
 }

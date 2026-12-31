@@ -1,6 +1,10 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QWidget>
+
+#include <vector>
 
 class QComboBox;
 class QLabel;
@@ -20,11 +24,14 @@ class ClientGateCurveWidget;
 // Look column beside the level view, ATK/HLD/REL/FLR knobs below), bound to
 // AudioEngine::clientGateRx(). AetherTX has no gate: RN2 replaces it. Geometry
 // persists in `StripGatePanelGeometry`.
+class GateView;
+
 class StripGatePanel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit StripGatePanel(AudioEngine* engine, QWidget* parent = nullptr);
+    explicit StripGatePanel(AudioEngine* engine, QWidget* parent = nullptr,
+                            StageLook look = StageLook::Classic);
     ~StripGatePanel() override;
 
     void showForRx();
@@ -65,6 +72,9 @@ private:
     class ClientGate* gate() const;
     void              saveGateSettings() const;
     QWidget*              m_titleBar{nullptr};   // EditorFramelessTitleBar*
+    void                  refreshPicture();
+    GateView*               m_view{nullptr};       // the Light look's picture
+    std::vector<LightKnob*> m_lightKnobs;
     ClientGateLevelView*    m_levelView{nullptr};
     ClientGateCurveWidget*  m_curveView{nullptr};
     QStackedWidget*         m_viewStack{nullptr};

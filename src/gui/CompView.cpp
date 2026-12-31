@@ -425,9 +425,9 @@ void CompView::drawBarLabels(QPainter& p, const Palette& c) const
     const double left = std::clamp(at(level - liftDb(), 0.0).x() + 9.0, at(-46.0, 0.0).x() + 4.0,
                                    r.right() - 60.0);
     const QRectF text(left, r.top(), r.width(), kBarLabel);
-    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, tr("Voice in"));
+    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, isReceiving() ? tr("Audio in") : tr("Voice in"));
     p.drawText(text.translated(0.0, r.height() - kBarLabel), Qt::AlignLeft | Qt::AlignVCenter,
-               tr("Voice out"));
+               isReceiving() ? tr("Audio out") : tr("Voice out"));
 }
 
 void CompView::drawBars(QPainter& p, const Palette& c) const
@@ -706,8 +706,11 @@ bool CompView::event(QEvent* event)
                 .arg(static_cast<double>(m_comp->thresholdDb()), 0, 'f', 1), this);
     } else if (bars().contains(help->pos())) {
         QToolTip::showText(help->globalPos(),
-            tr("How far your voice reaches from quiet to loud, going in and coming out: the lit "
-               "part is louder than the threshold, and the compressor makes it narrower."), this);
+            isReceiving()
+                ? tr("How far the audio reaches from quiet to loud, going in and coming out: the lit "
+                     "part is louder than the threshold, and the compressor makes it narrower.")
+                : tr("How far your voice reaches from quiet to loud, going in and coming out: the lit "
+                     "part is louder than the threshold, and the compressor makes it narrower."), this);
     } else {
         QToolTip::hideText();
         event->ignore();

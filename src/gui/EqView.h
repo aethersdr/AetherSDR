@@ -34,10 +34,11 @@ public:
 
     [[nodiscard]] ClientEqEditorCanvas* canvas() const;
     void setEq(ClientEq* eq);
+    void setReceiving(bool receiving) override;
 
     // The latest kFftSize samples at the EQ's place in the chain, for while it
     // is off and has no readings of its own.
-    void offerVoice(const std::vector<float>& samples);
+    void offerVoice(const std::vector<float>& samples, double rate);
 
     // The response at `hz`, without the output gain.
     [[nodiscard]] float ribbonDb(float hz) const;
@@ -94,6 +95,7 @@ private:
     std::vector<float> m_ordered;   // one snapshot, oldest sample first
     bool m_offered{false};          // m_ordered came through offerVoice()
     double m_rate{48000.0};
+    double m_offeredRate{48000.0};
     quint32 m_frames{0};
     qint64 m_flowMs{0};
     float m_inDb{-120.0f};
