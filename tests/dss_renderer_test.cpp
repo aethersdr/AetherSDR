@@ -1078,6 +1078,24 @@ int testSmoothSurface()
         return fail("smooth surface must not flatten a weak steady signal");
     }
 
+    // A weak signal that has just appeared must show at once: its first row is
+    // averaged with older rows that hold only noise.
+    DssRenderer onset;
+    onset.setSmoothSurface(true);
+    onset.setColumns(DssRenderer::kDetailCols);
+    QVector<float> quiet(DssRenderer::kDetailCols, -117.0f);
+    for (int i = 0; i < 110; ++i) {
+        onset.pushRowWithSupplemental(quiet, 14.1, 0.2, {}, 0.0, 0.0, true);
+    }
+    quiet[kWeak] += 5.0f;
+    onset.pushRowWithSupplemental(quiet, 14.1, 0.2, {}, 0.0, 0.0, true);
+    std::array<float, DssRenderer::kDetailCols> first;
+    onset.softenedRow(0, first.data());
+    std::printf("5 dB onset shows %.2f dB\n", first[kWeak] + 117.0f);
+    if (first[kWeak] < -117.0f + 3.5f) {
+        return fail("a brief weak signal must keep most of its level");
+    }
+
     // A row that changed after it was drawn would bounce as it scrolls back.
     push(14.1);
     std::array<float, DssRenderer::kDetailCols> later;

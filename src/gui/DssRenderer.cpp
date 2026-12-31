@@ -1228,13 +1228,18 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
             p.drawPolygon(poly);
         }
 
-        if (m_smoothSurface) {
-            continue;  // one continuous surface: no outline between rows
-        }
-
-        // Ridge line — bright per-amplitude rim, AA on for a crisp crest.
+        // Ridge line — bright per-amplitude rim, AA on for a crisp crest. The
+        // smooth style keeps the fill color, so it only softens the edge.
         p.setRenderHint(QPainter::Antialiasing, true);
-        ridgePen.setWidthF(age == 0 ? 1.6 : 1.0);
+        ridgePen.setWidthF(age == 0 && !m_smoothSurface ? 1.6 : 1.0);
+        if (m_smoothSurface) {
+            for (int c = 0; c < m_cols - 1; ++c) {
+                ridgePen.setColor(cols[c]);
+                p.setPen(ridgePen);
+                p.drawLine(pts[c], pts[c + 1]);
+            }
+            continue;
+        }
         for (int c = 0; c < m_cols - 1; ++c) {
             const float dbm = coverage[c] != 0 ? row[c] : floorDbm;
             QColor rc = QColor(palette(dbm)).lighter(165);

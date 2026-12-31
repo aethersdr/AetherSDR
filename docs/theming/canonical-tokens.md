@@ -351,7 +351,7 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 |---|---|
 | `color.vfoFlag.glassTop`, `.glassMid`, `.glassBottom` | the pane, top to bottom. Translucent, so the panadapter shows through |
 | `color.vfoFlag.chromeHigh`, `.chromeMid`, `.chromeLow`, `.chromeHorizon` | the rim, and the beads beside the flag |
-| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point |
+| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point. `.lightHot` also colors the glint on the 2027 theme's 3D surface |
 | `color.vfoFlag.over` | the meter past S9 |
 | `color.vfoFlag.tx`, `.txHot` | the same light while transmitting |
 | `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |

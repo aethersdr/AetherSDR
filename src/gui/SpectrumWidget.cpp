@@ -15303,25 +15303,42 @@ void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
     }
 }
 
-bool SpectrumWidget::ensureDssSmoothTarget(const QSize& size,
+bool SpectrumWidget::ensureDssSmoothTarget(const QSize& contentSize,
+                                           bool resizePreview,
                                            QRhiResourceUpdateBatch* batch)
 {
-    if (m_dssSmoothTargetFailed || size.isEmpty()) {
+    if (m_dssSmoothTargetFailed || contentSize.isEmpty()) {
         return false;
     }
-    if (m_dssSmoothPipeline && m_dssSmoothTex->pixelSize() == size) {
+    // While the window is being resized the finished image is stretched, like
+    // the other full-size layers.
+    if (m_dssSmoothPipeline
+        && (resizePreview || m_dssSmoothContentSize == contentSize)) {
         return true;
     }
 
     QRhi* r = rhi();
     constexpr int kSamples = 4;
-    releaseDssSmoothTarget();
+    const QSize size = evenAlignedRhiSize(contentSize);
     const auto fail = [this](const char* what) {
         qCWarning(lcGui) << "SpectrumWidget: 3D edge smoothing unavailable:" << what;
         releaseDssSmoothTarget();
         m_dssSmoothTargetFailed = true;
         return false;
     };
+    if (m_dssSmoothPipeline) {
+        // Only the images depend on the size.
+        m_dssSmoothSamples->setPixelSize(size);
+        m_dssSmoothTex->setPixelSize(size);
+        if (!m_dssSmoothSamples->create() || !m_dssSmoothTex->create()
+            || !m_dssSmoothRt->create()) {
+            return fail("resize");
+        }
+        m_dssSmoothContentSize = contentSize;
+        return true;
+    }
+
+    releaseDssSmoothTarget();
     if (!r->isFeatureSupported(QRhi::MultisampleRenderBuffer)
         || !r->supportedSampleCounts().contains(kSamples)) {
         return fail("no 4x multisampling");
@@ -15384,6 +15401,7 @@ bool SpectrumWidget::ensureDssSmoothTarget(const QSize& size,
     if (!m_dssSmoothPipeline->create()) {
         return fail("pipeline");
     }
+    m_dssSmoothContentSize = contentSize;
     return true;
 }
 
@@ -17492,17 +17510,20 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
     const float dssDpr = renderTarget()->pixelSize().width()
         / static_cast<float>(qMax(1, w));
     const int dssSmoothRows = m_dss.visibleRowCount();
+    // During a window resize the two directions stretch by different amounts.
+    const float dssDprY = renderTarget()->pixelSize().height()
+        / static_cast<float>(qMax(1, h));
+    const QSize dssContentPx(qRound(specContentW * dssDpr),
+                             qRound(specRect.height() * dssDprY));
     const bool dssSmoothPass = is3D && m_dssSmoothSurface && m_dssMeshReady
         && m_dssMeshFillPipeline && m_ovPipeline && dssSmoothRows > 0
-        && ensureDssSmoothTarget(
-            QSize(qRound(specContentW * dssDpr),
-                  qRound(specRect.height() * dssDpr)), batch);
+        && ensureDssSmoothTarget(dssContentPx, resizePreview, batch);
     if (!(is3D && m_dssSmoothSurface) && m_dssSmoothPipeline) {
         releaseDssSmoothTarget();
     }
     cb->resourceUpdate(batch);
     if (dssSmoothPass) {
-        const QSize size = m_dssSmoothTex->pixelSize();
+        const QSize size = m_dssSmoothContentSize;
         cb->beginPass(m_dssSmoothRt, Qt::transparent, {1.0f, 0});
         cb->setGraphicsPipeline(m_dssSmoothPipeline);
         cb->setShaderResources(m_dssMeshSrb);
@@ -17572,12 +17593,17 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
     int dssMeshOutlineRows = 0;
     int dssMeshOutlineSkippedRows = 0;
     if (dssSmoothPass) {
-        // Whole pixels, so the finished image is placed one to one.
-        const QSize size = m_dssSmoothTex->pixelSize();
+        // Whole pixels, so the finished image is placed one to one. The image
+        // can have an empty extra row or column to keep its size even.
+        const QSizeF size(
+            m_dssSmoothTex->pixelSize().width()
+                * (double(dssContentPx.width()) / m_dssSmoothContentSize.width()),
+            m_dssSmoothTex->pixelSize().height()
+                * (double(dssContentPx.height()) / m_dssSmoothContentSize.height()));
         cb->setGraphicsPipeline(m_ovPipeline);
         cb->setShaderResources(m_dssSmoothSrb);
         cb->setViewport({static_cast<float>(qRound(specRect.x() * dpr)),
-                         static_cast<float>(qRound((h - specRect.bottom() - 1) * dpr)),
+                         static_cast<float>(qRound((h - specRect.bottom() - 1) * dssDprY)),
                          static_cast<float>(size.width()),
                          static_cast<float>(size.height())});
         const QRhiCommandBuffer::VertexInput vbuf(m_dssSmoothQuadVbo, 0);
@@ -20250,9 +20276,11 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
     QPainterPath passbandArea;
     passbandArea.addRect(QRectF(rect()));
     if (!m_frequencyPreviewActive) {
+        const double radius = VfoDisplayDefaults::flagStyle()
+            == VfoDisplayDefaults::FlagStyle::ChromePrism ? 9.0 : 6.0;
         for (const QRect& flag : std::as_const(m_vfoFlagAreas)) {
             QPainterPath area;
-            area.addRoundedRect(QRectF(flag), 6.0, 6.0);
+            area.addRoundedRect(QRectF(flag), radius, radius);
             passbandArea -= area;
         }
     }
