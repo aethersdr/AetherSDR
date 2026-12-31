@@ -299,7 +299,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     m_powerBar->setObjectName(QStringLiteral("txLinearityPowerBar"));
     m_powerChoice = choice(power, tr("Power"), QStringLiteral("txLinearityPowerChoice"), 0);
     m_powerChoice->setAccessibleName(tr("Power measured by"));
-    m_powerChoice->addItems({tr("Radio"), tr("Amp"), tr("LP-100A")});   // in the order of PowerSource
+    m_powerChoice->addItems({tr("Radio"), tr("Amp"), tr("TGXL"), tr("LP-100A")});   // in the order of PowerSource
     m_powerBar->setFixedHeight(m_powerChoice->sizeHint().height());
     power->addWidget(m_powerBar, 1);
     col->addLayout(power);
@@ -540,6 +540,7 @@ void TxLinearityPanel::updatePower()
     m_powerBar->setReading(reading,
         reading.connected           ? tr("No reading")
         : source == Source::Radio   ? tr("No radio")
+        : source == Source::Tuner   ? tr("No TGXL")
         : source == Source::Lp100a  ? tr("No LP-100A")
                                     : tr("No amp"));
     if (m_model->recordingRun() && (!m_clockAge.isValid() || m_clockAge.elapsed() >= 100)) {

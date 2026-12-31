@@ -149,13 +149,13 @@ struct Pair {
 
 const QStringList& meterNames()
 {
-    static const QStringList names{tr("Radio"), tr("Amp"), tr("LP-100A")};
+    static const QStringList names{tr("Radio"), tr("Amp"), tr("TGXL"), tr("LP-100A")};
     return names;
 }
 
 void addPower(Report::Section& into, const Pair& pair, Run::Powers Run::*which)
 {
-    for (std::size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < TxLinearityModel::kPowerSources; ++i) {
         const auto of = [&](const Run* run) { return run ? &(run->*which)[i] : nullptr; };
         const Run::Power* a = of(pair.a);
         const Run::Power* b = of(pair.b);
@@ -281,7 +281,7 @@ QList<Report::Tile> tiles(const Pair& pair, int meter)
         }
     };
     // The meter chosen beside the power bar, or one that both runs have.
-    for (const int i : {meter, 2, 1, 0}) {
+    for (const int i : {meter, 3, 2, 1, 0}) {
         const auto watts = [&](const Run* run) -> const Level* {
             const Level* level = run ? &run->voicePower[std::size_t(i)].watts : nullptr;
             return level && level->valid() && level->mean() > 0.0 ? level : nullptr;
@@ -363,7 +363,7 @@ TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::
         now.addVoice(figures);
         now.bursts = int(figures.events.size());
         now.voiceSeconds = 10.0;   // how long bursts are kept
-        for (std::size_t i = 0; i < 3 && model.transmitting(); ++i) {
+        for (std::size_t i = 0; i < TxLinearityModel::kPowerSources && model.transmitting(); ++i) {
             const auto reading = model.power(TxLinearityModel::PowerSource(i));
             if (reading.watts && !d.latest) {
                 now.voicePower[i].watts.add(*reading.watts);

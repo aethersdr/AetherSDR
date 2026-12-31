@@ -181,7 +181,8 @@ public:
     [[nodiscard]] txlin::OnAirTake finishTake(std::span<const std::int16_t> chain) { return m_take.finish(chain); }
 
     // ── Output power ───────────────────────────────────────────────────────
-    enum class PowerSource { Radio, Amplifier, Lp100a };
+    enum class PowerSource { Radio, Amplifier, Tuner, Lp100a };
+    static constexpr std::size_t kPowerSources = std::tuple_size_v<TxLinearityRun::Powers>;
     struct PowerReading {
         bool connected{false};
         std::optional<double> watts;   // steady enough to read; none: nothing current
@@ -195,7 +196,10 @@ public:
     // From the devices the app talks to itself. The radio, and an amplifier the
     // radio relays, are read here. Of several amplifiers the strongest counts.
     void setPowerDevice(PowerSource source, const QString& device, bool connected);
-    void reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts = 0.0);
+    // A device that sends bare samples of the envelope sends its own peak too;
+    // its watts are then averaged to be readable.
+    void reportPower(PowerSource source, const QString& device, double watts, double fullScaleWatts = 0.0,
+                     std::optional<double> devicePeakWatts = {});
 
     // For replays and tests: no thread and no timer, time from `clock` (epoch
     // ms), one step() per picture. See tests/TxLinearityReplay.h.
@@ -374,9 +378,12 @@ private:
     struct PowerFeed {
         PowerSource source{PowerSource::Radio};
         std::optional<double> watts;
+        double nowWatts{0.0};
+        double peakWatts{0.0};
         double fullScaleWatts{0.0};
         qint64 atMs{0};
     };
+    [[nodiscard]] double tunerScaleWatts() const;
     void sampleRun();
     void noteRunSetup();
 
@@ -391,7 +398,8 @@ private:
 
     PowerSource m_powerSource{PowerSource::Radio};
     QHash<QString, PowerFeed> m_powerFeeds;   // by device
-    qint64 m_ampRelayAtMs{0};
+    qint64 m_ampDirectAtMs{0};     // their own connection's last reading
+    qint64 m_tunerDirectAtMs{0};
 };
 
 } // namespace AetherSDR

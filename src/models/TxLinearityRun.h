@@ -51,7 +51,7 @@ struct TxLinearityRun
         Level watts;
         double peakWatts{0.0};
     };
-    using Powers = std::array<Power, 3>;   // in the order of TxLinearityModel::PowerSource
+    using Powers = std::array<Power, 4>;   // in the order of TxLinearityModel::PowerSource
 
     std::int64_t startedAtMs{0};
     double voiceSeconds{0.0};     // transmitted, without the two-tone test

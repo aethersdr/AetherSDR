@@ -143,14 +143,14 @@ int main(int argc, char** argv)
     r.sendMeters();
     refresh();
     check(source->currentText() == QLatin1String("Radio") && bar->spokenState().contains(QLatin1String("watts")), "the radio's power is shown");
-    source->setCurrentIndex(2);
-    emit source->activated(2);
+    source->setCurrentIndex(3);
+    emit source->activated(3);
     refresh();
     check(bar->spokenState() == QLatin1String("No LP-100A"), "a source that is not there says so");
     r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 50.0, 100.0);
     refresh();
     check(bar->spokenState() == QLatin1String("50 watts, peak 50 watts") && bar->fullScale() == 120.0, "and is read when it is");
-    check(find<QComboBox>(applet, "txLinearityPowerChoice")->currentIndex() == 2, "both views follow the choice");
+    check(find<QComboBox>(applet, "txLinearityPowerChoice")->currentIndex() == 3, "both views follow the choice");
     r.model.reportPower(TxLinearityModel::PowerSource::Lp100a, QStringLiteral("LP-100A"), 900.0, 100.0);
     refresh();
     check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
@@ -197,28 +197,28 @@ int main(int argc, char** argv)
     check(popup && popup->objectName() == QLatin1String("aetherComboPopup") && !source->view()->isVisible(), "the list opens, and it is not the platform's");
     if (popup) {
         auto* list = popup->findChild<QListView*>();
-        check(list && list->currentIndex().row() == 2 && list->accessibleName() == source->accessibleName(), "on the choice in use, with its name");
+        check(list && list->currentIndex().row() == 3 && list->accessibleName() == source->accessibleName(), "on the choice in use, with its name");
         refresh();
         refresh();
         save(*popup, "combo-open");
         QTest::keyClick(list, Qt::Key_Up);
         QTest::keyClick(list, Qt::Key_Escape);
-        check(!popup->isVisible() && chosen.isEmpty() && source->currentIndex() == 2, "Escape leaves it as it was");
+        check(!popup->isVisible() && chosen.isEmpty() && source->currentIndex() == 3, "Escape leaves it as it was");
         source->showPopup();
         QTest::keyClick(list, Qt::Key_Up);
         QTest::keyClick(list, Qt::Key_Return);
-        check(!popup->isVisible() && chosen.size() == 1 && source->currentIndex() == 1
-                  && r.model.powerSource() == TxLinearityModel::PowerSource::Amplifier, "Return takes the pointed one");
+        check(!popup->isVisible() && chosen.size() == 1 && source->currentIndex() == 2
+                  && r.model.powerSource() == TxLinearityModel::PowerSource::Tuner, "Return takes the pointed one");
         source->showPopup();
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(list->model()->index(2, 0)).center());
-        check(!popup->isVisible() && chosen.size() == 2 && source->currentIndex() == 2, "and so does a click");
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(list->model()->index(3, 0)).center());
+        check(!popup->isVisible() && chosen.size() == 2 && source->currentIndex() == 3, "and so does a click");
         source->showPopup();
         source->setEnabled(false);
         check(!popup->isVisible(), "a list that is dimmed closes");
         source->setEnabled(true);
         QWheelEvent wheel(QPointF(5, 5), source->mapToGlobal(QPointF(5, 5)), {}, {0, 120}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
         QApplication::sendEvent(source, &wheel);
-        check(source->currentIndex() == 2, "the wheel over a closed one changes nothing");
+        check(source->currentIndex() == 3, "the wheel over a closed one changes nothing");
     }
     source->setCurrentIndex(0);
     emit source->activated(0);
@@ -260,7 +260,7 @@ int main(int argc, char** argv)
     check(r.txCommands.isEmpty(), "and neither ever keyed");
     if (a && b) {
         check(a->voiceSeconds > 5.0 && a->voiceSeconds < 6.5, "as long as the transmission");
-        check(std::abs(a->voicePower[2].watts.mean() - 40.0) < 0.1 && std::abs(b->voicePower[2].watts.mean() - 80.0) < 0.1,
+        check(std::abs(a->voicePower[3].watts.mean() - 40.0) < 0.1 && std::abs(b->voicePower[3].watts.mean() - 80.0) < 0.1,
               "each with its own power");
         check(a->spillDb[1].mean() > b->spillDb[1].mean() + 5.0, "the cleaner one spills less");
         check(!a->setupChanged && a->setup && a->setup->chain.size() == 1 && b->setup && b->setup->chain.size() == 2,

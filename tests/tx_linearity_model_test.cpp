@@ -4,8 +4,11 @@
 #include "TxLinearityReplay.h"
 
 #include "core/AppSettings.h"
+#include "core/PgxlConnection.h"
+#include "core/TgxlConnection.h"
 #include "core/TxLinearitySettings.h"
 
+#include "models/TunerModel.h"
 #include "models/TxController.h"
 
 #include <QJsonArray>
@@ -15,6 +18,20 @@
 #include <QThread>
 
 #include <cstdio>
+
+namespace AetherSDR {
+struct PeripheralConnectionTestAccess {
+    static void open(auto& link, const QByteArray& version)
+    {
+        link.m_connectTransport = [](const QString&, quint16) {};
+        link.m_commandWriter = [](const QByteArray&) {};
+        link.onConnected();
+        link.processBytes(version);
+    }
+    static void receive(auto& link, const QByteArray& bytes) { link.processBytes(bytes); }
+    static void close(auto& link) { link.onDisconnected(); }
+};
+} // namespace AetherSDR
 
 using namespace AetherSDR;
 using namespace txlin_test;
@@ -1114,6 +1131,85 @@ void realThreads()
     r.model.setViewVisible(&view, false);
 }
 
+// The 4O3A devices: their own connection comes first, the radio's relay after it.
+void geniusPower()
+{
+    using Source = TxLinearityModel::PowerSource;
+    using Access = PeripheralConnectionTestAccess;
+    TxLinearityReplay r;
+    MeterModel& meters = r.radio.meterModel();
+    const auto near = [](std::optional<double> watts, double wanted) { return watts && std::abs(*watts - wanted) < 0.01 * wanted; };
+    const auto relay = [&](int index, quint32 handle) {
+        MeterDef forward;
+        forward.index = index;
+        forward.source = QStringLiteral("AMP");
+        forward.sourceIndex = int(handle);
+        forward.name = QStringLiteral("FWD");
+        forward.unit = QStringLiteral("dBm");
+        meters.defineMeter(forward);
+    };
+    meters.setTgxlHandle(0x43000001u);
+    meters.setAmpHandle(0x42000001u);
+    relay(77, 0x43000001u);
+    relay(78, 0x42000001u);
+    const auto relayed = [&](int index) { meters.updateValues({index}, {qint16(50 * 128)}); };   // 100 W
+
+    TgxlConnection tunerLink;
+    TunerModel& tuner = r.radio.tunerModel();
+    tuner.setDirectConnection(&tunerLink);
+    relayed(77);
+    check(!r.model.power(Source::Tuner).connected, "no tuner, no reading");
+    tuner.setHandle(QStringLiteral("0x43000001"));
+    relayed(77);
+    auto now = r.model.power(Source::Tuner);
+    check(near(now.watts, 100.0) && now.fullScaleWatts == 200.0, "without its own connection the relay is read, on the barefoot scale");
+
+    Access::open(tunerLink, "V1.2.17\n");
+    check(tuner.hasDirectConnection(), "the tuner is connected");
+    relayed(77);
+    check(near(r.model.power(Source::Tuner).watts, 100.0), "the relay goes on until it speaks");
+    QThread::msleep(MeterModel::kTxMeterStaleMs + 50);
+    Access::receive(tunerLink, "S0|status fwd=40.0 peak=43.0 swr=-60.0\n");   // 10 W, 20 W
+    relayed(77);
+    now = r.model.power(Source::Tuner);
+    check(near(now.watts, 10.0) && near(now.peakWatts, 19.95), "then its own reading and peak count");
+    Access::receive(tunerLink, "S0|status fwd=0.0 peak=43.0 swr=-60.0\n");    // between two syllables
+    now = r.model.power(Source::Tuner);
+    check(now.watts && *now.watts > 5.0 && now.nowWatts < 0.01 && near(now.peakWatts, 19.95),
+          "the bar follows the sample, the watts are averaged");
+    QThread::msleep(1050);
+    relayed(77);
+    check(near(r.model.power(Source::Tuner).watts, 100.0), "silent for a second, the relay is back");
+
+    PgxlConnection ampLink;
+    AmpModel& amp = r.radio.amplifier();
+    amp.setDirectConnection(&ampLink);
+    AmpDelta delta;
+    delta.handle = QStringLiteral("0x42000001");
+    delta.detectedModel = QStringLiteral("PowerGeniusXL");
+    amp.applyChanges(delta);
+    meters.setAmpHandle(0x42000001u);
+    relayed(78);
+    check(near(r.model.power(Source::Amplifier).watts, 100.0), "the amplifier's relay");
+    Access::open(ampLink, "V3.8.9\n");
+    QThread::msleep(MeterModel::kTxMeterStaleMs + 50);
+    Access::receive(ampLink, "R1|0|state=TRANSMIT_A fwd=42.2 peakfwd=43.6 swr=-60.0\n");
+    relayed(78);
+    now = r.model.power(Source::Amplifier);
+    check(near(now.watts, 16.6) && near(now.peakWatts, 22.9), "gives way to its own connection as well");
+    Access::close(ampLink);
+    check(near(r.model.power(Source::Amplifier).watts, 16.6), "the zero of a lost connection is no reading");
+    relayed(78);
+    check(near(r.model.power(Source::Amplifier).watts, 100.0), "and the relay takes over at once");
+
+    r.model.setPowerSource(Source::Tuner);
+    TxLinearityReplay again;
+    check(again.model.powerSource() == Source::Tuner, "the choice is kept");
+    r.model.setPowerSource(Source::Radio);
+    amp.setDirectConnection(nullptr);
+    tuner.setDirectConnection(nullptr);
+}
+
 // The bar's sources: each only while it is there and current.
 void outputPower()
 {
@@ -1171,6 +1267,7 @@ int main(int argc, char** argv)
     tuneModeComesBack();
     overloadedRun();
     outputPower();
+    geniusPower();
     changesDuringATest();
     stopInReach();
     withdrawnWhileKeying();
