@@ -137,6 +137,9 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
         {"CW",   "cw"},    {"CWL",  "cwr"},
         {"AM",   "am"},    {"SAM",  "sam"},
         {"DSB",  "dsb"},
+        // RTL-SDR names for FM, narrow FM and reverse CW.
+        {"WFM",  "fm"},    {"FMN",  "nfm"},
+        {"CWR",  "cwr"},
         {"FM",   "fm"},    {"NFM",  "nfm"},
         {"DFM",  "fm"},    {"FDM",  "fm"},
         {"DIGU", "digu"},  {"DIGL", "digl"},
@@ -1753,11 +1756,15 @@ QString TciProtocol::cmdRxRecord(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
+    // Without a radio-side recorder the request is refused and nothing changes,
+    // so it is answered with the real state.
+    const bool announced =
+        (m_model && !m_model->radioSideRecordingReachable()) ? s->recordOn() : on;
     QMetaObject::invokeMethod(s, [s, on]() { s->setRecordOn(on); },
                               Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("rx_record:%1,%2;")
-                                .arg(trx).arg(on ? "true" : "false");
+                                .arg(trx).arg(announced ? "true" : "false");
     return {};
 }
 

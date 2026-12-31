@@ -2130,14 +2130,14 @@ void TciServer::onTextMessage(const QString& msg)
         if (!notification.isEmpty()) {
             broadcast(notification);
         }
-        // The power relay compares against what clients last heard. Without
-        // this, a radio that limits the value back to the previous one is
-        // taken for no change.
-        if (const int drive = client.protocol->pendingDrive(); drive >= 0) {
-            m_lastDriveSent = drive;
+        // The power echo carries the client's TRX and the requested value, so
+        // it says nothing about what the TX TRX was last told. Forget that, and
+        // the relay reports where the power settled, even the previous value.
+        if (client.protocol->pendingDrive() >= 0) {
+            m_lastDriveSent = -1;
         }
-        if (const int drive = client.protocol->pendingTuneDrive(); drive >= 0) {
-            m_lastTuneDriveSent = drive;
+        if (client.protocol->pendingTuneDrive() >= 0) {
+            m_lastTuneDriveSent = -1;
         }
 
         // Master volume SET — TciProtocol owns only RadioModel, so it can't
