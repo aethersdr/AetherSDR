@@ -996,6 +996,14 @@ struct RadioCapabilities {
         QString requiredLicenseFeature;
     };
     std::optional<AutoAgcThresholdControl> autoAgcThresholdControl;
+    // The radio receives one frequency on two antennas and adds them itself,
+    // the second turned by a phase and scaled by a gain (a FLEX's ESC, #8354).
+    struct DiversityControl {
+        // The combining needs it; without a name, no license is asked for.
+        QString requiredLicenseFeature;
+        double maximumGain = 2.0;
+    };
+    std::optional<DiversityControl> diversityControl;
     // The gain the AGC-T knob (0..100) sets: offsetDb + dbPerStep * knob, both
     // as the AGC's maximum gain and, with AGC off, as its fixed gain. The AGC-T
     // tooltips show it. Absent: no mapping declared, and the tooltips show the

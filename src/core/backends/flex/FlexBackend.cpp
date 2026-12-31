@@ -872,6 +872,11 @@ RadioCapabilities FlexBackend::capabilities() const
     // max_slices=4 as separate keys, and nothing guarantees they stay equal.
     caps.maxPanadapters =
         m_reportedMaxPanadapters > 0 ? m_reportedMaxPanadapters : mc.maxSlices;
+    if (mc.isDiversityAllowed) {
+        // FlexLib v4.3.16 FeatureLicense.cs:191; the gain as measured (#8354).
+        caps.diversityControl = RadioCapabilities::DiversityControl{
+            QStringLiteral("div_esc"), 2.0};
+    }
     caps.hasExtendedDsp = mc.hasExtendedDsp();
     caps.daxIqSampleRates = mc.daxIqSampleRates();
     caps.nrsLevelControl = RadioCapabilities::NrsLevelControl{nrsLevelMaximum()};
