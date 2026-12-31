@@ -39,6 +39,12 @@ public:
     void setTransmitting(bool keyed);
     void addGap(qint64 samples, bool exact);
 
+    // One S-meter reading of a receiver with this passband. The power average
+    // over the recording lets a player give the samples their dBm back. Counted
+    // only while receiving and while the recording holds the whole passband. A
+    // passband that moves drops the reference: the average would mix two bands.
+    void addLevelReading(double dbm, double lowHz, double highHz);
+
     bool isOpen() const { return m_data.isOpen(); }
     bool metadataChanged() const { return m_metadataChanged; }
     QString dataPath() const { return m_data.fileName(); }
@@ -63,6 +69,7 @@ private:
     };
 
     Capture& captureHere();
+    bool transmitting() const { return !m_transmissions.isEmpty() && m_transmissions.last().end < 0; }
     QByteArray metadata() const;
     bool fail(const QString& error);
 
@@ -78,6 +85,11 @@ private:
     int m_gaps = 0;
     bool m_gapsExact = true;
     bool m_metadataChanged = false;
+    double m_levelMilliwatts = 0.0;     // the readings' sum
+    qint64 m_levelReadings = 0;
+    qint64 m_levelLowHz = 0;
+    qint64 m_levelHighHz = 0;
+    bool m_levelMoved = false;
 };
 
 } // namespace AetherSDR

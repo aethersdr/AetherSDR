@@ -12,6 +12,7 @@ namespace AetherSDR {
 
 class PanadapterModel;
 class RadioModel;
+class SliceModel;
 
 // The IQ recorder as the GUI sees it (#7707): which DAX IQ channels can be
 // recorded, start and stop, and how the recording is doing. It uses a channel
@@ -51,6 +52,8 @@ signals:
 
 private:
     PanadapterModel* panOf(int channel) const;
+    SliceModel* sliceOn(quint32 panId) const;
+    void bindLevel();
     void checkStream(int channel);
     void acceptStatus(const IqRecorderStatus& status);
     void unbind();

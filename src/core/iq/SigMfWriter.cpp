@@ -56,6 +56,9 @@ bool SigMfWriter::open(const QString& basePath, const Source& source)
     m_lost = 0;
     m_gaps = 0;
     m_gapsExact = true;
+    m_levelMilliwatts = 0.0;
+    m_levelReadings = 0;
+    m_levelMoved = false;
     if (!saveMetadata()) {
         m_data.close();
         m_data.remove();
@@ -111,8 +114,7 @@ void SigMfWriter::addGap(qint64 samples, bool exact)
 
 void SigMfWriter::setTransmitting(bool keyed)
 {
-    const bool open = !m_transmissions.isEmpty() && m_transmissions.last().end < 0;
-    if (!isOpen() || keyed == open) { return; }
+    if (!isOpen() || keyed == transmitting()) { return; }
     m_metadataChanged = true;
     if (keyed) {
         m_transmissions.append(Transmission{m_samples, -1});
@@ -121,6 +123,25 @@ void SigMfWriter::setTransmitting(bool keyed)
     } else {
         m_transmissions.last().end = m_samples;
     }
+}
+
+void SigMfWriter::addLevelReading(double dbm, double lowHz, double highHz)
+{
+    if (!isOpen() || transmitting() || m_levelMoved || !std::isfinite(dbm)) { return; }
+    const qint64 low = std::llround(lowHz);
+    const qint64 high = std::llround(highHz);
+    const qint64 centerHz = m_captures.last().centerHz;
+    const qint64 halfHz = m_source.sampleRate / 2;
+    if (high <= low || low < centerHz - halfHz || high > centerHz + halfHz) { return; }
+    if (m_levelReadings > 0 && (low != m_levelLowHz || high != m_levelHighHz)) {
+        m_levelMoved = true;
+        m_metadataChanged = true;
+        return;
+    }
+    m_levelLowHz = low;
+    m_levelHighHz = high;
+    m_levelMilliwatts += std::pow(10.0, dbm / 10.0);
+    ++m_levelReadings;
 }
 
 QByteArray SigMfWriter::metadata() const
@@ -137,6 +158,12 @@ QByteArray SigMfWriter::metadata() const
         {QStringLiteral("aethersdr:full_scale"), kFullScale}};
     if (!m_source.hardware.isEmpty()) {
         global.insert(QStringLiteral("core:hw"), m_source.hardware);
+    }
+    if (m_levelReadings > 0 && !m_levelMoved) {
+        const double dbm = 10.0 * std::log10(m_levelMilliwatts / static_cast<double>(m_levelReadings));
+        global.insert(QStringLiteral("aethersdr:level_ref_dbm"), std::round(dbm * 10.0) / 10.0);
+        global.insert(QStringLiteral("aethersdr:level_ref_band_hz"), QJsonArray{m_levelLowHz, m_levelHighHz});
+        global.insert(QStringLiteral("aethersdr:level_ref_readings"), m_levelReadings);
     }
     QJsonArray captures;
     for (const Capture& capture : m_captures) {
@@ -186,9 +213,8 @@ bool SigMfWriter::close()
     setTransmitting(false);
     if (m_captures.size() > 1 && m_captures.last().start == m_samples) {
         m_captures.removeLast();        // no sample came after it
-        m_metadataChanged = true;
     }
-    const bool saved = !m_metadataChanged || saveMetadata();
+    const bool saved = saveMetadata();
     m_data.close();
     return saved;
 }

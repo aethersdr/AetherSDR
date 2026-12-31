@@ -64,6 +64,11 @@ void IqRecorder::setTransmitting(bool keyed)
     m_writer.setTransmitting(keyed);
 }
 
+void IqRecorder::addLevelReading(double dbm, double lowHz, double highHz)
+{
+    m_writer.addLevelReading(dbm, lowHz, highHz);
+}
+
 // Returns what went wrong, or nothing.
 QString IqRecorder::open(const DaxIqFrame& frame)
 {

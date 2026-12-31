@@ -65,6 +65,8 @@ Each recording is a pair of files in the [SigMF](https://sigmf.org) format, whic
 - `aethersdr-iq-<center in Hz>-<UTC date and time>Z.sigmf-data`: the samples.
 - The same name with `.sigmf-meta`: the sample rate, the radio's model and the time, plus every retune of the panadapter, every transmission and every gap.
 
+With a slice on the panadapter, the `.sigmf-meta` file also holds that slice's average S-meter level, so a player can show the recording at its real strength. Leave the slice's frequency and filter alone while you record, or this level is left out.
+
 Keep the two files together. They hold no callsign, serial number or station name. To change the folder, press **Settings** in the applet, then **Change...**.
 
 **Gaps.** If the network or a slow disk loses samples, the applet shows how many gaps there were and how much time they cover. The recording marks each one, so nothing after it shifts in time.

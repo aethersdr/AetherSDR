@@ -3,11 +3,14 @@
 #include "core/AppActivity.h"
 #include "core/IqRecordingSettings.h"
 #include "core/ShutdownTrace.h"
+#include "models/MeterModel.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"   // DaxIqModel comes with it; no direct vendor include
+#include "models/SliceModel.h"
 
 #include <QDateTime>
 #include <QDir>
+#include <QPointer>
 
 #include <cmath>
 #include <utility>
@@ -53,6 +56,16 @@ PanadapterModel* IqRecorderModel::panOf(int channel) const
         if (pan && idOf(pan->panId()) == id) { return pan; }
     }
     return nullptr;
+}
+
+// The active slice on the pan, or any other one there.
+SliceModel* IqRecorderModel::sliceOn(quint32 panId) const
+{
+    SliceModel* found = nullptr;
+    for (SliceModel* slice : m_radio.slices()) {
+        if (slice && idOf(slice->panId()) == panId && (!found || slice->isActive())) { found = slice; }
+    }
+    return found;
 }
 
 QList<IqRecorderModel::Channel> IqRecorderModel::channels() const
@@ -107,11 +120,29 @@ void IqRecorderModel::start(int channel)
     m_connections << connect(&m_radio, &RadioModel::radioTransmittingChanged, recorder, &IqRecorder::setTransmitting);
     m_connections << source->subscribeIq(recorder, [recorder](const DaxIqFrame& frame) { recorder->receive(frame); });
 
+    bindLevel();
+
     // Shown at once, so a second click cannot start a second recording.
     m_status = {};
     m_status.state = IqRecorderStatus::State::Waiting;
     m_status.channel = channel;
     emit statusChanged();
+}
+
+// The samples alone do not say what dBm they were. One slice's S-meter with the
+// passband it measures does; it stays the same slice for the whole recording.
+void IqRecorderModel::bindLevel()
+{
+    const QPointer<SliceModel> slice(sliceOn(m_panId));
+    if (!slice) { return; }
+    m_connections << connect(&m_radio.meterModel(), &MeterModel::sLevelChanged, this, [this, slice](int id, float dbm) {
+        if (!slice || slice->sliceId() != id || idOf(slice->panId()) != m_panId) { return; }
+        const double receiveHz = slice->frequency() * 1e6 + (slice->ritOn() ? slice->ritFreq() : 0);
+        QMetaObject::invokeMethod(m_recorder, [recorder = m_recorder, dbm, low = receiveHz + slice->filterLow(),
+                                               high = receiveHz + slice->filterHigh()] {
+            recorder->addLevelReading(dbm, low, high);
+        });
+    });
 }
 
 void IqRecorderModel::stop()

@@ -52,6 +52,7 @@ public slots:
     void endStream(const QString& reason);
     void setCenter(double centerHz);
     void setTransmitting(bool keyed);
+    void addLevelReading(double dbm, double lowHz, double highHz);
 
 signals:
     void statusChanged(const AetherSDR::IqRecorderStatus& status);

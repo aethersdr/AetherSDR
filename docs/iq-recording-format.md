@@ -42,11 +42,26 @@ The length comes from the radio's own time stamps and is exact. If a packet has
 none, the length comes from the packet count, which wraps at 16. That is a
 minimum, and the capture is marked with `aethersdr:gap_minimum`.
 
+## Level reference
+
+The samples alone do not say what dBm they were. The recording therefore names one
+band and its level: the S-meter of one slice on the recorded pan, power-averaged
+over the recording, and the passband it measured. A player measures the same band
+in the samples; the difference is the offset from sample power to dBm.
+
+Readings taken while transmitting, or while the passband is not wholly inside the
+recording, are left out. The three fields are missing when there was no slice on
+the pan, or when the slice was tuned or its filter changed during the recording,
+because the average would then mix two bands.
+
 ## The `aethersdr` extension, version 1.0.0
 
 | Field | Object | Type | Meaning |
 |---|---|---|---|
 | `aethersdr:full_scale` | global | integer | The sample value that is full scale: 32768, because DAX IQ is float scaled as 16-bit integers |
+| `aethersdr:level_ref_dbm` | global | number | The average S-meter level of the reference band, in dBm |
+| `aethersdr:level_ref_band_hz` | global | array of two integers | The band's lower and upper edge, in Hz at RF |
+| `aethersdr:level_ref_readings` | global | integer | The number of S-meter readings averaged |
 | `aethersdr:gap_minimum` | capture | boolean | `true`: at least this many samples were lost before this capture |
 
 ## An unfinished recording
