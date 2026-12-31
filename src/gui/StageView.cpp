@@ -213,7 +213,7 @@ void StageView::drawNumeral(QPainter& p, const Palette& c, const QRectF& box,
 }
 
 void StageView::drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
-                         std::initializer_list<Key> keys) const
+                         const QList<Key>& keys) const
 {
     constexpr double kStroke = 10.0;
     constexpr double kGap = 4.0;

@@ -6,6 +6,7 @@
 
 #include <QPointF>
 #include <QPolygonF>
+#include <QRegion>
 
 #include <vector>
 
@@ -13,8 +14,8 @@ namespace AetherSDR {
 
 // The band around the operator's transmission: the signal between the walls of
 // the transmit filter, and the splatter on each side of it. Drawn from a
-// txlin::LiveSnapshot and nothing else. The spill is shown and never judged: it
-// has one color at any level, because no published limit fits speech.
+// txlin::LiveSnapshot and nothing else. Spill over the ARRL two-tone limits is
+// red. That is a guide and no verdict: the limits are for two steady tones.
 class TxLinearityLiveView : public StageView
 {
     Q_OBJECT
@@ -64,6 +65,17 @@ private:
     [[nodiscard]] Frame wantedFrame() const;
     [[nodiscard]] QPolygonF outline(const std::vector<float>& db) const;
     void paintOrders(QPainter& p, const Palette& c) const;
+    // The two-tone limits: each order's from the end of the one before it, or
+    // from the filter, to its own.
+    struct Limit {
+        double lowHz{0.0};
+        double highHz{0.0};
+        double db{0.0};
+    };
+    [[nodiscard]] std::vector<Limit> limits() const;
+    void paintLimits(QPainter& p, const Palette& c) const;
+    // Where the picture is over them, other stations left out.
+    [[nodiscard]] QRegion overLimits() const;
     void paintReadings(QPainter& p, const Palette& c) const;
     void paintHeadline(QPainter& p, const Palette& c) const;
 

@@ -3,10 +3,10 @@
 #include "StageLight.h"
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QPixmap>
 #include <QWidget>
 
-#include <initializer_list>
 #include <span>
 
 class QTimer;
@@ -102,7 +102,7 @@ protected:
         double width{2.0};  // as its line is drawn
     };
     void drawKeys(QPainter& p, const Palette& c, const QRectF& rect,
-                  std::initializer_list<Key> keys) const;
+                  const QList<Key>& keys) const;
 
     void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;

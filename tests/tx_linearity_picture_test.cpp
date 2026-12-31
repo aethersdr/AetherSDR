@@ -94,7 +94,7 @@ private slots:
     void everythingStandsWhereItWasMeasured();
     void bandOnBothSides();
     void ordersAreMarkedWhereTheyEnd();
-    void spillHasOneColorAtAnyLevel();
+    void spillOverTheLimitIsRed();
     void anUntrustedSpectrumIsGray();
     void onlyTheOperatorsSignalMovesThePicture();
     void whatIsPrintedIsWhatWasMeasured();
@@ -174,37 +174,82 @@ void TxLinearityPictureTest::ordersAreMarkedWhereTheyEnd()
     QVERIFY(!marked(9000.0));
 }
 
-void TxLinearityPictureTest::spillHasOneColorAtAnyLevel()
+void TxLinearityPictureTest::spillOverTheLimitIsRed()
 {
     TxLinearityLiveView view;
     view.resize(480, 260);
-    QList<QColor> lines;
-    for (const double spill : {-55.0, -30.0, -8.0}) {
-        auto next = signal(spill);
-        next.sequence = 100 * (lines.size() + 1);   // its figures are printed too
-        view.setSnapshot(next);
-        QVERIFY(view.spokenState().contains(QString::number(std::abs(spill))));
-        const QImage shot = view.grab().toImage();
-        // The line's own pixel: the brightest within its width.
+    const auto lineAt = [&view](const QImage& shot, double hz, double db) {
+        // The line's own pixel: the one that stands out most within its width.
         QColor best = Qt::black;
         for (double dy = -1.5; dy <= 1.5; dy += 0.5) {
-            const QColor at = pixel(shot, {view.xFor(4400.0), view.yFor(spill) + dy});
-            best = at.lightness() > best.lightness() ? at : best;
+            const QColor at = pixel(shot, {view.xFor(hz), view.yFor(db) + dy});
+            best = std::max({at.red(), at.green(), at.blue()}) > std::max({best.red(), best.green(), best.blue()}) ? at : best;
         }
-        lines << best;
-        QVERIFY(!view.spokenState().contains(QLatin1String("limit"), Qt::CaseInsensitive));
+        return best;
+    };
+    const auto isRed = [](const QColor& at) { return at.red() > at.blue() + 80 && at.red() > at.green() + 80; };
+    // From the filter to IMD3 the limit is -36 dB, then -42, then -48.
+    struct Case { double hz; double spill; bool over; };
+    quint64 sequence = 0;
+    for (const Case& now : {Case{4400.0, -38.0, false}, {4400.0, -34.0, true}, {4400.0, -8.0, true},
+                            {7000.0, -44.0, false}, {7000.0, -40.0, true}, {9800.0, -50.0, false}, {9800.0, -46.0, true},
+                            {-4000.0, -44.0, false}, {-4000.0, -40.0, true}, {12000.0, -10.0, false}}) {
+        auto next = signal(-70.0);
+        next.sequence = sequence += 100;
+        for (std::size_t i = 0; i < next.currentDb.size(); ++i) {
+            if (std::abs(next.startHz + double(i) * next.stepHz - now.hz) < 500.0) {
+                next.currentDb[i] = next.averageDb[i] = float(now.spill);
+            }
+        }
+        view.setSnapshot(next);
+        const QColor line = lineAt(view.grab().toImage(), now.hz, now.spill);
+        QVERIFY2(isRed(line) == now.over, qPrintable(QStringLiteral("%1 Hz %2 dB: %3").arg(now.hz).arg(now.spill).arg(line.name())));
+        QVERIFY(!view.spokenState().contains(QLatin1String("limit"), Qt::CaseInsensitive));   // no verdict
     }
-    for (const QColor& line : lines) {
-        // White light, neither the gold nor the red of a warning.
-        QVERIFY(std::abs(line.red() - lines.first().red()) < 12);
-        QVERIFY(std::abs(line.green() - lines.first().green()) < 12);
-        QVERIFY(std::abs(line.blue() - lines.first().blue()) < 12);
-        QVERIFY(line.blue() >= line.red());
-    }
-    // The signal itself has another.
+    // Only the part that is over.
+    auto next = signal(-20.0);
+    next.sequence = sequence += 100;
+    view.setSnapshot(next);
     const QImage shot = view.grab().toImage();
-    const QColor inside = pixel(shot, {view.xFor(1500.0), view.yFor(0.0)});
-    QVERIFY(inside.green() > inside.red() + 40);
+    QVERIFY(isRed(lineAt(shot, 4400.0, -20.0)) && !isRed(lineAt(shot, 1500.0, 0.0)));
+    // The filter's own slope is not spill, on either side.
+    auto clean = signal(-70.0);
+    clean.sequence = sequence += 100;
+    for (std::size_t i = 0; i < clean.currentDb.size(); ++i) {
+        const double hz = clean.startHz + double(i) * clean.stepHz;
+        const double off = std::max(clean.filterLowHz - hz, hz - clean.filterHighHz);
+        if (off > 0.0) {
+            clean.currentDb[i] = float(std::max(-70.0, -off * 0.25));   // -37.5 dB at 150 Hz
+        }
+    }
+    for (const int width : {480, 270, 700}) {
+        view.resize(width, 260);
+        view.setSnapshot(clean);
+        const QImage steep = view.grab().toImage();
+        for (int y = int(view.yFor(10.0)) + 1; y < int(view.yFor(-68.0)); ++y) {
+            for (int x = int(view.xFor(-9000.0)); x < int(view.xFor(12000.0)); ++x) {
+                QVERIFY2(!isRed(pixel(steep, QPointF(x, y))), qPrintable(QStringLiteral("%1 px: %2, %3").arg(width).arg(x).arg(y)));
+            }
+        }
+    }
+    view.resize(480, 260);
+    // What was on the port before is not the operator's.
+    for (std::size_t i = 0; i < next.baselineDb.size(); ++i) {
+        const double hz = next.startHz + double(i) * next.stepHz;
+        if (hz > 3500.0 && hz < 5000.0) {
+            next.baselineDb[i] = -20.0f;
+        }
+    }
+    next.upper.otherSignals = true;
+    next.sequence = sequence += 100;
+    view.setSnapshot(next);
+    QVERIFY(!isRed(lineAt(view.grab().toImage(), 4400.0, -20.0)));
+    // Without orders there is no limit for them.
+    auto keyed = signal(-20.0);
+    keyed.mode = txlin::LiveMode::Cw;
+    keyed.sequence = sequence += 100;
+    view.setSnapshot(keyed);
+    QVERIFY(!isRed(lineAt(view.grab().toImage(), 4400.0, -20.0)));
 }
 
 void TxLinearityPictureTest::anUntrustedSpectrumIsGray()

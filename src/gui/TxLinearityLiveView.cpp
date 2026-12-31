@@ -1,10 +1,12 @@
 #include "TxLinearityLiveView.h"
 
 #include "core/ThemeManager.h"
+#include "core/txlinearity/ReferenceLimits.h"
 
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QtMath>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +24,8 @@ constexpr double kTopDb = 14.0;           // over the average's strongest 100 Hz
 constexpr double kReadingsHeight = 34.0;
 constexpr double kFootHeight = 15.0;      // the frequencies
 constexpr double kAxisWidth = 28.0;
+constexpr double kColumn = 2.0;           // pixels a point of the spectrum takes
+constexpr double kSkirtHz = 150.0;        // beside the filter, its own slope: as LiveAnalyzer
 constexpr double kBusyDb = 10.0;          // over the noise: a signal on the port
 constexpr std::uint64_t kSaidEvery = 8;   // snapshots, of which 30 come a second
 
@@ -223,12 +227,14 @@ void TxLinearityLiveView::paintStill(QPainter& p, const Palette& c)
     const Key inside{tr("Your signal"), tr("Signal"), c.bright, 8.0};
     const Key outside{tr("Spill outside your filter"), tr("Spill"), c.ink, 8.0};
     const Key peaks{tr("Peaks"), tr("Peaks"), c.muted, 1.2};
-    if (m_frame.others) {
-        drawKeys(p, c, row, {inside, outside, peaks,
-                             {tr("Others, left out"), tr("Others"), withAlpha(c.muted, 0.6), 8.0}});
-    } else {
-        drawKeys(p, c, row, {inside, outside, peaks});
+    QList<Key> keys{inside, outside, peaks};
+    if (m_frame.filter && m_frame.orders) {
+        keys << Key{tr("ARRL limit"), tr("Limit"), c.accent, 2.0};
     }
+    if (m_frame.others) {
+        keys << Key{tr("Others, left out"), tr("Others"), withAlpha(c.muted, 0.6), 8.0};
+    }
+    drawKeys(p, c, row, keys);
 }
 
 // How far each order of distortion can reach on either side. Where they
@@ -262,15 +268,76 @@ void TxLinearityLiveView::paintOrders(QPainter& p, const Palette& c) const
     }
 }
 
+std::vector<TxLinearityLiveView::Limit> TxLinearityLiveView::limits() const
+{
+    std::vector<Limit> out;
+    if (!m_frame.filter || !m_frame.orders) {
+        return out;
+    }
+    const double wide = m_frame.filterHighHz - m_frame.filterLowHz;
+    for (int i = 1; i <= 3; ++i) {
+        const double from = i == 1 ? std::min(kSkirtHz, wide) : (i - 1) * wide;
+        const double db = txlin::csiLimitDbcPerTone(2 * i + 1);
+        out.push_back({m_frame.filterLowHz - i * wide, m_frame.filterLowHz - from, db});
+        out.push_back({m_frame.filterHighHz + from, m_frame.filterHighHz + i * wide, db});
+    }
+    return out;
+}
+
+void TxLinearityLiveView::paintLimits(QPainter& p, const Palette& c) const
+{
+    const QRectF f = plot();
+    p.setPen(QPen(c.accent, 1.6));
+    for (const Limit& limit : limits()) {
+        const double left = std::max(f.left(), xFor(limit.lowHz));
+        const double right = std::min(f.right(), xFor(limit.highHz));
+        if (right > left) {
+            p.drawLine(QPointF(left, yFor(limit.db)), QPointF(right, yFor(limit.db)));
+        }
+    }
+}
+
+QRegion TxLinearityLiveView::overLimits() const
+{
+    const QRectF f = plot();
+    QRegion out;
+    // The line from the last column clear of the filter climbs its slope.
+    const double wallLow = xFor(m_frame.filterLowHz - kSkirtHz) - 1.5 * kColumn;
+    const double wallHigh = xFor(m_frame.filterHighHz + kSkirtHz) + 1.5 * kColumn;
+    const auto add = [&](double lowHz, double highHz, double db) {
+        const bool below = highHz < m_frame.filterLowHz;
+        const int left = qCeil(std::max(below ? f.left() : wallHigh, xFor(lowHz)));
+        const int right = qFloor(std::min(below ? wallLow : f.right(), xFor(highHz)));
+        const int top = qRound(f.top());
+        const int foot = qRound(yFor(db));
+        if (right > left && foot > top) {
+            out += QRect(left, top, right - left, foot - top);
+        }
+    };
+    for (const Limit& limit : limits()) {
+        add(limit.lowHz, limit.highHz, limit.db);
+    }
+    if (m_frame.others && hasFigures()) {
+        const double half = 0.5 * m_now.stepHz + 50.0;
+        for (std::size_t i = 0; i < m_now.baselineDb.size(); ++i) {
+            if (m_now.baselineDb[i] > m_now.noiseFloorDb + kBusyDb) {
+                const double hz = m_now.startHz + static_cast<double>(i) * m_now.stepHz;
+                const int left = qFloor(xFor(hz - half));
+                out -= QRect(left, 0, qCeil(xFor(hz + half)) - left + 1, height());
+            }
+        }
+    }
+    return out;
+}
+
 QPolygonF TxLinearityLiveView::outline(const std::vector<float>& db) const
 {
     QPolygonF line;
     if (db.size() < 2 || m_now.stepHz <= 0.0) {
         return line;
     }
-    // The strongest of the points that share two pixels: a narrow one is never
-    // skipped.
-    constexpr double kColumn = 2.0;
+    // The strongest of the points that share a column, in its middle: a narrow
+    // one is never skipped.
     double column = -1.0;
     float best = 0.0f;
     const QRectF f = plot();
@@ -282,7 +349,7 @@ QPolygonF TxLinearityLiveView::outline(const std::vector<float>& db) const
         const double at = std::floor((xFor(hz) - f.left()) / kColumn);
         if (at != column) {
             if (column >= 0.0) {
-                line << QPointF(f.left() + column * kColumn, yFor(static_cast<double>(best)));
+                line << QPointF(f.left() + (column + 0.5) * kColumn, yFor(static_cast<double>(best)));
             }
             column = at;
             best = db[i];
@@ -352,6 +419,13 @@ void TxLinearityLiveView::paintLive(QPainter& p, const Palette& c)
         part({f.left(), f.top(), low - f.left(), f.height()}, outside, 0.30);
         part({high, f.top(), f.right() - high, f.height()}, outside, 0.30);
         part({low, f.top(), high - low, f.height()}, inside, 0.10);
+        paintLimits(p, c);
+        if (const QRegion over = trusted ? overLimits() : QRegion(); !over.isEmpty()) {
+            p.save();
+            p.setClipRegion(over);
+            drawTrace(p, signal, withAlpha(c.danger, held ? 0.75 : 1.0), 2.2);
+            p.restore();
+        }
 
         // What was on the port before, where it is more than noise.
         if (m_frame.others && hasFigures()) {
@@ -364,6 +438,8 @@ void TxLinearityLiveView::paintLive(QPainter& p, const Palette& c)
             }
             fill(others, mixed(c.ground, c.muted, 0.6));
         }
+    } else {
+        paintLimits(p, c);
     }
 
     if (hasFigures()) {
