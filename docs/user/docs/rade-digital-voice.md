@@ -68,12 +68,15 @@ When you unkey, the transmitter stays on for a fraction of a second while the en
 While a slice is in RAD2, its VFO flag shows:
 
 - a **RAD2** label with a sync dot: **green ●** when a RADE signal is being received, gray ○ when it isn't;
+- a **tuning arrow** beside the dot when a signal is heard but is slightly off frequency: **→** means tune up, **←** means tune down;
 - the **SNR** in dB, or `---` without sync;
 - the **frequency offset** of the received signal in Hz, while there is sync.
 
 <img src="/img/rade/rad2-vfo-synced.png" width="252" alt="VFO flag for a slice in RAD2, tuned to 14.236.000. Below the antennas and the 1.4K filter width, the RAD2 label has a green sync dot. Under it are the SNR, 13 dB, and the frequency offset, 0 Hz." />
 
-The **RADE Status** applet (button **RADE**, in the applet drawer) shows the same readings and the text received from the other station. Without RAD2 it says "RADE inactive".
+The **RADE Status** applet (button **RADE**, in the applet drawer) shows the same readings, the tuning arrow, and the text received from the other station. Without RAD2 it says "RADE inactive".
+
+The tuning arrow appears when a signal is roughly 31 to 94 Hz off frequency — too far for RAD2 to sync automatically, but close enough to tell which way to tune. It points in the direction to move the slice (the opposite sense to the CW and RTTY tuning bar, which shows which side of the signal your slice is on). The arrow clears once RAD2 syncs, when you transmit, when you leave RAD2, or when the signal goes away. Beyond about 94 Hz off, no arrow appears and RAD2 can lock to the wrong carrier.
 
 A sync dot alone doesn't prove that you are decoding the station. RAD2 can hold sync on a signal you are tuned to wrongly. If the dot is green but you hear no clear speech, check the frequency.
 
@@ -179,7 +182,7 @@ If the status bar says **RAD2 isn't receiving**, see the section above. Otherwis
 
 1. Check that the other station uses RADE V2. RADE V1 (FreeDV GUI 2.x and older AetherSDR versions) can't be decoded.
 2. Check the frequency. RAD2 uses upper sideband, also on the low bands.
-3. If the signal is strong but the sync dot stays gray, one of the two radios may be slightly off frequency. RAD2 can only sync to a signal within about 30 Hz. Check your radio's frequency calibration, then tune in 10 Hz steps until the dot turns green.
+3. If the signal is strong but the sync dot stays gray, one of the two radios may be slightly off frequency. RAD2 can only sync to a signal within about 31 Hz. If a tuning arrow (**→** or **←**) appears beside the dot, tune in 10 Hz steps in the direction the arrow points until the dot turns green. The arrow works up to about 94 Hz off; beyond that, check your radio's frequency calibration and tune manually.
 
 ### The other station receives no callsign
 

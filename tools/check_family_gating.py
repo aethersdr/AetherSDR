@@ -20,12 +20,7 @@ RADIO_TAGS = {"flex", "icom", "hl2", "anan", "sim", "rtl", "aetherd"}
 # Receiver names are part of the expression, so a rename requires review.
 # Keep routing exceptions visible until the corresponding code moves.
 BASELINE = {
-    # Discovery target validation and certification routing still name radio families.
-    "src/core/AutomationServer.cpp": (
-        'family!=QLatin1String("flex")',
-        'family!=QLatin1String("hl2")',
-        'family!=QLatin1String("icom")',
-    ),
+    # Certification routing still names radio families.
     "src/core/DroopCalibration.h": (
         'caps.family==QLatin1String("anan")',
     ),

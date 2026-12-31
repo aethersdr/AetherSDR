@@ -29,6 +29,15 @@ public:
         virtual bool resetBuffer() = 0;
         virtual int readAsync(Callback callback, void* context) = 0;
         virtual void cancelAsync() = 0;
+        // Bracket the capture thread's life for a device with thread affinity.
+        // attachReader() runs on the owner's thread before it starts;
+        // releaseReader() is the last call made on it.
+        virtual void attachReader(QThread*) {}
+        virtual void releaseReader() {}
+        // Operator text for a readAsync() that ended unasked; empty for the default.
+        virtual QString readErrorText(int) const { return {}; }
+        // Read from the owner's thread while the capture runs.
+        virtual RtlLinkStatus linkStatus() const { return {}; }
     };
 
     explicit RtlSdrWorker(struct rtlsdr_dev* dev, QObject* parent = nullptr, std::size_t capacity = 1);
@@ -44,6 +53,7 @@ public:
     void serviceCancellation();
     bool takeRfObservation(RtlReceivePipeline::RfObservation& value) { return m_pipeline->takeRfObservation(value); }
     bool rfObservationIsCurrent(const RtlReceivePipeline::RfObservation& value) const { return m_pipeline->rfObservationIsCurrent(value); }
+    RtlLinkStatus linkStatus() const { return m_device ? m_device->linkStatus() : RtlLinkStatus{}; }
     void setReceiveMetersEnabled(bool enabled) { m_pipeline->setReceiveMetersEnabled(enabled); }
     bool takeAudio(RtlReceivePipeline::Packet& packet) { return m_pipeline->takePacket(packet); }
     static constexpr std::array<std::uint64_t, 16> kCallbackDurationUpperBoundsNs{

@@ -79,6 +79,10 @@ struct SpectrumOffscreenTestAccess {
         return w.m_waterfallHistory.format() == WaterfallHistoryBuffer::Format::Value16;
     }
     static int maxOffset(const SpectrumWidget& w) { return w.maxWaterfallHistoryOffsetRows(); }
+    static bool hasLiveBadge(const SpectrumWidget& w)
+    {
+        return !w.waterfallLiveButtonRect(QRect(0, 300, w.width(), 400)).isEmpty();
+    }
     static int dssVisibleRows(const SpectrumWidget& w) { return w.m_dss.visibleRowCount(); }
     static int dssHistoryRows(const SpectrumWidget& w) { return w.m_dss.historyRowCount(); }
     // The resize settle timer's work, done now.
@@ -143,11 +147,13 @@ void testToggleRestarts()
     check(Access::drawnRows(w) == 0 && Access::historyRows(w) == 0,
           "Off restarts the waterfall", Access::drawnRows(w), 0);
     check(Access::historyIsValues(w), "Off keeps 16-bit rows", Access::historyIsValues(w), 1);
+    check(!Access::hasLiveBadge(w), "Off hides the LIVE badge", Access::hasLiveBadge(w), 0);
     inject(w, 10, false);
     check(Access::drawnRows(w) == 10, "Off draws the new rows", Access::drawnRows(w), 10);
     w.setWfScrollbackEnabled(true);
     check(Access::drawnRows(w) == 0 && !Access::historyIsValues(w),
           "On restarts the waterfall in 8-bit", Access::drawnRows(w), 0);
+    check(Access::hasLiveBadge(w), "On shows the LIVE badge", Access::hasLiveBadge(w), 1);
 }
 
 // A parked stream starts over too, so it never returns in the old format.

@@ -187,7 +187,8 @@ void PassiveAmpApplet::refresh()
         setLabelDetail(m_gainLabel, QString());
     }
 
-    if (config.inLine && !m_model->otherRadioConnected()) {
+    // On an output the radio cannot meter, the output line already says so.
+    if (config.inLine && !m_model->otherRadioConnected() && m_model->txOutputMetered()) {
         setLiveLabelText(m_driveLabel, tr("Radio drive %1 W · maximum input %2 W")
             .arg(m_model->radioForwardWatts(), 0, 'f', 1)
             .arg(config.maxInputWatts, 0, 'g', 4));

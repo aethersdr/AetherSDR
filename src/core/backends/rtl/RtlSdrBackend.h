@@ -23,6 +23,7 @@ namespace AetherSDR::rtl {
 
 class RtlSdrWorker;
 class RtlSdrDdc;
+class RtlTcpDial;
 
 class RtlSdrBackend : public IRadioBackend {
     Q_OBJECT
@@ -100,6 +101,10 @@ private:
     bool hasAcceptedSlice(int sliceId) const;
     friend struct RtlSdrBackendTestAccess;
     void wireWorker();
+    void connectServer(const RadioConnectRequest& request);
+    // Fills m_requested from the restored state and connect parameters. False
+    // when the parameters name an invalid frequency.
+    bool prepareInitialRequest(const QVariantMap& params);
     void emitInitialState();
 
     int deviceIndexFromParams(const QVariantMap& params) const;
@@ -108,6 +113,8 @@ private:
     RtlCaptureTransaction::Receiver initialReceiver() const;
     void startCapture(std::unique_ptr<RtlSdrWorker> worker);
     void serviceCapture();
+    // Empty when the measured sample rate agrees with the requested one.
+    QString sampleRateWarning() const;
     bool requestCapture(const RtlCaptureTransaction::Desired& desired,
                         const QString& extension = {}, quint64 requestId = 0,
                         bool fromDrag = false);
@@ -208,6 +215,7 @@ private:
     struct rtlsdr_dev* m_device{nullptr};
 
     std::unique_ptr<RtlSdrWorker> m_worker;
+    std::unique_ptr<RtlTcpDial> m_dial;   // engaged only while reaching an rtl_tcp server
     std::shared_ptr<RtlStartupTrace> m_startupTrace;
     void markStartup(RtlStartupTrace::Kind kind, int slot = -1);
     std::array<WfmStereoStatus, 8> m_wfmStatus{};
@@ -222,6 +230,7 @@ private:
     };
     std::array<std::optional<WfmObservationIdentity>, 8> m_wfmLastObservation;
     RtlReceivePipeline::Diagnostics m_diagnostics;
+    RtlLinkStatus m_linkStatus;
     struct PcmDiagnostics {
         quint64 packets = 0, frames = 0, nonzeroSamples = 0, nonfiniteSamples = 0;
         quint64 discontinuities = 0, queueAgeTotalNs = 0, queueAgeMaxNs = 0;

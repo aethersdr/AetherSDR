@@ -666,6 +666,12 @@ void RadioModel::handRestoredStateToBackend()
     m_backend->applyRestoredState(state);
 }
 
+static void applyRequestedSampleRate(RadioConnectRequest& req, const RadioInfo& info)
+{
+    if (info.requestedSampleRateHz > 0) {
+        req.params.insert(QStringLiteral("sampleRateHz"), info.requestedSampleRateHz);
+    }
+}
 
 // Family-specific connect parameters.
 //
@@ -2899,8 +2905,20 @@ RadioModel::RadioModel(QObject* parent)
             endLocalTxActivity(intent);
         }
     });
+    // The radio does not report most accepted cable settings, so ask it to
+    // resend. A type change and a removal it reports by itself.
+    m_usbCableStatusTimer.setSingleShot(true);
+    m_usbCableStatusTimer.setInterval(200);
+    connect(&m_usbCableStatusTimer, &QTimer::timeout, this, [this] {
+        if (controlSessionCurrent(m_usbCableStatusSession)) { requestUsbCableStatus(); }
+    });
     connect(&m_usbCableModel, &UsbCableModel::controlRequested, this, [this](const UsbCableRequest& request){
-        requestUsbCable(request);
+        if (requestUsbCable(request) == ReceiveDispatch::Dispatched
+            && request.field != UsbCableRequest::Field::Type
+            && request.field != UsbCableRequest::Field::Remove) {
+            m_usbCableStatusSession = controlSession();
+            m_usbCableStatusTimer.start();
+        }
     });
 
     // Tune PA inhibit: restore TX outputs when tune completes
@@ -2990,6 +3008,7 @@ RadioModel::RadioModel(QObject* parent)
                 // The RECONNECT path needs these too. Populating only the
                 // initial connect gives a session that authenticates once and
                 // then fails every automatic retry.
+                applyRequestedSampleRate(req, m_lastInfo);
                 populateFamilyParams(req, m_family, m_lastInfo.sessionBindAddress);
                 req.automaticReconnect = true;
                 req.requireExplicitLocalBind = m_lastInfo.bindSettings.mode == RadioBindMode::Explicit;
@@ -4442,6 +4461,7 @@ void RadioModel::connectToRadioRequest(const RadioInfo& info, const std::optiona
         req.remote = remote;
         req.requireExplicitLocalBind = info.bindSettings.mode == RadioBindMode::Explicit;
         req.explicitLocalBindAddress = info.bindSettings.bindAddress;
+        applyRequestedSampleRate(req, info);
         populateFamilyParams(req, info.family, info.sessionBindAddress,
                              info.isRouted && !info.hostname.isEmpty() ? info.address : QHostAddress());
         handRestoredStateToBackend();

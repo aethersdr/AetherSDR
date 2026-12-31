@@ -1181,13 +1181,30 @@ void VfoWidget::buildUI()
         freqRow->setContentsMargins(0, 0, 0, 0);
         freqRow->setSpacing(4);
 #ifdef HAVE_RADE_V2
+        auto* radeBadgeRow = new QHBoxLayout;
+        radeBadgeRow->setContentsMargins(0, 0, 0, 0);
+        radeBadgeRow->setSpacing(1);
+
         m_radeStatusLabel = new QLabel;
         m_radeStatusLabel->setFixedHeight(16);
         m_radeStatusLabel->setTextFormat(Qt::RichText);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeStatusLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeStatusLabel->hide();
-        freqRow->addWidget(m_radeStatusLabel);
+        radeBadgeRow->addWidget(m_radeStatusLabel);
+
+        m_radeTuneHintLabel = new QLabel;
+        m_radeTuneHintLabel->setObjectName(QStringLiteral("radeTuneHint"));
+        // Fixed width keeps the frequency row from shifting as the hint appears and clears.
+        m_radeTuneHintLabel->setFixedSize(12, 16);
+        m_radeTuneHintLabel->setAlignment(Qt::AlignCenter);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeTuneHintLabel,
+            "QLabel { color: {{color.accent.warning}}; font-size: 11px; font-weight: bold;"
+            " background: transparent; border: none; padding: 0; margin: 0; }");
+        m_radeTuneHintLabel->hide();
+        radeBadgeRow->addWidget(m_radeTuneHintLabel);
+
+        freqRow->addLayout(radeBadgeRow);
 #endif
         // Left of the readout it describes, in space the row leaves empty;
         // in the header it squeezed the antenna and filter labels (#7702).
@@ -4081,15 +4098,27 @@ void VfoWidget::updateFrequencyGeometry()
     const int editWidth =
         m_freqEdit->fontMetrics().horizontalAdvance(mhz + QStringLiteral(".000000")) + 8;
     const int digitsWidth = std::max(labelWidth, editWidth);
+    int baseWidth = m_freqStackBaseWidth;
+#ifdef HAVE_RADE_V2
+    if (m_radeActive && m_radeLabel == QLatin1String("RAD2")
+        && m_radeStatusLabel && m_radeTuneHintLabel) {
+        // Leave room for the RAD2 badge and reserved tune-hint slot without
+        // pushing the frequency readout off the flag on wide desktop fonts.
+        const int leftNeed = m_radeStatusLabel->sizeHint().width() + 1
+                           + m_radeTuneHintLabel->width() + 16;
+        baseWidth = std::min(baseWidth, std::max(1, WIDGET_W - leftNeed));
+    }
+#endif
     const QSize readout(
-        digitsWidth > m_freqStackBaseWidth ? digitsWidth + 2 : m_freqStackBaseWidth,
+        digitsWidth > baseWidth ? digitsWidth + 2 : baseWidth,
         std::max({qRound(30 * scale), m_freqLabel->sizeHint().height(),
                   m_freqEdit->minimumSizeHint().height()}));
-    if (m_freqStack->minimumSize() == readout) {
+    const int expandedWidth = WIDGET_W + std::max(0, readout.width() - baseWidth);
+    if (m_freqStack->minimumSize() == readout && m_expandedWidth == expandedWidth) {
         return;
     }
     m_freqStack->setFixedSize(readout);
-    m_expandedWidth = WIDGET_W + readout.width() - m_freqStackBaseWidth;
+    m_expandedWidth = expandedWidth;
     if (!m_collapsed) {
         setMinimumWidth(m_expandedWidth);
         setMaximumWidth(m_expandedWidth);
@@ -8088,11 +8117,18 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
 {
     m_radeLabel = label;
     m_radeActive = on;
+    setRadeTuneHint(0);
     if (m_radeStatusLabel) {
         m_radeStatusLabel->setVisible(on);
         if (!on) {
             m_radeStatusLabel->setText("");
+        } else {
+            setRadeSynced(false);
         }
+    }
+    if (m_radeTuneHintLabel) {
+        // Reserve arrow width only for RAD2; FreeDV (FDVU/FDVL) never emits a hint.
+        m_radeTuneHintLabel->setVisible(on && m_radeLabel == QLatin1String("RAD2"));
     }
     if (m_radeInfoRow) {
         m_radeInfoRow->setVisible(on);
@@ -8103,12 +8139,16 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
             m_radeOffsetLabel->hide();
         }
     }
+    updateFrequencyGeometry();
     relayoutToCurrentContent();
 }
 
 void VfoWidget::setRadeSynced(bool synced)
 {
     if (!m_radeActive) return;
+    if (synced) {
+        setRadeTuneHint(0);
+    }
     const QString led = synced ? "<font color='#00ff88'>\u25CF</font>"
                                : "<font color='#505050'>\u25CB</font>";
     m_radeStatusLabel->setText(m_radeLabel + " " + led);
@@ -8137,6 +8177,36 @@ void VfoWidget::setRadeFreqOffset(float hz)
     const QString sign = (hz >= 0) ? "+" : "";
     m_radeOffsetLabel->setText(QString("%1%2Hz").arg(sign).arg(static_cast<int>(hz)));
     m_radeOffsetLabel->show();
+}
+
+void VfoWidget::setRadeTuneHint(int direction)
+{
+    if (!m_radeTuneHintLabel) {
+        return;
+    }
+    const bool allowed = m_radeActive && m_radeLabel == QLatin1String("RAD2");
+    const int clamped = allowed ? std::clamp(direction, -1, 1) : 0;
+    if (clamped == m_radeTuneHint) {
+        return;
+    }
+    m_radeTuneHint = clamped;
+    if (clamped > 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2192"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune up — received signal is slightly high"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune up"));
+    } else if (clamped < 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2190"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune down — received signal is slightly low"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune down"));
+    } else {
+        m_radeTuneHintLabel->clear();
+        m_radeTuneHintLabel->setToolTip(QString());
+        m_radeTuneHintLabel->setAccessibleName(QString());
+    }
+    if (QAccessible::isActive()) {
+        QAccessibleEvent event(m_radeTuneHintLabel, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
+    }
 }
 #endif
 

@@ -60,6 +60,7 @@ public:
     void deactivate();
 
     int sliceId() const { return m_sliceId; }
+    int tuneHint() const { return m_tuneHint; }
     bool isRegistered() const { return m_registered; }
     const QString& waveformName() const { return m_waveformName; }
 
@@ -99,6 +100,7 @@ signals:
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
+    void tuneHintChanged(int direction);
     void textDecoded(const QString& text, float confidence);
 
 private:
@@ -122,6 +124,7 @@ private:
     bool tuning() const;
     void setRawMicrophoneContext(const TxCoordinator::Context& context);
     void applyTxCallsign();
+    void setTuneHint(int direction);
 
     RadioModel& m_radio;
     QString m_waveformName;  // of the current registration
@@ -133,6 +136,7 @@ private:
     // is started before then.
     QPointer<QThread> m_wedged;
     int m_sliceId{-1};
+    int m_tuneHint{0};
     bool m_registering{false};
     bool m_registered{false};
     bool m_elsewhere{false};  // another client provides RAD2; the session waits
