@@ -245,6 +245,10 @@ from another widget. If a meter genuinely needs different ballistics
 (e.g. a slower release for a specialised GR bar), opt into different
 constants via `MeterSmoother::Ballistics`.
 
+**Exception (#8331):** live pictures (`StageView`) and the transmit power bar
+(`TxPowerBar`) follow the audio with their own motion. See
+[Live pictures](aethersdr-style-guide.md#live-pictures).
+
 ### ClientCompKnob (Rotary Knob)
 
 Reusable knob widget from `src/gui/ClientCompKnob.h` used throughout the
