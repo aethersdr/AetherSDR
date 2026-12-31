@@ -45,6 +45,7 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "CanonStatusBar.h"
 #include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
@@ -1111,9 +1112,10 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet
-    // rail / titlebar that the operator can directly retheme.  Declare its
-    // container here — statusBar() lazy-creates the QStatusBar on first
-    // call, so this is also the construction point.
+    // rail / titlebar that the operator can directly retheme.  Install the
+    // Canon Light painted status bar before statusBar() lazy-creates a plain one.
+    m_canonStatusBar = new CanonStatusBar(this);
+    setStatusBar(m_canonStatusBar);
     theme::setContainer(statusBar(), QStringLiteral("statusbar"));
 
     setWindowTitle(QString("AetherSDR v%1").arg(QCoreApplication::applicationVersion()));
@@ -6203,8 +6205,11 @@ void MainWindow::buildUI()
     m_sizeGrip->raise();
     m_sizeGrip->setVisible(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(statusBar(), "QStatusBar { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(
+        statusBar(),
+        "QStatusBar { background: transparent; border: none; }"
         "QStatusBar::item { border: none; }"
+        "QWidget#statusBarContainer, QWidget#statusBarContainer > QWidget { background: transparent; }"
         "QLabel { background: transparent; }");
 
     const QString valStyle  = "QLabel { color: #8aa8c0; font-size: 21px; }";
@@ -6227,6 +6232,7 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
+    m_statusBarContainer->setObjectName(QStringLiteral("statusBarContainer"));
     auto* statusRow = new QHBoxLayout(m_statusBarContainer);
     QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
@@ -6255,32 +6261,6 @@ void MainWindow::buildUI()
     // +PAN icon: jagged FFT-spectrum trace with multiple sharp peaks
     // (matching the SSDR visual language) plus a "+" overlay.
     {
-        QPixmap pm(36, 28);
-        pm.fill(Qt::transparent);
-        QPainter pp(&pm);
-        pp.setRenderHint(QPainter::Antialiasing);
-
-        const QColor stroke(255, 255, 255, 210);
-
-        // Polyline: noise floor at y=22, multiple peaks of varying height,
-        // with extra detail between peaks for the "real FFT" texture.
-        pp.setPen(QPen(stroke, 1.6));
-        const QPointF pts[] = {
-            { 0, 22}, { 1, 21}, { 2, 22}, { 3, 19}, { 4, 22},   // floor + small peak
-            { 5, 21}, { 6, 18}, { 7, 12}, { 8, 17}, { 9, 22},   // tall peak
-            {10, 21}, {11, 22}, {12, 16}, {13, 22},             // medium peak
-            {14, 21}, {15, 19}, {16, 22},                       // ripple
-            {17, 20}, {18, 12}, {19,  4}, {20, 11}, {21, 21},   // tallest peak
-            {22, 22}, {23, 21}, {24, 17}, {25, 22},             // medium peak
-            {26, 21}, {27, 22}, {28, 18}, {29, 22}, {30, 22}    // small peak + floor
-        };
-        pp.drawPolyline(pts, sizeof(pts) / sizeof(pts[0]));
-
-        // "+" sign in upper-right.
-        pp.setPen(QPen(stroke, 2.2));
-        pp.drawLine(30, 4, 30, 14);   // vertical
-        pp.drawLine(25, 9, 35, 9);    // horizontal
-        pp.end();
         // Band stack toggle: 3 vertically stacked circles
         {
             m_bandStackIndicator = new QLabel;
@@ -6298,7 +6278,19 @@ void MainWindow::buildUI()
         auto* addPanBtn = new QLabel;
         addPanBtn->setObjectName("addPanadapterButton");
         addPanBtn->setAccessibleName("Add Panadapter");
-        addPanBtn->setPixmap(pm);
+        auto updateAddPanIcon = [addPanBtn] {
+            QColor stroke = AetherSDR::ThemeManager::instance().color(
+                addPanBtn, QStringLiteral("color.text.primary"));
+            if (!stroke.isValid()) {
+                stroke = QColor(255, 255, 255);
+            }
+            stroke.setAlpha(225);
+            addPanBtn->setPixmap(buildAddPanadapterPixmap(stroke));
+        };
+        updateAddPanIcon();
+        connect(&AetherSDR::ThemeManager::instance(),
+                &AetherSDR::ThemeManager::themeChanged,
+                addPanBtn, updateAddPanIcon);
         addPanBtn->setCursor(Qt::PointingHandCursor);
         addPanBtn->setToolTip("Add Panadapter");
         addPanBtn->installEventFilter(this);
@@ -6420,6 +6412,9 @@ void MainWindow::buildUI()
     m_stationNickLabel->installEventFilter(this);
     hbox->addWidget(m_stationNickLabel);
     m_stationLabel = m_stationNickLabel;  // alias for existing references
+    if (m_canonStatusBar) {
+        m_canonStatusBar->setSpotlightAnchor(m_stationNickLabel);
+    }
 
     hbox->addStretch(1);
 

@@ -185,8 +185,11 @@ public:
     static QStringList extractReferencedTokens(const QString& stylesheetTemplate);
 
     // Theme management.
+    static QString defaultThemeName();
+    static QString legacyDarkThemeName();
     QStringList availableThemes() const;        // built-in + user-dir themes
     QString     activeTheme() const;
+    QString     activeThemeBase() const;
     bool        setActiveTheme(const QString& name);
 
     // Phase 5 — editor support.  Enumerate every token and mutate
@@ -304,7 +307,7 @@ public:
     // (`~/.config/...` on Linux, `%LOCALAPPDATA%` on Windows, `~/Library/
     // Preferences` on macOS).  Both refuse on built-in themes (those live
     // inside the Qt resource bundle and aren't deletable).  Delete switches
-    // the active theme back to "Default Dark" before unlinking so the UI
+    // the active theme back to defaultThemeName() before unlinking so the UI
     // doesn't render half-blank during the file removal.
     bool        deleteTheme(const QString& name);
     bool        renameTheme(const QString& oldName, const QString& newName);
@@ -484,10 +487,12 @@ private:
     // switch re-snapshots instead of serving the previous base's values.
     mutable QString m_factoryBaselinePath;
     void ensureFactoryLoaded() const;
+    QString resolveThemeAlias(const QString& name) const;
+    bool    applyTheme(const QString& name, bool persist);
     // Bundled theme the active theme's "factory default" should come from.
     QString factoryBaselinePath() const;
 
-    // "Default Light" / "Default Dark" — the bundled theme the ACTIVE theme is
+    // The bundled theme the ACTIVE theme is
     // a descendant of.  Decided once per theme load by resolveThemeBase() and
     // then held constant, because the thing that reads it is the Reset button
     // and the operator presses Reset when a value is already wrong: deriving

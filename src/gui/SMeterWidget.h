@@ -151,6 +151,7 @@ private:
     void scheduleAccessibleValue();
     void updateDescription();
     void publishAccessibleValue();
+    AnalogMeterFaceTheme effectiveFaceTheme() const;
     void rebuildBackgroundLayer();
     void drawPhysicalNeedle(QPainter& painter, const QPointF& pivot,
                             const QPointF& tip,

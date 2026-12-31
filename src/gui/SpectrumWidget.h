@@ -760,6 +760,8 @@ public:
     void setThreeDSliceDepth(bool on);
     bool threeDSliceDepth() const { return m_threeDSliceDepth; }
     void setFloating(bool on) { m_isFloating = on; }
+    // The bundled background for every theme, used until the operator picks one.
+    static constexpr const char* kDefaultBackground = ":/bg-2027.jpg";
     void setBackgroundImage(const QString& path);
     QString backgroundImagePath() const { return m_bgImagePath; }
     void setBackgroundOpacity(int pct) {

@@ -133,7 +133,7 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.status.inUse` | `{color.amber.500}` | radio-link dot: another station has it |
 | `color.titlebar.menu.background` | `#eb0f0f1a` | application (☰) menu panels: `background.0` at 0.92 alpha over the see-through rounded menu window |
 | `color.titlebar.otherTx.background` | `#ffffff` | "other station transmitting" badge fill, under `color.accent.danger` text |
-| `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar, which is dark in every theme |
+| `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar. The bar is light in Default Light, so its gear and connection light are dark there |
 | `color.titlebar.applet.glyph.hover` | `#ffffff` | the gear, hovered |
 | `color.titlebar.applet.glyph.disabled` | `#5ac8d8e8` | the gear while its device is offline |
 | `color.titlebar.applet.link.direct` | `#4dd87a` | connection light in an applet's title bar: connected directly |
@@ -319,6 +319,52 @@ code must not follow a dark theme's inversion.
 |---|---|---|
 | `color.qr.dark` | `#000000` | QR code modules (Remote Access sign-in) |
 | `color.qr.light` | `#ffffff` | QR code ground and quiet zone |
+
+### AetherSDR 2027 chrome (`style.chrome`, `color.titlebar.*`, `color.statusbar.*`, `color.appletHeader.*`, `color.brand.*`)
+
+Themes set `style.chrome` to `"2027"` to opt into the Canon Light window chrome
+and glass VFO flags, or `"2026"` for the classic flat dark chrome. Every bundled
+theme defines these tokens so custom themes derived from any base stay complete.
+
+| Token group | Role |
+|---|---|
+| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags and Canon light default meter faces; `"2026"` for classic flat chrome |
+| `color.titlebar.gradientTop`, `.gradientBottom` | main title bar vertical obsidian backdrop gradient |
+| `color.titlebar.bloomBrand`, `.bloomTab`, `.bloomTx` | ambient radial blooms behind the brand mark, active radio tab, and while transmitting |
+| `color.titlebar.waveCore`, `.waveHalo`, `.waveTxCore`, `.waveTxHalo` | 5% dual-wave RF ribbon drifting in the title bar drag gutter (RX and TX) |
+| `color.titlebar.causticEdge`, `.causticEdgePeak`, `.causticEdgeTx`, `.causticEdgeTxPeak` | 1 px caustic bottom hairline peaking beneath the active radio tab |
+| `color.titlebar.tab.active.{top,bottom,innerGlow,topGlint,rimStart,rimMid,rimEnd}` | active radio tab glass fill, internal lower caustic bounce, 1 px top catchlight and directional rim |
+| `color.statusbar.{gradientTop,gradientBottom}` | main footer vertical obsidian-mirror backdrop |
+| `color.statusbar.{horizonCore,horizonOuter,horizonTxCore,horizonTxOuter}` | elliptical horizon spotlight anchored behind the station callsign |
+| `color.statusbar.{causticEdge,causticEdgePeak,causticEdgeTx,causticEdgeTxPeak}` | 1 px top caustic hairline peaking above the station callsign |
+| `color.appletHeader.{gradientTop,gradientMid,gradientBottom,hoverTop,hoverMid,hoverBottom,bloom}` | Frosted Obsidian 3-stop sheen and cobalt bloom for docked applets and frameless pop-out window frames |
+| `color.appletHeader.{topLineStart,topLineMid,topLineEnd,bottomLine}` | 1 px top specular rim and bottom rail separator on applet and pop-out headers |
+| `color.appletHeader.{title,titleHover,grip,gripHover,icon,iconHover,iconHoverBg,pinChecked}` | header title, painted 2×3 grip dots, vector action icons, hover pills and pin state |
+| `color.brand.{wavePrimary,waveSecondary,peakGlow,waveGlow,sdrGlow,causticGradient}` | dual-wave emblem and its glows, and the `"SDR"` wordmark gradient and glow on 2027; transmitting uses the `color.titlebar.*Tx*` tokens |
+
+### VFO flag (`color.vfoFlag.*`)
+
+The glass flag, drawn when a theme sets `style.chrome` to `2027`. Other themes
+carry the tokens so a derived theme can use them, but paint the flat flag.
+
+| Token | Role |
+|---|---|
+| `color.vfoFlag.glassTop`, `.glassMid`, `.glassBottom` | the pane, top to bottom. Translucent, so the panadapter shows through |
+| `color.vfoFlag.chromeHigh`, `.chromeMid`, `.chromeLow`, `.chromeHorizon` | the rim, and the beads beside the flag |
+| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point |
+| `color.vfoFlag.over` | the meter past S9 |
+| `color.vfoFlag.tx`, `.txHot` | the same light while transmitting |
+| `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |
+| `color.vfoFlag.digitTop`, `.digitMid`, `.digitBottom`, `.digitGhost` | lit segments, top to bottom, and the unlit ones |
+| `color.vfoFlag.ink`, `.inkDim`, `.inkHot` | text at rest, quiet, and on a lit button |
+| `color.vfoFlag.glint`, `.shade` | reflections on the glass, and the dark beneath them |
+| `color.vfoFlag.line`, `.lineDim` | edges at rest and when unavailable |
+| `color.vfoFlag.rxAntenna`, `.txAntenna` | antenna names |
+| `color.vfoFlag.txGem`, `.txGemHot` | the TX badge, assigned and on the air |
+| `color.vfoFlag.tabLine`, `.tabOnLine`, `.tabOnInk` | the open tab, and a closed DSP tab with something running |
+| `color.vfoFlag.key`, `.keyHover`, `.keyOff` | a button at rest (gradient), hovered and unavailable |
+| `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients). `.keyGreenEdge`, `.keyAmberEdge` and `.keyRedEdge` are their edges, and `.keyAmberInk` the text on amber |
+| `color.vfoFlag.pill` | the frequency beside a collapsed flag (gradient) |
 
 ### Slice indicators
 

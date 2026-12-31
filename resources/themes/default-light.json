@@ -102,13 +102,133 @@
               "poor": "{color.red.500}",
               "off": "#8aa8c0"
           },
+          "vfoFlag": {
+            "glassTop":      "#d4203656",
+            "glassMid":      "#dc0c1930",
+            "glassBottom":   "#e6040914",
+            "chromeHigh":    "#f4faff",
+            "chromeMid":     "#9db6d2",
+            "chromeLow":     "#3c516d",
+            "chromeHorizon": "#0a1220",
+            "light":         "#2b88ff",
+            "lightHot":      "#cce6ff",
+            "over":          "#ff5463",
+            "tx":            "#ff3a28",
+            "txHot":         "#ffd2b8",
+            "wellTop":       "#01040a",
+            "wellBottom":    "#081428",
+            "digitTop":      "#ffffff",
+            "digitMid":      "#a9d2ff",
+            "digitBottom":   "#d8ecff",
+            "digitGhost":    "#148fc4ff",
+            "ink":           "#d8ecff",
+            "inkDim":        "#a3b8d1",
+            "inkHot":        "#ffffff",
+            "glint":         "#ffffff",
+            "shade":         "#000000",
+            "line":          "#5f9db6d2",
+            "lineDim":       "#289db6d2",
+            "rxAntenna":     "#8cc4ff",
+            "txAntenna":     "#ff8a7a",
+            "txGem":         "#cc1010",
+            "txGemHot":      "#ff2a1c",
+            "tabLine":       "#3d9cff",
+            "tabOnLine":     "#35c46a",
+            "tabOnInk":      "#6fe39a",
+            "keyHover":      "#4696beeb",
+            "keyOff":        "#168cb4e1",
+            "keyGreenEdge":  "#8ff0b4",
+            "keyAmberEdge":  "#ffc850",
+            "keyAmberInk":   "#ffd970",
+            "keyRedEdge":    "#ff9a8a",
+            "key": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#3e96beeb" },
+                { "at": 0.49, "color": "#225a82b4" },
+                { "at": 0.50, "color": "#3c142848" },
+                { "at": 1.00, "color": "#3e3c6eaf" }
+              ]
+            },
+            "keyGreen": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#2f9a58" },
+                { "at": 0.49, "color": "#1b7440" },
+                { "at": 0.50, "color": "#125c30" },
+                { "at": 1.00, "color": "#1f8048" }
+              ]
+            },
+            "keyBlue": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#3f8cf0" },
+                { "at": 0.49, "color": "#1f66cc" },
+                { "at": 0.50, "color": "#1552ac" },
+                { "at": 1.00, "color": "#2470d8" }
+              ]
+            },
+            "keyAmber": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#8a5e10" },
+                { "at": 0.49, "color": "#684400" },
+                { "at": 0.50, "color": "#533500" },
+                { "at": 1.00, "color": "#744c00" }
+              ]
+            },
+            "keyRed": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#a83434" },
+                { "at": 0.49, "color": "#7c1c1c" },
+                { "at": 0.50, "color": "#641212" },
+                { "at": 1.00, "color": "#8a2020" }
+              ]
+            },
+            "pill": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#e6243a5c" },
+                { "at": 0.49, "color": "#e6122038" },
+                { "at": 0.50, "color": "#eb0a1526" },
+                { "at": 1.00, "color": "#eb101f38" }
+              ]
+            }
+          },
           "titlebar": {
             "background":             "#ebf5f5f8",
             "border":                 "#4d506e8c",
+            "gradientTop":            "#eef3f9",
+            "gradientBottom":         "#e3ebf5",
+            "bloomBrand":             "#1c1c7aff",
+            "bloomTab":               "#180b6bc4",
+            "bloomTx":                "#24e04028",
+            "waveCore":               "#ff0b5ed7",
+            "waveHalo":               "#ff1f7cff",
+            "waveTxCore":             "#ffd84a28",
+            "waveTxHalo":             "#ffe04028",
+            "causticEdge":            "#ff1c7aff",
+            "causticEdgePeak":        "#ff0b5ed7",
+            "causticEdgeTx":          "#ffd84028",
+            "causticEdgeTxPeak":      "#ffff8c60",
             "tab": {
               "hover":            "#0f000000",
               "active.background": "#1a0088b0",
-              "active.border":     "#730088b0"
+              "active.border":     "#730088b0",
+              "active.top":        "#241c7aff",
+              "active.bottom":     "#140b5ed7",
+              "active.rimStart":   "#661f7cff",
+              "active.rimMid":     "#591c7aff",
+              "active.rimEnd":     "#550e68d4",
+              "active.innerGlow":  "#2e1f7cff",
+              "active.topGlint":   "#66ffffff"
             },
             "status": {
               "connected": "{color.green.500}",
@@ -122,12 +242,12 @@
               "background": "#ffffff"
             },
             "applet": {
-              "glyph":          "#c8d8e8",
-              "glyph.hover":    "#ffffff",
-              "glyph.disabled": "#5ac8d8e8",
-              "link.direct":    "#4dd87a",
-              "link.relayed":   "#ffb84d",
-              "link.offline":   "#ff8080"
+              "glyph":          "#3c546e",
+              "glyph.hover":    "#0f2436",
+              "glyph.disabled": "#5a3c546e",
+              "link.direct":    "#117a3c",
+              "link.relayed":   "#914d00",
+              "link.offline":   "#b31616"
             },
             "caption": {
               "glyph":       "{color.gray.100}",
@@ -144,8 +264,55 @@
               }
             }
           },
+          "statusbar": {
+            "gradientTop":       "#e6edf6",
+            "gradientBottom":    "#dde6f2",
+            "horizonCore":       "#201c7aff",
+            "horizonOuter":      "#120b5ed7",
+            "horizonTxCore":     "#28e04828",
+            "horizonTxOuter":    "#16d03820",
+            "causticEdge":       "#ff1c7aff",
+            "causticEdgePeak":   "#ff0b5ed7",
+            "causticEdgeTx":     "#ffd84028",
+            "causticEdgeTxPeak": "#ffff8c60"
+          },
+          "appletHeader": {
+            "gradientTop":    "#e6eef8",
+            "gradientMid":    "#dce6f4",
+            "gradientBottom": "#d2dfef",
+            "hoverTop":       "#dde8f6",
+            "hoverMid":       "#d3e0f1",
+            "hoverBottom":    "#c9d8ec",
+            "bloom":          "#101c7aff",
+            "topLineStart":   "#33ffffff",
+            "topLineMid":     "#80ffffff",
+            "topLineEnd":     "#33ffffff",
+            "bottomLine":     "#4d506e8c",
+            "title":          "#162c42",
+            "titleHover":     "#0a1b2c",
+            "grip":           "#524a627a",
+            "gripHover":      "#b8243b52",
+            "icon":           "#993c546e",
+            "iconHover":      "#0f2436",
+            "iconHoverBg":    "#201c7aff",
+            "pinChecked":     "#a86800"
+          },
           "brand": {
             "wordmark": "#0f2436",
+            "wavePrimary":   "#0b3d7a",
+            "waveSecondary": "#1f7cff",
+            "waveGlow":      "#401f7cff",
+            "peakGlow":      "#331f7cff",
+            "sdrGlow":       "#2e1f7cff",
+            "causticGradient": {
+              "type": "linear-gradient",
+              "angle": 100,
+              "stops": [
+                { "at": 0.00, "color": "#0b5ed7" },
+                { "at": 0.55, "color": "#0e82c4" },
+                { "at": 1.00, "color": "#1098a8" }
+              ]
+            },
             "gradient": {
               "type": "linear-gradient",
               "angle": 100,
@@ -486,6 +653,9 @@
             "subtle": 1,
             "strong": 2
           }
+        },
+        "style": {
+          "chrome": "2026"
         }
       },
       "scopes": {

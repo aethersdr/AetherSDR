@@ -48,6 +48,11 @@ CrossNeedleMeterApplet::CrossNeedleMeterApplet(QWidget* parent)
     layout->addWidget(m_meter);
 
     loadSettings();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        if (m_faceTheme == MeterSettings::kAetherTheme) {
+            setFaceTheme(m_faceTheme, false);
+        }
+    });
     connect(m_meter, &QWidget::customContextMenuRequested,
             this, &CrossNeedleMeterApplet::showContextMenu);
 }
@@ -153,6 +158,11 @@ void CrossNeedleMeterApplet::setFaceTheme(const QString& theme, bool persist)
         faceTheme = CrossNeedleMeterWidget::FaceTheme::ClassicWarm;
     } else if (m_faceTheme == MeterSettings::kDarkTheme) {
         faceTheme = CrossNeedleMeterWidget::FaceTheme::GraphiteDark;
+    } else if (m_faceTheme == MeterSettings::kCanonLightTheme
+               || (m_faceTheme == MeterSettings::kAetherTheme
+                   && ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+                          == QLatin1String("2027"))) {
+        faceTheme = CrossNeedleMeterWidget::FaceTheme::CanonLight;
     }
     m_meter->setFaceTheme(faceTheme);
     setProperty("crossNeedleFaceTheme", m_faceTheme);
@@ -189,6 +199,15 @@ void CrossNeedleMeterApplet::showContextMenu(const QPoint& position)
     addHeader(QStringLiteral("Face theme"));
     auto* faceThemeGroup = new QActionGroup(&menu);
 
+    QAction* aetherThemeAction = menu.addAction(QStringLiteral("Aether default"));
+    aetherThemeAction->setObjectName(QStringLiteral("crossNeedleAetherFaceThemeAction"));
+    aetherThemeAction->setCheckable(true);
+    aetherThemeAction->setChecked(m_faceTheme == MeterSettings::kAetherTheme);
+    faceThemeGroup->addAction(aetherThemeAction);
+    connect(aetherThemeAction, &QAction::triggered, this, [this]() {
+        setFaceTheme(MeterSettings::kAetherTheme, true);
+    });
+
     QAction* classicThemeAction = menu.addAction(QStringLiteral("Classic warm"));
     classicThemeAction->setObjectName(
         QStringLiteral("crossNeedleClassicFaceThemeAction"));
@@ -216,6 +235,15 @@ void CrossNeedleMeterApplet::showContextMenu(const QPoint& position)
     faceThemeGroup->addAction(darkThemeAction);
     connect(darkThemeAction, &QAction::triggered, this, [this]() {
         setFaceTheme(MeterSettings::kDarkTheme, true);
+    });
+
+    QAction* canonThemeAction = menu.addAction(QStringLiteral("Canon light"));
+    canonThemeAction->setObjectName(QStringLiteral("crossNeedleCanonLightFaceThemeAction"));
+    canonThemeAction->setCheckable(true);
+    canonThemeAction->setChecked(m_faceTheme == MeterSettings::kCanonLightTheme);
+    faceThemeGroup->addAction(canonThemeAction);
+    connect(canonThemeAction, &QAction::triggered, this, [this]() {
+        setFaceTheme(MeterSettings::kCanonLightTheme, true);
     });
 
     menu.addSeparator();

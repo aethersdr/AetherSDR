@@ -31,9 +31,9 @@ void testNewUserDefaults()
                vuSettings.faceTheme == VuMeterSettingsCodec::kAetherTheme);
 
     const CrossNeedleMeterSettingsCodec::Snapshot powerSettings;
-    report("independent PWR meter defaults to uplight with Range visible",
+    report("independent PWR meter follows the app theme with Range visible",
            powerSettings.faceTheme ==
-               CrossNeedleMeterSettingsCodec::kUplightTheme &&
+               CrossNeedleMeterSettingsCodec::kAetherTheme &&
                powerSettings.showRange);
 }
 
@@ -71,6 +71,8 @@ void testIndependentSettingsRoundTrip()
     report("standard S-meter face themes round-trip", standardThemesPreserved);
 
     const QStringList themes{
+        CrossNeedleMeterSettingsCodec::kAetherTheme,
+        CrossNeedleMeterSettingsCodec::kCanonLightTheme,
         CrossNeedleMeterSettingsCodec::kClassicTheme,
         CrossNeedleMeterSettingsCodec::kUplightTheme,
         CrossNeedleMeterSettingsCodec::kDarkTheme};
@@ -221,9 +223,9 @@ void testInvalidPackedSettingsFailSafe()
     const CrossNeedleMeterSettingsCodec::Snapshot badPower =
         CrossNeedleMeterSettingsCodec::decode(
             QByteArrayLiteral("{\"version\":99}"), &powerError);
-    report("invalid PWR settings return the uplight default",
+    report("invalid PWR settings follow the app theme",
            !powerError.isEmpty() && badPower.faceTheme ==
-               CrossNeedleMeterSettingsCodec::kUplightTheme &&
+               CrossNeedleMeterSettingsCodec::kAetherTheme &&
                badPower.showRange);
 }
 

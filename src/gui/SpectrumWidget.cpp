@@ -2968,8 +2968,9 @@ void SpectrumWidget::loadSettings()
     m_extendedTnf = DisplaySettings::extendedTnf();
     m_threeDSliceDepth = DisplaySettings::threeDSliceDepth();
 
-    // Background image — default to bundled logo, "none" = explicitly cleared
-    QString bgPath = s.value(settingsKey("BackgroundImage"), ":/bg-default.jpg").toString();
+    // Background image: the bundled default on every theme until the operator
+    // picks one; "none" = explicitly cleared.
+    QString bgPath = s.value(settingsKey("BackgroundImage"), kDefaultBackground).toString();
     if (bgPath != "none" && !bgPath.isEmpty())
         setBackgroundImage(bgPath);
     m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), "80").toInt();
@@ -13219,15 +13220,19 @@ const QImage& SpectrumWidget::scaledBackground(const QSize& size)
 
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
-    m_bgImagePath = path;
+    // Clear and Reset saved the old default's path, so it is not an operator's pick.
+    const QString resolved = path == QLatin1String(":/bg-default.jpg")
+        ? QString::fromLatin1(kDefaultBackground)
+        : path;
+    m_bgImagePath = resolved;
     m_bgImageData.clear();
     m_bgDragSource = {};
     m_bgScaled = {};
     m_bgScaledSize = {};
-    if (!path.isEmpty()) {
+    if (!resolved.isEmpty()) {
         // Keep the encoded file so a resize still works after it is deleted or
         // its drive is unmounted.
-        QFile file(path);
+        QFile file(resolved);
         if (file.open(QIODevice::ReadOnly)) {
             m_bgImageData = file.readAll();
         }
@@ -13235,11 +13240,11 @@ void SpectrumWidget::setBackgroundImage(const QString& path)
         buffer.open(QIODevice::ReadOnly);
         QImageReader reader(&buffer);
         const bool readable = reader.canRead();
-        qDebug() << "SpectrumWidget: background image" << path
+        qDebug() << "SpectrumWidget: background image" << resolved
                  << "readable:" << readable
                  << "size:" << reader.size();
         if (!readable) {
-            qWarning() << "SpectrumWidget: failed to load background image:" << path;
+            qWarning() << "SpectrumWidget: failed to load background image:" << resolved;
         }
     }
     markBackgroundOverlayDirty("background");

@@ -901,9 +901,10 @@ MultiScaleMeterFace::State SMeterWidget::multiScaleState() const
     }
     state.allNeedles = m_allNeedles;
     state.transmitting = m_transmitting;
-    state.lightFace = m_faceTheme == AnalogMeterFaceTheme::ClassicWarm
-        || m_faceTheme == AnalogMeterFaceTheme::DarkRoomUplight;
-    state.darkCorners = m_faceTheme == AnalogMeterFaceTheme::DarkRoomUplight;
+    const AnalogMeterFaceTheme resolvedTheme = effectiveFaceTheme();
+    state.lightFace = resolvedTheme == AnalogMeterFaceTheme::ClassicWarm
+        || resolvedTheme == AnalogMeterFaceTheme::DarkRoomUplight;
+    state.darkCorners = resolvedTheme == AnalogMeterFaceTheme::DarkRoomUplight;
     state.powerMax = m_powerScaleMax;
     state.powerRedStart = m_powerRedStart;
     state.relativeRf = m_relativeLevel;
@@ -912,6 +913,16 @@ MultiScaleMeterFace::State SMeterWidget::multiScaleState() const
 }
 
 // --- Paint -------------------------------------------------------------------
+
+AnalogMeterFaceTheme SMeterWidget::effectiveFaceTheme() const
+{
+    if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault
+        && ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+               == QLatin1String("2027")) {
+        return AnalogMeterFaceTheme::CanonLight;
+    }
+    return m_faceTheme;
+}
 
 void SMeterWidget::rebuildBackgroundLayer()
 {
@@ -922,16 +933,17 @@ void SMeterWidget::rebuildBackgroundLayer()
     m_backgroundLayer.setDevicePixelRatio(dpr);
     m_backgroundLayer.fill(Qt::transparent);
 
+    const AnalogMeterFaceTheme resolvedTheme = effectiveFaceTheme();
     QPainter painter(&m_backgroundLayer);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF face(QPointF(0.0, 0.0), QSizeF(size()));
-    if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+    if (resolvedTheme == AnalogMeterFaceTheme::AetherDefault) {
         painter.fillRect(face, QColor(0x0f, 0x0f, 0x1a));
     } else {
-        m_faceThemes.drawBackground(painter, face, m_faceTheme);
+        m_faceThemes.drawBackground(painter, face, resolvedTheme);
     }
     if (m_multiScale) {
-        if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+        if (resolvedTheme == AnalogMeterFaceTheme::AetherDefault) {
             drawPivotGlow(painter, QPointF(face.center().x(), face.bottom()),
                           static_cast<float>(m_geometry.layoutFor(face.size()).pivotRadius));
         }
@@ -941,7 +953,7 @@ void SMeterWidget::rebuildBackgroundLayer()
 
     m_backgroundCacheSize = size();
     m_backgroundCacheDpr = dpr;
-    m_backgroundCacheTheme = m_faceTheme;
+    m_backgroundCacheTheme = resolvedTheme;
     m_backgroundCacheValid = true;
 }
 
@@ -1070,8 +1082,9 @@ void SMeterWidget::paintMultiScale(QPainter& painter)
 
     // Hides the foot of the needles. Aether default's own cover is a half-disc
     // sized for one pivot, too narrow for these: use the moulding, in its colours.
-    AnalogMeterFaceThemeCatalog::Palette cover = m_faceThemes.palette(m_faceTheme);
-    if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+    const AnalogMeterFaceTheme resolvedTheme = effectiveFaceTheme();
+    AnalogMeterFaceThemeCatalog::Palette cover = m_faceThemes.palette(resolvedTheme);
+    if (resolvedTheme == AnalogMeterFaceTheme::AetherDefault) {
         cover.maskFill = ThemeManager::instance().color(QStringLiteral("color.meter.pivot.fill"));
         cover.maskEdge = ThemeManager::instance().color(QStringLiteral("color.meter.pivot.rim"));
     }
@@ -1121,9 +1134,10 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     const int h = height();
 
     const qreal dpr = devicePixelRatioF();
+    const AnalogMeterFaceTheme resolvedTheme = effectiveFaceTheme();
     if (!m_backgroundCacheValid || m_backgroundCacheSize != size()
         || !qFuzzyCompare(m_backgroundCacheDpr, dpr)
-        || m_backgroundCacheTheme != m_faceTheme
+        || m_backgroundCacheTheme != resolvedTheme
         || (m_multiScale && m_backgroundCacheState != multiScaleState())) {
         rebuildBackgroundLayer();
     }
@@ -1133,9 +1147,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         return;
     }
 
-    const bool physicalTheme = m_faceTheme != AnalogMeterFaceTheme::AetherDefault;
+    const bool physicalTheme = resolvedTheme != AnalogMeterFaceTheme::AetherDefault;
     const AnalogMeterFaceThemeCatalog::Palette* physicalPalette =
-        physicalTheme ? &m_faceThemes.palette(m_faceTheme) : nullptr;
+        physicalTheme ? &m_faceThemes.palette(resolvedTheme) : nullptr;
     const QColor rxNormal = physicalTheme ? physicalPalette->text
                                           : QColor(0xc8, 0xd8, 0xe8);
     const QColor warning = physicalTheme ? physicalPalette->scaleCalibration
@@ -1426,20 +1440,25 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     // A filled half-disc at the bottom-centre hides where the needle pivots,
     // like the moulded bump on a classic analog VU meter. Drawn after the
     // needle so it masks the base; the needle appears to emerge from under it.
-    if (physicalTheme) {
+    if (physicalTheme && resolvedTheme != AnalogMeterFaceTheme::CanonLight) {
         drawPhysicalMask(p, face, *physicalPalette);
     } else {
         const float coverR = pivotCoverR;
         const QRectF coverRect(cx - coverR, faceBottom - coverR,
                                coverR * 2.0f, coverR * 2.0f);
         p.setPen(Qt::NoPen);
-        p.setBrush(ThemeManager::instance().color(
-            QStringLiteral("color.meter.pivot.fill")));   // moulding
+        p.setBrush(physicalTheme
+            ? physicalPalette->maskFill
+            : ThemeManager::instance().color(
+                QStringLiteral("color.meter.pivot.fill")));   // moulding
         p.drawChord(coverRect, 0, 180 * 16);              // upper half-disc (flat edge at bottom)
         // Subtle glossy rim along the curved top edge.
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(ThemeManager::instance().color(
-            QStringLiteral("color.meter.pivot.rim")), m_geometry.pivot.rimWidthPixels));
+        p.setPen(QPen(physicalTheme
+            ? physicalPalette->maskEdge
+            : ThemeManager::instance().color(
+                QStringLiteral("color.meter.pivot.rim")),
+            m_geometry.pivot.rimWidthPixels));
         p.drawArc(coverRect, 0, 180 * 16);
     }
 

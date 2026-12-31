@@ -1881,6 +1881,7 @@ set(GUI_SOURCES
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
+    src/gui/VfoFlagGlass.cpp
     src/gui/DspAdvancedControls.cpp
     src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
@@ -2015,6 +2016,7 @@ set(GUI_SOURCES
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp
+    src/gui/NewInstallDefaults.cpp
     src/gui/TunerApplet.cpp
     src/gui/AccessoryPanelWidgets.cpp
     src/gui/TxApplet.cpp
@@ -2128,6 +2130,7 @@ set(GUI_SOURCES
     src/gui/SatelliteApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
+    src/gui/CanonStatusBar.cpp
     src/gui/RoundedMenu.cpp
     src/gui/StatusIndicator.cpp
     src/gui/BrandMark.cpp

@@ -2409,7 +2409,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         clearBtn->setObjectName("displayBgClearBtn");
         clearBtn->setFixedHeight(18);
         clearBtn->setStyleSheet(btnStyle);
-        clearBtn->setToolTip("Revert to the default logo background.");
+        clearBtn->setToolTip("Revert to the default background.");
         connect(clearBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageCleared();
         });
@@ -2424,6 +2424,16 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             emit backgroundImageDisabled();
         });
         grid->addWidget(offBtn, row, 3);
+        ++row;
+
+        auto* waveBtn = new QPushButton(tr("Silk Wave"));
+        waveBtn->setObjectName("displayBgSilkWaveBtn");
+        waveBtn->setFixedHeight(18);
+        waveBtn->setStyleSheet(btnStyle);
+        waveBtn->setToolTip(tr("Use the built-in Canon Light Silk Wave background."));
+        connect(waveBtn, &QPushButton::clicked,
+                this, &SpectrumOverlayMenu::silkWaveBackgroundRequested);
+        grid->addWidget(waveBtn, row, 1, 1, 3);
         ++row;
     }
 

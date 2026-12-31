@@ -184,5 +184,43 @@ int main(int argc, char** argv)
                        names[i] + QStringLiteral(" dBFS at -5 after percent"));
     }
 
+    // Verify HGauge tick labels follow the active stylesheet text colour
+    // instead of painting hardcoded pale #c8d8e8 onto light themes.
+    auto hasTickPixelMatching = [](HGauge* gauge, const QColor& bg, auto pred) {
+        gauge->resize(kGaugeW, kGaugeH);
+        QImage image(kGaugeW, kGaugeH, QImage::Format_ARGB32);
+        image.fill(bg);
+        {
+            QPainter painter(&image);
+            gauge->render(&painter, QPoint(), QRegion(), QWidget::DrawChildren);
+        }
+        image.fill(bg);
+        {
+            QPainter painter(&image);
+            gauge->render(&painter);
+        }
+        for (int y = 0; y < 12; ++y) {
+            for (int x = 0; x < kGaugeW / 2; ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c != bg && pred(c)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    applet.setStyleSheet(QStringLiteral("QWidget { background-color: #f5f5f8; color: #1a2a3a; }"));
+    QApplication::processEvents();
+    check(hasTickPixelMatching(gauges[0], QColor(0xf5, 0xf5, 0xf8), [](const QColor& c) {
+              return c.red() < 0x80 && c.green() < 0x80 && c.blue() < 0x80;
+          }),
+          QStringLiteral("Light stylesheet renders dark ALC scale ticks"));
+    applet.setStyleSheet(QStringLiteral("QWidget { background-color: #0f0f1a; color: #c8d8e8; }"));
+    QApplication::processEvents();
+    check(hasTickPixelMatching(gauges[0], QColor(0x0f, 0x0f, 0x1a), [](const QColor& c) {
+              return c.red() > 0x90 && c.green() > 0xa0 && c.blue() > 0xb0;
+          }),
+          QStringLiteral("Dark stylesheet renders bright ALC scale ticks"));
+
     return failures == 0 ? 0 : 1;
 }

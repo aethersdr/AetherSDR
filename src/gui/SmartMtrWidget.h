@@ -10,7 +10,10 @@
 #include <QString>
 #include <QTimer>
 #include <QVector>
+#include <QColor>
 #include <QWidget>
+
+#include <optional>
 
 class QPainter;
 
@@ -76,7 +79,16 @@ protected:
     void paintEvent(QPaintEvent*) override;
     void changeEvent(QEvent*) override;
 
+public:
+    // Drawn into the parent's glass instead of on its own ground.
+    struct Glass {
+        QColor hollowTop, hollowBottom, rim, light, lightHot, over, ink, glint, shade;
+        bool operator==(const Glass&) const = default;
+    };
+    void setGlass(const std::optional<Glass>& glass);
+
 private:
+    std::optional<Glass> m_glass;
     QString m_unavailableReason;
     // One element per method; all draw in UNITS via SmartMtrGeometry. Called
     // from paintEvent in back-to-front order.

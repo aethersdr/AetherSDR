@@ -404,20 +404,43 @@ ThemeManager::ThemeManager()
     connect(this, &ThemeManager::themeChanged,
             this, &ThemeManager::reapplyAllTrackedStyleSheets);
 
-    const QString saved = AppSettings::instance()
-                              .value("ActiveTheme", "Default Dark").toString();
-    if (!setActiveTheme(saved)) {
-        // Saved theme is gone (e.g. its file was removed). Fall back to "Default Dark"
-        // explicitly rather than running on the seed, so the active theme identity
-        // is clear rather than silently dark.
+    const bool hasSavedTheme = AppSettings::instance().contains("ActiveTheme");
+    const QString saved = hasSavedTheme
+        ? AppSettings::instance().value("ActiveTheme").toString()
+        : defaultThemeName();
+    // Preserve existing users' saved ActiveTheme untouched on startup; new
+    // users without an ActiveTheme entry start on AetherSDR 2027.
+    if (!applyTheme(saved, /*persist=*/false)) {
         qCWarning(lcGui) << "ThemeManager: saved theme" << saved
-                          << "is unavailable — falling back to Default Dark";
-        if (!setActiveTheme(QStringLiteral("Default Dark"))) {
-            qCWarning(lcGui) << "ThemeManager: Default Dark also failed to load"
-                              << "— UI will render with compiled-in defaults"
-                              << "(rebuild resources?)";
+                         << "is unavailable — falling back to" << defaultThemeName();
+        if (!applyTheme(defaultThemeName(), /*persist=*/false)
+            && !applyTheme(legacyDarkThemeName(), /*persist=*/false)) {
+            qCWarning(lcGui) << "ThemeManager: bundled themes also failed to load"
+                             << "— UI will render with compiled-in defaults"
+                             << "(rebuild resources?)";
         }
     }
+}
+
+QString ThemeManager::defaultThemeName()
+{
+    return QStringLiteral("AetherSDR 2027");
+}
+
+QString ThemeManager::legacyDarkThemeName()
+{
+    return QStringLiteral("AetherSDR 2026");
+}
+
+QString ThemeManager::resolveThemeAlias(const QString& name) const
+{
+    // Existing installs persisted "Default Dark" before the theme was renamed
+    // to "AetherSDR 2026". The old name stays reserved (scanAvailableThemes), so
+    // upgrading users keep their exact 2026 appearance.
+    if (name == QLatin1String("Default Dark")) {
+        return legacyDarkThemeName();
+    }
+    return name;
 }
 
 void ThemeManager::seedScopedToken(const QString& containerPath,
@@ -478,7 +501,7 @@ void ThemeManager::scanAvailableThemes()
             if (err.error != QJsonParseError::NoError || !doc.isObject()) continue;
             const QString name = doc.object().value("name").toString();
             if (name.isEmpty()) continue;
-            const auto existing = m_themePaths.constFind(name);
+            const auto existing = m_themePaths.constFind(resolveThemeAlias(name));
             if (existing != m_themePaths.constEnd()
                 && existing.value().startsWith(QStringLiteral(":/themes/"))) {
                 qCWarning(lcGui) << "ThemeManager: ignoring user-dir theme"
@@ -582,17 +605,27 @@ QString ThemeManager::resolveThemeBase(const QJsonObject& root) const
     // guessing at all.
     const QString recorded = root.value(QStringLiteral("baseTheme")).toString();
     if (recorded == QLatin1String("Default Light")
-        || recorded == QLatin1String("Default Dark")) {
+        || recorded == QLatin1String("AetherSDR 2027")
+        || recorded == QLatin1String("AetherSDR 2026")) {
         return recorded;
     }
-    // No parentage recorded (a bundled theme, a hand-written file, or one
-    // saved by a build predating the field): fall back to the theme's own
-    // background luminance as loaded from disk.
+    if (recorded == QLatin1String("Default Dark")) {
+        return legacyDarkThemeName();
+    }
+    // Bundled themes carry their own canonical name directly.
+    const QString docName = root.value(QStringLiteral("name")).toString();
+    if (docName == QLatin1String("Default Light")
+        || docName == QLatin1String("AetherSDR 2027")
+        || docName == QLatin1String("AetherSDR 2026")) {
+        return docName;
+    }
+    // No parentage recorded (a hand-written file, or one saved by a build
+    // predating the field): fall back to the theme's own background luminance.
     const QVariant bg = lookupRaw(QString(),
                                   QStringLiteral("color.background.0"));
     const QColor c(bg.toString());
     if (c.isValid() && c.lightness() > 127) return QStringLiteral("Default Light");
-    return QStringLiteral("Default Dark");
+    return legacyDarkThemeName();
 }
 
 void ThemeManager::readPrimitivesFromJson(const QJsonObject& obj)
@@ -656,20 +689,40 @@ QString ThemeManager::activeTheme() const
     return m_activeTheme;
 }
 
-bool ThemeManager::setActiveTheme(const QString& name)
+QString ThemeManager::activeThemeBase() const
 {
-    if (name == m_activeTheme && !m_activeTheme.isEmpty()) return true;
-    const auto it = m_themePaths.constFind(name);
+    return m_activeThemeBase.isEmpty() ? QStringLiteral("AetherSDR 2026")
+                                       : m_activeThemeBase;
+}
+
+bool ThemeManager::applyTheme(const QString& name, bool persist)
+{
+    const QString resolved = resolveThemeAlias(name);
+    if (resolved == m_activeTheme && !m_activeTheme.isEmpty()) {
+        if (persist) {
+            AppSettings::instance().setValue("ActiveTheme", resolved);
+            AppSettings::instance().save();
+        }
+        return true;
+    }
+    const auto it = m_themePaths.constFind(resolved);
     if (it == m_themePaths.constEnd()) {
         qCDebug(lcGui) << "ThemeManager: theme" << name << "not found";
         return false;
     }
     if (!loadThemeFromPath(it.value())) return false;
-    m_activeTheme = name;
-    AppSettings::instance().setValue("ActiveTheme", name);
-    AppSettings::instance().save();
+    m_activeTheme = resolved;
+    if (persist) {
+        AppSettings::instance().setValue("ActiveTheme", resolved);
+        AppSettings::instance().save();
+    }
     emit themeChanged();
     return true;
+}
+
+bool ThemeManager::setActiveTheme(const QString& name)
+{
+    return applyTheme(name, /*persist=*/true);
 }
 
 QStringList ThemeManager::allTokenKeys() const
@@ -763,12 +816,14 @@ bool ThemeManager::saveActiveTheme()
 QString ThemeManager::factoryBaselinePath() const
 {
     // "Factory default" is the bundled theme the active one derives from, so
-    // Reset while editing Default Light restores light values. m_activeThemeBase
-    // is decided once per load (resolveThemeBase: recorded parentage, else
-    // background luminance) and deliberately not recomputed from live state here.
-    return m_activeThemeBase == QLatin1String("Default Light")
-               ? QStringLiteral(":/themes/default-light.json")
-               : QStringLiteral(":/themes/default-dark.json");
+    // Reset while editing restores values from the matching bundled baseline.
+    if (m_activeThemeBase == QLatin1String("Default Light")) {
+        return QStringLiteral(":/themes/default-light.json");
+    }
+    if (m_activeThemeBase == QLatin1String("AetherSDR 2027")) {
+        return QStringLiteral(":/themes/aethersdr-2027.json");
+    }
+    return QStringLiteral(":/themes/default-dark.json");
 }
 
 void ThemeManager::ensureFactoryLoaded() const
@@ -900,7 +955,7 @@ bool ThemeManager::isBuiltInTheme(const QString& name) const
 {
     // Built-ins live inside the Qt resource bundle.  Path map records
     // ":/themes/<file>.json" for them; user themes use absolute paths.
-    const auto it = m_themePaths.constFind(name);
+    const auto it = m_themePaths.constFind(resolveThemeAlias(name));
     if (it == m_themePaths.constEnd()) return false;
     return it.value().startsWith(QStringLiteral(":/themes/"));
 }
@@ -918,11 +973,13 @@ bool ThemeManager::deleteTheme(const QString& name)
     const QString path = it.value();
 
     // If the operator is deleting the currently active theme, fall back
-    // to Default Dark before unlinking — otherwise every consumer of the
+    // to the default theme before unlinking — otherwise every consumer of the
     // active theme would briefly render against an inconsistent token
     // map while the file is still being closed.
     if (m_activeTheme == name) {
-        setActiveTheme(QStringLiteral("Default Dark"));
+        if (!setActiveTheme(defaultThemeName())) {
+            setActiveTheme(legacyDarkThemeName());
+        }
     }
 
     QFile f(path);
@@ -1005,7 +1062,7 @@ bool ThemeManager::renameTheme(const QString& oldName, const QString& newName)
                             "built-in theme" << oldName;
         return false;
     }
-    if (m_themePaths.contains(trimmed)) {
+    if (isBuiltInTheme(trimmed) || m_themePaths.contains(trimmed)) {
         qCWarning(lcGui) << "ThemeManager::renameTheme: target already exists"
                          << trimmed;
         return false;
@@ -1192,6 +1249,11 @@ bool ThemeManager::saveCurrentThemeAs(const QString& newThemeName)
     if (!isValidThemeName(name, &why)) {
         qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing name"
                          << newThemeName << "—" << why;
+        return false;
+    }
+    if (isBuiltInTheme(name)) {
+        qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing built-in name"
+                         << name;
         return false;
     }
 

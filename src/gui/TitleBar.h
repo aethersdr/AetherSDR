@@ -93,6 +93,9 @@ public:
     // transmits, never TCI/DAX. Hidden when idle; on unkey it holds the final
     // elapsed time for 15 s then fades out.
     void setOperatorTransmitting(bool active);
+    // Drives the Canon Light title-bar atmosphere tint while the radio is
+    // actively transmitting (any TX source, including operator PTT/MOX or DAX).
+    void setTransmitting(bool active);
     // Introspection for the automation bridge (`txtimer` verb): visible /
     // running / holding / fading / elapsedMs / text / opacity.
     QVariantMap txTimerState() const;
@@ -192,6 +195,17 @@ private:
     // repainting MainWindow underneath it.
     QColor       m_barFill;
     QColor       m_barBorder;
+    QPixmap      m_backdropCache;
+    qreal        m_backdropTabCenterX{-1.0};
+    bool         m_transmitting{false};
+    QWidget*     m_dragGutter{nullptr};
+    QTimer*      m_waveTimer{nullptr};
+    qreal        m_wavePhase{0.0};
+    void         invalidateBackdrop();
+    void         rebuildBackdrop();
+    qreal        activeTabCenterX() const;
+    void         paintGutterWave(QPainter& p) const;
+    void         syncWaveTimer();
     QPointer<QWindow> m_chromeWindow;
     QHBoxLayout* m_hbox{nullptr};
     QMenuBar*    m_menuBar{nullptr};
@@ -280,6 +294,8 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* ev) override;
     bool eventFilter(QObject* obj, QEvent* ev) override;
     void showEvent(QShowEvent* ev) override;
+    void hideEvent(QHideEvent* ev) override;
+    void resizeEvent(QResizeEvent* ev) override;
     void paintEvent(QPaintEvent* ev) override;
 
 private:

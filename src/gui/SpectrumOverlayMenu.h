@@ -325,6 +325,7 @@ signals:
     void wfScrollbackMinutesChanged(int minutes);
     void backgroundImageRequested();
     void backgroundImageCleared();
+    void silkWaveBackgroundRequested();
     // Right-click "Clear": turn the background off entirely (no image, just the
     // fill colour) and persist it.
     void backgroundImageDisabled();
