@@ -181,6 +181,7 @@ fault and TX use `color.accent.danger`, and off or unknown uses
 | `color.meter.thresh` | `#ffb84d` | threshold marker |
 | `color.meter.peak` | `#e6f0fa` | peak-hold tick |
 | `color.meter.gainReduction` | `#f2c14e` | GR meter bar |
+| `color.meter.gainReductionText` | `#f2c14e` | Gold numbers and lamp text; darker than the bar in the light theme so it reads at 4.5:1 |
 | `color.meter.bar.fill` | `#405060` | meter bar inactive fill (~31 refs) |
 
 ### CW decoder confidence (specialised — paint code only)
@@ -397,6 +398,15 @@ PSK Reporter dark-map luminance ramp. Both bundled themes use the same dark
 cartographic palette; selecting the light app theme does not turn an explicitly
 enabled dark map light. These tokens affect only basemap images, not data
 overlays, attribution, or window chrome.
+
+## Path forecast
+
+AetherMap's path forecast has three tokens. `color.map.forecast.ramp` is a linear
+gradient from no chance (0) to a chance of 60 percent or more (1); the map, the
+table, and the legend share it. The alpha of each stop is how much of the map
+shows through, so the low end stays clear or faint. `color.map.forecast.route` is
+the dotted path to the destination and `color.map.forecast.destination` the ring
+around it; `color.background.0` outlines both.
 
 ### Waterfall time markers
 

@@ -5,7 +5,7 @@ module in PR #3612 (`feat/websdr-module`), which adds a standalone listen-only
 WebSDR panel. This document covers the *deeper* integration the panel does not:
 letting a **VFO/slice in the existing UI take its audio from a WebSDR feed
 instead of the radio's VITA-49 stream**, and routing that audio through the
-existing client-side DSP (AetherDSP, AetherVoice, client NR).
+existing client-side DSP (AetherDSP, AetherTX, client NR).
 
 It is a design map grounded in the current code, not a merged feature. Two
 hard prerequisites gate any implementation and are called out up front in
@@ -151,7 +151,7 @@ three things — the parts that make this honest rather than a leaky overload:
    *radio-side* affordances and mark the VFO as remote-sourced (the RX-antenna
    button already renders in blue `#4488ff` — use a distinct accent so the slice
    visibly reads "remote"). Crucially, keep the **client** DSP tab
-   (AetherDSP/AetherVoice) fully live — it still applies (see [§6](#6-dsp-routing)).
+   (AetherDSP/AetherTX) fully live — it still applies (see [§6](#6-dsp-routing)).
 3. **Handle coverage.** A real antenna receives whatever the slice is tuned to; a
    WebSDR only covers its server's bands. Grey the "WebSDR…" item (or show "no
    coverage") when the slice frequency is outside the chosen server's advertised
@@ -202,14 +202,14 @@ duplicate mono to L/R (handled by the WebSDR client before it reaches the mixer)
 
 ## 6. DSP routing
 
-AetherDSP and AetherVoice are **client-side** and have **no radio dependency**,
+AetherDSP and AetherTX are **client-side** and have **no radio dependency**,
 so WebSDR audio can absolutely flow through them. The dividing line:
 
 | DSP | Where it runs | Available to WebSDR audio? |
 |---|---|---|
 | Radio NB/NR/AGC/filter (`slice set …`) | FlexRadio firmware | **No** — WebSDR never touches the radio |
 | **AetherDSP** — client RX chain `Eq→Gate→Comp→Tube→Pudu→DeEss` ([`AudioEngine.h:312-320`](../../src/core/AudioEngine.h#L312-L320)) | PC, on playback stream *after* radio NR ([`AudioEngine.h:307-311`](../../src/core/AudioEngine.h#L307-L311)) | **Yes** |
-| **AetherVoice** — Aetherial channel strip ([`VfoWidget.cpp:1247`](../../src/gui/VfoWidget.cpp#L1247)) | PC, same family | **Yes** |
+| **AetherTX** — Aetherial channel strip ([`VfoWidget.cpp:1247`](../../src/gui/VfoWidget.cpp#L1247)) | PC, same family | **Yes** |
 | Client NR (NR2/NR4/DFNR) in `feedAudioDataImpl` | PC | **Yes** |
 
 A genuine upside: the **client** chain is the *only* NR available to a remote
@@ -225,7 +225,7 @@ three cases and forces a decision on the third:
 
 | Mode | Status | DSP behavior |
 |---|---|---|
-| **Switch** (speaker = WebSDR) | works (PR #3612 path) | route WebSDR through `feedAudioDataImpl` → full AetherDSP/AetherVoice |
+| **Switch** (speaker = WebSDR) | works (PR #3612 path) | route WebSDR through `feedAudioDataImpl` → full AetherDSP/AetherTX |
 | **Coexist, shared DSP** | small change | sum sources into `feedAudioDataImpl` → one shared EQ/NR setting |
 | **Coexist, per-slice DSP** | needs refactor | one chain instance can't hold two settings |
 
@@ -272,7 +272,7 @@ This split benefits any future source, not just WebSDR.
 |---|---|---|
 | **P0** | Resolve decoder licensing (permission or clean-room) | Blocks audio; do in parallel. |
 | **P1** | `feedAuxAudio` N-source mixer in `AudioEngine` | License-clean; generalize the second-buffer mix; the load-bearing, concurrency-subtle piece. |
-| **P2** | v1 per-slice source override + grouped antenna menu + relocate/grey radio controls | The "receive from WebSDR instead" flow, switch-mode. Full AetherDSP/AetherVoice for free via `feedAudioDataImpl`. |
+| **P2** | v1 per-slice source override + grouped antenna menu + relocate/grey radio controls | The "receive from WebSDR instead" flow, switch-mode. Full AetherDSP/AetherTX for free via `feedAudioDataImpl`. |
 | **P3** | Per-source / master-bus DSP split | Enables coexist-with-per-slice-DSP. |
 | **P4** | v2 virtual WebSDR receiver | Standalone receiver + own waterfall, on the same aux-source layer. |
 
@@ -284,7 +284,7 @@ This split benefits any future source, not just WebSDR.
 - RX antenna control: [`VfoWidget.cpp:435-455`](../../src/gui/VfoWidget.cpp#L435-L455), [`SliceModel.cpp:91-96,701-706`](../../src/models/SliceModel.cpp#L91-L96)
 - Aux-source mix point: [`AudioEngine.cpp:737-765`](../../src/core/AudioEngine.cpp#L737-L765)
 - Client DSP chain (AetherDSP): [`AudioEngine.h:307-326`](../../src/core/AudioEngine.h#L307-L326)
-- AetherVoice launcher: [`VfoWidget.cpp:1247`](../../src/gui/VfoWidget.cpp#L1247)
+- AetherTX launcher: [`VfoWidget.cpp:1247`](../../src/gui/VfoWidget.cpp#L1247)
 - Format-agnostic injection: `AudioEngine::feedAudioDataImpl()`
 - WebSDR client (the upstream half): to be provided by the clean-room initiative. The closed PR #3612's `WebSdrSource` / `WebSdrAudioDecoder` / `WebSdrWaterfallDecoder` are a derivative port and **off-limits** — do not read them; the clean-room client must satisfy the integration points in [§5](#5-audio-mixing--the-aux-source)–[§6](#6-dsp-routing) instead.
 - See also [`audio-pipeline.md`](audio-pipeline.md) for the end-to-end client audio graph.

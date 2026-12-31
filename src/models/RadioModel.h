@@ -5,6 +5,7 @@
 #include "core/TxGrantManager.h"
 #include "core/SpotRequestQueue.h"
 #include "core/SpectrumDecodeScale.h"
+#include "core/ReceiveData.h"
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
 
@@ -186,6 +187,8 @@ public:
     bool usbCableStatusPending() const { return m_usbCableStatusTimer.isActive(); }
     DaxIqModel&       daxIqModel()       { return m_daxIqModel; }
     void enableDaxIqOutputs() { m_daxIqModel.enableOutputs(); }
+    // Whether any program, this one or another, streams IQ from the panadapter.
+    [[nodiscard]] bool panHasIqStream(const QString& panId, int channel) const;
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
     DStarModel&        dstarModel()        { return m_dstarModel; }
     const DigitalVoiceWaveformMetrics& digitalVoiceWaveformMetrics() const;
@@ -264,6 +267,9 @@ public:
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
     bool  txOwnedByUs() const { return m_txOwnedByUs; }
+    // Whether our transmission was started by the radio's VOX: no request of ours
+    // and no PTT switch stands behind it.
+    bool  txKeyedByVox() const;
     // True while the local operator is keying a phone/data mode (MOX/PTT/VOX/
     // tune), false for TCI-hardware, DAX, and CW transmits. See
     // operatorTransmitChanged().
@@ -792,6 +798,10 @@ public:
     // Radio-confirmed, on this thread. AudioEngine::txStreamId() follows it through a
     // queued call, so a producer waiting for the stream asks this.
     bool daxTxStreamReady() const;
+    bool microphoneStreamReady() const
+    {
+        return m_txAudioSession.output && m_txAudioSession.microphone.current();
+    }
     quint32 daxTxStreamId() const { return daxTxStreamReady() ? m_daxTxStreamId : 0; }
     // A DAX-audio key-up refused because this client's dax_tx stream is
     // confirmed deselected tells the operator why, as an interlock notice and
@@ -1155,6 +1165,11 @@ public:
     // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
     // microphone input is off whenever the computer microphone is.
     void setHostMicrophoneHeld(bool held);
+    // A ceiling on transmit drive, in watts at the radio's output, handed to
+    // every backend from construction (IRadioBackend::setTransmitDriveCeiling).
+    // A backend without RadioCapabilities::transmitDriveCeiling holds nothing.
+    void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling);
+    const TransmitDriveCeiling& transmitDriveCeiling() const { return m_transmitDriveCeiling; }
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -1617,6 +1632,12 @@ signals:
     // each slice sharing that pan without inferring anything from TX ownership.
     void panTransmitInhibitChanged(const QString& panId);
     void transmitSessionInvalidated();
+    // This client is about to close a live session. Commands still reach the
+    // radio, so whoever holds a radio setting can give it back here.
+    void aboutToDisconnect();
+    // The desktop's own TUNE control asked to stop a tune that another
+    // producer holds. It released nothing; the holder may end its own.
+    void localTuneStopUnheld();
     // The backend's RadioCapabilities changed, or a connect/disconnect edge
     // changed which backend answers; this one signal covers both. `connected`
     // lets surfaces tell "radio lacks this" from "no radio", which restores the
@@ -1645,8 +1666,9 @@ signals:
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
-    // Emitted when the "slice list" reply arrives during connect handshake,
-    // closing the connect-time slice enumeration window.
+    // Emitted when connect-time slice enumeration ends, closing the window: on
+    // the "slice list" reply, or from the 500 ms deferred check when that reply
+    // lists slices and none of ours has arrived yet.
     void sliceConnectEnumerationFinished();
     void rawSliceModeListsChanged();
     void metersChanged();
@@ -1801,6 +1823,7 @@ signals:
     // quality: "Off", "Excellent", "Very Good", "Good", "Fair", "Poor"
     // pingMs: round-trip time in milliseconds
     void networkQualityChanged(const QString& quality, int pingMs);
+    void receiveBufferChanged();
     // Emitted when the radio assigns a TX audio stream ID (DAX TX).
     void txAudioStreamReady(quint32 streamId);
     void daxTxOwnershipChanged();
@@ -2046,6 +2069,7 @@ private:
 
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
+    void reconcileMicrophoneRoute(const AudioStreamDelta& delta, quint32 localHandle);
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
     DaxReceive* m_daxReceive{};
     void applyDaxStreamDelta(const AudioStreamDelta& delta);
@@ -2100,6 +2124,7 @@ private:
     friend class FlexSetupStatusTestPeer;
     friend class FlexSliceStatusTestPeer;
     friend class FlexReceiveDataTestAccess;
+    friend class FlexTxAudioTestAccess;
     void applySetupObservation(const SetupStatusObservation& observation);
     void retireSetupObservations();
     void resetSetupObservations();
@@ -2151,12 +2176,13 @@ private:
     bool observationSessionCurrent(quint64 statusEpoch) const;
     bool displayObservationCurrent(const DisplayObservation& observation) const;
     void applyDisplayObservation(const DisplayObservation& observation);
-    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation);
+    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation,
+                            bool reclaimed = false);
     void deferDisplayObservation(const DisplayObservation& observation);
     DisplayObservation takeDeferredDisplayObservation(const DisplayObservation& observation);
     void retireDisplayPan(const QString& id);
     void replaceDisplayWaterfall(PanadapterModel* pan, const QString& id);
-    void syncDisplayStream(PanadapterModel* pan, bool rangeChanged = false, bool scaleReported = false);
+    void syncDisplayStream(PanadapterModel* pan, bool rangeReported = false, bool scaleReported = false);
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();
@@ -2358,6 +2384,7 @@ private:
     void publishCapabilities(bool connected);
     void updateTuneAvailability();
     void updateAtuAvailability();
+    void finishVoiceTailOnPan(const QString& panId);
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
@@ -2574,6 +2601,7 @@ private:
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
     void wireBackendMemories();
+    bool ownsReceivePan(const PanadapterModel* pan) const;
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -2976,6 +3004,7 @@ private:
     TxCoordinator::Producer m_radioPttProducer;
     TxCoordinator::Producer m_radioMicProducer;
     bool                    m_hostMicHeld{false};
+    TransmitDriveCeiling    m_transmitDriveCeiling;
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)
@@ -3249,6 +3278,10 @@ public:
     // client transverter with its own TX LO (QO-100: RX 10489.540 transmits on
     // 2400.040), which TCI tx_frequency and logging must report.
     double transmitFrequencyMhz(const SliceModel* slice) const;
+    // Ahead of a command that moves the transmitter: a release still held for a
+    // stage's tail unkeys first. Pass the slice the command is for (nothing
+    // happens unless it transmits), or null when it may move any of them.
+    void finishVoiceTailBefore(const SliceModel* moved);
     // Seam entry points for the headless control plane, which tunes a slice or
     // pan without a SliceModel intent. They carry the same RF->IF translation
     // as the desktop path; calling the backend directly would send RF raw.
@@ -3697,6 +3730,13 @@ public:
 
     // Per-category stream stats (Audio, FFT, Waterfall, Meter, DAX)
     ReceiveStreamStats::Counters categoryStats(ReceiveStreamStats::Category cat) const;
+    SpectrumDecodeScale setReceiveRange(PanadapterModel* pan, float low, float high, bool waitForEcho = false);
+    void cancelReceiveRange(PanadapterModel* pan);
+    void setReceiveHeight(PanadapterModel* pan, int pixels);
+    void setReceiveBufferBytes(int bytes);
+    void setReceiveConcealment(bool enabled);
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const;
+    void resetReceiveOrphans();
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     void resetAudioStreamDiagnostics();
 

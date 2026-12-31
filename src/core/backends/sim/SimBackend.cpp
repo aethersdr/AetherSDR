@@ -155,6 +155,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // no DDC: a center request only moves the display
     caps.receivePanBandwidthControl = std::nullopt; // fixed synthetic span
@@ -840,6 +841,18 @@ bool SimBackend::injectMalformedStatus()
     slice.values.frequency = std::numeric_limits<double>::quiet_NaN();
     emit sliceObserved(slice);
     return true;
+}
+
+std::optional<ReceiveStreamDiagnostics> SimBackend::receiveStreamDiagnostics() const
+{
+    // Preserve the automation inventory without registering synthetic displays on UDP.
+    ReceiveStreamDiagnostics result;
+    for (auto it = m_session.pans.cbegin(); it != m_session.pans.cend(); ++it) {
+        if (!it.value()) { continue; }
+        result.registered.pans.insert(wirePanIdFor(it.key()).toUInt(nullptr, 0));
+        result.registered.waterfalls.insert(wireWfIdFor(it.key()).toUInt(nullptr, 0));
+    }
+    return result;
 }
 
 QString SimBackend::wirePanIdFor(int index)

@@ -28,8 +28,9 @@ public:
 protected:
     void paintEvent(QPaintEvent* ev) override;
 
-private:
     bool m_active{false};
+
+private:
     QElapsedTimer m_activeHold;
     // 500 ms hold after the last active tick — long enough that a brief
     // limiter firing still leaves a visible red flash, short enough that

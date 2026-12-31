@@ -5,14 +5,19 @@
 
 #include "core/ClientComp.h"
 
+#include "core/dsp/LiveSnapshot.h"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using AetherSDR::ClientComp;
+using AetherSDR::CompLive;
 
 namespace {
 
@@ -479,6 +484,114 @@ void testResetClearsEnvelope()
                + std::to_string(grAfter));
 }
 
+// The display's numbers are the audio's: each hop against peaks measured on
+// what went in and what came out, over blocks that do not fit the hops.
+void testLiveHopsMatchTheAudio()
+{
+    ClientComp comp;
+    comp.prepare(kSampleRate);
+    comp.setEnabled(true);
+    comp.setThresholdDb(-30.0f);
+    comp.setRatio(6.0f);
+    comp.setMakeupDb(20.0f);
+    comp.setLimiterEnabled(true);
+    comp.setLimiterCeilingDb(-10.0f);
+    comp.setAttackMs(1.0f);
+    comp.setReleaseMs(30.0f);
+    CompLive live;
+    report("live: nothing before audio", !comp.readLive(live) && comp.liveHops() == 0);
+
+    const int hopFrames = static_cast<int>(kSampleRate) * CompLive::kHopMs / 1000;
+    const int frames = hopFrames * 300;
+    std::vector<float> in(static_cast<std::size_t>(frames) * 2);
+    for (int i = 0; i < frames; ++i) {
+        const float swell = 0.5f + 0.5f * std::sin(static_cast<float>(i) * 0.002f);
+        const float s = swell * std::sin(static_cast<float>(i) * 0.21f);
+        in[static_cast<std::size_t>(i) * 2] = s;
+        in[static_cast<std::size_t>(i) * 2 + 1] = -0.7f * s;
+    }
+    std::vector<float> out = in;
+    for (int at = 0; at < frames; at += 127) {
+        comp.process(out.data() + at * 2, std::min(127, frames - at), 2);
+    }
+    const bool read = comp.readLive(live);
+    report("live: counts every hop", read && live.hops == 300 && live.curveOn == 1
+           && comp.liveHops() == 300, "hops=" + std::to_string(live.hops));
+
+    const auto db = [](float peak) { return 20.0f * std::log10(std::max(peak, 1e-6f)); };
+    float worst = 0.0f;
+    float deepest = 0.0f;
+    float limited = 0.0f;
+    bool curve = true;
+    for (int h = 300 - CompLive::kHops; h < 300; ++h) {
+        const CompLive::Hop& hop = live.recent[static_cast<std::size_t>(h % CompLive::kHops)];
+        worst = std::max(worst, std::fabs(hop.inputDb
+            - db(peakAbsStereo(in.data() + h * hopFrames * 2, hopFrames))));
+        worst = std::max(worst, std::fabs(hop.outputDb
+            - db(peakAbsStereo(out.data() + h * hopFrames * 2, hopFrames))));
+        curve = curve && hop.gainDb == ClientComp::curveGainDb(hop.detectorDb, -30.0f,
+                                                               1.0f / 6.0f, comp.kneeDb());
+        deepest = std::min(deepest, hop.gainDb);
+        limited = std::min(limited, hop.limiterDb);
+    }
+    report("live: levels are the audio's", worst < 0.01f, "worst=" + std::to_string(worst));
+    report("live: gain is the curve's", curve && deepest < -10.0f,
+           "deepest=" + std::to_string(deepest));
+    report("live: limiter shows", limited < -1.0f, "limited=" + std::to_string(limited));
+
+    comp.setEnabled(false);
+    comp.process(out.data(), hopFrames, 2);
+    report("live: says when the curve is off", comp.readLive(live) && live.curveOn == 0
+           && live.recent[(live.hops - 1) % CompLive::kHops].gainDb == 0.0f);
+}
+
+// A reader gets a whole snapshot or none, and leaves the audio as it was.
+void testLiveReaderIsHarmless()
+{
+    struct Words { std::uint32_t w[64]; };
+    AetherSDR::LiveSnapshot<Words> cell;
+    std::atomic<bool> done{false};
+    std::atomic<int> torn{0};
+    std::atomic<int> reads{0};
+    std::thread reader([&] {
+        Words got;
+        while (!done.load()) {
+            if (cell.read(got)) {
+                ++reads;
+                for (const std::uint32_t w : got.w) {
+                    if (w != got.w[0]) ++torn;
+                }
+            }
+        }
+    });
+    Words value;
+    for (std::uint32_t i = 0; i < 400000 || reads.load() < 100; ++i) {
+        std::fill(std::begin(value.w), std::end(value.w), i);
+        cell.publish(value);
+    }
+    done = true;
+    reader.join();
+    report("live: a snapshot is never torn", torn == 0,
+           "reads=" + std::to_string(reads) + " torn=" + std::to_string(torn));
+
+    const auto render = [](bool withReader) {
+        ClientComp comp;
+        comp.prepare(kSampleRate);
+        comp.setEnabled(true);
+        std::atomic<bool> stop{false};
+        std::thread display([&] {
+            CompLive live;
+            while (withReader && !stop.load()) comp.readLive(live);
+        });
+        auto buf = makeTone(700.0, 48000, 0.8f);
+        processBlocks(comp, buf.data(), 48000);
+        stop = true;
+        display.join();
+        return buf;
+    };
+    report("live: reading leaves the audio bit-identical", render(false) == render(true));
+}
+
 } // namespace
 
 int main()
@@ -497,6 +610,8 @@ int main()
     testSoftKneeMonotonic();
     testTransientSanity();
     testResetClearsEnvelope();
+    testLiveHopsMatchTheAudio();
+    testLiveReaderIsHarmless();
 
     std::printf("\n%s\n",
                 g_failed == 0

@@ -37,6 +37,9 @@ ClientReverb::ClientReverb() = default;
 void ClientReverb::prepare(double sampleRate)
 {
     m_sampleRate = sampleRate;
+    m_liveHop = {};
+    m_liveHopFrames = std::max(1, static_cast<int>(
+        std::lround(sampleRate * ReverbLive::kHopMs / 1000.0)));
 
     // Allocate comb + allpass delay buffers at max (Size=1) lengths. The
     // historical Freeverb spread constant remains only as common headroom:
@@ -157,6 +160,31 @@ float ClientReverb::outputPeakDb() const noexcept
 { return m_outputPeakDb.load(std::memory_order_relaxed); }
 float ClientReverb::wetRmsDb() const noexcept
 { return m_wetRmsDb.load(std::memory_order_relaxed); }
+
+float ClientReverb::firstEchoMs() const noexcept
+{
+    // The shortest comb; the allpasses let its echo straight through.
+    return preDelayMs() + static_cast<float>(m_maxCombLen[0] / m_sampleRate * 1000.0)
+        * (0.5f + 0.5f * size());
+}
+
+float ClientReverb::echoSpacingMs() const noexcept
+{
+    double sum = 0.0;
+    for (const int len : m_maxCombLen) sum += len;
+    return static_cast<float>(sum / kNumCombs / m_sampleRate * 1000.0) * (0.5f + 0.5f * size());
+}
+
+void ClientReverb::finishLiveHop() noexcept
+{
+    const auto level = [this](float sumSq) {
+        return linToDb(std::max(std::sqrt(sumSq / (2.0f * m_liveHop.filled)), 1e-6f));
+    };
+    m_liveScratch.recent[m_liveScratch.hops % ReverbLive::kHops] =
+        {level(m_liveHop.voiceSq), level(m_liveHop.reverbSq)};
+    ++m_liveScratch.hops;
+    m_liveHop = {};
+}
 
 void ClientReverb::recacheIfDirty() noexcept
 {
@@ -308,12 +336,18 @@ void ClientReverb::process(float* interleaved, int frames, int channels) noexcep
         const float outL = inL * dryGain + wetL * wetGain;
         const float outR = inR * dryGain + wetR * wetGain;
 
+        m_liveHop.voiceSq += (inL * inL + inR * inR) * dryGain * dryGain;
+        m_liveHop.reverbSq += (wetL * wetL + wetR * wetR) * wetGain * wetGain;
+        if (++m_liveHop.filled >= m_liveHopFrames) finishLiveHop();
+
         interleaved[f * channels] = outL;
         if (channels == 2) interleaved[f * channels + 1] = outR;
 
         const float oAbs = std::max(std::fabs(outL), std::fabs(outR));
         if (oAbs > outPeakLin) outPeakLin = oAbs;
     }
+
+    if (enabled && m_liveScratch.hops > 0) m_live.publish(m_liveScratch);
 
     m_inputPeakDb.store(linToDb(std::max(inPeakLin, 1e-6f)),
                         std::memory_order_relaxed);

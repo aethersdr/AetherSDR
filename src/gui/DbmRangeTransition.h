@@ -85,6 +85,15 @@ public:
         return {HandshakeAction::HoldRequestedRange, m_requestedRange};
     }
 
+    bool discard(quint64 expectedGeneration)
+    {
+        if (!m_active || m_generation != expectedGeneration) {
+            return false;
+        }
+        clear();
+        return true;
+    }
+
     HandshakeDecision finish(quint64 expectedGeneration)
     {
         if (!m_active || m_generation != expectedGeneration) {

@@ -133,6 +133,9 @@ ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
             "to PC and DAX off).  Click again to stop; playback starts "
             "automatically.");
         connect(m_monRecBtn, &QPushButton::clicked, this, [this]() {
+            // Lit only by setMonitorRecording(): the click may just start a wait.
+            const QSignalBlocker block(m_monRecBtn);
+            m_monRecBtn->setChecked(m_monRecording);
             emit monitorRecordClicked();
         });
         row->addWidget(m_monRecBtn);
@@ -361,6 +364,18 @@ void ClientChainApplet::setMonitorHasRecording(bool has)
     updateMonitorButtonEnables();
 }
 
+void ClientChainApplet::setMonitorWaiting(bool waiting)
+{
+    if (m_monWaiting == waiting) return;
+    m_monWaiting = waiting;
+    if (m_monRecBtn) {
+        m_monRecBtn->setAccessibleDescription(
+            waiting ? tr("Transmit to start the recording. Click to cancel.") : QString());
+    }
+    applyRecordButtonStyle();
+    updateMonitorButtonEnables();
+}
+
 void ClientChainApplet::applyRecordButtonStyle()
 {
     if (!m_monRecBtn) return;
@@ -369,6 +384,11 @@ void ClientChainApplet::applyRecordButtonStyle()
         style += "QPushButton { ";
         style += m_monRecPulseDim ? kMonRecActiveDim : kMonRecActiveBright;
         style += " }";
+    } else if (m_monWaiting) {
+        const QColor gold =
+            ThemeManager::instance().color(this, QStringLiteral("color.meter.gainReductionText"));
+        style += QStringLiteral("QPushButton { color: %1; background: rgba(%2,%3,%4,40); }")
+                     .arg(gold.name()).arg(gold.red()).arg(gold.green()).arg(gold.blue());
     } else {
         style += kMonRecIdle;
     }
@@ -397,7 +417,7 @@ void ClientChainApplet::updateMonitorButtonEnables()
     // Play: enabled when we have a recording AND we're not mid-record.
     //   - While playing, stays enabled so the user can click to cancel.
     if (m_monRecBtn) {
-        const bool en = m_monRecording
+        const bool en = m_monRecording || m_monWaiting
             || (m_micReady && !m_monPlaying);
         m_monRecBtn->setEnabled(en);
     }

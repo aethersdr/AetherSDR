@@ -8,6 +8,7 @@
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QSet>
+#include <QVector>
 #include <QtMath>
 #include <QFontMetrics>
 
@@ -78,6 +79,7 @@ SMeterWidget::SMeterWidget(QWidget* parent)
         s_accessibilityFactoryInstalled = true;
         QAccessible::installFactory(sMeterAccessibleFactory);
     }
+    updateDescription();
 
     QString geometryError;
     const SMeterGeometry loadedGeometry = SMeterGeometry::loadResource(&geometryError);
@@ -173,8 +175,14 @@ QString SMeterWidget::accessibleTxText(TxMode mode) const
 {
     switch (mode) {
     case TxMode::Power:
+        if (m_txQualifier == TxPowerQualifier::Estimated) {
+            return tr("Transmit power, estimated amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
+        }
         return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
+        if (!txSwrShown()) {
+            return tr("Transmit SWR not shown: the radio measures it at the amplifier input");
+        }
         return m_multiScale && shownSwr() >= kMultiScaleOverRangeSwr
             ? tr("Transmit SWR, infinite")
             : tr("Transmit SWR, %1").arg(shownSwr(), 0, 'f', 1);
@@ -239,10 +247,8 @@ void SMeterWidget::setFaceTheme(AnalogMeterFaceTheme theme)
 
 void SMeterWidget::setLevel(float dbm) // a11y-check: skip -- settled update is timer-throttled
 {
-    if (m_relativeLevel) {
-        setAccessibleDescription(tr("Signal strength meter, shows S-units or TX power"));
-    }
     m_relativeLevel = false;
+    updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
     m_receiveMeterReadingActive = false;
     updateReceiveLevel(dbm);
@@ -286,9 +292,8 @@ void SMeterWidget::setRelativeLevel(std::optional<float> dbfs, int receiverId, c
     const bool reset = !m_relativeLevel || receiverId != m_relativeReceiver || !valid;
     const float value = valid ? *dbfs : -120.0f;
     if (reset) { m_peakDbm = value; m_peakHoldDbm = value; m_peakHoldTimerRunning = false; }
-    setAccessibleDescription(unavailableReason.isEmpty()
-        ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level") : unavailableReason);
     m_relativeLevel = true; m_relativeValid = valid; m_relativeReceiver = receiverId;
+    updateDescription();
     m_receiveMeterReadingActive = false;
     if (!valid) {
         m_levelDbm = value;
@@ -304,10 +309,8 @@ void SMeterWidget::setRelativeLevel(std::optional<float> dbfs, int receiverId, c
 void SMeterWidget::setReceiveMeterReading(
     const KiwiSdrProtocol::MeterReading& reading)
 {
-    if (m_relativeLevel) {
-        setAccessibleDescription(tr("Signal strength meter, shows S-units or TX power"));
-    }
     m_relativeLevel = false;
+    updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
     m_receiveMeterReading = reading;
     m_receiveMeterReadingActive = true;
@@ -481,6 +484,7 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
     m_paCurrent = live.m_paCurrent;
     m_paVoltage = live.m_paVoltage;
     m_transmitting = transmitting;
+    setTxPowerQualifier(live.m_txQualifier);  // an estimate is marked, its SWR hidden
 
     const bool sourceChanged = m_relativeLevel != live.m_relativeLevel
         || m_relativeReceiver != live.m_relativeReceiver;
@@ -488,6 +492,7 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
     m_relativeValid = live.m_relativeValid;
     m_relativeReceiver = live.m_relativeReceiver;
     m_relativeUnavailableReason = live.m_relativeUnavailableReason;
+    updateDescription();
     m_receiveMeterReading = live.m_receiveMeterReading;
     m_receiveMeterReadingActive = live.m_receiveMeterReadingActive;
     if (sourceChanged || usesUnavailableRxMeter()) {
@@ -786,7 +791,8 @@ float SMeterWidget::txValue(TxMode mode) const
 {
     switch (mode) {
     case TxMode::Power:       return m_txPower;
-    case TxMode::SWR:         return shownSwr();
+    case TxMode::SWR:
+        return txSwrShown() ? shownSwr() : static_cast<float>(m_geometry.swrScale.minimum);
     case TxMode::Level:       return m_micLevel;
     case TxMode::Compression:   // the two-arc faces' scale ends sooner
         return m_multiScale ? m_compLevel
@@ -811,7 +817,9 @@ SMeterWidget::TxMode SMeterWidget::shownTxMode() const
 bool SMeterWidget::hasOwnNeedle(TxMode mode) const
 {
     // The PA voltage is measured on receive too.
+    // An SWR measured at the amplifier input is not the antenna's: no needle.
     return m_multiScale && m_allNeedles && mode != TxMode::Level
+        && (mode != TxMode::SWR || txSwrShown())
         && (m_transmitting || mode == TxMode::Voltage) && hasTxValue(mode);
 }
 
@@ -838,6 +846,9 @@ QString SMeterWidget::txValueText() const
     switch (shownTxMode()) {
     case TxMode::Power:       return QStringLiteral("%1 W").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
+        if (!txSwrShown()) {
+            return QStringLiteral("---");
+        }
         if (!m_multiScale) {
             return QString::number(shownSwr(), 'f', 1);
         }
@@ -1044,7 +1055,9 @@ void SMeterWidget::paintMultiScale(QPainter& painter)
             painter, face, state, qMax(dbmToFraction(m_peakHoldDbm), m_needleFraction));
     }
     // One needle rests at the left without a reading; one of several is not drawn.
-    if (!m_allNeedles || (!m_transmitting && !noReading)) {
+    // An SWR it cannot show has no needle: at rest it would read 1:1.
+    const bool swrHidden = m_transmitting && shownTxMode() == TxMode::SWR && !txSwrShown();
+    if ((!m_allNeedles && !swrHidden) || (!m_transmitting && !noReading)) {
         MultiScaleMeterFace::drawNeedle(painter, face, state, m_needleFraction);
     }
     for (const TxMode mode : kLongestNeedleFirst) {
@@ -1064,8 +1077,29 @@ void SMeterWidget::paintMultiScale(QPainter& painter)
     }
     drawPhysicalMask(painter, QRectF(QPointF(), face), cover);
 
+    m_multiScaleMarkedText = {};
     if (m_transmitting) {
-        MultiScaleMeterFace::drawReadout(painter, face, state, QStringLiteral("TX"), txValueText());
+        // An estimate reads "EST" before the watts, as on the two-arc faces.
+        // With the readout on another scale, the power needle is still up in
+        // All needles: the left corner then reads "EST PO" after "TX".
+        const bool estimated = m_txQualifier == TxPowerQualifier::Estimated;
+        const bool powerRead = shownTxMode() == TxMode::Power;
+        const bool markWatts = estimated && powerRead;
+        const bool markNeedle = estimated && !powerRead && hasOwnNeedle(TxMode::Power);
+        const QString left = QStringLiteral("TX");
+        const QString mark = tr("EST");
+        const QString power = QStringLiteral("PO");
+        MultiScaleMeterFace::drawReadout(
+            painter, face, state, left,
+            markWatts ? mark + QLatin1Char(' ') + txValueText() : txValueText(),
+            markNeedle ? mark + QLatin1Char(' ') + power : QString());
+        if (markWatts || markNeedle) {
+            const MultiScaleMeterFace::ReadoutText marked = markWatts
+                ? MultiScaleMeterFace::readoutText(font(), face, true, QString(), txValueText())
+                : MultiScaleMeterFace::readoutText(font(), face, false,
+                                                   left + QLatin1Char(' ') + mark, power);
+            m_multiScaleMarkedText = {marked.box.toAlignedRect(), marked.font, marked.scale};
+        }
     } else if (noReading) {
         MultiScaleMeterFace::drawReadout(painter, face, state, QStringLiteral("---"),
                                          QStringLiteral("---"));
@@ -1210,6 +1244,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     p.setFont(tickFont);
     const QFontMetrics tfm(tickFont);
 
+    // Ink of every outside label drawn, so the TX readout's EST label can keep
+    // clear of them.
+    QVector<QRectF> outsideLabelInk;
     // Outside tick (RX): extends outward from the arc, label above
     auto drawOutsideTick = [&](float frac, const QString& label, const QColor& color,
                                bool showLabel) {
@@ -1233,8 +1270,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
                                    arcY + m_geometry.tickStyle.labelOffsetPixels * uy);
             const int tw = tfm.horizontalAdvance(label);
             p.setPen(color);
-            p.drawText(QPointF(labelPt.x() - tw / 2.0,
-                               labelPt.y() + tfm.ascent() / 2.0), label);
+            const QPointF origin(labelPt.x() - tw / 2.0, labelPt.y() + tfm.ascent() / 2.0);
+            p.drawText(origin, label);
+            outsideLabelInk.append(QRectF(tfm.tightBoundingRect(label)).translated(origin));
         }
     };
 
@@ -1368,7 +1406,8 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     // Needle originates from needleCy (just below widget) rather than the
     // arc center, so the pivot is barely out of frame.
     // When transmitting, needle tracks the selected TX meter instead of RX.
-    {
+    // An SWR it cannot show has no needle: at rest it would read 1:1.
+    if (!(m_transmitting && m_txMode == TxMode::SWR && !txSwrShown())) {
         const QPointF tip = m_geometry.needleTip(QSizeF(w, h), m_needleFraction);
         const QPointF pivot(cx, needleCy);
         if (physicalTheme) {
@@ -1501,10 +1540,68 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         // Right: formatted value
         const QString valText = txValueText();
         p.setPen(valueColor);
-        p.drawText(qRound(faceRight) - vfm.horizontalAdvance(valText)
-                       - m_geometry.readout.sideMarginPixels,
-                   valueBaseline, valText);
+        const bool estimated = m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated;
+        const QString mark = tr("EST");
+        // An estimate reads "EST" before the watts, in the value's font and
+        // colour. Where the two would run into the S scale's labels (the "9"
+        // at docked width), both step down together until the label clears
+        // them, to at most 60 % of the readout size.
+        QFont readoutFont = valFont;
+        const auto valueXFor = [&](const QFontMetrics& fm) {
+            return qRound(faceRight) - fm.horizontalAdvance(valText)
+                - m_geometry.readout.sideMarginPixels;
+        };
+        const auto markXFor = [&](const QFontMetrics& fm) {
+            return valueXFor(fm) - fm.horizontalAdvance(mark) - fm.horizontalAdvance(QLatin1Char(' '));
+        };
+        const auto markBox = [&](const QFontMetrics& fm) {
+            const qreal pad = fm.capHeight() * 0.2;
+            return QRectF(fm.tightBoundingRect(mark))
+                .translated(markXFor(fm), valueBaseline)
+                .adjusted(-pad, -pad, pad, pad);
+        };
+        if (estimated) {
+            const int minimumPixels = std::max(1, qCeil(layout.valueFontPixels * 0.6));
+            for (int pixels = layout.valueFontPixels; pixels >= minimumPixels; --pixels) {
+                readoutFont.setPixelSize(pixels);
+                const QFontMetrics fm(readoutFont);
+                const qreal clearance = std::max<qreal>(3.0, fm.capHeight() * 0.5);
+                const QRectF box = markBox(fm).adjusted(-clearance, 0.0, 0.0, clearance);
+                const bool collides = std::any_of(outsideLabelInk.cbegin(), outsideLabelInk.cend(),
+                    [&box](const QRectF& ink) { return ink.intersects(box); });
+                if (!collides) {
+                    break;
+                }
+            }
+        }
+        const QFontMetrics rfm(readoutFont);
+        p.setFont(readoutFont);
+        const int valueX = valueXFor(rfm);
+        p.drawText(valueX, valueBaseline, valText);
+        m_txValueText = {QRect(valueX, valueBaseline - rfm.ascent(), rfm.horizontalAdvance(valText),
+                               rfm.height()),
+                         readoutFont};
+        m_outsideLabelInk = outsideLabelInk;
+        m_estLabelBox = estimated ? markBox(rfm) : QRectF();
+        if (estimated) {
+            // A physical face backs the label so it reads on every face.
+            const int markX = markXFor(rfm);
+            if (physicalTheme) {
+                const QRectF ink =
+                    QRectF(rfm.tightBoundingRect(mark)).translated(markX, valueBaseline);
+                const qreal pad = rfm.capHeight() * 0.2;
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing, true);
+                p.setPen(Qt::NoPen);
+                p.setBrush(physicalPalette->labelBacking());
+                p.drawRoundedRect(ink.adjusted(-pad, -pad, pad, pad), pad, pad);
+                p.restore();
+            }
+            p.drawText(markX, valueBaseline, mark);
+        }
     } else {
+        m_txValueText = {};
+        m_estLabelBox = QRectF();
         // RX mode: show source label (center), S-units (left), dBm (right)
         if (unavailableRxScale) {
             const QString sourceLabel = unavailableRxMeterLabel();
@@ -1550,16 +1647,21 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     }
 }
 
-void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
+void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts)
 {
-    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier) {
+    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier
+        && fittedRedStartWatts == m_lastFittedRedStartWatts) {
         return;
     }
     m_havePowerScale = true;
     m_lastMaxWatts = maxWatts;
     m_lastHasAmplifier = hasAmplifier;
+    m_lastFittedRedStartWatts = fittedRedStartWatts;
 
-    if (hasAmplifier) {
+    if (fittedRedStartWatts > 0 && maxWatts > 0) {
+        m_powerScaleMax = static_cast<float>(maxWatts);
+        m_powerRedStart = static_cast<float>(std::min(fittedRedStartWatts, maxWatts));
+    } else if (hasAmplifier) {
         m_powerScaleMax = 2000.0f;
         m_powerRedStart = 1500.0f;
     } else if (maxWatts > 100) {
@@ -1575,8 +1677,46 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerScaleMax = 120.0f;
         m_powerRedStart = 100.0f;
     }
+    setProperty("txPowerScaleMaxWatts", m_powerScaleMax);
+    setProperty("txPowerRedStartWatts", m_powerRedStart);
     updateNeedleTarget();
     update();
+}
+
+void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    if (qualifier == m_txQualifier) {
+        return;
+    }
+    m_txQualifier = qualifier;
+    const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated" : "";
+    setProperty("txPowerQualifier", QString::fromLatin1(key));
+    updateDescription();
+    updateNeedleTarget();
+    update();
+    scheduleAccessibleValue();
+}
+
+// The tooltip and description from the receive source and the TX qualifier
+// together: every setter that changes either calls this.
+void SMeterWidget::updateDescription()
+{
+    const QString detail = m_txQualifier == TxPowerQualifier::Estimated
+        ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
+             "No SWR is shown: the radio measures it at the amplifier input, "
+             "not at the antenna.")
+        : QString();
+    const QString description = !detail.isEmpty() ? detail
+        : !m_relativeLevel ? tr("Signal strength meter, shows S-units or TX power")
+        : m_relativeUnavailableReason.isEmpty()
+            ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level")
+            : m_relativeUnavailableReason;
+    if (toolTip() != detail) {
+        setToolTip(detail);
+    }
+    if (accessibleDescription() != description) {
+        setAccessibleDescription(description);
+    }
 }
 
 // --- Peak hold configuration -------------------------------------------------

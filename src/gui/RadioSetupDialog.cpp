@@ -6,6 +6,7 @@
 // header rather than from the wire code.
 #include "core/backends/anan/AnanSettings.h"
 #include "RadioSetupDialog.h"
+#include "RadioEchoField.h"
 #include <utility>
 #include "NtpSourcesPage.h"
 #include "RtlReceiverSettingsWidget.h"
@@ -32,7 +33,6 @@
 #include "core/backends/hl2/Hl2FreqCal.h"     // manual frequency calibration (Calibration page)
 #include "core/NetworkSettings.h"
 #include "core/TxOffDelaySettings.h"
-#include "core/backends/flex/PanadapterStream.h"
 #include "core/KiwiSdrManager.h"
 #include "KiwiPublicReceiverPicker.h"
 #include "core/LogManager.h"
@@ -1200,13 +1200,14 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
                                    Kat500Model* kat500, Kxpa100Model* kxpa100,
                                    RfkitConnection* rfkit,
                                    MicrohamTrioModel* trio,
-                                   Lp500Connection* lp500)
+                                   Lp500Connection* lp500,
+                                   PassiveAmpModel* passiveAmp)
     : CanonWindow(QStringLiteral("Radio Setup"), parent, Kind::Workspace),
       m_model(model), m_audio(audio),
       m_tgxl(tgxl), m_pgxl(pgxl), m_ag(ag),
       m_kiwiSdrManager(kiwiSdrManager), m_acom(acom), m_spe(spe), m_vkamp(vkamp), m_lpMeter(lpMeter),
       m_kpa1500(kpa1500), m_rfkit(rfkit), m_kpa500(kpa500), m_kat500(kat500), m_kxpa100(kxpa100),
-      m_trio(trio), m_lp500(lp500)
+      m_trio(trio), m_lp500(lp500), m_passiveAmp(passiveAmp)
 {
     theme::setContainer(this, QStringLiteral("canon/radioSetup"));
     // Size and position persist under the key it used as a PersistentDialog,
@@ -2610,9 +2611,16 @@ QWidget* RadioSetupDialog::buildNetworkTab()
 
         auto* bufGrantedLabel = new QLabel;
         bufGrantedLabel->setObjectName(QStringLiteral("vitaReceiveBufferGranted"));
-        if (m_model && m_model->panStream()) {
-            bufGrantedLabel->setText(formatGrant(savedRequest,
-                m_model->panStream()->grantedReceiveBufferBytes()));
+        if (m_model) {
+            const auto refreshGrant = [this, bufGrantedLabel, formatGrant] {
+                const auto snapshot = m_model->receiveStreamDiagnostics();
+                bufGrantedLabel->setText(formatGrant(NetworkSettings::vitaReceiveBufferBytes(),
+                    snapshot ? snapshot->kernelReceiveBufferBytes : 0));
+            };
+            connect(m_model, &RadioModel::receiveBufferChanged, bufGrantedLabel, refreshGrant);
+            connect(m_model, &RadioModel::connectionStateChanged, bufGrantedLabel, refreshGrant);
+            connect(m_model, &RadioModel::backendRebuilt, bufGrantedLabel, refreshGrant);
+            refreshGrant();
         }
         m_vitaReceiveBufferStatus = bufGrantedLabel;
         grid->addWidget(bufGrantedLabel, 7, 1);
@@ -2622,22 +2630,10 @@ QWidget* RadioSetupDialog::buildNetworkTab()
             const int bytes = kRcvBufPresets[std::clamp(idx, 0, kRcvBufPresetCount - 1)];
             bufValLabel->setText(fmtBytes(bytes));
             AetherSDR::NetworkSettings::setVitaReceiveBufferBytes(bytes);
-            // Re-apply live on the network worker thread (the socket lives there).
-            if (m_model && m_model->panStream()) {
-                QMetaObject::invokeMethod(
-                    m_model->panStream(),
-                    [stream = m_model->panStream(), bytes]() {
-                        stream->setReceiveBufferSizeBytes(bytes);
-                    });
+            if (m_model) {
+                m_model->setReceiveBufferBytes(bytes);
             }
         });
-        // Live granted-size feedback (cross-thread → queued).
-        if (m_model && m_model->panStream()) {
-            connect(m_model->panStream(), &PanadapterStream::receiveBufferApplied, this,
-                    [bufGrantedLabel, formatGrant](int requested, int kernelBytes) {
-                bufGrantedLabel->setText(formatGrant(requested, kernelBytes));
-            });
-        }
 
         for (auto* lbl : group->findChildren<QLabel*>())
             if (!hasTone(lbl)) applyLabelStyle(lbl);
@@ -2992,12 +2988,14 @@ QWidget* RadioSetupDialog::buildTxTab()
             edit->setAccessibleName(tr("TX Off Delay (milliseconds)"));
             const QString tip = tr(
                 "Keeps transmitting this many ms (0-%1) after you release PTT in "
-                "voice modes, so the end of your last word is not cut off. 0 = off.\n"
+                "voice modes, to give the end of your last word time to go out. 0 = off.\n"
                 "With the PC mic, your mic stays live for the first %2 ms and the rest "
                 "of the delay is silent.\n"
                 "With a mic on the radio (MIC, BAL, LINE, ACC), AetherSDR cannot mute it: "
                 "your mic stays live for the whole delay, and anything you say during it "
                 "goes on the air.\n"
+                "While AetherTX's AetherVoice or CFC is on, AetherSDR adds their own delay "
+                "by itself, also at 0, with the mic silent.\n"
                 "Applies to PTT handled by AetherSDR: MOX, keyboard, serial-port "
                 "footswitch, RC-28 and TCI hardware PTT. A footswitch or mic PTT wired to the radio "
                 "unkeys at the radio and cannot be delayed from here.\n"
@@ -3606,11 +3604,14 @@ QWidget* RadioSetupDialog::buildRxTab()
         auto* calLbl = new QLabel("Cal Frequency (MHz):");
         applyLabelStyle(calLbl);
         offsetGrid->addWidget(calLbl, 0, 0);
-        auto* calEdit = new QLineEdit(QString::number(m_model->calFreqMhz(), 'f', 6));
+        auto* calEdit = new QLineEdit;
+        RadioEchoField::showRadioValue(calEdit, QString::number(m_model->calFreqMhz(), 'f', 6));
         calEdit->setFixedWidth(100);
         connect(calEdit, &QLineEdit::editingFinished, this, [this, calEdit] {
+            const auto typed = RadioEchoField::takeOperatorEdit(calEdit);
+            if (!typed) { return; }
             bool valid = false;
-            const double mhz = calEdit->text().toDouble(&valid);
+            const double mhz = typed->toDouble(&valid);
             if (valid) { m_model->requestRadioSetup({SetupField::CalibrationFrequencyMhz, mhz}); }
         });
         offsetGrid->addWidget(calEdit, 0, 1);
@@ -3722,11 +3723,17 @@ QWidget* RadioSetupDialog::buildRxTab()
         auto* ppbLbl = new QLabel("Freq Offset:");
         applyLabelStyle(ppbLbl);
         offsetGrid->addWidget(ppbLbl, 1, 0);
-        auto* ppbEdit = new QLineEdit(QString::number(m_model->freqErrorPpb()));
+        auto* ppbEdit = new QLineEdit;
+        RadioEchoField::showRadioValue(ppbEdit, QString::number(m_model->freqErrorPpb()));
         ppbEdit->setFixedWidth(80);
+        // Only an edit is sent. Leaving the field with nothing changed must
+        // not write the pre-calibration offset back over the one the radio has
+        // just measured.
         connect(ppbEdit, &QLineEdit::editingFinished, this, [this, ppbEdit] {
+            const auto typed = RadioEchoField::takeOperatorEdit(ppbEdit);
+            if (!typed) { return; }
             bool valid = false;
-            const int ppb = ppbEdit->text().toInt(&valid);
+            const int ppb = typed->toInt(&valid);
             if (valid) { m_model->requestRadioSetup({SetupField::FrequencyCorrectionPpb, ppb}); }
         });
         ppbEdit->setAccessibleName(QStringLiteral("Frequency offset in ppb"));
@@ -3743,10 +3750,8 @@ QWidget* RadioSetupDialog::buildRxTab()
         gvb->addLayout(offsetGrid);
 
         connect(m_model, &RadioModel::infoChanged, this, [this, calEdit, ppbEdit] {
-            if (!calEdit->hasFocus())
-                calEdit->setText(QString::number(m_model->calFreqMhz(), 'f', 6));
-            if (!ppbEdit->hasFocus())
-                ppbEdit->setText(QString::number(m_model->freqErrorPpb()));
+            RadioEchoField::showRadioValue(calEdit, QString::number(m_model->calFreqMhz(), 'f', 6));
+            RadioEchoField::showRadioValue(ppbEdit, QString::number(m_model->freqErrorPpb()));
         });
 
         connect(m_model, &RadioModel::frequencyCalibrationReported, this,
@@ -6255,16 +6260,8 @@ QWidget* RadioSetupDialog::buildAudioTab()
             auto& s = AppSettings::instance();
             s.setValue("AudioPacketLossConcealment", on ? "True" : "False");
             s.save();
-            // PanadapterStream lives on the network worker thread (#502);
-            // route the toggle through QueuedConnection so the atomic and
-            // map mutations happen on the owning thread.
-            if (m_model && m_model->panStream()) {
-                QMetaObject::invokeMethod(
-                    m_model->panStream(),
-                    [stream = m_model->panStream(), on]() {
-                        stream->setPacketLossConcealment(on);
-                    },
-                    Qt::QueuedConnection);
+            if (m_model) {
+                m_model->setReceiveConcealment(on);
             }
         });
         connectionBox->addWidget(plcCheck);
@@ -7017,7 +7014,8 @@ QWidget* RadioSetupDialog::buildXvtrTab()
             auto* lbl = new QLabel(label);
             applyLabelStyle(lbl);
             grid->addWidget(lbl, row, col * 2);
-            auto* edit = new QLineEdit(value);
+            auto* edit = new QLineEdit;
+            RadioEchoField::showRadioValue(edit, value);
             edit->setFixedWidth(100);
             edit->setReadOnly(!editable);
             grid->addWidget(edit, row, col * 2 + 1);
@@ -7026,6 +7024,7 @@ QWidget* RadioSetupDialog::buildXvtrTab()
 
         auto* nameEdit   = addField(0, 0, "Name:", x.name);
         nameEdit->setMaxLength(4);
+        RadioEchoField::showRadioValue(nameEdit, x.name);
         nameEdit->setAccessibleDescription(QStringLiteral("Transverter name, up to four characters."));
         auto* validLbl   = new QLabel(x.isValid ? "Valid" : "Invalid");
         setTone(validLbl, x.isValid ? Tone::Ok : Tone::Error);
@@ -7084,7 +7083,7 @@ QWidget* RadioSetupDialog::buildXvtrTab()
 
             const double clamped = XvtrPolicy::clampMaxPowerDbm(
                 requested, ifMhz, m_model->model());
-            maxPwrEdit->setText(QString::number(clamped, 'f', 2));
+            RadioEchoField::setShownValue(maxPwrEdit, QString::number(clamped, 'f', 2));
             if (!sendWhenUnchanged && qFuzzyCompare(requested + 1.0, clamped + 1.0)) {
                 return;
             }
@@ -7092,25 +7091,32 @@ QWidget* RadioSetupDialog::buildXvtrTab()
             submit({idx, XvtrField::MaximumPowerDbm, clamped, ifMhz});
         };
 
-        // Wire editable fields
+        // Wire editable fields. Only an edit is sent: a field that merely had
+        // focus must not write its old, rounded value back to the radio.
         connect(nameEdit, &QLineEdit::editingFinished, this, [submit, nameEdit, idx] {
-            submit({idx, XvtrField::Name, nameEdit->text()});
+            const auto edited = RadioEchoField::takeOperatorEdit(nameEdit);
+            if (!edited) { return; }
+            submit({idx, XvtrField::Name, *edited});
         });
         auto updateLo = [rfEdit, ifEdit, loEdit] {
             double rf = rfEdit->text().toDouble();
             double ifF = ifEdit->text().toDouble();
-            loEdit->setText(QString::number(rf - ifF, 'f', 3));
+            RadioEchoField::setShownValue(loEdit, QString::number(rf - ifF, 'f', 3));
         };
         connect(rfEdit, &QLineEdit::editingFinished, this, [submit, rfEdit, idx, updateLo] {
+            const auto edited = RadioEchoField::takeOperatorEdit(rfEdit);
+            if (!edited) { return; }
             bool valid = false;
-            const double mhz = rfEdit->text().toDouble(&valid);
+            const double mhz = edited->toDouble(&valid);
             if (valid) { submit({idx, XvtrField::RfFrequencyMhz, mhz}); }
             updateLo();
         });
         connect(ifEdit, &QLineEdit::editingFinished, this,
                 [submit, ifEdit, idx, updateLo, updateMaxPowerValidator, submitMaxPower] {
+            const auto edited = RadioEchoField::takeOperatorEdit(ifEdit);
+            if (!edited) { return; }
             bool valid = false;
-            const double mhz = ifEdit->text().toDouble(&valid);
+            const double mhz = edited->toDouble(&valid);
             if (!valid || submit({idx, XvtrField::IfFrequencyMhz, mhz})
                 == ReceiveDispatch::Unsupported) { return; }
             updateLo();
@@ -7118,16 +7124,21 @@ QWidget* RadioSetupDialog::buildXvtrTab()
             submitMaxPower(false);
         });
         connect(errEdit, &QLineEdit::editingFinished, this, [submit, errEdit, idx] {
+            const auto edited = RadioEchoField::takeOperatorEdit(errEdit);
+            if (!edited) { return; }
             bool valid = false;
-            const double mhz = errEdit->text().toDouble(&valid);
+            const double mhz = edited->toDouble(&valid);
             if (valid) { submit({idx, XvtrField::LoErrorMhz, mhz}); }
         });
         connect(rxGainEdit, &QLineEdit::editingFinished, this, [submit, rxGainEdit, idx] {
+            const auto edited = RadioEchoField::takeOperatorEdit(rxGainEdit);
+            if (!edited) { return; }
             bool valid = false;
-            const double db = rxGainEdit->text().toDouble(&valid);
+            const double db = edited->toDouble(&valid);
             if (valid) { submit({idx, XvtrField::RxGainDb, db}); }
         });
-        connect(maxPwrEdit, &QLineEdit::editingFinished, this, [submitMaxPower] {
+        connect(maxPwrEdit, &QLineEdit::editingFinished, this, [submitMaxPower, maxPwrEdit] {
+            if (!RadioEchoField::takeOperatorEdit(maxPwrEdit)) { return; }
             submitMaxPower(true);
         });
 
@@ -7135,9 +7146,7 @@ QWidget* RadioSetupDialog::buildXvtrTab()
                 [=, this, identity = x.lifetime] {
             const auto value = m_model->xvtrList().value(idx);
             if (!identity || !identity->current() || value.lifetime != identity) { return; }
-            const auto refresh = [](QLineEdit* edit, const QString& text) {
-                if (!edit->hasFocus()) { const QSignalBlocker blocker(edit); edit->setText(text); }
-            };
+            const auto refresh = RadioEchoField::showRadioValue;
             refresh(nameEdit, value.name);
             refresh(rfEdit, QString::number(value.rfFreq, 'f', 3));
             refresh(ifEdit, QString::number(value.ifFreq, 'f', 3));

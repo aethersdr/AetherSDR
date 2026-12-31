@@ -386,7 +386,8 @@ flowchart TD
     J --> K["Optional TX RN2 at native 48 kHz"]
     K --> L["Optional 48 kHz test tone"]
     L --> M["User-ordered 48 kHz float strip<br/>Tube / EQ / Comp / PUDU / Reverb"]
-    M --> N["PC mic gain -> Quindar -> final limiter<br/>48 kHz float32 stereo"]
+    M --> M2["AetherVoice (ClientClarity), off by default<br/>48 kHz float32"]
+    M2 --> N["PC mic gain -> Quindar -> final limiter<br/>48 kHz float32 stereo"]
     N --> O["Mono egress SRC on (L+R)/2<br/>48 kHz -> 24 kHz float32, both channels"]
     O --> P["Linked TPDF dither + round-to-nearest<br/>quantize once to 24 kHz stereo Int16"]
     P --> Q["Final monitor, scopes, PC mic meter"]
@@ -542,7 +543,8 @@ After capture channel canonicalization, `onTxAudioReady()` uses this ordering:
 6. **Voice DSP strip**: `TxVoiceProcessor::processChannelStrip()` runs float32
    processors directly in the user-selected order. The default order is Tube,
    EQ, Comp, PUDU, Reverb (the TX gate and de-esser are retired; RN2 runs
-   ahead of the strip).
+   ahead of the strip). `ClientClarity` (AetherVoice, off by default) follows it,
+   whatever the order; see [tx-clarity.md](tx-clarity.md).
 7. **PC mic gain**: `setPcMicGain(0..100)` maps to `0.0..1.0` and attenuates the
    48 kHz float samples. It is not a boost stage. On a host-modulating radio it
    stays at 100: the MIC slider sets the modulator's gain there instead
@@ -903,6 +905,7 @@ Radio-provided taps:
 | Voice float conversion / ingress SRC | `TxVoiceProcessor::processCapturedInt16()` | duplicated-stereo Int16 | float32 stereo | device rate -> 48 kHz when needed | 2 -> 1 -> 2 | Converts to float once; stateful mono r8brain SRC; native 48 kHz skips SRC |
 | TX RN2 | `RNNoiseFilter::process48kStereo(input, output)` | float32 stereo | float32 stereo | 48 kHz | 2 -> 1 -> 2 | Optional mic denoiser in `Native48k` rate domain; reuses caller-owned output storage |
 | PC mic voice strip | `TxVoiceProcessor::processChannelStrip()` | float32 stereo | float32 stereo | 48 kHz | 2 | Ordered Tube/EQ/Comp/PUDU/Reverb |
+| AetherVoice | `ClientClarity::process()` | float32 stereo | float32 stereo | 48 kHz | 2 -> 1 -> 2 | Off by default; band gains, phase rotation and envelope control; delay in `latencyFrames()` |
 | PC mic gain | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | float32 stereo | 48 kHz | 2 | 0..100 maps to 0.0..1.0 attenuation |
 | Quindar TX insertion | `ClientQuindarTone::process()` | float32 stereo | float32 stereo | 48 kHz | 2 | Inserts tones before final limiter |
 | Final voice limiter | `ClientFinalLimiter::process()` | float32 stereo | float32 stereo | 48 kHz | 2 | DC block, output trim, linked look-ahead brickwall (0–5 ms delay) |
@@ -943,10 +946,9 @@ warning before it is discarded and regenerated.
 | `TxVoiceProcessor`, transport boundary | Dither and quantize | float32 stereo 24 kHz | Int16 stereo 24 kHz | Single linked-channel TPDF-dithered conversion using round-to-nearest and Int16 saturation; exact-zero frames preserve digital silence |
 | `IRadioBackend::submitTxAudio()` | Backend TX handoff | Int16 stereo 24 kHz | backend-dependent | Flex does not use this seam for normal voice; HL2 and Icom currently convert the shared 24 kHz output for 48 kHz backend processing |
 | `AudioEngine::onTxAudioReady()`, RADE branch | Format conversion | Int16 stereo | float32 stereo | After PC mic gain and canonical meter |
-| `AudioEngine::onTxAudioReady()`, Opus TX | Encoding | Int16 stereo | Opus payload | 10 ms / 240 frame packets |
-| `AudioEngine::onTxAudioReady()`, VITA fallback | Format conversion | Int16 stereo | float32 stereo VITA | 128 stereo frames per packet |
-| `AudioEngine::feedDaxTxAudio()`, radio-native route | Safe mono collapse and format conversion | float32 stereo | Int16 mono VITA | Auto stronger-channel/average policy; no voice DSP or limiter |
-| `AudioEngine::feedDaxTxAudio()`, low-latency route | Packetization only | float32 stereo | float32 stereo VITA | No downmix in this route |
+| `FlexTxAudio::microphone()` | Opus encoding | Int16 stereo | Opus payload | 10 ms / 240 frame packets on the microphone stream only |
+| `AudioEngine::feedDaxTxAudio()` → `FlexTxAudio::dax()`, radio-native route | Safe mono collapse and packetization | float32 stereo | Int16 mono VITA | Auto stronger-channel/average policy, no voice DSP or limiter |
+| `FlexTxAudio::dax()`, low-latency route | Packetization only | float32 stereo | float32 stereo VITA | No downmix in this route |
 | `RADEV2Engine::feedTxAudio()` | Downmix and downsample | float32 stereo 24 kHz | mono 16 kHz | Speech into the codec |
 | `RADEV2Engine`, transmit | Upsample | mono 8 kHz modem | mono 24 kHz | Short transition band, so the end-of-over frame is not held in the filter |
 | `RADEV2Engine`, receive | Downsample | complex 24 kHz | complex 8 kHz | One `Resampler` each for I and Q |

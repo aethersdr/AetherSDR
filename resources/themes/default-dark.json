@@ -40,7 +40,24 @@
             "app":      "{color.gray.900}"
           },
           "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8",
-                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" } },
+                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" },
+                   "forecast": {
+                     "ramp": {
+                       "type": "linear-gradient",
+                       "angle": 90,
+                       "stops": [
+                         { "at": 0.00, "color": "#800a1224" },
+                         { "at": 0.05, "color": "#90102254" },
+                         { "at": 0.17, "color": "#b41652be" },
+                         { "at": 0.33, "color": "#cc16a0f0" },
+                         { "at": 0.53, "color": "#d01ed6cd" },
+                         { "at": 0.73, "color": "#d046e06e" },
+                         { "at": 1.00, "color": "#e0f6f23c" }
+                       ]
+                     },
+                     "route": "#ffffff",
+                     "destination": "#f6f23c"
+                   } },
           "canvas": {
             "background": "#08080d",
             "dots":       "#50e6f0fa"
@@ -211,6 +228,7 @@
             "thresh": "{color.amber.500}",
             "peak":   "{color.gray.50}",
             "gainReduction": "#f2c14e",
+            "gainReductionText": "#f2c14e",
             "pivot.fill": "#050509",
             "pivot.rim":  "#3a3e48",
             "pivot.glow": "#ffb060",

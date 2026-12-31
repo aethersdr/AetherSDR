@@ -4,13 +4,13 @@
 #include "PanadapterStream.h"
 #include "core/LogManager.h"
 #include <QtEndian>
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
 namespace AetherSDR {
 namespace {
 constexpr int kHeader = 28;
-constexpr int kDaxFrames = 128;
 constexpr int kVoiceBytes = 240 * 2 * sizeof(qint16);
 constexpr quint16 kStereo = 0x03e3;
 constexpr quint16 kMono = 0x0123;
@@ -74,9 +74,15 @@ void FlexTxAudio::clearMicrophone()
     ++m_revisions->mic;
     m_voice.clear();
     m_pacer.clear();
-    m_codec.reset();
     m_micContext = {};
-    m_mic = {};
+    m_longestGapMs = 0;
+    m_lastTickMs = -1;
+    // VOX and RX metering use the same continuous encoder between overs.
+    // Discard stale media on every fence, but keep the codec on a live route.
+    if (!m_mic.current() || !m_binding->current()) {
+        m_codec.reset();
+        m_mic = {};
+    }
 }
 
 TxAudioOutput::Result FlexTxAudio::dax(const QByteArray& pcm, Format format, TxAudioSource source,
@@ -86,11 +92,11 @@ TxAudioOutput::Result FlexTxAudio::dax(const QByteArray& pcm, Format format, TxA
     Result result;
     const bool stereo = format == Format::FloatStereo;
     const int stride = stereo ? 2 * sizeof(float) : sizeof(qint16);
-    const int bytes = kDaxFrames * stride;
+    const int bytes = kDaxFramesPerPacket * stride;
     if (pcm.isEmpty() || pcm.size() % stride) { return result; }
     if (!m_binding->current() || !permit.permitsStream(id)
         || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        result.refused = int(pcm.size() / bytes);
+        result.refused = daxPacketCount(pcm.size(), format);
         return result;
     }
     if (format != m_format || source != m_source || !m_permit.sameGrant(permit)
@@ -106,7 +112,7 @@ TxAudioOutput::Result FlexTxAudio::dax(const QByteArray& pcm, Format format, TxA
     while (m_pcm.size() - offset >= bytes) {
         if (!permit.permitsStream(id) || !m_binding->current()
             || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
-            result.refused = int((m_pcm.size() - offset) / bytes);
+            result.refused = daxPacketCount(m_pcm.size() - offset, format);
             clearDax();
             return result;
         }
@@ -126,12 +132,14 @@ TxAudioOutput::Result FlexTxAudio::dax(const QByteArray& pcm, Format format, TxA
 }
 
 void FlexTxAudio::microphone(const QByteArray& pcm, const TxCoordinator::Context& context,
-                             const MicrophoneRoute& route)
+                             const MicrophoneRoute& route, bool transmitting)
 {
     if (!m_binding->current() || !route.current() || !context.permitsDispatch(TxCoordinator::monotonicMs())
         || pcm.isEmpty() || pcm.size() % (2 * sizeof(qint16))) { return; }
-    if (route.live != m_mic.live || route.streamId != m_mic.streamId || !m_micContext.sameContext(context)) {
+    const bool newRoute = route.live != m_mic.live || route.streamId != m_mic.streamId;
+    if (newRoute || !m_micContext.sameContext(context)) {
         clearMicrophone();
+        if (newRoute) { m_codec.reset(); }
         m_mic = route;
         m_micContext = context;
     }
@@ -152,8 +160,11 @@ void FlexTxAudio::microphone(const QByteArray& pcm, const TxCoordinator::Context
         if (m_pacer.enqueue({std::move(packet), context})) {
             ++m_drops;
             if (!m_dropTimer.isValid() || m_dropTimer.hasExpired(1000)) {
-                qCWarning(lcAudio) << "AudioEngine: Opus TX pacing queue overflow — dropped"
-                                   << m_drops << "oldest 10 ms packet(s); queue depth" << m_pacer.queueDepth();
+                qCWarning(lcAudio) << "FlexTxAudio: Opus TX pacing queue overflow — dropped"
+                                   << m_drops << "oldest 10 ms packet(s); queue depth" << m_pacer.queueDepth()
+                                   << "; longest wait between sends" << m_longestGapMs << "ms; transmitting"
+                                   << transmitting;
+                m_longestGapMs = 0;
                 m_drops = 0;
                 m_dropTimer.restart();
             }
@@ -168,7 +179,14 @@ void FlexTxAudio::tick(qint64 elapsedMs)
         clearMicrophone();
         return;
     }
+    if (m_lastTickMs >= 0) {
+        m_longestGapMs = std::max(m_longestGapMs, elapsedMs - m_lastTickMs);
+    }
+    m_lastTickMs = elapsedMs;
     const auto drain = m_pacer.takeDue(elapsedMs, TxCoordinator::monotonicMs(), m_count);
+    if (m_pacer.queueDepth() <= OpusTxPacer::kMaxPacketsPerDrain) {
+        m_longestGapMs = 0;
+    }
     for (const auto& packet : drain.packets) {
         emit packetReady(packet.payload, packet.context, {}, m_mic, m_revisions->mic.load());
     }

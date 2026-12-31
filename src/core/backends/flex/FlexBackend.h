@@ -175,6 +175,14 @@ public:
     // ---- IRadioBackend ----
     RadioCapabilities capabilities() const override;
     void onRadioSessionEstablished() override;
+    void syncReceiveDisplays(const ReceiveDisplays& desired) override;
+    SpectrumDecodeScale setReceiveRange(quint32 id, float low, float high, bool waitForEcho) override;
+    void cancelReceiveRange(quint32 id) override;
+    void setReceiveHeight(quint32 id, int pixels) override;
+    void setReceiveBufferBytes(int bytes) override;
+    void setReceiveConcealment(bool enabled) override;
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+    void resetReceiveOrphans() override;
     std::optional<ReceiveTelemetry> receiveTelemetry() const override { return m_receiveTelemetry; }
     void retireReceiveData() override;
     void connectRadio(const RadioConnectRequest& request) override;

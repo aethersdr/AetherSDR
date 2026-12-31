@@ -739,6 +739,9 @@ like `grab`.
 ← {"ok":true,"target":"Master volume","class":"QSlider","action":"setValue","newValue":"35"}
 ```
 
+Sliders and integer fields take a whole number, decimal fields and the DSP pages'
+knobs and gain handles any number in the control's own unit.
+
 `newValue` echoes the control's state *after* the action (same field `dumpTree`
 reports) — a free round-trip confirmation.
 
@@ -754,10 +757,10 @@ the no-op is an explicit, assertable signal.
 | `click` | any `QAbstractButton` | — |
 | `toggle` | any `QAbstractButton` (checkable → toggle, else click) | — |
 | `setChecked` | checkable button | `true`/`false`/`on`/`off`/`1`/`0` |
-| `setValue` | slider / scrollbar / spinbox | integer (or number for double-spin) |
+| `setValue` | slider / scrollbar / spinbox; also a knob, fader or gain handle of our own that takes keyboard focus and has an accessible value | integer (a number for a double-spin and our own controls) |
 | `wheel` | any visible widget | one wheel notch: `-1` or `1` |
 | `setText` | `QLineEdit` | the text (side-effect-free — does **not** submit) |
-| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** only) | text, including empty; a changed value marks the field modified without committing |
+| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** and AetherMap's **Forecast destination**) | text, including empty; a changed value marks the field modified without committing |
 | `commit` | the same opted-in field | no value; emits `editingFinished` on a later event-loop turn, preserving the modified flag |
 | `submit` | `QLineEdit` | optional text, then fires `returnPressed` (retune / login / send) |
 | `setCurrentText` | `QComboBox` (item text) / `QTabBar` (tab label, case-insensitive — reaches deferred setup-dialog tabs) | text |
@@ -951,11 +954,12 @@ chunks dispatched to Receive Presentation Sync analysis, while
 that were captured for automation but skipped because no KiwiSDR audio source
 was active.
 
-`opusTxPacing` reports the live remote-audio TX pacing queue:
-`queueDepth`, lifetime `maxQueueDepth`, `packetsSent`, `catchUpPackets`, and
-`droppedPackets`. A late audio-thread timer increments `catchUpPackets` when the
-pacer repays missed 10 ms deadlines; `droppedPackets` must remain zero during a
-healthy TX-mic run.
+`opusTxPacing` reports the active writer’s `queueDepth`. The peak
+`maxQueueDepth` and totals for `packetsSent`, `catchUpPackets` and
+`droppedPackets` span the audio engine’s lifetime, including retired writers.
+A late audio-thread timer increments `catchUpPackets` when the pacer repays
+missed 10 ms deadlines. In a healthy TX-mic run, `droppedPackets` stays at
+its starting value.
 
 The TX input endpoint also exposes in-memory capture-health evidence for TCI
 handoffs: `buffer_bytes_available`, `buffer_capacity_bytes`,

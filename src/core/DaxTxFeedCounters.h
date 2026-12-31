@@ -117,7 +117,7 @@ enum class DaxTxFeedDrop {
     RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
     MicVoiceActive,        // radio DAX route: a microphone voice over owns TX
     InputRejected,         // the block was refused as oversized
-    PacketNotPermitted,    // built, then refused at the final stream permit
+    PacketNotPermitted,    // refused at delivery, including a retired writer
     Count
 };
 

@@ -285,6 +285,17 @@ public:
     }
 };
 
+// The value of a knob, fader or gain handle of our own: a control the keyboard
+// reaches. A gauge has a value too, but is not one.
+QAccessibleValueInterface* ownValueControl(const QWidget* w)
+{
+    if (w->focusPolicy() == Qt::NoFocus) {
+        return nullptr;
+    }
+    QAccessibleInterface* a = QAccessible::queryAccessibleInterface(const_cast<QWidget*>(w));
+    return a ? a->valueInterface() : nullptr;
+}
+
 QString widgetValue(const QWidget* w, bool* truncated = nullptr)
 {
     if (auto* s = qobject_cast<const QAbstractSlider*>(w))
@@ -333,6 +344,10 @@ QString widgetValue(const QWidget* w, bool* truncated = nullptr)
         return QString::number(pb->value());
     if (auto* lb = qobject_cast<const QLabel*>(w))
         return lb->text();
+    // The number a screen reader is told.
+    if (QAccessibleValueInterface* v = ownValueControl(w)) {
+        return QString::number(v->currentValue().toDouble());
+    }
     return QString();  // null -> omitted from snapshot
 }
 
@@ -4991,6 +5006,11 @@ QJsonObject AutomationServer::doInvoke(const QString& target, const QString& act
             bool okD = false; const double d = effValue.toDouble(&okD);
             if (!okD) return err(QStringLiteral("setValue needs a number"));
             ds->setValue(d); done = true;
+        } else if (QAccessibleValueInterface* v = ownValueControl(w)) {
+            // What a screen reader sets.
+            bool okD = false; const double d = effValue.toDouble(&okD);
+            if (!okD) return err(QStringLiteral("setValue needs a number"));
+            v->setCurrentValue(d); done = true;
         }
     } else if (action == QLatin1String("wheel")) {
         bool okNum = false;
@@ -13368,12 +13388,13 @@ QJsonObject AutomationServer::doStreams(const QString& action)
     }
 
     // Layer A — VITA-49 UDP-orphan detector (needs the stream receiver).
-    PanadapterStream* ps = m_radioModel->panStream();
-    if (!ps)
+    const auto snapshot = m_radioModel->receiveStreamDiagnostics();
+    if (!snapshot) {
         return err(QStringLiteral("no panadapter stream available"));
+    }
 
     if (action.compare(QLatin1String("reset"), Qt::CaseInsensitive) == 0) {
-        ps->resetOrphanStreams();
+        m_radioModel->resetReceiveOrphans();
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("streams"), QStringLiteral("reset")}};
     }
@@ -13383,12 +13404,12 @@ QJsonObject AutomationServer::doStreams(const QString& action)
                                     " 'resync' to force a re-dump, or 'reset')"));
 
     QJsonArray panReg;
-    for (quint32 id : ps->registeredPanStreams()) panReg.append(hex(id));
+    for (quint32 id : snapshot->registered.pans) panReg.append(hex(id));
     QJsonArray wfReg;
-    for (quint32 id : ps->registeredWfStreams()) wfReg.append(hex(id));
+    for (quint32 id : snapshot->registered.waterfalls) wfReg.append(hex(id));
 
     QJsonArray orphans;
-    for (const auto& o : ps->orphanStreams())
+    for (const auto& o : snapshot->orphans)
         orphans.append(QJsonObject{
             {QStringLiteral("streamId"), hex(o.streamId)},
             {QStringLiteral("kind"), o.waterfall ? QStringLiteral("waterfall")
@@ -13462,16 +13483,11 @@ QJsonObject AutomationServer::memorySnapshot() const
         {QStringLiteral("visiblePanCount"), visiblePanCount},
         {QStringLiteral("pans"), pans},
     };
-    if (m_radioModel && m_radioModel->panStream()) {
-        PanadapterStream* stream = m_radioModel->panStream();
-        panDetails[QStringLiteral("registeredPanStreams")] =
-            stream->registeredPanStreams().size();
-        panDetails[QStringLiteral("registeredWaterfallStreams")] =
-            stream->registeredWfStreams().size();
-        panDetails[QStringLiteral("orphanStreamCount")] =
-            stream->orphanStreams().size();
-        panDetails[QStringLiteral("kernelReceiveBufferBytes")] =
-            stream->grantedReceiveBufferBytes();
+    if (const auto snapshot = m_radioModel ? m_radioModel->receiveStreamDiagnostics() : std::nullopt) {
+        panDetails[QStringLiteral("registeredPanStreams")] = snapshot->registered.pans.size();
+        panDetails[QStringLiteral("registeredWaterfallStreams")] = snapshot->registered.waterfalls.size();
+        panDetails[QStringLiteral("orphanStreamCount")] = snapshot->orphans.size();
+        panDetails[QStringLiteral("kernelReceiveBufferBytes")] = snapshot->kernelReceiveBufferBytes;
     }
     subsystems[QStringLiteral("panadapter")] = QJsonObject{
         {QStringLiteral("trackedBytes"), static_cast<double>(panTrackedBytes)},

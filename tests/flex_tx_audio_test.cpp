@@ -10,6 +10,7 @@
 #include "core/backends/flex/PanadapterStream.h"
 #include <QCoreApplication>
 #include <QEvent>
+#include <QJsonObject>
 #include <QList>
 #include <QtEndian>
 #include <cstdio>
@@ -23,9 +24,7 @@ public:
     {
         stream.m_packetSinkForTest = [&packets](const QByteArray& packet) { packets.append(packet); };
     }
-};
-class FlexReceiveDataTestAccess {
-public:
+
     static void install(RadioModel& model, const TxAudioSession& session)
     {
         model.m_txAudioSession = session;
@@ -37,10 +36,15 @@ public:
         model.applyAudioStreamDelta(delta);
     }
 
+    static void owner(RadioModel& model, const AudioStreamDelta& delta, quint32 handle)
+    {
+        model.reconcileMicrophoneRoute(delta, handle);
+    }
+
     static void reset(RadioModel& model) { model.resetAudioControls(); }
-};
-class AudioEngineRatesTestAccess {
-public:
+
+    static bool captureReady(const AudioEngine& audio) { return audio.hasAnyTxStream(); }
+
     static void microphone(AudioEngine& audio, const QByteArray& pcm, const TxCoordinator::Context& context)
     {
         audio.deliverMicrophoneAudio(pcm, context);
@@ -97,12 +101,12 @@ struct Fixture {
     void bind()
     {
         writer = std::make_shared<FlexTxAudio>(transport.sessionLease(), &stream);
-        FlexReceiveDataTestAccess::install(session.radioModel(), {writer, mic});
+        FlexTxAudioTestAccess::install(session.radioModel(), {writer, mic});
         session.radioModel().daxTxAudioRouteChanged(kDax, grant);
     }
 
     void flush() { QCoreApplication::sendPostedEvents(&stream, QEvent::MetaCall); }
-    void speak(const QByteArray& pcm) { AudioEngineRatesTestAccess::microphone(audio, pcm, voice); }
+    void speak(const QByteArray& pcm) { FlexTxAudioTestAccess::microphone(audio, pcm, voice); }
 };
 
 void daxDelivery()
@@ -200,7 +204,7 @@ void sharedPacketCount()
     const auto actor = f.coordinator.registerActor({true, 0});
     const auto op = f.coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
     const auto context = f.coordinator.mediaContext(f.producer, op);
-    f.writer->microphone(QByteArray(240 * 4, '\0'), f.voice, f.mic);
+    f.writer->microphone(QByteArray(240 * 4, '\0'), f.voice, f.mic, false);
     f.writer->dax(QByteArray(128 * 8, '\0'), TxAudioOutput::Format::FloatStereo,
                   TxAudioSource::ClientLeveled, context, kDax, f.grant);
     f.writer->tick(0);
@@ -225,12 +229,20 @@ void microphoneOwnership()
     AudioStreamDelta unrelated;
     unrelated.streamId = kDax;
     unrelated.removed = true;
-    FlexReceiveDataTestAccess::observe(model, unrelated);
+    FlexTxAudioTestAccess::observe(model, unrelated);
     AudioStreamDelta update;
     update.streamId = kMic;
     update.kind = AudioStreamKind::RemoteTransmit;
-    FlexReceiveDataTestAccess::observe(model, update);
+    FlexTxAudioTestAccess::observe(model, update);
     check(f.mic.current(), "partial microphone update and unrelated removal preserve the allocation");
+    constexpr quint32 local = 0x1abc;
+    update.clientHandle = local;
+    FlexTxAudioTestAccess::observe(model, update);
+    check(model.microphoneStreamReady(), "an unknown local handle does not invalidate the create reply");
+    FlexTxAudioTestAccess::owner(model, update, local);
+    update.clientHandle = 0;
+    FlexTxAudioTestAccess::owner(model, update, local);
+    check(model.microphoneStreamReady(), "a matching or unknown owner preserves the microphone route");
     for (int i = 0; i < 5; ++i) {
         AudioStreamDelta loss;
         loss.streamId = kMic;
@@ -243,19 +255,86 @@ void microphoneOwnership()
         }
         f.speak(frame);
         f.writer->tick(0);
-        FlexReceiveDataTestAccess::observe(model, loss);
+        if (i == 4) {
+            FlexTxAudioTestAccess::owner(model, loss, local);
+        } else {
+            FlexTxAudioTestAccess::observe(model, loss);
+        }
         check(!f.mic.current(), "loss of microphone identity revokes the old allocation immediately");
         f.mic = {kMic, std::make_shared<std::atomic_bool>(true)};
-        FlexReceiveDataTestAccess::install(model, {f.writer, f.mic});
+        FlexTxAudioTestAccess::install(model, {f.writer, f.mic});
         f.flush();
     }
     check(f.packets.isEmpty(), "same-id replacement after a status change never revives pending audio");
-    FlexReceiveDataTestAccess::reset(model);
+    FlexTxAudioTestAccess::reset(model);
     f.speak(frame);
     check(!f.mic.current() && !host, "a detached Flex writer cannot redirect microphone audio to another backend");
     f.audio.setHostModulation(true);
     f.speak(frame);
     check(host == 1, "only an explicitly selected host modulator receives microphone PCM");
+}
+
+void captureReadiness()
+{
+    Fixture f;
+    RadioModel& model = f.session.radioModel();
+    f.audio.setDaxTxAudioRoute(0, DaxTxAudioPermit::blocked());
+    f.audio.setTxAudioSession({});
+    check(model.microphoneStreamReady() && !FlexTxAudioTestAccess::captureReady(f.audio),
+          "PC selection sees the model allocation before the queued audio update");
+    f.audio.setTxAudioSession({f.writer, f.mic});
+    check(FlexTxAudioTestAccess::captureReady(f.audio), "capture accepts the published allocation");
+    f.mic.revoke();
+    check(!model.microphoneStreamReady() && !FlexTxAudioTestAccess::captureReady(f.audio),
+          "both readers observe immediate revocation before a replacement is delivered");
+}
+
+void refusedDaxPackets()
+{
+    Fixture f;
+    const auto actor = f.coordinator.registerActor({true, 0});
+    const auto op = f.coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const auto context = f.coordinator.mediaContext(f.producer, op);
+    const QByteArray block(129 * 8, '\0');
+    const auto denied = f.writer->dax(block, TxAudioOutput::Format::FloatStereo,
+        TxAudioSource::ClientLeveled, context, kDax, DaxTxAudioPermit::blocked());
+    const auto tail = f.writer->dax(QByteArray(2, '\0'), TxAudioOutput::Format::Int16MonoBigEndian,
+        TxAudioSource::ClientLeveled, context, kDax, DaxTxAudioPermit::blocked());
+    check(denied.refused == 2 && tail.refused == 1, "refused DAX tails count in both sample formats");
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTxAudioSession({});
+    f.audio.feedTciTxAudio(block, context);
+    f.flush();
+    check(f.audio.daxTxFeedDiagnostics().value(QStringLiteral("packets_dropped")).toInt() == 2
+          && f.packets.isEmpty(), "a missing writer counts lost packets on the selected route");
+}
+
+void encoderContinuity()
+{
+    Fixture f;
+    OpusCodec reference;
+    if (!reference.isValid()) { return; }
+    QByteArray frame(240 * 4, '\0');
+    for (int i = 0; i < frame.size(); ++i) { frame[i] = char(i % 97); }
+    const QByteArray first = reference.encode(frame);
+    const QByteArray second = reference.encode(frame);
+    f.speak(frame + frame.left(4));
+    f.writer->tick(0);
+    f.flush();
+    f.writer->clearMicrophone();
+    f.speak(frame);
+    f.writer->tick(10);
+    f.flush();
+    check(first != second && f.packets.size() == 2 && f.packets.first().mid(28) == first
+          && f.packets.last().mid(28) == second, "key edges flush partial audio but retain encoder history");
+    f.mic.revoke();
+    f.mic = {kMic, std::make_shared<std::atomic_bool>(true)};
+    f.audio.setTxAudioSession({f.writer, f.mic});
+    f.speak(frame);
+    f.writer->tick(20);
+    f.flush();
+    check(f.packets.size() == 3 && f.packets.last().mid(28) == first,
+          "a new allocation starts a fresh encoder even when the stream id is reused");
 }
 
 void microphoneDelivery()
@@ -314,6 +393,9 @@ int main(int argc, char** argv)
     daxDelivery();
     sharedPacketCount();
     microphoneOwnership();
+    captureReadiness();
+    refusedDaxPackets();
+    encoderContinuity();
     microphoneDelivery();
     completionAndAbort();
     return failures ? 1 : 0;

@@ -773,6 +773,40 @@ jobs:
           path: D:\sccache
           key: ${{ steps.msvc-cache.outputs.prefix }}${{ github.run_id }}
 
+  # Chooses where check-macos runs. Once a maintainer's Mac has passed this PR's
+  # head (macos-backup.yml), check-macos has nothing left to build, so it goes
+  # to Linux and ends in seconds instead of waiting for a hosted Mac. On a first
+  # attempt there is no pass yet; macos-runner-retry.yml and the maintainers'
+  # controller re-run this job, and with it check-macos, once there may be one.
+  # The status must come from a finished, successful run of that workflow on its
+  # own branch; anything else, an API error included, means a hosted Mac. main
+  # always builds, because its runs save the caches.
+  macos-runner:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: read
+      actions: read
+    outputs:
+      passed: ${{ steps.backup.outputs.passed }}
+    steps:
+      - name: Look for a pass from a maintainer's Mac
+        id: backup
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          url=$(gh api "$api/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "macOS backup")][0]
+            | select(.state == "success" and .creator.login == "github-actions[bot]") | .target_url') || exit 0
+          run=${url##*/}
+          [[ "$run" =~ ^[0-9]+$ ]] || exit 0
+          from=$(gh api "$api/actions/runs/$run" --jq '"\(.path) \(.event) \(.head_branch) \(.conclusion)"') || exit 0
+          if [ "$from" = ".github/workflows/macos-backup.yml workflow_dispatch macos-backup success" ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Built and tested on the backup Mac::$url"
+          fi
+
   # macOS build check — runs on every PR (no path gating), same rationale
   # as check-windows above.  Catches Q_OS_MACOS / CoreAudio / Cocoa-bridge
   # breakage that Linux clang misses, which is otherwise only discovered
@@ -780,7 +814,10 @@ jobs:
   # no DMG, no notarization — those stay in macos-dmg.yml on tag push).
   # Apple Silicon runner only; Intel coverage remains release-time-only.
   check-macos:
-    runs-on: macos-15
+    needs: macos-runner
+    # Without an answer from macos-runner it builds on a hosted Mac.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.macos-runner.outputs.passed == 'true' && 'ubuntu-latest' || 'macos-15' }}
     permissions:
       contents: read
       statuses: read
@@ -809,7 +846,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PASSED: ${{ needs.macos-runner.outputs.passed }}
         run: |
+          # On Linux the pass is already verified, and nothing here could build.
+          if [ "$PASSED" = true ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           api="repos/$GITHUB_REPOSITORY"
           url=$(gh api "$api/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "macOS backup")][0]
             | select(.state == "success" and .creator.login == "github-actions[bot]") | .target_url') || exit 0

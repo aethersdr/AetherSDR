@@ -35,13 +35,22 @@ struct TxPacingStats {
 class TxAudioOutput {
 public:
     enum class Format { FloatStereo, Int16MonoBigEndian };
+    // A refused tail counts as one lost DAX packet, including when
+    // the writer retired before an admitted block reached the audio thread.
+    static constexpr int kDaxFramesPerPacket = 128;
+    static int daxPacketCount(qsizetype bytes, Format format)
+    {
+        const int stride = format == Format::FloatStereo ? 2 * sizeof(float) : sizeof(qint16);
+        const int size = kDaxFramesPerPacket * stride;
+        return bytes > 0 ? int(1 + (bytes - 1) / size) : 0;
+    }
     struct Result {
         int queued = 0;
         int refused = 0;
     };
     virtual ~TxAudioOutput() = default;
     virtual void microphone(const QByteArray& int16Stereo, const TxCoordinator::Context& context,
-                            const MicrophoneRoute& route) = 0;
+                            const MicrophoneRoute& route, bool transmitting) = 0;
     virtual Result dax(const QByteArray& pcm, Format format, TxAudioSource source,
                        const TxCoordinator::Context& context, quint32 id, const DaxTxAudioPermit& permit) = 0;
     virtual void tick(qint64 elapsedMs) = 0;

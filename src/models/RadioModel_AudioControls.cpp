@@ -8,6 +8,8 @@
 #include <optional>
 #include <utility>
 
+#include <algorithm>
+
 namespace AetherSDR {
 
 void RadioModel::resetAudioControls()
@@ -41,6 +43,15 @@ void RadioModel::resetAudioControls()
             if (!alive) { return; }
         }
     }
+}
+
+bool RadioModel::panHasIqStream(const QString& panId, int channel) const
+{
+    return std::any_of(m_daxStreamDebug.cbegin(), m_daxStreamDebug.cend(), [&](const DaxStreamDebugState& s) {
+        // Not on a panadapter yet: it may be meant for this one.
+        const bool unbound = s.panId.isEmpty() || s.panId.toUInt(nullptr, 0) == 0;
+        return s.type == QLatin1String("dax_iq") && s.daxIqChannel == channel && (unbound || s.panId == panId);
+    });
 }
 
 void RadioModel::retireDaxStream(quint32 id)
@@ -98,16 +109,24 @@ void RadioModel::applyDaxStreamDelta(const AudioStreamDelta& delta)
     }
 }
 
-void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
+void RadioModel::reconcileMicrophoneRoute(const AudioStreamDelta& delta, quint32 localHandle)
 {
+    // Zero is unknown on either side. Only a known mismatch contradicts
+    // the allocation confirmed by the create reply.
+    const quint32 owner = delta.clientHandle.value_or(0);
     if (m_txAudioSession.microphone.current() && delta.streamId == m_txAudioSession.microphone.streamId
         && (delta.removed || delta.invalidOwner || delta.orphaned
             || (delta.kind && *delta.kind != AudioStreamKind::RemoteTransmit)
-            || (delta.clientHandle && *delta.clientHandle != clientHandle()))) {
+            || (owner && localHandle && owner != localHandle))) {
         m_txAudioSession.microphone.revoke();
         m_txAudioSession.microphone = {};
         emit txAudioSessionChanged(m_txAudioSession);
     }
+}
+
+void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
+{
+    reconcileMicrophoneRoute(delta, clientHandle());
     if (delta.removed || delta.invalidOwner || delta.orphaned) {
         m_audioStreams.remove(delta.streamId);
         m_audioRetirements.insert(delta.streamId, ++m_audioRetirementSerial);

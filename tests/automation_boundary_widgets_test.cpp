@@ -10,6 +10,8 @@
 #include "models/RadioModel.h"
 #include "core/AutomationServer.h"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QFile>
 #include <QHash>
@@ -24,6 +26,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace AetherSDR {
@@ -59,6 +62,46 @@ public:
 };
 
 } // namespace FlagFixture
+
+namespace KnobFixture {
+
+// A control of our own, with its value where a screen reader finds it.
+class Knob final : public QWidget
+{
+    Q_OBJECT
+public:
+    double value{3.0};
+};
+
+class KnobAccessible final : public QAccessibleWidget, public QAccessibleValueInterface
+{
+public:
+    explicit KnobAccessible(Knob* knob) : QAccessibleWidget(knob, QAccessible::Dial) {}
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        return type == QAccessible::ValueInterface ? static_cast<QAccessibleValueInterface*>(this)
+                                                   : QAccessibleWidget::interface_cast(type);
+    }
+    QVariant currentValue() const override { return knob()->value; }
+    QVariant minimumValue() const override { return -10.0; }
+    QVariant maximumValue() const override { return 10.0; }
+    QVariant minimumStepSize() const override { return 0.5; }
+    void setCurrentValue(const QVariant& v) override
+    {
+        knob()->value = std::clamp(v.toDouble(), -10.0, 10.0);
+    }
+
+private:
+    Knob* knob() const { return static_cast<Knob*>(widget()); }
+};
+
+QAccessibleInterface* accessible(const QString&, QObject* object)
+{
+    auto* const knob = qobject_cast<Knob*>(object);
+    return knob ? new KnobAccessible(knob) : nullptr;
+}
+
+} // namespace KnobFixture
 
 using namespace AetherSDR;
 
@@ -500,6 +543,23 @@ int main(int argc, char** argv)
         field.show();
         settle();
     }
+
+    QAccessible::installFactory(KnobFixture::accessible);
+    KnobFixture::Knob knob;
+    knob.setAccessibleName(QStringLiteral("Test knob"));
+    knob.setFocusPolicy(Qt::StrongFocus);
+    knob.show();
+    settle();
+    reply = send(R"({"cmd":"invoke","target":"Test knob","action":"setValue","value":"-2.5"})");
+    check(ok(reply) && knob.value == -2.5
+              && reply.value(QStringLiteral("newValue")).toString() == QStringLiteral("-2.5"),
+          "setValue sets a knob of our own and echoes its value", reply);
+    reply = send(R"({"cmd":"invoke","target":"Test knob","action":"setValue","value":"loud"})");
+    check(!ok(reply) && knob.value == -2.5, "a word is no value for a knob", reply);
+    // A gauge has a value too, but nobody sets it.
+    knob.setFocusPolicy(Qt::NoFocus);
+    reply = send(R"({"cmd":"invoke","target":"Test knob","action":"setValue","value":"4"})");
+    check(!ok(reply) && knob.value == -2.5, "what the keyboard cannot reach is not set", reply);
 
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;

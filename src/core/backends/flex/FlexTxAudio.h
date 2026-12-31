@@ -16,7 +16,7 @@ class FlexTxAudio final : public QObject, public TxAudioOutput {
 public:
     explicit FlexTxAudio(ReceiveDataLease binding, PanadapterStream* stream);
     void microphone(const QByteArray& int16Stereo, const TxCoordinator::Context& context,
-                    const MicrophoneRoute& route) override;
+                    const MicrophoneRoute& route, bool transmitting) override;
     Result dax(const QByteArray& pcm, Format format, TxAudioSource source,
                const TxCoordinator::Context& context, quint32 id, const DaxTxAudioPermit& permit) override;
     void tick(qint64 elapsedMs) override;
@@ -52,6 +52,8 @@ private:
     OpusTxPacer m_pacer;
     QElapsedTimer m_dropTimer;
     quint64 m_drops = 0;
+    qint64 m_lastTickMs = -1;
+    qint64 m_longestGapMs = 0;
 };
 
 } // namespace AetherSDR

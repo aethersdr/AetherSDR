@@ -1962,17 +1962,13 @@ void MainWindow::wireRadioModel()
         }, Qt::QueuedConnection);
 #endif
         if (m_radioModel.transmitModel().micSelection() == "PC") {
-            // Only start if a TX stream is already assigned (avoid streamId=0).
-            // Voice TX (USB/LSB/AM/FM) flows over remote_audio_tx, NOT dax_tx —
-            // gating solely on txStreamId() (the dax_tx id) meant that when no
-            // DAX bridge was running, switching mic_selection to PC for plain
-            // SSB never started mic capture, so onTxAudioReady never fired and
-            // there was no modulating audio. Accept either stream.
+            // Read both routes on the model thread. The corresponding audio
+            // worker updates may still be queued behind a device change.
             if (!m_audio->isTxStreaming()
                 && txCaptureStartOnMicSelection(m_radioModel.isConnected(),
                                                 m_radioModel.backendCapabilities(),
                                                 selectionChanged,
-                                                m_audio->hasAnyTxStream())) {
+                                                m_radioModel.microphoneStreamReady() || m_radioModel.daxTxStreamReady())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
         } else if (!radeV2NeedsMicCapture()) {
@@ -2208,7 +2204,7 @@ void MainWindow::wireRadioModel()
         // Keep TX audio source strictly aligned with the local MOX edge for all
         // modes (SSB + DAX). Waiting for interlock introduces audible lag.
         if (m_audio) {
-            m_audio->setTransmitting(tx);
+            m_audio->setTransmitting(tx, tx && m_radioModel.txKeyedByVox());
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
         if (m_daxBridge)
