@@ -65,6 +65,14 @@ ClientCompKnob* firstKnob(QWidget& w)
     return knobs.isEmpty() ? nullptr : knobs.first();
 }
 
+ClientCompKnob* knobCalled(QWidget& w, const char* name)
+{
+    for (auto* knob : w.findChildren<ClientCompKnob*>()) {
+        if (knob->accessibleName() == QLatin1String(name)) return knob;
+    }
+    return nullptr;
+}
+
 struct AccessibilityCapture {
     static inline QObject* target = nullptr;
     static inline int values = 0;
@@ -635,7 +643,7 @@ private slots:
     {
         AudioEngine engine;
         StripCfcPanel panel(&engine);
-        ClientCompKnob* knob = firstKnob(panel);
+        ClientCompKnob* knob = knobCalled(panel, "Pre-comp");
         QVERIFY(knob);
         emit knob->valueChanged(4.5f);
         QCOMPARE(engine.clientCfcTx()->precompDb(), 4.5f);
@@ -652,8 +660,10 @@ private slots:
         ClientMultiband* mb = engine.clientMultibandTx();
         emit firstKnob(applet)->valueChanged(35.0f);
         QCOMPARE(mb->amountPercent(), 35.0f);
-        QCOMPARE(firstKnob(panel)->value(), 35.0f);  // the page follows the tile
-        emit firstKnob(panel)->valueChanged(60.0f);
+        ClientCompKnob* amount = knobCalled(panel, "Amount");
+        QVERIFY(amount);
+        QCOMPARE(amount->value(), 35.0f);  // the page follows the tile
+        emit amount->valueChanged(60.0f);
         QCOMPARE(mb->amountPercent(), 60.0f);
 
         const auto spin = [&panel](const char* name) -> QDoubleSpinBox* {

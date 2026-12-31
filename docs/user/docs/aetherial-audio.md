@@ -460,9 +460,10 @@ comes out up or down at each pitch, and **Post** does so at every pitch.
   A band can't pass its neighbors.
 - **Double-click** empty space to add a band (up to ten); **right-click** a point
   and choose **Remove band** to remove one (at least two stay).
-- Under the curves, **Band** picks a band, and the fields beside it type its
-  values exactly. **+** adds a band and **−** removes the picked one, so
-  everything here works from the keyboard too.
+- Under the curves, the arrows beside **Band** pick a band, and a line leads from
+  it to its three knobs. Click a knob's number to type it exactly. **+** adds a
+  band and **−** removes the picked one, so everything here works from the
+  keyboard too.
 
 How compression works here: a band's level is gain applied before a ceiling.
 Quiet sound at that frequency comes up by the full amount; loud sound is held
@@ -477,11 +478,11 @@ the curves are straight lines in frequency.
 | **Pre-comp** | 0 to 36 dB | Compression added at every frequency alike |
 | **Post-EQ** | On / Off | Applies the post-EQ curve after the compression. Off, the voice is brighter with the starting settings. Default on |
 | **Post** | −40 to +20 dB | Gain after everything else, with Post-EQ on or off |
-| **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
+| **FFT** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
 **FFT size and delay.** CFC analyzes your voice in blocks, and every block costs
-delay. Beside the slider stand the delay it adds and how much longer transmit is
-held for it when you release PTT:
+delay. **Delay**, over the knob, is what it adds; rest the pointer on it to see
+how much longer transmit is held for it when you release PTT:
 
 | FFT size | Adds | Resolves |
 |---|---|---|
@@ -513,7 +514,8 @@ normal microphone level, at about the same average loudness. On a very quiet
 microphone they hardly act, and on a hot one they hold back more.
 
 If you change **Pre-comp**, move **Post** the other way to keep the loudness.
-Double-click either knob to return it to its starting value.
+Double-click a knob to return it to its starting value. A band's three knobs have
+one while there are still five bands.
 
 **Pitfall:** CFC raises quiet sound, so room noise between words rises with it, by
 1 to 2.5 dB with the starting settings and by 3 to 4 dB together with Multiband's.

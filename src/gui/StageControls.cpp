@@ -260,7 +260,7 @@ void LightKnob::paintEvent(QPaintEvent*)
     p.drawText(ring, Qt::AlignCenter, label());
 
     if (!isInlineEditEnabled()) {
-        p.setFont(sized(this, 11, QFont::DemiBold));
+        p.setFont(sized(this, 11, QFont::Normal));  // as an editable one's
         p.setPen(isEnabled() ? c.ink : c.muted);
         p.drawText(valueRect(), Qt::AlignCenter, formatValue());
     }

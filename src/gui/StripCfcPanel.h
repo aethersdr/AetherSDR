@@ -1,11 +1,11 @@
 #pragma once
 
+#include "core/ClientCfc.h"
+
 #include <QWidget>
 
-class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
-class QSlider;
 class QSpinBox;
 class QTimer;
 
@@ -16,9 +16,10 @@ class CfcView;
 class ClientCfcCurveWidget;
 class LightKnob;
 
-// AetherTX page for the CFC stage: the picture with the two curves in it, the
-// selected band's values, Pre-comp and Post gain, the Post-EQ switch and the
-// FFT size with the delay it adds and how much longer transmit is held for it.
+// AetherTX page for the CFC stage: the picture with the two curves in it, and
+// under it the Multiband page's arrangement: the band selector, which leads to
+// the three knobs of the chosen band, and beside them Pre-comp, Post and the
+// FFT size with the Post-EQ switch and the delay the size adds.
 // Geometry persists as StripCfcPanelGeometry.
 class StripCfcPanel : public QWidget {
     Q_OBJECT
@@ -44,14 +45,16 @@ protected:
     void resizeEvent(QResizeEvent* ev) override;
     void showEvent(QShowEvent* ev) override;
     void hideEvent(QHideEvent* ev) override;
+    void paintEvent(QPaintEvent* ev) override;
 
 private:
     void showSelectedBand();
-    void editSelectedBand();
+    void editSelectedBand(float ClientCfc::Band::*setting, float value);
+    void stepBand(int by);
     void addBand();
     void refreshPicture();
-    void updateFftLabel(int fftSize);
-    void refreshHold();
+    void chooseFft(float position);
+    void showFft(int fftSize);
     void saveGeometryToSettings();
     void restoreGeometryFromSettings();
 
@@ -59,17 +62,18 @@ private:
     CfcView* m_view{nullptr};
     ClientCfcCurveWidget* m_curve{nullptr};  // the picture's
     QSpinBox* m_band{nullptr};
-    QPushButton* m_add{nullptr};
     QPushButton* m_remove{nullptr};
-    QDoubleSpinBox* m_hz{nullptr};
-    QDoubleSpinBox* m_comp{nullptr};
-    QDoubleSpinBox* m_eq{nullptr};
+    QPushButton* m_previous{nullptr};
+    QPushButton* m_next{nullptr};
+    QPushButton* m_add{nullptr};
+    LightKnob* m_hz{nullptr};
+    LightKnob* m_comp{nullptr};
+    LightKnob* m_eq{nullptr};
     LightKnob* m_precomp{nullptr};
     LightKnob* m_postGain{nullptr};
     QPushButton* m_postEq{nullptr};
-    QSlider* m_fft{nullptr};
-    QLabel* m_fftLabel{nullptr};
-    QLabel* m_holdLabel{nullptr};
+    LightKnob* m_fft{nullptr};
+    QLabel* m_delay{nullptr};
     QTimer* m_stateTimer{nullptr};
     bool m_restoring{false};
     bool m_syncing{false};

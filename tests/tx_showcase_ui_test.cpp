@@ -406,7 +406,6 @@ struct Cfc {
         view->setMotionPreference(Qt::MotionPreference::NoPreference);
         page.resize(500, 420);
     }
-    QDoubleSpinBox* field(const QString& name) const { return called<QDoubleSpinBox>(page, name); }
     QPushButton* button(const QString& name) const { return called<QPushButton>(page, name); }
 };
 
@@ -2293,41 +2292,96 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
 {
     Cfc m;
     QSignalSpy saved(&m.audio, &AudioEngine::clientCfcStateChanged);
-    const auto check = [&](const QString& name, float low, float high, double step,
-                           const std::function<float()>& now) {
-        auto* field = m.field(name);
-        QVERIFY2(field, qPrintable(name));
-        QCOMPARE(static_cast<float>(field->minimum()), low);
-        QCOMPARE(static_cast<float>(field->maximum()), high);
-        QCOMPARE(field->singleStep(), step);
-        QCOMPARE(static_cast<float>(field->value()), now());
-        const double before = field->value();
-        const qsizetype saves = saved.size();
-        QTest::keyClick(field, Qt::Key_Up);
-        QVERIFY2(std::abs(static_cast<double>(now()) - before - step) < 1e-3, qPrintable(name));
-        QVERIFY(saved.size() > saves);
-    };
     const auto band = [&](std::size_t i) { return m.dsp.bands()[i]; };
     auto* choice = m.page.findChild<QSpinBox*>();
     QVERIFY(choice);
     QCOMPARE(choice->accessibleName(), QStringLiteral("Band"));
-    QCOMPARE(choice->text(), QStringLiteral("1 of 5"));
+    QCOMPARE(choice->text(), QStringLiteral("Band 1 of 5"));
     QTest::keyClick(choice, Qt::Key_Up);
-    QTest::keyClick(choice, Qt::Key_Up);
-    QCOMPARE(m.view->curve()->selectedBand(), 2);
-    check(QStringLiteral("Band frequency"), ClientCfc::kMinHz, ClientCfc::kMaxHz, 10.0,
-          [&] { return band(2).hz; });
-    check(QStringLiteral("Band compression"), 0.0f, ClientCfc::kMaxCompDb, 0.5,
-          [&] { return band(2).compDb; });
-    check(QStringLiteral("Band post-EQ"), -ClientCfc::kMaxEqDb, ClientCfc::kMaxEqDb, 0.5,
-          [&] { return band(2).eqDb; });
+    QCOMPARE(m.view->curve()->selectedBand(), 1);
 
-    // Bands without the mouse, from the fewest to the most.
+    // The arrows go round both ways, and stand between - and +.
+    auto* previous = m.button(QStringLiteral("Previous band"));
+    auto* next = m.button(QStringLiteral("Next band"));
     auto* add = m.button(QStringLiteral("Add band"));
     auto* remove = m.button(QStringLiteral("Remove band"));
+    QVERIFY(previous && next && add && remove);
+    m.page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&m.page));
+    const std::vector<QWidget*> order{remove, previous, choice, next, add};
+    for (std::size_t i = 1; i < order.size(); ++i) {
+        QVERIFY(order[i - 1]->geometry().right() < order[i]->x());
+        QCOMPARE(order[i]->y(), order[0]->y());
+    }
+    previous->click();
+    previous->click();
+    QCOMPARE(m.view->curve()->selectedBand(), 4);
+    next->click();
+    QCOMPARE(m.view->curve()->selectedBand(), 0);
+    next->click();
+    next->click();
+    QCOMPARE(m.view->curve()->selectedBand(), 2);
+
+    // Six knobs in one row: the band's three under the selector, the rest right.
+    const std::vector<const char*> row{"Band frequency", "Band compression", "Band post-EQ",
+                                       "Pre-comp", "Post", "CFC FFT size"};
+    for (const QSize size : {QSize(376, 330), QSize(500, 420), QSize(900, 640)}) {
+        m.page.resize(size);
+        QCoreApplication::processEvents();
+        for (std::size_t i = 0; i < row.size(); ++i) {
+            const auto* knob = knobNamed(m.page, QLatin1String(row[i]));
+            QVERIFY2(knob, row[i]);
+            QVERIFY(m.page.rect().contains(knob->geometry()));
+            if (i > 0) {
+                const auto* before = knobNamed(m.page, QLatin1String(row[i - 1]));
+                QCOMPARE(knob->y(), before->y());
+                QVERIFY2(before->geometry().right() < knob->x(), row[i]);
+            }
+        }
+        QVERIFY(add->geometry().right() <= knobNamed(m.page, QStringLiteral("Band post-EQ"))->geometry().right() + 1);
+    }
+
+    // The band's knobs set the chosen band and no other.
+    const std::vector<ClientCfc::Band> was = m.dsp.bands();
+    const auto ends = [&](const QString& name, float low, float high, const std::function<float()>& now) {
+        auto* knob = knobNamed(m.page, name);
+        for (const auto& [key, value] : {std::pair{Qt::Key_End, high}, {Qt::Key_Home, low}}) {
+            const qsizetype saves = saved.size();
+            QTest::keyClick(knob, key);
+            QCOMPARE(now(), value);
+            QCOMPARE(knob->value(), value);
+            QVERIFY(saved.size() > saves);
+        }
+    };
+    ends(QStringLiteral("Band compression"), 0.0f, ClientCfc::kMaxCompDb, [&] { return band(2).compDb; });
+    ends(QStringLiteral("Band post-EQ"), -ClientCfc::kMaxEqDb, ClientCfc::kMaxEqDb, [&] { return band(2).eqDb; });
+    // A band stops at its neighbors, and the knob shows it there.
+    ends(QStringLiteral("Band frequency"), was[1].hz + 1.0f, was[3].hz - 1.0f, [&] { return band(2).hz; });
+    QCOMPARE(m.view->curve()->selectedBand(), 2);
+    for (const std::size_t other : {0U, 1U, 3U, 4U}) {
+        QVERIFY(m.dsp.bands()[other] == was[other]);
+    }
+    // Every step moves it, the fine ones at the low end too.
+    auto* hz = knobNamed(m.page, QStringLiteral("Band frequency"));
+    choice->setValue(1);
+    QTest::keyClick(hz, Qt::Key_Home);
+    QCOMPARE(band(0).hz, ClientCfc::kMinHz);
+    for (int i = 0; i < 5; ++i) {
+        const float before = band(0).hz;
+        QTest::keyClick(hz, Qt::Key_Up, Qt::ShiftModifier);
+        QVERIFY(band(0).hz > before);
+    }
+    // Typed, as in every knob.
+    auto* typed = hz->findChild<QLineEdit*>();
+    typed->setText(QStringLiteral("640"));
+    QTest::keyClick(typed, Qt::Key_Return);
+    QCOMPARE(band(0).hz, 640.0f);
+    choice->setValue(3);
+
+    // Bands without the mouse, from the fewest to the most.
     remove->click();
     QCOMPARE(m.dsp.bands().size(), std::size_t{4});
-    QCOMPARE(choice->text(), QStringLiteral("3 of 4"));
+    QCOMPARE(choice->text(), QStringLiteral("Band 3 of 4"));
     while (remove->isEnabled()) {
         remove->click();
     }
@@ -2341,9 +2395,21 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
     add->click();
     QCOMPARE(choice->value(), 3);
     QCOMPARE(band(3).hz, last);
+    m.page.activateWindow();
+    add->setFocus();
+    const bool focused = add->hasFocus();
     while (add->isEnabled()) {
         add->click();
     }
+    // The longest name fits the smallest page.
+    m.page.resize(376, 330);
+    QCoreApplication::processEvents();
+    choice->setValue(ClientCfc::kMaxBands);
+    QCOMPARE(choice->text(), QStringLiteral("Band 10 of 10"));
+    const auto* figure = choice->findChild<QLineEdit*>();
+    QVERIFY(QFontMetrics(figure->font()).horizontalAdvance(choice->text()) + 4 <= figure->width());
+    // Space must not go on to the next button.
+    QVERIFY(!focused || choice->hasFocus());
     QCOMPARE(static_cast<int>(m.dsp.bands().size()), ClientCfc::kMaxBands);
 
     const auto turn = [&](const QString& name, float low, float high, float start,
@@ -2367,8 +2433,7 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
     QVERIFY(m.dsp.postEqEnabled());
 
     // The size, the delay it adds and how much longer PTT is held for it.
-    auto* fft = m.page.findChild<QSlider*>();
-    QCOMPARE(fft->accessibleName(), QStringLiteral("CFC FFT size"));
+    auto* fft = knobNamed(m.page, QStringLiteral("CFC FFT size"));
     const auto says = [&](const QString& text) {
         const auto labels = m.page.findChildren<QLabel*>();
         return std::any_of(labels.begin(), labels.end(),
@@ -2377,15 +2442,23 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
     for (const auto& [size, delay, hold] : {std::tuple{2048, 43, 50}, {4096, 85, 90},
                                             {8192, 171, 180}, {16384, 341, 350}}) {
         QCOMPARE(m.dsp.fftSize(), size);
-        QVERIFY(says(QStringLiteral("FFT %1 \u00b7 adds %2 ms").arg(size).arg(delay)));
-        QVERIFY(says(QStringLiteral("Transmit stays on %1 ms longer").arg(hold)));
-        m.dsp.setEnabled(false);
-        m.page.syncControlsFromEngine();
-        QVERIFY(says(QStringLiteral("When on, transmit stays on %1 ms longer").arg(hold)));
-        m.dsp.setEnabled(true);
-        m.page.syncControlsFromEngine();
+        QVERIFY(says(QStringLiteral("Delay %1 ms").arg(delay)));
+        QVERIFY(fft->toolTip().contains(QStringLiteral("%1 ms longer").arg(hold)));
+        QCOMPARE(fft->accessibleDescription(), fft->toolTip());
         QTest::keyClick(fft, Qt::Key_Right);
     }
+    // A drag rests on a size, never between two, and saves once for each.
+    QTest::keyClick(fft, Qt::Key_Home);
+    const qsizetype saves = saved.size();
+    const QPoint grip = fft->rect().center();
+    QTest::mousePress(fft, Qt::LeftButton, {}, grip);
+    for (int up = 1; up <= 60; ++up) {
+        QTest::mouseMove(fft, grip - QPoint(0, up));
+        QCOMPARE(fft->value(), std::round(fft->value()));
+    }
+    QTest::mouseRelease(fft, Qt::LeftButton, {}, grip - QPoint(0, 60));
+    QCOMPARE(m.dsp.fftSize(), 4096);
+    QCOMPARE(saved.size(), saves + 1);
 }
 
 void TxShowcaseUiTest::bothCfcCurvesCanBeDragged()
@@ -2410,8 +2483,7 @@ void TxShowcaseUiTest::bothCfcCurvesCanBeDragged()
     QVERIFY(std::abs(m.dsp.bands()[1].hz - 700.0f) < 20.0f);
     QVERIFY(std::abs(m.dsp.bands()[1].compDb - 15.0f) <= 0.5f);
     QCOMPARE(m.dsp.bands()[1].eqDb, 7.0f);
-    QCOMPARE(m.field(QStringLiteral("Band compression"))->value(),
-             static_cast<double>(m.dsp.bands()[1].compDb));
+    QCOMPARE(knobNamed(m.page, QStringLiteral("Band compression"))->value(), m.dsp.bands()[1].compDb);
     drag(200.0, 7.0, 200.0, -10.0);
     QVERIFY(std::abs(m.dsp.bands()[0].eqDb + 10.0f) <= 0.5f);
     QCOMPARE(m.dsp.bands()[0].compDb, 0.0f);
