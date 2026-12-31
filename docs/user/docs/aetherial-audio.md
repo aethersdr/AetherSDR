@@ -547,6 +547,11 @@ If you change **Pre-comp**, move **Post** the other way to keep the loudness.
 Double-click a knob to return it to its starting value. A band's three knobs have
 one while there are still five bands.
 
+**Setting levels:** use your voice, not the **TONE** button. A steady tone puts
+all its power at one frequency, where CFC holds it far down: at the settings
+above, a -6 dBFS tone comes out near -28 dBFS. A voice keeps its loudness
+within about 3 dB.
+
 **Pitfall:** CFC raises quiet sound, so room noise between words rises with it, by
 1 to 2.5 dB with the starting settings and by 3 to 4 dB together with Multiband's.
 Switch RN2 on ahead of it, and keep the Compressor after it gentle.
