@@ -222,12 +222,15 @@ void ClientCfc::setBands(std::vector<Band> bands) noexcept
     }
     std::stable_sort(bands.begin(), bands.end(),
                      [](const Band& a, const Band& b) { return a.hz < b.hz; });
+    m_bandsSerial.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
     for (std::size_t i = 0; i < bands.size(); ++i) {
         m_bandValues[i * 3 + 0].store(bands[i].hz, std::memory_order_relaxed);
         m_bandValues[i * 3 + 1].store(bands[i].compDb, std::memory_order_relaxed);
         m_bandValues[i * 3 + 2].store(bands[i].eqDb, std::memory_order_relaxed);
     }
     m_bandCount.store(static_cast<int>(bands.size()), std::memory_order_relaxed);
+    m_bandsSerial.fetch_add(1, std::memory_order_release);
     bumpVersion();
 }
 
@@ -296,11 +299,12 @@ bool ClientCfc::compressionDisplay(std::array<float, kDisplayPoints>& out) const
     return false;
 }
 
-void ClientCfc::applyParameters(AetherCfc* block) noexcept
+bool ClientCfc::applyParameters(AetherCfc* block) noexcept
 {
     if (!block) {
-        return;
+        return true;
     }
+    const uint32_t serial = m_bandsSerial.load(std::memory_order_acquire);
     const int count = m_bandCount.load(std::memory_order_relaxed);
     const bool postEq = m_postEq.load(std::memory_order_relaxed);
     std::array<double, kMaxBands> hz{};
@@ -314,11 +318,16 @@ void ClientCfc::applyParameters(AetherCfc* block) noexcept
             eq[static_cast<std::size_t>(i)] = m_bandValues[base + 2].load(std::memory_order_relaxed);
         }
     }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (serial % 2 != 0 || serial != m_bandsSerial.load(std::memory_order_relaxed)) {
+        return false;
+    }
     aether_cfc_set_profile(block, count, hz.data(), comp.data(), eq.data());
     aether_cfc_set_precomp_db(block, m_precompDb.load(std::memory_order_relaxed));
     // Post-EQ off is a flat curve: the block applies the post gain with its curve.
     aether_cfc_set_post_eq(block, 1);
     aether_cfc_set_post_gain_db(block, m_postGainDb.load(std::memory_order_relaxed));
+    return true;
 }
 
 void ClientCfc::clearFifo() noexcept
@@ -332,9 +341,12 @@ void ClientCfc::recacheIfDirty() noexcept
 {
     const uint64_t version = m_version.load(std::memory_order_acquire);
     if (version != m_appliedVersion) {
-        m_appliedVersion = version;
-        applyParameters(m_active);
-        applyParameters(m_next);
+        // Bands still being written are taken with the next block.
+        const bool active = applyParameters(m_active);
+        const bool next = applyParameters(m_next);
+        if (active && next) {
+            m_appliedVersion = version;
+        }
     }
 
     // A new FFT size. Take it only while a slot is free to hand the block it
@@ -347,7 +359,9 @@ void ClientCfc::recacheIfDirty() noexcept
             } else {
                 m_next = block;
                 m_nextSamples = 0;
-                applyParameters(m_next);
+                if (!applyParameters(m_next)) {
+                    m_appliedVersion = 0;
+                }
             }
         }
     }
@@ -444,7 +458,7 @@ void ClientCfc::process(float* interleaved, int frames, int channels) noexcept
     float inPeak = 0.0f;
     float outPeak = 0.0f;
     for (int f = 0; f < frames; ++f) {
-        const float x = interleaved[f * channels];
+        const float x = finiteOr(interleaved[f * channels], 0.0f);  // or it stays in the overlap
         inPeak = std::max(inPeak, std::fabs(x));
         m_inBlock[static_cast<std::size_t>(m_fifoPos)] = x;
         const float y = m_outBlock[static_cast<std::size_t>(m_fifoPos)];

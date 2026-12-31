@@ -17,6 +17,7 @@
 #include "core/ClientTube.h"
 #include "core/ClientTxTestTone.h"
 #include "core/TxVoiceProcessor.h"
+#include "gui/ClientChainWidget.h"
 #include "gui/CfcView.h"
 #include "gui/ClientCompEditorCanvas.h"
 #include "gui/ClientEqIconRow.h"
@@ -51,6 +52,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -415,6 +417,7 @@ class TxShowcaseUiTest : public QObject {
 private slots:
     void init();
     void aetherRxKeepsItsLook();
+    void aetherVoiceIsInTheChain();
     void theCompressorsControlsAreTheSame();
     void theTubesControlsAreTheSame();
     void theCompressorsCurveIsWhatTheAudioMeets_data();
@@ -2504,6 +2507,32 @@ void TxShowcaseUiTest::bothCfcCurvesCanBeDragged()
     QCOMPARE(m.dsp.bands()[0].compDb, 0.0f);
     // And the picture draws them there.
     QVERIFY(m.view->grab().toImage() != was);
+}
+
+void TxShowcaseUiTest::aetherVoiceIsInTheChain()
+{
+    AudioEngine audio;
+    ClientChainWidget chain;
+    chain.resize(260, 100);
+    chain.setAudioEngine(&audio);
+    chain.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&chain));
+    (void)chain.grab();
+    const QPoint at = chain.voiceBoxRect().center().toPoint();
+    QVERIFY(chain.rect().contains(at));
+    const bool was = audio.clientClarityTxEnabled();
+    const auto putBack = qScopeGuard([&] { audio.setClientClarityTxEnabled(was); });
+    const auto order = audio.txChainStages();
+    QTest::mouseClick(&chain, Qt::LeftButton, {}, at);
+    QTRY_COMPARE(audio.clientClarityTxEnabled(), !was);
+    // Its place is fixed: pulling at it moves nothing.
+    QTest::mousePress(&chain, Qt::LeftButton, {}, at);
+    QTest::mouseMove(&chain, at - QPoint(60, 0));
+    QTest::mouseRelease(&chain, Qt::LeftButton, {}, at - QPoint(60, 0));
+    QCOMPARE(audio.txChainStages(), order);
+    QSignalSpy opened(&chain, &ClientChainWidget::editRequested);
+    QTest::mouseDClick(&chain, Qt::LeftButton, {}, at);
+    QCOMPARE(opened.count(), 1);
 }
 
 void TxShowcaseUiTest::theCfcRestsAndSleeps()

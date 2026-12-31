@@ -127,7 +127,11 @@ ClientChainWidget::ClientChainWidget(QWidget* parent) : QWidget(parent)
 
 void ClientChainWidget::setAudioEngine(AudioEngine* engine)
 {
+    if (m_audio) disconnect(m_audio, nullptr, this, nullptr);
     m_audio = engine;
+    if (m_audio) {
+        connect(m_audio, &AudioEngine::clientClarityStateChanged, this, qOverload<>(&QWidget::update));
+    }
     rebuildLayout();
     update();
 }
@@ -212,15 +216,34 @@ bool ClientChainWidget::isStageBypassed(AudioEngine::TxChainStage s) const
     return true;
 }
 
+bool ClientChainWidget::isVoiceOn() const
+{
+    return m_audio && m_audio->clientClarityTxEnabled()
+        && m_audio->clientClarityTxData() == AudioEngine::ClarityData::Ready;
+}
+
+void ClientChainWidget::toggleVoice()
+{
+    if (m_audio) m_audio->setClientClarityTxEnabled(!m_audio->clientClarityTxEnabled());
+}
+
+QRectF ClientChainWidget::voiceBoxRect() const
+{
+    for (const BoxRect& b : m_boxes) {
+        if (b.isVoice) return b.rect;
+    }
+    return {};
+}
+
 void ClientChainWidget::rebuildLayout()
 {
     m_boxes.clear();
     if (!m_audio) return;
 
     // Assemble the signal-order list — MIC first, then user's chain,
-    // then TX sink.
+    // AetherVoice, then TX sink.
     const auto stages = m_audio->txChainStages();
-    const int totalBoxes = 2 + stages.size();
+    const int totalBoxes = 3 + stages.size();
     if (totalBoxes <= 0) return;
 
     // Snake layout: wrap the chain into multiple rows so 8 boxes fit
@@ -279,6 +302,8 @@ void ClientChainWidget::rebuildLayout()
     int idx = 0;
     addBox(AudioEngine::TxChainStage::None, true, idx++);
     for (auto s : stages) addBox(s, false, idx++);
+    addBox(AudioEngine::TxChainStage::None, false, idx++);
+    m_boxes.last().isVoice = true;
     addBox(AudioEngine::TxChainStage::None, true, idx++);
 
     // Resize widget height to fit all rows.
@@ -299,7 +324,7 @@ int ClientChainWidget::dropInsertIndex(const QPointF& pos) const
 {
     // Return an index in the *processor list* (excluding endpoints)
     // where the dragged stage should be inserted.  Processor boxes
-    // live at m_boxes[1 .. size-2].  In the snake layout, the nearest
+    // live at m_boxes[1 .. size-3], before AetherVoice.  In the snake layout, the nearest
     // box is the one whose centre is closest to the cursor (2D
     // distance), and the drop lands on the "before" side of that box
     // if the cursor is to its left (or above-then-left on odd rows),
@@ -342,12 +367,12 @@ int ClientChainWidget::dropInsertIndex(const QPointF& pos) const
     // is signal index 0).  "Before" means insert at nearestProcIdx;
     // "after" means insert at nearestProcIdx + 1.  MIC / TX endpoints
     // clamp to the first / last valid processor insertion slots.
-    const int nProc = m_boxes.size() - 2;
+    const int nProc = m_boxes.size() - 3;
     int procIdx;
     if (nearestSignalIdx == 0) {
         procIdx = 0;                              // anchored at MIC → before first
-    } else if (nearestSignalIdx == m_boxes.size() - 1) {
-        procIdx = nProc;                          // anchored at TX → after last
+    } else if (nearestSignalIdx > nProc) {
+        procIdx = nProc;                          // at AetherVoice or TX → after last
     } else {
         const int p = nearestSignalIdx - 1;       // processor-list index
         procIdx = beforeInSignal ? p : p + 1;
@@ -488,8 +513,8 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             continue;
         }
 
-        const bool implemented = isStageImplemented(b.stage);
-        const bool bypassed    = isStageBypassed(b.stage);
+        const bool implemented = b.isVoice || isStageImplemented(b.stage);
+        const bool bypassed    = b.isVoice ? !isVoiceOn() : isStageBypassed(b.stage);
 
         // Body.
         p.setBrush(bypassed ? kBgBox() : kBgActive());
@@ -511,7 +536,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         // secondary caption no longer fits in a 20 px box, so we drop
         // it and rely on the greyed-out appearance + tooltip instead.
         p.setPen(implemented ? kTextLabel() : kTextDim());
-        p.drawText(b.rect, Qt::AlignCenter, stageLabel(b.stage));
+        p.drawText(b.rect, Qt::AlignCenter, b.isVoice ? QStringLiteral("VOICE") : stageLabel(b.stage));
     }
 
     // Drop-position indicator — a thick vertical bar at the midpoint
@@ -562,6 +587,7 @@ void ClientChainWidget::mouseMoveEvent(QMouseEvent* ev)
     if ((ev->position().toPoint() - m_pressPos).manhattanLength() < 6) return;
 
     const auto& b = m_boxes[m_pressIndex];
+    if (b.isVoice) return;   // its place is fixed
     auto* drag = new QDrag(this);
     auto* mime = new QMimeData;
     mime->setData(kMimeFormat,
@@ -624,7 +650,7 @@ void ClientChainWidget::mouseDoubleClickEvent(QMouseEvent* ev)
 
     const int idx = hitTest(ev->position());
     if (idx < 0 || m_boxes[idx].isEndpoint) return;
-    if (!isStageImplemented(m_boxes[idx].stage)) return;
+    if (!m_boxes[idx].isVoice && !isStageImplemented(m_boxes[idx].stage)) return;
     emit editRequested(m_boxes[idx].stage);
     ev->accept();
 }
@@ -634,6 +660,7 @@ void ClientChainWidget::toggleStageBypass(int boxIdx)
     if (!m_audio) return;
     if (boxIdx < 0 || boxIdx >= m_boxes.size()) return;
     if (m_boxes[boxIdx].isEndpoint) return;
+    if (m_boxes[boxIdx].isVoice) { toggleVoice(); return; }
     const auto stage = m_boxes[boxIdx].stage;
     if (!isStageImplemented(stage)) return;
 
@@ -707,6 +734,17 @@ void ClientChainWidget::contextMenuEvent(QContextMenuEvent* ev)
     const int idx = hitTest(ev->pos());
     if (idx < 0 || m_boxes[idx].isEndpoint) { QWidget::contextMenuEvent(ev); return; }
     const auto stage = m_boxes[idx].stage;
+    if (m_boxes[idx].isVoice) {
+        QMenu voiceMenu(this);
+        voiceMenu.addAction(tr("Stage — AetherVoice"))->setEnabled(false);
+        voiceMenu.addSeparator();
+        const QAction* toggle = voiceMenu.addAction(isVoiceOn() ? tr("Bypass") : tr("Enable"));
+        const QAction* edit = voiceMenu.addAction(tr("Edit…"));
+        const QAction* picked = voiceMenu.exec(ev->globalPos());
+        if (picked == toggle) toggleVoice();
+        else if (picked == edit) emit editRequested(stage);
+        return;
+    }
     if (!isStageImplemented(stage) || !m_audio) {
         QToolTip::showText(ev->globalPos(),
             QString("<b>%1</b> — not implemented yet").arg(stageLabel(stage)),

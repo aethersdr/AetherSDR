@@ -14,6 +14,7 @@ namespace AetherSDR {
 ClientMultibandApplet::ClientMultibandApplet(QWidget* parent)
     : QWidget(parent)
 {
+    setAccessibleName(tr("Multiband compressor"));
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(6, 4, 6, 4);
     row->setSpacing(8);

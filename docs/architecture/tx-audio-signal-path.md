@@ -79,6 +79,23 @@ Optional native-48 kHz RN2 (switch on the Tube page; replaced the TX gate)
      Opus remote_audio_tx / VITA encode → UDP → radio
 ```
 
+### Delay these stages add
+
+At 48 kHz, on top of Opus and the network. A stage that is off adds nothing.
+
+| Stage | Delay |
+|---|---|
+| Tube, EQ, Multiband, Compressor, Exciter, Reverb | none |
+| CFC, 2048-point (the default and smallest) | 42.7 ms |
+| CFC, 16384-point (the largest) | 341.3 ms |
+| AetherVoice | 55.9 ms |
+| Final Output's limiter, 1.5 ms look-ahead (on by default) | 1.5 ms |
+| **All on, CFC at its default** | **100.1 ms** |
+
+The CFC's delay is its FFT length: a shorter one has bins too wide to tell voice
+bands apart. While the CFC or AetherVoice is on, releasing PTT holds the
+transmitter for that delay so the last syllable goes out.
+
 The Multiband's defaults even out each band by about 0.8 to 1.6 dB at Amount
 50 %, with loudness and peaks unchanged on average over the same 24 development
 voices as below. They lift quiet sounds and room noise by 1 to 2.5 dB, 3 to 4 dB

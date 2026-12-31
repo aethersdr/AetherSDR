@@ -114,11 +114,12 @@ void styleLamp(QWidget* lamp, bool lit, const QString& on)
 {
     const QString line = lit ? on : QStringLiteral("color.canon.line");
     ThemeManager::instance().applyStyleSheet(lamp, QStringLiteral(
-        "* { background: %1; color: {{%2}}; border: 1px solid {{%3}}; border-radius: 6px; "
+        // Lit is filled with dark text: told from unlit without its color.
+        "* { background: {{%1}}; color: {{%2}}; border: 1px solid {{%3}}; border-radius: 6px; "
         "font-size: 10px; font-weight: 600; padding: 1px 3px; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }")
-        .arg(lit ? QStringLiteral("{{color.canon.nested}}") : QStringLiteral("transparent"),
-             lit ? on : QStringLiteral("color.canon.muted"), line));
+        .arg(lit ? on : QStringLiteral("color.canon.ground"),
+             lit ? QStringLiteral("color.canon.ground") : QStringLiteral("color.canon.muted"), line));
 }
 
 void styleField(QWidget* field)
@@ -571,6 +572,10 @@ void LightLimiterButton::paintEvent(QPaintEvent*)
     p.setFont(sized(this, 11, QFont::DemiBold));
     p.setPen(m_active ? c.ink : light);
     p.drawText(r, Qt::AlignCenter, text());
+    // A dot, full while the limiter is on: the state without the color.
+    p.setPen(QPen(m_active ? c.ink : light, 1.2));
+    p.setBrush(isChecked() ? QBrush(m_active ? c.ink : light) : QBrush(Qt::NoBrush));
+    p.drawEllipse(QPointF(r.left() + 10.0, r.center().y()), 2.6, 2.6);
 }
 
 }  // namespace AetherSDR

@@ -18,6 +18,7 @@ namespace AetherSDR {
 ClientCfcApplet::ClientCfcApplet(QWidget* parent)
     : QWidget(parent)
 {
+    setAccessibleName(tr("CFC"));
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(6, 4, 6, 4);
     outer->setSpacing(4);

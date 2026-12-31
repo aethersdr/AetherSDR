@@ -409,6 +409,26 @@ void testJson()
     report("values of the wrong type change nothing", clientMultibandToJson(back) == saved);
 }
 
+void testABrokenSampleDoesNotStay()
+{
+    ClientMultiband mb;
+    mb.prepare(kRate);
+    mb.setEnabled(true);
+    bool finite = true;
+    for (int block = 0; block < 20; ++block) {
+        std::vector<float> audio(480, 0.1f);
+        if (block == 5) {
+            audio[7] = std::numeric_limits<float>::quiet_NaN();
+            audio[8] = std::numeric_limits<float>::infinity();
+        }
+        mb.process(audio.data(), 480, 1);
+        for (float v : audio) {
+            finite = finite && std::isfinite(v);
+        }
+    }
+    report("a NaN and an infinity in the input never come out", finite);
+}
+
 }  // namespace
 
 int main()
@@ -424,6 +444,7 @@ int main()
     testRestartIsClean();
     testLive();
     testJson();
+    testABrokenSampleDoesNotStay();
     std::printf("%s\n", g_failed ? "FAILED" : "PASSED");
     return g_failed ? 1 : 0;
 }

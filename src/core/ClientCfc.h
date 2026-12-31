@@ -146,7 +146,8 @@ private:
     static void destroyBlock(AetherCfc* block);
     bool retire(AetherCfc* block) noexcept;
     bool hasRetireSlot() const noexcept;
-    void applyParameters(AetherCfc* block) noexcept;
+    // False, and nothing applied, when setBands() was in the middle of writing.
+    bool applyParameters(AetherCfc* block) noexcept;
     void recacheIfDirty() noexcept;
     void runBlock() noexcept;
     void clearFifo() noexcept;
@@ -164,6 +165,7 @@ private:
     std::atomic<int> m_bandCount{0};
     std::array<std::atomic<float>, kMaxBands * 3> m_bandValues{};
     std::atomic<uint64_t> m_version{1};
+    std::atomic<uint32_t> m_bandsSerial{0};  // odd while setBands() writes
     std::atomic<bool> m_flushRequested{true};
 
     // Audio thread owns m_active and m_next; the GUI thread hands blocks over

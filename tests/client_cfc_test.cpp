@@ -435,6 +435,28 @@ void testCompressionDisplay()
            fmt("%.1f dB in, %.1f dB", live.inputDb[at], live.gainDb[at]));
 }
 
+void testABrokenSampleDoesNotStay()
+{
+    auto cfc = std::make_unique<AetherSDR::ClientCfc>();
+    cfc->prepare(kRate);
+    cfc->setEnabled(true);
+    bool finite = true;
+    float loudest = 0.0f;
+    for (int block = 0; block < 100; ++block) {
+        std::vector<float> audio(480, 0.1f);
+        if (block == 5) {
+            audio[7] = std::numeric_limits<float>::quiet_NaN();
+            audio[8] = std::numeric_limits<float>::infinity();
+        }
+        cfc->process(audio.data(), 480, 1);
+        for (float v : audio) {
+            finite = finite && std::isfinite(v);
+            loudest = std::max(loudest, std::fabs(v));
+        }
+    }
+    report("a NaN and an infinity in the input never come out", finite && loudest > 0.0f, {});
+}
+
 }  // namespace
 
 int main()
@@ -449,6 +471,7 @@ int main()
     testFftSizeChangeWhileRunning();
     testReenableStartsClean();
     testCompressionDisplay();
+    testABrokenSampleDoesNotStay();
     std::printf("%s\n", g_failed ? "FAILED" : "PASSED");
     return g_failed ? 1 : 0;
 }

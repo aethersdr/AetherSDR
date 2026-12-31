@@ -390,7 +390,7 @@ void ClientMultiband::process(float* interleaved, int frames, int channels) noex
     }
 
     for (int f = 0; f < frames; ++f) {
-        const float x = interleaved[f * channels];
+        const float x = finiteOr(interleaved[f * channels], 0.0f);  // or it stays in the filters
         float low = m_lp2[1].process(m_lp2[0].process(x));
         float high = m_hp2[1].process(m_hp2[0].process(x));
         low = m_ap3Low.process(low);

@@ -701,7 +701,7 @@ Two checks keep the setters in step with their twins:
 - `wdsp_patch_parity_test` gives a TXA channel's CFC and a `ClientCfc` the
   same profile, pre-compression and tones, and requires their gain reduction
   (`GetTXACFCOMPDisplayCompression` against `getCompression_cfcomp`) to agree
-  within 1 dB. It also requires that applying a profile, pre-compression and
+  within 0.75 dB. It also requires that applying a profile, pre-compression and
   post-EQ on the audio thread allocates nothing in WDSP.
 
 The getters have no twin. The parity test covers them, as does

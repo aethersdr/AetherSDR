@@ -176,8 +176,16 @@ QString TxLinearityLiveView::spokenState() const
             : s.limitedByFloor ? tr("nothing above the noise")
                                : tr("%1 dB").arg(minus(s.shoulderDb, 0));
     };
-    const QString text = tr("99 % of the power in %1 Hz. Spill below your filter: %2. Above: %3")
+    QString text = tr("99 % of the power in %1 Hz. Spill below your filter: %2. Above: %3")
                              .arg(qRound(m_said.occupiedHz())).arg(side(m_said.lower), side(m_said.upper));
+    if (isTrusted()) {
+        // What the picture paints red.
+        const QRegion over = overLimits();
+        const QPolygonF signal = outline(m_now.averageDb.empty() ? m_now.currentDb : m_now.averageDb);
+        if (std::ranges::any_of(signal, [&](const QPointF& at) { return over.contains(at.toPoint()); })) {
+            text += tr(". Over the limit");
+        }
+    }
     return m_now.state == LiveState::Held ? tr("Last transmission. %1").arg(text) : text;
 }
 

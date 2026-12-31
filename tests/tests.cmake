@@ -14710,7 +14710,7 @@ add_executable(tx_showcase_ui_test
     src/gui/StripTubePanel.cpp
     src/gui/TubeView.cpp
     $<TARGET_OBJECTS:aether_test_resources>
-)
+    src/gui/ClientChainWidget.cpp)
 target_include_directories(tx_showcase_ui_test PRIVATE src tests)
 target_link_libraries(tx_showcase_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME tx_showcase_ui_test COMMAND tx_showcase_ui_test)

@@ -147,7 +147,7 @@ static void copyDfnrSettings(const DeepFilterFilter& source,
 
 namespace {
 constexpr qint64 kTxAutoRestartMinRuntimeMs = 60000;
-constexpr auto kClientCompTxVersionKey = "ClientCompTxVersion";
+constexpr auto kClientCompTxKey = "ClientCompTx";   // {"version": 2}
 constexpr qint64 kScopeEmitMinIntervalMs = 25;  // ~40 fps, per RX/TX source
 // The strip's "Waveform CE-SSB" panel renders at higher refresh than
 // the floating Waveform applet, so its dedicated post-chain emit
@@ -7159,7 +7159,7 @@ AudioEngine::TxChainOrder AudioEngine::txChainOrder() const
 void AudioEngine::migrateClientCompOffState()
 {
     auto& s = AppSettings::instance();
-    if (s.contains(kClientCompTxVersionKey)) return;
+    if (s.contains(kClientCompTxKey)) return;
     ClientCompOffState c;
     c.enabled = s.value("ClientCompTxEnabled", "False").toString() == "True";
     c.ratio = s.value("ClientCompTxRatio", c.ratio).toFloat();
@@ -7179,7 +7179,8 @@ void AudioEngine::migrateClientCompOffState()
         s.setValue("ClientCompTxMakeupDb", QString::number(c.makeupDb));
         s.setValue("ClientCompTxDriveDb", QString::number(c.driveDb));
     }
-    s.setValue(kClientCompTxVersionKey, "2");
+    s.setValue(kClientCompTxKey, QString::fromUtf8(
+        QJsonDocument(QJsonObject{{"version", 2}}).toJson(QJsonDocument::Compact)));
     s.save();
 }
 

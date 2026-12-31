@@ -409,7 +409,7 @@ namespace {
 void saveComp(bool enabled, float drive, int phase, bool limiter, float ceiling)
 {
     auto& s = AppSettings::instance();
-    s.remove("ClientCompTxVersion");  // as an older version left it
+    s.remove("ClientCompTx");  // as an older version left it
     s.setValue("ClientCompTxEnabled", enabled ? "True" : "False");
     s.setValue("ClientCompTxRatio", "4.5");
     s.setValue("ClientCompTxMakeupDb", "7");
@@ -493,7 +493,7 @@ void TxChainSettingsTest::anUntouchedCompressorStaysOff()
             QCOMPARE(engine.clientCompTx()->limiterEnabled(), fresh.limiterEnabled());
         }
         s.load();
-        QVERIFY(s.contains("ClientCompTxVersion"));
+        QVERIFY(s.contains("ClientCompTx"));
     };
     // Never saved, and saved as shipped (another control writes the lot).
     clearComp();
