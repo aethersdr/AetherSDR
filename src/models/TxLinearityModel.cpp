@@ -1589,6 +1589,33 @@ const TxLinearityRun* TxLinearityModel::run(RunSlot slot) const
     return stored ? &*stored : nullptr;
 }
 
+bool TxLinearityModel::hasResults() const
+{
+    return m_live->figuresValid || run(RunSlot::A) || run(RunSlot::B)
+        || (m_diagnostic.latest && m_diagnostic.latest->measurement.valid);
+}
+
+void TxLinearityModel::clearResults()
+{
+    if (m_controller.running()) {
+        return;
+    }
+    m_runTimer->stop();
+    m_recording = {};
+    m_recordingSlot.reset();
+    m_runs = {};
+    // The live figures start again too, also those of a held transmission.
+    auto none = std::make_shared<txlin::LiveSnapshot>(*m_live);
+    none->figuresValid = false;
+    none->events.clear();
+    m_live = std::move(none);
+    ++m_runNumber;
+    updateLiveConfig();
+    clearTestResults();
+    emit liveChanged();
+    emit runsChanged();
+}
+
 void TxLinearityModel::noteRunSetup()
 {
     TxLinearityRun::Setup now = setup();

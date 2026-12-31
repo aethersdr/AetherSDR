@@ -76,10 +76,10 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     applyCanonSheet(this, [] { return QStringLiteral(
         "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
-        "QPushButton { font-weight: 600; padding: 3px 6px; }"
+        "QPushButton { font-weight: 600; padding: 3px 4px; }"
         "QPushButton:hover { border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; }"
-        "QPushButton:focus { padding: 2px 5px; }"
+        "QPushButton:focus { padding: 2px 3px; }"
         "QCheckBox { color: {{color.canon.ink}}; font-size: 11px; }"
         "QCheckBox:focus { text-decoration: underline; }"
         "QPushButton:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
@@ -162,7 +162,7 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     m_run->setAccessibleName(tr("Transmit the two-tone test"));
     markTxKeying(m_run);
     m_report = button(tr("Report"), "txLinearityReportButton");
-    m_report->setAccessibleDescription(tr("Every figure, and Run A against Run B"));
+    m_clear = button(tr("Clear"), "txLinearityClear");
     // Room for the longest caption, so that nothing moves as it changes.
     const auto widest = [](QPushButton* b, const QStringList& captions) {
         const QString shown = b->text();
@@ -177,7 +177,7 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     widest(m_correction, {tr("APD off"), tr("APD on"), tr("APD active")});
     for (QPushButton* b : m_runs) {
         b->setCheckable(true);
-        widest(b, {tr("Run B"), tr("Run B \u2713"), QStringLiteral("\u25cf 00:00")});
+        widest(b, {tr("Run B"), tr("Run B \u2713"), QStringLiteral("\u25cf 0:00")});
     }
     // Empty while all is well: the picture speaks for itself.
     m_status = label(head, tr("Status"));
@@ -188,19 +188,20 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     if (compact) {
         auto* runs = new QHBoxLayout;
         runs->setSpacing(6);
-        runs->addWidget(m_runs[0], 1);
-        runs->addWidget(m_runs[1], 1);
+        for (QPushButton* b : {m_runs[0], m_runs[1], m_report, m_clear}) {
+            runs->addWidget(b, 1);
+        }
         col->addLayout(runs);
-        col->addWidget(m_run);
         buttons->addWidget(m_correction, 1);
-        buttons->addWidget(m_report, 1);
+        buttons->addWidget(m_run, 1);
     } else {
         buttons->addWidget(m_runs[0]);
         buttons->addWidget(m_runs[1]);
+        buttons->addWidget(m_report);
+        buttons->addWidget(m_clear);
         buttons->addStretch(1);
         buttons->addWidget(m_correction);
         buttons->addWidget(m_run);
-        buttons->addWidget(m_report);
     }
     col->addLayout(buttons);
     auto* said = new QHBoxLayout;
@@ -234,6 +235,12 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     });
     connect(m_run, &QPushButton::clicked, this, &TxLinearityPanel::startTest);
     connect(m_report, &QPushButton::clicked, this, &TxLinearityPanel::openReport);
+    connect(m_clear, &QPushButton::clicked, this, [this] {
+        if (m_model) {
+            m_model->clearResults();
+        }
+        showPage(0);
+    });
     m_back->hide();
     return head;
 }
@@ -373,6 +380,10 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
 bool TxLinearityPanel::event(QEvent* event)
 {
     const bool handled = QWidget::event(event);
+    if (!m_compact && event->type() == QEvent::Resize) {
+        // Six buttons in AetherTX's smallest window.
+        m_run->setText(width() < 460 ? tr("Two-tone") : tr("Two-tone test"));
+    }
     if (m_compact && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)) {
         const int wanted = layout()->heightForWidth(width());
         if (wanted > 0 && wanted != minimumHeight()) {
@@ -396,6 +407,7 @@ void TxLinearityPanel::updateLive()
     }
     const txlin::LiveSnapshot& s = m_model->live();
     const bool renewed = m_liveView->setSnapshot(s);
+    updateResults();
     if (int(s.state) == m_shownState && !renewed) {
         return;
     }
@@ -456,6 +468,24 @@ void TxLinearityPanel::updateRuns()
             b->setAccessibleDescription(about);
             b->setToolTip(about);
         }
+    }
+    updateResults();
+    if (m_reportDialog) {
+        updateReport();
+    }
+}
+
+// What there is to report, and to forget.
+void TxLinearityPanel::updateResults()
+{
+    const bool testing = m_model->diagnostic().state == TxLinearityModel::TestState::Running;
+    const bool some = m_model->hasResults();
+    const bool clearable = !testing && (some || m_model->recordingRun());
+    if (m_report->toolTip().isEmpty() || some != m_report->isEnabled()) {
+        setUsable(m_report, some, tr("Nothing measured yet"), tr("Every figure, and Run A against Run B"));
+    }
+    if (m_clear->toolTip().isEmpty() || clearable != m_clear->isEnabled()) {
+        setUsable(m_clear, clearable, tr("Nothing to clear"), tr("Forgets both runs and every figure"));
     }
 }
 
@@ -602,6 +632,7 @@ void TxLinearityPanel::updateTest()
     setUsable(m_correction, d.correction.available && !running,
               running ? tr("A test is running") : d.correction.text,
               tr("Predistortion: %1").arg(d.correction.text));
+    updateResults();
     updateStatus();
 }
 

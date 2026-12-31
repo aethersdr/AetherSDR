@@ -80,6 +80,9 @@ int main(int argc, char** argv)
     auto* run = find<QPushButton>(page, "txLinearityRun");
     auto* back = find<QPushButton>(page, "txLinearityBack");
     check(run->isVisible() && !back->isVisible(), "live opens first");
+    auto* report = find<QPushButton>(page, "txLinearityReportButton");
+    auto* clear = find<QPushButton>(page, "txLinearityClear");
+    check(!report->isEnabled() && !clear->isEnabled() && !report->toolTip().isEmpty(), "nothing measured: no report, and nothing to clear");
     check(!run->isEnabled() && !run->toolTip().isEmpty() && run->toolTip() == run->accessibleDescription(),
           "without feedback the test is dimmed, with the reason");
 
@@ -94,6 +97,7 @@ int main(int argc, char** argv)
     settle(r);
     save(page, "live-page");
     save(applet, "live-applet");
+    check(report->isEnabled() && clear->isEnabled(), "live figures can be reported and cleared");
     // The figures, in the report behind its button.
     find<QPushButton>(page, "txLinearityReportButton")->click();
     const auto reports = [] {
@@ -233,12 +237,14 @@ int main(int argc, char** argv)
     page.resize(380, 400);   // in AetherTX's smallest window
     QCoreApplication::processEvents();
     const QPushButton* before = nullptr;
-    for (const char* name : {"txLinearityRunA", "txLinearityRunB", "txLinearityCorrection", "txLinearityRun", "txLinearityReportButton"}) {
+    for (const char* name : {"txLinearityRunA", "txLinearityRunB", "txLinearityReportButton", "txLinearityClear",
+                             "txLinearityCorrection", "txLinearityRun"}) {
         const auto* b = find<QPushButton>(page, name);
         check(b->width() >= b->sizeHint().width() && (!before || b->x() > before->geometry().right())
                   && b->geometry().right() < page.width(), "the buttons fit beside each other");
         before = b;
     }
+    save(page, "runs-small");
     page.resize(760, 560);
     save(applet, "runs-applet");
     r.key(false);
@@ -266,7 +272,7 @@ int main(int argc, char** argv)
 
     check(transmitControlMatch(run) == TransmitControlMatch::Marker, "the automation bridge knows this button keys");
     for (const char* name : {"txLinearityStop", "txLinearityBack", "txLinearityReportButton", "txLinearityCorrection",
-                             "txLinearityRunA", "txLinearityRunB"}) {
+                             "txLinearityRunA", "txLinearityRunB", "txLinearityClear"}) {
         check(transmitControlMatch(find<QAbstractButton>(page, name)) == TransmitControlMatch::None, "and that this one does not");
     }
     check(run->isEnabled() && run->toolTip().contains(QLatin1String("dummy load")) && run->toolTip().contains(QLatin1String("ANT1")),
@@ -298,6 +304,26 @@ int main(int argc, char** argv)
     reports().first()->close();
     check(!statusText(page).isEmpty() && !statusText(page).contains(QLatin1String("compliant"), Qt::CaseInsensitive), "the verdict claims no certification");
     check(run->isEnabled() && run->text() == QLatin1String("Two-tone test"), "and it is ready again at once");
+
+    // Clear forgets all of it, in both views and in an open report.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);   // the one just closed
+    find<QPushButton>(page, "txLinearityRunA")->click();
+    report->click();
+    const auto* shown = find<QTextBrowser>(*reports().first(), "txLinearityReportText");
+    r.txCommands.clear();
+    clear->click();
+    check(!r.model.run(TxLinearityModel::RunSlot::A) && !r.model.run(TxLinearityModel::RunSlot::B) && !r.model.recordingRun()
+              && !r.model.diagnostic().latest && !r.model.hasResults(), "Clear forgets the runs, the test and the live figures");
+    check(!report->isEnabled() && !clear->isEnabled() && !find<QPushButton>(applet, "txLinearityReportButton")->isEnabled()
+              && runA->text() == QLatin1String("Run A") && !back->isVisible(), "and both views start fresh");
+    refresh();
+    r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
+    r.frame();
+    check(!r.model.hasResults() && shown->toPlainText().contains(QLatin1String("Nothing measured yet"))
+              && !shown->toPlainText().contains(QLatin1String("IMD3")), "so does the report that is open");
+    save(page, "cleared-page");
+    check(r.txCommands.isEmpty(), "and nothing keyed");
+    reports().first()->close();
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
     r.txCommands.clear();
     run->click();

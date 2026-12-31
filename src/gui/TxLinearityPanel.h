@@ -50,6 +50,7 @@ private:
     void updatePower();
     void updateReport();
     void updateRuns();
+    void updateResults();
     void openReport();
     void startTest();
     void showPage(int page);
@@ -68,6 +69,7 @@ private:
     QPushButton* m_correction{nullptr};
     QPushButton* m_run{nullptr};
     QPushButton* m_report{nullptr};
+    QPushButton* m_clear{nullptr};
     QPushButton* m_stop{nullptr};
     TxLinearityLiveView* m_liveView{nullptr};
     TxLinearitySpectrumView* m_testView{nullptr};

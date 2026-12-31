@@ -56,7 +56,8 @@ bool TxLinearityLiveView::setSnapshot(const txlin::LiveSnapshot& snapshot)
     const bool turned = snapshot.state != m_now.state || snapshot.source != m_now.source
         || snapshot.keyed != m_now.keyed;
     m_now = snapshot;
-    const bool renewed = turned || m_now.reason != m_said.reason || m_now.sequence < m_said.sequence
+    const bool renewed = turned || m_now.reason != m_said.reason
+        || m_now.figuresValid != m_said.figuresValid || m_now.sequence < m_said.sequence
         || m_now.sequence - m_said.sequence >= kSaidEvery;
     if (renewed) {
         m_said = m_now;

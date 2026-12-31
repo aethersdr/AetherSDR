@@ -156,6 +156,10 @@ public:
     // As recorded, or as far as it has come; null without a measurement.
     [[nodiscard]] const TxLinearityRun* run(RunSlot slot) const;
     [[nodiscard]] double recordedSeconds() const { return m_recording.voiceSeconds; }
+    // Whether anything was measured: live, by the two-tone test or in a run.
+    [[nodiscard]] bool hasResults() const;
+    // Forgets all of it, and the recording that goes on. Not during a test.
+    void clearResults();
     // The settings as they are now.
     [[nodiscard]] TxLinearityRun::Setup setup() const;
     void setChainProvider(std::function<QStringList()> provider) { m_chain = std::move(provider); }

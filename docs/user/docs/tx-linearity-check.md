@@ -25,7 +25,8 @@ The other controls on the tab:
 
 - **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
 - **Run A** and **Run B** record what you transmit, so that you can compare two settings. See [Compare two runs](#compare-two-runs).
-- **Report** opens every figure, and the two runs side by side. The window stays open and follows the measurement.
+- **Report** opens every figure, and the two runs side by side. The window stays open and follows the measurement. It is dimmed until something is measured.
+- **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
 ## Requirements
@@ -130,7 +131,7 @@ The live view gives no pass or fail. No published limit fits a voice signal, so 
 
 The report shows both runs with their settings, what changed from A to B, both spectra on top of each other, the two-tone products against their limits, and every figure in columns. **Text** shows the same as text, and **Copy** copies it.
 
-Pressing the other run's button also finishes a run. So do closing the last linearity view and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you close AetherSDR.
+Pressing the other run's button also finishes a run. So do closing the last linearity view and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
 
 Talk for about the same time, and say the same words, in both runs. Average power includes the pauses between words.
 
