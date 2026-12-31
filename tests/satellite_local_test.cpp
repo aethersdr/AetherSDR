@@ -535,8 +535,6 @@ void testLimits()
           broken.sets.isEmpty() && broken.rejected == 5, QString::number(broken.rejected));
 }
 
-// What the applet draws from: the passes still to come, and where the
-// satellite is along the one in progress.
 // The pass list is worked out on the GUI thread, so a user's list is capped.
 void testListCap()
 {
@@ -567,6 +565,8 @@ void testListCap()
     check("a list inside the cap has none left out", local.overLimit() == 0);
 }
 
+// What the applet draws from: the passes still to come, and where the
+// satellite is along the one in progress.
 void testListHelpers()
 {
     const SatelliteLocal local = ready();
