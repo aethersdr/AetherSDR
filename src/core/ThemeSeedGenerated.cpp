@@ -158,6 +158,21 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.log.warning", QString("#f0a35e"));
     m_tokens.insert("color.map.darkBackground", QString("#18212b"));
     m_tokens.insert("color.map.darkDetail", QString("#c8d8e8"));
+    m_tokens.insert("color.map.forecast.destination", QString("#f6f23c"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 90.0;
+        g.stops.append({0.0, QColor("#800a1224")});
+        g.stops.append({0.05, QColor("#90102254")});
+        g.stops.append({0.17, QColor("#b41652be")});
+        g.stops.append({0.33, QColor("#cc16a0f0")});
+        g.stops.append({0.53, QColor("#d01ed6cd")});
+        g.stops.append({0.73, QColor("#d046e06e")});
+        g.stops.append({1.0, QColor("#e0f6f23c")});
+        m_tokens.insert("color.map.forecast.ramp", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.map.forecast.route", QString("#ffffff"));
     m_tokens.insert("color.map.snr.faint", QString("#e5484d"));
     m_tokens.insert("color.map.snr.fair", QString("#e8c81a"));
     m_tokens.insert("color.map.snr.good", QString("#8fcf2a"));

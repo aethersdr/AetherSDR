@@ -54,7 +54,7 @@ LpMeterConnection (src/core/LpMeterConnection.h/.cpp)
 
 LpMeterApplet (src/gui/LpMeterApplet.h/.cpp)
   Two HGauge rows (Power, SWR), a six-cell info grid, a three-state status
-  pill, and a context menu for the per-range full scale.
+  pill, and a settings window for the per-range full scale.
 
 AppletPanel      "LP100" in the Metering category, markHardwareConditional,
                  absent from kDefaultOrder
@@ -76,7 +76,7 @@ except `P` is an increment with no absolute-set form and no acknowledgement**:
 |---|---|
 | `P` | Poll for one reading |
 | `A` | Increment SWR alarm set point |
-| `M` | Increment mode / power range |
+| `M` | Next screen, like the Mode button; no field reports it |
 | `F` | Cycle Peak / Avg / Tune |
 
 The meter **never pushes**. It answers `P` and nothing else — the single
@@ -143,22 +143,18 @@ possible.
 
 ---
 
-## 4. Command scope for v1
+## 4. Meter settings
 
-| Tier | In v1? | Rationale |
-|---|---|---|
-| Poll + full decode | Yes | Read-only, no risk. |
-| Alarm / range / peak-avg cycling (`A`/`M`/`F`) | **No** | Deferred deliberately. |
+Each command takes the place of one poll. The meter never acknowledges
+a write, so the dialog marks only the values in a validated reading.
+An `F` or `A` step waits for the corresponding field to change. After
+one second without confirmation, the connection can retry, with a limit
+of two full cycles of attempts per request. The meter does not report its
+screen, so each **Next screen** click queues one `M` with no retry.
 
-Every write command is a **blind increment with no acknowledgement**, so a UI
-built on them must never display a commanded state — only what the *next poll*
-reports. Proving the transport and parser against hardware first was worth more
-than three buttons. **That rule is written down now so v2 inherits it.**
-
-Two mechanisms already established for v2, from the reference flow (§9):
-substitute the command for one poll tick rather than interleaving it, and —
-improving on that flow — confirm the relevant field actually changed in the
-next validated reading, because a dropped byte otherwise silently does nothing.
+An alarm cycle can pass through Off. A reading of 1 W or more blocks new
+alarm requests and cancels any remaining alarm steps. Loss of readings or
+a disconnect clears all pending meter commands.
 
 ---
 
@@ -172,7 +168,7 @@ wire**.
 
 Defaults are **1500 / 150 / 25 W** — High is the US legal limit, which never
 under-scales a legal station; Low is the one value the manual and the reference
-unit agree on. They are edited from the applet's own context menu, because a
+unit agree on. They are edited from the applet's own settings window, because a
 gauge full scale is a display preference while the Peripherals tab holds
 connection state.
 
@@ -204,7 +200,7 @@ configured value on reconnect — never persisted, the same rule
 `RangeTracker::setCeilings()` takes a `CeilingSource`, and the distinction is
 load-bearing rather than decorative. The guard exists so a re-read of stored
 settings cannot shrink a ceiling that observed power already expanded — but the
-same entry point also serves a deliberate edit from the applet's context menu,
+same entry point also serves a deliberate edit from the applet's settings window,
 and there it is simply wrong. An operator who lowers High to match their meter
 would get no change *and no feedback*, because the ceiling never moves so
 `gaugeCeilingChanged()` never fires. An operator action that silently does

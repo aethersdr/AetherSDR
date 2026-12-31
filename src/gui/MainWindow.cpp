@@ -151,6 +151,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -2636,6 +2637,11 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS
@@ -2643,6 +2649,8 @@ MainWindow::~MainWindow()
 #endif
     ShutdownTrace destructorTrace("main_window.destructor_body");
     qApp->removeEventFilter(this);
+    // Before the path forecast model it uses, which is an older child.
+    delete m_pskReporterMapDialog.data();
 
     // The Runtime Monitor reads m_memoryHistory, m_cpuHistory and
     // m_uiTickLagMeter, which are unique_ptr members and so are gone before
@@ -3631,7 +3639,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_passiveAmpModel);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4447,6 +4455,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
     m_lp500Conn.disconnect();
+    // The ACOM may also sit behind a shared ser2net proxy (#8300).
+    m_acomConn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -9890,6 +9900,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10059,6 +10071,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())

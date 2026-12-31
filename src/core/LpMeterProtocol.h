@@ -27,7 +27,7 @@ namespace LpMeter {
 // port, which is why PollGate can be advisory.
 constexpr char kPollCommand      = 'P';  // request one reading
 constexpr char kAlarmCommand     = 'A';  // increment SWR alarm set point
-constexpr char kModeCommand      = 'M';  // increment mode / power range
+constexpr char kModeCommand      = 'M';  // next screen, like the Mode button
 constexpr char kPeakAvgCommand   = 'F';  // cycle Peak / Avg / Tune
 
 // ---- Record framing ------------------------------------------------------
@@ -91,6 +91,8 @@ struct Reading {
 QString alarmSetPointName(int value);   // Off / 1.5 / 2.0 / 2.5 / 3.0 / User
 QString powerRangeName(int value);      // High / Mid / Low
 QString peakHoldModeName(int value);    // Avg / Peak / Fast
+constexpr int kPeakHoldModeCount = 3;
+constexpr int kAlarmSetPointCount = 6;
 
 // ---- Validation and decode ----------------------------------------------
 
@@ -167,8 +169,7 @@ double swrFromImpedance(double zOhms, double phaseDeg);
 // clear of measurement noise without being anywhere near the real signal.
 constexpr double kCoherenceTolerance = 0.25;
 
-// Reflected power from forward power and SWR. No caller yet (like
-// kAlarmCommand/kModeCommand/kPeakAvgCommand); tested by lp100a_protocol_test.
+// Reflected power from forward power and SWR. No caller yet; tested by lp100a_protocol_test.
 // Callers must gate on Reading::coherent: at Peak Hold key-up this returns 0 W
 // against a live forward reading (see LpMeterApplet::applyDimming()).
 double reflectedWattsFromSwr(double forwardW, double swr);
@@ -362,11 +363,11 @@ public:
     // Who is calling setCeilings(). The up-only guard stops a config re-read from
     // shrinking a ceiling observed power already expanded this session (as ACOM does
     // for a late SystemConfig), but must not apply to an operator edit from the
-    // context menu, which would otherwise silently do nothing. No default, so every
+    // settings window, which would otherwise silently do nothing. No default, so every
     // call site states its intent.
     enum class CeilingSource {
         ConfigLoad,    // stored settings, a reconnect, a late authoritative value
-        OperatorEdit,  // the context menu; authoritative for the edited range
+        OperatorEdit,  // the settings window; authoritative for the edited range
     };
 
     // For OperatorEdit, editedRange identifies the one menu row the operator

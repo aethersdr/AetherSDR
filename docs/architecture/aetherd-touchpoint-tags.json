@@ -863,6 +863,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
+  "split": "",
+  "confidence": "high"
+ },
  "models/SmartLinkAccountModel.h": {
   "tag": "mixed(flex)",
   "note": "Engine-owned SmartLink account model: the UI consumes account and discovery snapshots and typed connection requests. Credential jobs, broker transport and certificate storage stay behind the model; SmartLink remains a Flex-specific service.",
@@ -1196,6 +1202,72 @@
  "models/FlexWaveformModel.h": {
   "tag": "vendor(flex)",
   "note": "Flex waveform/WFP status mirror with typed management intents; the backend encodes commands.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (time span, CQs only); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReceiveModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ToolConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
   "split": "",
   "confidence": "high"
  },
@@ -1703,6 +1775,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/LpMeterProtocol.h": {
   "tag": "peripheral(lp100a)",
   "note": "TelePost LP-100A serial protocol codec for a standalone external wattmeter. Accessory wire code outside the radio-family seam.",
@@ -2012,6 +2090,12 @@
  "models/Kxpa100Model.h": {
   "tag": "peripheral(elecraft)",
   "note": "Confirmed state and bounded operations for the independent Elecraft KXPA100 serial/TCP accessory; no radio wire or GUI dependency.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PassiveAmpModel.h": {
+  "tag": "universal",
+  "note": "Passive amplifier with no data link: its configuration, the bundled preset parser and an output estimate from the radio's forward power and a per-band gain. No protocol, transport or vendor ties; presets are data.",
   "split": "",
   "confidence": "high"
  },

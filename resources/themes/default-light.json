@@ -41,7 +41,24 @@
             "app":      "{color.gray.900}"
           },
           "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8",
-                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" } },
+                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" },
+                   "forecast": {
+                     "ramp": {
+                       "type": "linear-gradient",
+                       "angle": 90,
+                       "stops": [
+                         { "at": 0.00, "color": "#00dce8fa" },
+                         { "at": 0.05, "color": "#50b4d2fa" },
+                         { "at": 0.17, "color": "#a06eaaf0" },
+                         { "at": 0.33, "color": "#b41e78dc" },
+                         { "at": 0.53, "color": "#c00a968c" },
+                         { "at": 0.73, "color": "#cc2d8c32" },
+                         { "at": 1.00, "color": "#d8d27800" }
+                       ]
+                     },
+                     "route": "#1a2a3a",
+                     "destination": "#d27800"
+                   } },
           "canvas": {
             "background": "#7b7b7c",
             "dots":       "#501a2a3a"

@@ -9,6 +9,8 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -63,6 +65,29 @@ public:
         rebuildRotation();
     }
 
+    // Latitude and longitude under a pixel, or nothing beside the globe.
+    std::optional<std::pair<double, double>> placeAt(const QPointF& pixel, const QSizeF& viewport,
+                                                     double cameraDistance,
+                                                     double verticalFieldOfViewDegrees) const
+    {
+        if (viewport.isEmpty() || cameraDistance <= 1.0 || verticalFieldOfViewDegrees <= 0.0
+            || verticalFieldOfViewDegrees >= 180.0) {
+            return std::nullopt;
+        }
+        const double focal = viewport.height()
+            / (2.0 * std::tan(verticalFieldOfViewDegrees * std::numbers::pi / 360.0));
+        const double x = (pixel.x() - viewport.width() / 2.0) / focal;
+        const double y = (viewport.height() / 2.0 - pixel.y()) / focal;
+        if (std::hypot(x, y) >= 1.0 / std::sqrt(cameraDistance * cameraDistance - 1.0)) {
+            return std::nullopt;
+        }
+        const QVector3D earth =
+            m_rotation.conjugated().rotatedVector(surfacePoint(x, y, cameraDistance));
+        const double degrees = 180.0 / std::numbers::pi;
+        return std::pair{std::asin(std::clamp<double>(earth.y(), -1.0, 1.0)) * degrees,
+                         std::atan2(earth.x(), earth.z()) * degrees};
+    }
+
     bool applyScreenDrag(const QPointF& from, const QPointF& to,
                          const QSizeF& viewport, double cameraDistance,
                          double verticalFieldOfViewDegrees)
@@ -85,13 +110,7 @@ public:
                 x *= limb / radius;
                 y *= limb / radius;
             }
-            const double a = 1.0 + x * x + y * y;
-            const double root = std::sqrt(std::max(0.0,
-                cameraDistance * cameraDistance - a * (cameraDistance * cameraDistance - 1.0)));
-            const double t = (cameraDistance * cameraDistance - 1.0)
-                / (cameraDistance + root);
-            return QVector3D(static_cast<float>(t * x), static_cast<float>(t * y),
-                             static_cast<float>(cameraDistance - t));
+            return surfacePoint(x, y, cameraDistance);
         };
         const QVector3D grabbed = m_rotation.conjugated().rotatedVector(surface(from));
         const QVector3D target = QQuaternion::fromAxisAndAngle(
@@ -140,6 +159,17 @@ public:
     const QQuaternion& rotation() const { return m_rotation; }
 
 private:
+    // Where the ray through (x, y, -1) from the camera first meets the globe.
+    static QVector3D surfacePoint(double x, double y, double cameraDistance)
+    {
+        const double a = 1.0 + x * x + y * y;
+        const double root = std::sqrt(std::max(0.0,
+            cameraDistance * cameraDistance - a * (cameraDistance * cameraDistance - 1.0)));
+        const double t = (cameraDistance * cameraDistance - 1.0) / (cameraDistance + root);
+        return QVector3D(static_cast<float>(t * x), static_cast<float>(t * y),
+                         static_cast<float>(cameraDistance - t));
+    }
+
     void rebuildRotation()
     {
         const QQuaternion longitude = QQuaternion::fromAxisAndAngle(

@@ -90,6 +90,18 @@ public:
     bool connected{false};
     RadioCapabilities caps;
     std::unique_ptr<PanadapterStream> stream;
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override
+    {
+        if (!stream) { return {}; }
+        ReceiveStreamDiagnostics result;
+        result.kernelReceiveBufferBytes = stream->grantedReceiveBufferBytes();
+        return result;
+    }
+    void reportGrant(int bytes)
+    {
+        PanadapterReceiveBufferTestAccess::setGranted(*stream, bytes);
+        emit receiveBufferChanged();
+    }
     RadioCapabilities capabilities() const override { return caps; }
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override {}
@@ -169,10 +181,10 @@ private slots:
         RadioModel model;
         auto backend = std::make_unique<CapabilityBackend>();
         backend->stream = std::make_unique<PanadapterStream>();
-        PanadapterStream& stream = *backend->stream;
+        auto* source = backend.get();
         backend->connected = true;
         backend->caps.usesVita49Transport = true;
-        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-report"), &stream);
+        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-report"));
         RadioSetupDialog dialog(&model);
         RadioSetupDialogTestAccess::buildPage(dialog, QStringLiteral("Network"));
         QLabel* grant = RadioSetupDialogTestAccess::bufferGrant(dialog);
@@ -187,11 +199,11 @@ private slots:
         constexpr int kReadbackFactor = 1;
         const QString capText = QStringLiteral("granted: 3 MB  (below request)");
 #endif
-        emit stream.receiveBufferApplied(4 * kMiB, 4 * kMiB * kReadbackFactor);
+        source->reportGrant(4 * kMiB * kReadbackFactor);
         QCOMPARE(grant->text(), QStringLiteral("granted: 4 MB"));
-        emit stream.receiveBufferApplied(4 * kMiB, 3 * kMiB * kReadbackFactor);
+        source->reportGrant(3 * kMiB * kReadbackFactor);
         QCOMPARE(grant->text(), capText);
-        emit stream.receiveBufferApplied(4 * kMiB, 0);
+        source->reportGrant(0);
         QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
     }
 
@@ -213,7 +225,7 @@ private slots:
         stream.stop();
         QCOMPARE(stream.grantedReceiveBufferBytes(), 0);
 
-        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-stopped"), &stream);
+        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-stopped"));
         RadioSetupDialog dialog(&model);
         RadioSetupDialogTestAccess::buildPage(dialog, QStringLiteral("Network"));
         QLabel* grant = RadioSetupDialogTestAccess::bufferGrant(dialog);

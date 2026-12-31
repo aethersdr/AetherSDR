@@ -3,6 +3,7 @@
 #include "core/SpectrumDecodeScale.h"
 #include <QDateTime>
 #include <QMetaType>
+#include <QSet>
 #include <QVector>
 #include <QString>
 #include <array>
@@ -103,6 +104,24 @@ struct ReceiveDeliveryStats {
     qsizetype peakQueuedBytes = 0;
 };
 
+// A pan and its waterfall have independent ownership and lifetimes.
+struct ReceiveDisplays {
+    QSet<quint32> pans;
+    QSet<quint32> waterfalls;
+};
+
+struct ReceiveStreamDiagnostics {
+    struct Orphan {
+        quint32 streamId;
+        bool waterfall;
+        quint64 packets;
+        qint64 ageMs;
+    };
+    ReceiveDisplays registered;
+    QVector<Orphan> orphans;
+    int kernelReceiveBufferBytes = 0; // Raw kernel value, before platform normalization.
+};
+
 struct AudioStreamDiagnostics {
     quint32 streamId{0};
     quint16 packetClassCode{0};
@@ -142,3 +161,5 @@ Q_DECLARE_METATYPE(AetherSDR::ReceiveSpectrumFrame)
 Q_DECLARE_METATYPE(AetherSDR::ReceiveWaterfallRow)
 Q_DECLARE_METATYPE(AetherSDR::ReceiveMeterBatch)
 Q_DECLARE_METATYPE(AetherSDR::ReceiveTelemetry)
+Q_DECLARE_METATYPE(AetherSDR::ReceiveDisplays)
+Q_DECLARE_METATYPE(AetherSDR::ReceiveStreamDiagnostics)

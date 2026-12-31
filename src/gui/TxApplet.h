@@ -57,6 +57,12 @@ public:
     // (IndependentTxAntenna::unmeteredOutputs, the HL2's RF1): both gauges are
     // then dimmed and say "not measured" with the reason (#4954).
     [[nodiscard]] bool txOutputMetered() const { return m_txOutputMetered; }
+    // The TX output that is not metered; empty while txOutputMetered().
+    [[nodiscard]] QString unmeteredTxOutput() const { return m_unmeteredTxOutput; }
+
+signals:
+    // txOutputMetered() or the unmetered output changed.
+    void txOutputMeteringChanged(bool metered, const QString& unmeteredOutput);
 
 public slots:
     void updateMeters(float fwdPower, float swr, bool swrValid);

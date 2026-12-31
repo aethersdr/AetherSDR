@@ -125,6 +125,7 @@ public:
     void unregisterPanStream(quint32 streamId);
     void unregisterWfStream(quint32 streamId);
     void clearRegisteredStreams();
+    void retireDisplaySession();
     // The stream's next packet starts a new instance: no sequence error
     // against the previous instance's last count, and the log line's counts
     // and window start over. The unregister*() calls and clearRegisteredStreams()
@@ -138,16 +139,9 @@ public:
     // no longer is, i.e. a stream the radio was never told to free and still sends
     // (seen on older firmware, #268). Never-yet-registered ids are ignored
     // (registration lag).
-    struct OrphanStream {
-        quint32 streamId{0};
-        bool    waterfall{false};  // true = waterfall tile stream, false = FFT
-        quint64 packets{0};        // packets seen since the stream went orphan
-        qint64  ageMs{0};          // ms since the most recent orphan packet
-    };
-    QVector<OrphanStream> orphanStreams() const;
-    QVector<quint32>      registeredPanStreams() const;
-    QVector<quint32>      registeredWfStreams() const;
-    void                  resetOrphanStreams();   // clear the orphan tally
+    ReceiveDisplays registeredDisplays() const;
+    ReceiveStreamDiagnostics streamDiagnostics() const;
+    void resetOrphanStreams();   // clear the orphan tally
 
     // DAX stream routing
     QMetaObject::Connection subscribePcm(QObject* context, PcmSink sink) override;
@@ -291,6 +285,7 @@ private:
     // bursts / brief drain stalls don't overflow it and surface as false
     // sequence-loss (which the adaptive throttle would react to). Logs the
     // granted size — the kernel caps the request at net.core.rmem_max. (#3810)
+    void reloadReceivePreferences();
     void applyReceiveBufferSize();
     void applyDscpEf(const QHostAddress& destination, std::initializer_list<quint16> ports);
     void decodeFFT(const uchar* raw, int totalBytes, bool hasTrailer, quint32 streamId);
@@ -307,7 +302,7 @@ private:
     std::atomic<bool> m_plcEnabled{true};
 
     // VITA-49 receive-buffer (SO_RCVBUF) request + last kernel-granted size.
-    // m_desiredRcvBufBytes is seeded from NetworkSettings at init and updated by
+    // m_desiredRcvBufBytes is seeded at init and each bind, then updated by
     // setReceiveBufferSizeBytes(); applyReceiveBufferSize() requests it on bind.
     int m_desiredRcvBufBytes{4 * 1024 * 1024};
     std::atomic<int> m_grantedRcvBufBytes{0};
@@ -373,6 +368,7 @@ private:
     // errorCount/totalCount are cumulative while this entry is retained.
     // Category counters retain lifetime totals when entries are retired.
     // Sequencing restarts when the radio tears down and reuses a stream id.
+    void clearDisplaysLocked();
     void restartAllStreamSequences();
     struct StreamStats {
         int  lastSeq{-1};
@@ -419,7 +415,7 @@ private:
     QSet<quint32>   m_knownWfStreams;     // registered wf stream IDs
 
     // Stream ids that have EVER been registered this session (never pruned on
-    // unregister; cleared only on disconnect). The orphan detector keys off
+    // unregister; cleared at session end). The orphan detector keys off
     // these, not the live known-sets: a leaked stream is one we ONCE owned and
     // have since let go of but the radio keeps sending — which stays detectable
     // after the live set empties (e.g. `pan close all`), while a never-yet-
@@ -427,7 +423,7 @@ private:
     QSet<quint32>   m_everRegisteredPanStreams;   // (#3856)
     QSet<quint32>   m_everRegisteredWfStreams;
 
-    // Orphan (radio-side-leaked) display streams — see OrphanStream above (#3856).
+    // Orphan (radio-side-leaked) display streams — see streamDiagnostics() (#3856).
     // Guarded by m_streamMutex. Bounded to kMaxOrphanStreams to cap memory.
     struct OrphanRec { bool waterfall{false}; quint64 packets{0}; qint64 lastSeenMs{0}; };
     static constexpr int kMaxOrphanStreams = 32;

@@ -11,6 +11,7 @@
              to preserve and ASR (Copy Assist) has real words. No copyright. ~457 KB. -->
         <file alias="demo_voice.wav">demo_voice.wav</file>
         <file alias="dist.dx_community.json">dist.dx_community.json</file>
+        <file>satellites.json</file>
     </qresource>
     <!-- The radio agents installed from the Waveforms window: radio health
          (tools/radio-health, ~63 KB, pinned by RadioHealthPackage) and the
@@ -53,6 +54,11 @@
         <file alias="aethersdr-2027.json">themes/aethersdr-2027.json</file>
         <file alias="default-dark.json">themes/default-dark.json</file>
         <file alias="default-light.json">themes/default-light.json</file>
+    </qresource>
+    <!-- Passive amplifier presets: one entry per amplifier model, with the
+         provenance of its numbers (docs/user/docs/amplifiers.md). -->
+    <qresource prefix="/passiveamp">
+        <file alias="presets.json">passiveamp/presets.json</file>
     </qresource>
     <qresource prefix="/meterfaces">
         <file alias="analog-meter-themes-v1.json">meterfaces/analog-meter-themes-v1.json</file>
