@@ -121,6 +121,72 @@ public:
             check("startup silence at the clock origin pairs with the first record",
                   warnings.size() == 2 && hasRecoveryDuration());
         }
+        {
+            // The power reading, one confirmed step at a time.
+            using Setting = LpMeterConnection::Setting;
+            PollSink sink;
+            LpMeterConnection connection;
+            const auto steps = [&sink] { return sink.accepted.count(LpMeter::kPeakAvgCommand); };
+            connection.changeSetting(Setting::PowerReading, 2);
+            start(connection, sink);
+            connection.changeSetting(Setting::PowerReading, 2);
+            connection.pollTick();
+            check("no mode is asked for before the meter talks", steps() == 0);
+            record(connection, '1');
+            connection.changeSetting(Setting::PowerReading, 1);
+            connection.pollTick();
+            check("the mode it is in needs no step", steps() == 0);
+            connection.changeSetting(Setting::PowerReading, 0);
+            connection.pollTick();
+            connection.pollTick();
+            record(connection, '1');   // an answer from before the step
+            connection.pollTick();
+            check("a step waits for a reading that shows it", steps() == 1);
+            record(connection, '2');
+            connection.pollTick();
+            check("then the next one goes out", steps() == 2);
+            record(connection, '0');
+            connection.pollTick();
+            record(connection, '1');   // changed on the meter itself
+            connection.pollTick();
+            check("and it ends at the mode asked for", steps() == 2);
+            sink.accepted.clear();
+            connection.changeSetting(Setting::PowerReading, 2);
+            warnings.clear();
+            for (int i = 0; i < 14; ++i) {
+                connection.pollTick();
+                record(connection, '1');
+                connection.m_powerSteps.atMs -= 2000;   // a lost step
+            }
+            check("lost steps are repeated, but not forever",
+                  steps() == 6 && !connection.isChangingSetting()
+                  && containsWarning(QStringLiteral("did not follow command")));
+            sink.accepted.clear();
+            connection.changeSetting(Setting::PowerReading, 2);
+            connection.onTransportDown();
+            start(connection, sink);
+            record(connection, '1');
+            connection.pollTick();
+            check("nothing is left of it after a reconnect", steps() == 0);
+
+            // The SWR alarm and the screen.
+            sink.accepted.clear();
+            record(connection, '1', '4');
+            connection.changeSetting(Setting::SwrAlarm, 0);
+            for (const char alarm : {'4', '5', '0', '0'}) {
+                record(connection, '1', alarm);
+                connection.pollTick();
+            }
+            check("the alarm goes round to the set point asked for",
+                  sink.accepted.count(LpMeter::kAlarmCommand) == 2 && steps() == 0 && !connection.isChangingSetting());
+            record(connection, '1', '2', "0100.00");
+            connection.changeSetting(Setting::SwrAlarm, 0);
+            check("the alarm is left alone while there is power", !connection.isChangingSetting());
+            connection.showNextScreen();
+            connection.pollTick();
+            connection.pollTick();
+            check("a press shows one more screen", sink.accepted.count(LpMeter::kModeCommand) == 1);
+        }
         for (const qint64 result : {qint64{-1}, qint64{0}}) {
             PollSink sink;
             sink.result = result;
@@ -459,11 +525,12 @@ private:
         connection.m_dataWatchdog.stop();
     }
 
-    static void record(LpMeterConnection& connection)
+    static void record(LpMeterConnection& connection, char mode = '1', char alarm = '0',
+                       const char* watts = "0000.00")
     {
         // Captured idle record from lp100a_protocol_test; parser input only.
         connection.m_parser.feed(QByteArray(1, LpMeter::kRecordMarker)
-            + QByteArray("0000.00,046.3,088.5,0,NF0T  ,2,1,-2.3,1.00"));
+            + watts + ",046.3,088.5," + alarm + ",NF0T  ,2," + mode + QByteArray(",-2.3,1.00"));
         connection.m_dataWatchdog.stop();
     }
 

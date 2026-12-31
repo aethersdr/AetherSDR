@@ -16,6 +16,8 @@ static_assert(kDataTimeoutMs > LpMeter::PollGate::kMaxQuietMs + LpMeter::PollGat
 // Reconnect cadence, matching AcomConnection/SpeConnection: retry forever
 // until the meter returns or the operator disconnects.
 constexpr int kReconnectMs = 5000;
+// A step that no reading has shown after this long was lost.
+constexpr qint64 kStepShownMs = 1000;
 // How long the poll gate must hold one state before it is worth reporting.
 // Comfortably longer than the startup flap it exists to absorb.
 constexpr int kGateSettleMs = 1500;
@@ -512,6 +514,7 @@ void LpMeterConnection::onTransportDown()
     m_gateSettleTimer.stop();
     m_parser.reset();
     m_gate.reset();
+    forgetSettings();
     setDataFlowing(false);
     if (wasConnected) {
         qCDebug(lcTuner) << "LpMeterConnection: disconnected";
@@ -573,6 +576,15 @@ void LpMeterConnection::pollTick()
     if (!m_connected || (m_mode != Mode::Radio && !m_device)) { return; }
 
     const qint64 now = nowMs();
+    if (stepSetting(m_powerSteps, m_lastReading.peakHoldMode, now)
+        || stepSetting(m_alarmSteps, m_lastReading.alarmSetPoint, now)) {
+        return;
+    }
+    if (m_screensToGo > 0) {
+        --m_screensToGo;
+        writeCommand(LpMeter::kModeCommand);
+        return;
+    }
     const bool poll = m_gate.shouldPoll(now);
 
     // Report the gate's state only once it settles (m_gateSettleTimer). Restart only
@@ -593,11 +605,73 @@ void LpMeterConnection::pollTick()
 
 bool LpMeterConnection::writePoll()
 {
-    const QByteArray poll(1, LpMeter::kPollCommand);
+    return writeCommand(LpMeter::kPollCommand);
+}
+
+bool LpMeterConnection::writeCommand(char command)
+{
+    const QByteArray byte(1, command);
     if (m_mode == Mode::Radio) {
-        return m_radioHooks.write && m_radioHooks.write(m_lastRadioSerial, poll);
+        return m_radioHooks.write && m_radioHooks.write(m_lastRadioSerial, byte);
     }
-    return m_device && m_device->write(poll) == 1;
+    return m_device && m_device->write(byte) == 1;
+}
+
+void LpMeterConnection::changeSetting(Setting setting, int value)
+{
+    Steps& steps = setting == Setting::PowerReading ? m_powerSteps : m_alarmSteps;
+    if (!m_connected || !m_dataFlowing || value < 0 || value >= steps.count
+        || (setting == Setting::SwrAlarm && seesPower())) {
+        return;
+    }
+    // A step already on its way keeps its place: a second one now would count
+    // twice.
+    steps.wanted = value;
+    steps.sent = 0;
+}
+
+bool LpMeterConnection::isChangingSetting() const
+{
+    return m_powerSteps.wanted >= 0 || m_alarmSteps.wanted >= 0;
+}
+
+void LpMeterConnection::showNextScreen()
+{
+    if (m_connected && m_dataFlowing) {
+        ++m_screensToGo;
+    }
+}
+
+void LpMeterConnection::forgetSettings()
+{
+    m_powerSteps.wanted = m_powerSteps.before = -1;
+    m_alarmSteps.wanted = m_alarmSteps.before = -1;
+    m_screensToGo = 0;
+}
+
+bool LpMeterConnection::stepSetting(Steps& steps, int current, qint64 now)
+{
+    if (steps.wanted < 0 || !m_dataFlowing) { return false; }
+    if (steps.before == current && now - steps.atMs < kStepShownMs) {
+        return false;   // polls go on, one of them will show it
+    }
+    steps.before = -1;
+    if (current == steps.wanted) {
+        steps.wanted = -1;
+        return false;
+    }
+    // Every value once, and as many again for steps that were lost.
+    if (steps.sent >= 2 * steps.count) {
+        qCWarning(lcTuner) << "LpMeterConnection: the meter did not follow command" << steps.command;
+        steps.wanted = -1;
+        emit settingNotChanged();
+        return false;
+    }
+    ++steps.sent;
+    if (!writeCommand(steps.command)) { return false; }
+    steps.before = current;
+    steps.atMs = now;
+    return true;
 }
 
 void LpMeterConnection::onReading(const LpMeter::Reading& reading)

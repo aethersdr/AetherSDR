@@ -4,9 +4,7 @@
 
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
-#include <QMenu>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -175,11 +173,8 @@ LpMeterApplet::LpMeterApplet(QWidget* parent)
     vbox->addLayout(grid);
 
     // Power-range ceilings are a DISPLAY preference, not connection state, so
-    // they live in the applet's own context menu rather than the Peripherals
+    // they live in the applet's settings window rather than the Peripherals
     // tab — the split CrossNeedleMeterApplet already follows.
-    setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(this, &QWidget::customContextMenuRequested,
-            this, &LpMeterApplet::showContextMenu);
 
     m_labelTimer = new QTimer(this);
     m_labelTimer->setInterval(100);  // 10 Hz, matching the meter's own rate
@@ -390,46 +385,10 @@ void LpMeterApplet::refreshLabels()
     applyDimming();
 }
 
-void LpMeterApplet::showContextMenu(const QPoint& pos)
+void LpMeterApplet::chooseCeilings(const LpMeter::RangeCeilings& ceilings, int editedRange)
 {
-    QMenu menu(this);
-    auto* header = menu.addAction(tr("Power range full scale"));
-    header->setEnabled(false);
-    for (int i = 0; i < 3; ++i) {
-        QAction* a = menu.addAction(
-            tr("%1: %2 W…").arg(LpMeter::powerRangeName(i))
-                           .arg(m_ceilings.forRange(i), 0, 'f', 0));
-        connect(a, &QAction::triggered, this, [this, i]() { editCeiling(i); });
-    }
-    menu.addSeparator();
-    QAction* reset = menu.addAction(tr("Reset to defaults"));
-    connect(reset, &QAction::triggered, this, [this]() {
-        m_ceilings = LpMeter::RangeCeilings{};
-        emit ceilingsChanged(m_ceilings, -1);
-    });
-    menu.exec(mapToGlobal(pos));
-}
-
-void LpMeterApplet::editCeiling(int rangeIndex)
-{
-    bool ok = false;
-    const double current = m_ceilings.forRange(rangeIndex);
-    const double value = QInputDialog::getDouble(
-        this, tr("Power range full scale"),
-        tr("Full scale for the meter's %1 range, in watts.\n\n"
-           "The LP-100A reports which range it is using but never how many "
-           "watts that range covers, so this must match the value configured "
-           "on the meter itself.")
-            .arg(LpMeter::powerRangeName(rangeIndex)),
-        current, 1.0, 10000.0, 0, &ok);
-    if (!ok) { return; }
-    switch (rangeIndex) {
-        case 0: m_ceilings.highW = value; break;
-        case 1: m_ceilings.midW = value; break;
-        case 2: m_ceilings.lowW = value; break;
-        default: return;
-    }
-    emit ceilingsChanged(m_ceilings, rangeIndex);
+    m_ceilings = ceilings;
+    emit ceilingsChanged(m_ceilings, editedRange);
 }
 
 }  // namespace AetherSDR

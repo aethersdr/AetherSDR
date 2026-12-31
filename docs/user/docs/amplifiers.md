@@ -729,8 +729,7 @@ ways:
 meter for a reading. In Radio USB mode the radio sends each reading to every
 program connected to it, so a longer interval means less traffic for them.
 
-The **LP-100A Meter** applet is in the **Metering** category and is
-**read-only**: it does not change the meter's range, mode or alarm.
+The **LP-100A Meter** applet is in the **Metering** category.
 
 - **Power** and **SWR** gauges, plus dBm, return loss, impedance (Z), phase
   and the meter's power range.
@@ -740,8 +739,24 @@ The **LP-100A Meter** applet is in the **Metering** category and is
   `OFFLINE`. In both built-in themes, `LIVE` and `SHARED` use the green
   checked toggle colors, `NO DATA` uses the amber ones, and every pill state
   has at least 4.5:1 contrast against its background.
-- The meter reports which range it is on but not its full-scale value. Right
-  click the applet to set each range's full scale, or **Reset to defaults**.
+
+The gear in the applet's title bar opens **LP-100A Settings**. The first three
+change the meter itself, over the cable:
+
+- **Power reading:** which power figure the meter sends. **Average** is for
+  steady signals. **Peak** holds the highest peak for the time set on the
+  meter. **Fast (Tune)** holds peaks for only a quarter second, so the gauge
+  moves with your voice.
+- **SWR alarm:** the SWR that trips the meter's alarm. **User** is the value
+  set on the meter. The meter steps through the other settings on its way,
+  including **Off**, so it can't be changed while you transmit.
+- **Meter screen:** **Next screen** does the same as the meter's Mode button.
+  The meter doesn't report which screen it shows.
+- **Power gauge full scale:** the meter reports which range it is on but not
+  its full-scale value. Set each range to match the meter.
+
+A mark moves when the meter reports the change. Everything else, such as the
+peak hold time and the call sign, can only be set on the meter.
 
 ## Using the LP-500 or LP-700 station monitor
 

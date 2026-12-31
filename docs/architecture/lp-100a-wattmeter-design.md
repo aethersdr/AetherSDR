@@ -76,7 +76,7 @@ except `P` is an increment with no absolute-set form and no acknowledgement**:
 |---|---|
 | `P` | Poll for one reading |
 | `A` | Increment SWR alarm set point |
-| `M` | Increment mode / power range |
+| `M` | Next screen, like the Mode button; no field reports it |
 | `F` | Cycle Peak / Avg / Tune |
 
 The meter **never pushes**. It answers `P` and nothing else — the single
@@ -148,7 +148,7 @@ possible.
 | Tier | In v1? | Rationale |
 |---|---|---|
 | Poll + full decode | Yes | Read-only, no risk. |
-| Alarm / range / peak-avg cycling (`A`/`M`/`F`) | **No** | Deferred deliberately. |
+| Peak-avg, alarm and screen (`F`/`A`/`M`) | Added later | In the settings window. Each `F` and `A` step is confirmed by a reading. |
 
 Every write command is a **blind increment with no acknowledgement**, so a UI
 built on them must never display a commanded state — only what the *next poll*

@@ -70,6 +70,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "LpMeterSettingsDialog.h"
 #include "Lp500MeterApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
@@ -8627,11 +8628,14 @@ void MainWindow::wireMeters()
             [this](bool flowing) {
         m_appletPanel->lpMeterApplet()->setDataFlowing(flowing);
     });
+    connect(m_appletPanel->lpMeterSettingsButton(), &QPushButton::clicked, this, [this]() {
+        LpMeterSettingsDialog::open(&m_lpMeterConn, m_appletPanel->lpMeterApplet(), this);
+    });
     // Power-range full scale is a display preference owned by the applet, so
     // the applet is where it is edited; the connection only consumes it.
     connect(m_appletPanel->lpMeterApplet(), &LpMeterApplet::ceilingsChanged, this,
             [this](const AetherSDR::LpMeter::RangeCeilings& c, int editedRange) {
-        // From the context menu, so it is authoritative and overrides an
+        // From the settings window, so it is authoritative and overrides an
         // auto-expanded ceiling -- see RangeTracker::CeilingSource.
         m_lpMeterConn.setRangeCeilings(
             c, AetherSDR::LpMeter::RangeTracker::CeilingSource::OperatorEdit,

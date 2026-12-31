@@ -8366,6 +8366,23 @@ add_test(NAME antenna_genius_setup_test COMMAND antenna_genius_setup_test)
 set_tests_properties(antenna_genius_setup_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
+# LP-100A settings window against an in-memory meter. Binds no port or socket.
+add_executable(lp100a_settings_dialog_test
+    tests/lp100a_settings_dialog_test.cpp
+    src/gui/LpMeterApplet.cpp
+    src/gui/LpMeterSettingsDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>)
+target_include_directories(lp100a_settings_dialog_test PRIVATE src tests)
+target_link_libraries(lp100a_settings_dialog_test PRIVATE
+    aetherdesktop_support Qt6::Widgets)
+set_target_properties(lp100a_settings_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp100a_settings_dialog_test COMMAND lp100a_settings_dialog_test)
+set_tests_properties(lp100a_settings_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 # Tuner Genius XL setup window against an in-memory tuner behind the
 # connection's command writer. Binds no socket.
 add_executable(tuner_genius_setup_test
