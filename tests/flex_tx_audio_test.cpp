@@ -131,7 +131,7 @@ void daxDelivery()
         exact &= header(f.packets[i], kDax, 0x03e3, i % 16)
             && f.packets[i].mid(28) == sample.repeated(128);
     }
-    check(exact, "external PTT, split input and sequence wrap preserve every stereo frame");
+    check(exact, "authorized TCI audio with radio TX readback preserves split input and sequence wrap");
     f.packets.clear();
     f.audio.feedTciTxAudio(stereo, context);
     f.grant.revoke();
@@ -289,6 +289,32 @@ void captureReadiness()
           "both readers observe immediate revocation before a replacement is delivered");
 }
 
+void bridgeRequiresLocalContext()
+{
+    Fixture f;
+    f.audio.setDaxTxMode(true);
+    f.audio.setDaxTxUseRadioRoute(true);
+    f.audio.setRadioTransmitting(true, false);
+    const QByteArray block(128 * 8, '\0');
+    f.audio.feedDaxBridgeTxAudio(block, {});
+    f.flush();
+    const auto feed = f.audio.daxTxFeedDiagnostics();
+    check(f.packets.isEmpty() && feed.value(QStringLiteral("last_drop")).toString() == QStringLiteral("no_tx_context"),
+          "radio TX readback and DAX selection alone do not grant a bridge producer intent");
+
+    const auto actor = f.coordinator.registerActor({true, 0});
+    const auto op = f.coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const auto context = f.coordinator.mediaContext(f.producer, op);
+    f.audio.feedDaxBridgeTxAudio(block, context);
+    f.flush();
+    check(f.packets.size() == 1 && header(f.packets.first(), kDax, 0x0123, 0),
+          "the same DAX bridge block reaches the writer with a live local operation");
+    (void)f.coordinator.cancel(actor, op);
+    f.audio.feedDaxBridgeTxAudio(block, context);
+    f.flush();
+    check(f.packets.size() == 1, "continuing radio TX cannot keep cancelled DAX media alive");
+}
+
 void refusedDaxPackets()
 {
     Fixture f;
@@ -394,6 +420,7 @@ int main(int argc, char** argv)
     sharedPacketCount();
     microphoneOwnership();
     captureReadiness();
+    bridgeRequiresLocalContext();
     refusedDaxPackets();
     encoderContinuity();
     microphoneDelivery();
