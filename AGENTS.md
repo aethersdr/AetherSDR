@@ -399,8 +399,11 @@ and PRs by people with write access, the maintainers' Macs can start building
 without waiting for a runner shortage (`macos-backup.yml`). On PRs, `check-macos`
 checks the `macOS backup` status once at startup. If it verifies a successful
 backup run, it exits early with success. Otherwise it runs the full build and
-tests. If GitHub never assigns a runner, `macos-gate` can pass even when the
-backup build failed.
+tests. If the backup run passes while `check-macos` still waits for a hosted Mac
+and the PR's other CI jobs are done, the maintainers' controller cancels the run
+and `macos-runner` runs again: it sends `check-macos` to Linux, where it accepts
+the verified pass and succeeds in seconds. If GitHub never assigns a runner,
+`macos-gate` can pass even when the backup build failed.
 
 Signed commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI

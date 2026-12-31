@@ -2,6 +2,7 @@
 
 #include "core/ThemeManager.h"
 
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPointF>
 #include <QPolygonF>
@@ -40,6 +41,7 @@ constexpr double kMinorTick = 2.5;
 constexpr double kNumberGap = 10.5;         // arc to the centre of its numbers
 constexpr int kNumberPixels = 9;
 constexpr int kReadoutPixels = 12;
+constexpr QRectF kReadoutRow(5.0, 3.0, 270.0, 16.0);
 
 constexpr double kSubduedOpacity = 0.55;
 constexpr double kSubduedOnLightOpacity = 0.65;
@@ -145,11 +147,29 @@ void rowName(QPainter& p, double radius, const QString& name, const QColor& colo
                Qt::AlignRight | Qt::AlignVCenter, name);
 }
 
+double designScale(const QSizeF& size)
+{
+    return std::min(size.width() / kFace.width(), size.height() / kFace.height());
+}
+
+QPointF designOrigin(const QSizeF& size)
+{
+    const double scale = designScale(size);
+    return QPointF((size.width() - kFace.width() * scale) / 2.0,
+                   (size.height() - kFace.height() * scale) / 2.0);
+}
+
+QFont readoutFont(QFont font)
+{
+    font.setPixelSize(kReadoutPixels);
+    font.setBold(true);
+    return font;
+}
+
 void fitDesign(QPainter& p, const QSizeF& size)
 {
-    const double scale = std::min(size.width() / kFace.width(), size.height() / kFace.height());
-    p.translate((size.width() - kFace.width() * scale) / 2.0,
-                (size.height() - kFace.height() * scale) / 2.0);
+    const double scale = designScale(size);
+    p.translate(designOrigin(size));
     p.scale(scale, scale);
     QFont font = p.font();
     font.setPixelSize(kNumberPixels);
@@ -409,25 +429,45 @@ void MultiScaleMeterFace::drawPeakLine(QPainter& painter, const QSizeF& size, co
 }
 
 void MultiScaleMeterFace::drawReadout(QPainter& painter, const QSizeF& size, const State& state,
-                                      const QString& left, const QString& right)
+                                      const QString& left, const QString& right,
+                                      const QString& leftMark)
 {
     painter.save();
     fitDesign(painter, size);
-    QFont font = painter.font();
-    font.setPixelSize(kReadoutPixels);
-    font.setBold(true);
+    const QFont font = readoutFont(painter.font());
     painter.setFont(font);
+    State corner = state;
+    corner.lightFace = state.lightFace && !state.darkCorners;
     if (state.transmitting && state.allNeedles) {
-        State corner = state;
-        corner.lightFace = state.lightFace && !state.darkCorners;
         painter.setPen(needleColor(state.active, corner));
     } else {
         painter.setPen(token("ink", state));
     }
-    const QRectF row(5.0, 3.0, kFace.width() - 10.0, 16.0);
-    painter.drawText(row, Qt::AlignLeft | Qt::AlignVCenter, left);
-    painter.drawText(row, Qt::AlignRight | Qt::AlignVCenter, right);
+    painter.drawText(kReadoutRow, Qt::AlignLeft | Qt::AlignVCenter, left);
+    painter.drawText(kReadoutRow, Qt::AlignRight | Qt::AlignVCenter, right);
+    if (!leftMark.isEmpty()) {
+        const QFontMetricsF metrics(font);
+        const double x = metrics.horizontalAdvance(left + QLatin1Char(' '));
+        painter.setPen(state.allNeedles ? needleColor(Scale::Power, corner) : token("ink", state));
+        painter.drawText(kReadoutRow.adjusted(x, 0.0, 0.0, 0.0), Qt::AlignLeft | Qt::AlignVCenter,
+                         leftMark);
+    }
     painter.restore();
+}
+
+MultiScaleMeterFace::ReadoutText MultiScaleMeterFace::readoutText(
+    const QFont& base, const QSizeF& size, bool right, const QString& before, const QString& text)
+{
+    ReadoutText out;
+    out.font = readoutFont(base);
+    out.scale = designScale(size);
+    const QFontMetricsF metrics(out.font);
+    const double width = metrics.horizontalAdvance(text);
+    const double x = right ? kReadoutRow.right() - width
+                           : kReadoutRow.left() + metrics.horizontalAdvance(before + QLatin1Char(' '));
+    const QRectF design(x, kReadoutRow.center().y() - metrics.height() / 2.0, width, metrics.height());
+    out.box = QRectF(designOrigin(size) + design.topLeft() * out.scale, design.size() * out.scale);
+    return out;
 }
 
 } // namespace AetherSDR

@@ -3649,7 +3649,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_passiveAmpModel);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4465,6 +4465,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
     m_lp500Conn.disconnect();
+    // The ACOM may also sit behind a shared ser2net proxy (#8300).
+    m_acomConn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
