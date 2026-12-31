@@ -283,7 +283,8 @@ bool gridOk(const QString& g)
 
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
-                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty)
+                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty,
+                                 Ft8AlertPlayer* alertPlayer)
     : CanonWindow(QStringLiteral("FT8/FT4 Settings"), parent)
     , m_result(current)
     , m_original(current)
@@ -292,6 +293,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     , m_dxcc(dxcc)
     , m_lotw(lotw)
     , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
+    , m_alertPlayer(alertPlayer)
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     setAccessibleName(tr("FT8/FT4 Settings"));
@@ -1228,7 +1230,8 @@ QWidget* Ft8ConfigDialog::buildAlertsPage()
                          "and worked-before status\" on the Decode Lists page, and look at the same worked-before facts as "
                          "the Colors page. One alert at most is played per decode stage: the most important "
                          "category that applies (My Call, Wanted, then DXCC, continent, CQ zone, ITU zone, "
-                         "grid and CQ). A station on the Ignore List is silent, except for My Call.")));
+                         "grid and CQ). A decode that a filter hides is silent, and so is a station on the Ignore "
+                         "List, except for My Call.")));
 
     QVBoxLayout* cv = nullptr;
     QGroupBox* controls = makeGroup(tr("Controls"), &cv);

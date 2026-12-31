@@ -21,11 +21,15 @@ public:
     ~Ft8AlertPlayer() override;
 
     // A category key, or "test". A tone still playing is cut off. False when the key is
-    // unknown or there is no usable output (the reason is in `error`).
+    // unknown, the radio transmits or there is no usable output (the reason is in `error`).
     bool play(const QString& key, QString* error = nullptr);
     void stop();
+    // While the radio transmits nothing plays, and a tone that is playing is cut off: if the default
+    // output were routed to the radio (the hazard WSJT-X's Alerts page warns about), it would go on the air.
+    void setTransmitting(bool on);
 
 private:
+    bool m_transmitting{false};
     QAudioSink* m_sink{nullptr};
     QBuffer* m_buffer{nullptr};
     QByteArray m_data;

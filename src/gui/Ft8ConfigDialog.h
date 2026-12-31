@@ -44,10 +44,11 @@ public:
     // and Fetch Now buttons; without them those two are disabled.
     // `cty` (optional; else the one of `dxcc`) is the country list behind the
     // Filters page's "Country names..." and its "matches N entities".
+    // `alertPlayer` (optional) plays the Alerts page's Test: the window's, which is silent while transmitting.
     Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                     const QString& gpsGrid, QWidget* parent = nullptr,
                     DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
-                    const CtyDatParser* cty = nullptr);
+                    const CtyDatParser* cty = nullptr, Ft8AlertPlayer* alertPlayer = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8ToolConfig config() const { return m_result; }
@@ -179,7 +180,7 @@ private:
     QLineEdit* m_alertWanted{nullptr};
     QPushButton* m_alertsTest{nullptr};
     QLabel* m_alertsError{nullptr};
-    Ft8AlertPlayer* m_alertPlayer{nullptr};         // made by the first Test
+    Ft8AlertPlayer* m_alertPlayer{nullptr};         // the window's, else made by the first Test
     // Frequencies
     QComboBox* m_freqFilter{nullptr};
     QTableWidget* m_freqTable{nullptr};

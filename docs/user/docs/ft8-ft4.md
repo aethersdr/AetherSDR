@@ -55,7 +55,7 @@ The window decodes whenever it is open, and stops when you close it.
 
 ### Colors
 
-Decodes are colored by rules: messages to you, new DXCC entities, continents, zones, grids and calls, LoTW users and CQs. The first rule that applies, in the order on the **Colors** page of the settings, gives a decode its color in the lists, on the waterfall and on the map. Hold the pointer over a decode to see which rule applied. You can turn rules on and off, reorder them and change their colors.
+Decodes are colored by rules: messages to you, new DXCC entities, continents, zones, grids and calls, LoTW users and CQs. The first rule that applies, in the order on the **Colors** page of the settings, gives a decode its color in the lists, on the waterfall and on the map. Hold the pointer over a decode, its waterfall label or its station on the map to see which rule applied. You can turn rules on and off, reorder them and change their colors.
 
 "New" is judged by the ADIF log chosen in **SpotHub → Display**, the one the spot colors use. Without a log, everything is new. A change of the rules or the log applies to decodes from then on; lines already shown keep their colors.
 
@@ -68,11 +68,11 @@ To color LoTW users, the window downloads the ARRL's public list of LoTW users o
 - **CQ/73** above **Band activity** shows only CQs, and sign-offs while **Highlight also messages with 73 or RR73** is on.
 - The **Filters** page of the settings hides decodes by text, callsign, country, continent or what you have worked, and holds lists of what to always show. **Bypass** switches these filters off for a moment.
 - **RX/QSO** ignores the filters, except the three text lists.
-- `ALL.TXT` keeps every decode, whatever the filters hide.
+- `ALL.TXT` keeps the decodes these filters hide. As in WSJT-X, it leaves out those judged false: a few unusual message forms below -12 dB, and more with **Reduce false decodes** on.
 
 ### Alerts
 
-The **Alerts** page of the settings plays a short tone on the computer's default audio output, for example when someone calls you or a new DXCC entity appears. Alerts are off by default and never sound while the radio transmits.
+The **Alerts** page of the settings plays a short tone on the computer's default audio output, for example when someone calls you or a new DXCC entity appears. Alerts are off by default and never sound while the radio transmits. A decode that a filter hides is silent, except a message to your call that **RX/QSO** still shows.
 
 ### What isn't decoded
 

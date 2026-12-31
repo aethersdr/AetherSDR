@@ -268,21 +268,22 @@ QColor Ft8WaterfallWidget::labelColor(const QColor& ruleColor)
 }
 
 void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
-                                  const QColor& color)
+                                  const QColor& color, const QString& rule)
 {
     if (call.isEmpty()) return;
     for (Label& l : m_labels) {
         if (l.slotStartMs == slotStartMs && l.call == call) {
             if (kind != LabelKind::Other) {
                 l.kind = kind;
-                if (color.isValid()) l.color = color;
+                if (color.isValid()) { l.color = color; l.rule = rule; }
             } else if (!l.color.isValid()) {
                 l.color = color;
+                l.rule = rule;
             }
             return;
         }
     }
-    m_labels.push_back({slotStartMs, hz, snr, call, kind, color});
+    m_labels.push_back({slotStartMs, hz, snr, call, kind, color, rule});
     const qint64 oldest = msForShown(qint64(m_rows) * kRowMs) - kMaxSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
@@ -480,7 +481,8 @@ bool Ft8WaterfallWidget::event(QEvent* event)
     QStringList lines;
     for (const Label& l : m_labels)
         if (labelShown(l.kind) && l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + signalHz + 4)
-            lines << QStringLiteral("%1  %2 dB  %3 Hz").arg(l.call).arg(l.snr).arg(l.hz);
+            lines << QStringLiteral("%1  %2 dB  %3 Hz").arg(l.call).arg(l.snr).arg(l.hz)
+                         + (l.rule.isEmpty() ? QString() : QStringLiteral("  ") + l.rule);
     if (lines.isEmpty()) QToolTip::hideText();
     else QToolTip::showText(help->globalPos(), lines.join(QLatin1Char('\n')), this);
     return true;

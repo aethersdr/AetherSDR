@@ -226,6 +226,7 @@ Ft8ReceiveModel::Ft8ReceiveModel(RadioModel& radio, std::unique_ptr<Ft8Decoder> 
     m->decoder = decoder ? std::move(decoder) : std::make_unique<Ft8Jt9Decoder>();
     qRegisterMetaType<Ft8Decode>();
     Impl& d = *m;
+    connect(&radio.transmitModel(), &TransmitModel::transmittingChanged, this, &Ft8ReceiveModel::transmittingChanged);
     d.audio = std::make_unique<DecoderAudioModel>(radio, DecoderAudioModel::Consumer::Ft8);
     connect(d.audio.get(), &DecoderAudioModel::pcmReady, this, &Ft8ReceiveModel::onPcm);
     connect(d.audio.get(), &DecoderAudioModel::sourceReset, this, [this] {

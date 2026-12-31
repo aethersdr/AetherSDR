@@ -33,8 +33,18 @@ void Ft8AlertPlayer::stop()
     m_buffer = nullptr;
 }
 
+void Ft8AlertPlayer::setTransmitting(bool on)
+{
+    m_transmitting = on;
+    if (on) stop();
+}
+
 bool Ft8AlertPlayer::play(const QString& key, QString* error)
 {
+    if (m_transmitting) {
+        if (error) *error = tr("No tone while the radio transmits");
+        return false;
+    }
     const QByteArray pcm = Ft8AlertTones::pcm(key);
     if (pcm.isEmpty()) {
         if (error) *error = tr("No alert tone for \"%1\"").arg(key);

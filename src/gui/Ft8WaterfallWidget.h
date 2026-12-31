@@ -40,8 +40,9 @@ public:
     // audio offset (the lowest tone; an FT8 signal is 50 Hz wide). `kind` only
     // decides which labels the filter keeps and their order; the label is drawn
     // in `color` (the highlight classifier's), or in the plain color if invalid.
+    // `color` and `rule` (its name, for the tooltip) are the highlight rule's; both empty without one.
     void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
-                  const QColor& color = QColor());
+                  const QColor& color = QColor(), const QString& rule = QString());
     // A label's color: the rule's, made readable on the label's box; with no rule, the decode tables' text color
     // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here.
     static QColor labelColor(const QColor& ruleColor);
@@ -125,6 +126,7 @@ private:
         QString call;
         LabelKind kind;
         QColor color;
+        QString rule;
     };
     std::deque<Label> m_labels;
     bool m_pausePending = false;       // a line was left out for a transmission

@@ -644,6 +644,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         showWarning(tr("Replay finished: %1 file(s), %2 decode(s)").arg(files).arg(decodes));
     });
     m_alertPlayer = new Ft8AlertPlayer(this);
+    m_alertPlayer->setTransmitting(m_model->isTransmitting());
+    connect(m_model, &Ft8ReceiveModel::transmittingChanged, m_alertPlayer, &Ft8AlertPlayer::setTransmitting);
     connect(m_model, &Ft8ReceiveModel::stageFinished, this, [this] { playAlert(m_alertGate.finish()); });
     connect(m_model, &Ft8ReceiveModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
         // Paused while transmitting: what comes back then is our own signal. WSJT-X's waterfall
@@ -989,7 +991,8 @@ void Ft8Window::applyMyGrid()
 
 void Ft8Window::openSettings()
 {
-    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw);
+    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw,
+                        nullptr, m_alertPlayer);
     if (dlg.exec() != QDialog::Accepted) return;
     const Ft8ToolConfig cfg = dlg.config();
     cfg.save();
@@ -1552,13 +1555,15 @@ void Ft8Window::refreshMap()
         mk.lat = it->lat;
         mk.lon = it->lon;
         mk.label = mapCfg.labels ? it.key() : QString();   // the tooltip still names it
-        mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
+        const QString rule = it->priority == Station::kNoRule ? QString() : Ft8ToolConfig::Highlight::ruleName(it->rule);
+        mk.tooltip = QStringLiteral("%1  %2 dB").arg(it.key()).arg(it->snr)
+                     + (rule.isEmpty() ? QString() : QStringLiteral("  ") + rule) + QLatin1Char('\n') + it->lastMessage;
         mk.color = mapMarkerColor(it->color);
         if (it->priority == Station::kNoRule) {
             anyOther = true;
         } else if (!seen.contains(it->rule)) {
             seen.append(it->rule);
-            legend.append({Ft8ToolConfig::Highlight::ruleName(it->rule), mk.color});
+            legend.append({rule, mk.color});
         }
         mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
         if (mk.pathEnabled) {
@@ -1736,10 +1741,13 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
             updateRxSubtitle();
         }
     }
-    if (hide) return;   // not on the waterfall or the map either
+    // A hidden decode is silent, but not a call to me that the Rx Frequency pane shows.
     const Ft8ToolConfig& cfg = m_model->config();
-    playAlert(m_alertGate.offer(d.slotStartMs, d.stage,
-                                Ft8Alerts::category(d.message, cfg.alerts, cfg.highlight, highlightContext(d))));
+    const QString category = Ft8Alerts::category(d.message, cfg.alerts, cfg.highlight, highlightContext(d));
+    if (!hide || (category == QLatin1String("myCall") && !listDropped(d))) {
+        playAlert(m_alertGate.offer(d.slotStartMs, d.stage, category));
+    }
+    if (hide) return;   // not on the waterfall or the map either
     noteDecode(d, msg, hl, toMe);
 }
 
@@ -1751,7 +1759,8 @@ void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8H
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
                                                         : Ft8WaterfallWidget::LabelKind::Other;
     m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind,
-                          hl.color.isEmpty() ? QColor() : QColor(hl.color));
+                          hl.color.isEmpty() ? QColor() : QColor(hl.color),
+                          hl.matched ? Ft8ToolConfig::Highlight::ruleName(hl.key) : QString());
 
     // The map: a station is placed by the grid it sent, now or earlier (the cache keeps it after the station ages off).
     double lat = 0, lon = 0;
@@ -2013,9 +2022,7 @@ Ft8Highlight Ft8Window::highlightFor(const Ft8Decode& d) const
 void Ft8Window::playAlert(const QString& category)
 {
     if (category.isEmpty()) return;
-    // Never while transmitting: if the default output were routed to the radio
-    // (the hazard WSJT-X's Alerts page warns about), a tone would go on the air.
-    if (m_model->isTransmitting()) return;
+    if (m_model->isTransmitting()) return;   // the player would refuse, which is no error here
     QString error;
     if (!m_alertPlayer->play(category, &error)) showWarning(error);
 }
