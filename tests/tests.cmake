@@ -13844,6 +13844,12 @@ target_include_directories(esc_autopilot_test PRIVATE src tests)
 target_link_libraries(esc_autopilot_test PRIVATE aethercore Qt6::Core)
 add_test(NAME esc_autopilot_test COMMAND esc_autopilot_test)
 
+# Auto ESC on a radio: what it borrows, sets, leaves alone and gives back (#8354).
+add_executable(diversity_model_test tests/diversity_model_test.cpp)
+target_include_directories(diversity_model_test PRIVATE src tests)
+target_link_libraries(diversity_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME diversity_model_test COMMAND diversity_model_test)
+
 # The two antennas' IQ side by side, by the radio's time stamps (#8354).
 add_executable(diversity_iq_pair_test tests/diversity_iq_pair_test.cpp)
 target_link_libraries(diversity_iq_pair_test PRIVATE aethercore Qt6::Core Qt6::Test)

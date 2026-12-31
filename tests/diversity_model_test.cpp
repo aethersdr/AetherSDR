@@ -1,0 +1,302 @@
+// Auto ESC on a radio (#8354): what it borrows, sets, leaves alone and gives
+// back. The radio is made up: it combines two antennas as a FLEX-8600 does.
+
+#include "FlexSetupStatusTestSupport.h"
+#include "IqStatusFixture.h"
+#include "PanControlTestFixture.h"
+#include "TestSettingsProfile.h"
+#include "models/DaxIqModel.h"
+#include "models/DiversityModel.h"
+#include "models/MeterModel.h"
+#include "models/SliceModel.h"
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include <cmath>
+#include <complex>
+#include <numbers>
+#include <random>
+
+using namespace AetherSDR;
+using Activity = DiversityModel::Activity;
+using Cplx = std::complex<double>;
+
+namespace {
+const QString kPan = QStringLiteral("0x40000000");
+const QString kHidden = QStringLiteral("0x40000001");
+constexpr int kRate = 48000;
+constexpr double kPi = std::numbers::pi;
+
+struct Radio : PanControlFixture {
+    DiversityModel model{radio};
+    std::mt19937 rng{3};
+    double t{0.0};
+    double offset{2.0};
+    double meter{0.0};
+
+    explicit Radio(bool licensed = true)
+    {
+        backend->setDaxTxClientHandleProviderForTest([] { return 0x71u; });
+        backend->setAudioCommandSinkForTest([this](const QString& command, FlexBackend::CommandReply reply,
+                                                   const AudioControlGuard& guard) {
+            if (!guard.permits()) { return false; }
+            backend->writes.push_back({command, [reply](const RadioControlReply& result) {
+                if (reply) { reply(result.code, result.message); }
+            }});
+            return true;
+        });
+        FlexSetupStatusTestPeer::deliver(radio, QStringLiteral("license feature"),
+            {{"name", "div_esc"}, {"enabled", licensed ? "1" : "0"}});
+        publish(kPan, QStringLiteral("0x42000000"));
+        status(QStringLiteral("display pan %1").arg(kPan), {{"center", "7.2"}, {"rxant", "ANT1"}});
+        slice(0, true);
+        slice(3, false);
+        model.setSliceSource([this] { return radio.slice(0); });
+        clear();
+    }
+    void slice(int id, bool parent)
+    {
+        status(QStringLiteral("slice %1").arg(id),
+               {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", kPan}, {"RF_frequency", "7.200000"},
+                {"mode", "USB"}, {"filter_lo", "300"}, {"filter_hi", "2700"}, {"rfgain", "8"},
+                {"rxant", parent ? "ANT1" : "ANT2"}, {"diversity", "1"},
+                {"diversity_parent", parent ? "1" : "0"}, {"diversity_child", parent ? "0" : "1"},
+                {"tx", parent ? "1" : "0"}, {"active", parent ? "1" : "0"},
+                {"esc", "0"}, {"esc_gain", "0.5"}, {"esc_phase_shift", "1.0"}});
+    }
+    SliceModel* parent() { return radio.slice(0); }
+    void accept(const QString& start, const QString& body = {})
+    {
+        const QStringList all = backend->commands();
+        for (qsizetype i = all.size() - 1; i >= 0; --i) {
+            if (all[i].startsWith(start)) {
+                backend->answer(static_cast<size_t>(i), {RadioControlReply::Kind::Accepted, 0, body});
+                return;
+            }
+        }
+        QFAIL(qPrintable(start + " was not sent: " + all.join(" / ")));
+    }
+    bool sent(const QString& part) { return !backend->commands().filter(part).isEmpty(); }
+    void stream(int channel, quint32 id, const QString& pan)
+    {
+        radio.daxIqModel().applyStreamDelta(iqStatus(id, {{"daxiq_channel", QString::number(channel)},
+            {"daxiq_rate", QString::number(kRate)}, {"pan", pan}}));
+    }
+    void lend()
+    {
+        model.setOn(true);
+        QVERIFY2(model.isOn(), qPrintable(model.lastNote()));
+        accept(QStringLiteral("stream create type=dax_iq daxiq_channel=4"), QStringLiteral("0x20000000"));
+        stream(4, 0x20000000, kPan);
+        status(QStringLiteral("display pan %1").arg(kHidden), {{"client_handle", "0x71"}, {"center", "7.2"}});
+        accept(QStringLiteral("display panafall create"), kHidden + QStringLiteral(",0x42000001"));
+        for (const char* set : {"rxant=ANT2", "center=", "rfgain=8", "fps=", "daxiq_channel=3"}) {
+            accept(QStringLiteral("display pan set %1 %2").arg(kHidden, QLatin1String(set)));
+        }
+        accept(QStringLiteral("stream create type=dax_iq daxiq_channel=3"), QStringLiteral("0x20000001"));
+        stream(3, 0x20000001, kHidden);
+        QTest::qWait(350);  // until both are taken to be where they were sent
+    }
+    // Both antennas and the meter, a tenth of a second at a time.
+    void play(double seconds)
+    {
+        std::normal_distribution<double> gauss;
+        const int n = kRate / 10;
+        for (int p = 0; p < static_cast<int>(std::lround(seconds * 10)); ++p) {
+            QVector<float> a(2 * n), b(2 * n);
+            const Cplx w = std::polar<double>(parent()->escGain(), offset - parent()->escPhaseShift());
+            const double talk = 0.5 + 0.5 * std::abs(std::sin(4.3 * t));
+            double power = 0.0;
+            for (int i = 0; i < n; ++i) {
+                const double at = t + static_cast<double>(i) / kRate;
+                Cplx wanted, near, bad;
+                for (int k = 0; k < 6; ++k) {
+                    wanted += std::polar(0.02 * talk, 2 * kPi * (400.0 + 371.0 * k) * at + k * k);
+                    near += std::polar(0.2, 2 * kPi * (3400.0 + 363.0 * k) * at + 2.0 * k * k);
+                    bad += std::polar(0.01, 2 * kPi * (430.0 + 357.0 * k) * at + 3.0 * k * k);
+                }
+                if (std::fmod(at, 0.7) < 0.25) { wanted = 0.0; }
+                if (std::fmod(at, 0.9) < 0.2) { near = bad = 0.0; }
+                const Cplx x = wanted + near + bad + 1e-3 * Cplx(gauss(rng), gauss(rng));
+                const Cplx y = 0.8 * wanted + Cplx(0.0, 0.7) * (near + bad) + 1e-3 * Cplx(gauss(rng), gauss(rng));
+                a[2 * i] = float(x.real()); a[2 * i + 1] = float(x.imag());
+                b[2 * i] = float(y.real()); b[2 * i + 1] = float(y.imag());
+                power += std::norm(wanted * (1.0 + 0.8 * w) + bad * (1.0 + w * Cplx(0.0, 0.7)));
+            }
+            const qint64 ns = 1'800'000'000'000'000'000 + static_cast<qint64>(std::llround(t * 1e9));
+            t += 0.1;
+            emit radio.daxIqModel().iqSamplesReady(4, a, kRate, ns);
+            emit radio.daxIqModel().iqSamplesReady(3, b, kRate, ns);
+            emit radio.meterModel().escLevelChanged(0, float(10.0 * std::log10(power / n + 1e-9)));
+            QTest::qWait(12);
+        }
+    }
+    bool until(Activity wanted, double seconds)
+    {
+        for (int i = 0; i < seconds * 5 && model.activity() != wanted; ++i) { play(0.2); }
+        return model.activity() == wanted;
+    }
+    bool gaveBack()
+    {
+        return sent(QStringLiteral("display panafall remove %1").arg(kHidden))
+            && sent(QStringLiteral("stream remove 0x20000000")) && sent(QStringLiteral("stream remove 0x20000001"))
+            && sent(QStringLiteral("display pan set %1 daxiq_channel=0").arg(kPan));
+    }
+};
+} // namespace
+
+class DiversityModelTest : public QObject {
+    Q_OBJECT
+private slots:
+    void itSaysWhatIsMissing()
+    {
+        {
+            Radio r(false);
+            QVERIFY(r.model.reasonAgainst().contains(QStringLiteral("license")));
+            r.model.setOn(true);
+            QVERIFY(!r.model.isOn() && !r.model.lastNote().isEmpty());
+            QVERIFY(r.backend->commands().isEmpty());
+        }
+        Radio r;
+        QCOMPARE(r.model.reasonAgainst(), QString());
+        r.status(QStringLiteral("slice 3"), {{"rxant", "ANT1"}});
+        QVERIFY(r.model.reasonAgainst().contains(QStringLiteral("ANT1")));
+        r.status(QStringLiteral("slice 3"), {{"rxant", "ANT2"}});
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{"daxiq_channel", "2"}});
+        QVERIFY(r.model.reasonAgainst().contains(QStringLiteral("DAX IQ 2")));
+    }
+
+    void itMeasuresAndSteers()
+    {
+        Radio r;
+        r.lend();
+        QCOMPARE(r.model.activity(), Activity::Settling);
+        QVERIFY(r.parent()->escEnabled());
+        QCOMPARE(r.parent()->escPhaseShift(), 1.0f);  // untouched so far
+        QVERIFY(r.until(Activity::Measuring, 5));
+        QVERIFY(r.until(Activity::Steering, 5));
+        r.play(2.0);
+        // The neighbor, 0.7j on the second antenna, is what goes.
+        const Cplx w = std::polar<double>(r.parent()->escGain(), r.offset - r.parent()->escPhaseShift());
+        const double left = 20.0 * std::log10(std::abs(1.0 + w * Cplx(0.0, 0.7)));
+        const double kept = 20.0 * std::log10(std::abs(1.0 + w * 0.8));
+        qInfo("neighbor %.1f dB, wanted %.1f dB", left, kept);
+        QVERIFY(left < -12.0 && kept > -3.0);
+        QVERIFY(r.model.gainDb().value_or(0.0) > 3.0);
+        QCOMPARE(r.radio.panadapters().size(), 1);
+
+        const float phase = r.parent()->escPhaseShift();
+        r.model.setOn(false);
+        QVERIFY(r.gaveBack());
+        QCOMPARE(r.parent()->escPhaseShift(), phase);  // what was found stays
+        QVERIFY(r.model.lastNote().isEmpty());
+    }
+
+    void itLetsGoOfAControlThatIsMoved()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        // Our own settings, reported back late and rounded.
+        const QString mine = QString::number(r.parent()->escPhaseShift(), 'f', 6);
+        QVERIFY(r.until(Activity::Steering, 5));
+        r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", mine}});
+        QVERIFY(r.model.isOn());
+        r.parent()->setEscPhaseShift(5.0f);
+        QVERIFY(!r.model.isOn() && !r.model.lastNote().isEmpty());
+        QCOMPARE(r.parent()->escPhaseShift(), 5.0f);
+        QVERIFY(r.gaveBack());
+    }
+
+    void anotherClientsChangeCountsToo()
+    {
+        Radio r;
+        r.lend();
+        r.status(QStringLiteral("slice 0"), {{"esc_gain", "1.7"}});
+        QVERIFY(!r.model.isOn());
+        QCOMPARE(r.parent()->escGain(), 1.7f);
+    }
+
+    void aTestSettingDoesNotStay()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        r.play(0.3);
+        QCOMPARE(r.parent()->escGain(), 1.0f);
+        r.model.setOn(false);
+        QCOMPARE(r.parent()->escGain(), 0.5f);
+        QCOMPARE(r.parent()->escPhaseShift(), 1.0f);
+    }
+
+    void aRetuneStartsOver()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        r.clear();
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{"center", "7.21"}});
+        QVERIFY(r.sent(QStringLiteral("display pan set %1 center=7.210000").arg(kHidden)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.model.activity(), Activity::Settling, 1000);
+        QCOMPARE(r.parent()->escGain(), 0.5f);  // not a test setting
+    }
+
+    void whatEndsIt_data()
+    {
+        QTest::addColumn<int>("what");
+        QTest::newRow("DIV off") << 0;
+        QTest::newRow("ESC off, as a KiwiSDR does") << 1;
+        QTest::newRow("a stream removed") << 2;
+        QTest::newRow("the source removed") << 3;
+        QTest::newRow("the second antenna changed") << 4;
+        QTest::newRow("the slice closed") << 5;
+    }
+    void whatEndsIt()
+    {
+        QFETCH(int, what);
+        Radio r;
+        r.lend();
+        r.clear();
+        switch (what) {
+        case 0: r.status(QStringLiteral("slice 0"), {{"diversity", "0"}, {"diversity_parent", "0"}}); break;
+        case 1: r.parent()->setEscEnabled(false); break;
+        case 2: r.radio.daxIqModel().handleStreamRemoved(0x20000001); break;
+        case 3: r.remove(kHidden); break;
+        case 4: r.status(QStringLiteral("slice 3"), {{"rxant", "RX_A"}}); break;
+        case 5: r.status(QStringLiteral("slice 0"), {{"in_use", "0"}}); break;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!r.model.isOn(), 1000);
+        QVERIFY(!r.model.lastNote().isEmpty());
+        QVERIFY(what == 3 || r.sent(QStringLiteral("display panafall remove %1").arg(kHidden)));
+        QVERIFY(r.sent(QStringLiteral("stream remove 0x20000000")));
+        r.clear();
+        QTest::qWait(250);
+        QVERIFY(!r.sent(QStringLiteral("esc=on")));  // never on again by itself
+    }
+
+    void nothingChangesWhileAProfileLoads()
+    {
+        Radio r;
+        r.lend();
+        TxOperationIntegrationTestAccess::hold(r.radio);
+        QTRY_COMPARE_WITH_TIMEOUT(r.model.activity(), Activity::Held, 1000);
+        r.clear();
+        r.play(3.0);
+        QVERIFY(!r.sent(QStringLiteral("esc_")));
+        TxOperationIntegrationTestAccess::flush(r.radio);
+        QTRY_COMPARE_WITH_TIMEOUT(r.model.activity(), Activity::Settling, 1000);
+    }
+};
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("diversity-model"));
+    QCoreApplication app(argc, argv);
+    if (!profile.isValid()) return 1;
+    DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
+    DiversityModelTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+#include "diversity_model_test.moc"

@@ -41,7 +41,7 @@ public:
 
 signals:
     // Interleaved I,Q floats from the held channel only.
-    void iqSamples(QVector<float> iqInterleaved, int sampleRate);
+    void iqSamples(QVector<float> iqInterleaved, int sampleRate, qint64 radioTimeNs);
     // Samples were lost before the next iqSamples().
     void iqGap();
     // The radio refused the stream, or it was removed, replaced or moved to
@@ -50,7 +50,7 @@ signals:
     void lost();
 
 private slots:
-    void onIqSamples(int channel, QVector<float> iqInterleaved, int sampleRate);
+    void onIqSamples(int channel, QVector<float> iqInterleaved, int sampleRate, qint64 radioTimeNs);
     void onStreamChanged(int channel);
 
 private:

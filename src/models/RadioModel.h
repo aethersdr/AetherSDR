@@ -344,6 +344,8 @@ public:
     // licenseFeaturesChanged() like the other entitlement inputs.
     bool dvkLicenseRefused() const { return m_dvkModel.licenseRefused(); }
     bool licenseFeatureEnabled(const QString& name) const;
+    // While a profile loads, writes to the radio's state are dropped.
+    bool profileLoadRadioStateWritesHeld() const;
     QString licenseFeatureReason(const QString& name) const;
     QString autoAgcThresholdUnavailableReason(const SliceModel* slice) const;
     // Empty when the radio has this noise filter and has not reported it
@@ -2223,7 +2225,6 @@ private:
     void sendWaterfallBlackLevel(const QString& panId, int level, bool reportDrop);
     bool m_wfAutoBlackOn{true};         // mirrors the client auto-black on/off
     bool m_wfAutoBlackRadioSide{false}; // false = client-side, true = radio-side
-    bool profileLoadRadioStateWritesHeld() const;
     void recoverUnconfirmedProfileLoad();
     // Raw senders (#4142): the single pan touchpoint for wire-string building.
     // dispatchPanCenterBandwidth re-clamps against the pan's current geometry,

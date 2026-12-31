@@ -1,0 +1,530 @@
+#include "models/DiversityModel.h"
+
+#include "core/DiversityIqPair.h"
+#include "core/LogManager.h"
+#include "core/backends/IRadioBackend.h"
+#include "models/DaxIqChannelLease.h"
+#include "models/MeterModel.h"
+#include "models/PanadapterModel.h"
+#include "models/RadioModel.h"  // DaxIqModel comes with it
+#include "models/SliceModel.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace AetherSDR {
+
+namespace {
+constexpr double kUsable = 0.42;        // of the IQ rate, either side of the center
+constexpr double kNeighborHz = 3400.0;  // beyond the passband, with the filter's skirt
+constexpr qint64 kEchoMs = 3000;
+constexpr double kSame = 0.002;         // what rounding on the way may change
+constexpr qint64 kSilentMs = 5000;
+constexpr int kTickMs = 100;
+constexpr qint64 kMovingMs = 300;       // until both panadapters are where they were sent
+constexpr int kCommonSeconds = 4;
+} // namespace
+
+// The part that needs the CPU, on its own thread. Calls and answers carry the
+// run they belong to, so nothing of an earlier one is taken for this one's.
+class EscWorker : public QObject {
+    Q_OBJECT
+public:
+    void start(int run)
+    {
+        m_run = run;
+        m_pair.reset();
+        m_pilot.reset();
+        m_said.reset();
+        m_samples = 0;
+        m_waiting = 0;
+        m_flowed = false;
+    }
+    void begin(int run, const EscAutopilot::Spot& spot, const EscAutopilot::Setting& current, bool held)
+    {
+        if (run != m_run) { return; }
+        if (!m_pilot) { m_pilot.emplace(); }
+        m_pilot->begin(spot, current);
+        m_pilot->setHeld(held);
+        m_spot = spot;
+        report();
+    }
+    void hold(int run, bool held)
+    {
+        if (run == m_run && m_pilot) { m_pilot->setHeld(held); }
+    }
+    void level(int run, double db)
+    {
+        if (run == m_run && m_pilot) { m_pilot->level(db); }
+    }
+    void feed(int run, int antenna, qint64 timeNs, int rate, const QVector<float>& iq)
+    {
+        if (run != m_run || !m_pilot || rate != static_cast<int>(m_spot.sampleRate)) { return; }
+        m_pair.feed(antenna, timeNs, rate, iq.constData(), static_cast<std::size_t>(iq.size() / 2));
+        const DiversityIqPair::Block block = m_pair.take();
+        if (block.restarted && m_flowed) {
+            // Samples were lost: the phase between the streams is void.
+            m_flowed = false;
+            emit restarted(m_run);
+        }
+        if (!m_pair.aligned() && antenna == 0) {
+            // Nothing in common yet to line the two up by.
+            m_waiting += iq.size() / 2;
+            if (m_waiting >= kCommonSeconds * rate && m_said != EscAutopilot::State::NoSignal) {
+                m_said = EscAutopilot::State::NoSignal;
+                emit state(m_run, static_cast<int>(*m_said), std::nan(""));
+            }
+        }
+        if (block.a.empty()) { return; }
+        m_flowed = true;
+        m_pilot->process(block.a.data(), block.b.data(), block.a.size());
+        if (const auto next = m_pilot->takeSetting()) {
+            emit setting(m_run, next->phaseRad, next->gain, m_pilot->state() == EscAutopilot::State::Measuring);
+        }
+        m_samples += static_cast<qint64>(block.a.size());
+        if (m_samples >= rate / 4 || m_said != m_pilot->state()) { report(); }
+    }
+
+signals:
+    void setting(int run, double phaseRad, double gain, bool test);
+    void state(int run, int state, double gainDb);  // NaN: none
+    void restarted(int run);
+
+private:
+    void report()
+    {
+        m_samples = 0;
+        m_said = m_pilot->state();
+        emit state(m_run, static_cast<int>(*m_said), m_pilot->gainDb().value_or(std::nan("")));
+    }
+
+    int m_run{0};
+    DiversityIqPair m_pair;
+    std::optional<EscAutopilot> m_pilot;
+    EscAutopilot::Spot m_spot;
+    std::optional<EscAutopilot::State> m_said;
+    qint64 m_samples{0};
+    qint64 m_waiting{0};
+    bool m_flowed{false};
+};
+
+DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
+    : QObject(parent)
+    , m_radio(radio)
+    , m_worker(new EscWorker)
+{
+    m_worker->moveToThread(&m_thread);
+    m_thread.setObjectName(QStringLiteral("AutoEsc"));
+    connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_worker, &EscWorker::setting, this, [this](int run, double phase, double gain, bool test) {
+        if (run == m_run && m_on) { apply(phase, gain, test); }
+    });
+    connect(m_worker, &EscWorker::state, this, [this](int run, int state, double gainDb) {
+        if (run != m_run || !m_on) { return; }
+        const auto now = static_cast<EscAutopilot::State>(state);
+        const std::optional<double> gain = std::isnan(gainDb) ? std::nullopt : std::optional<double>(gainDb);
+        if (m_state == now && m_gainDb == gain) { return; }
+        m_state = now;
+        m_gainDb = gain;
+        emit changed();
+    });
+    connect(m_worker, &EscWorker::restarted, this, [this](int run) {
+        if (run == m_run && m_on) { beginSpot(); }
+    });
+    m_tick.setInterval(kTickMs);
+    connect(&m_tick, &QTimer::timeout, this, &DiversityModel::tick);
+    m_clock.start();
+    m_thread.start();
+}
+
+DiversityModel::~DiversityModel()
+{
+    stop();
+    m_thread.quit();
+    m_thread.wait();
+}
+
+SliceModel* DiversityModel::partner(const SliceModel& slice) const
+{
+    // The linked slice listens on the same panadapter, whatever the radio's
+    // pair number is.
+    for (SliceModel* other : m_radio.slices()) {
+        if (other && other != &slice && other->isDiversityChild() && other->panId() == slice.panId()) {
+            return other;
+        }
+    }
+    return nullptr;
+}
+
+QList<int> DiversityModel::freeChannels() const
+{
+    // From the top: C-QUAM and WFM use channel 1.
+    QList<int> free;
+    const DaxIqModel& iq = m_radio.daxIqModel();
+    for (int channel = DaxIqModel::NUM_CHANNELS; channel >= 1; --channel) {
+        if (!iq.stream(channel).exists && !iq.createPending(channel)) { free.append(channel); }
+    }
+    return free;
+}
+
+double DiversityModel::offsetHz() const
+{
+    return m_slice && m_pan ? (m_slice->frequency() - m_pan->centerMhz()) * 1.0e6 : 0.0;
+}
+
+double DiversityModel::widestHz() const
+{
+    return m_slice ? std::max(std::abs(offsetHz() + m_slice->filterLow()),
+                              std::abs(offsetHz() + m_slice->filterHigh())) + kNeighborHz : 0.0;
+}
+
+int DiversityModel::rateFor(double widest) const
+{
+    QList<int> rates = m_radio.daxIqModel().supportedSampleRates();
+    std::sort(rates.begin(), rates.end());
+    for (const int rate : rates) {
+        if (rate >= 48000 && widest <= kUsable * rate) { return rate; }
+    }
+    return 0;
+}
+
+QString DiversityModel::reasonFor(const SliceModel* slice) const
+{
+    if (!m_radio.isConnected()) { return tr("Connect a radio first."); }
+    const auto control = m_radio.backendCapabilities().diversityControl;
+    if (!control) { return tr("This radio can't combine two antennas."); }
+    if (!control->requiredLicenseFeature.isEmpty()
+        && !m_radio.licenseFeatureEnabled(control->requiredLicenseFeature)) {
+        return tr("The radio's license doesn't include DIV and ESC.");
+    }
+    if (!slice) { return tr("Choose a slice first."); }
+    if (!slice->isDiversityParent()) { return tr("Turn on DIV first."); }
+    const SliceModel* second = partner(*slice);
+    if (!second) { return tr("Turn on DIV first."); }
+    const PanadapterModel* pan = m_radio.panadapter(slice->panId());
+    if (!pan) { return tr("The slice has no panadapter."); }
+    if (pan->rxAntenna() == second->rxAntenna()) { return tr("Both receivers are on %1.").arg(pan->rxAntenna()); }
+    if (pan->daxiqChannel() != 0) {
+        return tr("DAX IQ %1 is in use on this panadapter.").arg(pan->daxiqChannel());
+    }
+    if (freeChannels().size() < 2) { return tr("Two free DAX IQ channels are needed."); }
+    if (m_radio.panadapters().size() >= m_radio.maxPanadapters()
+        || m_radio.slices().size() >= m_radio.maxSlices()) {
+        return tr("Close a panadapter or slice: the radio needs one free.");
+    }
+    return {};
+}
+
+QString DiversityModel::reasonAgainst() const
+{
+    return m_on ? QString() : reasonFor(m_source ? m_source() : nullptr);
+}
+
+DiversityModel::Activity DiversityModel::activity() const
+{
+    if (!m_on) { return Activity::Off; }
+    if (m_tooFar) { return Activity::TooFar; }
+    if (m_held) { return Activity::Held; }
+    if (!m_secondHeld || !m_state) { return Activity::Starting; }
+    switch (*m_state) {
+    case EscAutopilot::State::Settling: return Activity::Settling;
+    case EscAutopilot::State::Measuring: return Activity::Measuring;
+    case EscAutopilot::State::Steering: return Activity::Steering;
+    case EscAutopilot::State::NoSignal: return Activity::NoSignal;
+    }
+    return Activity::Starting;
+}
+
+void DiversityModel::setOn(bool on)
+{
+    if (on == m_on) { return; }
+    m_note.clear();
+    if (on) {
+        SliceModel* slice = m_source ? m_source() : nullptr;
+        m_note = reasonFor(slice);
+        if (m_note.isEmpty()) { start(slice); }
+    } else {
+        stop();
+    }
+    emit changed();
+}
+
+void DiversityModel::start(SliceModel* slice)
+{
+    ++m_run;
+    m_on = true;
+    m_slice = slice;
+    m_second = partner(*slice);
+    m_pan = m_radio.panadapter(slice->panId());
+    m_centerMhz = m_pan->centerMhz();
+    m_tooFar = false;
+    m_testing = false;
+    m_stale = false;
+    m_held = false;
+    m_state.reset();
+    m_gainDb.reset();
+    m_phaseWrites.clear();
+    m_gainWrites.clear();
+    m_rate = rateFor(widestHz());
+    if (m_rate == 0) {
+        m_tooFar = true;
+        m_rate = 48000;
+    }
+    const int run = m_run;
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, run] { worker->start(run); });
+
+    const QList<int> free = freeChannels();
+    DaxIqModel& iq = m_radio.daxIqModel();
+    for (int i = 0; i < 2; ++i) {
+        m_channels[i] = free[i];
+        m_previousRates[i] = iq.requestedSampleRate(free[i]);
+        iq.setSampleRate(free[i], m_rate);
+        m_heardMs[i] = m_clock.elapsed();
+    }
+
+    m_links = new QObject(this);
+    connect(slice, &SliceModel::escPhaseShiftChanged, m_links, [this](float value) { escSeen(value, m_phaseWrites); });
+    connect(slice, &SliceModel::escGainChanged, m_links, [this](float value) { escSeen(value, m_gainWrites); });
+    connect(slice, &SliceModel::frequencyChanged, m_links, [this] { spotChanged(); });
+    connect(slice, &SliceModel::filterChanged, m_links, [this] { spotChanged(); });
+    connect(m_pan, &PanadapterModel::infoChanged, m_links, [this] {
+        // Zooming changes nothing here.
+        if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); }
+    });
+    // An antenna or its gain changes the phase between the two.
+    connect(m_pan, &PanadapterModel::rxAntennaChanged, m_links, [this] { beginSpot(); });
+    connect(m_pan, &PanadapterModel::rfGainChanged, m_links, [this] { beginSpot(); });
+    const auto again = [this] {
+        // Its IQ would still come from the old one, or with the old gain.
+        letGo(tr("The second antenna was changed."));
+    };
+    connect(m_second, &SliceModel::rxAntennaChanged, m_links, again);
+    connect(m_second, &SliceModel::rfGainChanged, m_links, again);
+    connect(&m_radio.meterModel(), &MeterModel::escLevelChanged, m_links, [this](int index, float dbm) {
+        if (m_slice && index == m_slice->sliceId() && !m_held) {
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, dbm] { worker->level(run, dbm); });
+        }
+    });
+    connect(m_radio.backend(), &IRadioBackend::antennaIqLost, m_links, [this] {
+        m_secondHeld = false;
+        letGo(tr("The radio ended the second antenna's IQ."));
+    });
+
+    const RadioControlSession session = m_radio.controlSession();
+    const QPointer<PanadapterModel> pan = m_pan;
+    const auto bind = [this, session, pan](const QString& id, int channel) {
+        return pan && pan->panId() == id && m_radio.controlSessionCurrent(session)
+            && m_radio.requestPanIqBinding(pan, channel) != ReceiveDispatch::Unsupported;
+    };
+    // The second one's panadapter was bound when it was made.
+    for (int i = 0; i < 2; ++i) {
+        m_leases[i] = std::make_unique<DaxIqChannelLease>(m_radio, m_channels[i]);
+        connect(m_leases[i].get(), &DaxIqChannelLease::iqSamples, m_links,
+                [this, i](const QVector<float>& iq, int rate, qint64 timeNs) {
+            m_heardMs[i] = m_clock.elapsed();
+            if (m_held || m_heardMs[i] < m_feedFromMs) { return; }
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, i, timeNs, rate, iq] {
+                worker->feed(run, i, timeNs, rate, iq);
+            });
+        });
+        connect(m_leases[i].get(), &DaxIqChannelLease::lost, m_links,
+                [this] { letGo(tr("The radio ended a DAX IQ stream.")); }, Qt::QueuedConnection);
+    }
+    m_tick.start();
+    if (!m_leases[0]->acquire(m_pan->panId(), bind)) {
+        letGo(tr("DAX IQ %1 could not be started.").arg(m_channels[0]));
+        return;
+    }
+    borrowSecond();
+}
+
+void DiversityModel::borrowSecond()
+{
+    // With the gain it has: the radio keeps one per band and antenna.
+    const AntennaIqRequest request{m_centerMhz, 0.2, m_second->rxAntenna(),
+                                   static_cast<int>(std::lround(m_second->rfGain())), m_channels[1]};
+    const QPointer<DiversityModel> alive(this);
+    const auto ready = [alive, run = m_run](const RadioControlReply& reply, const QString& sourceId) {
+        if (!alive || run != alive->m_run || !alive->m_on) { return; }
+        if (reply.kind != RadioControlReply::Kind::Accepted) {
+            alive->letGo(tr("The radio gave no IQ for the second antenna."));
+            return;
+        }
+        alive->secondReady(sourceId);
+    };
+    if (m_radio.backend()->requestAntennaIq(request, ready) == ReceiveDispatch::Unsupported) {
+        letGo(tr("The radio gave no IQ for the second antenna."));
+    }
+}
+
+void DiversityModel::secondReady(const QString& sourceId)
+{
+    m_secondHeld = true;
+    if (!m_leases[1]->acquire(sourceId, [](const QString&, int) { return true; })) {
+        letGo(tr("DAX IQ %1 could not be started.").arg(m_channels[1]));
+        return;
+    }
+    if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); } else { beginSpot(); }
+    if (m_slice && !m_slice->escEnabled()) {
+        m_writing = true;
+        m_slice->setEscEnabled(true);
+        m_writing = false;
+    }
+    emit changed();
+}
+
+void DiversityModel::spotChanged()
+{
+    if (!m_on || !m_slice || !m_pan) { return; }
+    if (m_pan->centerMhz() != m_centerMhz) {
+        // Both antennas on one center, or their samples don't compare.
+        m_centerMhz = m_pan->centerMhz();
+        if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
+    }
+    const int rate = rateFor(widestHz());
+    if ((rate == 0) != m_tooFar) {
+        m_tooFar = rate == 0;
+        emit changed();
+    }
+    if (rate != 0 && rate != m_rate) {
+        m_rate = rate;
+        for (const int channel : m_channels) { m_radio.daxIqModel().setSampleRate(channel, rate); }
+    }
+    beginSpot();
+}
+
+void DiversityModel::beginSpot()
+{
+    if (!m_on || !m_secondHeld || !m_slice) { return; }
+    m_stale = false;
+    m_feedFromMs = m_clock.elapsed() + kMovingMs;
+    // After a test setting the worker still knows what to go back to.
+    const EscAutopilot::Setting current = m_testing
+        ? m_kept : EscAutopilot::Setting{m_slice->escPhaseShift(), m_slice->escGain()};
+    m_kept = current;
+    if (m_testing && !m_held) { apply(current.phaseRad, current.gain, false); }
+    const EscAutopilot::Spot spot{static_cast<double>(m_rate), offsetHz() + m_slice->filterLow(),
+                                  offsetHz() + m_slice->filterHigh()};
+    ++m_run;  // what the worker still says is about the old spot
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, spot, current, held = m_held || m_tooFar] {
+        worker->start(run);
+        worker->begin(run, spot, current, held);
+    });
+}
+
+void DiversityModel::tick()
+{
+    if (!m_on) { return; }
+    if (!m_slice || !m_second || !m_pan || !m_radio.isConnected()) {
+        letGo(m_radio.isConnected() ? tr("The slice was closed.") : tr("The radio disconnected."));
+        return;
+    }
+    if (!m_slice->isDiversityParent() || m_slice->panId() != m_pan->panId()) {
+        letGo(tr("DIV was turned off."));
+        return;
+    }
+    if (m_secondHeld && !m_slice->escEnabled()) {
+        letGo(tr("ESC was turned off."));
+        return;
+    }
+    const bool writesHeld = m_radio.profileLoadRadioStateWritesHeld();
+    const bool hold = writesHeld || m_radio.isRadioTransmitting();
+    m_stale = m_stale || writesHeld;
+    if (hold != m_held) {
+        m_held = hold;
+        if (!hold && m_stale) {
+            beginSpot();
+        } else {
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, held = hold || m_tooFar] {
+                worker->hold(run, held);
+            });
+        }
+        emit changed();
+    }
+    const qint64 now = m_clock.elapsed();
+    if (hold || !m_secondHeld) { m_heardMs[0] = m_heardMs[1] = now; }
+    for (const qint64 heard : m_heardMs) {
+        if (now - heard > kSilentMs) {
+            letGo(tr("No IQ came from the radio."));
+            return;
+        }
+    }
+}
+
+void DiversityModel::apply(double phaseRad, double gain, bool test)
+{
+    if (!m_slice || !m_slice->escEnabled()) { return; }
+    if (m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) {
+        m_stale = true;  // starts over once that is done
+        return;
+    }
+    m_testing = test;
+    if (!test) { m_kept = {phaseRad, gain}; }
+    const qint64 now = m_clock.elapsed();
+    m_phaseWrites.append({phaseRad, now});
+    m_gainWrites.append({gain, now});
+    m_writing = true;
+    const QPointer<SliceModel> slice = m_slice;
+    slice->setEscPhaseShift(static_cast<float>(phaseRad));
+    if (slice) { slice->setEscGain(static_cast<float>(gain)); }
+    m_writing = false;
+}
+
+void DiversityModel::escSeen(double value, QList<Write>& writes)
+{
+    if (m_writing) { return; }
+    // The radio reports our own settings back, perhaps after we sent the next.
+    const qint64 now = m_clock.elapsed();
+    const bool ours = std::any_of(writes.cbegin(), writes.cend(), [&](const Write& w) {
+        return now - w.atMs < kEchoMs && std::abs(w.value - value) < kSame;
+    });
+    while (writes.size() > 1 && now - writes.first().atMs >= kEchoMs) { writes.removeFirst(); }
+    if (ours) { return; }
+    m_testing = false;  // theirs stays
+    letGo(tr("ESC was changed by hand."));
+}
+
+void DiversityModel::stop()
+{
+    if (!m_on) { return; }
+    // A setting that was only a test doesn't stay.
+    if (m_testing && m_slice && m_radio.isConnected()) { apply(m_kept.phaseRad, m_kept.gain, false); }
+    m_on = false;
+    ++m_run;
+    m_tick.stop();
+    delete std::exchange(m_links, nullptr);
+    for (int i = 0; i < 2; ++i) {
+        if (m_leases[i]) {
+            m_leases[i]->release();
+            m_leases[i].release()->deleteLater();  // it may be the one calling
+        }
+        if (m_channels[i] != 0) { m_radio.daxIqModel().setSampleRate(m_channels[i], m_previousRates[i]); }
+        m_channels[i] = 0;
+    }
+    if (m_radio.backend()) { m_radio.backend()->releaseAntennaIq(); }
+    if (m_pan && m_radio.isConnected()) { m_radio.requestPanIqBinding(m_pan, 0); }
+    m_secondHeld = false;
+    m_testing = false;
+    m_held = false;
+    m_tooFar = false;
+    m_state.reset();
+    m_gainDb.reset();
+    m_slice.clear();
+    m_second.clear();
+    m_pan.clear();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run] { worker->start(run); });
+}
+
+void DiversityModel::letGo(const QString& why)
+{
+    if (!m_on) { return; }
+    qCInfo(lcProtocol) << "Auto ESC off:" << why;
+    stop();
+    m_note = why;
+    emit changed();
+}
+
+} // namespace AetherSDR
+
+#include "DiversityModel.moc"
