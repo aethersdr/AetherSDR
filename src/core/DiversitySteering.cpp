@@ -11,7 +11,6 @@ namespace {
 constexpr double kPi = std::numbers::pi;
 constexpr int kPhaseSteps = 72;
 constexpr double kStepSeconds = 0.02;    // short enough to fall inside a pause
-constexpr std::size_t kHistory = 150;    // 3 s of steps
 constexpr std::size_t kLeastHistory = 50;
 constexpr std::size_t kHeardSteps = 10;  // a setting is in use for about 200 ms
 constexpr double kLeastReplayedDb = 0.5;       // less than this doesn't pay
@@ -76,6 +75,11 @@ DiversitySteering::Channel DiversitySteering::makeChannel(Band band) const
 void DiversitySteering::setMemory(double seconds)
 {
     m_memorySeconds = std::max(0.02, seconds);
+}
+
+void DiversitySteering::setHistory(double seconds)
+{
+    m_mostHistory = std::max(kLeastHistory, static_cast<std::size_t>(std::lround(seconds / kStepSeconds)));
 }
 
 void DiversitySteering::setHeld(bool held)
@@ -181,7 +185,7 @@ void DiversitySteering::remember()
         return Stats{channel.step.aa / n, channel.step.bb / n, channel.step.ab / n};
     };
     m_history.push_back({mean(m_wanted), mean(m_interference)});
-    if (m_history.size() > kHistory) {
+    if (m_history.size() > m_mostHistory) {
         m_history.pop_front();
     }
     for (Channel* channel : {&m_wanted, &m_interference}) {

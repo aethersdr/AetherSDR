@@ -15,7 +15,7 @@ namespace AetherSDR {
 //
 // The stamps leave a sample or two at 192 kHz, the same for as long as the
 // streams run (seven captures on a FLEX-8600). So after each start the first
-// samples are compared, and only then does anything come out.
+// samples are compared before anything comes out.
 //
 // After a gap on either side, or a change of rate, both start over together and
 // `restarted` says so: whatever was measured across it is void.
@@ -38,7 +38,8 @@ public:
     void reset();
 
     // Whether the first samples told how the streams stand to each other. They
-    // don't while the antennas hear nothing in common.
+    // don't while the antennas hear nothing in common; what comes out then is a
+    // sample or two apart, good for levels only.
     [[nodiscard]] bool aligned() const { return m_trim.has_value(); }
     // What the stamps left over, in samples of the second antenna.
     [[nodiscard]] int trim() const { return m_trim.value_or(0); }
@@ -69,6 +70,7 @@ private:
     int m_rate{0};
     int m_gaps{0};
     bool m_restarted{true};
+    bool m_unaligned{false};  // some came out without a comparison
 };
 
 }  // namespace AetherSDR

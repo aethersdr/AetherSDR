@@ -149,18 +149,29 @@ private slots:
         DiversityIqPair pair;
         Stream a{48000, 512, 0};
         Stream b{48000, 512, 0, 0, 99};
-        for (int i = 0; i < 300; ++i) { a.send(pair, 0); b.send(pair, 1); QVERIFY(pair.take().a.empty()); }
-        QVERIFY(!pair.aligned());
+        std::size_t apart = 0;
+        for (int i = 0; i < 300; ++i) {
+            a.send(pair, 0);
+            b.send(pair, 1);
+            const auto block = pair.take();
+            QCOMPARE(block.a.size(), block.b.size());
+            QCOMPARE(block.restarted, !block.a.empty() && apart == 0);
+            apart += block.a.size();
+        }
+        QVERIFY(!pair.aligned() && apart > 100000);  // still good for levels
         b.seed = 0;  // until they do hear the same
+        int restarts = 0;
         std::size_t count = 0;
         for (int i = 0; i < 300; ++i) {
             a.send(pair, 0);
             b.send(pair, 1);
             const auto block = pair.take();
             // The first may reach back to before that.
-            QVERIFY(block.restarted || block.a == block.b);
+            QVERIFY(!pair.aligned() || block.restarted || block.a == block.b);
+            restarts += block.restarted ? 1 : 0;
             count += block.a.size();
         }
+        QCOMPARE(restarts, 1);  // what came before was not lined up
         QVERIFY(pair.aligned() && count > 20000);
     }
 

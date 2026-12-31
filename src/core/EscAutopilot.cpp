@@ -8,7 +8,7 @@ namespace AetherSDR {
 
 namespace {
 constexpr int kStages = 3;
-constexpr double kStageSeconds = 0.9;
+constexpr double kStageSeconds = 1.1;
 constexpr double kHeardAfter = 0.35;   // a setting, by the meter, its averaging included
 constexpr double kLastLag = 0.2;       // for the last readings of a measurement
 constexpr double kSteerSeconds = 0.2;
@@ -46,6 +46,7 @@ void EscAutopilot::begin(const Spot& spot, const Setting& current)
     m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.highHz + near, spot.highHz + far});
     const DiversitySteering::Band meter{spot.carrierHz - kMeterHz, spot.carrierHz + kMeterHz};
     m_meter.emplace(spot.sampleRate, meter, meter, kMeterSkirtHz);
+    m_meter->setHistory(kStages * kStageSeconds + kLastLag + 0.5);
     m_meter->setHeld(m_held);
     for (DiversitySteering& engine : m_engines) { engine.setHeld(m_held); }
     m_readings.clear();
@@ -86,7 +87,7 @@ void EscAutopilot::level(double db)
     // Between two settings a reading holds some of both.
     if (m_held || m_engines.empty() || m_now - m_setAt < kHeardAfter) { return; }
     m_readings.push_back({m_now, m_current, db});
-    std::erase_if(m_readings, [this](const Reading& r) { return m_now - r.at > kCheckSeconds + 1.0; });
+    std::erase_if(m_readings, [this](const Reading& r) { return m_now - r.at > kStages * kStageSeconds + kLastLag; });
 }
 
 std::vector<DiversitySteering::EscReading> EscAutopilot::readings(double since) const

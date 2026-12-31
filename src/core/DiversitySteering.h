@@ -43,6 +43,8 @@ public:
 
     // How long the measurement looks back, in seconds.
     void setMemory(double seconds);
+    // How far back it can compare, 3 s unless set.
+    void setHistory(double seconds);
     // The smallest improvement worth moving the controls for.
     void setDeadBandDb(double db) { m_deadBandDb = db; }
 
@@ -162,6 +164,7 @@ private:
     double m_delaySeconds{0.14};
     double m_deadBandDb{1.0};
     double m_seconds{0.0};
+    std::size_t m_mostHistory{150};
     std::size_t m_step{1};
     std::size_t m_phase{0};
     std::size_t m_stepSamples{0};  // taken since the last entry in m_history

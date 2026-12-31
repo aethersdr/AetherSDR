@@ -23,7 +23,6 @@ constexpr double kSame = 0.002;         // what rounding on the way may change
 constexpr qint64 kSilentMs = 5000;
 constexpr int kTickMs = 100;
 constexpr qint64 kMovingMs = 300;       // until both panadapters are where they were sent
-constexpr int kCommonSeconds = 4;
 } // namespace
 
 // The part that needs the CPU, on its own thread. Calls and answers carry the
@@ -38,7 +37,6 @@ public:
         m_pilot.reset();
         m_said.reset();
         m_samples = 0;
-        m_waiting = 0;
         m_flowed = false;
     }
     void begin(int run, const EscAutopilot::Spot& spot, const EscAutopilot::Setting& current, bool held)
@@ -68,16 +66,9 @@ public:
             m_flowed = false;
             emit restarted(m_run);
         }
-        if (!m_pair.aligned() && antenna == 0) {
-            // Nothing in common yet to line the two up by.
-            m_waiting += iq.size() / 2;
-            if (m_waiting >= kCommonSeconds * rate && m_said != EscAutopilot::State::NoSignal) {
-                m_said = EscAutopilot::State::NoSignal;
-                emit state(m_run, static_cast<int>(*m_said), std::nan(""));
-            }
-        }
         if (block.a.empty()) { return; }
         m_flowed = true;
+        m_pilot->setComparable(m_pair.aligned());
         m_pilot->process(block.a.data(), block.b.data(), block.a.size());
         if (const auto next = m_pilot->takeSetting()) {
             emit setting(m_run, next->phaseRad, next->gain, m_pilot->state() == EscAutopilot::State::Measuring);
@@ -105,7 +96,6 @@ private:
     EscAutopilot::Spot m_spot;
     std::optional<EscAutopilot::State> m_said;
     qint64 m_samples{0};
-    qint64 m_waiting{0};
     bool m_flowed{false};
 };
 

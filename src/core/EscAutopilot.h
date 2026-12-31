@@ -13,7 +13,7 @@ namespace AetherSDR {
 // clock is the IQ itself, and it says what to set instead of setting it.
 //
 // After begin() it leaves ESC alone until the frequency has been still for 2 s.
-// Then it moves ESC through three phases (2.7 s, audible) to learn how the IQ's
+// Then it moves ESC through three phases (3.5 s, audible) to learn how the IQ's
 // phase stands to the radio's, and steers from there. The radio's ESC meter
 // keeps telling whether that still holds; if not, it measures again.
 class EscAutopilot {

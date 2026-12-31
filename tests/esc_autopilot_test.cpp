@@ -118,8 +118,8 @@ int main()
         report("nothing moves while the frequency does", r.changes == 0 && r.pilot.state() == State::Settling);
         r.run(0.2);
         report("then it measures", r.pilot.state() == State::Measuring);
-        r.run(3.0);
-        report("for three seconds", r.pilot.state() == State::Steering);
+        r.run(3.6);
+        report("for three and a half seconds", r.pilot.state() == State::Steering);
         r.run(1.0);
         r.forget();
         r.run(6.0);
@@ -186,7 +186,7 @@ int main()
         r.esc = {1.0, 0.6};
         r.wantedOnB = r.neighborOnB = 0.0;  // nothing on the second antenna
         r.begin();
-        r.run(6.0);
+        r.run(6.5);
         report("with nothing in common it says so", r.pilot.state() == State::NoSignal);
         r.run(1.0);
         report("and takes the first antenna alone", r.esc.gain == 0.0 && !r.esc.second);

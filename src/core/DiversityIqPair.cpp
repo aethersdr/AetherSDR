@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -94,6 +95,7 @@ void DiversityIqPair::startOver()
     }
     m_trim.reset();
     m_restarted = true;
+    m_unaligned = false;
 }
 
 void DiversityIqPair::reset()
@@ -162,15 +164,20 @@ DiversityIqPair::Block DiversityIqPair::take()
         }
         m_trim = leftOver(a.samples.data() + (from - a.first), b.samples.data() + (from - b.first));
         if (!m_trim) {
-            // Nothing in common yet: try the next ones.
+            // Nothing in common yet: these go by the stamps, and the next ones
+            // are tried.
             const std::int64_t to = from + static_cast<std::int64_t>(kTrimSamples);
-            for (Side* side : {&a, &b}) {
-                side->samples.erase(side->samples.begin(),
-                                    side->samples.begin() + (to - side->first));
+            for (const auto& [side, out] : {std::pair{&a, &block.a}, std::pair{&b, &block.b}}) {
+                const auto end = side->samples.begin() + (to - side->first);
+                out->assign(side->samples.begin() + (from - side->first), end);
+                side->samples.erase(side->samples.begin(), end);
                 side->first = to;
             }
+            block.restarted = std::exchange(m_restarted, false);
+            m_unaligned = true;
             return block;
         }
+        m_restarted = m_restarted || std::exchange(m_unaligned, false);
         b.first += *m_trim;
         from = std::max(a.first, b.first);
     }
