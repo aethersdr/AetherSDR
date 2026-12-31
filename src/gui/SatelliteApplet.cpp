@@ -17,11 +17,18 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include <QAccessible>
+#include <QAccessibleWidget>
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
 namespace AetherSDR {
+
+namespace {
+QAccessibleInterface* satelliteSkyAccessibility(const QString&, QObject* object);
+}
 
 // North up, east right, horizon at the rim.
 class SkyPlotWidget : public QWidget {
@@ -29,6 +36,11 @@ public:
     explicit SkyPlotWidget(QWidget* parent)
         : QWidget(parent)
     {
+        static const bool installed = [] {
+            QAccessible::installFactory(satelliteSkyAccessibility);
+            return true;
+        }();
+        Q_UNUSED(installed);
         setFixedHeight(132);
         setObjectName(QStringLiteral("satelliteSky"));
         ThemeManager::instance().declareWidgetTokens(this,
@@ -109,6 +121,33 @@ private:
     QVector<QPointF> m_track;
     std::optional<QPointF> m_position;
 };
+
+namespace {
+
+// The plot is painted, so a screen reader gets what it shows as the Value:
+// the satellite, where it is or will be, and how high it goes
+// (docs/a11y.md, custom-painted widgets).
+class SkyPlotAccessible final : public QAccessibleWidget {
+public:
+    explicit SkyPlotAccessible(SkyPlotWidget* plot) : QAccessibleWidget(plot, QAccessible::Graphic) {}
+    QString text(QAccessible::Text role) const override
+    {
+        if (role == QAccessible::Value) {
+            return widget()->accessibleDescription();
+        }
+        return QAccessibleWidget::text(role);
+    }
+};
+
+QAccessibleInterface* satelliteSkyAccessibility(const QString&, QObject* object)
+{
+    if (auto* plot = dynamic_cast<SkyPlotWidget*>(object)) {
+        return new SkyPlotAccessible(plot);
+    }
+    return nullptr;
+}
+
+}  // namespace
 
 namespace {
 
@@ -508,13 +547,13 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
     if (m_chosen && shown) {
         const SatPass* chosen = nullptr;
         for (const SatPass& pass : passes) {
-            if (pass.name == m_chosen->name && pass.aos < m_chosen->los && m_chosen->aos < pass.los) {
+            if (pass.key == m_chosen->key && pass.aos < m_chosen->los && m_chosen->aos < pass.los) {
                 chosen = &pass;
             }
         }
         if (chosen) {
             shown = chosen;
-            m_chosen = PassId{chosen->name, chosen->aos, chosen->los};
+            m_chosen = PassId{chosen->key, chosen->aos, chosen->los};
         } else {
             m_chosen.reset();   // the chosen pass is over
         }
@@ -528,7 +567,7 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
             continue;
         }
         const SatPass& pass = passes.at(i);
-        m_boxPasses[i] = PassId{pass.name, pass.aos, pass.los};
+        m_boxPasses[i] = PassId{pass.key, pass.aos, pass.los};
         const bool chosen = &pass == shown;
         const QString rises = QLocale().toString(pass.aos.toLocalTime(), QStringLiteral("HH:mm"));
         const QString sets = QLocale().toString(pass.los.toLocalTime(), QStringLiteral("HH:mm"));
@@ -650,9 +689,10 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
         } else {
             lines << (fetch.isEmpty() ? m_problem : fetch);
         }
-    } else if (m_list && !m_list->outOfDate.isEmpty() && m_list->passes.isEmpty()) {
+    } else if (m_list && !m_list->outOfDate.isEmpty() && !m_list->newestEpoch.isValid()) {
         // Every satellite's elements are too old (or dated ahead of the
-        // clock) to give a pass or a frequency that could be trusted.
+        // clock) to give a pass or a frequency that could be trusted. With
+        // some of them usable, an empty list is only "no passes".
         QString text = tr("Orbit data is out of date, so no passes are shown.");
         if (m_refusedHosts.isEmpty()) {     // a source that refused is not asked again
             text += QLatin1Char(' ') + tr("It is fetched again when there is a connection.");
@@ -666,7 +706,7 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
     if (m_problem.isEmpty()) {
         // Satellites missing from the list above are named, so that one that
         // is simply not there is not taken for "no pass today".
-        if (m_list && !m_list->outOfDate.isEmpty() && !m_list->passes.isEmpty()) {
+        if (m_list && !m_list->outOfDate.isEmpty() && m_list->newestEpoch.isValid()) {
             lines << tr("Not shown, orbit data out of date: %1").arg(named(m_list->outOfDate));
         }
         if (!m_local.withoutOrbit().isEmpty()) {

@@ -21,6 +21,11 @@ QJsonObject SatelliteSettings::readObj()
 
 void SatelliteSettings::writeObj(QJsonObject obj)
 {
+    // An object written by a later AetherSDR is left as it is: writing it
+    // back as this version could drop what that release added.
+    if (obj.value(QStringLiteral("version")).toInt(0) > kSchemaVersion) {
+        return;
+    }
     obj.insert(QStringLiteral("version"), kSchemaVersion);
     auto& settings = AppSettings::instance();
     settings.setValue(kRootKey, QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));

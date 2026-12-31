@@ -147,10 +147,11 @@ The site answered with an HTTP 403 or 404. A site that keeps being asked
 after an answer like that may block the asker, so AetherSDR doesn't ask it
 again, and the saved copy from that site slowly goes out of date.
 
-To let AetherSDR ask once more, close the applet, delete the matching
+To let AetherSDR ask once more, quit AetherSDR, delete the matching
 `.refused` file from the `satellites` folder (`elements-amsat.refused`,
 `elements-celestrak-amateur.refused` or `elements-celestrak-weather.refused`)
-and open the applet again. The file is plain text and holds the address
+and start AetherSDR again. Closing the applet is not enough: the refusal
+is remembered until AetherSDR quits. The file is plain text and holds the address
 that refused. A new AetherSDR release that changes the address asks again
 by itself.
 

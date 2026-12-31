@@ -86,9 +86,10 @@ private:
     QTimer m_tick;
     // One pass, as far as telling it from another goes. Its times move by a
     // second or two each time the list is worked out, so two are the same
-    // pass when the name matches and the times overlap.
+    // pass when the key matches and the times overlap. The key, not the
+    // name shown: two entries in the list may share a name.
     struct PassId {
-        QString name;
+        QString key;
         QDateTime aos;
         QDateTime los;
     };

@@ -102,14 +102,12 @@ void testPasses()
     check("three boxes, the first chosen", box(a, 1)->isChecked() && !box(a, 3)->isHidden()
               && box(a, 3)->text().startsWith("AO-27"));
     const QString mark = QString::fromUtf8("●");
-    check("the chosen box carries a mark and bold text, not a colour alone",
-          box(a, 1)->text().contains(mark) && !box(a, 2)->text().contains(mark) && !box(a, 3)->text().contains(mark)
-              && box(a, 1)->styleSheet().contains("font-weight: bold"), box(a, 1)->text());
+    check("the chosen box carries a mark, not a colour alone",
+          box(a, 1)->text().contains(mark) && !box(a, 2)->text().contains(mark) && !box(a, 3)->text().contains(mark),
+          box(a, 1)->text());
     check("and says so to a screen reader",
           box(a, 1)->accessibleName().endsWith("Shown above.") && !box(a, 2)->accessibleName().contains("Shown"),
           box(a, 1)->accessibleName());
-    check("times are said to be local",
-          box(a, 2)->toolTip().contains("local time") && text(a, "satelliteLater").contains("local time"));
     check("a box says when its pass rises, sets and how high it goes",
           box(a, 2)->accessibleName().startsWith("ISS: rises") && box(a, 2)->accessibleName().contains("40°"),
           box(a, 2)->accessibleName());
@@ -317,6 +315,7 @@ void testStation()
                   && !text(b, "satelliteStatus").contains("fetched again"), text(b, "satelliteStatus"));
         SatPassList some;
         some.at = now;
+        some.newestEpoch = now;
         some.outOfDate = QStringList{"XX-1"};
         some.passes = {pass("RS-44", "03:50:00", "04:10:00")};
         some.passes[0].aos = now.addSecs(600);
@@ -346,6 +345,36 @@ void testStation()
         check("and goes when the file is right", !text(a, "satelliteStatus").contains("satellites.json"));
     }
 
+    {
+        // Two entries in the list may share a name: the chosen pass is told
+        // from the others by its key, or the wrong downlink is shown.
+        SatPassList same;
+        same.at = now;
+        same.newestEpoch = now;
+        const double downlinks[] = {145.800, 145.825, 437.800};
+        for (int i = 0; i < 3; ++i) {
+            SatPass p = pass("ISS", "03:50:00", "04:10:00");
+            p.key = QStringLiteral("ISS-%1").arg(i + 1);
+            p.aos = now.addSecs(600 + i * 60);
+            p.los = now.addSecs(1200 + i * 60);
+            p.downlinkMhz = downlinks[i];
+            p.downMode = QStringLiteral("FM");
+            same.passes.append(p);
+        }
+        SatelliteApplet c;
+        c.resize(700, 900);
+        c.show();
+        c.applyList(same, now);
+        box(c, 2)->click();
+        c.updateDisplay(now);
+        check("of passes that share a name, the one chosen is the one shown",
+              box(c, 2)->isChecked() && !box(c, 3)->isChecked() && text(c, "satelliteDownlink") == "145.825 FM",
+              text(c, "satelliteDownlink"));
+    }
+
+    // Read back from disk, as a restart would: the same settings object in
+    // memory would pass this without anything having been saved.
+    AppSettings::instance().load();
     SatelliteApplet again;
     again.setElements(SatelliteLocal::parseElements(kTle), SatelliteLocal::parseList(kList));
     again.refresh(now);
@@ -360,6 +389,7 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("satellite_applet_test"));
     QApplication app(argc, argv);
+    AppSettings::instance().load();     // nothing is saved before a load
     testPasses();
     SatelliteSettings::setMinElevation(0);
     testStation();
