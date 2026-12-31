@@ -62,6 +62,8 @@ public:
     // While the operator transmits nothing plays: an open microphone would put
     // it on the air. Ends a playback.
     void setPlaybackBlocked(bool blocked);
+    // No playback follows the recording: the receive audio comes back.
+    void skipPlayback();
     int  recordedMs()   const noexcept;
 
     // Audio output device the playback sink opens.  When null, falls back to

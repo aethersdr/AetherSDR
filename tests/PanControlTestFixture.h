@@ -63,7 +63,8 @@ public:
     std::vector<Write> writes;
     std::function<void(const QString&)> onWrite;
     bool admit{true};
-    bool isConnected() const override { return true; }
+    bool connected{true};
+    bool isConnected() const override { return connected; }
     RecordingPanBackend()
     {
         setModelProvider([] { return QStringLiteral("FLEX-6700"); });

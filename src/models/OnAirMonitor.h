@@ -33,9 +33,12 @@ public:
 
     // The mode of the next REC, and the version PLAY plays, also while it plays.
     void setOnAir(bool on);
-    [[nodiscard]] bool onAir() const { return m_onAir; }
-    // Whether this radio can hear its own transmitter.
+    [[nodiscard]] bool onAir() const { return m_onAir && available(); }
+    // Whether this radio can hear its own transmitter, or there is a recording
+    // of one that did. Without either, REC and PLAY work as with it off.
     [[nodiscard]] bool available() const;
+    // The sampler input that is or was listened to, "RX_A".
+    [[nodiscard]] QString input() const { return m_input; }
     [[nodiscard]] State state() const { return m_state; }
     // Why there is no recording, or what is wrong with it; empty: nothing.
     [[nodiscard]] QString notice() const { return m_notice; }
@@ -51,6 +54,7 @@ signals:
     void changed();
 
 private:
+    [[nodiscard]] bool radioHearsItself() const;
     void arm();
     void onFeedback();
     void onVoiceKeyed(bool keyed);
@@ -64,6 +68,7 @@ private:
     bool m_onAir{false};
     bool m_playWhenUnkeyed{false};
     QString m_notice;
+    QString m_input;
     QTimer m_end;
 };
 

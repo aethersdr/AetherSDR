@@ -653,14 +653,17 @@ void AetherialAudioStrip::setMonitorHasRecording(bool has)
                  "Use REC first."));
 }
 
-void AetherialAudioStrip::setMonitorOnAir(bool available, bool on, bool waiting, bool ready)
+void AetherialAudioStrip::setMonitorOnAir(bool available, bool on, bool waiting, bool ready,
+                                          const QString& input)
 {
     if (!m_monOnAirBtn) return;
     const QSignalBlocker block(m_monOnAirBtn);
     m_monOnAirBtn->setChecked(on);
     m_monOnAirBtn->setEnabled(available);
+    m_monOnAirBtn->setText(available && on && !input.isEmpty() ? tr("ON AIR  %1").arg(input) : tr("ON AIR"));
     const QString what = available
-        ? tr("Record and play what the radio puts out, heard on the sampler input.")
+        ? !input.isEmpty() ? tr("Record and play what the radio puts out, heard on %1.").arg(input)
+        : tr("Record and play what the radio puts out, heard on the sampler input.")
         : tr("This radio cannot hear its own transmitter.");
     m_monOnAirBtn->setToolTip(what);
     m_monOnAirBtn->setAccessibleDescription(what);

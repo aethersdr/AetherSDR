@@ -6,6 +6,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/ClientPuduMonitor.h"
+#include "core/TxLinearitySettings.h"
 #include "models/OnAirMonitor.h"
 
 #include <QObject>
@@ -34,13 +35,14 @@ struct Rig {
     OnAirMonitor onAir{monitor, r.model};
     int plays = 0;        // attempts; a machine without a sound card ends them at once
     bool playedWhileKeyed = false;
+    bool muted = false;
 
     explicit Rig(bool connected = true) : r(true, true)
     {
         QObject::connect(&monitor, &ClientPuduMonitor::playbackStarted, &onAir, [this] {
             playedWhileKeyed = playedWhileKeyed || r.model.voiceKeyed();
         });
-        QObject::connect(&monitor, &ClientPuduMonitor::muteRxRequested, &onAir, [this](bool on) { plays += on ? 0 : 1; });
+        QObject::connect(&monitor, &ClientPuduMonitor::muteRxRequested, &onAir, [this](bool on) { plays += on ? 0 : 1; muted = on; });
         if (connected) { arm(); }
     }
     void arm()
@@ -195,9 +197,107 @@ void refused()
     u.r.answerStream(0x121);
     u.r.play(TxLinearityReplay::noise(0.2));
     check(u.onAir.state() == State::Waiting && u.onAir.notice().isEmpty(), "it works after it");
+    u.r.backend->connected = false;
     u.r.dropConnection();
     QCoreApplication::sendPostedEvents();
     check(u.onAir.state() == State::Idle, "a lost radio ends the wait");
+    check(!u.onAir.available() && !u.onAir.onAir(), "and without one ON AIR is off");
+    u.onAir.toggleRecord();
+    check(u.monitor.isRecording(), "so REC records AetherTX");
+    u.monitor.feedTxPostDsp(QByteArray(48000, '\1'));
+    u.onAir.toggleRecord();
+    check(u.monitor.hasRecording(), "and PLAY has it");
+}
+
+// Another REC before the unkey, refused: receive audio must come back.
+void pendingPlaybackDropped()
+{
+    Rig t;
+    t.r.key(true);
+    t.talk(1.0);
+    t.onAir.toggleRecord();
+    check(t.onAir.playbackPending() && t.muted, "stopped while keyed, the playback waits");
+    t.r.status(QStringLiteral("slice 0"), {{"mode", "CW"}});
+    t.onAir.toggleRecord();
+    check(t.onAir.state() == State::Idle && !t.onAir.notice().isEmpty(), "another REC is refused");
+    check(!t.muted && !t.onAir.playbackPending(), "and leaves receive audio on");
+    t.r.key(false);
+    check(!t.muted, "also after it");
+}
+
+// The coupler behind the amplifier: another antenna, full duplex, muted slices.
+enum class Ending { Unkey, Cancel, StopWhileKeyed };
+void samplerInput(Ending ending)
+{
+    Rig t(false);
+    TxLinearityReplay& r = t.r;
+    std::size_t answered = 0;
+    quint32 nextStream = 0x200;
+    const auto answer = [&] {
+        for (int pass = 0; pass < 4; ++pass) {
+            for (; answered < r.backend->writes.size(); ++answered) {
+                const QString command = r.backend->writes[answered].command;
+                if (command.startsWith(QLatin1String("stream create type=dax_iq"))) {
+                    const quint32 id = ++nextStream;
+                    r.channel = command.section(QStringLiteral("daxiq_channel="), 1).section(QLatin1Char(' '), 0, 0).toInt();
+                    r.streamId = id;
+                    r.backend->answer(answered, {RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x%1").arg(id, 0, 16)});
+                    r.report(r.pan, int(TxLinearityReplay::kRate));
+                } else if (command.startsWith(QLatin1String("stream remove"))) {
+                    r.radio.daxIqModel().handleStreamRemoved(command.section(QLatin1Char(' '), 2, 2).toUInt(nullptr, 0));
+                } else if (command.startsWith(QLatin1String("radio set full_duplex_enabled="))) {
+                    r.backend->answer(answered);
+                } else if (command.contains(QLatin1String("rxant="))) {
+                    r.status(QStringLiteral("display pan %1").arg(r.pan),
+                             {{"rxant", command.section(QStringLiteral("rxant="), 1).section(QLatin1Char(' '), 0, 0)}});
+                }
+                QCoreApplication::sendPostedEvents();
+            }
+        }
+    };
+    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"ant_list", "ANT1,ANT2,RX_A,RX_B"}});
+    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2"}});
+    {
+        QObject page;   // the operator chooses it once on the Linearity page
+        r.model.setViewVisible(&page, true);
+        answer();
+        r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+        answer();
+        r.model.setViewVisible(&page, false);
+        answer();
+    }
+    const auto home = [&] {
+        return r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("ANT1") && !r.radio.fullDuplexEnabled()
+            && !r.radio.txSlice()->audioMute() && TxLinearitySettings::owedReceiver(r.radio.serial()).isEmpty();
+    };
+    check(home(), "RX_A is chosen, and with the page closed the receiver is at home");
+    t.onAir.setOnAir(true);
+    t.onAir.toggleRecord();
+    check(t.onAir.state() == State::Preparing, "REC is not ready before the receiver is");
+    answer();
+    r.play(TxLinearityReplay::noise(0.2));
+    check(t.onAir.state() == State::Waiting && t.onAir.input() == QLatin1String("RX_A"), "then it waits, on RX_A");
+    check(r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("RX_A") && r.radio.fullDuplexEnabled()
+              && r.radio.txSlice()->audioMute(), "in full duplex, with the slice muted");
+    if (ending == Ending::Cancel) {
+        t.onAir.toggleRecord();
+    } else {
+        r.key(true);
+        t.talk(1.0);
+        if (ending == Ending::StopWhileKeyed) {
+            t.onAir.toggleRecord();
+            answer();
+            check(r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("RX_A"), "the receiver stays put on the air");
+            r.key(false);
+        } else {
+            r.key(false);
+            t.tail();
+        }
+        check(t.monitor.hasOnAir(), "RX_A was recorded");
+    }
+    answer();
+    check(home(), ending == Ending::Cancel ? "cancelled, it is all back"
+              : ending == Ending::Unkey ? "after the unkey it is all back" : "stopped on the air, it is all back after the unkey");
 }
 
 // The page closes while REC waits: the run must not go on behind it.
@@ -237,6 +337,8 @@ int main(int argc, char** argv)
     tooStrong();
     nothingArrives();
     refused();
+    pendingPlaybackDropped();
+    for (const Ending e : {Ending::Unkey, Ending::Cancel, Ending::StopWhileKeyed}) { samplerInput(e); }
     besideARun();
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;

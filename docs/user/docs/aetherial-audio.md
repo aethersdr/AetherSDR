@@ -181,6 +181,10 @@ sampler input. It needs a radio that can hear its own transmitter; see
 3. Transmit and talk. **REC** does not key the radio; click it to cancel.
 4. Stop transmitting. The recording plays by itself.
 
+The button names the input it listens to. The transmit antenna, such as **ANT1**,
+is the radio alone; a coupler behind the amplifier, such as on **RX_A**, includes
+the amplifier.
+
 Both versions of the same words are kept. Turn **ON AIR** off and on, also
 during playback, to compare what AetherTX sent with what went out. They play
 equally loud. On-air audio passes through a plain receiver without automatic

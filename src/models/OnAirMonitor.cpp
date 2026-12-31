@@ -3,6 +3,8 @@
 #include "core/ClientPuduMonitor.h"
 #include "models/TxLinearityModel.h"
 
+#include <utility>
+
 namespace AetherSDR {
 
 OnAirMonitor::OnAirMonitor(ClientPuduMonitor& monitor, TxLinearityModel& model, QObject* parent)
@@ -31,6 +33,11 @@ OnAirMonitor::~OnAirMonitor()
 
 bool OnAirMonitor::available() const
 {
+    return radioHearsItself() || m_monitor.hasOnAir();
+}
+
+bool OnAirMonitor::radioHearsItself() const
+{
     return m_model.feedback().state != TxLinearityModel::FeedbackState::Unsupported;
 }
 
@@ -47,7 +54,7 @@ void OnAirMonitor::setOnAir(bool on)
     }
     m_onAir = on;
     m_notice.clear();
-    m_monitor.setPlayOnAir(on);
+    m_monitor.setPlayOnAir(onAir());
     if (!on) {
         cancelWaiting();
     }
@@ -65,12 +72,15 @@ void OnAirMonitor::toggleRecord()
         return;
     }
     m_monitor.stopPlayback();
-    m_playWhenUnkeyed = false;
+    if (std::exchange(m_playWhenUnkeyed, false)) {
+        m_monitor.skipPlayback();
+    }
     m_notice.clear();
-    if (m_onAir) {
+    if (m_onAir && radioHearsItself()) {
         arm();
     } else {
         m_monitor.startRecording();
+        m_monitor.setPlayOnAir(onAir());   // the take of a radio that is gone went with it
     }
 }
 
@@ -96,6 +106,7 @@ void OnAirMonitor::arm()
 void OnAirMonitor::onFeedback()
 {
     if (m_state != State::Preparing && m_state != State::Waiting) {
+        m_monitor.setPlayOnAir(onAir());
         emit changed();   // available() may be another
         return;
     }
@@ -107,6 +118,7 @@ void OnAirMonitor::onFeedback()
         return;
     }
     const bool ready = m_model.feedback().state == TxLinearityModel::FeedbackState::Connected;
+    m_input = m_model.feedbackInput();
     setState(ready ? State::Waiting : State::Preparing);
     if (m_model.voiceKeyed()) {
         begin();

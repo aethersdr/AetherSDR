@@ -78,8 +78,10 @@ public:
     void setMonitorHasRecording(bool has);
     // ON AIR: REC waits for the operator's transmission and records what the
     // radio puts out; PLAY plays that version. `waiting` for it now, `ready`
-    // when they may key.
-    void setMonitorOnAir(bool available, bool on, bool waiting, bool ready);
+    // when they may key. `input` is what is listened to: the transmit antenna
+    // is the radio alone, a coupler behind the amplifier is both.
+    void setMonitorOnAir(bool available, bool on, bool waiting, bool ready,
+                         const QString& input = {});
 
     // MIC goes green when the PC mic is selected and DAX is off (i.e. this
     // chain is actually in the TX signal path).  TX lights while the user is

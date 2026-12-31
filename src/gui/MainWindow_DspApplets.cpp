@@ -174,10 +174,12 @@ void MainWindow::updateTxAudioPathNotice()
         }
     }
 
+    // A blocked microphone path comes first: nothing is recorded without it.
+    if (detail.isEmpty() && !m_onAirNotice.isEmpty()) {
+        detail = compact = m_onAirNotice;
+    }
     if (m_aetherialStrip) {
-        // A blocked microphone path comes first: nothing is recorded without it.
-        const bool onAir = detail.isEmpty() && !m_onAirNotice.isEmpty();
-        m_aetherialStrip->setAudioPathNotice(onAir ? m_onAirNotice : detail, warning || onAir);
+        m_aetherialStrip->setAudioPathNotice(detail, warning || detail == m_onAirNotice);
     }
     if (m_appletPanel && m_appletPanel->clientChainApplet()) {
         m_appletPanel->clientChainApplet()->setTxAudioPathNotice(compact, warning);
@@ -288,7 +290,8 @@ void MainWindow::refreshMonitorButtons()
     if (m_aetherialStrip) {
         show(m_aetherialStrip);
         m_aetherialStrip->setMonitorOnAir(m_onAirMonitor->available(), m_onAirMonitor->onAir(),
-                                          waiting, state == State::Waiting);
+                                          waiting, state == State::Waiting,
+                                          m_onAirMonitor->input());
     }
     if (std::exchange(m_onAirNotice, m_onAirMonitor->notice()) != m_onAirMonitor->notice()) {
         updateTxAudioPathNotice();

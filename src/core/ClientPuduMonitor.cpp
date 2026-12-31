@@ -186,6 +186,11 @@ void ClientPuduMonitor::setPlaybackBlocked(bool blocked)
     if (blocked) stopPlayback();
 }
 
+void ClientPuduMonitor::skipPlayback()
+{
+    if (!m_playing && !isRecording()) emit muteRxRequested(false);
+}
+
 void ClientPuduMonitor::onAutoStop()
 {
     // Audio thread hit the 30-s cap and flipped m_recording=false
