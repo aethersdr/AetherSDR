@@ -3,6 +3,7 @@
 #include <QString>
 #include <algorithm>
 #include <cmath>
+#include <numbers>  // MSVC has no M_PI without _USE_MATH_DEFINES
 
 namespace AetherSDR {
 
@@ -109,7 +110,7 @@ public:
         const double y = std::sin(dLon) * std::cos(rlat2);
         const double x = std::cos(rlat1) * std::sin(rlat2)
                        - std::sin(rlat1) * std::cos(rlat2) * std::cos(dLon);
-        double bearing = std::atan2(y, x) * 180.0 / M_PI;
+        double bearing = std::atan2(y, x) * 180.0 / std::numbers::pi;
         return std::fmod(bearing + 360.0, 360.0);
     }
 
@@ -127,7 +128,7 @@ public:
     }
 
 private:
-    static double toRad(double deg) { return deg * M_PI / 180.0; }
+    static double toRad(double deg) { return deg * std::numbers::pi / 180.0; }
 };
 
 } // namespace AetherSDR

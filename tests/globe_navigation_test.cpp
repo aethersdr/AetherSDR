@@ -62,6 +62,11 @@ int main()
                             "grabbed surface point must follow pointer across latitude roll and zoom");
                 ok &= check(nearlyEqual(navigation.rollDegrees(), roll),
                             "surface dragging preserves explicit tilt");
+                const auto place = navigation.placeAt(QPointF(520, 310), QSizeF(1000, 600),
+                                                      distance, 34.0);
+                ok &= check(place && nearlyEqual(place->first, latitude, 0.02)
+                                && nearlyEqual(place->second, -90.0, 0.02),
+                            "the place under the pointer is the one that was dragged there");
                 // Use the moved, off-centre point to reverse the drag.
                 navigation.applyScreenDrag(QPointF(520, 310), QPointF(500, 300),
                                            QSizeF(1000, 600), distance, 34.0);
@@ -71,6 +76,8 @@ int main()
             }
         }
     }
+    ok &= check(!navigation.placeAt(QPointF(2, 2), QSizeF(1000, 600), 3.8, 34.0),
+                "a pixel beside the globe is no place");
     navigation.reset(35.0, 190.0);
     ok &= check(nearlyEqual(navigation.latitude(), 35.0),
                 "reset preserves latitude");

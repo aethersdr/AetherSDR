@@ -863,6 +863,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
+  "split": "",
+  "confidence": "high"
+ },
  "models/SmartLinkAccountModel.h": {
   "tag": "mixed(flex)",
   "note": "Engine-owned SmartLink account model: the UI consumes account and discovery snapshots and typed connection requests. Credential jobs, broker transport and certificate storage stay behind the model; SmartLink remains a Flex-specific service.",

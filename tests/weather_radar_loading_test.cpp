@@ -26,6 +26,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions>
+#include <QPainter>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QToolTip>
@@ -666,6 +667,57 @@ private slots:
         QTRY_VERIFY(center().blue() > 180 && center().green() < 80);
     }
 
+    void forecastHeatGlobeIsTheRightWayRound()
+    {
+        if (!qEnvironmentVariableIsSet("AETHERSDR_TEST_RADAR_GL")) {
+            QSKIP("Opt in with AETHERSDR_TEST_RADAR_GL=1 and a native GUI platform");
+        }
+        InstalledRadarNetwork network;
+        // North west red, north east green, south west blue, south east clear;
+        // white north of 66.5 degrees.
+        QImage heat(256, 256, QImage::Format_ARGB32_Premultiplied);
+        heat.fill(Qt::transparent);
+        {
+            QPainter painter(&heat);
+            painter.fillRect(0, 0, 128, 128, Qt::red);
+            painter.fillRect(128, 0, 128, 128, Qt::green);
+            painter.fillRect(0, 128, 128, 128, Qt::blue);
+            painter.fillRect(0, 0, 256, 64, Qt::white);
+        }
+        // Heat from the flat map must be there when the globe opens.
+        MapDisplayWidget map;
+        map.resize(600, 400);
+        map.setForecastHeat(heat, QRectF(-kRadarMercatorExtent, -kRadarMercatorExtent,
+                                         kRadarWorldWidth, kRadarWorldWidth));
+        map.setProjectionMode(MapDisplayWidget::ProjectionMode::Globe);
+        map.show();
+        QVERIFY(map.m_globeView != nullptr);
+        GlobeMapView& globe = *map.m_globeView;
+        QTRY_VERIFY(globe.isValid());
+        globe.cancelTileRequests();
+        globe.setDayNightTerminatorVisible(false);
+        globe.m_cameraDistance = 2.0F;
+        globe.m_atlas.fill(Qt::black);
+        globe.m_atlasDirty = true;
+        const auto colorAt = [&globe](double lat, double lon, int dx, int dy) {
+            globe.m_navigation.reset(lat, lon);
+            globe.m_visibleDetailKeys.clear();
+            const QImage frame = globe.grabFramebuffer();
+            const qreal scale = frame.devicePixelRatio();
+            return frame.pixelColor(qRound(frame.width() / 2 + dx * scale),
+                                    qRound(frame.height() / 2 + dy * scale));
+        };
+        QTRY_COMPARE(colorAt(0, 0, -30, -30), QColor(Qt::red));
+        QCOMPARE(colorAt(0, 0, 30, -30), QColor(Qt::green));
+        QCOMPARE(colorAt(0, 0, -30, 30), QColor(Qt::blue));
+        QCOMPARE(colorAt(0, 0, 30, 30), QColor(Qt::black));
+        QCOMPARE(colorAt(65, -60, 0, 0), QColor(Qt::red));
+        QCOMPARE(colorAt(68, -60, 0, 0), QColor(Qt::white));
+
+        map.setForecastHeat({}, {});
+        QCOMPARE(colorAt(0, 0, -30, -30), QColor(Qt::black));
+    }
+
     void cityLightsFlatWrapAndOpacity()
     {
         InstalledRadarNetwork network;
@@ -723,6 +775,9 @@ private slots:
                     QToolTip::showText(QCursor::pos(), QStringLiteral("card"));   // as AetherMap shows it
                 });
         QVERIFY(viewport->rect().adjusted(150, 150, -150, -150).contains(dot()));
+        QVector<QPointF> places;
+        connect(&map, &MapView::mapClicked, this,
+                [&places](double lat, double lon) { places.append({lon, lat}); });
 
         QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, dot());
         QCoreApplication::processEvents();
@@ -737,6 +792,8 @@ private slots:
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, dot() + QPoint(100, 100));
         QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "Only the left button, and only on a marker");
+        QCOMPARE(places.size(), 1);
+        places.clear();
 
         // The marker follows the drag, so it is under the pointer at the end; the way back is a drag too.
         const auto drag = [viewport](QPoint from, const QList<QPoint>& through) {
@@ -763,6 +820,7 @@ private slots:
         QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, dot());
         QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "A release far from its press is not a click, even with no move between");
+        QVERIFY2(places.isEmpty(), "Marker clicks and drags choose no place");
 
         // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
         const auto doubleClick = [viewport](Qt::MouseButton button, QPoint at) {
@@ -787,6 +845,28 @@ private slots:
         doubleClick(Qt::LeftButton, dot());
         QTest::qWait(50);
         QCOMPARE(clicked.size(), 1);
+
+        // One world copy to the east, a place still has its own longitude.
+        QTest::qWait(600);
+        const QPointF east = flat->getProjection()->geoToProj(QGV::GeoPos(30, 140))
+            + QPointF(flat->getProjection()->boundaryProjRect().width(), 0);
+        flat->cameraTo(QGVCameraActions(flat).moveTo(east));
+        QTest::qWait(600);
+        places.clear();
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, flat->geoView()->mapFromScene(east));
+        QCOMPARE(places.size(), 1);
+        QVERIFY(std::abs(places.first().x() - 140) < 1 && std::abs(places.first().y() - 30) < 1);
+
+        // AetherMap reports a click only when it was not the start of a zoom.
+        MapDisplayWidget display;
+        int chosen = 0;
+        connect(&display, &MapDisplayWidget::mapClicked, this, [&chosen] { ++chosen; });
+        emit display.m_flatView->mapClicked(10, 20);
+        emit display.m_flatView->mapDoubleClicked();
+        QTest::qWait(QApplication::doubleClickInterval() + 100);
+        QCOMPARE(chosen, 0);
+        emit display.m_flatView->mapClicked(10, 20);
+        QTRY_COMPARE(chosen, 1);
     }
 
     void partialHistoryRetriesMissingOriginal_data()
