@@ -62,7 +62,7 @@ int main()
         safety.noteRunStarted(0);
         safety.noteRunStopped();
         check(!safety.dummyLoadConfirmed(),
-              "the confirmation is cleared when the run stops, so the next run asks again");
+              "the confirmation is cleared when the run stops, so the next run needs its own");
     }
 
     // ── Hard transmit timeout ───────────────────────────────────────────────

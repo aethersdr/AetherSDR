@@ -105,6 +105,32 @@ void reachFollowsTheFilter()
     }
 }
 
+// The IQ rate drops before the passband that belongs to it arrives.
+void rateDropsUnderThePassband()
+{
+    for (const double offset : {50000.0, -50000.0}) {
+        LiveConfig c = feedback();
+        c.passband = {LiveMode::Voice, offset, offset + 100.0, offset + 2900.0};
+        Rig rig;
+        rig.analyzer.configure(c);
+        rig.analyzer.setKeyed(true);
+        const std::vector<std::complex<double>> x(20000, 0.1);
+        rig.feed(x);
+        check(rig.snap.stepHz > 0.0, "the passband is measured at the first rate");
+
+        c.sampleRateHz = 48000.0;
+        rig.analyzer.configure(c);
+        rig.feed(x);
+        check(rig.snap.currentDb.empty() && !rig.snap.figuresValid && !rig.snap.reason.empty(),
+              "outside the new rate there is nothing to measure, and it says so");
+
+        c.passband = {LiveMode::Voice, 0.0, 100.0, 2900.0};
+        rig.analyzer.configure(c);
+        rig.feed(x);
+        check(rig.snap.stepHz > 0.0 && !rig.snap.currentDb.empty(), "the next passband is measured again");
+    }
+}
+
 void cleanAndCompressed()
 {
     const std::size_t n = std::size_t(8.0 * kRate);
@@ -432,6 +458,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     configHandover();
     reachFollowsTheFilter();
+    rateDropsUnderThePassband();
     cleanAndCompressed();
     otherStation();
     badInput();

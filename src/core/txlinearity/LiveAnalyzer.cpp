@@ -83,6 +83,12 @@ void LiveAnalyzer::configure(const LiveConfig& config)
         m_historySamples = 0;
     }
     allocate();
+    if (m_regionLow > m_regionHigh) {
+        // The passband lies outside this rate: the rate changed first, and the
+        // passband that belongs to it is still on its way.
+        m_fft.reset();
+        return;
+    }
     resetMeasurement();
 }
 

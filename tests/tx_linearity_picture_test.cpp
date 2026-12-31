@@ -14,6 +14,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
 #include <QPalette>
@@ -22,6 +23,7 @@
 #include <QSet>
 #include <QTest>
 
+#include <cstdio>
 #include <numbers>
 #include <random>
 
@@ -575,6 +577,14 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("aether-tx-linearity-picture"));
     QApplication app(argc, argv);
+    // Standalone widget tests bypass main.cpp's bundled-font registration, and
+    // widths depend on the font: without Inter they are another font's.
+    for (const char* font : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        if (QFontDatabase::addApplicationFont(QString::fromLatin1(font)) < 0) {
+            std::fprintf(stderr, "Could not load bundled test font: %s\n", font);
+            return 1;
+        }
+    }
     AppSettings::instance().load();
     // What the AetherTX window lays under the pictures: they are translucent.
     QPalette dark = QApplication::palette();

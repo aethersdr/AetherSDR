@@ -190,7 +190,7 @@ void TxLinearitySafety::noteRunStarted(std::int64_t nowMs, const TxTelemetry& at
 void TxLinearitySafety::noteRunStopped()
 {
     m_running = false;
-    // Single-use confirmation. The next run asks again — see the header.
+    // Single use: the next run needs its own press — see the header.
     m_dummyLoadConfirmed = false;
 }
 

@@ -143,11 +143,11 @@ public:
 
     // ── Dummy-load confirmation ─────────────────────────────────────────────
     //
-    // Deliberately session-scoped and single-use: cleared by noteRunStopped()
-    // and never written to AppSettings. It takes explicit confirmation
-    // before ANY test transmission and requires it not to be remembered across
-    // sessions — the antenna on the other end of the coax is not a preference,
-    // it is a fact that can change between one run and the next.
+    // The operator's press of the test button is the confirmation (maintainer
+    // ruling on #4769): nothing else asks, and there is no pause between runs.
+    // startTwoToneTest() sets it for that one press. It is single-use, cleared
+    // by noteRunStopped() and never written to AppSettings, so a run that no
+    // press started is refused.
     void confirmDummyLoad() { m_dummyLoadConfirmed = true; }
     void clearDummyLoadConfirmation() { m_dummyLoadConfirmed = false; }
     [[nodiscard]] bool dummyLoadConfirmed() const { return m_dummyLoadConfirmed; }

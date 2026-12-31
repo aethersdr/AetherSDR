@@ -1297,6 +1297,9 @@ int main(int argc, char** argv)
     correction();
     realThreads();
     unsupported();
+    // No event loop runs here, so whatever was handed to deleteLater() on this
+    // thread is still waiting.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     std::printf("%s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
 }

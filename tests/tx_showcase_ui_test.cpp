@@ -46,6 +46,7 @@
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -62,6 +63,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <numbers>
 #include <vector>
@@ -2605,6 +2607,14 @@ int main(int argc, char** argv)
     TestSettingsProfile settings(QStringLiteral("tx-showcase-ui"));
     if (!settings.isValid()) { return 1; }
     QApplication app(argc, argv);
+    // Standalone widget tests bypass main.cpp's bundled-font registration, and
+    // widths depend on the font: without Inter they are another font's.
+    for (const char* font : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        if (QFontDatabase::addApplicationFont(QString::fromLatin1(font)) < 0) {
+            std::fprintf(stderr, "Could not load bundled test font: %s\n", font);
+            return 1;
+        }
+    }
     AppSettings::instance().load();
     TxShowcaseUiTest test;
     return QTest::qExec(&test, argc, argv);
