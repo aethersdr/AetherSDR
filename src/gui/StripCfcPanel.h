@@ -20,7 +20,6 @@ class LightKnob;
 // under it the Multiband page's arrangement: the band selector, which leads to
 // the three knobs of the chosen band, and beside them Pre-comp, Post and the
 // FFT size with the Post-EQ switch and the delay the size adds.
-// Geometry persists as StripCfcPanelGeometry.
 class StripCfcPanel : public QWidget {
     Q_OBJECT
 
@@ -40,8 +39,6 @@ signals:
     void bypassToggled(bool bypassed);
 
 protected:
-    void closeEvent(QCloseEvent* ev) override;
-    void moveEvent(QMoveEvent* ev) override;
     void resizeEvent(QResizeEvent* ev) override;
     void showEvent(QShowEvent* ev) override;
     void hideEvent(QHideEvent* ev) override;
@@ -56,8 +53,6 @@ private:
     void chooseFft(float position);
     void showFft(int fftSize);
     void showDelay();
-    void saveGeometryToSettings();
-    void restoreGeometryFromSettings();
 
     AudioEngine* m_audio{nullptr};
     CfcView* m_view{nullptr};
@@ -76,7 +71,6 @@ private:
     LightKnob* m_fft{nullptr};
     QLabel* m_delay{nullptr};
     QTimer* m_stateTimer{nullptr};
-    bool m_restoring{false};
     bool m_syncing{false};
 };
 

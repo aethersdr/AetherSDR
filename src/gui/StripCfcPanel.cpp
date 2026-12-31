@@ -3,17 +3,14 @@
 #include "CfcView.h"
 #include "EditorFramelessTitleBar.h"
 #include "StageControls.h"
-#include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientCfc.h"
 #include "core/ThemeManager.h"
 
-#include <QCloseEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
-#include <QMoveEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -328,10 +325,7 @@ StripCfcPanel::~StripCfcPanel()
 void StripCfcPanel::showForTx()
 {
     syncControlsFromEngine();
-    restoreGeometryFromSettings();
     show();
-    raise();
-    activateWindow();
 }
 
 void StripCfcPanel::syncControlsFromEngine()
@@ -524,43 +518,10 @@ void StripCfcPanel::paintEvent(QPaintEvent* ev)
     p.drawLine(QPointF(to, y), QPointF(to, y + 3.0));
 }
 
-void StripCfcPanel::saveGeometryToSettings()
-{
-    AppSettings::instance().setValue("StripCfcPanelGeometry", saveGeometry().toBase64());
-}
-
-void StripCfcPanel::restoreGeometryFromSettings()
-{
-    const QByteArray geom = QByteArray::fromBase64(
-        AppSettings::instance().value("StripCfcPanelGeometry", "").toByteArray());
-    if (!geom.isEmpty()) {
-        m_restoring = true;
-        restoreGeometry(geom);
-        m_restoring = false;
-    }
-}
-
-void StripCfcPanel::closeEvent(QCloseEvent* ev)
-{
-    saveGeometryToSettings();
-    QWidget::closeEvent(ev);
-}
-
-void StripCfcPanel::moveEvent(QMoveEvent* ev)
-{
-    QWidget::moveEvent(ev);
-    if (!m_restoring) {
-        saveGeometryToSettings();
-    }
-}
-
 void StripCfcPanel::resizeEvent(QResizeEvent* ev)
 {
     QWidget::resizeEvent(ev);
     showDelay();
-    if (!m_restoring) {
-        saveGeometryToSettings();
-    }
 }
 
 void StripCfcPanel::showEvent(QShowEvent* ev)

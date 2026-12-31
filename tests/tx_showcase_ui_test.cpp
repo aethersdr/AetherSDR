@@ -484,7 +484,6 @@ void TxShowcaseUiTest::init()
     AppSettings::instance().remove(QStringLiteral("StripReverbPanelGeometry"));
     AppSettings::instance().remove(QStringLiteral("ClientMultibandTx"));
     AppSettings::instance().remove(QStringLiteral("ClientCfcTx"));
-    AppSettings::instance().remove(QStringLiteral("StripCfcPanelGeometry"));
 }
 
 void TxShowcaseUiTest::aetherRxKeepsItsLook()
