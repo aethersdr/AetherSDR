@@ -91,6 +91,7 @@ AETHER_SEAM_PROBE(panWaterfallLineDurationChanged);
 AETHER_SEAM_PROBE(cwxStatusObserved);
 AETHER_SEAM_PROBE(extensionStatus);
 AETHER_SEAM_PROBE(spectrumFrameReady);
+AETHER_SEAM_PROBE(receiveBufferChanged);
 AETHER_SEAM_PROBE(receiveSpectrumReady);
 AETHER_SEAM_PROBE(receiveWaterfallReady);
 AETHER_SEAM_PROBE(receiveMetersReady);

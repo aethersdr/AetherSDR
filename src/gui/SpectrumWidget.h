@@ -394,7 +394,12 @@ public:
     // persist to the next radio. See RadioCapabilities::radioOwnsDbmScale.
     // Each wirePanadapter() pass takes a new epoch; replies and timers armed
     // by an earlier pass compare theirs and stand down.
-    quint64 advanceDbmRangeWireEpoch() { return ++m_dbmRangeWireEpoch; }
+    quint64 advanceDbmRangeWireEpoch() {
+        if (m_pendingDbmRangeEcho) {
+            cancelPendingDbmRangeChange();
+        }
+        return ++m_dbmRangeWireEpoch;
+    }
     quint64 dbmRangeWireEpoch() const { return m_dbmRangeWireEpoch; }
     // Whether this session may command the pan's dBm range (it owns the pan).
     // Unset means yes, matching PanadapterModel::ownedByClient's fail-open.

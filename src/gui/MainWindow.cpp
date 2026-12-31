@@ -152,6 +152,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -2654,6 +2655,11 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS
@@ -9919,6 +9925,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10088,6 +10096,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())

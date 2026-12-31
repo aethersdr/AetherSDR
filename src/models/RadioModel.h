@@ -5,6 +5,7 @@
 #include "core/TxGrantManager.h"
 #include "core/SpotRequestQueue.h"
 #include "core/SpectrumDecodeScale.h"
+#include "core/ReceiveData.h"
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
 
@@ -1800,6 +1801,7 @@ signals:
     // quality: "Off", "Excellent", "Very Good", "Good", "Fair", "Poor"
     // pingMs: round-trip time in milliseconds
     void networkQualityChanged(const QString& quality, int pingMs);
+    void receiveBufferChanged();
     // Emitted when the radio assigns a TX audio stream ID (DAX TX).
     void txAudioStreamReady(quint32 streamId);
     void daxTxOwnershipChanged();
@@ -2149,12 +2151,13 @@ private:
     bool observationSessionCurrent(quint64 statusEpoch) const;
     bool displayObservationCurrent(const DisplayObservation& observation) const;
     void applyDisplayObservation(const DisplayObservation& observation);
-    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation);
+    bool applyDisplayValues(PanadapterModel* pan, const DisplayObservation& observation,
+                            bool reclaimed = false);
     void deferDisplayObservation(const DisplayObservation& observation);
     DisplayObservation takeDeferredDisplayObservation(const DisplayObservation& observation);
     void retireDisplayPan(const QString& id);
     void replaceDisplayWaterfall(PanadapterModel* pan, const QString& id);
-    void syncDisplayStream(PanadapterModel* pan, bool rangeChanged = false, bool scaleReported = false);
+    void syncDisplayStream(PanadapterModel* pan, bool rangeReported = false, bool scaleReported = false);
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();
@@ -2572,6 +2575,7 @@ private:
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
     void wireBackendMemories();
+    bool ownsReceivePan(const PanadapterModel* pan) const;
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -3694,6 +3698,13 @@ public:
 
     // Per-category stream stats (Audio, FFT, Waterfall, Meter, DAX)
     ReceiveStreamStats::Counters categoryStats(ReceiveStreamStats::Category cat) const;
+    SpectrumDecodeScale setReceiveRange(PanadapterModel* pan, float low, float high, bool waitForEcho = false);
+    void cancelReceiveRange(PanadapterModel* pan);
+    void setReceiveHeight(PanadapterModel* pan, int pixels);
+    void setReceiveBufferBytes(int bytes);
+    void setReceiveConcealment(bool enabled);
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const;
+    void resetReceiveOrphans();
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     void resetAudioStreamDiagnostics();
 

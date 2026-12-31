@@ -14,12 +14,15 @@
 #include <QtEndian>
 #include <cmath>
 #include <iostream>
+#include <memory>
+#include <variant>
 
 using namespace AetherSDR;
 namespace AetherSDR {
 class FlexReceiveDataTestAccess {
 public:
     static void begin(FlexBackend& backend) { backend.m_receiveData->begin(); }
+    static void suppressFirmwareLookup(FlexBackend& backend) { backend.m_firmwareLookupInFlight = true; }
     static void rebind(FlexBackend& backend) { backend.m_receiveData->rebind(); }
     // A disconnect that lands after a new connect has begun.
     static void lateDisconnect(RadioModel& radio)
@@ -58,6 +61,15 @@ public:
         qToBigEndian<quint16>(4, raw + 60);
         for (int i = 0; i < 4; ++i) { qToBigEndian<qint16>(12800 + i * 128, raw + 64 + 2 * i); }
         stream.decodeWaterfallTile(raw, packet.size(), false, id);
+    }
+    static void displayPacket(PanadapterStream& stream, quint32 id)
+    {
+        QByteArray packet(48, '\0');
+        auto* raw = reinterpret_cast<uchar*>(packet.data());
+        qToBigEndian<quint32>(0x3850000c, raw);
+        qToBigEndian<quint32>(id, raw + 4);
+        qToBigEndian<quint32>(PanadapterStream::PCC_FFT, raw + 12);
+        stream.processDatagram(packet);
     }
     static void meters(PanadapterStream& stream)
     {
@@ -117,6 +129,103 @@ void check(bool condition, const char* message)
     if (!condition) { ++failures; }
 }
 void drain() { for (int i = 0; i < 4; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents); } }
+void registrationLifecycle()
+{
+    quint64 wake = 0;
+    auto delivery = std::make_shared<FlexReceiveData>([&](quint64 generation) { wake = generation; });
+    PanadapterStream stream(nullptr, delivery);
+    constexpr quint32 pan = 0xc0000001u;
+    constexpr quint32 waterfall = 0xf2000001u;
+    stream.registerPanStream(pan);
+    check(stream.streamDiagnostics().registered.pans.isEmpty(), "no phantom registration before receive session");
+    delivery->begin();
+    stream.registerPanStream(pan);
+    const auto original = delivery->streamLease(pan, false);
+    stream.setYPixels(pan, 1400);
+    stream.registerPanStream(pan);
+    check(original && original == delivery->streamLease(pan, false), "duplicate preserves live stream");
+    const auto checkHeight = [&](int height) {
+        FlexReceiveDataTestAccess::fft(stream, pan, 1);
+        const auto events = delivery->take(wake);
+        const auto* frame = events.size() == 1 ? std::get_if<ReceiveSpectrumFrame>(&events.front()) : nullptr;
+        check(frame && !frame->binsDbm.isEmpty()
+              && std::abs(frame->binsDbm.front() + 40 + 350.0f * 90 / (height - 1)) < .001f,
+              "FFT bins use only the current registration's calibration");
+    };
+    checkHeight(1400);
+    stream.unregisterPanStream(pan);
+    FlexReceiveDataTestAccess::displayPacket(stream, pan + 1);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "registration lag is not a leak");
+    FlexReceiveDataTestAccess::displayPacket(stream, pan);
+    const auto orphan = stream.streamDiagnostics();
+    check(orphan.orphans.size() == 1 && orphan.orphans.front().streamId == pan
+          && !orphan.orphans.front().waterfall && orphan.orphans.front().packets == 1,
+          "retired high-bit ID still detected after the last pan closes");
+    stream.resetOrphanStreams();
+    check(stream.streamDiagnostics().orphans.isEmpty(), "orphan reset immediately visible");
+    FlexReceiveDataTestAccess::displayPacket(stream, pan);
+    check(stream.streamDiagnostics().orphans.size() == 1, "reset preserves leak detection history");
+    stream.registerPanStream(pan);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "reclaim clears stale leak evidence");
+    checkHeight(700);
+    stream.setYPixels(pan, 1050);
+    stream.clearRegisteredStreams();
+    stream.registerPanStream(pan);
+    checkHeight(700);
+    FlexReceiveDataTestAccess::displayPacket(stream, pan + 1);
+    check(stream.streamDiagnostics().orphans.isEmpty(), "unknown display remains unclaimed");
+    for (quint32 i = 1; i <= FlexReceiveData::kMaxStreams; ++i) {
+        stream.registerWfStream(i);
+    }
+    stream.registerWfStream(waterfall);
+    check(!delivery->streamLease(waterfall, true) && !stream.streamDiagnostics().registered.waterfalls.contains(waterfall),
+          "capacity refusal cannot appear active in diagnostics");
+    stream.unregisterWfStream(1);
+    stream.registerWfStream(waterfall);
+    check(delivery->streamLease(waterfall, true) && stream.streamDiagnostics().registered.waterfalls.contains(waterfall),
+          "previously refused waterfall can be admitted after retirement");
+}
+
+void repeatedSessionStart()
+{
+    FlexBackend backend;
+    FlexReceiveDataTestAccess::suppressFirmwareLookup(backend);
+    PanadapterStream* stream = backend.panStream();
+    constexpr quint32 pan = 0xf0000001u;
+    constexpr quint32 waterfallId = 0xf2000001u;
+    const ReceiveDisplays displays{{pan}, {waterfallId}};
+    QSignalSpy spectrum(&backend, &IRadioBackend::receiveSpectrumReady);
+    QSignalSpy waterfall(&backend, &IRadioBackend::receiveWaterfallReady);
+    const auto produce = [&] {
+        QMetaObject::invokeMethod(stream, [&] {
+            FlexReceiveDataTestAccess::fft(*stream, pan, 1);
+            FlexReceiveDataTestAccess::waterfall(*stream, waterfallId, 1);
+        }, Qt::BlockingQueuedConnection);
+    };
+    const auto unregistered = [&] {
+        const ReceiveDisplays active = stream->registeredDisplays();
+        return active.pans.isEmpty() && active.waterfalls.isEmpty();
+    };
+    backend.onRadioSessionEstablished();
+    backend.syncReceiveDisplays(displays);
+    produce();
+    backend.onRadioSessionEstablished();
+    check(unregistered(), "a repeated session start drops stale worker registrations");
+    QMetaObject::invokeMethod(stream, [stream] {
+        FlexReceiveDataTestAccess::displayPacket(*stream, pan);
+    }, Qt::BlockingQueuedConnection);
+    check(stream->streamDiagnostics().orphans.isEmpty(), "a prior session cannot arm orphan detection");
+    backend.syncReceiveDisplays(displays);
+    drain();
+    check(spectrum.empty() && waterfall.empty(), "the previous session cannot deliver queued frames");
+    produce();
+    drain();
+    check(spectrum.size() == 1 && waterfall.size() == 1,
+          "unchanged display IDs deliver both planes after a repeated session start");
+    backend.retireReceiveData();
+    check(unregistered(), "retirement clears the worker even when diagnostics mask inactive sessions");
+}
+
 void nestedDelivery()
 {
     RadioModel radio;
@@ -296,6 +405,8 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile("flex-receive-path");
     QCoreApplication app(argc, argv);
+    registrationLifecycle();
+    repeatedSessionStart();
     nestedDelivery();
     meterClock();
     latePacketTelemetry();

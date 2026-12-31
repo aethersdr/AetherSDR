@@ -38,7 +38,7 @@ public:
     void close();
     void clearStreams();
     ReceiveDataLease sessionLease() const;
-    void registerStream(quint32 id, bool waterfall);
+    bool registerStream(quint32 id, bool waterfall);
     void unregisterStream(quint32 id, bool waterfall);
     ReceiveDataLease streamLease(quint32 id, bool waterfall) const;
     void defineMeter(const MeterDef& definition);

@@ -1680,6 +1680,16 @@ set(MODEL_SOURCES
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Ft8FrequencyList.cpp
+    src/models/Ft8ToolConfig.cpp
+    src/models/Ft8Saver.cpp
+    src/models/Ft8ReplayFile.cpp
+    src/models/Ft8Decoder.h
+    src/models/Ft8Jt9Decoder.cpp
+    src/models/Ft8Jt9Decoder.h
+    src/models/Ft8Jt9Ipc.h
+    src/models/Ft8ReceiveModel.cpp
+    src/models/Ft8Jt9Version.cpp
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp
@@ -1861,6 +1871,10 @@ set(GUI_SOURCES
     src/gui/Data2gMonitorPage.cpp
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8WaterfallWidget.cpp
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp
     src/gui/PropDashboardDialog.cpp

@@ -80,6 +80,7 @@ const sidebars = {
       "items": [
         "cwx-panel",
         "cw-decoder",
+        "ft8-ft4",
         "dvk-panel",
         "rtty-operation",
         "rade-digital-voice",

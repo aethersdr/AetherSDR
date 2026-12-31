@@ -558,6 +558,12 @@ struct RadioCapabilities {
     // backend only ever sees its native IF.
     std::optional<ClientTransverterSupport> clientTransverters;
 
+    // The radio keeps its own band stack, keyed by band and transverter name, and preselects it on a band change
+    // (Flex: `display pan band=`). Absent: a tune is admitted on the declared tuning range alone
+    // (XvtrPolicy::evaluateBandTune). A record, not a family check.
+    struct RadioBandStack {};
+    std::optional<RadioBandStack> radioBandStack;
+
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
     int maxNotchFilters = 0;

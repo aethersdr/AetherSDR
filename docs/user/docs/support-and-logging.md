@@ -153,6 +153,7 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Automation Bridge** | `aether.automation` | The agent automation bridge |
 | **External Services** | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar, KiwiSDR list), once per service, host, error and HTTP status, with any TLS errors. Addresses are logged as `scheme://host` only. |
 | **QRZ Lookup** | `aether.qrz` | QRZ.com lookups and cache |
+| **FT8/FT4** | `aether.ft8ft4` | The FT8/FT4 tool: decoder start/stop and errors always; every decode and stage timing when ticked |
 | **AetherClock** | `aether.clock` | WWV/WWVB time-signal decoder |
 | **Hermes-Lite 2** / **Hermes-Lite 2 TX** | `aether.hl2`, `aether.hl2.tx` | HL2 backend; the TX category is high-rate transmit telemetry |
 | **ANAN Protocol 2** | `aether.anan.p2` | ANAN-G2 Protocol 2 session |

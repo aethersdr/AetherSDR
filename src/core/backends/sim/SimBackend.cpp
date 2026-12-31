@@ -842,6 +842,18 @@ bool SimBackend::injectMalformedStatus()
     return true;
 }
 
+std::optional<ReceiveStreamDiagnostics> SimBackend::receiveStreamDiagnostics() const
+{
+    // Preserve the automation inventory without registering synthetic displays on UDP.
+    ReceiveStreamDiagnostics result;
+    for (auto it = m_session.pans.cbegin(); it != m_session.pans.cend(); ++it) {
+        if (!it.value()) { continue; }
+        result.registered.pans.insert(wirePanIdFor(it.key()).toUInt(nullptr, 0));
+        result.registered.waterfalls.insert(wireWfIdFor(it.key()).toUInt(nullptr, 0));
+    }
+    return result;
+}
+
 QString SimBackend::wirePanIdFor(int index)
 {
     return QStringLiteral("0x%1").arg(0x40000000u + static_cast<quint32>(index),
