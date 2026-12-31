@@ -217,6 +217,7 @@ public:
     explicit WarningChip(QWidget* parent) : QLabel(parent)
     {
         setObjectName(QStringLiteral("ft8Warning"));
+        setTextFormat(Qt::PlainText);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         hide();
@@ -224,7 +225,7 @@ public:
     void setFullText(const QString& text)
     {
         m_full = text;
-        setToolTip(text.isEmpty() ? QString() : tr("%1\n(click to dismiss)").arg(text));
+        setToolTip(text.isEmpty() ? QString() : tr("<qt>%1<br>(click to dismiss)</qt>").arg(text.toHtmlEscaped()));
         setVisible(!text.isEmpty());
         elide();
     }

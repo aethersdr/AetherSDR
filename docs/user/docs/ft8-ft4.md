@@ -21,7 +21,7 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 
 ## Requirements
 
-- WSJT-X **3.0.0, 3.0.1, 3.0.2 or 3.2.0** installed. Any other version is refused, with a message naming it. The window looks for `jt9` here:
+- WSJT-X **3.0.0, 3.0.1 or 3.0.2** installed. Any other version is refused, with a message naming it. The window looks for `jt9` here:
 
   | Platform | Location |
   |----------|----------|
@@ -30,12 +30,12 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
   | Linux | `/usr/bin/jt9`, then `/usr/local/bin/jt9` |
 
   On Linux, install the official package from the WSJT-X website. A distribution's own package (Debian ships 2.7.0) is refused, and an AppImage doesn't work because its `jt9` isn't a separate program.
-- WSJT-X 3.0.2 or 3.2.0 for the multithreaded FT8 decoder. With 3.0.0 or 3.0.1 the window decodes without it.
+- WSJT-X 3.0.2 for the multithreaded FT8 decoder. With 3.0.0 or 3.0.1 the window decodes without it.
 - The computer's clock synchronized to within a second, as for WSJT-X.
 
 ## Setup
 
-1. Install WSJT-X 3.0.2 (or 3.0.0, 3.0.1 or 3.2.0). If it is somewhere other than the locations above, you'll point the window at its `jt9` in step 4.
+1. Install WSJT-X 3.0.2 (or 3.0.0 or 3.0.1). If it is somewhere other than the locations above, you'll point the window at its `jt9` in step 4.
 2. Open **Tools → FT8/FT4...**
 3. Click **Settings** at the bottom left. On the **Station** page, enter **My Call** and **My Grid**.
 4. On the **Decoder** page, check that **Decoder program** shows your `jt9` and its WSJT-X version. If it says **not supported**, install one of the supported versions or browse to its `jt9`.
@@ -78,7 +78,7 @@ No `jt9` is in the locations above, or the path set on the **Decoder** page is w
 2. If it is installed somewhere else, open **Settings → Decoder** and browse to its `jt9`.
 3. Close the window and open it again.
 
-### "This jt9 is from WSJT-X ...; the FT8 window supports WSJT-X 3.0.0, 3.0.1, 3.0.2 and 3.2.0"
+### "This jt9 is from WSJT-X ...; the FT8 window supports WSJT-X 3.0.0, 3.0.1 and 3.0.2"
 
 The installed WSJT-X is a version whose decoder interface hasn't been checked, such as a distribution's 2.7.0 or a newer release.
 

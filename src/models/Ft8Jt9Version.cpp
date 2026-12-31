@@ -3,6 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8Jt9Version.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +19,20 @@ namespace {
 
 constexpr int kVersionToolTimeoutMs = 3000;
 
+QString versionKey(const QString& path)
+{
+    const QFileInfo jt9(path);
+    const QDir dir = jt9.absoluteDir();
+    QString key = jt9.absoluteFilePath();
+    for (const QFileInfo& file : {jt9, QFileInfo(dir, QStringLiteral("wsjtx_app_version")),
+                                  QFileInfo(dir, QStringLiteral("wsjtx_app_version.exe")),
+                                  QFileInfo(dir, QStringLiteral("../Info.plist")),
+                                  QFileInfo(dir, QStringLiteral("CMakeCache.txt"))}) {
+        key += QStringLiteral("|%1:%2").arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch());
+    }
+    return key;
+}
+
 QMutex g_cacheMutex;
 QHash<QString, Ft8Jt9Version>& cache()
 {
@@ -29,7 +44,7 @@ QHash<QString, Ft8Jt9Version>& cache()
 
 QString Ft8Jt9Version::supportedText()
 {
-    return QStringLiteral("3.0.0, 3.0.1, 3.0.2 and 3.2.0");
+    return QStringLiteral("3.0.0, 3.0.1 and 3.0.2");
 }
 
 QString Ft8Jt9Version::text() const
@@ -129,15 +144,16 @@ Ft8Jt9Version Ft8Jt9Version::detectUncached(const QString& jt9Path)
 
 Ft8Jt9Version Ft8Jt9Version::detect(const QString& jt9Path)
 {
-    const QString key = QFileInfo(jt9Path).absoluteFilePath();
+    const QString key = versionKey(jt9Path);
     {
         QMutexLocker lock(&g_cacheMutex);
         const auto it = cache().constFind(key);
         if (it != cache().constEnd()) return *it;
     }
     // A missing jt9 is not cached: it may be installed while the window is open.
-    if (!QFileInfo(key).isFile()) return {};
-    const Ft8Jt9Version v = detectUncached(key);
+    if (!QFileInfo(jt9Path).isFile()) { return {}; }
+    const Ft8Jt9Version v = detectUncached(jt9Path);
+    if (!v.valid() || versionKey(jt9Path) != key) { return {}; }
     QMutexLocker lock(&g_cacheMutex);
     cache().insert(key, v);
     return v;
@@ -146,7 +162,7 @@ Ft8Jt9Version Ft8Jt9Version::detect(const QString& jt9Path)
 void Ft8Jt9Version::setCachedForTest(const QString& jt9Path, const Ft8Jt9Version& v)
 {
     QMutexLocker lock(&g_cacheMutex);
-    cache().insert(QFileInfo(jt9Path).absoluteFilePath(), v);
+    cache().insert(versionKey(jt9Path), v);
 }
 
 void Ft8Jt9Version::clearCache()

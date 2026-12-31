@@ -1,3 +1,4 @@
+#include <QStandardPaths>
 // The FT8/FT4 tool's receive model and decoder: slot audio reaches the decoder whole (a stand-in decoder, so it needs no
 // WSJT-X), only checked jt9 releases are launched (RFC #8044 condition 1), what a crashed run left behind is freed, and,
 // with an installed WSJT-X of a supported release, two decoders run apart and decode (condition 4). Without one, exit 77.
@@ -129,6 +130,16 @@ void slotAssembly()
                   && r.decoder->fed == QList<int>({180000, 180000}) && !r.decoder->dropped.contains(true),
               "slots: 30 s of FT8 audio is two whole slots");
         check(!r.decoder->begun[0].recorded, "slots: live audio is not marked recorded");
+        QSignalSpy decoded(&r.model, &Ft8ReceiveModel::decoded);
+        Ft8DecodedMessage message;
+        message.message = QStringLiteral("CQ K1ABC FN42");
+        message.hz = 900;
+        r.decoder->decoded(r.decoder->begun[0], 41, message);
+        r.decoder->decoded(r.decoder->begun[0], 47, message);
+        message.hz = 1200;
+        r.decoder->decoded(r.decoder->begun[0], 50, message);
+        r.decoder->decoded(r.decoder->begun[1], 41, message);
+        check(decoded.count() == 3, "suppress repeated passes but keep another frequency or slot");
     }
     {
         FakeRig r("FT4");
@@ -167,7 +178,8 @@ void versionGate()
         const char* says;
     };
     for (const Case& c : {Case{{2, 7, 0}, "WSJT-X 2.7.0"}, Case{{3, 3, 0}, "WSJT-X 3.3.0"}, Case{{3, 0, 3}, "WSJT-X 3.0.3"},
-                          Case{{}, "could not be read"}}) {
+                          Case{{3, 1, 0}, "WSJT-X 3.1.0"}, Case{{3, 2, 0}, "WSJT-X 3.2.0"},
+                          Case{{3, 2, 1}, "WSJT-X 3.2.1"}, Case{{}, "could not be read"}}) {
         V::setCachedForTest(exe, c.version);
         RadioModel radio;
         Ft8ReceiveModel model(radio);
@@ -179,10 +191,15 @@ void versionGate()
         const bool started = model.start();
         const QString text = said.join(QLatin1Char('\n'));
         check(!started && !model.isRunning() && text.contains(QLatin1String(c.says))
-                  && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1, 3.0.2 and 3.2.0"))
+                  && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1 and 3.0.2"))
                   && text.contains(QLatin1String("official package")),
               qPrintable(QStringLiteral("version gate: %1 is refused, saying so").arg(QLatin1String(c.says))));
     }
+    V::setCachedForTest(exe, {3, 0, 2});
+    QFile replaced(exe);
+    check(replaced.open(QIODevice::Append) && replaced.write(" ") == 1, "changed stand-in decoder");
+    replaced.close();
+    check(!V::detect(exe).valid(), "an in-place change invalidates the cached decoder release");
     V::clearCache();
 }
 
@@ -190,11 +207,11 @@ void versionGate()
 QString runKey(qint64 pid) { return QStringLiteral("aethersdr-ft8-%1-1").arg(pid); }
 
 #ifdef Q_OS_UNIX
-[[noreturn]] void crashedRun()
+[[noreturn]] void crashedRun(const QString& root)
 {
     QCoreApplication::setApplicationName(QStringLiteral("ft8-crash"));
     const qint64 pid = ::getpid();
-    QDir().mkpath(QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(QDir::tempPath()).arg(pid));
+    QDir().mkpath(QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(root).arg(pid));
     auto* memory = new QSharedMemory(QSharedMemory::legacyNativeKey(runKey(pid)));
     const bool ok = memory->create(4096);
     std::printf("%lld %d\n", static_cast<long long>(pid), ok ? 1 : 0);
@@ -206,14 +223,22 @@ QString runKey(qint64 pid) { return QStringLiteral("aethersdr-ft8-%1-1").arg(pid
 void crashedRunIsCleanedUp(const char* self)
 {
 #ifdef Q_OS_UNIX
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QProcess crash;
-    crash.start(QString::fromLocal8Bit(self), {QStringLiteral("--crash")});
+    crash.start(QString::fromLocal8Bit(self), {QStringLiteral("--crash"), root});
     crash.waitForFinished(10000);
     const QList<QByteArray> said = crash.readAllStandardOutput().trimmed().split(' ');
     check(said.size() == 2 && said[1] == "1", "(a run ended without cleaning up)");
     if (said.size() != 2) { return; }
     const qint64 pid = said[0].toLongLong();
-    const QString folder = QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(QDir::tempPath()).arg(pid);
+    const QString folder = QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(root).arg(pid);
+
+    QTemporaryDir target;
+    const QString link = folder + QStringLiteral("2");
+    QFile sentinel(target.filePath(QStringLiteral("keep")));
+    check(target.isValid() && sentinel.open(QIODevice::WriteOnly) && QFile::link(target.path(), link),
+          "created symlinked run with sentinel");
+    sentinel.close();
 
     // Any start will do; this "jt9" exits at once.
     QTemporaryDir dir;
@@ -231,6 +256,8 @@ void crashedRunIsCleanedUp(const char* self)
     model.start();
     settle(800);
     QSharedMemory left(QSharedMemory::legacyNativeKey(runKey(pid)));
+    check(sentinel.exists() && QFileInfo(link).isSymLink(), "cleanup skips linked runs and preserves their targets");
+    QFile::remove(link);
     check(!left.attach(), "a start frees the shared memory that a crashed run left behind");
     check(!QFileInfo::exists(folder), "...and removes its folder");
     model.stop();
@@ -315,7 +342,7 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef Q_OS_UNIX
-    if (argc == 2 && QByteArray(argv[1]) == "--crash") { crashedRun(); }
+    if (argc == 3 && QByteArray(argv[1]) == "--crash") { crashedRun(QString::fromLocal8Bit(argv[2])); }
 #endif
     TestSettingsProfile settings(QStringLiteral("ft8-receive-model-test"));
     QApplication app(argc, argv);

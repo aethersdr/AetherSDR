@@ -26,6 +26,7 @@
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QThreadPool>
 #include <QTimeZone>
 #include <QTimer>
@@ -161,6 +162,8 @@ struct Ft8ReceiveModel::Impl {
         bool active() const { return phase != Phase::Idle; }
     } replay;
     QVector<Ft8SlotRecord> records;
+    QSet<QPair<int, QString>> seen;
+    qint64 seenSlot = -1;
 
     // The model's clock: the wall clock, or during a replay the file's time stamp plus the real time
     // since it was fed, so a replayed slot's stage times read like a live one's.
@@ -484,6 +487,7 @@ void Ft8ReceiveModel::ingest(const float* out, int n, qint64 captureMs, qint64 p
         d.dialMhz = d.slice ? d.slice->frequency() : 0.0;
         d.band = BandSettings::bandForFrequency(d.dialMhz);
         d.decoder->setSettings(decoderSettings());   // the radio's GPS grid may have moved
+        if (replayed) { d.seen.clear(); }
         d.decoder->beginSlot({d.slotStartMs, d.mode, d.dialMhz, d.band, replayed});
         const bool late = !replayed && heard.late;
         const bool tx = d.radio.transmitModel().isTransmitting();
@@ -622,6 +626,14 @@ void Ft8ReceiveModel::saveDecode(const Ft8Decode& decode)
 
 void Ft8ReceiveModel::onDecoded(const Ft8DecoderSlot& slot, int pass, const Ft8DecodedMessage& message)
 {
+    // Passes are serialized. A late pass still belongs to its original slot.
+    if (m->seenSlot != slot.startMs) {
+        m->seenSlot = slot.startMs;
+        m->seen.clear();
+    }
+    const QPair<int, QString> key{message.hz, message.message};
+    if (m->seen.contains(key)) { return; }
+    m->seen.insert(key);
     Ft8Decode dec;
     dec.mode = Ft8ModeInfo::name(slot.mode);
     dec.slotUtc = Ft8ModeInfo::nutc(slot.startMs);

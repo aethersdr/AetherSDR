@@ -10,12 +10,14 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSharedMemory>
+#include <QStandardPaths>
 #include <QThread>
 #include <QTimeZone>
 #include <QTimer>
@@ -26,6 +28,7 @@
 #include <utility>
 
 #ifdef Q_OS_UNIX
+#include <unistd.h>
 #include <cerrno>
 #include <csignal>
 #endif
@@ -135,7 +138,22 @@ private:
     }
 };
 
-QString runsFolder() { return QDir::tempPath() + QStringLiteral("/aethersdr-ft8"); }
+QString runsFolder()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (base.isEmpty()) { return {}; }
+    const QString root = base + QStringLiteral("/aethersdr-ft8");
+    if (!QDir().mkpath(root)) { return {}; }
+    const QFileInfo info(root);
+    if (info.isSymLink() || !info.isDir()) { return {}; }
+#ifdef Q_OS_UNIX
+    if (info.ownerId() != ::geteuid()
+        || !QFile::setPermissions(root, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) {
+        return {};
+    }
+#endif
+    return root;
+}
 
 // A run that ended in a crash leaves its shared memory behind on macOS and Linux, and perhaps its jt9. macOS has
 // room for only two decoders' worth, and each run has a key of its own, so nothing would ever free it. The runs
@@ -146,7 +164,10 @@ std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
     std::vector<std::unique_ptr<QSharedMemory>> claimed;
 #ifdef Q_OS_UNIX
     static const QRegularExpression name(QStringLiteral("^\\d{6}_\\d{6}-((\\d+)-\\d+)$"));
-    for (const QFileInfo& folder : QDir(runsFolder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    const QString root = runsFolder();
+    if (root.isEmpty()) { return claimed; }
+    for (const QFileInfo& folder : QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+        if (folder.ownerId() != ::geteuid() || folder.isSymLink()) { continue; }
         const QRegularExpressionMatch m = name.match(folder.fileName());
         if (!m.hasMatch()) continue;
         const auto pid = pid_t(m.captured(2).toLongLong());
@@ -252,8 +273,8 @@ bool Ft8Jt9Decoder::start()
         return true;
     }
 
-    const QString jt9 = program();
-    if (!QFileInfo(jt9).isExecutable()) {
+    const QString jt9 = QFileInfo(program()).absoluteFilePath();
+    if (!QFileInfo(jt9).isFile() || !QFileInfo(jt9).isExecutable()) {
         emit problem(tr("jt9 not found at %1. Install WSJT-X 3.0.2 (on Linux, the official package from the "
                               "WSJT-X website), or set its path in Settings, then close and reopen the window.").arg(jt9));
         return false;
@@ -278,10 +299,15 @@ bool Ft8Jt9Decoder::start()
     static int runs = 0;
     const QString run = QStringLiteral("%1-%2").arg(QCoreApplication::applicationPid()).arg(++runs);
     const QString key = kKeyStem + QLatin1Char('-') + run;
-    m_runDir = runsFolder() + QLatin1Char('/')
+    const QString root = runsFolder();
+    m_runDir = root + QLatin1Char('/')
         + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyMMdd_hhmmss")) + QLatin1Char('-') + run;
-    QDir().mkpath(m_runDir + QStringLiteral("/data"));
-    QDir().mkpath(m_runDir + QStringLiteral("/temp"));
+    if (root.isEmpty() || !QDir().mkdir(m_runDir)
+        || !QDir(m_runDir).mkdir(QStringLiteral("data")) || !QDir(m_runDir).mkdir(QStringLiteral("temp"))) {
+        m_runDir.clear();
+        emit problem(tr("Cannot create the private jt9 run directory."));
+        return false;
+    }
 
     // Shared memory, as WSJT-X main.cpp:378-410 sets it up.
     m_incompatible = false;
@@ -491,7 +517,18 @@ void Ft8Jt9Decoder::startStage(int stage)
     m_busyDecodes = 0;
     bool asked = false;
     withLock([&] { asked = m_ipc.requestDecode(m_shm->data(), stage); });
-    if (!asked) qCWarning(lcFt8) << "jt9 was not ready for stage" << stage;   // it has quit, or is about to
+    if (!asked) {
+        stop();
+        emit problem(tr("jt9 refused a decode request. Reopen the window to restart decoding."));
+        return;
+    }
+    const quint64 request = ++m_requestId;
+    QTimer::singleShot(int(Ft8ModeInfo::slotMs(m_busySlot.mode)), this, [this, request] {
+        if (m_busy && m_requestId == request) {
+            stop();
+            emit problem(tr("jt9 did not finish within one slot. Reopen the window to restart decoding."));
+        }
+    });
     emit passStarted(m_busySlot, stage);
 }
 
@@ -527,19 +564,17 @@ void Ft8Jt9Decoder::readLines()
             continue;
         }
         if (!m_busy) continue;   // a late line after stop/reset
+        Ft8ModeInfo::Line parsed;
+        if (!Ft8ModeInfo::parseLine(line, &parsed)) { continue; }
         ++m_busyDecodes;
         qCDebug(lcFt8).noquote() << m_busyStage << line;
         Ft8DecodedMessage out;
         out.line = line;
-        out.message = line;
-        Ft8ModeInfo::Line parsed;
-        if (Ft8ModeInfo::parseLine(line, &parsed)) {
-            out.snr = parsed.snr;
-            out.dt = parsed.dt;
-            out.hz = parsed.hz;
-            out.message = parsed.message;
-            out.ap = parsed.ap;
-        }
+        out.snr = parsed.snr;
+        out.dt = parsed.dt;
+        out.hz = parsed.hz;
+        out.message = parsed.message;
+        out.ap = parsed.ap;
         emit decoded(m_busySlot, m_busyStage, out);
     }
 }

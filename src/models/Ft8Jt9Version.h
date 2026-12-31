@@ -16,7 +16,7 @@
 // unset (lib/jt9a.f90), 3.0.2 fixes it. A "-devel" or "-rc1" suffix counts as
 // its number.
 //
-// Results are cached per jt9 path for the life of the process.
+// Successful probes are cached until the decoder or its version sources change.
 
 #include <QString>
 #include <QStringList>
@@ -32,19 +32,12 @@ struct Ft8Jt9Version {
     bool valid() const { return major >= 0; }
     QString text() const;   // "3.0.2", "3.2.0-rc1", or empty when unknown
     bool atLeast(int maj, int min, int pat) const;
-    bool supportsMultithread() const { return atLeast(3, 0, 2); }
-    // The releases whose jt9 interface has been checked (RFC #8044 condition 1): 3.0.0, 3.0.1, 3.0.2, and
-    // 3.2.0, checked as 3.2.0-rc1 and accepted in every form (release candidates and the final). Its control words
-    // carry a protocol version: a jt9 with another one quits, and the window says so (Ft8Jt9Decoder::readLines).
-    // Any other jt9, older, newer or unknown, is refused. 3.3.0 replaces the interface (native shared memory,
-    // --ipc-lock, a versioned dec_data).
-    bool supported() const
-    {
-        return major == 3 && ((minor == 0 && patch >= 0 && patch <= 2) || (minor == 2 && patch == 0));
-    }
+    bool supportsMultithread() const { return supported() && patch == 2; }
+    // RFC #8044 condition 1 limits the decoder to verified releases.
+    bool supported() const { return major == 3 && minor == 0 && patch >= 0 && patch <= 2; }
     // The control words of 3.2 (Ft8Jt9Ipc.h), not 3.0's.
     bool hasGenerationIpc() const { return atLeast(3, 2, 0); }
-    // "3.0.0, 3.0.1, 3.0.2 and 3.2.0", for messages.
+    // "3.0.0, 3.0.1 and 3.0.2", for messages.
     static QString supportedText();
     bool operator==(const Ft8Jt9Version&) const = default;
 
@@ -53,8 +46,7 @@ struct Ft8Jt9Version {
     // An Info.plist document: CFBundleShortVersionString, else CFBundleVersion.
     static Ft8Jt9Version parseInfoPlist(const QString& xml);
 
-    // The release behind this jt9 program (cached per path; an unreadable
-    // answer is cached too).
+    // Failed probes are retried on the next request.
     static Ft8Jt9Version detect(const QString& jt9Path);
     // The same without the cache or the process: for the version sources only
     // (used by detect and by the tests, which point it at fixtures).

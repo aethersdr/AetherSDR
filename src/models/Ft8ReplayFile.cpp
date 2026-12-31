@@ -68,7 +68,9 @@ bool readWav(const QString& path, std::vector<qint16>* samples, QString* error)
     };
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(f.errorString());
-    const QByteArray b = f.readAll();
+    constexpr qint64 kMaxReplayBytes = 4 * 1024 * 1024;
+    const QByteArray b = f.read(kMaxReplayBytes + 1);
+    if (b.size() > kMaxReplayBytes) { return fail(QStringLiteral("slot recording exceeds 4 MiB")); }
     if (b.size() < 12 || std::memcmp(b.constData(), "RIFF", 4) != 0 || std::memcmp(b.constData() + 8, "WAVE", 4) != 0)
         return fail(QStringLiteral("not a RIFF .wav file"));
     bool haveFmt = false;

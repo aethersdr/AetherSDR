@@ -70,6 +70,7 @@ private:
     bool m_bandChanged = false;     // for the multithreaded decoder's lbandchanged
 
     // The stage jt9 is working on.
+    quint64 m_requestId = 0;
     bool m_busy = false;
     Ft8DecoderSlot m_busySlot;
     int m_busyStage = 0;
