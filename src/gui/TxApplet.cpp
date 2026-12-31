@@ -94,6 +94,12 @@ static void setIndicatorState(QLabel* lbl, IndicatorState state,
 
 // ── Compact slider row: "Label:  [slider] value" ────────────────────────────
 
+// The sliders' base accessible descriptions; refreshDriveCeiling() appends to them.
+static const char* const kRfPowerDescription =
+    "Transmit RF power level, 0 to 100 percent of maximum";
+static const char* const kTunePowerDescription =
+    "Tune carrier power level, 0 to 100 percent of maximum";
+
 static QString percentText(int value)
 {
     return QStringLiteral("%1%").arg(value);
@@ -212,7 +218,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_rfPowerSlider);
         m_rfPowerSlider->setAccessibleName("RF power");
         markTxSetpoint(m_rfPowerSlider);
-        m_rfPowerSlider->setAccessibleDescription("Transmit RF power level, 0 to 100 percent of maximum");
+        m_rfPowerSlider->setAccessibleDescription(QString::fromLatin1(kRfPowerDescription));
         row->addWidget(m_rfPowerSlider, 1);
 
         m_rfPowerLabel = new QLabel("100%");
@@ -238,7 +244,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_tunePowerSlider);
         m_tunePowerSlider->setAccessibleName("Tune power");
         markTxSetpoint(m_tunePowerSlider);
-        m_tunePowerSlider->setAccessibleDescription("Tune carrier power level, 0 to 100 percent of maximum");
+        m_tunePowerSlider->setAccessibleDescription(QString::fromLatin1(kTunePowerDescription));
         row->addWidget(m_tunePowerSlider, 1);
 
         m_tunePowerLabel = new QLabel("10%");
@@ -400,14 +406,14 @@ void TxApplet::buildUI()
 
     // ── Slider → label + command connections ────────────────────────────────
     connect(m_rfPowerSlider, &QSlider::valueChanged, this, [this](int v) {
-        m_rfPowerLabel->setText(percentText(v));
+        m_rfPowerLabel->setText(powerReadout(v));
         if (!m_updatingFromModel && m_model)
             m_model->setRfPower(v);
     });
     connect(m_rfPowerSlider, &QSlider::sliderReleased,
             this, &TxApplet::syncFromModel);
     connect(m_tunePowerSlider, &QSlider::valueChanged, this, [this](int v) {
-        m_tunePowerLabel->setText(percentText(v));
+        m_tunePowerLabel->setText(powerReadout(v));
         if (!m_updatingFromModel && m_model)
             m_model->setTunePower(v);
     });
@@ -594,6 +600,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
 
     // Transmit state changes → update sliders, tune button
     connect(m_model, &TransmitModel::stateChanged, this, &TxApplet::syncFromModel);
+    connect(m_model, &TransmitModel::driveCeilingChanged, this, &TxApplet::syncFromModel);
 
     const auto updateTuneAvailability = [this]() {
         const bool available = m_model->tuneAvailable() || m_model->isTuning();
@@ -761,13 +768,14 @@ void TxApplet::syncFromModel()
         && m_rfPowerSlider->value() != m_model->rfPower()) {
         m_rfPowerSlider->setValue(m_model->rfPower());
     }
-    m_rfPowerLabel->setText(percentText(m_model->rfPower()));
+    m_rfPowerLabel->setText(powerReadout(m_model->rfPower()));
 
     if (!m_tunePowerSlider->isSliderDown()
         && m_tunePowerSlider->value() != m_model->tunePower()) {
         m_tunePowerSlider->setValue(m_model->tunePower());
     }
-    m_tunePowerLabel->setText(percentText(m_model->tunePower()));
+    m_tunePowerLabel->setText(powerReadout(m_model->tunePower()));
+    refreshDriveCeiling();
 
     // Active profile — update combo selection
     if (!m_model->activeProfile().isEmpty()) {
@@ -779,6 +787,39 @@ void TxApplet::syncFromModel()
     }
 
     m_updatingFromModel = false;
+}
+
+QString TxApplet::powerReadout(int setting) const
+{
+    const std::optional<int> ceiling = m_model ? m_model->driveCeilingPercent() : std::nullopt;
+    if (ceiling && *ceiling < setting) {
+        return QStringLiteral("\u2264%1%").arg(*ceiling);
+    }
+    return percentText(setting);
+}
+
+void TxApplet::refreshDriveCeiling()
+{
+    const std::optional<int> ceiling = m_model ? m_model->driveCeilingPercent() : std::nullopt;
+    QString note;
+    if (ceiling && *ceiling >= 100) {
+        note = tr("Not limited by the passive amplifier: its limit (%1 W) is at or above this "
+                  "radio's full drive.").arg(m_model->driveCeilingWatts(), 0, 'f', 2);
+    } else if (ceiling) {
+        note = tr("Drive held at or under %1% (about %2 W at the radio's rating) for the passive "
+                  "amplifier's input. That is a drive setting, not a measured output: the radio's "
+                  "real output can be above it. The setting is kept and comes back when the "
+                  "limit lifts.")
+                   .arg(*ceiling).arg(m_model->driveCeilingWatts(), 0, 'f', 2);
+    }
+    const auto apply = [&note](QWidget* slider, QLabel* label, const QString& base) {
+        slider->setAccessibleDescription(note.isEmpty() ? base : base + QStringLiteral(". ") + note);
+        slider->setToolTip(note);
+        label->setToolTip(note);
+        label->setAccessibleDescription(note);
+    };
+    apply(m_rfPowerSlider, m_rfPowerLabel, QString::fromLatin1(kRfPowerDescription));
+    apply(m_tunePowerSlider, m_tunePowerLabel, QString::fromLatin1(kTunePowerDescription));
 }
 
 void TxApplet::syncAtuState()

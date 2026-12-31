@@ -579,18 +579,52 @@ void MainWindow::wireDspApplets()
     // Client-side metering handles PC mic display below.
     // Compression gauge: full 20fps meter rate, gated on actual radio TX + PROC.
     {
-        connect(&m_radioModel.meterModel(), &MeterModel::micMetersChanged,
-                this, [this](float micLevel, float compLevel, float micPeak, float compPeak) {
+        // The Level gauge has two feeds: the radio's mic meters, or (PC mic and
+        // RADE) the levels AudioEngine measures.
+        const auto clientFeedsLevel = [this] {
+            return m_radioModel.transmitModel().micSelection() == "PC"
+                || (m_audio && m_audio->isRadeMode());
+        };
+        auto heldLevel = std::make_shared<float>(-150.0f);
+        auto heldPeak  = std::make_shared<float>(-150.0f);
+        // The client feed can stop with no last update: TCI/DAX audio ends with
+        // the over, and a digital TX slice keeps the microphone out of it. The
+        // gauge then holds its last reading (#8332), from either feed if the
+        // source has just changed. Every write restarts this timer; when it
+        // expires, clear the gauge. 500 ms because the microphone takes up to
+        // about 350 ms to resume after TCI audio (200 ms hold, a capture period
+        // and a meter window).
+        auto* levelTimeout = new QTimer(this);
+        levelTimeout->setSingleShot(true);
+        levelTimeout->setInterval(500);
+        connect(levelTimeout, &QTimer::timeout, this,
+                [this, clientFeedsLevel, heldLevel, heldPeak, levelTimeout] {
+            if (!clientFeedsLevel()) {
+                // The radio's reading stands, but keep watching: the source can
+                // change to a client feed that never delivers a level.
+                levelTimeout->start();
+                return;
+            }
+            *heldLevel = -150.0f;
+            *heldPeak = -150.0f;
+            m_appletPanel->phoneCwApplet()->resetLevelMeter();
+        });
+        connect(&m_radioModel.meterModel(), &MeterModel::micMetersChanged, this,
+                [this, clientFeedsLevel, heldLevel, heldPeak, levelTimeout]
+                (float micLevel, float compLevel, float micPeak, float compPeak) {
             // Mic level: hardware mic uses radio meters, PC uses client-side.
             // The Level gauge shows what the S-meter's Level face shows
             // (MeterModel::transmitLevelFaceValue): MICPEAK where the radio
             // publishes no MIC meter (HL2).
             // RADE sends the PC mic, metered below, whatever the selection.
-            if (m_radioModel.transmitModel().micSelection() != "PC"
-                && !(m_audio && m_audio->isRadeMode()))
+            if (!clientFeedsLevel()) {
+                *heldLevel = -150.0f;
+                *heldPeak = -150.0f;
                 m_appletPanel->phoneCwApplet()->updateMeters(
                     m_radioModel.meterModel().transmitLevelFaceValue(micLevel, micPeak),
                     compLevel, micPeak, 0.0f);
+                levelTimeout->start();
+            }
 
             // Compression has no useful meaning in RX; FLEX-8000 radios can
             // publish quiescent TX-chain meters there that look fully pegged.
@@ -601,6 +635,26 @@ void MainWindow::wireDspApplets()
                 m_appletPanel->phoneCwApplet()->updateCompression(
                     showCompression ? compPeak : 0.0f);
             }
+        });
+        // Client-side PC mic metering — radio CODEC meters only see hardware mics.
+        // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
+        connect(m_audio, &AudioEngine::pcMicLevelChanged, this,
+                [this, clientFeedsLevel, heldLevel, heldPeak, levelTimeout]
+                (float peakDb, float avgDb) {
+            if (!clientFeedsLevel()) { return; }
+            constexpr float kDecayPerUpdate = 1.0f;  // ~20 dB/sec at 20 updates/sec
+            // Level: fast attack, slow decay
+            if (avgDb > *heldLevel)
+                *heldLevel = avgDb;
+            else
+                *heldLevel = qMax(avgDb, *heldLevel - kDecayPerUpdate);
+            // Peak: fast attack, slower decay
+            if (peakDb > *heldPeak)
+                *heldPeak = peakDb;
+            else
+                *heldPeak = qMax(*heldLevel, *heldPeak - kDecayPerUpdate * 0.5f);
+            m_appletPanel->phoneCwApplet()->updateMeters(*heldLevel, 0.0f, *heldPeak, 0.0f);
+            levelTimeout->start();
         });
     }
     connect(&m_radioModel.meterModel(), &MeterModel::alcValueChanged,
@@ -708,28 +762,6 @@ void MainWindow::wireDspApplets()
         });
         connect(txp, &TxProcApplet::openEqAppletRequested, this, [this] {
             m_appletPanel->setAppletVisible(QStringLiteral("EQ"), true);
-        });
-    }
-    // Client-side PC mic metering — radio CODEC meters only see hardware mics.
-    // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
-    {
-        auto heldLevel = std::make_shared<float>(-150.0f);
-        auto heldPeak  = std::make_shared<float>(-150.0f);
-        connect(m_audio, &AudioEngine::pcMicLevelChanged,
-                this, [this, heldLevel, heldPeak](float peakDb, float avgDb) {
-            if (m_radioModel.transmitModel().micSelection() != "PC" && !m_audio->isRadeMode()) return;
-            constexpr float kDecayPerUpdate = 1.0f;  // ~20 dB/sec at 20 updates/sec
-            // Level: fast attack, slow decay
-            if (avgDb > *heldLevel)
-                *heldLevel = avgDb;
-            else
-                *heldLevel = qMax(avgDb, *heldLevel - kDecayPerUpdate);
-            // Peak: fast attack, slower decay
-            if (peakDb > *heldPeak)
-                *heldPeak = peakDb;
-            else
-                *heldPeak = qMax(*heldLevel, *heldPeak - kDecayPerUpdate * 0.5f);
-            m_appletPanel->phoneCwApplet()->updateMeters(*heldLevel, 0.0f, *heldPeak, 0.0f);
         });
     }
     m_appletPanel->phoneCwApplet()->setTransmitModel(&m_radioModel.transmitModel());

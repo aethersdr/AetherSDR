@@ -92,6 +92,8 @@ public:
     // the cache and outlives a restart; it ends only when the source's address
     // changes (a new release) or the operator deletes the file.
     bool refused(const Source& source) const;
+    // The hosts of the sources that have refused. Reads the folder.
+    QStringList refusedHosts() const;
     void noteRefused(const Source& source, int httpStatus);
     QString pathFor(const Source& source) const;
     QString refusalPathFor(const Source& source) const;

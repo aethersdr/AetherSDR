@@ -8078,6 +8078,20 @@ target_include_directories(passive_amp_model_test PRIVATE src tests)
 target_link_libraries(passive_amp_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME passive_amp_model_test COMMAND passive_amp_model_test)
 
+# The HL2 holds every drive path under the passive amplifier's drive ceiling,
+# read on the EP2 drive bytes. Socket-free, nothing keyed on air.
+add_executable(hl2_drive_ceiling_test tests/hl2_drive_ceiling_test.cpp)
+target_include_directories(hl2_drive_ceiling_test PRIVATE src tests)
+target_link_libraries(hl2_drive_ceiling_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_drive_ceiling_test COMMAND hl2_drive_ceiling_test)
+
+# CAT, rigctl, TCI and TransmitModel drive edits reach the one backend verb the
+# ceiling holds; backends without a watts-to-drive mapping hold nothing.
+add_executable(transmit_drive_ceiling_seam_test tests/transmit_drive_ceiling_seam_test.cpp)
+target_include_directories(transmit_drive_ceiling_seam_test PRIVATE src tests)
+target_link_libraries(transmit_drive_ceiling_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME transmit_drive_ceiling_seam_test COMMAND transmit_drive_ceiling_seam_test)
+
 # Passive amplifier form, applet and the estimated/measured mark on the shared
 # TX meters, offscreen. No sockets, no radio.
 add_executable(passive_amp_gui_test
@@ -10144,6 +10158,23 @@ target_compile_definitions(satellite_local_test PRIVATE
     SATELLITES_JSON="${CMAKE_SOURCE_DIR}/resources/satellites.json")
 target_link_libraries(satellite_local_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME satellite_local_test COMMAND satellite_local_test)
+
+# The SAT applet (RFC #8282): which pass is shown as time moves on, the later
+# list, and where the station position comes from. Socket-free: no folder is
+# set, so nothing is fetched.
+add_executable(satellite_applet_test
+    tests/satellite_applet_test.cpp
+    src/gui/SatelliteApplet.cpp
+    src/gui/CanonSurface.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+)
+target_include_directories(satellite_applet_test PRIVATE src tests)
+target_link_libraries(satellite_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(satellite_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME satellite_applet_test COMMAND satellite_applet_test)
+set_tests_properties(satellite_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(health_applet_test
     tests/health_applet_test.cpp
