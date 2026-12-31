@@ -218,7 +218,7 @@ void TxLinearityLiveView::paintStill(QPainter& p, const Palette& c)
         paintOrders(p, c);
         for (const double hz : {m_frame.filterLowHz, m_frame.filterHighHz}) {
             const double x = xFor(hz);
-            drawLight(p, QPolygonF({{x, f.bottom()}, {x, f.top()}}), lit ? c.ink : c.muted, c.accent, 1.4,
+            drawLight(p, QPolygonF{QPointF(x, f.bottom()), QPointF(x, f.top())}, lit ? c.ink : c.muted, c.accent, 1.4,
                       lit ? 0.7 : 0.0);
         }
     }

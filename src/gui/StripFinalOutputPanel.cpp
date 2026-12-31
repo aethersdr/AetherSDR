@@ -65,13 +65,6 @@ constexpr float kCeilingCoarseStepDb = 1.0f;
 // HGauge, etc.).
 constexpr int   kMeterIntervalMs = kMeterSmootherIntervalMs;
 
-float dbToRatio(float db)
-{
-    if (db <= kMeterMinDb) return 0.0f;
-    if (db >= kMeterMaxDb) return 1.0f;
-    return (db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
-}
-
 // The output level beside the picture, on the picture's scale, with the
 // ceiling's handle on it.
 class CeilingMeter : public QWidget {

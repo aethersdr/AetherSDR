@@ -67,7 +67,6 @@ void setUsable(QWidget* w, bool on, const QString& reason, const QString& whenOn
     w->setAccessibleDescription(on ? whenOn : reason);
 }
 
-QString db(double value) { return QString::number(value, 'f', 1); }
 
 } // namespace
 

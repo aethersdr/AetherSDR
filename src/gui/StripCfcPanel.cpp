@@ -94,7 +94,7 @@ protected:
         p.translate(width() / 2.0, height() / 2.0);
         if (m_sign == Sign::Previous || m_sign == Sign::Next) {
             const double way = m_sign == Sign::Next ? 1.0 : -1.0;
-            p.drawPolyline(QPolygonF{{-2.5 * way, -5.5}, {3.0 * way, 0.0}, {-2.5 * way, 5.5}});
+            p.drawPolyline(QPolygonF{QPointF(-2.5 * way, -5.5), QPointF(3.0 * way, 0.0), QPointF(-2.5 * way, 5.5)});
             return;
         }
         p.drawLine(QPointF(-4.5, 0.0), QPointF(4.5, 0.0));
