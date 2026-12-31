@@ -1251,6 +1251,8 @@ set(CORE_SOURCES
     src/core/backends/flex/RadioConnection.cpp  # SmartSDR TCP command/reply/status wire
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
     src/core/backends/flex/FlexDaxDelivery.cpp
+    src/core/backends/flex/FlexTxAudio.cpp
+    src/core/backends/flex/OpusTxPacer.cpp
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
     src/core/backends/flex/SmartLinkCredentials.cpp
@@ -1552,7 +1554,6 @@ set(CORE_SOURCES
     src/core/OleCompoundFile.cpp
     src/core/CabExtractor.cpp
     src/core/RNNoiseFilter.cpp
-    src/core/OpusTxPacer.cpp
     src/core/SpecbleachFilter.cpp
     src/core/CwDecoder.cpp
     src/core/TuningEstimator.cpp # CW tuning indicator: tone offset + confidence (#1494)

@@ -54,6 +54,7 @@ public:
     ~FlexBackend() override;
     bool ownsRxAudio() const override { return true; }
     void selectReceiveAudioStream(quint32 streamId) override;
+    std::shared_ptr<TxAudioOutput> createTxAudioOutput() override;
     bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback) override;
     ReceiveDispatch requestAudioStream(const AudioStreamRequest& request,
                                        const AudioStreamCompletion& completion = {}) override;

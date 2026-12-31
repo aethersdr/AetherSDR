@@ -2,6 +2,7 @@
 // radio peer, terminal writer or RF is used.
 #include "TestSettingsProfile.h"
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/DaxTxAudioPermit.h"
 #include "core/TxCoordinator.h"
 
@@ -46,9 +47,11 @@ void queuedPcmRetainsOriginalRestriction()
 {
     Fixture f;
     AudioEngine audio;
+    const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+    audio.setTxAudioSession({output, {}});
     std::vector<QByteArray> packets;
     std::vector<TxCoordinator::Context> contexts;
-    QObject::connect(&audio, &AudioEngine::txPacketReady,
+    QObject::connect(output.get(), &AetherSDR::FlexTxAudio::packetReady,
         [&](const QByteArray& packet, const TxCoordinator::Context& context,
             const DaxTxAudioPermit&) {
             packets.push_back(packet);

@@ -31,6 +31,7 @@
 #include "core/SleepInhibitor.h"
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
+#include "core/backends/TxAudioOutput.h"
 #include "core/backends/DaxTxStream.h"
 #include "core/backends/DaxReceive.h"
 #include "core/NetworkMtuPolicy.h"  // networkMtuParam(); Radio Setup's MTU range
@@ -1810,6 +1811,7 @@ signals:
     void txAudioFinished(quint64 token, int drainMs);
     // Emitted when the radio assigns a remote audio TX stream ID (voice/VOX).
     void remoteTxStreamReady(quint32 streamId);
+    void txAudioSessionChanged(const AetherSDR::TxAudioSession& session);
     // Audio TX gate for sample pipeline (separate from optimistic MOX UI state).
     void txAudioGateChanged(bool transmitting);
     // Raw interlock TX state (regardless of ownership — for DAX passthrough).
@@ -3391,6 +3393,7 @@ private:
     std::optional<DaxTxOwnershipIntent> m_daxTxOwnershipIntent;
     std::vector<TxCoordinator::Request::Weak> m_daxTxInputs;
     QTimer m_daxTxGuardTimer;
+    TxAudioSession m_txAudioSession;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};
     bool m_daxTxUncertain{false};
     QString m_daxTxOutcome;

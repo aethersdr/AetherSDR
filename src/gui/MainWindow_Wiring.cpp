@@ -7137,14 +7137,6 @@ void MainWindow::applyZeroBeatAvailability()
 // MTR / HLTH / TX applet routing. Runs once at construction; kept in this
 // TU with the rest of the model→UI wiring.
 
-void MainWindow::wireModemAudioCompletion()
-{
-    connect(m_audio, &AudioEngine::modemTxAudioFinished,
-            this, [this](quint64 token, const TxCoordinator::Context& context) {
-        m_radioModel.finishTxAudio(token, context);
-    });
-}
-
 SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
 {
     int maxWatts = m_radioModel.transmitModel().maxPowerLevel();

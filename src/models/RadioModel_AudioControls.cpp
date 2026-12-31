@@ -12,6 +12,9 @@ namespace AetherSDR {
 
 void RadioModel::resetAudioControls()
 {
+    m_txAudioSession.microphone.revoke();
+    m_txAudioSession = {};
+    emit txAudioSessionChanged(m_txAudioSession);
     m_remoteRxCreateGuard.revoke();
     m_remoteRxAllocationPending = false;
     ++m_remoteRxRequestRevision;
@@ -97,6 +100,14 @@ void RadioModel::applyDaxStreamDelta(const AudioStreamDelta& delta)
 
 void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
 {
+    if (m_txAudioSession.microphone.current() && delta.streamId == m_txAudioSession.microphone.streamId
+        && (delta.removed || delta.invalidOwner || delta.orphaned
+            || (delta.kind && *delta.kind != AudioStreamKind::RemoteTransmit)
+            || (delta.clientHandle && *delta.clientHandle != clientHandle()))) {
+        m_txAudioSession.microphone.revoke();
+        m_txAudioSession.microphone = {};
+        emit txAudioSessionChanged(m_txAudioSession);
+    }
     if (delta.removed || delta.invalidOwner || delta.orphaned) {
         m_audioStreams.remove(delta.streamId);
         m_audioRetirements.insert(delta.streamId, ++m_audioRetirementSerial);

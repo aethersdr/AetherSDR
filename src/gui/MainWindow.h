@@ -744,7 +744,6 @@ private:
     void announceAntennaChoiceRefused(bool tx);
     // Constructor wiring blocks extracted per #3351 Phase 2 — each runs once
     // from the constructor, in original order, defined in its subject TU.
-    void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
     void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
@@ -760,22 +759,13 @@ private:
     // announcement would otherwise rebuild the strip.
     void scheduleRadioTabRefresh();      // MainWindow_Session.cpp
     void refreshRadioTabs();             // MainWindow_Session.cpp
-    // Re-establish the connections bound to the backend's PanadapterStream after
-    // RadioModel swapped backends for a different radio family.
-    void rewirePanStreamAfterBackendSwap();   // MainWindow_Session.cpp
-    // PanadapterStream-bound connect groups, each shared by its buildUI-time
-    // site and the post-backend-swap rebind so the two can never drift (#4448).
-    // Every stream-bound sink lives in one of these; a new one added here is
-    // automatically re-bound after a Flex->HL2->Flex swap.
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
     bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
-    void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    void wirePanStreamTciSinks();             // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;

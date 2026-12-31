@@ -68,6 +68,7 @@
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/TunerDelta.h"
 #include "core/backends/TxAudioSource.h"
+#include "core/backends/TxAudioOutput.h"
 
 namespace AetherSDR {
 
@@ -412,6 +413,10 @@ public:
     // The model has reconciled an allocation or restored status with this
     // client's identity. Zero retires the selection, including queued samples.
     virtual void selectReceiveAudioStream(quint32) {}
+
+    // One writer per registered UDP binding. Host modulation and the existing
+    // normalized PCM transport remain independent of this optional output.
+    virtual std::shared_ptr<TxAudioOutput> createTxAudioOutput() { return {}; }
 
     // A producer with its own clock can deliver to the bounded device queue
     // independently of UI scheduling. True replaces model-relayed playback

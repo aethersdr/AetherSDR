@@ -7,6 +7,7 @@
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/DaxTxChain.h"
 #include "core/DaxTxFeedCounters.h"
 #include "core/DeviceDiagnostics.h"
@@ -74,9 +75,14 @@ public:
 class AudioEngineRatesTestAccess {
 public:
     static void remote(AudioEngine& audio, const TxCoordinator::Context& context)
-    { audio.sendVoiceTxPacket(QByteArray(128 * 2 * sizeof(qint16), '\0'), 0x4b000001, context); }
+    {
+        audio.deliverMicrophoneAudio(QByteArray(240 * 2 * sizeof(qint16), '\0'), context);
+    }
     static void packet(AudioEngine& audio, const TxCoordinator::Context& context)
-    { audio.emitDaxTxPacket(QByteArray(28, '\0'), context); }
+    {
+        audio.deliverDaxAudio(QByteArray(128 * 2 * sizeof(float), '\0'), TxAudioOutput::Format::FloatStereo,
+                              TxAudioSource::Microphone, context);
+    }
 };
 }
 
@@ -104,6 +110,7 @@ struct Fixture {
     FlexBackend* backend{nullptr};
     std::vector<Write> writes;
     std::vector<DaxTxAudioPermit> packets;
+    std::shared_ptr<FlexTxAudio> output{std::make_shared<FlexTxAudio>(std::make_shared<ReceiveDataEpoch>(), nullptr)};
 
     Fixture()
     {
@@ -120,9 +127,10 @@ struct Fixture {
             writes.push_back({command, std::move(reply), guard});
             return true;
         });
+        audio.setTxAudioSession({output, {0x4b000001, std::make_shared<std::atomic_bool>(true)}});
         QObject::connect(&model, &RadioModel::daxTxAudioRouteChanged,
                          &audio, &AudioEngine::setDaxTxAudioRoute);
-        QObject::connect(&audio, &AudioEngine::txPacketReady, &audio,
+        QObject::connect(output.get(), &AetherSDR::FlexTxAudio::packetReady, &audio,
             [this](const QByteArray&, const TxCoordinator::Context&, const DaxTxAudioPermit& permit) {
                 packets.push_back(permit);
             });
@@ -266,7 +274,12 @@ void mediaAndSourceFlags()
     f.audio.sendModemTxAudio(pcm, context);
     check(f.packets.size() == 1, "stream removal closes the production modem packetizer");
     AudioEngineRatesTestAccess::remote(f.audio, context);
-    check(f.packets.size() == 2 && f.packets.back().permits(), "remote PC-microphone packets retain their independent route");
+    f.output->tick(0);
+    if (OpusCodec{}.isValid()) {
+        check(f.packets.size() == 2 && f.packets.back().permits(), "remote PC-microphone packets retain their independent route");
+    } else {
+        check(f.packets.size() == 1, "missing Opus never redirects microphone audio to DAX");
+    }
     f.audio.setHostModulation(true);
     int seamFrames = 0;
     QObject::connect(&f.audio, &AudioEngine::txTransportPcmReady, &f.audio,
@@ -883,7 +896,7 @@ void packetRefusalsAndOversizedWarnings()
     qInstallMessageHandler(previous);
     check(oversizedWarnings == 1, "two oversized blocks produce one warning per episode");
 
-    QObject::connect(&f.audio, &AudioEngine::txPacketReady, &f.audio,
+    QObject::connect(f.output.get(), &AetherSDR::FlexTxAudio::packetReady, &f.audio,
         [](const QByteArray&, const TxCoordinator::Context&, const DaxTxAudioPermit& permit) {
             permit.revoke();
         }, Qt::DirectConnection);

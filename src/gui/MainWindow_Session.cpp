@@ -709,13 +709,6 @@ void MainWindow::wireDiscovery()
     connect(m_connPanel, &ConnectionPanel::remoteEngineRestored,
             this, &MainWindow::maybeAutoConnectToDiscoveredRadio);
 
-    // aetherd Gap B (Step 2b-2): Hermes-Lite 2 radios answer HPSDR discovery on
-    // UDP/1024, which the Flex discovery above never sees. Feed them into the
-    // same picker slots, tagged family="hl2" so RadioModel routes the connect
-    // through the IRadioBackend seam instead of the Flex RadioConnection.
-    connect(&m_radioModel, &RadioModel::backendRebuilt,
-            this, &MainWindow::rewirePanStreamAfterBackendSwap);
-
     // Decide on the model's thread. The audio thread must never inspect
     // MainWindow or a backend that may have been replaced in the meantime.
     connect(&m_radioModel, &RadioModel::backendAudioFrameReady,
@@ -1913,24 +1906,10 @@ void MainWindow::wireRadioModel()
     connect(&m_radioModel.spotModel(), &SpotModel::spotsCleared,
             this, &MainWindow::rebuildMemorySpotFeed);
 
-    // ── TX audio stream: set stream ID for DAX TX path ──────────────────
-    // DAX TX audio is sent via PanadapterStream::sendToRadio() (the
-    // registered VITA-49 socket).  We do NOT start a separate mic TX
-    // stream — that would open a QAudioSource and an unregistered UDP
-    // socket, wasting resources and corrupting the shared packet counter.
-    // Route TX VITA-49 packets through the registered UDP socket. Flex-only and
-    // stream-bound, so it goes through the shared helper the post-swap rebind
-    // also calls (aetherd Gap B; #4448).
-    wirePanStreamTxSink();
-
-    connect(&m_radioModel, &RadioModel::daxTxAudioRouteChanged,
-            m_audio, &AudioEngine::setDaxTxAudioRoute);
     connect(&m_radioModel, &RadioModel::txAudioStreamReady,
             this, [this](quint32 streamId) {
         // Stream allocation does not establish DAX ownership. The separate
         // radio-confirmed route signal controls the DAX packetizers.
-        // TX audio on remote_audio_tx always requires Opus (radio enforces compression=OPUS)
-        m_audio->setOpusTxEnabled(true);
         qDebug() << "MainWindow: DAX TX stream ID set to" << Qt::hex << streamId;
         // Start PC audio TX if mic_selection is PC
         if (m_radioModel.transmitModel().micSelection() == "PC") {
@@ -1938,10 +1917,7 @@ void MainWindow::wireRadioModel()
         }
     });
     connect(&m_radioModel, &RadioModel::remoteTxStreamReady,
-            this, [this](quint32 streamId) {
-        m_audio->setRemoteTxStreamId(streamId);
-        // Radio always forces Opus for remote_audio_tx (confirmed v1.4.0.0)
-        m_audio->setOpusTxEnabled(true);
+            this, [this] {
         // Only the PC mic path needs local audio capture. For radio-side mic
         // selections, remote_audio_tx still exists for VOX/met_in_rx, but the
         // radio owns the actual input path. Starting QAudioSource here on
@@ -1957,7 +1933,6 @@ void MainWindow::wireRadioModel()
         } else if (m_audio->isTxStreaming() && !radeV2NeedsMicCapture()) {
             audioStopTx();
         }
-        qDebug() << "MainWindow: remote audio TX stream ID set to" << Qt::hex << streamId;
     });
     // Connected ahead of the capture start/stop below: the gain is in place
     // before capture starts.
@@ -3309,11 +3284,10 @@ void MainWindow::wireCatPorts()
         wireTciSlice(s);
     tciServer()->wireSpotModel();
 
-    // Wire RX audio from PanadapterStream → TCI server for audio streaming.
-    // TCI audio feeds exclusively from DAX (not pcmFrameReady) so that
-    // audio_mute doesn't kill TCI audio (#1331). Stream-bound, so it goes through
-    // the shared helper the post-swap rebind also calls (#4448).
-    wirePanStreamTciSinks();
+    // Both endpoints survive backend replacement. The model forwards the
+    // current backend's rows, so a swap needs no stream-specific rebind.
+    connect(&m_radioModel, &RadioModel::panFeedWaterfallRowReady,
+            tci, &TciServer::onWaterfallRowReady);
 
     // TciServer owns the typed RadioModel per-slice subscription. It resolves
     // live stable slice identities without a GUI relay or speaker-mix feed.
@@ -3383,9 +3357,6 @@ void MainWindow::wireRxDemodAudioSinks()
             &m_rttyDecoder, &RttyRxModel::resetInput);
 }
 
-// TX VITA-49 packets → the registered PanadapterStream socket. Flex-only (the
-// socket lives on the stream); a non-Flex/RX-only backend has none. Shared by
-// wireRadioModel() and the post-swap rebind.
 void MainWindow::wireTxAudioAuthority()
 {
     // The continuous Flex microphone contract supports VOX/met_in_rx. Host-
@@ -3397,51 +3368,6 @@ void MainWindow::wireTxAudioAuthority()
             audio->setHostMicrophoneContext(context);
         }, Qt::QueuedConnection);
     });
-}
-
-void MainWindow::wirePanStreamTxSink()
-{
-    auto* ps = m_radioModel.panStream();
-    if (!ps || !m_audio)
-        return;
-    connect(m_audio, &AudioEngine::txPacketReady, ps,
-            [ps](const QByteArray& packet, const TxCoordinator::Context& context,
-                 const DaxTxAudioPermit& ownership) {
-        const TxCoordinator::Dispatch dispatch = context.beginDispatch(TxCoordinator::monotonicMs());
-        if (dispatch && ownership.permits()) {
-            ps->sendToRadio(packet);
-        }
-    });
-}
-
-// TCI attaches directly to the model's DAX source, including headless sessions.
-void MainWindow::wirePanStreamTciSinks()
-{
-#ifdef HAVE_WEBSOCKETS
-    if (!tciServer())
-        return;
-    // Spectrum rows come from the neutral pan feed, so every family with a
-    // panadapter feeds TCI, Flex through its typed receive path. RadioModel
-    // outlives a backend swap, which reruns this.
-    connect(&m_radioModel, &RadioModel::panFeedWaterfallRowReady,
-            tciServer(), &TciServer::onWaterfallRowReady, Qt::UniqueConnection);
-#endif
-}
-
-void MainWindow::rewirePanStreamAfterBackendSwap()
-{
-    // RadioModel replaced the backend because the operator picked a radio of a
-    // different family, and the backend owns the PanadapterStream. Qt already
-    // removed every connection bound to the destroyed stream, so re-make exactly
-    // those — and only those, through the same helpers the buildUI-time sites use,
-    // so a stream-bound sink can never be present at one site and missing here.
-    if (!m_radioModel.panStream())
-        return;   // non-Flex backend: nothing owns these paths
-
-    wirePanStreamTxSink();
-    wirePanStreamTciSinks();
-
-    qCDebug(lcProtocol) << "MainWindow: re-bound PanadapterStream signals after backend swap";
 }
 
 void MainWindow::wireDaxIq()

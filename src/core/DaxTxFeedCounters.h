@@ -106,7 +106,7 @@ private:
 // Why a block of transmit audio on the DAX path went no further than
 // AudioEngine. Each value is one early return in feedDaxBridgeTxAudio(),
 // feedDaxTxAudio(), feedDaxTxAudioInternal() or sendModemTxAudio(), or the
-// final permit check in emitDaxTxPacket().
+// final permit check before queuing a transport packet.
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
     RadeActive,            // DAX bridge audio while RADE owns transmit audio

@@ -64,6 +64,7 @@ class PanadapterStream : public QObject, public DaxReceive {
     friend class FlexReceiveDataTestAccess;
     friend class TxOperationIntegrationTestAccess;
     friend class FlexCwControlsTestAccess;
+    friend class FlexTxAudioTestAccess;
     friend class VitaDscpStreamTestAccess;
     friend class WanUdpKeepaliveTestAccess;
     friend class WanUdpKeepaliveSocketTestAccess;
