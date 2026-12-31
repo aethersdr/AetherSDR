@@ -2354,7 +2354,7 @@
         "target": "ProfileManagerDialog"
       },
       "caption": "The Profile Manager, listing the global profiles stored in the radio.",
-      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles: 20m CW, 20m Phone, 40m Phone, 80m Phone, BCSO, macOS_default_Profile, NIRG, SO2RDefault and VHF."
+      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles, holding SO2RDefault."
     },
     {
       "id": "profile-import-export",
@@ -4288,6 +4288,37 @@
       ],
       "caption": "The Help menu.",
       "alt": "Help menu: Getting Started..., AetherSDR Help..., What's New...; Understanding Noise Cancellation..., Configuring AetherSDR Controls..., Configuring Data Modes...; AetherSDR Website, Donate to AetherSDR, Submit your Idea... (with a light-bulb icon), File an Issue..., Contributing to AetherSDR...; Support & Diagnostics..., Slice Troubleshooting..., Check for Updates...; and About AetherSDR."
+    },
+    {
+      "id": "whats-new",
+      "page": "menu-reference",
+      "anchor_heading": "Help",
+      "settle": 1.0,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "What's New...",
+          "action": "trigger"
+        },
+        {
+          "wait_visible": "WhatsNewDialog"
+        },
+        {
+          "sleep": 8
+        }
+      ],
+      "grab": {
+        "target": "WhatsNewDialog"
+      },
+      "cleanup": [
+        {
+          "cmd": "close",
+          "target": "WhatsNewDialog",
+          "_allow_fail": true
+        }
+      ],
+      "caption": "The What's New window.",
+      "alt": "What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right."
     },
     {
       "id": "split-badge-menu",
