@@ -883,6 +883,10 @@ public:
     // 3DSS tilt (10-90): height of the back edge as a percentage of the plot.
     void setDssTilt(int pct);
     int  dssTilt() const { return m_dssTiltPct; }
+    // 3DSS history (100-400): rows from front to back, in percent of the
+    // least the view shows. Kept in steps of 25.
+    void setDssHistory(int pct);
+    int  dssHistory() const { return m_dssHistoryPct; }
     // Re-read the owned 3D config object (profile recall re-applies it per pan).
     // legacyGain seeds 3D Gain when no object has been written yet.
     void loadDisplay3DSettings(int legacyGain = 70);
@@ -1790,7 +1794,7 @@ private:
     bool captureNoiseFloorTargetFromCurrentScale(bool notify, bool persist);
     // ── Display3DSettings — the 3D view's owned configuration object ───────
     // Principle V: one self-contained, versioned, atomically-written object
-    // rather than loose flat keys. Holds the 3D Gain, 3D Span and 3D Tilt controls.
+    // rather than loose flat keys. Holds the 3D Gain, Span, Tilt and History controls.
     // (3D Floor is per-source and already owned by DisplaySourceTraceSettings.)
     QString display3DSettingsKey() const;
     // FFT Smooth + FFT De-comb: one owned object per pan (Principle V).
@@ -2153,6 +2157,7 @@ private:
     // without also solving the discoverability side.
     int   m_dssRowSpanPct{100};
     int   m_dssTiltPct{DssRenderer::kDefaultTiltPct};
+    int   m_dssHistoryPct{DssRenderer::kMinHistoryPct};
     float m_dssFloorAnchorDbm{-1000.0f};
     bool  m_dssFloorAnchorValid{false};
     DssZoomFloorSyncGate m_dssZoomFloorSync;
@@ -2799,11 +2804,11 @@ private:
     // bgFill, eight slice band descriptors, eight slice styles, shadow metadata,
     // one frequency-frame vec4 for every live-ring age, and the surface sheen.
     static constexpr int kDssMeshUboFloats =
-        96 + DssRenderer::kRows * 4 + 4;
+        96 + DssRenderer::kMaxRows * 4 + 4;
     static_assert(
-        DssRenderer::kRows == 104,
-        "dss_mesh.{vert,frag} declare rowFrames[104] and clamp frame ages "
-        "at 103; update both shaders with DssRenderer::kRows");
+        DssRenderer::kMaxRows == 392 && DssRenderer::kVisibleRows == 96,
+        "dss_mesh.{vert,frag} declare rowFrames[392] and space rows by 96; "
+        "update both shaders with DssRenderer");
     static constexpr int kDssMeshShadowSlices = 8;
     QRhiTexture* m_dssHeightTex{nullptr};    // RGBA16F dBm + coverage ring
     QRhiTexture* m_dssPaletteTex{nullptr};   // 256x1 RGBA8 floor->peak LUT
@@ -2814,6 +2819,7 @@ private:
     bool m_dssFallbackFailed{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
+    int  m_dssMeshRows{DssRenderer::kVisibleRows};  // depth rows of the built mesh
     int  m_dssMeshCols{DssRenderer::kCols};  // height texture columns of the built mesh
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
     quint64 m_dssMeshRowGenUploaded{~0ull};  // DssRenderer rowGeneration uploaded

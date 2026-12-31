@@ -404,7 +404,8 @@ The 3D view is not part of the history: it always shows the live signal, also wh
 | **3D Floor** | 0–24, default 6 | How far below the noise floor the surface starts. |
 | **3D Gain** | 0–100, default 70 | Ridge height. |
 | **3D Span** | 0–100, default 100 | How far the nearest rows overhang the plot edges. 100 fills edge to edge; 0 gives a narrowing trapezoid. |
-| **3D Tilt** | 10–90, default 58 | Height of the back edge, as a percentage of the plot. Lower is flatter; higher looks down on the surface from above. Near the top of the range the ridges get shorter so that strong signals still fit. |
+| **3D Tilt** | 10–90, default 58 | Height of the back edge, as a percentage of the plot (with 3D History at 100; more history reaches higher). Lower is flatter; higher looks down on the surface from above. Near the top of the range the ridges get shorter so that strong signals still fit. |
+| **3D History** | 100–400, default 100 | How far back in time the surface reaches. 400 is four times as long as 100. The added history lies behind the surface and recedes toward the horizon, so signals move at the same speed. A lower **3D Tilt** leaves more room for it. After you raise it, the surface fills in from the front as new signals arrive. More history uses more of the graphics card. |
 
 #### SYSTEM
 

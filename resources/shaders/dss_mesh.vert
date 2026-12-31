@@ -45,16 +45,16 @@ layout(std140, binding = 0) uniform U {
     float rowSpanFactor;
     float meshCols;           // mesh columns per row; >= texCols so a widened
                               // row still samples every texel on screen
-    // std140 rounds this 22-float scalar run up to the next vec4 boundary.
-    // SpectrumWidget writes two explicit zeros to match — see kDssMeshUboFloats.
+    float depthTail;          // DssRenderer::depthTail()
+    float backDepth;          // depth of the farthest row; 1 at the default history
     vec4  bgFill;             // plot background colour (for haze)
     vec4  shadowBands[8];     // low u, high u, centre u, band alpha
     vec4  shadowStyles[8];    // cue rgb, centre-line alpha
     vec4  shadowMeta;         // descriptor count, enabled, plot width px, pad
     // Fixed GLSL array sizes cannot consume a C++ constant. SpectrumWidget has
-    // a matching static_assert against DssRenderer::kRows; update both shaders
-    // and the frame-age clamp below if that row count changes.
-    vec4  rowFrames[104];     // FFT centre/bw, supplemental centre/bw; age order
+    // a matching static_assert against DssRenderer::kMaxRows; update both
+    // shaders if that row count changes. Only the first texRows are filled.
+    vec4  rowFrames[392];     // FFT centre/bw, supplemental centre/bw; age order
     // Smooth surface style (AetherSDR 2027): sheen rgb, a > 0.5 = enabled.
     vec4  surfaceSheen;
 };
@@ -102,6 +102,16 @@ float dssDepthScale(float geometryV)
     return mix(1.0, backWidthFrac, geometryV);
 }
 
+// Age in rows -> depth. DssRenderer::depthForRows() is the same formula: the
+// first 96 rows (kVisibleRows) are evenly spaced at any history length, and
+// older rows recede behind them toward the horizon.
+float dssDepthForAge(float ageRows)
+{
+    float age = ageRows / 96.0;
+    float beyond = max(age - 1.0, 0.0) / max(depthTail, 0.0001);
+    return min(age, 1.0) + depthTail * beyond / (1.0 + beyond);
+}
+
 // Mesh column u (0..1 across the drawn row) -> frequency in viewport units,
 // where 0..1 spans the on-screen bandwidth. rowSpanFactor > 1 pushes the ends
 // outside that range, into the offscreen overhang served by the supplemental
@@ -118,7 +128,7 @@ float dssFreqUnit(float meshU)
 vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
 {
     int frameAge = int(clamp(
-        floor(sampleAge + 0.5), 0.0, float(103)));
+        floor(sampleAge + 0.5), 0.0, rows - 1.0));
     vec4 frame = rowFrames[frameAge];
     float rowBandwidthMhz = frame.y > 0.0
         ? frame.y
@@ -165,7 +175,8 @@ vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
 // units, so freqUnit - x*y lands exactly on the lower bin.
 vec2 binPhaseAt(float freqUnit, float sampleAge)
 {
-    vec4 frame = rowFrames[int(clamp(floor(sampleAge + 0.5), 0.0, 103.0))];
+    vec4 frame = rowFrames[int(clamp(
+        floor(sampleAge + 0.5), 0.0, max(texRows, 1.0) - 1.0))];
     float target = max(targetBandwidthMhz, 0.000001);
     float bandwidth = frame.y > 0.0 ? frame.y : target;
     float sourceU = 0.5 + (targetCenterOffsetMhz - frame.x) / bandwidth
@@ -277,17 +288,17 @@ void main()
         // heights or translating their raster coverage through subpixels.
         sampleAge =
             sourceAge + (overlayLayer ? 0.0 : distanceRows);
-        geometryV = sourceV;
+        geometryV = dssDepthForAge(sourceAge);
         vLayerAlpha =
             overlayLayer ? scrollPhase : 1.0 - scrollPhase;
     } else if (boundaryRow) {
         sampleAge =
             sourceAge + (overlayLayer ? 0.0 : distanceRows);
-        geometryV = sourceV;
+        geometryV = dssDepthForAge(sourceAge);
         vLayerAlpha = overlayLayer ? scrollPhase : 1.0;
     } else {
         sampleAge = sourceAge;
-        geometryV = (sourceAge - remainingRows) / depthRows;
+        geometryV = dssDepthForAge(sourceAge - remainingRows);
         vLayerAlpha = overlayLayer ? 1.0 : 0.0;
     }
 
@@ -301,7 +312,7 @@ void main()
         // Whole ages, one formula: the edge two ribbons share is bit-identical,
         // so no hairline can open between them.
         sampleAge = floor(sourceAge + 0.5) - (edge > 0.5 ? 1.0 : 0.0);
-        geometryV = (sampleAge - remainingRows) / depthRows;
+        geometryV = dssDepthForAge(sampleAge - remainingRows);
         edge = 0.0;
     }
     if (smoothSurface && vLayerAlpha <= 0.0) {
@@ -410,7 +421,7 @@ void main()
     // Restore the original curtain palette mapping: ridge = full amplitude
     // colour, floor = a dimmer share of that same amplitude colour.
     vLut = edge > 0.5 ? colorStrength * 0.6 : colorStrength;
-    vDepth = clamp(geometryV, 0.0, 1.0);
+    vDepth = clamp(geometryV / max(backDepth, 1.0), 0.0, 1.0);
     vEdge  = edge;
     // Frequency in viewport units, which is what the slice-shadow decals expect.
     // Now leaves [0,1] on a widened row; vSideDistance carries the silhouette.

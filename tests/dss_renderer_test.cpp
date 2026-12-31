@@ -1166,6 +1166,90 @@ int testTilt()
     return 0;
 }
 
+int testHistoryRows()
+{
+    if (DssRenderer::visibleRowsForHistory(0) != DssRenderer::kVisibleRows
+        || DssRenderer::visibleRowsForHistory(130) != 120
+        || DssRenderer::visibleRowsForHistory(900) != DssRenderer::kMaxVisibleRows) {
+        return fail("the history setting must stay between today's depth and four times that");
+    }
+    for (const int tilt : {10, 25, 58, 75, 90}) {
+        const float span = DssRenderer::depthSpanForTilt(tilt);
+        const float back = DssRenderer::depthForRows(4.0f, span);
+        const float ridge = DssRenderer::maxRidgeFrac(span, back);
+        float last = -1.0f;
+        float lastStep = 1.0f;
+        for (int row = 0; row <= DssRenderer::kMaxVisibleRows; ++row) {
+            const float age = static_cast<float>(row) / DssRenderer::kVisibleRows;
+            const float depth = DssRenderer::depthForRows(age, span);
+            const float width = 1.0f - depth * (1.0f - DssRenderer::kBackWidthFrac);
+            if (row <= DssRenderer::kVisibleRows && depth != age) {
+                return fail("added history must not move the nearest rows or change their speed");
+            }
+            if (row > 0 && (depth <= last || depth - last > lastStep + 1.0e-5f)) {
+                return fail("older rows must recede without a jump");
+            }
+            if (width <= 0.0f || depth * span + ridge * width > 1.0001f) {
+                return fail("added history must stay inside the plot");
+            }
+            lastStep = row > 0 ? depth - last : 1.0f;
+            last = depth;
+        }
+    }
+    DssRenderer renderer;
+    int pushed = 0;
+    const auto push = [&](int rows) {
+        for (int i = 0; i < rows; ++i, ++pushed) {
+            // Row `pushed` can be told apart by its center frequency.
+            renderer.pushRow(QVector<float>(DssRenderer::kCols, -100.0f),
+                             14.0 + pushed * 0.001, 0.2);
+        }
+    };
+    const auto newestFirst = [&](int rows) {
+        if (renderer.rowCount() != rows) {
+            return false;
+        }
+        for (int age = 0; age < rows; ++age) {
+            const double expected = 14.0 + (pushed - 1 - age) * 0.001;
+            if (std::abs(renderer.rowCenterMhzAtAge(age) - expected) > 1.0e-9) {
+                return false;
+            }
+        }
+        return true;
+    };
+    push(DssRenderer::kRows + 30);
+    const quint64 smallBytes = renderer.fixedStorageBytes();
+    if (!newestFirst(DssRenderer::kRows)) {
+        return fail("the default history must hold today's rows");
+    }
+    const quint64 before = renderer.rowGeneration();
+    renderer.setVisibleRows(DssRenderer::kMaxVisibleRows);
+    if (!newestFirst(DssRenderer::kRows)
+        || renderer.rowGeneration() - before < quint64(renderer.rows())) {
+        return fail("more history must keep the rows on screen and send all of them again");
+    }
+    push(DssRenderer::kMaxRows + 5);
+    if (!newestFirst(DssRenderer::kMaxRows)
+        || renderer.visibleRowCount() != DssRenderer::kMaxVisibleRows) {
+        return fail("the longest history must fill up with the newest rows");
+    }
+    renderer.setVisibleRows(0);
+    if (!newestFirst(DssRenderer::kRows)
+        || renderer.visibleRowCount() != DssRenderer::kVisibleRows) {
+        return fail("less history must keep the newest rows");
+    }
+    push(3);
+    if (!newestFirst(DssRenderer::kRows)) {
+        return fail("rows must keep arriving in order after a change");
+    }
+    DssRenderer fresh;
+    fresh.pushRow(QVector<float>(DssRenderer::kCols, -100.0f), 14.0, 0.2);
+    if (fresh.fixedStorageBytes() != smallBytes) {
+        return fail("the default history must not pay for the longest one");
+    }
+    return 0;
+}
+
 int testDetailColumns()
 {
     constexpr int kCols = DssRenderer::kDetailCols;
@@ -1268,6 +1352,7 @@ int main()
     if (int rc = testSmoothSurface(); rc != 0) { return rc; }
     if (int rc = testDetailColumns(); rc != 0) { return rc; }
     if (int rc = testTilt(); rc != 0) { return rc; }
+    if (int rc = testHistoryRows(); rc != 0) { return rc; }
     if (int rc = testSmoothSurfaceHasNoRidgeOutline(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }

@@ -185,13 +185,31 @@ constexpr bool kGpuSpectrumBuild = true;
 constexpr bool kGpuSpectrumBuild = false;
 #endif
 
-constexpr int dssVerticesPerRow(int columns)
+constexpr int dssVerticesPerStrip(int columns)
 {
-    // Two exact-row crossfade layers, each with two triangles per mesh column.
-    // At 1281 mesh columns x 96 visible rows, the fill and ribbon buffers take
-    // about 33.7 MiB together. The smooth style has twice the columns and no
-    // ribbons, so it takes the same. Built once, never while scrolling.
-    return (DssRenderer::meshColumns(columns) - 1) * 6 * 2;
+    // One layer of one row: two triangles per mesh column.
+    return (DssRenderer::meshColumns(columns) - 1) * 6;
+}
+
+// The surface, stored back to front. Only the fixed back and front rows
+// crossfade between two layers; the shader hides the first layer of every
+// other row, so it is not stored. At 1536 columns that is about 17 MiB for 96
+// rows and 68 MiB for 384. Built when a size changes, never while scrolling.
+constexpr int dssFillStrips(int rows)
+{
+    return rows + 2;
+}
+
+// Strips to skip when only the nearest `drawn` rows hold data.
+constexpr int dssSkippedFillStrips(int rows, int drawn)
+{
+    return drawn >= rows ? 0 : 1 + rows - drawn;
+}
+
+// Ridge outlines crossfade on every row, so they keep both layers.
+constexpr int dssVerticesPerLineRow(int columns)
+{
+    return dssVerticesPerStrip(columns) * 2;
 }
 
 constexpr int kMaxWaterfallRowsPerUpdate = 1;
@@ -1984,6 +2002,7 @@ QVariantMap SpectrumWidget::automationDisplaySettingsSnapshot() const
     snap[QStringLiteral("dssGain")] = m_dssGain;
     snap[QStringLiteral("dssRowSpan")] = m_dssRowSpanPct;
     snap[QStringLiteral("dssTilt")] = m_dssTiltPct;
+    snap[QStringLiteral("dssHistory")] = m_dssHistoryPct;
 
     // Which display source the per-source values above resolved from, so a
     // Flex-vs-Kiwi mismatch reads as a labelled difference rather than a
@@ -2988,7 +3007,8 @@ void SpectrumWidget::loadSettings()
             m_fftHeatMap, static_cast<int>(m_wfColorScheme), m_showGrid,
             m_fftLineWidth, m_wfAutoBlackRadioSide,
             static_cast<int>(m_spectrumRenderMode), dssFloorDepth(),
-            m_dssGain, m_fftLineColor, m_dssRowSpanPct, m_dssTiltPct);
+            m_dssGain, m_fftLineColor, m_dssRowSpanPct, m_dssTiltPct,
+            m_dssHistoryPct);
         m_overlayMenu->syncExtraDisplaySettings(m_wfBlankerEnabled,
             m_wfBlankerThreshold, m_bgOpacity, m_freqGridSpacingKhz, m_bgFillColor,
             m_freqScaleFontPt, m_fftSmoothing, m_fftDecombHz);
@@ -3244,6 +3264,7 @@ void SpectrumWidget::loadDisplay3DSettings(int legacyGain)
     m_dssGain = std::clamp(legacyGain, 0, 100);
     m_dssRowSpanPct = 100;
     m_dssTiltPct = DssRenderer::kDefaultTiltPct;
+    m_dssHistoryPct = DssRenderer::kMinHistoryPct;
 
     const QString raw = AppSettings::instance()
         .value(display3DSettingsKey(), QString()).toString();
@@ -3279,6 +3300,8 @@ void SpectrumWidget::loadDisplay3DSettings(int legacyGain)
             m_dssTiltPct = std::clamp(
                 obj.value(QStringLiteral("tilt")).toInt(m_dssTiltPct),
                 DssRenderer::kMinTiltPct, DssRenderer::kMaxTiltPct);
+            m_dssHistoryPct = DssRenderer::historyPctStep(
+                obj.value(QStringLiteral("history")).toInt(m_dssHistoryPct));
             // An existing object is left exactly as written, including one from
             // a newer version carrying fields this build does not know about.
         }
@@ -3297,6 +3320,7 @@ void SpectrumWidget::saveDisplay3DSettings()
     obj.insert(QStringLiteral("gain"), std::clamp(m_dssGain, 0, 100));
     obj.insert(QStringLiteral("span"), std::clamp(m_dssRowSpanPct, 0, 100));
     obj.insert(QStringLiteral("tilt"), m_dssTiltPct);
+    obj.insert(QStringLiteral("history"), m_dssHistoryPct);
 
     // One setValue + save for the whole object (Principle XIV): a crash cannot
     // leave the 3D view half-configured the way per-key writes could.
@@ -3311,6 +3335,7 @@ void SpectrumWidget::resetDisplay3DSettings()
     m_dssGain = 70;
     m_dssRowSpanPct = 100;
     m_dssTiltPct = DssRenderer::kDefaultTiltPct;
+    m_dssHistoryPct = DssRenderer::kMinHistoryPct;
     saveDisplay3DSettings();
 #ifdef AETHER_GPU_SPECTRUM
     m_dssLutToken = ~0ull;
@@ -5469,6 +5494,17 @@ void SpectrumWidget::setDssTilt(int pct)
     m_dssTiltPct = pct;
     saveDisplay3DSettings();
     update();  // geometry only: every 3D path reads it when it draws
+}
+
+void SpectrumWidget::setDssHistory(int pct)
+{
+    pct = DssRenderer::historyPctStep(pct);
+    if (pct == m_dssHistoryPct) {
+        return;
+    }
+    m_dssHistoryPct = pct;
+    saveDisplay3DSettings();
+    update();  // applyDssStyle() resizes the rows and the mesh when it draws
 }
 
 void SpectrumWidget::setSpectrumRenderMode(int mode) {
@@ -14066,14 +14102,20 @@ void SpectrumWidget::pushDssRowForWaterfallStream(bool kiwiStream,
 void SpectrumWidget::applyDssStyle(DssRenderer& dss) const
 {
     int columns = DssRenderer::kCols;
+    int visibleRows = DssRenderer::kVisibleRows;
 #ifdef AETHER_GPU_SPECTRUM
-    // The software fallback keeps the smaller count: it paints every column.
-    if (m_dssSmoothSurface && (m_dssMeshReady || !m_dssMeshInitAttempted)) {
-        columns = DssRenderer::kDetailCols;
+    // The software fallback keeps the smaller counts: it paints every column
+    // of every row.
+    if (m_dssMeshReady || !m_dssMeshInitAttempted) {
+        visibleRows = DssRenderer::visibleRowsForHistory(m_dssHistoryPct);
+        if (m_dssSmoothSurface) {
+            columns = DssRenderer::kDetailCols;
+        }
     }
 #endif
     dss.setSmoothSurface(m_dssSmoothSurface);
     dss.setColumns(columns);
+    dss.setVisibleRows(visibleRows);
 }
 
 void SpectrumWidget::refreshDssSurfaceStyle()
@@ -15281,16 +15323,18 @@ void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
     // Mesh columns, NOT texture columns: the mesh is wider than the viewport
     // so a widened row keeps texel density on screen.
     const int cols = DssRenderer::meshColumns(m_dssMeshCols);
-    const int rows = DssRenderer::kVisibleRows;
+    const int rows = m_dssMeshRows;
     QVector<float> fill;
     QVector<float> line;
-    fill.reserve(rows * dssVerticesPerRow(m_dssMeshCols) * 3);
+    fill.reserve(dssFillStrips(rows) * dssVerticesPerStrip(m_dssMeshCols) * 3);
     if (m_dssMeshLineVbo) {
-        line.reserve(rows * dssVerticesPerRow(m_dssMeshCols) * 3);
+        line.reserve(rows * dssVerticesPerLineRow(m_dssMeshCols) * 3);
     }
     for (int rr = rows - 1; rr >= 0; --rr) {
         const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
+        const bool boundaryRow = rr == 0 || rr == rows - 1;
         for (int layer = 0; layer < 2; ++layer) {
+            const bool storeFill = layer == 1 || boundaryRow;
             const float fillTag = layer == 0 ? 0.0f : 2.0f;
             const float floorTag = layer == 0 ? 1.0f : 3.0f;
             const float ribbonLowerTag = layer == 0 ? -10.0f : -20.0f;
@@ -15298,12 +15342,14 @@ void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
             for (int cc = 0; cc + 1 < cols; ++cc) {
                 const float u0 = static_cast<float>(cc) / (cols - 1);
                 const float u1 = static_cast<float>(cc + 1) / (cols - 1);
-                appendDssVertex(fill, u0, v, fillTag);
-                appendDssVertex(fill, u0, v, floorTag);
-                appendDssVertex(fill, u1, v, fillTag);
-                appendDssVertex(fill, u1, v, fillTag);
-                appendDssVertex(fill, u0, v, floorTag);
-                appendDssVertex(fill, u1, v, floorTag);
+                if (storeFill) {
+                    appendDssVertex(fill, u0, v, fillTag);
+                    appendDssVertex(fill, u0, v, floorTag);
+                    appendDssVertex(fill, u1, v, fillTag);
+                    appendDssVertex(fill, u1, v, fillTag);
+                    appendDssVertex(fill, u0, v, floorTag);
+                    appendDssVertex(fill, u1, v, floorTag);
+                }
                 if (!m_dssMeshLineVbo) {
                     continue;
                 }
@@ -15509,16 +15555,18 @@ void SpectrumWidget::initDssMeshPipeline()
 
     const int cols = m_dss.cols();
     const int textureRows = m_dss.rows();
-    const int meshRows = DssRenderer::kVisibleRows;
-    const int meshVerts = meshRows * dssVerticesPerRow(cols);
+    const int meshRows = m_dss.visibleRows();
+    m_dssMeshRows = meshRows;
     m_dssMeshCols = cols;
 
     m_dssMeshVbo = r->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                meshVerts * 3 * sizeof(float));
+                                dssFillStrips(meshRows) * dssVerticesPerStrip(cols)
+                                    * 3 * sizeof(float));
     // The smooth style draws no ridge outlines.
     if (!m_dssSmoothSurface) {
         m_dssMeshLineVbo = r->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                        meshVerts * 3 * sizeof(float));
+                                        meshRows * dssVerticesPerLineRow(cols)
+                                            * 3 * sizeof(float));
     }
     m_dssMeshUbo = r->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
                                 kDssMeshUboFloats * sizeof(float));
@@ -15624,7 +15672,7 @@ void SpectrumWidget::initDssMeshPipeline()
                  == DssOutlinePipelineMode::SharedFillPipeline
                      ? "shared-fill-pipeline" : "dedicated-ribbon-pipeline")
              << "outline vertices/row"
-             << (m_dssMeshLineVbo ? dssVerticesPerRow(cols) : 0);
+             << (m_dssMeshLineVbo ? dssVerticesPerLineRow(cols) : 0);
 }
 
 void SpectrumWidget::initDssDepthPipeline()
@@ -16940,7 +16988,8 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
         } else {
             applyDssStyle(m_dss);
-            if (m_dssMeshReady && m_dssMeshCols != m_dss.cols()) {
+            if (m_dssMeshReady && (m_dssMeshCols != m_dss.cols()
+                                   || m_dssMeshRows != m_dss.visibleRows())) {
                 releaseDssGpuResources();
             }
             if (!m_dssMeshInitAttempted) {
@@ -17111,11 +17160,13 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
             constexpr int kDssMeshScalarFields = 28;  // through the bgFill vec4
             const float depthSpan = DssRenderer::depthSpanForTilt(m_dssTiltPct);
+            const float backDepth = DssRenderer::depthForRows(
+                static_cast<float>(m_dssMeshRows) / DssRenderer::kVisibleRows, depthSpan);
             const float uboScalars[] = {
                 rowOffset,
                 floorDbm, rangeDb, m_dssZCurve,
                 DssRenderer::kBackWidthFrac, depthSpan,
-                DssRenderer::maxRidgeFrac(depthSpan), DssRenderer::kHaze,
+                DssRenderer::maxRidgeFrac(depthSpan, backDepth), DssRenderer::kHaze,
                 static_cast<float>(cols),
                 static_cast<float>(dssTargetBandwidthMhz),
                 0.0f, 1.0f,
@@ -17123,14 +17174,12 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 static_cast<float>(rows), m_waterfallScrollDistanceRows,
                 std::min(rangeDb, DssRenderer::kColorSpanDb),
                 static_cast<float>(valid),
-                static_cast<float>(DssRenderer::kVisibleRows),
+                static_cast<float>(m_dssMeshRows),
                 static_cast<float>(specContentW * dpr),
                 static_cast<float>(specRect.height() * dpr),
                 m_dssRowSpanFactor,
                 static_cast<float>(DssRenderer::meshColumns(cols)),
-                // std140 rounds the 22-float scalar run up to bgFill's vec4
-                // alignment. These two are the hole, not fields.
-                0.0f, 0.0f,
+                DssRenderer::depthTail(depthSpan), backDepth,
                 static_cast<float>(m_bgFillColor.redF()),
                 static_cast<float>(m_bgFillColor.greenF()),
                 static_cast<float>(m_bgFillColor.blueF()),
@@ -17303,7 +17352,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 static_cast<float>(specContentW);
 
             constexpr int kDssRowFramesOffset = kShadowMetaOffset + 4;
-            for (int age = 0; age < DssRenderer::kRows; ++age) {
+            for (int age = 0; age < rows; ++age) {
                 double rowCenterMhz = m_dss.rowCenterMhzAtAge(age);
                 double rowBandwidthMhz = m_dss.rowBandwidthMhzAtAge(age);
                 if (!std::isfinite(rowCenterMhz)
@@ -17333,11 +17382,11 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
 
             static_assert(
-                kDssRowFramesOffset + DssRenderer::kRows * 4 + 4
+                kDssRowFramesOffset + DssRenderer::kMaxRows * 4 + 4
                     == kDssMeshUboFloats,
                 "DSS row frames and the surface style must fill the mesh UBO");
             constexpr int kDssSheenOffset =
-                kDssRowFramesOffset + DssRenderer::kRows * 4;
+                kDssRowFramesOffset + DssRenderer::kMaxRows * 4;
             ubo.at(kDssSheenOffset) = static_cast<float>(m_dssSheenColor.redF());
             ubo.at(kDssSheenOffset + 1) = static_cast<float>(m_dssSheenColor.greenF());
             ubo.at(kDssSheenOffset + 2) = static_cast<float>(m_dssSheenColor.blueF());
@@ -17551,9 +17600,10 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                          static_cast<float>(size.height())});
         const QRhiCommandBuffer::VertexInput vbuf(m_dssMeshVbo, 0);
         cb->setVertexInput(0, 1, &vbuf);
-        cb->draw(dssSmoothRows * dssVerticesPerRow(m_dssMeshCols), 1,
-                 (DssRenderer::kVisibleRows - dssSmoothRows)
-                     * dssVerticesPerRow(m_dssMeshCols), 0);
+        const int skippedStrips = dssSkippedFillStrips(m_dssMeshRows, dssSmoothRows);
+        cb->draw((dssFillStrips(m_dssMeshRows) - skippedStrips)
+                     * dssVerticesPerStrip(m_dssMeshCols), 1,
+                 skippedStrips * dssVerticesPerStrip(m_dssMeshCols), 0);
         cb->endPass();
     }
 
@@ -17641,15 +17691,18 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             // Draw back-to-front: exact interior rows move through depth, while
             // the first and last rows remain fixed old/new crossfades.
             const int skippedRows =
-                DssRenderer::kVisibleRows - drawnRows;
+                m_dssMeshRows - drawnRows;
             cb->setGraphicsPipeline(m_dssMeshFillPipeline);
             cb->setShaderResources(m_dssMeshSrb);
             cb->setViewport(vp);
             {
                 const QRhiCommandBuffer::VertexInput vbuf(m_dssMeshVbo, 0);
                 cb->setVertexInput(0, 1, &vbuf);
-                cb->draw(drawnRows * dssVerticesPerRow(m_dssMeshCols), 1,
-                         skippedRows * dssVerticesPerRow(m_dssMeshCols), 0);
+                const int skippedStrips =
+                    dssSkippedFillStrips(m_dssMeshRows, drawnRows);
+                cb->draw((dssFillStrips(m_dssMeshRows) - skippedStrips)
+                             * dssVerticesPerStrip(m_dssMeshCols), 1,
+                         skippedStrips * dssVerticesPerStrip(m_dssMeshCols), 0);
             }
             // The smooth style is one lit surface with no line between rows.
             dssMeshOutlineRows = m_dssSmoothSurface ? 0 : drawnRows;
@@ -17691,8 +17744,8 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         const QRhiCommandBuffer::VertexInput vbuf(m_dssMeshLineVbo, 0);
         cb->setVertexInput(0, 1, &vbuf);
         cb->draw(
-            dssMeshOutlineRows * dssVerticesPerRow(m_dssMeshCols), 1,
-            dssMeshOutlineSkippedRows * dssVerticesPerRow(m_dssMeshCols), 0);
+            dssMeshOutlineRows * dssVerticesPerLineRow(m_dssMeshCols), 1,
+            dssMeshOutlineSkippedRows * dssVerticesPerLineRow(m_dssMeshCols), 0);
     }
 
     // The mesh path applies the shadow in dss_mesh.frag. Keep this separate
@@ -19958,7 +20011,7 @@ SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
         frequencyPreview = true;
     }
 
-    const int rows = DssRenderer::kVisibleRows;
+    const int rows = m_dss.visibleRows();
     const int cols = m_dss.cols();
     const int validRows = m_dss.visibleRowCount();
     const int headRing = m_dss.headRing();

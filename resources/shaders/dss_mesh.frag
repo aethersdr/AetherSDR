@@ -39,14 +39,15 @@ layout(std140, binding = 0) uniform U {
     float plotHeightPx;
     float rowSpanFactor;  // see dss_mesh.vert; 1.0 = classic clipped trapezoid
     float meshCols;       // mesh columns per row (>= texCols)
-    // std140 pads this 22-float scalar run out to bgFill's vec4 alignment.
+    float depthTail;
+    float backDepth;
     vec4  bgFill;
     vec4  shadowBands[8];
     vec4  shadowStyles[8];
     vec4  shadowMeta;
-    // Must match DssRenderer::kRows; SpectrumWidget enforces 104 with a
+    // Must match DssRenderer::kMaxRows; SpectrumWidget enforces 392 with a
     // static_assert so a C++ row-count change cannot silently overrun this UBO.
-    vec4  rowFrames[104];
+    vec4  rowFrames[392];
     vec4  surfaceSheen;   // smooth style: sheen rgb, a > 0.5 = enabled
 };
 
@@ -125,9 +126,14 @@ void main()
         // narrow exposed side strip of the neutral ridge; every interior
         // outline remains exact.
         float sideOutlineScale = smoothstep(0.0, 8.0, sideDistancePx);
+        // Rows behind the default back edge sit closer together. Fade their
+        // outlines by the same ratio, or they would add up to solid white.
+        float outlineSpacing = 1.0
+            - max(vDepth * backDepth - 1.0, 0.0) / max(depthTail, 0.0001);
         float outlineOpacity =
             (0.12 + 0.5 * fade) * vBoundaryFade
-            * flatOutlineScale * ribbonCoverage * sideOutlineScale;
+            * flatOutlineScale * ribbonCoverage * sideOutlineScale
+            * outlineSpacing * outlineSpacing;
         float a;
         if (vOverlayLayer > 0.5) {
             // Base is drawn first with opacity A*(1-t). Compensate the overlay

@@ -2608,8 +2608,6 @@ void SpectrumOverlayMenu::buildDisplayPanel()
                "narrowing trapezoid."));
         // Tooltip text lives in setDssRowSpanSupported() so the enabled and
         // unavailable wordings cannot drift apart.
-        m_dssRowSpanSupported = false;
-        setDssRowSpanSupported(true);
     }
     connect(m_dssRowSpanSlider, &QSlider::valueChanged, this, [this](int v) {
         if (m_dssRowSpanLabel) {
@@ -2632,6 +2630,28 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_dssTiltLabel->setText(QString::number(v));
         emit dssTiltChanged(v);
     });
+
+    // ── 3D history — how far back in time the surface reaches ─────────────
+    makeRow("3D History:", 100, 400, 100, m_dssHistorySlider, m_dssHistoryLabel,
+            &m_dssHistoryTitle);
+    m_dssHistorySlider->setObjectName("dssHistorySlider");
+    m_dssHistorySlider->setSingleStep(25);
+    m_dssHistorySlider->setPageStep(100);
+    m_dssHistorySlider->setAccessibleName(tr("3D History"));
+    m_dssHistorySlider->setAccessibleDescription(
+        tr("How far back in time the 3D view reaches, in percent of the "
+           "shortest view. More history uses more of the graphics card."));
+    connect(m_dssHistorySlider, &QSlider::valueChanged, this, [this](int v) {
+        const int step = (v + 12) / 25 * 25;
+        if (step != v) {
+            m_dssHistorySlider->setValue(step);  // arrives here again
+            return;
+        }
+        m_dssHistoryLabel->setText(QString::number(v));
+        emit dssHistoryChanged(v);
+    });
+    m_dssRowSpanSupported = false;
+    setDssRowSpanSupported(true);  // sets the tooltips of both rows
 
     makeHeader("SYSTEM");
 
@@ -2888,7 +2908,8 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
                                                int dssGain,
                                                const QColor& lineColor,
                                                int dssRowSpan,
-                                               int dssTilt)
+                                               int dssTilt,
+                                               int dssHistory)
 {
     if (!m_avgSlider) return;  // panel not built yet
 
@@ -2972,6 +2993,11 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
         m_dssTiltSlider->setValue(dssTilt);
         m_dssTiltLabel->setText(QString::number(dssTilt));
     }
+    if (m_dssHistorySlider) {
+        QSignalBlocker bh(m_dssHistorySlider);
+        m_dssHistorySlider->setValue(dssHistory);
+        m_dssHistoryLabel->setText(QString::number(dssHistory));
+    }
 }
 
 void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
@@ -2986,6 +3012,17 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
     }
     if (m_dssRowSpanTitle) {
         m_dssRowSpanTitle->setEnabled(supported);
+    }
+    if (m_dssHistorySlider) {
+        m_dssHistorySlider->setEnabled(supported);
+        m_dssHistoryLabel->setEnabled(supported);
+        m_dssHistoryTitle->setEnabled(supported);
+        m_dssHistorySlider->setToolTip(supported
+            ? tr("How far back in time the 3D view reaches.\n100 = the shortest "
+                 "view; 400 = four times as long.\nMore history uses more of "
+                 "the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which\nis too slow for more history."));
     }
     m_dssRowSpanSlider->setToolTip(supported
         ? QStringLiteral(

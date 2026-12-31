@@ -304,7 +304,11 @@ int DssRenderer::historyChunkRowCount(int chunkIndex) const
 
 DssRenderer::LiveStorage& DssRenderer::ensureLive()
 {
-    return m_live.ensure();
+    LiveStorage& live = m_live.ensure();
+    if (live.rows.size() != static_cast<size_t>(m_rows)) {
+        live.forEachRing([this](auto& ring) { ring.resize(m_rows); });
+    }
+    return live;
 }
 
 DssRenderer::HistorySmoothingState& DssRenderer::ensureHistorySmoothing()
@@ -380,6 +384,9 @@ quint64 DssRenderer::fixedStorageBytes() const
     quint64 bytes = 0;
     if (m_live) {
         bytes += sizeof(LiveStorage);
+        m_live->forEachRing([&bytes](const auto& ring) {
+            bytes += static_cast<quint64>(ring.capacity()) * sizeof(ring[0]);
+        });
     }
     if (m_historySmoothing) {
         bytes += sizeof(HistorySmoothingState);
@@ -423,7 +430,7 @@ DssRenderer::rowAt(int age) const
     if (!m_live) {
         return kEmptyRow;
     }
-    const int idx = (m_head + age) % kRows;
+    const int idx = (m_head + age) % m_rows;
     return m_live->rows[idx];
 }
 
@@ -538,7 +545,7 @@ void DssRenderer::pushRowWithSupplemental(
         m_skipLiveTemporalBlendOnce = true;
     }
 
-    m_head = (m_head - 1 + kRows) % kRows;
+    m_head = (m_head - 1 + m_rows) % m_rows;
     live.rows[m_head] = nr;
     live.rowCoverage[m_head].fill(1);
     live.rowCenterMhz[m_head] = centerMhz;
@@ -553,7 +560,7 @@ void DssRenderer::pushRowWithSupplemental(
         const std::array<float, kMaxCols> supplementalRaw =
             resampledRawRow(
                 supplementalBinsDbm, -200.0f, m_cols, m_smoothSurface);
-        const int previousRing = (m_head + 1) % kRows;
+        const int previousRing = (m_head + 1) % m_rows;
         const bool sameSupplementalFrameAsPrevious =
             m_count > 0
             && frequencyFramesMatch(
@@ -591,7 +598,7 @@ void DssRenderer::pushRowWithSupplemental(
         m_supplementalRawHistCount = 0;
     }
     live.preserveSupplementalFrame[m_head] = preserveInput && supplementalValid;
-    m_count = std::min(m_count + 1, kRows);
+    m_count = std::min(m_count + 1, m_rows);
     m_dirty = true;
     ++m_rowGeneration;
 }
@@ -786,7 +793,7 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
 
     LiveStorage& live = ensureLive();
     offsetRows = std::clamp(offsetRows, 0, m_historyRowCount - 1);
-    const int rowsToCopy = std::min(kRows, m_historyRowCount - offsetRows);
+    const int rowsToCopy = std::min(m_rows, m_historyRowCount - offsetRows);
     m_head = 0;
     m_count = rowsToCopy;
 
@@ -899,7 +906,7 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
                 coverage = remapped.coverage;
             }
 
-            const int visibleRing = (m_head + age) % kRows;
+            const int visibleRing = (m_head + age) % m_rows;
             live.rows[visibleRing] = row;
             live.rowCoverage[visibleRing] = coverage;
             live.rowCenterMhz[visibleRing] = newCenterMhz;
@@ -920,7 +927,7 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
     }
 
     for (int age = 0; age < m_count; ++age) {
-        const int ring = (m_head + age) % kRows;
+        const int ring = (m_head + age) % m_rows;
         const ReprojectedRow remapped = reprojectRow(
             live.rows[ring],
             &live.rowCoverage[ring],
@@ -953,7 +960,7 @@ double DssRenderer::rowCenterMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowCenterMhz[(m_head + age) % kRows];
+    return m_live->rowCenterMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowBandwidthMhzAtAge(int age) const
@@ -961,7 +968,7 @@ double DssRenderer::rowBandwidthMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowBandwidthMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowSupplementalCenterMhzAtAge(int age) const
@@ -969,7 +976,7 @@ double DssRenderer::rowSupplementalCenterMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowSupplementalCenterMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalCenterMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
@@ -977,7 +984,7 @@ double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowSupplementalBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalBandwidthMhz[(m_head + age) % m_rows];
 }
 
 void DssRenderer::setSmoothSurface(bool on)
@@ -1015,7 +1022,7 @@ void DssRenderer::setColumns(int columns)
         }
     };
     if (m_live) {
-        for (int ring = 0; ring < kRows; ++ring) {
+        for (int ring = 0; ring < m_rows; ++ring) {
             convert(m_live->rows[ring]);
             convert(m_live->rowCoverage[ring]);
             convert(m_live->rowSupplemental[ring]);
@@ -1029,7 +1036,28 @@ void DssRenderer::setColumns(int columns)
     }
     resetInputSmoothing();
     m_dirty = true;
-    ++m_rowGeneration;
+    m_rowGeneration += kMaxRows;  // every row changed, not only the newest
+}
+
+void DssRenderer::setVisibleRows(int visibleRows)
+{
+    visibleRows = std::clamp(visibleRows, kVisibleRows, kMaxVisibleRows);
+    if (visibleRows == m_visibleRows) {
+        return;
+    }
+    m_visibleRows = visibleRows;
+    m_rows = visibleRows + kTransitionRows;
+    if (m_live) {
+        // Newest row first, then drop the oldest or leave room for new ones.
+        m_live->forEachRing([this](auto& ring) {
+            std::rotate(ring.begin(), ring.begin() + m_head, ring.end());
+            ring.resize(m_rows);
+        });
+    }
+    m_head = 0;
+    m_count = std::min(m_count, m_rows);
+    m_dirty = true;
+    m_rowGeneration += kMaxRows;  // every row moved
 }
 
 void DssRenderer::softenedRow(int age, float* out, bool supplemental) const
@@ -1057,11 +1085,11 @@ void DssRenderer::softenedRow(int age, float* out, bool supplemental) const
     const auto& bandwidths =
         supplemental ? live.rowSupplementalBandwidthMhz : live.rowBandwidthMhz;
 
-    const int ring = (m_head + age) % kRows;
+    const int ring = (m_head + age) % m_rows;
     std::array<int, kOlderRows + 1> rings{};
     int rowsUsed = 0;
     for (int n = 0; n <= kOlderRows && age + n < m_count; ++n) {
-        const int other = (m_head + age + n) % kRows;
+        const int other = (m_head + age + n) % m_rows;
         // Bins of a row from another frequency frame are other frequencies.
         if (n > 0 && (centers[other] != centers[ring]
                       || bandwidths[other] != bandwidths[ring])) {
@@ -1169,7 +1197,7 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
     const double frontMaxRidge = H * maxRidgeFrac(m_depthSpan);
     // Match dss_mesh.vert's depth parametrization exactly (v = rr / rows), so
     // the CPU fallback and the GPU mesh place rows at the same depth.
-    const double denom         = kVisibleRows;
+    const double denom         = m_visibleRows;
 
     std::array<QPointF, kMaxCols> pts;
     std::array<QColor, kMaxCols>  cols;   // depth/slope-shaded fill colour per column
@@ -1197,7 +1225,7 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
             softenedRow(age, softened.data());
         }
         const auto& row = m_smoothSurface ? softened : rowAt(age);
-        const int ring = (m_head + age) % kRows;
+        const int ring = (m_head + age) % m_rows;
         const auto& coverage = m_live->rowCoverage[ring];
         // Pass 1: geometry — noise-floor-anchored ridge heights, with the same
         // pow(s, zCurve) floor-lift the GPU shader applies.
