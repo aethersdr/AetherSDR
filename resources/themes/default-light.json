@@ -124,6 +124,8 @@
             "ink":           "#d8ecff",
             "inkDim":        "#a3b8d1",
             "inkHot":        "#ffffff",
+            "glint":         "#ffffff",
+            "shade":         "#000000",
             "line":          "#5f9db6d2",
             "lineDim":       "#289db6d2",
             "rxAntenna":     "#8cc4ff",

@@ -402,7 +402,7 @@ void SmartMtrWidget::drawIndicator(QPainter& p, const SmartMtrGeometry& g) const
         spark.setColorAt(1.0, hot);
         p.fillRect(bar, spark);
         p.fillRect(QRectF(tip.x() - g.len(m_activeCfg.reversed ? 0.0 : 1.6), bar.top(),
-                          g.len(1.6), bar.height()), Qt::white);
+                          g.len(1.6), bar.height()), m_glass->glint);
     } else if (m_activeCfg.reversed) {
         // Reversed (gain-reduction) fill: mirror of the normal bar. The normal bar
         // is anchored at the hole's LEFT edge (hole-local 0) and grows to pos; this
@@ -440,12 +440,16 @@ void SmartMtrWidget::drawInsetShadow(QPainter& p, const SmartMtrGeometry& g) con
     if (s <= 0.0)
         return;
     if (m_glass) {
+        const auto faded = [](QColor color, double alpha) {
+            color.setAlphaF(static_cast<float>(color.alphaF() * alpha));
+            return color;
+        };
         QLinearGradient shine(hole.topLeft(), hole.bottomLeft());
-        shine.setColorAt(0.0, QColor(255, 255, 255, 20));
-        shine.setColorAt(0.22, QColor(255, 255, 255, 105));
-        shine.setColorAt(0.48, QColor(255, 255, 255, 10));
-        shine.setColorAt(0.80, QColor(0, 0, 0, 80));
-        shine.setColorAt(1.0, QColor(0, 0, 0, 20));
+        shine.setColorAt(0.0, faded(m_glass->glint, 20 / 255.0));
+        shine.setColorAt(0.22, faded(m_glass->glint, 105 / 255.0));
+        shine.setColorAt(0.48, faded(m_glass->glint, 10 / 255.0));
+        shine.setColorAt(0.80, faded(m_glass->shade, 80 / 255.0));
+        shine.setColorAt(1.0, faded(m_glass->shade, 20 / 255.0));
         p.setPen(QPen(m_glass->rim, 0.9));
         p.setBrush(shine);
         p.drawRoundedRect(hole, r, r);

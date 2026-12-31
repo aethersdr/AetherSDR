@@ -334,6 +334,7 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 | `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |
 | `color.vfoFlag.digitTop`, `.digitMid`, `.digitBottom`, `.digitGhost` | lit segments, top to bottom, and the unlit ones |
 | `color.vfoFlag.ink`, `.inkDim`, `.inkHot` | text at rest, quiet, and on a lit button |
+| `color.vfoFlag.glint`, `.shade` | reflections on the glass, and the dark beneath them |
 | `color.vfoFlag.line`, `.lineDim` | edges at rest and when unavailable |
 | `color.vfoFlag.rxAntenna`, `.txAntenna` | antenna names |
 | `color.vfoFlag.txGem`, `.txGemHot` | the TX badge, assigned and on the air |

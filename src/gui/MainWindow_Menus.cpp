@@ -53,6 +53,7 @@
 #include "TxBandDialog.h"
 #include "TxApplet.h"
 #include "UlanziDialMapperDialog.h"
+#include "VfoFlagGlass.h"
 #include "VfoWidget.h"
 #include "WaveformsDialog.h"
 #include "WhatsNewDialog.h"
@@ -1389,6 +1390,18 @@ void MainWindow::buildMenuBar()
             }
         });
     }
+
+    // The styles are ways to draw the glass flag, which only some themes have.
+    const auto syncVfoStyleMenu = [vfoStyleMenu] {
+        const bool glass = vfoglass::isEnabled(nullptr);
+        vfoStyleMenu->menuAction()->setEnabled(glass);
+        const QString reason = glass ? QString() : tr("Requires the AetherSDR 2027 theme.");
+        vfoStyleMenu->menuAction()->setToolTip(reason);
+        vfoStyleMenu->menuAction()->setStatusTip(reason);
+    };
+    vfoStyleMenu->menuAction()->setObjectName(QStringLiteral("vfoFlagStyleMenu"));
+    syncVfoStyleMenu();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, vfoStyleMenu, syncVfoStyleMenu);
 
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);

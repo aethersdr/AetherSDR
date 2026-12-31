@@ -82,7 +82,7 @@ protected:
 public:
     // Drawn into the parent's glass instead of on its own ground.
     struct Glass {
-        QColor hollowTop, hollowBottom, rim, light, lightHot, over, ink;
+        QColor hollowTop, hollowBottom, rim, light, lightHot, over, ink, glint, shade;
         bool operator==(const Glass&) const = default;
     };
     void setGlass(const std::optional<Glass>& glass);

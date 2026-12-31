@@ -137,6 +137,8 @@ Palette paletteFor(const QWidget* widget)
     c.txGem = token("txGem");
     c.txGemHot = token("txGemHot");
     c.inkHot = token("inkHot");
+    c.glint = token("glint");
+    c.shade = token("shade");
     return c;
 }
 
@@ -200,8 +202,8 @@ void paintRim(QPainter& p, const QRectF& rect, const Palette& c, const QColor& s
     // Two highlights where the rim turns toward the light.
     p.save();
     p.setClipPath(rounded(r, kRadius) - rounded(r.adjusted(2.8, 2.8, -2.8, -2.8), kRadius - 2.8));
-    bloom(p, r.topLeft() + QPointF(26.0, 0.0), 44.0, 7.0, Qt::white, 1.0);
-    bloom(p, r.bottomRight() - QPointF(30.0, 0.0), 40.0, 6.0, Qt::white, 0.75);
+    bloom(p, r.topLeft() + QPointF(26.0, 0.0), 44.0, 7.0, c.glint, 1.0);
+    bloom(p, r.bottomRight() - QPointF(30.0, 0.0), 40.0, 6.0, c.glint, 0.75);
     p.restore();
 
     if (edge == Edge::None) {
@@ -351,8 +353,8 @@ void paintWell(QPainter& p, const QRectF& rect, const Palette& c, bool onAir)
     bloom(p, {r.center().x(), r.bottom() + 3.0}, r.width() * 0.6, r.height() * 0.75,
           onAir ? c.tx : c.light, onAir ? 0.42 : 0.24);
     QLinearGradient shade(r.topLeft(), r.topLeft() + QPointF(0.0, 7.0));
-    shade.setColorAt(0.0, QColor(0, 0, 0, 190));
-    shade.setColorAt(1.0, QColor(0, 0, 0, 0));
+    shade.setColorAt(0.0, withAlpha(c.shade, 190 / 255.0));
+    shade.setColorAt(1.0, withAlpha(c.shade, 0.0));
     p.fillRect(QRectF(r.left(), r.top(), r.width(), 7.0), shade);
     p.restore();
 
@@ -448,11 +450,11 @@ void paintTube(QPainter& p, const QRectF& rect, const Palette& c, double fractio
 
     // The glass over it: a highlight along the top, a lip around.
     QLinearGradient shine(rect.topLeft(), rect.bottomLeft());
-    shine.setColorAt(0.0, withAlpha(Qt::white, 0.10));
-    shine.setColorAt(0.22, withAlpha(Qt::white, 0.42));
-    shine.setColorAt(0.48, withAlpha(Qt::white, 0.05));
-    shine.setColorAt(0.80, QColor(0, 0, 0, 70));
-    shine.setColorAt(1.0, QColor(0, 0, 0, 20));
+    shine.setColorAt(0.0, withAlpha(c.glint, 0.10));
+    shine.setColorAt(0.22, withAlpha(c.glint, 0.42));
+    shine.setColorAt(0.48, withAlpha(c.glint, 0.05));
+    shine.setColorAt(0.80, withAlpha(c.shade, 70 / 255.0));
+    shine.setColorAt(1.0, withAlpha(c.shade, 20 / 255.0));
     p.fillPath(shape, shine);
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(QBrush(chrome(rect, c)), 0.8));
@@ -463,11 +465,11 @@ void paintTube(QPainter& p, const QRectF& rect, const Palette& c, double fractio
         const QPointF tip(std::clamp(end, rect.left() + 1.0, rect.right() - 1.0), rect.center().y());
         bloom(p, tip, 13.0, rect.height() * 1.25, hot ? c.over : c.light, 0.85);
         p.fillRect(QRectF(tip.x() - 0.8, rect.top() + 0.5, 1.6, rect.height() - 1.0),
-                   hot ? QColor(Qt::white) : c.lightHot);
+                   hot ? c.glint : c.lightHot);
     }
 }
 
-void paintGem(QPainter& p, const QRectF& rect, const QColor& color, double glow, double radius)
+void paintGem(QPainter& p, const Palette& c, const QRectF& rect, const QColor& color, double glow, double radius)
 {
     if (glow > 0.0) {
         bloom(p, rect.center(), rect.width() * 0.5 + 9.0, rect.height() * 0.5 + 8.0, color, glow);
@@ -481,7 +483,7 @@ void paintGem(QPainter& p, const QRectF& rect, const QColor& color, double glow,
     body.setColorAt(1.0, color.lighter(112));
     p.fillPath(shape, body);
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(255, 255, 255, 120), 0.8));
+    p.setPen(QPen(withAlpha(c.glint, 120 / 255.0), 0.8));
     p.drawPath(shape);
 }
 
@@ -500,8 +502,8 @@ void paintBead(QPainter& p, const QRectF& rect, const Palette& c, Glyph glyph,
     p.setBrush(ball);
     p.drawEllipse(r);
     QLinearGradient shine(r.topLeft(), r.center());
-    shine.setColorAt(0.0, withAlpha(Qt::white, 0.34));
-    shine.setColorAt(1.0, withAlpha(Qt::white, 0.02));
+    shine.setColorAt(0.0, withAlpha(c.glint, 0.34));
+    shine.setColorAt(1.0, withAlpha(c.glint, 0.02));
     p.setBrush(shine);
     p.drawEllipse(QRectF(r.left() + 3.0, r.top() + 1.2, r.width() - 6.0, r.height() * 0.44));
     p.setBrush(Qt::NoBrush);
@@ -513,7 +515,7 @@ void paintBead(QPainter& p, const QRectF& rect, const Palette& c, Glyph glyph,
     p.drawEllipse(r);
 
     const QPointF m = r.center();
-    QColor ink = lit || hovered ? QColor(Qt::white)
+    QColor ink = lit || hovered ? c.glint
         : glyph == Glyph::Record ? c.over : c.chromeHigh;
     if (!enabled) {
         ink = withAlpha(c.chromeMid, 0.45);

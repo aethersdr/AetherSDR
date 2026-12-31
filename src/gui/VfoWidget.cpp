@@ -495,45 +495,51 @@ static const QString kTabLblDspActive =
     "color: #20a040; font-size: 13px; font-weight: bold; padding: 3px 0; }"
     "QPushButton:focus { outline: none; }";
 
-// The flag's own controls keep their flat sheets; on glass, each flat color is
-// exchanged for its lit one, so a state keeps its hue.
-static QString glassSheet(QString sheet)
+// The flag's controls name their colors by role, `$role$`; each role has a flat
+// look and a glass one. Either side may itself be a theme token.
+static QString flagSheet(QString sheet, bool glass)
 {
-    static const std::pair<const char*, const char*> kExchange[] = {
-        {"border-radius: 2px", "border-radius: 5px"},
-        {"border-radius: 3px", "border-radius: 5px"},
-        {"background-color: ", "background: "},
-        // resting
-        {"background: #1a2a3a", "background: {{color.vfoFlag.key}}"},
-        {"background: {{color.background.1}}", "background: {{color.vfoFlag.key}}"},
-        {"1px solid #304050", "1px solid {{color.vfoFlag.line}}"},
-        {"1px solid {{color.background.2}}", "1px solid {{color.vfoFlag.line}}"},
-        {"color: #c8d8e8", "color: {{color.vfoFlag.ink}}"},
-        {"1px solid #0090e0", "1px solid {{color.vfoFlag.lightHot}}"},
-        {"background: #203040", "background: {{color.vfoFlag.keyHover}}"},
-        // on: green, blue, amber, red
-        {"background: #1a6030", "background: {{color.vfoFlag.keyGreen}}"},
-        {"1px solid #20a040", "1px solid {{color.vfoFlag.keyGreenEdge}}"},
-        {"background: #006040", "background: {{color.vfoFlag.keyGreen}}"},
-        {"color: #00ff88", "color: {{color.vfoFlag.inkHot}}"},
-        {"1px solid #00a060", "1px solid {{color.vfoFlag.keyGreenEdge}}"},
-        {"background: #007050", "background: {{color.vfoFlag.keyGreen}}"},
-        {"background: #0070c0", "background: {{color.vfoFlag.keyBlue}}"},
-        {"background: #604000", "background: {{color.vfoFlag.keyAmber}}"},
-        {"color: #ffb800", "color: {{color.vfoFlag.keyAmberInk}}"},
-        {"1px solid #906000", "1px solid {{color.vfoFlag.keyAmberEdge}}"},
-        {"background: #6a2020", "background: {{color.vfoFlag.keyRed}}"},
-        {"1px solid #a04040", "1px solid {{color.vfoFlag.keyRedEdge}}"},
-        {"color: {{color.accent.danger}}", "color: {{color.vfoFlag.inkHot}}"},
-        // unavailable
-        {"background: #1a1a2a", "background: {{color.vfoFlag.keyOff}}"},
-        {"1px solid #2a3040", "1px solid {{color.vfoFlag.lineDim}}"},
-        // readouts
-        {"background: #0a0a18", "background: {{color.vfoFlag.wellTop}}"},
-        {"1px solid #1e2e3e", "1px solid {{color.vfoFlag.line}}"},
+    struct Role {
+        const char* name;
+        const char* flat;
+        const char* glass;
     };
-    for (const auto& [flat, lit] : kExchange) {
-        sheet.replace(QLatin1String(flat), QLatin1String(lit));
+    static constexpr Role kRoles[] = {
+        {"radius2", "2px", "5px"},
+        {"radius3", "3px", "5px"},
+        // resting
+        {"key", "#1a2a3a", "{{color.vfoFlag.key}}"},
+        {"line", "#304050", "{{color.vfoFlag.line}}"},
+        {"ink", "#c8d8e8", "{{color.vfoFlag.ink}}"},
+        {"hoverLine", "#0090e0", "{{color.vfoFlag.lightHot}}"},
+        {"hoverKey", "#203040", "{{color.vfoFlag.keyHover}}"},
+        {"muteKey", "{{color.background.1}}", "{{color.vfoFlag.key}}"},
+        {"muteLine", "{{color.background.2}}", "{{color.vfoFlag.line}}"},
+        // on
+        {"greenKey", "#1a6030", "{{color.vfoFlag.keyGreen}}"},
+        {"greenLine", "#20a040", "{{color.vfoFlag.keyGreenEdge}}"},
+        {"squelchKey", "#006040", "{{color.vfoFlag.keyGreen}}"},
+        {"squelchHoverKey", "#007050", "{{color.vfoFlag.keyGreen}}"},
+        {"squelchLine", "#00a060", "{{color.vfoFlag.keyGreenEdge}}"},
+        {"squelchInk", "#00ff88", "{{color.vfoFlag.inkHot}}"},
+        {"blueKey", "#0070c0", "{{color.vfoFlag.keyBlue}}"},
+        {"amberKey", "#604000", "{{color.vfoFlag.keyAmber}}"},
+        {"amberHoverKey", "#705000", "{{color.vfoFlag.keyAmber}}"},
+        {"amberLine", "#906000", "{{color.vfoFlag.keyAmberEdge}}"},
+        {"amberInk", "#ffb800", "{{color.vfoFlag.keyAmberInk}}"},
+        {"redKey", "#6a2020", "{{color.vfoFlag.keyRed}}"},
+        {"redLine", "#a04040", "{{color.vfoFlag.keyRedEdge}}"},
+        {"redInk", "{{color.accent.danger}}", "{{color.vfoFlag.inkHot}}"},
+        // unavailable
+        {"offKey", "#1a1a2a", "{{color.vfoFlag.keyOff}}"},
+        {"offLine", "#2a3040", "{{color.vfoFlag.lineDim}}"},
+        // readouts
+        {"well", "#0a0a18", "{{color.vfoFlag.wellTop}}"},
+        {"wellLine", "#1e2e3e", "{{color.vfoFlag.line}}"},
+    };
+    for (const Role& role : kRoles) {
+        sheet.replace(QLatin1Char('$') + QLatin1String(role.name) + QLatin1Char('$'),
+                      QLatin1String(glass ? role.glass : role.flat));
     }
     return sheet;
 }
@@ -559,29 +565,29 @@ static QString tabSheet(TabLook look, bool glass)
 }
 
 static const QString kDisabledBtn =
-    "QPushButton:disabled { background-color: #1a1a2a; color: #556070; "
-    "border: 1px solid #2a3040; }";
+    "QPushButton:disabled { background: $offKey$; color: #556070; "
+    "border: 1px solid $offLine$; }";
 
 static const QString kDspToggle =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:checked { background: #1a6030; color: #ffffff; border: 1px solid #20a040; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
+    "QPushButton:checked { background: $greenKey$; color: #ffffff; border: 1px solid $greenLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 // Active-accent variant for the non-checkable ADSP launcher: mirrors the
 // green "active" look the radio-side toggles get via :checked, so a client-side
 // NR module being on (NR2 / NR4 / MNR / BNR / DFNR / RN2) is visible on the VFO
 // grid without opening the AetherDSP applet. (#3800)
 static const QString kDspToggleActive =
-    "QPushButton { background: #1a6030; border: 1px solid #20a040; border-radius: 2px; "
+    "QPushButton { background: $greenKey$; border: 1px solid $greenLine$; border-radius: $radius2$; "
     "color: #ffffff; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 static const QString kModeBtn =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 3px; }"
-    "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 3px; }"
+    "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 // Shared :disabled rule: a stylesheet colour beats the disabled palette, so
 // a label in a disabled row stays bright unless the sheet says otherwise.
@@ -601,10 +607,10 @@ static const QString kLabelStyle =
 // toggles exactly (kDspToggle base + hover); the selected/checked look matches
 // an enabled filter preset exactly (kModeBtn's blue checked rule).
 static const QString kMeterOptBtn =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
+    "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 using NoiseFilter = RadioCapabilities::RadioNoiseFilterControl::Filter;
 
@@ -1865,11 +1871,11 @@ void VfoWidget::buildTabContent()
         m_muteBtn->setCheckable(true);
         m_muteBtn->setFixedHeight(20);
         m_muteBtn->setFixedWidth(60);
-        skin(m_muteBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}};"
-            " border-radius: 2px; color: {{color.text.primary}}; font-size: 13px;"
+        skin(m_muteBtn, "QPushButton { background: $muteKey$; border: 1px solid $muteLine$;"
+            " border-radius: $radius2$; color: {{color.text.primary}}; font-size: 13px;"
             " font-weight: bold; padding: 1px 4px; }"
-            "QPushButton:checked { background: #6a2020; color: {{color.accent.danger}};"
-            " border: 1px solid #a04040; }");
+            "QPushButton:checked { background: $redKey$; color: $redInk$;"
+            " border: 1px solid $redLine$; }");
         gainRow->addWidget(m_muteBtn);
         m_afGainSlider = new GuardedSlider(Qt::Horizontal);
         m_afGainSlider->setAccessibleName("AF gain");
@@ -2616,8 +2622,8 @@ void VfoWidget::buildTabContent()
         // RTTY Mark/Shift controls (hidden unless RTTY mode)
         {
             static const QString kStepLabelStyle =
-                "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-                "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+                "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+                "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
             static const QString kDimLabel =
                 "QLabel { background: transparent; border: none; "
                 "color: #6888a0; font-size: 10px; font-weight: bold; }";
@@ -2719,8 +2725,8 @@ void VfoWidget::buildTabContent()
         // scroll wheel also steps. (fw v1.4.0.0)
         {
             static const QString kStepLabelStyle2 =
-                "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-                "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+                "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+                "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
             static const QString kDimLabel2 =
                 "QLabel { background: transparent; border: none; "
                 "color: #6888a0; font-size: 10px; font-weight: bold; }";
@@ -2832,15 +2838,15 @@ void VfoWidget::buildTabContent()
         // shares the duplex-offset controls, but it does not use CTCSS.
         {
             static const QString kDirBtn =
-                "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px;"
-                " color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
-                "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-                "QPushButton:hover { border: 1px solid #0090e0; }";
+                "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$;"
+                " color: $ink$; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
+                "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+                "QPushButton:hover { border: 1px solid $hoverLine$; }";
             static const QString kRevBtn =
-                "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px;"
-                " color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
-                "QPushButton:checked { background-color: #604000; color: #ffb800; border: 1px solid #906000; }"
-                "QPushButton:hover { border: 1px solid #0090e0; }";
+                "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$;"
+                " color: $ink$; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
+                "QPushButton:checked { background: $amberKey$; color: $amberInk$; border: 1px solid $amberLine$; }"
+                "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
             m_fmContainer = new QWidget;
             m_fmContainer->setObjectName("vfoFmDuplexContainer");
@@ -3279,20 +3285,20 @@ void VfoWidget::buildTabContent()
         static constexpr int RIT_STEP_HZ = 10;
 
         static const QString kAmberActive =
-            "QPushButton:checked { background-color: #604000; color: #ffb800; "
-            "border: 1px solid #906000; }";
+            "QPushButton:checked { background: $amberKey$; color: $amberInk$; "
+            "border: 1px solid $amberLine$; }";
         static const QString kRitBtnStyle =
-            "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-            "border-radius: 2px; color: #c8d8e8; font-size: 11px; font-weight: bold; "
+            "QPushButton { background: $key$; border: 1px solid $line$; "
+            "border-radius: $radius2$; color: $ink$; font-size: 11px; font-weight: bold; "
             "padding: 1px 4px; }" + kAmberActive;
         static const QString kZeroBtnStyle =
-            "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-            "border-radius: 2px; color: #c8d8e8; font-size: 11px; font-weight: bold; "
+            "QPushButton { background: $key$; border: 1px solid $line$; "
+            "border-radius: $radius2$; color: $ink$; font-size: 11px; font-weight: bold; "
             "padding: 1px 4px; }"
-            "QPushButton:hover { background: #203040; }";
+            "QPushButton:hover { background: $hoverKey$; }";
         static const QString kHzLabelStyle =
-            "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-            "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+            "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+            "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
 
         auto* ritTab = new QWidget;
         auto* vb = new QVBoxLayout(ritTab);
@@ -4488,10 +4494,10 @@ VfoDisplayDefaults::FrequencySize VfoWidget::defaultFrequencySize()
     return VfoDisplayDefaults::frequencySize(vfoglass::isEnabled(nullptr) ? Size::Medium : Size::Small);
 }
 
-void VfoWidget::skin(QWidget* control, const QString& flat)
+void VfoWidget::skin(QWidget* control, const QString& sheet)
 {
-    control->setProperty("flagSheet", flat);
-    ThemeManager::instance().applyStyleSheet(control, m_glass ? glassSheet(flat) : flat);
+    control->setProperty("flagSheet", sheet);
+    ThemeManager::instance().applyStyleSheet(control, flagSheet(sheet, m_glass));
 }
 
 bool VfoWidget::usesChromePrism() const
@@ -4516,9 +4522,9 @@ void VfoWidget::applyGlass()
     const bool wasGlass = std::exchange(m_glass, vfoglass::isEnabled(this));
     if (wasGlass != m_glass) {
         for (QWidget* control : findChildren<QWidget*>()) {
-            const QVariant flat = control->property("flagSheet");
-            if (flat.isValid()) {
-                skin(control, flat.toString());
+            const QVariant sheet = control->property("flagSheet");
+            if (sheet.isValid()) {
+                skin(control, sheet.toString());
             }
         }
         m_frequencySize = defaultFrequencySize();
@@ -4574,7 +4580,7 @@ void VfoWidget::applyGlassMeter()
         const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
         meter = SmartMtrWidget::Glass{c.wellTop, c.wellBottom, vfoglass::withAlpha(c.chromeMid, 0.7),
                                       onAir ? c.tx : c.light, onAir ? c.txHot : c.lightHot,
-                                      c.over, onAir ? c.txHot : c.lightHot};
+                                      c.over, onAir ? c.txHot : c.lightHot, c.glint, c.shade};
     }
     m_smartMtrWidget->setGlass(meter);
 }
@@ -4653,9 +4659,9 @@ void VfoWidget::paintGlassGround(QPainter& p)
     }
     const QRect readout(m_freqStack->mapTo(this, QPoint(0, 0)), m_freqStack->size());
     vfoglass::paintWell(p, QRectF(6.0, readout.top(), width() - 12.0, readout.height()), c, onAir);
-    vfoglass::paintGem(p, QRectF(m_sliceBadge->geometry()).adjusted(0, 1, 0, -1), slice, 0.45, 5.0);
+    vfoglass::paintGem(p, c, QRectF(m_sliceBadge->geometry()).adjusted(0, 1, 0, -1), slice, 0.45, 5.0);
     if (m_slice && m_slice->isTxSlice()) {
-        vfoglass::paintGem(p, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? c.txGemHot
+        vfoglass::paintGem(p, c, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? c.txGemHot
                                                           : c.txGem,
                            onAir ? 1.0 : 0.45, 5.0);
     }
@@ -4697,10 +4703,10 @@ void VfoWidget::paintEvent(QPaintEvent* event)
             const bool isTx = m_slice && m_slice->isTxSlice();
             const int id = m_slice ? m_slice->sliceId() : 0;
             const QString name = m_slice ? m_slice->letter() : QString();
-            vfoglass::paintGem(p, letter, SliceColorManager::instance().activeColor(
+            vfoglass::paintGem(p, c, letter, SliceColorManager::instance().activeColor(
                 SliceLabel::displayColorIndex(id, name)), 0.45, 5.0);
             if (isTx) {
-                vfoglass::paintGem(p, tx, c.txGem, 0.45, 4.0);
+                vfoglass::paintGem(p, c, tx, c.txGem, 0.45, 4.0);
             }
             QFont badge = p.font();
             badge.setPixelSize(11);
@@ -7648,10 +7654,10 @@ void VfoWidget::syncSqlVisuals()
             case LocalSqlMode::Manual:
                 m_sqlBtn->setText("SQL");
                 skin(m_sqlBtn,
-                    "QPushButton { background: #006040; color: #00ff88; "
-                    "border: 1px solid #00a060; border-radius: 3px; "
+                    "QPushButton { background: $squelchKey$; color: $squelchInk$; "
+                    "border: 1px solid $squelchLine$; border-radius: $radius3$; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                    "QPushButton:hover { background: #007050; }"
+                    "QPushButton:hover { background: $squelchHoverKey$; }"
                     + kDisabledBtn);
                 m_sqlSlider->setRange(0, manualSqlMaximum());
                 m_sqlSlider->setValue(clampManualSqlLevel(
@@ -7661,10 +7667,10 @@ void VfoWidget::syncSqlVisuals()
             case LocalSqlMode::Auto:
                 m_sqlBtn->setText("AUTO");
                 skin(m_sqlBtn,
-                    "QPushButton { background: #604000; color: #ffb800; "
-                    "border: 1px solid #906000; border-radius: 3px; "
+                    "QPushButton { background: $amberKey$; color: $amberInk$; "
+                    "border: 1px solid $amberLine$; border-radius: $radius3$; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                    "QPushButton:hover { background: #705000; }"
+                    "QPushButton:hover { background: $amberHoverKey$; }"
                     + kDisabledBtn);
                 m_sqlSlider->setRange(5, 20);
                 m_sqlSlider->setValue(autoSqlMarginDb());
@@ -7697,10 +7703,10 @@ void VfoWidget::syncSqlVisuals()
         m_sqlBtn->setText("SQL");
         m_sqlBtn->setChecked(on);
         skin(m_sqlBtn, on
-            ? QStringLiteral("QPushButton { background: #006040; color: #00ff88; "
-                             "border: 1px solid #00a060; border-radius: 3px; "
+            ? QStringLiteral("QPushButton { background: $squelchKey$; color: $squelchInk$; "
+                             "border: 1px solid $squelchLine$; border-radius: $radius3$; "
                              "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                             "QPushButton:hover { background: #007050; }")
+                             "QPushButton:hover { background: $squelchHoverKey$; }")
                 + kDisabledBtn
             : QString(kDspToggle) + kDisabledBtn);
         m_sqlSlider->setRange(0, manualSqlMaximum());
@@ -7745,19 +7751,19 @@ void VfoWidget::syncSqlVisuals()
     case RxApplet::SqlMode::Manual:
         m_sqlBtn->setText("SQL");
         skin(m_sqlBtn,
-            "QPushButton { background: #006040; color: #00ff88; "
-            "border: 1px solid #00a060; border-radius: 3px; "
+            "QPushButton { background: $squelchKey$; color: $squelchInk$; "
+            "border: 1px solid $squelchLine$; border-radius: $radius3$; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #007050; }"
+            "QPushButton:hover { background: $squelchHoverKey$; }"
             + kDisabledBtn);
         break;
     case RxApplet::SqlMode::Auto:
         m_sqlBtn->setText("AUTO");
         skin(m_sqlBtn,
-            "QPushButton { background: #604000; color: #ffb800; "
-            "border: 1px solid #906000; border-radius: 3px; "
+            "QPushButton { background: $amberKey$; color: $amberInk$; "
+            "border: 1px solid $amberLine$; border-radius: $radius3$; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #705000; }"
+            "QPushButton:hover { background: $amberHoverKey$; }"
             + kDisabledBtn);
         break;
     }

@@ -507,7 +507,7 @@ private:
     // or its side changes is drawn once, below and above the moving light.
     void applyGlass();
     // Styles a control of the flag, flat or as glass, and again when that changes.
-    void skin(QWidget* control, const QString& flat);
+    void skin(QWidget* control, const QString& sheet);
     void applyGlassMeter();
     void paintGlassGround(QPainter& p);
     bool usesChromePrism() const;

@@ -21,6 +21,7 @@ struct Palette {
     QColor wellTop, wellBottom;
     QColor digitTop, digitMid, digitBottom, digitGhost;
     QColor txGem, txGemHot, inkHot;
+    QColor glint, shade;       // reflections, and the dark under them
 };
 
 [[nodiscard]] bool isEnabled(const QWidget* widget);
@@ -56,7 +57,8 @@ void paintDigits(QPainter& p, const QRectF& rect, const QString& text, const QFo
 void paintTube(QPainter& p, const QRectF& rect, const Palette& c, double fraction, double overAt);
 
 // A gem behind a badge's letter.
-void paintGem(QPainter& p, const QRectF& rect, const QColor& color, double glow, double radius);
+void paintGem(QPainter& p, const Palette& c, const QRectF& rect, const QColor& color, double glow,
+              double radius);
 
 enum class Glyph { Close, Unlocked, Locked, Record, Play };
 void paintBead(QPainter& p, const QRectF& rect, const Palette& c, Glyph glyph,

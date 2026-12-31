@@ -383,6 +383,7 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.vfoFlag.glassBottom", QString("#e6040914"));
     m_tokens.insert("color.vfoFlag.glassMid", QString("#dc0c1930"));
     m_tokens.insert("color.vfoFlag.glassTop", QString("#d4203656"));
+    m_tokens.insert("color.vfoFlag.glint", QString("#ffffff"));
     m_tokens.insert("color.vfoFlag.ink", QString("#d8ecff"));
     m_tokens.insert("color.vfoFlag.inkDim", QString("#a3b8d1"));
     m_tokens.insert("color.vfoFlag.inkHot", QString("#ffffff"));
@@ -458,6 +459,7 @@ void ThemeManager::seedGeneratedDefaults()
         m_tokens.insert("color.vfoFlag.pill", QVariant::fromValue(g));
     }
     m_tokens.insert("color.vfoFlag.rxAntenna", QString("#8cc4ff"));
+    m_tokens.insert("color.vfoFlag.shade", QString("#000000"));
     m_tokens.insert("color.vfoFlag.tabLine", QString("#3d9cff"));
     m_tokens.insert("color.vfoFlag.tabOnInk", QString("#6fe39a"));
     m_tokens.insert("color.vfoFlag.tabOnLine", QString("#35c46a"));
