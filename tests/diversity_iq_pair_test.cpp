@@ -184,6 +184,34 @@ private slots:
         QVERIFY(count > 100000);
     }
 
+    // As a FLEX-8600 did: the first packet of a new stream still had the time of
+    // an earlier one, 5201 s before the second (0x6b36c9ae, 0x6b36ddff).
+    void anOldTimeOnTheFirstPacketCostsNothingElse_data()
+    {
+        QTest::addColumn<int>("antenna");
+        QTest::newRow("first antenna") << 0;
+        QTest::newRow("second antenna") << 1;
+    }
+    void anOldTimeOnTheFirstPacketCostsNothingElse()
+    {
+        QFETCH(int, antenna);
+        DiversityIqPair pair;
+        Stream s[2] = {{48000, 176, 1000}, {48000, 176, 1000}};
+        const std::vector<float> stale(2 * 176, 0.5f);
+        pair.feed(1 - antenna, kStart, 48000, stale.data(), 176);
+        pair.feed(antenna, kStart - 5201'000'000'000, 48000, stale.data(), 176);
+        std::size_t count = 0;
+        for (int i = 0; i < 400; ++i) {
+            s[0].send(pair, 0);
+            s[1].send(pair, 1);
+            const auto block = pair.take();
+            QVERIFY(block.a == block.b);
+            count += block.a.size();
+        }
+        QVERIFY(pair.gaps() <= 2);
+        QVERIFY(count > 60000);
+    }
+
     void aNewRateStartsOver()
     {
         DiversityIqPair pair;

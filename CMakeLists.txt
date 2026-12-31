@@ -1243,6 +1243,7 @@ set(CORE_SOURCES
     src/core/backends/flex/FlexNtpSourceControls.cpp
     src/core/backends/flex/FlexSliceLifecycleControls.cpp
     src/core/backends/flex/FlexPanControls.cpp
+    src/core/backends/flex/FlexAntennaIqSource.cpp
     src/core/backends/flex/FlexAudioControls.cpp
     src/core/backends/flex/FlexStatusIngress.cpp
     src/core/backends/flex/FlexStatusDecoders.cpp

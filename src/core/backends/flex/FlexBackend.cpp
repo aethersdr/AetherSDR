@@ -134,8 +134,21 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::interlockStatusObserved, this, &FlexBackend::interlockStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::notchChanged, this, &IRadioBackend::notchChanged);
     connect(&m_statusIngress, &FlexStatusIngress::notchRemoved, this, &IRadioBackend::notchRemoved);
-    connect(&m_statusIngress, &FlexStatusIngress::displayObserved, this, &IRadioBackend::displayObserved);
-    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, this, &IRadioBackend::sliceObserved);
+    connect(&m_statusIngress, &FlexStatusIngress::displayObserved, &m_antennaIq,
+            qOverload<const DisplayObservation&>(&FlexAntennaIqSource::filter));
+    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, &m_antennaIq,
+            qOverload<const SliceObservation&>(&FlexAntennaIqSource::filter));
+    connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this, &IRadioBackend::displayObserved);
+    connect(&m_antennaIq, &FlexAntennaIqSource::sliceObserved, this, &IRadioBackend::sliceObserved);
+    connect(&m_antennaIq, &FlexAntennaIqSource::lost, this, &IRadioBackend::antennaIqLost);
+    connect(this, &IRadioBackend::connectionSessionStarting, &m_antennaIq, &FlexAntennaIqSource::sessionEnded);
+    connect(this, &IRadioBackend::disconnected, &m_antennaIq, &FlexAntennaIqSource::sessionEnded);
+    m_antennaIq.setSink([this](const QString& command, const RadioControlCompletion& reply) {
+        return m_setupSink && m_setupSink(command, reply);
+    });
+    m_antennaIq.setClientHandleProvider([this] {
+        return m_daxTxClientHandleProvider ? m_daxTxClientHandleProvider() : 0;
+    });
     connect(&m_statusIngress, &FlexStatusIngress::dvkStatusObserved, this, &IRadioBackend::dvkStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::navtexStatusObserved, this, &IRadioBackend::navtexStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::radioStatusObserved, this, &FlexBackend::acceptRadioStatus);

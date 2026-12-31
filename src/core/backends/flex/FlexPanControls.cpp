@@ -116,6 +116,20 @@ ReceiveDispatch FlexBackend::requestPanDisplay(const QString& panId, const QStri
         ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
 }
 
+ReceiveDispatch FlexBackend::requestAntennaIq(const AntennaIqRequest& request,
+                                              const AntennaIqCompletion& completion)
+{
+    return capabilities().diversityControl && m_antennaIq.start(request, completion)
+        ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+ReceiveDispatch FlexBackend::retuneAntennaIq(double centerMhz)
+{
+    return m_antennaIq.retune(centerMhz) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+void FlexBackend::releaseAntennaIq() { m_antennaIq.stop(); }
+
 ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& request,
     const PanLifecycleCompletion& completion, const RadioControlFence& current)
 {
@@ -126,6 +140,7 @@ ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& requ
     const PanLifecycleCompletion complete = [alive, current, completion, finished, action = request.action](const PanLifecycleReply& result) {
         if (*finished) { return; }
         *finished = true;
+        if (alive && action == PanLifecycleAction::Create) { alive->m_antennaIq.panCreationEnded(); }
         if (!alive || (action != PanLifecycleAction::Remove && current && !current())) {
             if (completion) { completion({{RadioControlReply::Kind::Cancelled, -1, QStringLiteral("original pan request retired")}, result.panId, {}}); }
         } else if (completion) { completion(result); }
@@ -148,8 +163,18 @@ ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& requ
                 }
             } else { decode(result); }
         };
-        return sink(QStringLiteral("display panafall create x=100 y=100"), created)
-            ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+        const auto sent = std::make_shared<std::optional<bool>>();
+        m_antennaIq.whenPanIdsAreClear([alive, sink, created, complete, finished, sent, current] {
+            if (!alive) { return; }
+            alive->m_antennaIq.panCreationStarted();
+            const bool wanted = !current || current();
+            *sent = wanted && sink(QStringLiteral("display panafall create x=100 y=100"), created);
+            // Not sent: an earlier caller has been told "dispatched" by now.
+            if (!**sent && !*finished) {
+                complete({{RadioControlReply::Kind::Failed, -1, QStringLiteral("pan creation not sent")}, {}, {}});
+            }
+        });
+        return sent->value_or(true) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
     }
     if (request.action == PanLifecycleAction::RefreshInventory) {
         return sink(QStringLiteral("sub pan all"), {}) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;

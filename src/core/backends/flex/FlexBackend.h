@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include "FlexAntennaIqSource.h"
 #include "FlexCwControls.h"
 #include "FlexStatusIngress.h"
 #include "FlexCommandSession.h"
@@ -245,6 +246,10 @@ public:
     ReceiveDispatch requestPanDisplay(const QString& panId, const QString& waterfallId,
         const PanDisplayRequest& request, const RadioControlCompletion& completion = {},
         const RadioControlFence& current = {}) override;
+    ReceiveDispatch requestAntennaIq(const AntennaIqRequest& request,
+                                     const AntennaIqCompletion& completion) override;
+    ReceiveDispatch retuneAntennaIq(double centerMhz) override;
+    void releaseAntennaIq() override;
     ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& completion = {}, const RadioControlFence& current = {}) override;
     ReceiveDispatch requestProfile(const ProfileRequest& request,
@@ -378,6 +383,7 @@ private:
     ReceiveTelemetry m_receiveTelemetry;
     std::unique_ptr<FlexCwControls> m_cwControls;
     FlexStatusIngress m_statusIngress;
+    FlexAntennaIqSource m_antennaIq;
     std::unique_ptr<FlexLanSession> m_lanSession;
     std::unique_ptr<FlexWanSession> m_wanSession;
     RadioConnection*  m_connection{nullptr};    // owned; lives on m_connThread

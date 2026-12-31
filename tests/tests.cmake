@@ -13842,6 +13842,12 @@ add_test(NAME diversity_steering_test COMMAND diversity_steering_test)
 add_executable(diversity_iq_pair_test tests/diversity_iq_pair_test.cpp)
 target_link_libraries(diversity_iq_pair_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME diversity_iq_pair_test COMMAND diversity_iq_pair_test)
+
+# The second antenna's IQ source stays out of the model (#8354).
+add_executable(flex_antenna_iq_source_test tests/flex_antenna_iq_source_test.cpp)
+target_include_directories(flex_antenna_iq_source_test PRIVATE src tests)
+target_link_libraries(flex_antenna_iq_source_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME flex_antenna_iq_source_test COMMAND flex_antenna_iq_source_test)
 set_tests_properties(diversity_steering_test PROPERTIES TIMEOUT 60)
 
 # What the sampler's IQ sounds like, by mode.
