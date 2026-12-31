@@ -1012,6 +1012,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     {
         auto entry = makeEntry("LP100", "LP-100A Meter", m_lpMeterApplet, false,
                                m_drawer, m_drawerLayout);
+        m_lpMeterSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                   ->addSettingsButton(tr("Open LP-100A settings"));
+        m_lpMeterSettingsBtn->setToolTip(tr("Power reading, SWR alarm, meter screen and full scale"));
+        m_lpMeterSettingsBtn->setAccessibleDescription(m_lpMeterSettingsBtn->toolTip());
         markHardwareConditional("LP100");
         m_appletOrder.append(entry);
     }
