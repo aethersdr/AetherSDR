@@ -53,13 +53,22 @@ constexpr int kMinRefreshRateHz = 5;
 constexpr int kMaxRefreshRateHz = 120;
 constexpr double kPi = 3.14159265358979323846;
 
-inline QColor kBackground(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
+inline QColor kBackground(const QWidget* w)
+{
+    auto& theme = AetherSDR::ThemeManager::instance();
+    const bool glass = !theme.value(w, QStringLiteral("color.canon.waveRms")).isEmpty();
+    return theme.color(w, glass ? "color.canon.ground" : "color.background.0");
+}
 inline QColor kGridMajor(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.background.2", 130); }
 inline QColor kGridMinor(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.background.1", 150); }
 inline QColor kCenterLine(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.text.label", 150); }
 inline QColor kWaveFallback(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.bright"); }
 inline QColor kPeakColor(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.accent", 180); }
-inline QColor kRmsColor(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.accent.success", 210); }
+inline QColor kRmsColor(const QWidget* w)
+{
+    const bool glass = !AetherSDR::ThemeManager::instance().value(w, QStringLiteral("color.canon.waveRms")).isEmpty();
+    return AetherSDR::theme::withAlpha(w, glass ? "color.canon.waveRms" : "color.accent.success", 210);
+}
 inline QColor kLabelColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }
 inline QColor kMutedLabel(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.secondary"); }
 inline QColor kClipColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.danger"); }
@@ -67,7 +76,10 @@ inline QColor kBarEmpty(const QWidget* w) { return AetherSDR::theme::withAlpha(w
 inline QColor kBarPeakHold(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }
 QColor waveformColor(const QWidget* w)
 {
-    QColor c(AppSettings::instance().value("DisplayFftFillColor", "#00e5ff").toString());
+    // The operator's spectrum color; until one is chosen, a glass window's own.
+    const QString glass = AetherSDR::ThemeManager::instance().value(w, QStringLiteral("color.canon.wave"));
+    QColor c(AppSettings::instance().value("DisplayFftFillColor", glass.isEmpty() ? QStringLiteral("#00e5ff") : glass)
+                 .toString());
     return c.isValid() ? c : kWaveFallback(w);
 }
 

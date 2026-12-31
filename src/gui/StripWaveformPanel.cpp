@@ -43,7 +43,8 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, Sta
     // reads as a heavy header in this row.  Drop both so the panel
     // wears just the title text on the panel's own background.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
 
     // View-mode cycle button lives on the title-bar row.  Single press
     // advances Scope → Envelope → History → Scope.  Default starts on

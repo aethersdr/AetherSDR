@@ -89,11 +89,11 @@ void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double t
 void styleToggle(QWidget* button)
 {
     ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
-        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "QPushButton { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.inkSoft}}; "
         "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px; "
         "font-weight: 600; padding: 2px 7px; min-width: 18px; }"
         "QPushButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton:checked { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+        "QPushButton:checked { background: {{color.canon.keyOn|color.canon.control}}; color: {{color.canon.cyan}}; "
         "border: 1px solid {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
 }
@@ -101,11 +101,11 @@ void styleToggle(QWidget* button)
 void styleChip(QWidget* button, const QString& on)
 {
     ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
-        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "QPushButton { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.inkSoft}}; "
         "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 10px; "
         "font-weight: 600; padding: 1px 3px; }"
         "QPushButton:hover { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton:checked { background: {{color.canon.nested}}; color: {{%1}}; "
+        "QPushButton:checked { background: {{color.canon.keyOn|color.canon.nested}}; color: {{%1}}; "
         "border: 1px solid {{%1}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }").arg(on));
 }

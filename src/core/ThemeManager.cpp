@@ -1623,8 +1623,13 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
-        const QString val = widget ? cssFragment(widget, token)
-                                    : cssFragment(token);
+        // {{a|b}}: `b` where no theme scope of this widget defines `a`.
+        const qsizetype bar = token.indexOf(QLatin1Char('|'));
+        const QString path = widget ? containerPathFor(widget) : QString();
+        const QString name = bar < 0 ? token
+            : lookupRaw(path, token.first(bar)).isValid() ? token.first(bar) : token.sliced(bar + 1);
+        const QString val = widget ? cssFragment(widget, name)
+                                    : cssFragment(name);
         out.replace(m.capturedStart(0) + offset,
                     m.capturedLength(0),
                     val);
@@ -1639,9 +1644,12 @@ QStringList ThemeManager::extractReferencedTokens(const QString& stylesheetTempl
     QStringList tokens;
     QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
     while (it.hasNext()) {
-        const QString token = it.next().captured(1).trimmed();
-        if (!token.isEmpty() && !tokens.contains(token)) {
-            tokens.append(token);
+        const QStringList names = it.next().captured(1).split(QLatin1Char('|'));
+        for (const QString& name : names) {
+            const QString token = name.trimmed();
+            if (!token.isEmpty() && !tokens.contains(token)) {
+                tokens.append(token);
+            }
         }
     }
     return tokens;

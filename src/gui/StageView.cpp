@@ -177,6 +177,7 @@ void StageView::drawField(QPainter& p, const Palette& c, const QRectF& rect,
         p.drawRoundedRect(rect, 8.0, 8.0);
     }
     p.restore();
+    drawGlassLip(p, c, rect, 8.0);
 }
 
 void StageView::drawGlow(QPainter& p, const QPointF& at, double opacity, bool output) const

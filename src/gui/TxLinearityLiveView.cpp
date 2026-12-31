@@ -39,7 +39,6 @@ QString minus(double db, int decimals)
 
 TxLinearityLiveView::TxLinearityLiveView(QWidget* parent) : StageView(parent)
 {
-    theme::setContainer(this, QStringLiteral("txLinearity/live"));
     setAccessibleName(tr("Transmit spectrum"));
 }
 
