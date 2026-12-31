@@ -216,7 +216,7 @@ down is back to its usual output level within 4 s.
 The gains follow the level, so the stage lifts what is left when nobody speaks.
 With a voice at -22 dBFS and steady noise at
 -60 dBFS, 7 s into a pause the noise comes out at -28 dBFS in Contest (75 %),
--48 in DX (33 %) and -54 in Rag Chew (20 %). With RN2 ahead of the stage it is
+-35 in DX (60 %) and -54 in Rag Chew (20 %). With RN2 ahead of the stage it is
 below -85 dBFS in all three, and the voice level is the same. The stage has no gate
 of its own.
 
