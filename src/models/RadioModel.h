@@ -1644,8 +1644,9 @@ signals:
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
-    // Emitted when the "slice list" reply arrives during connect handshake,
-    // closing the connect-time slice enumeration window.
+    // Emitted when connect-time slice enumeration ends, closing the window: on
+    // the "slice list" reply, or from the 500 ms deferred check when that reply
+    // lists slices and none of ours has arrived yet.
     void sliceConnectEnumerationFinished();
     void rawSliceModeListsChanged();
     void metersChanged();
