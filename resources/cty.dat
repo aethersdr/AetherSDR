@@ -29,7 +29,7 @@ Vietnam:                  26:  49:  AS:   15.80:  -107.90:    -7.0:  3W:
 Guinea:                   35:  46:  AF:   11.00:    10.68:     0.0:  3X:
     3X;
 Bouvet:                   38:  67:  AF:  -54.42:    -3.38:    -1.0:  3Y/b:
-    =3Y/LB5SH;
+    =3Y/LB5SH,=3Y0K,=3Y7GIA;
 Peter 1 Island:           12:  72:  SA:  -68.77:    90.58:     4.0:  3Y/p:
     =3Y0X;
 Azerbaijan:               21:  29:  AS:   40.45:   -47.37:    -4.0:  4J:
@@ -41,11 +41,11 @@ Montenegro:               15:  28:  EU:   42.50:   -19.28:    -1.0:  4O:
 Sri Lanka:                22:  41:  AS:    7.60:   -80.70:    -5.5:  4S:
     4P,4Q,4R,4S;
 ITU HQ:                   14:  28:  EU:   46.17:    -6.05:    -1.0:  4U1I:
-    =4U0ITU,=4U1ITU,=4U1WRC;
+    =4U0ITU,=4U1ITU,=4U1WRC,=VERSION;
 United Nations HQ:        05:  08:  NA:   40.75:    73.97:     5.0:  4U1U:
     =4U1UN;
 Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
-    =4U0R,=4U1A,=4U1VIC,=4U2U,=4UNR,=4Y1A,=C7A;
+    =4U0IARU,=4U0R,=4U1A,=4U1VIC,=4U2U,=4UNR,=4Y1A,=C7A;
 Timor - Leste:            28:  54:  OC:   -8.80:  -126.05:    -9.0:  4W:
     4W;
 Israel:                   20:  39:  AS:   31.32:   -34.82:    -2.0:  4X:
@@ -105,7 +105,7 @@ Sierra Leone:             35:  46:  AF:    8.50:    13.25:     0.0:  9L:
 West Malaysia:            28:  54:  AS:    3.95:  -102.23:    -8.0:  9M2:
     9M,9W;
 East Malaysia:            28:  54:  OC:    2.68:  -113.32:    -8.0:  9M6:
-    9M6,9M8,9W6,9W8,=9M4CKR,=9M4GKS;
+    9M6,9M8,9W6,9W8,=9M4CHQ;
 Nepal:                    22:  42:  AS:   27.70:   -85.33:   -5.75:  9N:
     9N;
 Dem. Rep. of the Congo:   36:  52:  AF:   -3.12:   -23.03:    -1.0:  9Q:
@@ -147,94 +147,46 @@ China:                    24:  44:  AS:   36.00:  -102.00:    -8.0:  BY:
     3O9(23)[43],3P,3P0(23)[42],3P9(23)[43],3Q,3Q0(23)[42],3Q9(23)[43],3R,
     3R0(23)[42],3R9(23)[43],3S,3S0(23)[42],3S9(23)[43],3T,3T0(23)[42],
     3T9(23)[43],3U,3U0(23)[42],3U9(23)[43],B0(23)[42],B2,B3,B4,B5,B6,B7,B8,
-    B9(23)[43],BA,BA0(23)[42],BA9(23)[43],BB,BB0(23)[42],BB9(23)[43],BC,
-    BC0(23)[42],BC9(23)[43],BD,BD0(23)[42],BD9(23)[43],BE,BE0(23)[42],
-    BE9(23)[43],BF,BF0(23)[42],BF9(23)[43],BG,BG0(23)[42],BG9(23)[43],BH,
-    BH0(23)[42],BH9(23)[43],BI,BI0(23)[42],BI9(23)[43],BJ,BK,BK0(23)[42],
-    BK9(23)[43],BL,BL0(23)[42],BL9(23)[43],BT,BT0(23)[42],BT9(23)[43],BY,
-    BY0(23)[42],BY9(23)[43],BZ,BZ0(23)[42],BZ9(23)[43],XS,XS0(23)[42],
-    XS9(23)[43],B1,B2A[33],B2B[33],B2C[33],B2D[33],B2E[33],B2F[33],B2G[33],
-    B2H[33],B2I[33],B2J[33],B2K[33],B2L[33],B2M[33],B2N[33],B2O[33],B2P[33],
-    B3G(23)[33],B3H(23)[33],B3I(23)[33],B3J(23)[33],B3K(23)[33],B3L(23)[33],
-    B6Q[43],B6R[43],B6S[43],B6T[43],B6U[43],B6V[43],B6W[43],B6X[43],B7A[43],
-    B7B[43],B7C[43],B7D[43],B7E[43],B7F[43],B7G[43],B7H[43],B7Q[43],B7R[43],
-    B7S[43],B7T[43],B7U[43],B7V[43],B7W[43],B7X[43],B8A[43],B8B[43],B8C[43],
-    B8D[43],B8E[43],B8F[43],B8G[43],B8H[43],B8I[43],B8J[43],B8K[43],B8L[43],
-    B8M[43],B8N[43],B8O[43],B8P[43],B8Q[43],B8R[43],B8S[43],B8T[43],B8U[43],
-    B8V[43],B8W[43],B8X[43],B9A(24)[43],B9B(24)[43],B9C(24)[43],B9D(24)[43],
-    B9E(24)[43],B9F(24)[43],B9S(23)[42],B9T(23)[42],B9U(23)[42],B9V(23)[42],
-    B9W(23)[42],B9X(23)[42],BA2A[33],BA2B[33],BA2C[33],BA2D[33],BA2E[33],
-    BA2F[33],BA2G[33],BA2H[33],BA2I[33],BA2J[33],BA2K[33],BA2L[33],BA2M[33],
-    BA2N[33],BA2O[33],BA2P[33],BA3G(23)[33],BA3H(23)[33],BA3I(23)[33],
-    BA3J(23)[33],BA3K(23)[33],BA3L(23)[33],BA6Q[43],BA6R[43],BA6S[43],
-    BA6T[43],BA6U[43],BA6V[43],BA6W[43],BA6X[43],BA7A[43],BA7B[43],BA7C[43],
-    BA7D[43],BA7E[43],BA7F[43],BA7G[43],BA7H[43],BA7Q[43],BA7R[43],BA7S[43],
-    BA7T[43],BA7U[43],BA7V[43],BA7W[43],BA7X[43],BA8A[43],BA8B[43],BA8C[43],
-    BA8D[43],BA8E[43],BA8F[43],BA8G[43],BA8H[43],BA8I[43],BA8J[43],BA8K[43],
-    BA8L[43],BA8M[43],BA8N[43],BA8O[43],BA8P[43],BA8Q[43],BA8R[43],BA8S[43],
-    BA8T[43],BA8U[43],BA8V[43],BA8W[43],BA8X[43],BA9A(24)[43],BA9B(24)[43],
-    BA9C(24)[43],BA9D(24)[43],BA9E(24)[43],BA9F(24)[43],BA9S(23)[42],
-    BA9T(23)[42],BA9U(23)[42],BA9V(23)[42],BA9W(23)[42],BA9X(23)[42],
-    BB2A[33],BB2B[33],BB2C[33],BB2D[33],BB2E[33],BB2F[33],BB2G[33],BB2H[33],
-    BB2I[33],BB2J[33],BB2K[33],BB2L[33],BB2M[33],BB2N[33],BB2O[33],BB2P[33],
-    BB3G(23)[33],BB3H(23)[33],BB3I(23)[33],BB3J(23)[33],BB3K(23)[33],
-    BB3L(23)[33],BB6Q[43],BB6R[43],BB6S[43],BB6T[43],BB6U[43],BB6V[43],
-    BB6W[43],BB6X[43],BB7A[43],BB7B[43],BB7C[43],BB7D[43],BB7E[43],BB7F[43],
-    BB7G[43],BB7H[43],BB7Q[43],BB7R[43],BB7S[43],BB7T[43],BB7U[43],BB7V[43],
-    BB7W[43],BB7X[43],BB8A[43],BB8B[43],BB8C[43],BB8D[43],BB8E[43],BB8F[43],
-    BB8G[43],BB8H[43],BB8I[43],BB8J[43],BB8K[43],BB8L[43],BB8M[43],BB8N[43],
-    BB8O[43],BB8P[43],BB8Q[43],BB8R[43],BB8S[43],BB8T[43],BB8U[43],BB8V[43],
-    BB8W[43],BB8X[43],BB9A(24)[43],BB9B(24)[43],BB9C(24)[43],BB9D(24)[43],
-    BB9E(24)[43],BB9F(24)[43],BB9S(23)[42],BB9T(23)[42],BB9U(23)[42],
-    BB9V(23)[42],BB9W(23)[42],BB9X(23)[42],BC2A[33],BC2B[33],BC2C[33],
-    BC2D[33],BC2E[33],BC2F[33],BC2G[33],BC2H[33],BC2I[33],BC2J[33],BC2K[33],
-    BC2L[33],BC2M[33],BC2N[33],BC2O[33],BC2P[33],BC3G(23)[33],BC3H(23)[33],
-    BC3I(23)[33],BC3J(23)[33],BC3K(23)[33],BC3L(23)[33],BC6Q[43],BC6R[43],
-    BC6S[43],BC6T[43],BC6U[43],BC6V[43],BC6W[43],BC6X[43],BC7A[43],BC7B[43],
-    BC7C[43],BC7D[43],BC7E[43],BC7F[43],BC7G[43],BC7H[43],BC7Q[43],BC7R[43],
-    BC7S[43],BC7T[43],BC7U[43],BC7V[43],BC7W[43],BC7X[43],BC8A[43],BC8B[43],
-    BC8C[43],BC8D[43],BC8E[43],BC8F[43],BC8G[43],BC8H[43],BC8I[43],BC8J[43],
-    BC8K[43],BC8L[43],BC8M[43],BC8N[43],BC8O[43],BC8P[43],BC8Q[43],BC8R[43],
-    BC8S[43],BC8T[43],BC8U[43],BC8V[43],BC8W[43],BC8X[43],BC9A(24)[43],
-    BC9B(24)[43],BC9C(24)[43],BC9D(24)[43],BC9E(24)[43],BC9F(24)[43],
-    BC9S(23)[42],BC9T(23)[42],BC9U(23)[42],BC9V(23)[42],BC9W(23)[42],
-    BC9X(23)[42],BD2A[33],BD2B[33],BD2C[33],BD2D[33],BD2E[33],BD2F[33],
-    BD2G[33],BD2H[33],BD2I[33],BD2J[33],BD2K[33],BD2L[33],BD2M[33],BD2N[33],
-    BD2O[33],BD2P[33],BD3G(23)[33],BD3H(23)[33],BD3I(23)[33],BD3J(23)[33],
-    BD3K(23)[33],BD3L(23)[33],BD6Q[43],BD6R[43],BD6S[43],BD6T[43],BD6U[43],
-    BD6V[43],BD6W[43],BD6X[43],BD7A[43],BD7B[43],BD7C[43],BD7D[43],BD7E[43],
-    BD7F[43],BD7G[43],BD7H[43],BD7Q[43],BD7R[43],BD7S[43],BD7T[43],BD7U[43],
-    BD7V[43],BD7W[43],BD7X[43],BD8A[43],BD8B[43],BD8C[43],BD8D[43],BD8E[43],
-    BD8F[43],BD8G[43],BD8H[43],BD8I[43],BD8J[43],BD8K[43],BD8L[43],BD8M[43],
-    BD8N[43],BD8O[43],BD8P[43],BD8Q[43],BD8R[43],BD8S[43],BD8T[43],BD8U[43],
-    BD8V[43],BD8W[43],BD8X[43],BD9A(24)[43],BD9B(24)[43],BD9C(24)[43],
-    BD9D(24)[43],BD9E(24)[43],BD9F(24)[43],BD9S(23)[42],BD9T(23)[42],
-    BD9U(23)[42],BD9V(23)[42],BD9W(23)[42],BD9X(23)[42],BE2A[33],BE2B[33],
-    BE2C[33],BE2D[33],BE2E[33],BE2F[33],BE2G[33],BE2H[33],BE2I[33],BE2J[33],
-    BE2K[33],BE2L[33],BE2M[33],BE2N[33],BE2O[33],BE2P[33],BE3G(23)[33],
-    BE3H(23)[33],BE3I(23)[33],BE3J(23)[33],BE3K(23)[33],BE3L(23)[33],
-    BE6Q[43],BE6R[43],BE6S[43],BE6T[43],BE6U[43],BE6V[43],BE6W[43],BE6X[43],
-    BE7A[43],BE7B[43],BE7C[43],BE7D[43],BE7E[43],BE7F[43],BE7G[43],BE7H[43],
-    BE7Q[43],BE7R[43],BE7S[43],BE7T[43],BE7U[43],BE7V[43],BE7W[43],BE7X[43],
-    BE8A[43],BE8B[43],BE8C[43],BE8D[43],BE8E[43],BE8F[43],BE8G[43],BE8H[43],
-    BE8I[43],BE8J[43],BE8K[43],BE8L[43],BE8M[43],BE8N[43],BE8O[43],BE8P[43],
-    BE8Q[43],BE8R[43],BE8S[43],BE8T[43],BE8U[43],BE8V[43],BE8W[43],BE8X[43],
-    BE9A(24)[43],BE9B(24)[43],BE9C(24)[43],BE9D(24)[43],BE9E(24)[43],
-    BE9F(24)[43],BE9S(23)[42],BE9T(23)[42],BE9U(23)[42],BE9V(23)[42],
-    BE9W(23)[42],BE9X(23)[42],BF2A[33],BF2B[33],BF2C[33],BF2D[33],BF2E[33],
-    BF2F[33],BF2G[33],BF2H[33],BF2I[33],BF2J[33],BF2K[33],BF2L[33],BF2M[33],
-    BF2N[33],BF2O[33],BF2P[33],BF3G(23)[33],BF3H(23)[33],BF3I(23)[33],
-    BF3J(23)[33],BF3K(23)[33],BF3L(23)[33],BF6Q[43],BF6R[43],BF6S[43],
-    BF6T[43],BF6U[43],BF6V[43],BF6W[43],BF6X[43],BF7A[43],BF7B[43],BF7C[43],
-    BF7D[43],BF7E[43],BF7F[43],BF7G[43],BF7H[43],BF7Q[43],BF7R[43],BF7S[43],
-    BF7T[43],BF7U[43],BF7V[43],BF7W[43],BF7X[43],BF8A[43],BF8B[43],BF8C[43],
-    BF8D[43],BF8E[43],BF8F[43],BF8G[43],BF8H[43],BF8I[43],BF8J[43],BF8K[43],
-    BF8L[43],BF8M[43],BF8N[43],BF8O[43],BF8P[43],BF8Q[43],BF8R[43],BF8S[43],
-    BF8T[43],BF8U[43],BF8V[43],BF8W[43],BF8X[43],BF9A(24)[43],BF9B(24)[43],
-    BF9C(24)[43],BF9D(24)[43],BF9E(24)[43],BF9F(24)[43],BF9S(23)[42],
-    BF9T(23)[42],BF9U(23)[42],BF9V(23)[42],BF9W(23)[42],BF9X(23)[42],
-    BG2A[33],BG2B[33],BG2C[33],BG2D[33],BG2E[33],BG2F[33],BG2G[33],BG2H[33],
-    BG2I[33],BG2J[33],BG2K[33],BG2L[33],BG2M[33],BG2N[33],BG2O[33],BG2P[33],
+    B9(23)[43],BA,BA0(23)[42],BA9(23)[43],BD,BD0(23)[42],BD9(23)[43],BG,
+    BG0(23)[42],BG9(23)[43],BH,BH0(23)[42],BH9(23)[43],BI,BI0(23)[42],
+    BI9(23)[43],BJ,BJ0(23)[42],BJ9(23)[43],BL,BL0(23)[42],BL9(23)[43],BT,
+    BT0(23)[42],BT9(23)[43],BY,BY0(23)[42],BY9(23)[43],BZ,BZ0(23)[42],
+    BZ9(23)[43],XS,XS0(23)[42],XS9(23)[43],B1,B2A[33],B2B[33],B2C[33],B2D[33],
+    B2E[33],B2F[33],B2G[33],B2H[33],B2I[33],B2J[33],B2K[33],B2L[33],B2M[33],
+    B2N[33],B2O[33],B2P[33],B3G(23)[33],B3H(23)[33],B3I(23)[33],B3J(23)[33],
+    B3K(23)[33],B3L(23)[33],B6Q[43],B6R[43],B6S[43],B6T[43],B6U[43],B6V[43],
+    B6W[43],B6X[43],B7A[43],B7B[43],B7C[43],B7D[43],B7E[43],B7F[43],B7G[43],
+    B7H[43],B7Q[43],B7R[43],B7S[43],B7T[43],B7U[43],B7V[43],B7W[43],B7X[43],
+    B8A[43],B8B[43],B8C[43],B8D[43],B8E[43],B8F[43],B8G[43],B8H[43],B8I[43],
+    B8J[43],B8K[43],B8L[43],B8M[43],B8N[43],B8O[43],B8P[43],B8Q[43],B8R[43],
+    B8S[43],B8T[43],B8U[43],B8V[43],B8W[43],B8X[43],B9A(24)[43],B9B(24)[43],
+    B9C(24)[43],B9D(24)[43],B9E(24)[43],B9F(24)[43],B9S(23)[42],B9T(23)[42],
+    B9U(23)[42],B9V(23)[42],B9W(23)[42],B9X(23)[42],BA2A[33],BA2B[33],
+    BA2C[33],BA2D[33],BA2E[33],BA2F[33],BA2G[33],BA2H[33],BA2I[33],BA2J[33],
+    BA2K[33],BA2L[33],BA2M[33],BA2N[33],BA2O[33],BA2P[33],BA3G(23)[33],
+    BA3H(23)[33],BA3I(23)[33],BA3J(23)[33],BA3K(23)[33],BA3L(23)[33],BA6Q[43],
+    BA6R[43],BA6S[43],BA6T[43],BA6U[43],BA6V[43],BA6W[43],BA6X[43],BA7A[43],
+    BA7B[43],BA7C[43],BA7D[43],BA7E[43],BA7F[43],BA7G[43],BA7H[43],BA7Q[43],
+    BA7R[43],BA7S[43],BA7T[43],BA7U[43],BA7V[43],BA7W[43],BA7X[43],BA8A[43],
+    BA8B[43],BA8C[43],BA8D[43],BA8E[43],BA8F[43],BA8G[43],BA8H[43],BA8I[43],
+    BA8J[43],BA8K[43],BA8L[43],BA8M[43],BA8N[43],BA8O[43],BA8P[43],BA8Q[43],
+    BA8R[43],BA8S[43],BA8T[43],BA8U[43],BA8V[43],BA8W[43],BA8X[43],
+    BA9A(24)[43],BA9B(24)[43],BA9C(24)[43],BA9D(24)[43],BA9E(24)[43],
+    BA9F(24)[43],BA9S(23)[42],BA9T(23)[42],BA9U(23)[42],BA9V(23)[42],
+    BA9W(23)[42],BA9X(23)[42],BD2A[33],BD2B[33],BD2C[33],BD2D[33],BD2E[33],
+    BD2F[33],BD2G[33],BD2H[33],BD2I[33],BD2J[33],BD2K[33],BD2L[33],BD2M[33],
+    BD2N[33],BD2O[33],BD2P[33],BD3G(23)[33],BD3H(23)[33],BD3I(23)[33],
+    BD3J(23)[33],BD3K(23)[33],BD3L(23)[33],BD6Q[43],BD6R[43],BD6S[43],
+    BD6T[43],BD6U[43],BD6V[43],BD6W[43],BD6X[43],BD7A[43],BD7B[43],BD7C[43],
+    BD7D[43],BD7E[43],BD7F[43],BD7G[43],BD7H[43],BD7Q[43],BD7R[43],BD7S[43],
+    BD7T[43],BD7U[43],BD7V[43],BD7W[43],BD7X[43],BD8A[43],BD8B[43],BD8C[43],
+    BD8D[43],BD8E[43],BD8F[43],BD8G[43],BD8H[43],BD8I[43],BD8J[43],BD8K[43],
+    BD8L[43],BD8M[43],BD8N[43],BD8O[43],BD8P[43],BD8Q[43],BD8R[43],BD8S[43],
+    BD8T[43],BD8U[43],BD8V[43],BD8W[43],BD8X[43],BD9A(24)[43],BD9B(24)[43],
+    BD9C(24)[43],BD9D(24)[43],BD9E(24)[43],BD9F(24)[43],BD9S(23)[42],
+    BD9T(23)[42],BD9U(23)[42],BD9V(23)[42],BD9W(23)[42],BD9X(23)[42],BG2A[33],
+    BG2B[33],BG2C[33],BG2D[33],BG2E[33],BG2F[33],BG2G[33],BG2H[33],BG2I[33],
+    BG2J[33],BG2K[33],BG2L[33],BG2M[33],BG2N[33],BG2O[33],BG2P[33],
     BG3G(23)[33],BG3H(23)[33],BG3I(23)[33],BG3J(23)[33],BG3K(23)[33],
     BG3L(23)[33],BG6Q[43],BG6R[43],BG6S[43],BG6T[43],BG6U[43],BG6V[43],
     BG6W[43],BG6X[43],BG7A[43],BG7B[43],BG7C[43],BG7D[43],BG7E[43],BG7F[43],
@@ -267,19 +219,19 @@ China:                    24:  44:  AS:   36.00:  -102.00:    -8.0:  BY:
     BI8N[43],BI8O[43],BI8P[43],BI8Q[43],BI8R[43],BI8S[43],BI8T[43],BI8U[43],
     BI8V[43],BI8W[43],BI8X[43],BI9A(24)[43],BI9B(24)[43],BI9C(24)[43],
     BI9D(24)[43],BI9E(24)[43],BI9F(24)[43],BI9S(23)[42],BI9T(23)[42],
-    BI9U(23)[42],BI9V(23)[42],BI9W(23)[42],BI9X(23)[42],BK2A[33],BK2B[33],
-    BK2C[33],BK2D[33],BK2E[33],BK2F[33],BK2G[33],BK2H[33],BK2I[33],BK2J[33],
-    BK2K[33],BK2L[33],BK2M[33],BK2N[33],BK2O[33],BK2P[33],BK3G(23)[33],
-    BK3H(23)[33],BK3I(23)[33],BK3J(23)[33],BK3K(23)[33],BK3L(23)[33],
-    BK6Q[43],BK6R[43],BK6S[43],BK6T[43],BK6U[43],BK6V[43],BK6W[43],BK6X[43],
-    BK7A[43],BK7B[43],BK7C[43],BK7D[43],BK7E[43],BK7F[43],BK7G[43],BK7H[43],
-    BK7Q[43],BK7R[43],BK7S[43],BK7T[43],BK7U[43],BK7V[43],BK7W[43],BK7X[43],
-    BK8A[43],BK8B[43],BK8C[43],BK8D[43],BK8E[43],BK8F[43],BK8G[43],BK8H[43],
-    BK8I[43],BK8J[43],BK8K[43],BK8L[43],BK8M[43],BK8N[43],BK8O[43],BK8P[43],
-    BK8Q[43],BK8R[43],BK8S[43],BK8T[43],BK8U[43],BK8V[43],BK8W[43],BK8X[43],
-    BK9A(24)[43],BK9B(24)[43],BK9C(24)[43],BK9D(24)[43],BK9E(24)[43],
-    BK9F(24)[43],BK9S(23)[42],BK9T(23)[42],BK9U(23)[42],BK9V(23)[42],
-    BK9W(23)[42],BK9X(23)[42],BL2A[33],BL2B[33],BL2C[33],BL2D[33],BL2E[33],
+    BI9U(23)[42],BI9V(23)[42],BI9W(23)[42],BI9X(23)[42],BJ2A[33],BJ2B[33],
+    BJ2C[33],BJ2D[33],BJ2E[33],BJ2F[33],BJ2G[33],BJ2H[33],BJ2I[33],BJ2J[33],
+    BJ2K[33],BJ2L[33],BJ2M[33],BJ2N[33],BJ2O[33],BJ2P[33],BJ3G(23)[33],
+    BJ3H(23)[33],BJ3I(23)[33],BJ3J(23)[33],BJ3K(23)[33],BJ3L(23)[33],BJ6Q[43],
+    BJ6R[43],BJ6S[43],BJ6T[43],BJ6U[43],BJ6V[43],BJ6W[43],BJ6X[43],BJ7A[43],
+    BJ7B[43],BJ7C[43],BJ7D[43],BJ7E[43],BJ7F[43],BJ7G[43],BJ7H[43],BJ7Q[43],
+    BJ7R[43],BJ7S[43],BJ7T[43],BJ7U[43],BJ7V[43],BJ7W[43],BJ7X[43],BJ8A[43],
+    BJ8B[43],BJ8C[43],BJ8D[43],BJ8E[43],BJ8F[43],BJ8G[43],BJ8H[43],BJ8I[43],
+    BJ8J[43],BJ8K[43],BJ8L[43],BJ8M[43],BJ8N[43],BJ8O[43],BJ8P[43],BJ8Q[43],
+    BJ8R[43],BJ8S[43],BJ8T[43],BJ8U[43],BJ8V[43],BJ8W[43],BJ8X[43],
+    BJ9A(24)[43],BJ9B(24)[43],BJ9C(24)[43],BJ9D(24)[43],BJ9E(24)[43],
+    BJ9F(24)[43],BJ9S(23)[42],BJ9T(23)[42],BJ9U(23)[42],BJ9V(23)[42],
+    BJ9W(23)[42],BJ9X(23)[42],BL2A[33],BL2B[33],BL2C[33],BL2D[33],BL2E[33],
     BL2F[33],BL2G[33],BL2H[33],BL2I[33],BL2J[33],BL2K[33],BL2L[33],BL2M[33],
     BL2N[33],BL2O[33],BL2P[33],BL3G(23)[33],BL3H(23)[33],BL3I(23)[33],
     BL3J(23)[33],BL3K(23)[33],BL3L(23)[33],BL6Q[43],BL6R[43],BL6S[43],
@@ -290,9 +242,9 @@ China:                    24:  44:  AS:   36.00:  -102.00:    -8.0:  BY:
     BL8L[43],BL8M[43],BL8N[43],BL8O[43],BL8P[43],BL8Q[43],BL8R[43],BL8S[43],
     BL8T[43],BL8U[43],BL8V[43],BL8W[43],BL8X[43],BL9A(24)[43],BL9B(24)[43],
     BL9C(24)[43],BL9D(24)[43],BL9E(24)[43],BL9F(24)[43],BL9S(23)[42],
-    BL9T(23)[42],BL9U(23)[42],BL9V(23)[42],BL9W(23)[42],BL9X(23)[42],
-    BT2A[33],BT2B[33],BT2C[33],BT2D[33],BT2E[33],BT2F[33],BT2G[33],BT2H[33],
-    BT2I[33],BT2J[33],BT2K[33],BT2L[33],BT2M[33],BT2N[33],BT2O[33],BT2P[33],
+    BL9T(23)[42],BL9U(23)[42],BL9V(23)[42],BL9W(23)[42],BL9X(23)[42],BT2A[33],
+    BT2B[33],BT2C[33],BT2D[33],BT2E[33],BT2F[33],BT2G[33],BT2H[33],BT2I[33],
+    BT2J[33],BT2K[33],BT2L[33],BT2M[33],BT2N[33],BT2O[33],BT2P[33],
     BT3G(23)[33],BT3H(23)[33],BT3I(23)[33],BT3J(23)[33],BT3K(23)[33],
     BT3L(23)[33],BT6Q[43],BT6R[43],BT6S[43],BT6T[43],BT6U[43],BT6V[43],
     BT6W[43],BT6X[43],BT7A[43],BT7B[43],BT7C[43],BT7D[43],BT7E[43],BT7F[43],
@@ -325,7 +277,7 @@ China:                    24:  44:  AS:   36.00:  -102.00:    -8.0:  BY:
     BZ8N[43],BZ8O[43],BZ8P[43],BZ8Q[43],BZ8R[43],BZ8S[43],BZ8T[43],BZ8U[43],
     BZ8V[43],BZ8W[43],BZ8X[43],BZ9A(24)[43],BZ9B(24)[43],BZ9C(24)[43],
     BZ9D(24)[43],BZ9E(24)[43],BZ9F(24)[43],BZ9S(23)[42],BZ9T(23)[42],
-    BZ9U(23)[42],BZ9V(23)[42],BZ9W(23)[42],BZ9X(23)[42],=BD1IIJ/0(23)[42];
+    BZ9U(23)[42],BZ9V(23)[42],BZ9W(23)[42],BZ9X(23)[42];
 Nauru:                    31:  65:  OC:   -0.52:  -166.92:   -12.0:  C2:
     C2;
 Andorra:                  14:  27:  EU:   42.58:    -1.62:    -1.0:  C3:
@@ -339,7 +291,7 @@ Mozambique:               37:  53:  AF:  -18.25:   -35.00:    -2.0:  C9:
 Chile:                    12:  14:  SA:  -30.00:    71.00:     4.0:  CE:
     3G,CA,CB,CC,CD,CE,XQ,XR,3G7[16],3G8[16],CA7[16],CA8[16],CB7[16],CB8[16],
     CC7[16],CC8[16],CD7[16],CD8[16],CE7[16],CE8[16],XQ7[16],XQ8[16],XR7[16],
-    XR8[16],=CE6RFP[16],=XQ6CF[16],=XQ6OA[16],=XR90RG;
+    XR8[16],=CE6RFP[16],=XQ6CF[16],=XQ6OA[16];
 San Felix & San Ambrosio: 12:  14:  SA:  -26.28:    80.07:     4.0:  CE0X:
     3G0X,CA0X,CB0X,CC0X,CD0X,CE0X,XQ0X,XR0X;
 Easter Island:            12:  63:  SA:  -27.10:   109.37:     6.0:  CE0Y:
@@ -352,10 +304,9 @@ Antarctica:               13:  74:  SA:  -90.00:     0.00:     0.0:  CE9:
     FT3Y(30)[70],FT4Y(30)[70],FT5Y(30)[70],FT6Y(30)[70],FT7Y(30)[70],
     FT8Y(30)[70],LU1Z[73],LU2Z[73],LU3Z[73],LU4Z[73],LU5Z[73],LU6Z[73],
     LU7Z[73],LU8Z[73],LU9Z[73],RI1AN(29)[69],VI0(39)[69],VK0(39)[69],
-    ZL5(30)[71],ZM5(30)[71],ZS7(38)[67],=3Y6BUA(38)[67],=8J1RL(39)[67],
-    =DP0GVN(38)[67],=DP1POL(38)[67],=KC4/KL5SE(30)[71],=KC4/W1WCN(30)[71],
-    =KC4AAA(39),=KC4AAC[73],=KC4USB(12),=KC4USV(30)[71],=RI1ANC(29)[70],
-    =RI1ANI(39)[69],=RI1ANY(38)[67],=VK0TBC(29)[70];
+    ZL5(30)[71],ZM5(30)[71],ZS7(38)[67],=8J1RL(39)[67],=AT44I(39)[69],
+    =DP0GVN(38)[67],=DP1POL(38)[67],=KC4AAA(39),=RI1ANC(29)[70],
+    =RI1ANI(39)[69],=VK0TBC(29)[70];
 Cuba:                     08:  11:  NA:   21.50:    80.00:     5.0:  CM:
     CL,CM,CO,T4;
 Morocco:                  33:  37:  AF:   32.00:     5.00:     0.0:  CN:
@@ -376,12 +327,13 @@ St. Paul Island:          05:  09:  NA:   47.00:    60.00:     4.0:  CY9:
     CY9;
 Angola:                   36:  52:  AF:  -12.50:   -18.50:    -1.0:  D2:
     D2,D3;
-Cabo Verde:               35:  46:  AF:   16.00:    24.00:     1.0:  D4:
+Cape Verde:               35:  46:  AF:   16.00:    24.00:     1.0:  D4:
     D4;
 Comoros:                  39:  53:  AF:  -11.63:   -43.30:    -3.0:  D6:
     D6;
 Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
-    DA,DB,DC,DD,DE,DF,DG,DH,DJ,DK,DL,DM,DN,DO,DP,DQ,DR;
+    DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,
+    Y8,Y9;
 Philippines:              27:  50:  OC:   13.00:  -122.00:    -8.0:  DU:
     4D,4E,4F,4G,4H,4I,DU,DV,DW,DX,DY,DZ;
 Eritrea:                  37:  48:  AF:   15.00:   -39.00:    -3.0:  E3:
@@ -389,7 +341,7 @@ Eritrea:                  37:  48:  AF:   15.00:   -39.00:    -3.0:  E3:
 Palestine:                20:  39:  AS:   31.28:   -34.27:    -2.0:  E4:
     E4;
 North Cook Islands:       32:  62:  OC:  -10.02:   161.08:    10.0:  E5/n:
-    =E51MWA,=E51PT,=E51WL[63];
+    =E51PT,=E51WL[63];
 South Cook Islands:       32:  63:  OC:  -21.90:   157.93:    10.0:  E5/s:
     E5;
 Niue:                     32:  62:  OC:  -19.03:   169.85:    11.0:  E6:
@@ -397,15 +349,14 @@ Niue:                     32:  62:  OC:  -19.03:   169.85:    11.0:  E6:
 Bosnia-Herzegovina:       15:  28:  EU:   44.32:   -17.57:    -1.0:  E7:
     E7;
 Spain:                    14:  37:  EU:   40.32:     3.43:    -1.0:  EA:
-    AM,AN,AO,EA,EB,EC,ED,EE,EF,EG,EH,=AM800CT,=EA1RCI/P,=EA2EZ/P,=EA5CC/P,
-    =EA5IKT/P,=EA6SA/P,=EA9HU,=EC5AHA/P;
+    AM,AN,AO,EA,EB,EC,ED,EE,EF,EG,EH,=EG61GURU,=EA1RCI/P,=EA2EZ/P,=EA5CC/P,
+    =EA5IKT/P,=EA6XQ/P,=EA8JR,=EA9ADD,=EA9HU,=EC5AHA/P,=EH90ALL;
 Balearic Islands:         14:  37:  EU:   39.60:    -2.95:    -1.0:  EA6:
-    AM6,AN6,AO6,EA6,EB6,EC6,ED6,EE6,EF6,EG6,EH6,=EA5IYX/P;
+    AM6,AN6,AO6,EA6,EB6,EC6,ED6,EE6,EF6,EG6,EH6,=EA1EV,=EA5IYX/P;
 Canary Islands:           33:  36:  AF:   28.32:    15.85:     0.0:  EA8:
-    AM8,AN8,AO8,EA8,EB8,EC8,ED8,EE8,EF8,EG8,EH8,=EA6SX/8,=EA8RM/P;
+    AM8,AN8,AO8,EA8,EB8,EC8,ED8,EE8,EF8,EG8,EH8,=EG2MKO;
 Ceuta & Melilla:          33:  37:  AF:   35.90:     5.27:    -1.0:  EA9:
-    AM9,AN9,AO9,EA9,EB9,EC9,ED9,EE9,EF9,EG9,EH9,=EA3JAQ/9,=EA4GHH/9,
-    =EA4HUK/9,=EA4IWX/9;
+    AM9,AN9,AO9,EA9,EB9,EC9,ED9,EE9,EF9,EG9,EH9;
 Ireland:                  14:  27:  EU:   53.13:     8.02:     0.0:  EI:
     EI,EJ;
 Armenia:                  21:  29:  AS:   40.40:   -44.90:    -4.0:  EK:
@@ -442,7 +393,7 @@ New Caledonia:            32:  56:  OC:  -21.50:  -165.50:   -11.0:  FK:
 Chesterfield Islands:     30:  56:  OC:  -19.87:  -158.32:   -11.0:  FK/c:
     =TX3X;
 Martinique:               08:  11:  NA:   14.70:    61.03:     4.0:  FM:
-    FM,=TO4A,=TO5A,=TO7A;
+    FM,=TO4A,=TO5A,=TO7A,=TO7O;
 French Polynesia:         32:  63:  OC:  -17.65:   149.40:    10.0:  FO:
     FO;
 Austral Islands:          32:  63:  OC:  -23.37:   149.48:    10.0:  FO/a:
@@ -450,13 +401,13 @@ Austral Islands:          32:  63:  OC:  -23.37:   149.48:    10.0:  FO/a:
 Clipperton Island:        07:  10:  NA:   10.28:   109.22:     8.0:  FO/c:
     =TX5S;
 Marquesas Islands:        31:  63:  OC:   -8.92:   140.07:     9.5:  FO/m:
-    =FO5QS;
+    =FO5QS,=TX9W;
 St. Pierre & Miquelon:    05:  09:  NA:   46.77:    56.20:     3.0:  FP:
     FP;
 Reunion Island:           39:  53:  AF:  -21.12:   -55.48:    -4.0:  FR:
     FR,=TO7K;
 St. Martin:               08:  11:  NA:   18.08:    63.03:     4.0:  FS:
-    FS,=TO5M,=TO5T,=TO9W;
+    FS,=TO5M,=TO5T;
 Glorioso Islands:         39:  53:  AF:  -11.55:   -47.28:    -4.0:  FT/g:
     FT0G,FT1G,FT2G,FT3G,FT4G,FT5G,FT6G,FT7G,FT8G,FT9G;
 Juan de Nova, Europa:     39:  53:  AF:  -17.05:   -42.72:    -3.0:  FT/j:
@@ -473,34 +424,33 @@ Amsterdam & St. Paul Is.: 39:  68:  AF:  -37.85:   -77.53:    -5.0:  FT/z:
 Wallis & Futuna Islands:  32:  62:  OC:  -13.30:   176.20:   -12.0:  FW:
     FW,TW;
 French Guiana:            09:  12:  SA:    4.00:    53.00:     3.0:  FY:
-    FY,=TO1A,=TO2FY;
+    FY,=TO1A;
 England:                  14:  27:  EU:   52.77:     1.47:     0.0:  G:
     2E,G,M;
 Isle of Man:              14:  27:  EU:   54.20:     4.53:     0.0:  GD:
-    2D,GD,GT,MD,MT,=G6ICR,=GB0WWA;
+    2D,GD,GT,MD,MT,=G6ICR;
 Northern Ireland:         14:  27:  EU:   54.73:     6.68:     0.0:  GI:
-    2I,GI,GN,MI,MN,=GB4SPD,=GB5NCL,=GB8WWA,=M8TSH,=M9SMC,=M9WGP;
+    2I,GI,GN,MI,MN,=GB0SPD,=GB4SPD,=GB5PAT,=GB6SPD,=GB9SPD,=M0KXR;
 Jersey:                   14:  27:  EU:   49.22:     2.18:     0.0:  GJ:
-    2J,GH,GJ,MH,MJ,=GB9WWA;
+    2J,GH,GJ,MH,MJ;
 Scotland:                 14:  27:  EU:   56.82:     4.18:     0.0:  GM:
-    2A,2M,GM,GS,MA,MM,MS,=G0HCQ,=G0JCE,=G1R,=G1T,=G4WZG,=G4X,=G5RDX,=G5RRR,
-    =GB0DXQSL,=GB1DAA,=GB1RBL,=GB2ELH,=GB2JCM,=GB3ANG,=GB3LER,=GB3LER/B,
-    =GB4LER,=GB4WWA,=M0KTC,=M3I,=M7HPC,=M8IYV,=M8LAO,=M8SNT,=M8UAT,=M8XZA,
-    =M8YPH,=M9SNW,=M9SRU,=M9YDD;
+    2A,2M,GM,GS,MA,MM,MS,=G0HCQ,=G0JCE,=G1R,=G1T,=G4WZG,=G4X,=G5RDX,=GB0GGR,
+    =GB0OH,=GB1DAA,=GB26RNLI,=GB2CM,=GB2ELH,=GB2JCM,=GB3ANG,=GB3LER,=GB3LER/B,
+    =GB4LER,=M3I,=M7HPC;
 Shetland Islands:         14:  27:  EU:   60.50:     1.50:     0.0:  *GM/s:
     =2M0BDR,=2M0BDT,=2M0CPN,=2M0GFC,=2M0SEG,=2M0SPX,=2M0ZET,=GB1DAA,=GB2ELH,
-    =GB3LER,=GB3LER/B,=GB4LER,=GM0AVR,=GM0EKM,=GM0GFL,=GM0ILB,=GM0JDB,
-    =GM1FGN,=GM1KKI,=GM1ZNR,=GM3WHT,=GM3ZET,=GM4IPK,=GM4JPI,=GM4LBE,=GM4LER,
-    =GM4PXG,=GM4SLV,=GM4WXQ,=GM4ZHL,=GM6RQW,=GM6YQA,=GM7AFE,=GM7GWW,=GM8LNH,
-    =GM8MMA,=GM8YEC,=GS2MP,=GS3ZET,=GS7V,=MM0LSM,=MM0NQY,=MM0VIK,=MM0XAU,
-    =MM0ZAL,=MM0ZCG,=MM0ZRC,=MM1FEO,=MM1FJM,=MM3VQO,=MM5PSL,=MM5YLO,=MM6BDU,
-    =MM6BZQ,=MM6IKB,=MM6IMB,=MM6MFA,=MM6PTE,=MM6SJK,=MM6YLO,=MM6ZBG,=MM6ZDW,
-    =MM7CGR,=MM7HBQ,=MM8A,=MS0ZCG,=MS0ZET,=MS5B;
+    =GB3LER,=GB3LER/B,=GB4LER,=GM0AVR,=GM0EKM,=GM0GFL,=GM0ILB,=GM0JDB,=GM1FGN,
+    =GM1KKI,=GM1ZNR,=GM3WHT,=GM3ZET,=GM4IPK,=GM4JPI,=GM4LBE,=GM4LER,=GM4PXG,
+    =GM4SLV,=GM4WXQ,=GM4ZHL,=GM6RQW,=GM6YQA,=GM7AFE,=GM7GWW,=GM8LNH,=GM8MMA,
+    =GM8YEC,=GS3ZET,=MM0LSM,=MM0NQY,=MM0VIK,=MM0XAU,=MM0ZAL,=MM0ZCG,=MM0ZRC,
+    =MM1FEO,=MM1FJM,=MM3VQO,=MM5PSL,=MM5YLO,=MM6BDU,=MM6BZQ,=MM6IKB,=MM6IMB,
+    =MM6MFA,=MM6PTE,=MM6SJK,=MM6YLO,=MM6ZBG,=MM6ZDW,=MM7CGR,=MM7HBQ,=MM8A,
+    =MS0ZCG,=MS0ZET,=MS5B;
 Guernsey:                 14:  27:  EU:   49.45:     2.58:     0.0:  GU:
-    2U,GP,GU,MP,MU,=GB1WWA;
+    2U,GP,GU,MP,MU,=GB4RS,=GB5CC;
 Wales:                    14:  27:  EU:   52.28:     3.73:     0.0:  GW:
-    2W,GC,GW,MC,MW,=G0X,=G5DXR,=G5MUT,=GB2IMD,=GB2TD,=GB4SDD,=GB6WWA,=M0KWG,
-    =M7KOD,=M8ENA,=M8FBB,=M9LPZ,=M9MWZ,=M9SAW,=M9TGX,=M9YCX;
+    2W,GC,GW,MC,MW,=G5DXR,=G5MUT,=GB0MPA,=GB2IMD,=GB2MOP,=GB2TD,=GB2VK,
+    =GB4MDI,=GB4SDD,=M0KWG;
 Solomon Islands:          28:  51:  OC:   -9.00:  -160.00:   -11.0:  H4:
     H4;
 Temotu Province:          32:  51:  OC:  -10.72:  -165.80:   -11.0:  H40:
@@ -520,9 +470,9 @@ Haiti:                    08:  11:  NA:   19.02:    72.18:     5.0:  HH:
 Dominican Republic:       08:  11:  NA:   19.13:    70.68:     4.0:  HI:
     HI;
 Colombia:                 09:  12:  SA:    5.00:    74.00:     5.0:  HK:
-    5J,5K,HJ,HK,=HJ0JAP,=HJ0JAP/2;
+    5J,5K,HJ,HK;
 San Andres & Providencia: 07:  11:  NA:   12.55:    81.72:     5.0:  HK0/a:
-    5J0,5K0,HJ0,HK0,=HK4Q/0;
+    5J0,5K0,HJ0,HK0;
 Malpelo Island:           09:  12:  SA:    3.98:    81.58:     5.0:  HK0/m:
     HJ0M,HK0M,=HK0TU;
 Republic of Korea:        25:  44:  AS:   36.23:  -127.90:    -9.0:  HL:
@@ -538,16 +488,18 @@ Vatican City:             15:  28:  EU:   41.90:   -12.47:    -1.0:  HV:
 Saudi Arabia:             21:  39:  AS:   24.20:   -43.83:    -3.0:  HZ:
     7Z,8Z,HZ;
 Italy:                    15:  28:  EU:   42.82:   -12.58:    -1.0:  I:
-    4U,I,=IA5KRO/4,=IT9CLY/4,=IT9ELM/0;
+    4U,I,=I2DMK/RM,=IA5KRO/4,=IQ9SZ/0,=IQ9SZ/2,=IQ9SZ/3,=IQ9SZ/4,=IT9CLY/4,
+    =IT9ELM/0;
 African Italy:            33:  37:  AF:   35.67:   -12.67:    -1.0:  *IG9:
     IG9,IH9;
 Sardinia:                 15:  28:  EU:   40.15:    -9.27:    -1.0:  IS:
-    IM0,IS0,IW0U,IW0V,IW0W,IW0X,IW0Y,IW0Z,=II0BV,=II0ICH,=II0ICV,=II0IDP,
-    =II0M,=IP0A,=IP0Y,=IQ0AAI,=IQ0AG,=IQ0AH,=IQ0AI,=IQ0AK,=IQ0AK/P,=IQ0AL,
-    =IQ0AM,=IQ0EH,=IQ0HO,=IQ0ID,=IQ0NU,=IQ0OG,=IQ0PM,=IQ0QP,=IQ0SS,=IR0A,
-    =IR0AWW,=IR0IDP,=IR0RIVA,=IR0WWA,=IY0GA;
+    IM0,IS0,IW0U,IW0V,IW0W,IW0X,IW0Y,IW0Z,=II0D,=II0ICH,=II0ICV,=II0IDP,=II0M,
+    =IP0A,=IP0Y,=IQ0AAI,=IQ0AG,=IQ0AH,=IQ0AI,=IQ0AK,=IQ0AL,=IQ0AM,=IQ0EH,
+    =IQ0HO,=IQ0ID,=IQ0NU,=IQ0OG,=IQ0PM,=IQ0QP,=IQ0SS,=IQ0SS/P,=IR0A,=IR0IDP,
+    =IR0RIVA,=IR0SAR,=IY0GA;
 Sicily:                   15:  28:  EU:   37.50:   -14.00:    -1.0:  *IT9:
-    IB9,ID9,IE9,IF9,II9,IJ9,IO9,IP9,IQ9,IR9,IT9,IU9,IW9,IY9,=IW0HBY/9;
+    IB9,ID9,IE9,IF9,II9,IJ9,IO9,IP9,IQ9,IR9,IT9,IU9,IW9,IY9,=II0GDF/9,
+    =IQ0JV/9,=IW0HBY/9;
 Djibouti:                 37:  48:  AF:   11.75:   -42.35:    -3.0:  J2:
     J2;
 Grenada:                  08:  11:  NA:   12.13:    61.68:     4.0:  J3:
@@ -564,7 +516,7 @@ Japan:                    25:  45:  AS:   36.40:  -138.38:    -9.0:  JA:
     7J,7K,7L,7M,7N,8J,8K,8L,8M,8N,JA,JE,JF,JG,JH,JI,JJ,JK,JL,JM,JN,JO,JP,JQ,
     JR,JS,=JD1BPS/1;
 Minami Torishima:         27:  90:  OC:   24.28:  -153.97:   -10.0:  JD/m:
-    =JG8NQJ/JD1;
+    =JD1YAA,=JD1YBJ,=JG8NQJ/JD1;
 Ogasawara:                27:  45:  AS:   27.05:  -142.20:    -9.0:  JD/o:
     JD1;
 Mongolia:                 23:  32:  AS:   46.77:  -102.17:    -7.0:  JT:
@@ -572,454 +524,382 @@ Mongolia:                 23:  32:  AS:   46.77:  -102.17:    -7.0:  JT:
 Svalbard:                 40:  18:  EU:   78.00:   -16.00:    -1.0:  JW:
     JW;
 Bear Island:              40:  18:  EU:   74.43:   -19.08:    -1.0:  *JW/b:
-    =JW5MUA;
+    =JW/LB2PG;
 Jan Mayen:                40:  18:  EU:   71.05:     8.28:     1.0:  JX:
     JX;
 Jordan:                   20:  39:  AS:   31.18:   -36.42:    -2.0:  JY:
     JY;
 United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
-    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W,=4U1WB(5)[8],=AA0BY(3)[6],
-    =AA0O(5)[8],=AA0Y(3)[6],=AA2F(4)[8],=AA2HJ(3)[6],=AA2IL(3)[6],
-    =AA2MA(4)[8],=AA3C(4)[7],=AA4CS(4)[8],=AA4DD(4)[8],=AA4HV(4)[8],
-    =AA4N(4)[8],=AA4NU(4)[8],=AA4PA(4)[8],=AA4PZ(4)[8],=AA4Q(3)[6],
-    =AA4RY(4)[8],=AA4S(4)[8],=AA4WW(4)[8],=AA4WX(4)[8],=AA4XA(4)[8],
-    =AA5JF(5)[8],=AA5NT(5)[8],=AA5TA(4)[8],=AA5TL(3)[6],=AA5UK(4)[8],
-    =AA6DY(4)[8],=AA6KJ(4)[7],=AA6X(4)[7],=AA7G(4)[7],=AA7JV(5)[8],
-    =AA9HQ(5)[8],=AA9JY(4)[7],=AB0YT(5)[8],=AB1HZ(4)[8],=AB1MM(4)[7],
-    =AB1U(3)[6],=AB3AH(4)[8],=AB3DC(4)[8],=AB4B(4)[8],=AB4BA(4)[7],
-    =AB4EJ(4)[8],=AB4GG(4)[8],=AB4IQ(4)[8],=AB4LD(4)[8],=AB4WL(4)[8],
-    =AB4WV(4)[8],=AB5VJ(5)[8],=AB5ZA(4)[6],=AB6GS(4)[7],=AB8RL(5)[8],
-    =AB8YZ(4)[7],=AB9BH(3)[6],=AC0WL(4)[8],=AC1W(4)[8],=AC4CA(4)[7],
-    =AC4G(4)[8],=AC4HI(4)[8],=AC4NK(4)[8],=AC4YD(4)[8],=AC5XK(5)[8],
-    =AC6J(5)[8],=AC6NN(5)[8],=AC6NT(4)[8],=AC6ZM(4)[8],=AC7AF(4)[7],
-    =AC7GG(5)[8],=AC7P(4)[7],=AC8Y(5)[8],=AC9C(5)[8],=AC9DX(4)[7],
-    =AD1C(4)[7],=AD4DQ(4)[8],=AD4EB(4)[8],=AD4GG(4)[8],=AD4OS(4)[7],
-    =AD4TA(4)[8],=AD7CL(4)[7],=AD7JL(5)[8],=AD7KI(4)[7],=AD8J(5)[8],
-    =AD8P(3)[6],=AD9BT(4)[7],=AE2NY(4)[8],=AE2V(4)[8],=AE2W(4)[8],
-    =AE4ED(4)[8],=AE4GS(4)[8],=AE4GW(4)[8],=AE4JC(4)[8],=AE4JL(3)[6],
-    =AE4JM(4)[8],=AE4M(4)[8],=AE4O(3)[6],=AE5MI(4)[8],=AE5X(5)[8],
-    =AE7AP(4)[6],=AE7EB(5)[8],=AE8EM(5)[8],=AE8J(5)[8],=AF0AV(4)[8],
-    =AF4AI(4)[8],=AF4JF(4)[7],=AF4OZ(4)[8],=AF4T(4)[8],=AF5ID(5)[8],
-    =AF5J(3)[6],=AF5T(3)[6],=AF6T(4)[7],=AF9W(3)[6],=AG0K(5)[8],=AG1RL(3)[6],
-    =AG1T(3)[6],=AG2T(4)[7],=AG2TH(3)[6],=AG3V(4)[7],=AG4DG(4)[8],
-    =AG4V(4)[8],=AG4W(4)[8],=AG7AE(5)[8],=AG7O(4)[7],=AG8GT(5)[8],
-    =AG9G(4)[7],=AH0U(3)[6],=AH2EJ(5)[8],=AH2O(5)[8],=AH2S(3)[6],
-    =AH6FF(4)[8],=AH6FX(5)[8],=AH6JS(3)[6],=AH6LE(3)[6],=AH6SU(4)[7],
-    =AH7T(3)[6],=AI1K(3)[6],=AI4DB(4)[8],=AI4IC(4)[8],=AI5FK(4)[8],
-    =AI5HG(4)[8],=AI5SM(4)[8],=AI5ZK(3)[6],=AI6O(4)[7],=AI6YY(4)[7],
-    =AI7FF(4)[7],=AI8F(5)[8],=AI8O(5)[8],=AI9K(4)[7],=AI9P(5)[8],
-    =AJ0EF(5)[8],=AJ1F(4)[8],=AJ4A(4)[8],=AJ4F(4)[7],=AJ4SB(4)[8],
-    =AJ6T(4)[8],=AJ6TE(5)[8],=AJ7G(5)[8],=AK1N(3)[6],=AK2B(3)[6],=AK4I(4)[8],
-    =AK4QR(4)[8],=AK4R(4)[8],=AK4Z(4)[8],=AK5CT(4)[8],=AK8E(3)[6],
-    =AK9B(4)[7],=AK9D(3)[6],=AK9TX(5)[8],=AL1VE(3)[6],=AL3X(5)[8],
-    =AL4U(5)[8],=AL5M(4)[7],=AL5P(4)[7],=AL7BA(4)[8],=AL7BA/8(4)[8],
-    =AL7CR(3)[6],=AL7R(3)[6],=AL7RF(3)[6],=AL7RT(4)[6],=AL7T(4)[7],
-    =G8ERJ(5)[8],=K0ACP(4)[8],=K0AL(5)[8],=K0AU(3)[6],=K0BAK(5)[8],
-    =K0CIE(5)[8],=K0CLI(5)[8],=K0DQ(5)[8],=K0DTJ(3)[6],=K0EJ(4)[8],
-    =K0EMT(4)[8],=K0HNL(5)[8],=K0HT(5)[8],=K0IO(3)[6],=K0IP(3)[6],
-    =K0JJ(3)[6],=K0KXF(4)[8],=K0LB(5)[8],=K0LUZ(5)[8],=K0MP(3)[6],
-    =K0NG(4)[8],=K0NW(3)[6],=K0PG(4)[8],=K0PJ(4)[8],=K0PLC(4)[8],
-    =K0RGI(4)[8],=K0RJW(4)[8],=K0RU(3)[6],=K0SM(5)[8],=K0SN(4)[6],
-    =K0STP(5)[8],=K0TEA(4)[8],=K0TO(3)[6],=K0TQ(4)[8],=K0TZ(3)[6],
-    =K0UE(4)[8],=K0VSH(4)[8],=K0XP(3)[6],=K0XV(4)[8],=K0ZR(5)[8],
-    =K1AUS(4)[7],=K1BJC(4)[7],=K1BV(4)[8],=K1CCN(4)[8],=K1CPT(4)[7],
-    =K1DW(4)[7],=K1EAR(4)[7],=K1GI(3)[6],=K1GJQ(3)[6],=K1GU(4)[8],
-    =K1HI(4)[8],=K1IEB(4)[7],=K1JD(4)[7],=K1JH(3)[6],=K1JHS(4)[7],
-    =K1KD(4)[7],=K1LT(4)[8],=K1MWH(4)[8],=K1MZ(3)[6],=K1NQ(3)[6],=K1SP(4)[7],
-    =K1UM(4)[8],=K1USA(4)[7],=K1VX(4)[8],=K1WTF(4)[7],=K1XT(4)[7],
-    =K2AK(3)[6],=K2BA(4)[7],=K2BKD(4)[7],=K2BY(4)[7],=K2CUB(4)[8],
-    =K2DP(4)[7],=K2DRH(4)[7],=K2DSW(4)[7],=K2GMM(3)[6],=K2GMY(3)[6],
-    =K2HT(4)[7],=K2KAR(4)[8],=K2KMC(4)[8],=K2KR(4)[7],=K2ORC(4)[7],
-    =K2PM(4)[8],=K2PO(3)[6],=K2RD(3)[6],=K2RP(3)[6],=K2SHN(4)[7],=K2SS(3)[6],
-    =K2UR(4)[8],=K2VV(4)[7],=K2YAZ(4)[8],=K3DNP(3)[6],=K3EST(3)[6],
-    =K3FBR(4)[7],=K3FR(4)[8],=K3GLM(3)[6],=K3GP(4)[8],=K3GX(3)[6],
-    =K3IE(4)[8],=K3ILC(4)[7],=K3KEK(4)[7],=K3KO(4)[8],=K3MCM(3)[6],
-    =K3NA(4)[7],=K3NQ(3)[6],=K3NT(4)[7],=K3PA(4)[7],=K3TD(4)[7],=K3USC(4)[8],
-    =K3WYC(3)[6],=K3XC(3)[6],=K3YP(4)[8],=K4AB(4)[8],=K4AFE(4)[8],
-    =K4AKK(4)[8],=K4AL(4)[8],=K4AMC(4)[8],=K4BFT(4)[8],=K4BP(4)[8],
-    =K4BTR(4)[8],=K4BWP(4)[8],=K4BX(4)[8],=K4CNY(4)[8],=K4CVD(4)[8],
-    =K4CWW(4)[8],=K4CX(4)[8],=K4DG(4)[7],=K4DR(4)[8],=K4DXV(4)[8],
-    =K4DZR(4)[8],=K4EES(4)[8],=K4EQ(4)[7],=K4FN(4)[8],=K4FR(4)[8],
-    =K4FTY(4)[8],=K4FWO(4)[8],=K4GIG(4)[8],=K4HAL(4)[8],=K4HWS(4)[8],
-    =K4IDT(4)[8],=K4IE(4)[8],=K4IQJ(4)[8],=K4ISV(4)[8],=K4IU(4)[7],
-    =K4KO(4)[8],=K4KYN(4)[8],=K4LEN(4)[8],=K4MCK(4)[8],=K4MGE(4)[8],
-    =K4MMW(4)[8],=K4MQM(4)[8],=K4NAX(4)[8],=K4NO(4)[8],=K4OCE(4)[7],
-    =K4PG(4)[8],=K4PKM(4)[8],=K4PP(4)[8],=K4RO(4)[8],=K4SPO(4)[8],
-    =K4SX(4)[7],=K4SYD(4)[8],=K4TCG(4)[8],=K4TD(4)[8],=K4TG(4)[8],
-    =K4TNX(4)[8],=K4TO(4)[8],=K4TXJ(4)[8],=K4TXL(4)[8],=K4TZ(4)[8],
-    =K4UU(4)[8],=K4VBM(4)[7],=K4VIG(4)[8],=K4VOZ(4)[8],=K4WG(4)[8],
-    =K4WI(4)[8],=K4WTD(4)[8],=K4WXP(4)[8],=K4XU(3)[6],=K4YJ(4)[8],
-    =K4YR(3)[6],=K4YUC(4)[8],=K4ZGB(4)[8],=K4ZHM(4)[8],=K5AUP(5)[8],
-    =K5CAO(3)[6],=K5EEE(5)[8],=K5EK(5)[8],=K5EM(3)[6],=K5FP(5)[8],
-    =K5FZ(4)[8],=K5GM(4)[8],=K5HDU(3)[6],=K5HEM(5)[8],=K5HIP(5)[8],
-    =K5JR(5)[8],=K5JSG(5)[8],=K5JSL(5)[8],=K5KG(5)[8],=K5KMB(3)[6],
-    =K5LAD(4)[8],=K5MA(5)[8],=K5MDX(4)[8],=K5MH(4)[6],=K5MHR(5)[8],
-    =K5ML(3)[6],=K5MO(5)[8],=K5OA(3)[6],=K5OF(5)[8],=K5OLV(4)[8],=K5PS(5)[8],
-    =K5RQ(5)[8],=K5RR(3)[6],=K5SEU(5)[8],=K5TF(5)[8],=K5TT(3)[6],=K5UA(5)[8],
-    =K5VG(3)[6],=K5VIP(5)[8],=K5VJZ(5)[8],=K5WBM(4)[8],=K5WI(3)[6],
-    =K5WP(4)[8],=K5YVY(4)[8],=K5ZD(4)[8],=K6ACV(4)[7],=K6AFW(4)[7],
-    =K6BFL(4)[7],=K6DJ(4)[7],=K6ENF(4)[8],=K6ES(5)[8],=K6FX(4)[7],
-    =K6HLC(5)[8],=K6JDC(5)[8],=K6LPO(4)[7],=K6ND(5)[8],=K6NHL(4)[7],
-    =K6PJ(4)[6],=K6RM(5)[8],=K6TAA(4)[7],=K6ZB(4)[7],=K6ZED(4)[8],
-    =K6ZZ(4)[8],=K7ABV(4)[6],=K7AP(5)[8],=K7BG(4)[7],=K7CS(4)[8],=K7DR(4)[8],
-    =K7DWI(4)[7],=K7EAR(3)[7],=K7FB(4)[7],=K7GM(5)[8],=K7IA(4)[7],
-    =K7IKE(5)[8],=K7IOL(4)[7],=K7JN(5)[8],=K7KAR(4)[7],=K7KR(4)[6],
-    =K7KX(4)[7],=K7LU(5)[8],=K7MOA(4)[7],=K7MOE(4)[7],=K7MS(4)[6],
-    =K7MSO(4)[6],=K7MTD(4)[6],=K7NCK(4)[7],=K7OM(5)[8],=K7QA(4)[6],
-    =K7RB(4)[7],=K7RE(4)[7],=K7SCX(4)[7],=K7SHR(4)[7],=K7SV(5)[8],
-    =K7SWS(4)[6],=K7TAR(4)[8],=K7TD(4)[7],=K7TRF(4)[7],=K7TRT(4)[7],
-    =K7UWR(5)[8],=K7VF(4)[7],=K7VIC(4)[6],=K7WAX(4)[7],=K7WWR(5)[8],
-    =K7ZKM(4)[7],=K7ZYV(4)[8],=K7ZZ(4)[7],=K8AAT(5)[8],=K8AC(5)[8],
-    =K8ARY(5)[8],=K8ATG(5)[8],=K8BN(3)[6],=K8CN(5)[8],=K8DF(5)[8],
-    =K8DLZ(4)[7],=K8EX(5)[8],=K8FB(3)[6],=K8FC(5)[8],=K8GP(5)[8],=K8IA(3)[6],
-    =K8IY(5)[8],=K8JQ(5)[8],=K8LBQ(5)[8],=K8LF(5)[8],=K8LT(5)[8],
-    =K8MCN(4)[7],=K8MV(5)[8],=K8NS(5)[8],=K8NYG(5)[8],=K8OM(4)[7],
-    =K8OS(4)[7],=K8OZ(4)[7],=K8RAR(5)[8],=K8RRT(5)[8],=K8SYH(5)[8],
-    =K8TE(4)[7],=K8TR(3)[6],=K8YC(5)[8],=K8YFM(5)[8],=K8YYY(5)[8],
-    =K8ZAS(4)[7],=K9AIH(4)[7],=K9AJC(4)[7],=K9AXT(5)[8],=K9CHP(5)[8],
-    =K9DN(5)[8],=K9DR(4)[7],=K9DU(4)[7],=K9DXM(5)[8],=K9EN(5)[8],=K9ES(5)[8],
-    =K9EZ(5)[8],=K9FY(4)[7],=K9GS(5)[8],=K9GWH(5)[8],=K9GWS(5)[8],
-    =K9HXO(5)[8],=K9ILS(4)[7],=K9IVN(4)[7],=K9JE(5)[8],=K9JF(3)[6],
-    =K9JHR(5)[8],=K9JM(3)[6],=K9KK(4)[7],=K9MK(4)[7],=K9MU(4)[7],
-    =K9MWM(4)[7],=K9NS(4)[7],=K9OM(5)[8],=K9OQ(5)[8],=K9OR(4)[7],=K9OZ(4)[7],
-    =K9PY(3)[6],=K9QC(4)[7],=K9RS(5)[8],=K9RZ(3)[6],=K9SAT(3)[6],
-    =K9TAD(3)[6],=K9TWW(4)[7],=K9VD(4)[7],=K9VIT(3)[6],=K9WA(4)[7],
-    =K9WFX(4)[7],=K9WKJ(4)[7],=K9XV(5)[8],=K9YC(3)[6],=K9ZU(5)[8],
-    =KA0AZS(4)[8],=KA0KVW(5)[8],=KA0WAS(4)[8],=KA0WWT(3)[6],=KA0ZPP(4)[8],
-    =KA1LDD(4)[8],=KA1RUE(4)[8],=KA2MLH(4)[8],=KA3DRR(3)[6],=KA3MTT(4)[8],
-    =KA3NAM(4)[7],=KA4BVG(4)[8],=KA4J(4)[8],=KA4OTB(4)[7],=KA4R(4)[8],
-    =KA5USN(5)[8],=KA5WMF(4)[8],=KA5WSS(3)[6],=KA6U(5)[8],=KA6Y(5)[8],
-    =KA7DOG(4)[8],=KA7PNH(4)[7],=KA8HDE(4)[7],=KA8MMI(4)[7],=KA8P(5)[8],
-    =KA8Q(5)[8],=KA9A(3)[6],=KA9FCB(4)[7],=KA9FOX(4)[7],=KA9MDP(3)[6],
-    =KA9OZP(4)[7],=KA9VVQ(4)[7],=KB0TTL(4)[8],=KB2FSK(4)[7],=KB2S(3)[6],
-    =KB2UQS(4)[8],=KB3HF(4)[7],=KB4IRR(4)[7],=KB4LA(4)[8],=KB4QZH(4)[8],
-    =KB4TLH(4)[8],=KB5NJU(4)[8],=KB5ZYC(3)[6],=KB6B(4)[7],=KB6OJE(4)[7],
-    =KB6QPI(5)[8],=KB7MLK(4)[7],=KB7PF(4)[8],=KB7Q(4)[6],=KB8DX(5)[8],
-    =KB8FLI(4)[7],=KB8KMH(5)[8],=KB8PKC(5)[8],=KB8UFP(5)[8],=KB8V(5)[8],
-    =KB9DFE(4)[7],=KB9LEB(5)[8],=KB9RUG(4)[7],=KB9S(4)[7],=KB9TBB(4)[7],
-    =KB9TVR(4)[7],=KB9TYC(4)[7],=KC0BRA(3)[6],=KC0IYT(5)[8],=KC0VKN(4)[8],
-    =KC0WEA(4)[6],=KC1BB(3)[6],=KC1DWP(4)[8],=KC1EO(3)[6],=KC1RFK(4)[8],
-    =KC2DWG(4)[8],=KC2LM(4)[7],=KC3JPP(4)[8],=KC3MAL(4)[7],=KC3QND(4)[8],
-    =KC3SJ(4)[8],=KC3WNX(4)[8],=KC4BB(4)[8],=KC4CR(3)[6],=KC4HAR(4)[8],
-    =KC4HW(4)[8],=KC4IR(4)[8],=KC4KS(4)[8],=KC4LE(4)[8],=KC4NX(4)[8],
-    =KC4OBX(4)[8],=KC4RNF(4)[8],=KC4TEO(4)[8],=KC4TNQ(4)[8],=KC4WQ(4)[8],
-    =KC4ZMB(4)[8],=KC5ATJ(4)[8],=KC5CMX(5)[8],=KC5RFU(5)[8],=KC6CJY(4)[8],
-    =KC6R(4)[7],=KC6T(5)[8],=KC6UCN(4)[7],=KC7JCV(4)[7],=KC7QY(4)[7],
-    =KC7TY(4)[7],=KC8FDU(4)[7],=KC8GCR(5)[8],=KC8GZK(5)[8],=KC8J(3)[6],
-    =KC8NFN(4)[7],=KC8OPV(5)[8],=KC8YEK(3)[6],=KC8YRK(5)[8],=KC9C(3)[6],
-    =KC9DGP(4)[7],=KC9EI(3)[6],=KC9K(4)[7],=KC9UHI(3)[6],=KD0BTO(3)[6],
-    =KD0EE(4)[8],=KD1RX(3)[6],=KD2FSH(3)[6],=KD2KW(4)[7],=KD2RPX(4)[7],
-    =KD4ADC(4)[8],=KD4BWM(4)[8],=KD4EE(4)[8],=KD4LT(4)[8],=KD4SN(4)[8],
-    =KD4ULD(4)[8],=KD4ULW(4)[8],=KD4Y(4)[8],=KD4YHE(4)[8],=KD5AJC(3)[6],
-    =KD5DD(4)[8],=KD5EJG(4)[8],=KD5M(5)[8],=KD5USA(4)[8],=KD5UVV(4)[8],
-    =KD6AF(4)[7],=KD6HWF(4)[8],=KD6MCX(5)[8],=KD7ACB(5)[8],=KD7MT(4)[7],
-    =KD8HE(5)[8],=KD8TF(5)[8],=KD9LTN(4)[7],=KD9QS(5)[8],=KD9RBY(4)[7],
-    =KD9ZUN(4)[7],=KE0G(5)[8],=KE0GHY(4)[6],=KE0GXH(3)[6],=KE0L(4)[8],
-    =KE0YI(4)[8],=KE1B(3)[6],=KE2VB(3)[6],=KE3K(4)[8],=KE4GOI(4)[8],
-    =KE4KMG(4)[8],=KE4KY(4)[8],=KE4VAM(4)[8],=KE4WKH(4)[8],=KE4WVK(4)[8],
-    =KE4XT(4)[7],=KE5HDE(5)[8],=KE5MIS(4)[8],=KE5NJ(5)[8],=KE6VRL(4)[8],
-    =KE8AE(5)[8],=KE8BII(3)[6],=KE8FT(3)[6],=KE8KMX(5)[8],=KE8NN(3)[6],
-    =KE8QZC(5)[8],=KE8UN(5)[8],=KE8WIC(5)[8],=KE8YIK(5)[8],=KE8ZZH(5)[8],
-    =KE9FCD(4)[7],=KF0CT(4)[8],=KF0IWN(4)[8],=KF4AV(4)[8],=KF4FMQ(4)[8],
-    =KF4TY(4)[8],=KF5MU(4)[8],=KF6HDJ(5)[8],=KF6HI(4)[8],=KF7EB(4)[7],
-    =KF7MD(4)[7],=KF7RO(5)[8],=KF7Z(4)[7],=KF7ZLU(4)[6],=KF8EXX(5)[8],
-    =KF8HCS(5)[8],=KF8N(5)[8],=KF9LI(4)[7],=KF9MT(4)[7],=KG1D(4)[7],
-    =KG2E(4)[8],=KG2MD(4)[8],=KG4BIG(4)[8],=KG4CUY(4)[8],=KG4LKY(4)[8],
-    =KG4STL(4)[8],=KG4V(4)[8],=KG5EG(4)[8],=KG5GCC(4)[8],=KG5OA(5)[8],
-    =KG5SSB(4)[8],=KG5TA(5)[8],=KG5XR(5)[8],=KG6CIH(5)[8],=KG7VQ(4)[6],
-    =KG8ZY(5)[8],=KG9V(5)[8],=KH2AR(4)[8],=KH2BR(3)[6],=KH2GM(4)[8],
+    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W,=4U1WB(5)[8],=AA0BY(3)[6],=AA0O(5)[8],
+    =AA0Y(3)[6],=AA1AO(3)[6],=AA1JM(4)[8],=AA2F(4)[8],=AA2HJ(3)[6],
+    =AA2IL(3)[6],=AA2MA(4)[8],=AA2Q(4)[8],=AA3C(4)[7],=AA3CS(4)[8],
+    =AA3OO(4)[7],=AA4CS(4)[8],=AA4CW(4)[8],=AA4DD(4)[8],=AA4HV(4)[8],
+    =AA4NU(4)[8],=AA4PA(4)[8],=AA4Q(3)[6],=AA4RY(4)[8],=AA4S(4)[8],
+    =AA4U(4)[8],=AA4WX(4)[8],=AA5JF(5)[8],=AA5NT(5)[8],=AA5TL(3)[6],
+    =AA6DQ(5)[8],=AA6KJ(4)[7],=AA7JV(5)[8],=AA7TJ(4)[7],=AA8R(5)[8],
+    =AA8UL(5)[8],=AA9HQ(5)[8],=AB1MM(4)[7],=AB1U(3)[6],=AB2A(4)[8],
+    =AB3AH(4)[8],=AB3DC(4)[8],=AB3I(4)[8],=AB4B(4)[8],=AB4BA(4)[7],
+    =AB4EJ(4)[8],=AB4IQ(4)[8],=AB4WL(4)[8],=AB4WV(4)[8],=AB5VJ(5)[8],
+    =AB5ZA(4)[6],=AB6GS(4)[7],=AB8RL(5)[8],=AB8YZ(4)[7],=AB9BH(3)[6],
+    =AC0WL(4)[8],=AC1W(4)[8],=AC4G(4)[8],=AC4HI(4)[8],=AC4NK(4)[8],
+    =AC5XK(5)[8],=AC6NT(4)[8],=AC6ZM(4)[8],=AC7AF(4)[7],=AC7GG(5)[8],
+    =AC7P(4)[7],=AC7YT(4)[6],=AC8Y(5)[8],=AC9DX(4)[7],=AC9TO(4)[7],
+    =AD0L(3)[6],=AD1C(4)[7],=AD4DQ(4)[8],=AD4EB(4)[8],=AD4GG(4)[8],
+    =AD4SM(4)[8],=AD4TA(4)[8],=AD5IT(4)[8],=AD6V(5)[8],=AD7CL(4)[7],
+    =AD7JL(5)[8],=AD7KI(4)[7],=AD8J(5)[8],=AE2V(4)[8],=AE4ED(4)[8],
+    =AE4GS(4)[8],=AE4GW(4)[8],=AE4JC(4)[8],=AE4JM(4)[8],=AE4QU(4)[8],
+    =AE5X(5)[8],=AE7AP(4)[6],=AE7EB(5)[8],=AE8K(5)[8],=AF1US(4)[8],
+    =AF4AI(4)[8],=AF4JF(4)[7],=AF4LL(4)[8],=AF4T(4)[8],=AF6G(5)[8],
+    =AF9W(3)[6],=AG4DG(4)[8],=AG4EP(4)[8],=AG4H(4)[8],=AG4P(4)[8],=AG4V(4)[8],
+    =AG4W(4)[8],=AG5B(4)[8],=AG7AE(5)[8],=AG8GT(5)[8],=AG9G(4)[7],=AH0U(3)[6],
+    =AH2O(5)[8],=AH2S(3)[6],=AH6FF(4)[8],=AH6JS(3)[6],=AH6LE(3)[6],
+    =AH6SU(4)[8],=AI4DB(4)[8],=AI4IC(4)[8],=AI5BE(4)[8],=AI5HG(4)[8],
+    =AI6O(4)[7],=AI7FF(4)[7],=AI8L(4)[7],=AI8O(5)[8],=AI8Z(4)[7],=AI9K(4)[7],
+    =AJ0SE(3)[6],=AJ4A(4)[8],=AJ4F(4)[7],=AJ4MP(4)[8],=AJ4SB(4)[8],
+    =AJ6T(4)[8],=AK4NF(4)[8],=AK4QR(4)[8],=AK4R(4)[8],=AK4Z(4)[8],
+    =AK5CT(4)[8],=AK9B(4)[7],=AK9D(3)[6],=AL1VE(3)[6],=AL3X(5)[8],=AL4U(5)[8],
+    =AL5M(4)[7],=AL7CR(3)[6],=AL7RF(3)[6],=AL7RT(4)[6],=AL7T(4)[7],
+    =G8ERJ(5)[8],=K0ACP(4)[8],=K0AU(3)[6],=K0BAK(5)[8],=K0CHA(5)[8],
+    =K0CIE(5)[8],=K0DTJ(3)[6],=K0EJ(4)[8],=K0EMT(4)[8],=K0HNL(5)[8],
+    =K0HT(5)[8],=K0IP(3)[6],=K0KXF(4)[8],=K0LB(5)[8],=K0LUZ(5)[8],=K0NG(4)[8],
+    =K0NW(3)[6],=K0OZ(5)[8],=K0PG(4)[8],=K0PJ(4)[8],=K0PLC(4)[8],=K0RGI(4)[8],
+    =K0RJW(4)[8],=K0RK(5)[8],=K0SM(5)[8],=K0SN(4)[6],=K0TB(5)[8],=K0TF(5)[8],
+    =K0TQ(4)[8],=K0VSH(4)[8],=K0XP(3)[6],=K0ZR(5)[8],=K1AF(4)[7],=K1AUS(4)[7],
+    =K1AY(4)[8],=K1BJC(4)[7],=K1CCN(4)[8],=K1CPT(4)[7],=K1DW(4)[7],
+    =K1EAR(4)[7],=K1GU(4)[8],=K1IEB(4)[7],=K1JD(4)[7],=K1JH(3)[6],=K1KD(4)[7],
+    =K1LEC(4)[7],=K1LT(4)[8],=K1MWH(4)[8],=K1MZ(3)[6],=K1ND(4)[8],=K1RS(3)[6],
+    =K1SP(4)[7],=K1SPD(4)[8],=K1USA(4)[7],=K1VX(4)[8],=K1WTF(4)[7],
+    =K1XT(4)[7],=K2AD(4)[7],=K2BY(4)[7],=K2DP(4)[7],=K2DRH(4)[7],=K2GMY(3)[6],
+    =K2HT(4)[7],=K2KAR(4)[8],=K2KMC(4)[8],=K2KR(4)[7],=K2LLC(4)[8],
+    =K2MMT(3)[6],=K2ORC(4)[7],=K2PM(4)[8],=K2PO(3)[6],=K2RD(3)[6],=K2RP(3)[6],
+    =K2SHN(4)[7],=K2SS(3)[6],=K2SY(4)[8],=K2TKB(4)[7],=K2VL(4)[8],=K2VV(4)[7],
+    =K2YAZ(4)[8],=K3ARC(4)[8],=K3EST(3)[6],=K3FBR(4)[7],=K3GP(4)[8],
+    =K3HTK(4)[8],=K3IE(4)[8],=K3IGA(4)[7],=K3ILC(4)[7],=K3JWI(4)[8],
+    =K3KEK(4)[7],=K3KO(4)[8],=K3NQ(3)[6],=K3PA(4)[7],=K3PS(3)[6],=K3UWY(4)[7],
+    =K3WYC(3)[6],=K3XC(3)[6],=K3YP(4)[8],=K4AB(4)[8],=K4AFE(4)[8],=K4AL(4)[8],
+    =K4AMC(4)[8],=K4AZE(4)[8],=K4BFT(4)[8],=K4BP(4)[8],=K4BTR(4)[8],
+    =K4BWP(4)[8],=K4BX(4)[8],=K4CCT(4)[8],=K4CPO(4)[8],=K4CUP(4)[8],
+    =K4CVD(4)[8],=K4DR(4)[8],=K4DXV(4)[8],=K4DZR(4)[8],=K4EES(4)[8],
+    =K4FN(4)[8],=K4FR(4)[8],=K4FTY(4)[8],=K4FWO(4)[8],=K4HAL(4)[8],
+    =K4HWS(4)[8],=K4HY(4)[8],=K4IDB(4)[8],=K4IDT(4)[8],=K4IE(4)[8],
+    =K4ISV(4)[8],=K4IU(4)[7],=K4JW(4)[8],=K4KCG(4)[8],=K4KO(4)[8],
+    =K4KYN(4)[8],=K4MHR(4)[8],=K4MHW(4)[8],=K4MQM(4)[8],=K4MSU(4)[8],
+    =K4MSW(4)[7],=K4NAX(4)[8],=K4NH(4)[8],=K4OBC(4)[8],=K4OCE(4)[7],
+    =K4PJ(4)[8],=K4RFT(4)[8],=K4RO(4)[8],=K4RST(4)[8],=K4SAF(4)[8],
+    =K4SPO(4)[8],=K4SX(4)[7],=K4TCG(4)[8],=K4TEP(4)[8],=K4TG(4)[8],
+    =K4TIN(4)[8],=K4TMR(4)[8],=K4TO(4)[8],=K4TXJ(4)[8],=K4TZ(4)[8],
+    =K4UI(4)[8],=K4UU(4)[8],=K4UWC(4)[8],=K4VBM(4)[7],=K4VIG(4)[8],
+    =K4WG(4)[8],=K4WI(4)[8],=K4WNY(4)[8],=K4WW(4)[8],=K4XU(3)[6],=K4YJ(4)[8],
+    =K4YUC(4)[8],=K4ZGB(4)[8],=K5ADR(5)[8],=K5AN(3)[6],=K5AUP(5)[8],
+    =K5EEE(5)[8],=K5EK(5)[8],=K5EM(3)[6],=K5FP(4)[8],=K5FZ(4)[8],=K5GDX(4)[8],
+    =K5GM(4)[8],=K5HDU(3)[6],=K5HIP(5)[8],=K5JR(5)[8],=K5JSL(5)[8],
+    =K5KG(5)[8],=K5KIP(5)[8],=K5KMB(3)[6],=K5LD(5)[8],=K5MDX(4)[8],
+    =K5MH(4)[6],=K5ML(3)[6],=K5MO(5)[8],=K5OA(3)[6],=K5OF(5)[8],=K5OLV(4)[8],
+    =K5PN(4)[8],=K5PS(5)[8],=K5RC(3)[6],=K5RR(3)[6],=K5TF(5)[8],=K5TT(3)[6],
+    =K5VG(3)[6],=K5VIP(5)[8],=K5XI(3)[6],=K5XQ(4)[8],=K5YDR(5)[8],=K5YS(4)[8],
+    =K5YVY(4)[8],=K5ZD(4)[8],=K6ACV(4)[7],=K6AER(4)[7],=K6AFW(4)[7],
+    =K6ES(5)[8],=K6FX(4)[7],=K6HLC(5)[8],=K6HU(4)[7],=K6KII(4)[7],
+    =K6LIE(4)[7],=K6LJ(4)[7],=K6LPO(4)[7],=K6RCW(4)[7],=K6RM(5)[8],
+    =K6RSP(4)[7],=K6SK(5)[8],=K6UMO(5)[8],=K6ZB(4)[7],=K6ZZ(4)[8],
+    =K7ABV(4)[6],=K7AP(5)[8],=K7BG(4)[7],=K7CS(4)[8],=K7DWI(4)[7],
+    =K7DZE(4)[8],=K7EFA(4)[7],=K7FB(4)[7],=K7GM(5)[8],=K7IOL(4)[7],
+    =K7JN(5)[8],=K7KAR(4)[7],=K7KMM(3)[7],=K7LU(5)[8],=K7MOA(4)[7],
+    =K7MOE(4)[7],=K7MS(4)[6],=K7MTD(4)[6],=K7NCK(4)[7],=K7OM(5)[8],
+    =K7QA(4)[6],=K7RB(4)[7],=K7SCX(4)[7],=K7SHR(4)[7],=K7SV(5)[8],
+    =K7SWS(4)[6],=K7TD(4)[7],=K7TRT(4)[7],=K7USN(4)[8],=K7UWR(5)[8],
+    =K7VF(4)[7],=K7VU(4)[7],=K7WAX(4)[7],=K7WWR(5)[8],=K7ZKM(4)[7],
+    =K7ZYV(4)[8],=K8AC(5)[8],=K8ARY(5)[8],=K8BVY(3)[6],=K8CN(5)[8],
+    =K8DF(5)[8],=K8FB(3)[6],=K8FC(5)[8],=K8GP(5)[8],=K8HC(5)[8],=K8IA(3)[6],
+    =K8II(5)[8],=K8IY(5)[8],=K8LBQ(5)[8],=K8LF(5)[8],=K8LSB(5)[8],=K8LT(5)[8],
+    =K8MV(5)[8],=K8NS(5)[8],=K8NYG(5)[8],=K8OM(4)[7],=K8OS(4)[7],=K8OZ(4)[7],
+    =K8PT(5)[8],=K8RAR(5)[8],=K8SYH(5)[8],=K8TE(4)[7],=K8TR(3)[6],
+    =K8UGG(5)[8],=K8VAN(5)[8],=K8YC(5)[8],=K8YFM(5)[8],=K9AJC(4)[7],
+    =K9AXT(5)[8],=K9CHP(5)[8],=K9DR(4)[7],=K9DU(4)[7],=K9DY(5)[8],=K9EE(5)[8],
+    =K9EX(3)[6],=K9EZ(5)[8],=K9GMM(5)[8],=K9GWH(5)[8],=K9GWS(5)[8],
+    =K9ILS(4)[7],=K9IVN(4)[7],=K9JF(3)[6],=K9JHQ(4)[7],=K9JM(3)[6],
+    =K9JX(4)[7],=K9JY(5)[8],=K9KA(5)[8],=K9LRD(4)[7],=K9LTX(4)[7],
+    =K9MBQ(5)[8],=K9MK(4)[7],=K9MU(4)[7],=K9MWM(4)[7],=K9NS(4)[7],=K9OM(5)[8],
+    =K9OQ(5)[8],=K9OZ(4)[7],=K9PSM(3)[6],=K9PY(3)[6],=K9QC(4)[7],=K9RG(3)[6],
+    =K9RQ(5)[8],=K9RS(5)[8],=K9RZ(3)[6],=K9SAT(3)[6],=K9TAD(3)[6],=K9VB(5)[8],
+    =K9VIT(3)[6],=K9WA(4)[7],=K9WDW(4)[7],=K9WFX(4)[7],=K9WWW(3)[6],
+    =K9YC(3)[6],=K9ZA(4)[7],=K9ZU(5)[8],=KA0AZS(4)[8],=KA0KVW(5)[8],
+    =KA0S(4)[8],=KA0WAS(4)[8],=KA0WWT(3)[6],=KA1RUE(4)[8],=KA1VRY(4)[8],
+    =KA2MLH(4)[8],=KA3DRR(3)[6],=KA3MTT(4)[8],=KA3NAM(4)[7],=KA4BVG(4)[8],
+    =KA4J(4)[8],=KA4OTB(4)[7],=KA5NDH(4)[8],=KA5USN(5)[8],=KA5VZG(4)[8],
+    =KA5WSS(3)[6],=KA6Y(5)[8],=KA7PNH(4)[7],=KA7Y(4)[7],=KA8HDE(4)[7],
+    =KA8JIL(5)[8],=KA8P(5)[8],=KA8Q(5)[8],=KA8VHF(4)[7],=KA9FOX(4)[7],
+    =KA9MDP(3)[6],=KA9OZP(4)[7],=KA9VVQ(4)[7],=KB0NVR(5)[8],=KB0TTL(4)[8],
+    =KB1V(4)[8],=KB2BRD(4)[7],=KB2FSK(4)[7],=KB3A(4)[8],=KB3HF(4)[7],
+    =KB3KYH(4)[8],=KB4EKK(4)[7],=KB4GRD(4)[8],=KB4IRR(4)[7],=KB4TLH(4)[8],
+    =KB5ZYC(3)[6],=KB6B(4)[7],=KB6NU(4)[8],=KB6OJE(4)[7],=KB6QPI(5)[8],
+    =KB7MLK(4)[7],=KB7PF(4)[8],=KB8DX(5)[8],=KB8ERA(5)[8],=KB8NUF(5)[8],
+    =KB8NXH(5)[8],=KB8PKC(5)[8],=KB8TNU(5)[8],=KB8TRH(5)[8],=KB8UFP(5)[8],
+    =KB8UPO(5)[8],=KB9DFE(4)[7],=KB9ELS(4)[7],=KB9LHT(3)[6],=KB9RUG(4)[7],
+    =KB9S(4)[7],=KB9SJD(4)[7],=KB9TBB(4)[7],=KB9TYC(4)[7],=KC0VKN(4)[8],
+    =KC1BB(3)[6],=KC1EO(3)[6],=KC1NY(4)[7],=KC2LM(4)[7],=KC2RT(3)[6],
+    =KC3MAL(4)[7],=KC3OL(4)[7],=KC3QND(4)[8],=KC3SJ(4)[8],=KC4BB(4)[8],
+    =KC4CR(3)[6],=KC4HW(4)[8],=KC4IR(4)[8],=KC4NJX(4)[8],=KC4RNF(4)[8],
+    =KC4TEO(4)[8],=KC4WQ(4)[8],=KC4ZMB(4)[8],=KC5AAV(4)[8],=KC5RFU(5)[8],
+    =KC5ZAP(5)[8],=KC6ZBE(4)[7],=KC7MDT(4)[7],=KC7QY(4)[7],=KC7TY(4)[7],
+    =KC8J(3)[6],=KC8NFN(4)[7],=KC8OPV(5)[8],=KC9BEX(5)[8],=KC9C(3)[6],
+    =KC9CRM(4)[7],=KC9DGP(4)[7],=KC9EI(3)[6],=KC9GNK(4)[7],=KC9JIK(4)[7],
+    =KC9K(4)[7],=KC9LBO(4)[7],=KC9LC(5)[8],=KC9YTT(4)[7],=KD0EE(4)[8],
+    =KD0LHI(3)[6],=KD2CFD(4)[7],=KD2FSH(3)[6],=KD2KW(4)[7],=KD2RPX(4)[7],
+    =KD4ADC(4)[8],=KD4BLK(4)[8],=KD4BWM(4)[8],=KD4CXE(4)[8],=KD4EE(4)[8],
+    =KD4LT(4)[8],=KD4ULD(4)[8],=KD4ULW(4)[8],=KD5AJC(3)[6],=KD5EJG(4)[8],
+    =KD5UVV(4)[8],=KD5YBE(4)[8],=KD6AF(4)[7],=KD6MCX(5)[8],=KD7MT(4)[7],
+    =KD8HE(5)[8],=KD8TF(5)[8],=KD8YWF(5)[8],=KD9ERP(4)[7],=KD9LTN(4)[7],
+    =KD9MLG(4)[7],=KD9QS(5)[8],=KD9S(4)[7],=KD9ZUN(4)[7],=KE0L(4)[8],
+    =KE0YI(4)[8],=KE1B(3)[6],=KE2VB(3)[6],=KE3K(4)[8],=KE4EW(3)[6],
+    =KE4GOI(4)[8],=KE4KY(4)[8],=KE4MRX(4)[8],=KE4VAM(4)[8],=KE4VQM(4)[8],
+    =KE4WKH(4)[8],=KE4XT(4)[7],=KE5ABB(5)[8],=KE5GY(4)[8],=KE5HDE(5)[8],
+    =KE5NJ(5)[8],=KE6GAE(4)[7],=KE6QEY(5)[8],=KE7HK(4)[7],=KE7LBB(4)[7],
+    =KE7NO(4)[6],=KE7RTB(4)[7],=KE8FT(3)[6],=KE8KMX(5)[8],=KE8NN(3)[6],
+    =KE8WIC(5)[8],=KE8ZZH(5)[8],=KF0CT(4)[8],=KF0IWN(4)[8],=KF4AV(4)[8],
+    =KF4FMQ(4)[8],=KF4L(4)[8],=KF4TY(4)[8],=KF5MU(4)[8],=KF6D(5)[8],
+    =KF6HDJ(5)[8],=KF6HI(4)[8],=KF7EB(4)[7],=KF7MD(4)[7],=KF7YED(4)[6],
+    =KF7Z(4)[7],=KF8EYE(5)[8],=KF8N(5)[8],=KF9LI(4)[7],=KF9MT(4)[7],
+    =KG0AF(5)[8],=KG2MD(4)[8],=KG4BIG(4)[8],=KG4C(4)[8],=KG4STL(4)[8],
+    =KG5EG(4)[8],=KG5SSB(4)[8],=KG5TA(5)[8],=KG7SPL(4)[6],=KG7VQ(4)[6],
+    =KG8AI(5)[8],=KG9JF(4)[7],=KH2AR(4)[7],=KH2BR(3)[6],=KH2GM(4)[8],
     =KH2PM(5)[8],=KH2SR(3)[6],=KH2TJ(3)[6],=KH6CT(5)[8],=KH6GK(3)[6],
-    =KH6HU(3)[6],=KH6JRB(3)[6],=KH6M(5)[8],=KH6ND(3)[6],=KH6VM(3)[6],
-    =KH7DA/4(5)[8],=KH7X(3)[6],=KH7XS/4(5)[8],=KI0E(3)[6],=KI0EB(4)[8],
-    =KI4EZC(4)[8],=KI4JFX(4)[7],=KI4KWR(4)[8],=KI4PHE(4)[8],=KI5HVD(4)[8],
-    =KI5UXN(4)[8],=KI5VNB(4)[8],=KI5ZQZ(4)[8],=KI6DY(4)[8],=KI6HQT(4)[7],
-    =KI6KGC(4)[7],=KI6QDH(4)[7],=KI6T(5)[8],=KI7ID(4)[7],=KI7LPT(4)[6],
-    =KI7MJU(4)[7],=KI7WX(5)[8],=KI8GM(5)[8],=KI8I(5)[8],=KJ4AOM(4)[8],
-    =KJ4BIX(4)[8],=KJ4JPV(4)[8],=KJ4KVC(4)[8],=KJ4LTA(4)[8],=KJ4M(4)[8],
-    =KJ4MES(4)[8],=KJ4ND(4)[8],=KJ4OOR(4)[8],=KJ4QIS(4)[7],=KJ4UGO(4)[8],
-    =KJ4YLR(4)[8],=KJ5BIN(5)[8],=KJ5JAU(3)[6],=KJ6DQ(4)[7],=KJ6GHN(5)[8],
-    =KJ6SVE(4)[8],=KJ6XC(4)[8],=KJ6YXI(4)[8],=KJ9C(4)[6],=KJ9D(5)[8],
-    =KK0L(4)[8],=KK0NIG(3)[6],=KK2A(4)[8],=KK4ADQ(3)[6],=KK4JW(4)[8],
-    =KK4NAW(4)[7],=KK4OMJ(4)[8],=KK4OVW(4)[8],=KK4XA(4)[8],=KK5OQ(4)[8],
-    =KK6L(4)[8],=KK6MC(4)[7],=KK6OKU(4)[8],=KK6SPK(4)[8],=KK7BWQ(5)[8],
-    =KK7CJV(4)[6],=KK7LRD(4)[7],=KK7TZP(4)[7],=KK7VXK(4)[7],=KK8C(4)[7],
-    =KK9A(5)[8],=KK9MHZ(3)[6],=KK9O(5)[8],=KL0D(5)[8],=KL0S(5)[8],
-    =KL0SS(5)[8],=KL1A(4)[7],=KL1LF(5)[8],=KL2A/7(3)[6],=KL2YE(4)[8],
-    =KL3KZ(4)[7],=KL4QZ(4)[7],=KL5MM(4)[7],=KL5NL(4)[7],=KL7AF(4)[8],
-    =KL7DJ(3)[6],=KL7FDQ(3)[6],=KL7HDS(3)[6],=KL7HDS/6(3)[6],=KL7HQR(3)[6],
-    =KL7IKV(3)[6],=KL7MJ/4(5)[8],=KL7NL(5)[8],=KL7NL/4(5)[8],=KL7NW(4)[7],
-    =KL7OF(3)[6],=KL7OF/7(3)[6],=KL7QW(4)[7],=KL7YK(4)[7],=KM1Z(4)[8],
-    =KM4CH(4)[8],=KM4DR(4)[7],=KM4FO(4)[8],=KM4FOC(4)[8],=KM4HQE(4)[8],
-    =KM4IYW(4)[8],=KM4JAD(4)[8],=KM4RO(4)[8],=KM4RT(4)[8],=KM5AT(5)[8],
-    =KM5E(5)[8],=KM6UH(5)[8],=KM7AFF(5)[8],=KM7AXV(4)[7],=KM7CT(5)[8],
-    =KM7ENF(4)[7],=KM7SAD(5)[8],=KM7W(4)[6],=KM8L(5)[8],=KM9R(3)[6],
-    =KN0A(5)[8],=KN0BLE(5)[8],=KN0W(3)[6],=KN1MT(4)[8],=KN4A(4)[8],
-    =KN4AL(4)[8],=KN4CG(4)[8],=KN4CNU(4)[8],=KN4DUA(4)[8],=KN4IWO(4)[8],
-    =KN4IXT(4)[8],=KN4JGH(4)[8],=KN4LIU(4)[8],=KN4OK(4)[8],=KN4PHS(4)[8],
-    =KN4RD(4)[7],=KN4Y(4)[8],=KN4YAQ(4)[8],=KN6BU(5)[8],=KN6RO(5)[8],
-    =KN6X(4)[8],=KN8U(5)[8],=KN9K(3)[6],=KO1H(3)[6],=KO1Z(4)[7],=KO2Y(4)[7],
-    =KO4AWC(4)[8],=KO4CAA(4)[7],=KO4DCD(4)[8],=KO4DWB(4)[8],=KO4EVC(4)[8],
-    =KO4FSZ(4)[8],=KO4FX(4)[8],=KO4HPC(4)[8],=KO4IDC(4)[8],=KO4LFZ(4)[8],
-    =KO4MAO(4)[8],=KO4OL(4)[8],=KO4PZX(4)[8],=KO4TFE(4)[8],=KO4TUP(4)[8],
-    =KO4UFD(4)[8],=KO4UOJ(4)[8],=KO4VJN(4)[8],=KO4XJ(4)[8],=KO4YIN(4)[7],
-    =KO4Z(4)[8],=KO6BEN(5)[8],=KO8SCA(5)[8],=KO8V(5)[8],=KO9V(4)[7],
-    =KP2BH(5)[8],=KP2BH/4(5)[8],=KP2X(4)[7],=KP2XX(4)[7],=KP3J(5)[8],
-    =KP3U(5)[8],=KP4EOP(4)[7],=KP4MD(3)[6],=KP4PW(5)[8],=KP4WW(5)[8],
-    =KQ0J(5)[8],=KQ4AHO(4)[8],=KQ4DUX(4)[8],=KQ4ETC(4)[8],=KQ4FIP(4)[8],
-    =KQ4FWP(4)[8],=KQ4HNN(4)[8],=KQ4JEQ(4)[8],=KQ4MYC(4)[8],=KQ4NOM(4)[8],
-    =KQ4SMI(4)[8],=KQ4SPR(4)[8],=KQ4TPD(4)[8],=KQ4TTY(4)[8],=KQ4UJG(4)[8],
-    =KQ4VNJ(4)[8],=KQ4VPZ(4)[8],=KQ4VSG(4)[8],=KQ4VT(4)[8],=KQ4VVQ(4)[8],
-    =KQ4VYQ(4)[8],=KQ4WAY(4)[8],=KQ4YOL(4)[8],=KQ4ZIP(4)[8],=KQ9J(4)[7],
-    =KR2E(3)[6],=KR3PS(4)[8],=KR4ABR(4)[8],=KR4AUX(4)[8],=KR4BEL(4)[8],
-    =KR4DDW(4)[8],=KR4DFW(4)[8],=KR4EE(4)[8],=KR4EEG(4)[8],=KR4F(4)[8],
-    =KR4FQG(4)[8],=KR4HIE(4)[8],=KR4HPQ(4)[8],=KR4IDJ(4)[8],=KR4KCP(4)[8],
-    =KR5X(5)[8],=KR7C(4)[7],=KS0T(3)[6],=KS3CKC(4)[7],=KS4L(4)[8],
-    =KS4NL(4)[8],=KS4VOL(4)[8],=KS4X(4)[8],=KS5A(3)[6],=KS7T(4)[6],
-    =KS9A(4)[7],=KT0P(4)[6],=KT0V(4)[8],=KT1I(3)[6],=KT2R(4)[7],=KT3M(4)[7],
-    =KT3R(4)[7],=KT3X(4)[7],=KT4O(4)[8],=KT4RH(4)[8],=KT4XA(4)[8],
-    =KT6D(5)[8],=KT9T(4)[7],=KT9X(3)[6],=KU0D(5)[8],=KU0W(3)[6],=KU1CW(3)[6],
-    =KU4A(4)[8],=KU4UK(4)[8],=KU8E(5)[8],=KU8V(5)[8],=KV0K(5)[8],=KV1E(4)[7],
-    =KV1I(4)[7],=KV2M(4)[7],=KV3T(4)[8],=KV4T(4)[8],=KV8S(4)[7],=KW0A(5)[8],
-    =KW4J(4)[8],=KW4LU(4)[8],=KW4OV(4)[8],=KW4SW(4)[8],=KW4YA(4)[8],
-    =KW7D(4)[7],=KW7EET(4)[7],=KW7Q(4)[7],=KW9A(4)[7],=KX2P(4)[7],
-    =KX3H(4)[8],=KX4AV(4)[8],=KX4BI(4)[8],=KX4X(4)[8],=KY0Q(4)[8],
-    =KY0W(3)[6],=KY2AME(4)[8],=KY4DMD(4)[8],=KY4G(4)[8],=KY4HV(4)[8],
-    =KY4KD(4)[8],=KY4KY(4)[8],=KY4NA(4)[8],=KY4WW(4)[8],=KY4XX(4)[8],
-    =KY6AA(4)[8],=KZ1W(3)[6],=KZ2T(4)[7],=KZ2V(3)[6],=KZ4BE(4)[8],
-    =KZ4G(4)[8],=KZ4KG(4)[8],=KZ4ML(4)[8],=KZ4WJ(4)[8],=KZ5DX(4)[8],
-    =KZ5ED(5)[8],=KZ7A(4)[7],=KZ7Y(5)[8],=KZ9O(4)[7],=KZ9V(4)[7],
-    =N0CVP(3)[6],=N0DIM(5)[8],=N0DQD(5)[8],=N0EUV(5)[8],=N0FUC(4)[8],
-    =N0FW(4)[8],=N0GAF(4)[8],=N0GST(4)[8],=N0HF(5)[8],=N0KKJ(4)[8],
-    =N0KRE(3)[6],=N0KWA(4)[8],=N0MH(4)[8],=N0MNY(5)[8],=N0OEP(5)[8],
-    =N0OJ(5)[8],=N0QQ(5)[8],=N0SMX(5)[8],=N0VD(3)[6],=N0VRS(4)[8],
-    =N0WOP(4)[8],=N0XMD(4)[8],=N0YFI(5)[8],=N0YO(5)[8],=N0YY(5)[8],
-    =N1ADM(3)[6],=N1AL(3)[6],=N1AV(3)[6],=N1CC(3)[6],=N1CCC(4)[7],
-    =N1CLC(3)[6],=N1DVM(4)[7],=N1EU(3)[6],=N1JM(3)[6],=N1KEZ(3)[6],
-    =N1KW(4)[8],=N1NYT(4)[6],=N1OKL(4)[8],=N1RIP(4)[8],=N1RU(4)[8],
-    =N1SLO(3)[6],=N1WQ(4)[7],=N1XK(4)[7],=N1XS(4)[7],=N2BJ(4)[8],=N2CB(4)[8],
-    =N2CJN(3)[6],=N2FSM(4)[8],=N2GG(4)[7],=N2HC(3)[6],=N2HTE(4)[8],
-    =N2IC(4)[7],=N2JF(4)[8],=N2JNR(3)[6],=N2NS(3)[6],=N2RRA(4)[7],
-    =N2SRK(4)[7],=N2UN(3)[6],=N2UR(4)[7],=N2VW(4)[7],=N2WLG(3)[6],
-    =N2WN(4)[8],=N3AIU(3)[6],=N3AWS(4)[8],=N3BB(4)[7],=N3BBQ(4)[7],
-    =N3BEN(3)[6],=N3BUO(4)[7],=N3CI(4)[7],=N3CMI(4)[7],=N3CO(4)[8],
-    =N3DEB(3)[6],=N3EG(3)[6],=N3EU(4)[8],=N3FAA(3)[6],=N3HE(4)[8],
-    =N3KA(3)[6],=N3KCJ(4)[8],=N3OSI(3)[6],=N3QQ(3)[6],=N3RA(4)[8],
-    =N3RC(3)[6],=N3RCB(4)[8],=N3UUS(4)[8],=N3ZZ(4)[7],=N4AB(4)[8],
-    =N4ARO(4)[8],=N4ART(4)[8],=N4AU(4)[8],=N4BAA(4)[8],=N4BCD(4)[8],
-    =N4BCJ(4)[7],=N4CC(3)[6],=N4CIO(4)[8],=N4CSV(4)[8],=N4DBR(4)[8],
-    =N4DBY(4)[8],=N4DD(4)[8],=N4DLA(3)[6],=N4DTF(4)[8],=N4DW(4)[8],
-    =N4DXN(4)[8],=N4EL(4)[8],=N4ETH(3)[6],=N4FUR(4)[7],=N4FZ(4)[8],
-    =N4GK(4)[8],=N4GO(4)[8],=N4HAI(4)[8],=N4HID(4)[8],=N4IDH(4)[8],
-    =N4IN(4)[8],=N4JDB(4)[8],=N4JEH(3)[6],=N4JF(4)[8],=N4JKO(4)[8],
-    =N4JN(4)[8],=N4JQQ(4)[8],=N4JR(4)[8],=N4JRG(4)[8],=N4KC(4)[8],
-    =N4KGL(4)[8],=N4KGY(3)[6],=N4KH(4)[8],=N4KZ(4)[8],=N4KZS(4)[8],
-    =N4LJT(4)[8],=N4LR(4)[8],=N4LS(4)[8],=N4LSJ(4)[8],=N4MCC(4)[8],
-    =N4MIK(4)[8],=N4MRM(4)[8],=N4MTE(4)[8],=N4NA(4)[8],=N4NM(4)[8],
-    =N4NP(4)[8],=N4NT(4)[8],=N4NVG(4)[7],=N4OGW(4)[8],=N4OPI(4)[8],
-    =N4PX(4)[8],=N4QS(4)[8],=N4QWZ(4)[8],=N4ROA(4)[8],=N4RRR(4)[8],
-    =N4SCP(4)[8],=N4SS(4)[8],=N4SV(4)[8],=N4TFN(4)[8],=N4TY(4)[8],
-    =N4TZ(4)[8],=N4UC(4)[8],=N4UL(4)[8],=N4UW(4)[8],=N4VI(4)[7],=N4VN(4)[8],
-    =N4VV(3)[6],=N4WE(4)[8],=N4XH(4)[8],=N4XR(4)[7],=N4XTT(4)[8],
-    =N4YHC(4)[8],=N4ZZ(4)[8],=N5BF(3)[6],=N5BLM(4)[8],=N5BLY(4)[8],
-    =N5BNO(5)[8],=N5BO(5)[8],=N5CBP(5)[8],=N5CQ(5)[8],=N5CR(3)[6],
-    =N5CW(4)[8],=N5DX(5)[8],=N5EP(4)[8],=N5FTY(4)[8],=N5GF(5)[8],=N5GI(5)[8],
-    =N5GNA(5)[8],=N5HC(5)[8],=N5IE(4)[8],=N5JED(4)[8],=N5JEY(5)[8],
-    =N5KO(3)[6],=N5LZ(3)[6],=N5MCP(4)[8],=N5PA(4)[8],=N5PO(3)[7],=N5PU(4)[8],
-    =N5PYY(5)[8],=N5RP(4)[8],=N5SA(4)[8],=N5SMQ(5)[8],=N5TB(5)[8],
-    =N5TOO(5)[8],=N5UE(4)[8],=N5VGK(4)[8],=N5VJX(4)[8],=N5VX(5)[8],
-    =N5WCS(4)[8],=N5WR(3)[6],=N5YJZ(3)[6],=N5YT(4)[8],=N5ZO(3)[6],
-    =N6AQ(4)[8],=N6AR(5)[8],=N6BM(5)[8],=N6DW(5)[8],=N6EE(5)[8],=N6ENO(5)[8],
-    =N6FS(4)[8],=N6GQ(4)[7],=N6HEW(4)[7],=N6IGV(4)[7],=N6JRL(4)[8],
-    =N6JS(5)[8],=N6MA(4)[8],=N6NT(5)[8],=N6PPP(5)[8],=N6RH(4)[7],
-    =N6RSH(4)[7],=N6TW(5)[8],=N6US(4)[7],=N6WHV(4)[7],=N6YMM(5)[8],
-    =N6ZFO(5)[8],=N7AGP(4)[6],=N7BD(4)[7],=N7DR(4)[7],=N7EMG(4)[7],
-    =N7FF(4)[7],=N7FUL(4)[7],=N7GVV(4)[8],=N7IV(4)[7],=N7KA(4)[7],
-    =N7KDT(4)[8],=N7MQ(4)[7],=N7MZW(4)[7],=N7NG(4)[7],=N7PMS(4)[6],
-    =N7PVW(4)[8],=N7QAX(4)[7],=N7QJP(4)[7],=N7QS(4)[6],=N7SE(4)[7],
-    =N7US(4)[8],=N7VR(4)[7],=N7WFK(4)[7],=N7WY(4)[7],=N7YA(5)[8],
-    =N7YDH(4)[7],=N7ZG(5)[8],=N7ZZ(4)[8],=N8AAY(5)[8],=N8BM(4)[7],
-    =N8CL(5)[8],=N8CQD(5)[8],=N8DAV(3)[6],=N8ELA(3)[6],=N8GB(5)[8],
-    =N8GU(5)[8],=N8HM(5)[8],=N8II(5)[8],=N8IK(5)[8],=N8IVN(5)[8],
-    =N8JAA(5)[8],=N8JAX(5)[8],=N8JOE(3)[6],=N8KH(5)[8],=N8MD(4)[7],
-    =N8MXL(4)[7],=N8NA(5)[8],=N8NN(5)[8],=N8OO(4)[7],=N8OZY(5)[8],
-    =N8PR(5)[8],=N8QOT(5)[8],=N8RA(5)[8],=N8RF(5)[8],=N8RR(5)[8],
-    =N8SEW(4)[7],=N8SHL(5)[8],=N8SLT(5)[8],=N8UM(3)[6],=N8UOA(5)[8],
-    =N8URE(5)[8],=N8VCL(4)[7],=N8VU(5)[8],=N8WRL(5)[8],=N8WXQ(5)[8],
-    =N8XX(5)[8],=N8ZR(5)[8],=N9ADG(3)[6],=N9ARX(4)[7],=N9ATF(4)[7],
-    =N9BD(3)[6],=N9BSO(4)[7],=N9CD(4)[7],=N9CIQ(4)[7],=N9CNF(4)[7],
-    =N9DK(3)[6],=N9EA(4)[7],=N9EAT(4)[7],=N9FDE(4)[7],=N9GB(4)[7],
-    =N9HDE(4)[7],=N9ISN(4)[7],=N9JF(4)[7],=N9JYJ(4)[7],=N9MM(4)[7],
-    =N9MS(5)[8],=N9MTG(5)[8],=N9MXI(5)[8],=N9NA(3)[6],=N9NB(5)[8],
-    =N9NC(5)[8],=N9NFT(5)[8],=N9NM(4)[7],=N9OF(4)[7],=N9OU(5)[8],
-    =N9PGG(5)[8],=N9PQJ(5)[8],=N9QY(4)[7],=N9RV(4)[6],=N9SB(4)[7],
-    =N9TTX(4)[7],=N9TX(4)[7],=N9UY(5)[8],=N9VPV(4)[7],=N9ZW(4)[7],
-    =NA1KW(4)[7],=NA1LZ(4)[8],=NA2CC(3)[6],=NA2U(3)[6],=NA4A(4)[8],
-    =NA4AU(4)[8],=NA4C(4)[8],=NA4DX(4)[7],=NA4M(4)[7],=NA4MM(4)[8],
-    =NA4W(4)[8],=NA5DX(4)[8],=NA5NN(4)[8],=NA7L(5)[8],=NA9J(5)[8],
-    =NA9RB(4)[7],=NB0O(3)[6],=NB1T(4)[7],=NB3C(4)[7],=NB4M(4)[8],=NB5E(5)[8],
-    =NC0O(3)[6],=NC6K(4)[7],=NC8N(5)[8],=ND0L(4)[8],=ND2T(3)[6],=ND3N(4)[8],
-    =ND4U(4)[8],=ND4X(4)[8],=ND4Y(4)[8],=ND7J(5)[8],=ND8L(5)[8],=ND8N(3)[6],
-    =ND9M(5)[8],=NE1LA(3)[6],=NE2I(4)[7],=NE4AA(4)[8],=NE4M(4)[8],
-    =NE4TN(4)[8],=NE5BO(4)[8],=NE5W(4)[8],=NE7DX(3)[7],=NE8P(5)[8],
-    =NE9U(4)[7],=NF1R(3)[6],=NF4J(4)[8],=NF5KF(5)[8],=NF6P(5)[8],=NF7D(4)[8],
-    =NG2G(3)[6],=NG2S(4)[8],=NG3Q(4)[8],=NG4V(4)[8],=NG6X(4)[6],=NG7A(4)[7],
-    =NG7IL(4)[7],=NG9B(4)[7],=NG9T(5)[8],=NH6L(4)[7],=NH6PK(4)[7],
-    =NH6T(4)[8],=NH6Z(3)[6],=NH7A(3)[6],=NH7C(5)[8],=NH7CY(4)[7],
-    =NH7TV(5)[8],=NH8S(4)[8],=NI0C(3)[6],=NI2M(4)[7],=NI5L(3)[7],=NI7R(5)[8],
-    =NJ0U(4)[8],=NJ4P(4)[8],=NJ8G(3)[6],=NJ8J(5)[8],=NJ8M(4)[7],=NK3L(3)[6],
-    =NK4I(4)[8],=NK4P(4)[8],=NK7U(5)[8],=NK9I(3)[6],=NL7CO(4)[7],
-    =NL7CQ(4)[7],=NL7D(3)[6],=NL7WA(5)[8],=NL7XM(5)[8],=NL7XM/B(5)[8],
-    =NL7XT(4)[8],=NM4M(4)[7],=NM7W(4)[7],=NN3U(3)[6],=NN4DX(4)[8],
-    =NN4MM(4)[8],=NN4NT(4)[8],=NN4SA(4)[8],=NN4US(4)[8],=NN5O(4)[8],
-    =NN5SS(4)[8],=NN6TT(4)[8],=NN7A(4)[7],=NN7CW(5)[8],=NN7V(4)[7],
-    =NN9DD(5)[8],=NO2D(4)[7],=NO2R(4)[8],=NO3OO(4)[7],=NO9E(5)[8],
-    =NP2GG(5)[8],=NP3FB(4)[8],=NP3K(5)[8],=NP3XP(4)[7],=NP4IW(3)[6],
-    =NP4Z/2(5)[8],=NQ4U(4)[8],=NQ4Y(4)[8],=NQ6N(4)[8],=NQ8C(5)[8],
-    =NR4L(4)[8],=NR5NN(3)[6],=NR5W(3)[6],=NR7DX(4)[6],=NR7E(4)[6],
-    =NR8Z(5)[8],=NR9Q(4)[7],=NS0I(5)[8],=NS2X(4)[8],=NS3Q(3)[6],=NS4X(4)[8],
-    =NT0K(5)[8],=NT3S(3)[6],=NT4H(3)[6],=NT4J(4)[8],=NT4TN(4)[7],=NT4W(4)[8],
-    =NU0L(3)[6],=NU4B(4)[8],=NU4N(4)[8],=NV4B(4)[8],=NV4G(4)[8],=NV9L(5)[8],
-    =NW8U(5)[8],=NX1P(3)[6],=NX7W(4)[6],=NX9T(5)[8],=NY1V(4)[8],=NY4JB(4)[8],
-    =NY5E(5)[8],=NY6DX(5)[8],=NY9H(5)[8],=NZ2S(3)[6],=NZ6T(5)[8],=NZ7Q(4)[7],
-    =NZ9Y(4)[7],=W0AG(4)[8],=W0AH(4)[8],=W0AO(3)[6],=W0BF(3)[6],=W0CGC(4)[8],
-    =W0FLZ(3)[6],=W0GG(3)[6],=W0JAY(5)[8],=W0JX(4)[8],=W0LL(5)[8],
-    =W0LV(3)[6],=W0MHK(5)[8],=W0NF(3)[6],=W0ODS(4)[8],=W0OIT(3)[6],
-    =W0PV(5)[8],=W0RHX(4)[8],=W0RIC(3)[6],=W0RSJ(5)[8],=W0RXC(4)[8],
-    =W0SK(4)[8],=W0YK(3)[6],=W1AW/0CO(4)[7],=W1AW/0IA(4)[7],=W1AW/0KS(4)[7],
-    =W1AW/0MN(4)[7],=W1AW/0MO(4)[7],=W1AW/0ND(4)[7],=W1AW/0NE(4)[7],
-    =W1AW/0SD(4)[7],=W1AW/1CT(5)[8],=W1AW/1MA(5)[8],=W1AW/1ME(5)[8],
-    =W1AW/1NH(5)[8],=W1AW/1RI(5)[8],=W1AW/1VT(5)[8],=W1AW/2NJ(5)[8],
-    =W1AW/2NY(5)[8],=W1AW/3DE(5)[8],=W1AW/3MD(5)[8],=W1AW/3PA(5)[8],
-    =W1AW/4AL(4)[8],=W1AW/4FL(5)[8],=W1AW/4GA(5)[8],=W1AW/4KY(4)[8],
-    =W1AW/4NC(5)[8],=W1AW/4SC(5)[8],=W1AW/4TN(4)[8],=W1AW/4VA(5)[8],
-    =W1AW/5AR(4)[7],=W1AW/5LA(4)[7],=W1AW/5MS(4)[7],=W1AW/5NM(4)[7],
-    =W1AW/5OK(4)[7],=W1AW/5TX(4)[7],=W1AW/7AZ(3)[6],=W1AW/7ID(3)[6],
-    =W1AW/7MT(4)[7],=W1AW/7NV(3)[6],=W1AW/7OR(3)[6],=W1AW/7UT(3)[6],
-    =W1AW/7WA(3)[6],=W1AW/7WY(4)[7],=W1AW/8MI(4)[8],=W1AW/8OH(4)[8],
-    =W1AW/8WV(5)[8],=W1AW/9IL(4)[8],=W1AW/9IN(4)[8],=W1AW/9WI(4)[8],
-    =W1BBT(4)[7],=W1CHL(4)[8],=W1CR(4)[7],=W1DGL(3)[6],=W1EG(4)[8],
-    =W1ESE(3)[6],=W1FU(4)[7],=W1GKT(4)[8],=W1HRB(4)[8],=W1IG(4)[8],
-    =W1JCW(4)[7],=W1LTC(4)[8],=W1MJC(4)[8],=W1NA(4)[7],=W1NN(4)[8],
-    =W1NV(4)[7],=W1PAA(3)[6],=W1PD(4)[8],=W1PR(3)[6],=W1QC(4)[8],=W1RH(3)[6],
-    =W1SAV(3)[6],=W1SRD(3)[6],=W1TM(4)[7],=W1WSF(4)[8],=W1YY(3)[6],
-    =W1ZD(3)[6],=W2AA(3)[6],=W2ACY(4)[7],=W2AX(4)[7],=W2BJN(4)[8],
-    =W2CO(4)[7],=W2DB(4)[7],=W2DON(3)[6],=W2GS(4)[7],=W2HZ(3)[6],=W2IY(4)[7],
-    =W2KGO(4)[7],=W2NQ(3)[6],=W2OO(3)[6],=W2SA(4)[7],=W2SKI(4)[7],
+    =KH6M(5)[8],=KH6ND(3)[6],=KH6VM(3)[6],=KH7DA/4(5)[8],=KH7X(3)[6],
+    =KI0EB(4)[8],=KI4EZC(4)[8],=KI4JFX(4)[7],=KI4KWR(4)[8],=KI4PHE(4)[8],
+    =KI4RKM(4)[8],=KI5HVD(4)[8],=KI5VNB(4)[8],=KI6DY(4)[8],=KI6KGC(4)[7],
+    =KI6QDH(4)[7],=KI7ID(4)[7],=KI7WX(5)[8],=KI8GM(5)[8],=KJ4AOM(4)[8],
+    =KJ4DVR(4)[8],=KJ4JPV(4)[8],=KJ4KVC(4)[8],=KJ4M(4)[8],=KJ4ND(4)[8],
+    =KJ4QIS(4)[7],=KJ4UGO(4)[8],=KJ4YLR(4)[8],=KJ6DQ(4)[7],=KJ6SVE(4)[8],
+    =KJ6XC(4)[8],=KJ6YXI(4)[8],=KJ9C(4)[6],=KK0L(4)[8],=KK1J(3)[6],
+    =KK2A(4)[8],=KK2TT(4)[7],=KK4ADQ(3)[6],=KK4EM(4)[8],=KK4NAW(4)[7],
+    =KK4OVW(4)[8],=KK4PC(4)[8],=KK4XA(4)[8],=KK5OQ(4)[8],=KK6MC(4)[7],
+    =KK6OKU(4)[8],=KK7BWQ(5)[8],=KK7TZP(4)[7],=KK7VXK(4)[7],=KK8C(4)[7],
+    =KK9A(5)[8],=KK9N(4)[7],=KL0S(5)[8],=KL0SS(5)[8],=KL2YE(4)[8],
+    =KL3KZ(4)[7],=KL4QZ(4)[7],=KL7DJ(3)[6],=KL7FDQ(3)[6],=KL7HQR(3)[6],
+    =KL7IKV(3)[6],=KL7KWA(3)[6],=KL7NL(5)[8],=KL7NW(4)[7],=KL7OF(3)[6],
+    =KL7QW(4)[7],=KL7Y(5)[8],=KL7YK(4)[7],=KM1Z(4)[8],=KM4CH(4)[8],
+    =KM4CRB(4)[8],=KM4DR(4)[7],=KM4ECH(4)[8],=KM4FO(4)[8],=KM4FOC(4)[8],
+    =KM4HQE(4)[8],=KM4IYW(4)[8],=KM4JAD(4)[8],=KM4RO(4)[8],=KM4VI(4)[8],
+    =KM5AT(5)[8],=KM5E(5)[8],=KM5WX(4)[8],=KM6UH(5)[8],=KM6VRX(5)[8],
+    =KM7AFF(5)[8],=KM7CT(5)[8],=KM7SAD(5)[8],=KM7W(4)[6],=KM8L(5)[8],
+    =KM9R(3)[6],=KN0A(5)[8],=KN0S(5)[8],=KN1MT(4)[8],=KN4A(4)[8],=KN4AL(4)[8],
+    =KN4DUA(4)[8],=KN4JGH(4)[8],=KN4LIU(4)[8],=KN4OK(4)[8],=KN4PHS(4)[8],
+    =KN4RD(4)[7],=KN4ULT(4)[7],=KN4WPR(4)[8],=KN6BU(5)[8],=KN9K(3)[6],
+    =KO1H(3)[6],=KO1Z(4)[7],=KO4DDG(4)[8],=KO4DWB(4)[8],=KO4EVC(4)[8],
+    =KO4FX(4)[8],=KO4IDC(4)[8],=KO4LFZ(4)[8],=KO4O(4)[8],=KO4OL(4)[8],
+    =KO4OSL(4)[8],=KO4PZX(4)[8],=KO4TFE(4)[8],=KO4TNK(4)[8],=KO4TUP(4)[8],
+    =KO4UFD(4)[8],=KO4UOJ(4)[8],=KO4VJN(4)[8],=KO4VPW(4)[8],=KO4XJ(4)[8],
+    =KO4Z(4)[8],=KO7G(5)[8],=KO8SCA(5)[8],=KO8V(5)[8],=KO9V(4)[7],
+    =KP2BH(5)[8],=KP2X(4)[7],=KP3U(5)[8],=KP4CTO(4)[8],=KP4EOP(4)[7],
+    =KP4PW(5)[8],=KP4WW(5)[8],=KQ0J(5)[8],=KQ2X(3)[6],=KQ4AHO(4)[8],
+    =KQ4E(4)[8],=KQ4FBF(4)[8],=KQ4FIP(4)[8],=KQ4GAH(4)[8],=KQ4HZK(4)[8],
+    =KQ4JEQ(4)[8],=KQ4MYC(4)[8],=KQ4NOM(4)[8],=KQ4RLN(4)[8],=KQ4SMI(4)[8],
+    =KQ4SRE(4)[8],=KQ4TPD(4)[8],=KQ4UJG(4)[8],=KQ4VET(4)[8],=KQ4VPZ(4)[8],
+    =KQ4YEX(4)[8],=KQ6KC(4)[8],=KQ6NT(5)[8],=KQ9J(4)[7],=KR4AUX(4)[8],
+    =KR4EE(4)[8],=KR4F(4)[8],=KR4FQG(4)[8],=KR5X(5)[8],=KS4L(4)[8],
+    =KS4NL(4)[8],=KS4V(4)[8],=KS4X(4)[8],=KS4XU(4)[7],=KS4YT(4)[8],
+    =KS7T(4)[6],=KS7X(5)[8],=KS9A(4)[7],=KT0P(4)[6],=KT0V(4)[8],=KT3M(4)[7],
+    =KT3R(4)[7],=KT3X(4)[7],=KT4AC(4)[8],=KT4E(4)[8],=KT4O(4)[8],=KT4RH(4)[8],
+    =KT4XA(4)[8],=KT4XL(4)[8],=KT5LA(3)[6],=KT6D(5)[8],=KT9T(4)[7],
+    =KU4A(4)[8],=KU4UK(4)[8],=KU8E(5)[8],=KU8V(5)[8],=KV1I(4)[7],=KV3T(4)[8],
+    =KV4AC(4)[8],=KV4E(4)[8],=KV4T(4)[8],=KW0A(5)[8],=KW0V(4)[8],=KW4J(4)[8],
+    =KW4LU(4)[8],=KW4OV(4)[8],=KW4YA(4)[8],=KW7EET(4)[7],=KW7Q(4)[7],
+    =KW9A(4)[7],=KX2P(4)[7],=KX3H(4)[8],=KX3Y(4)[8],=KX4AV(4)[8],=KX4X(4)[8],
+    =KY0Q(4)[8],=KY0W(3)[6],=KY3G(4)[8],=KY4AR(4)[8],=KY4BG(4)[8],
+    =KY4BP(4)[8],=KY4DMD(4)[8],=KY4G(4)[8],=KY4HS(4)[8],=KY4HV(4)[8],
+    =KY4KY(4)[8],=KY4NA(4)[8],=KY4REX(4)[8],=KY4X(4)[8],=KY6AA(4)[8],
+    =KZ1W(3)[6],=KZ2T(4)[7],=KZ2V(3)[6],=KZ4BE(4)[8],=KZ4IT(4)[8],
+    =KZ4KG(4)[8],=KZ5DX(4)[8],=KZ5ED(5)[8],=KZ7Y(5)[8],=KZ9V(4)[7],
+    =N0CK(5)[8],=N0DQD(5)[8],=N0FUC(4)[8],=N0FW(4)[8],=N0IMJ(4)[8],
+    =N0KRE(3)[6],=N0KWA(4)[8],=N0MNY(5)[8],=N0OEP(5)[8],=N0OJ(5)[8],
+    =N0QQ(5)[8],=N0RR(3)[6],=N0SMX(5)[8],=N0VQE(5)[8],=N0VRS(4)[8],
+    =N0WOP(4)[8],=N0XMD(4)[8],=N0YFI(5)[8],=N0YY(5)[8],=N1CCC(4)[7],
+    =N1CFO(4)[7],=N1CLC(3)[6],=N1JM(3)[6],=N1KW(4)[8],=N1OG(4)[7],
+    =N1OKL(4)[8],=N1RIP(4)[8],=N1RKB(4)[8],=N1ROE(3)[6],=N1SLO(3)[6],
+    =N1SMB(4)[7],=N1XK(4)[7],=N2BJ(4)[8],=N2CB(4)[8],=N2FSH(4)[7],=N2GG(4)[7],
+    =N2GJ(4)[7],=N2GSB(4)[8],=N2HC(3)[6],=N2HTE(4)[8],=N2IC(4)[7],=N2JF(4)[8],
+    =N2JNR(3)[6],=N2UR(4)[7],=N3AIU(3)[6],=N3AWS(4)[8],=N3BB(4)[7],
+    =N3BEN(3)[6],=N3CI(4)[7],=N3CMI(4)[7],=N3CO(4)[8],=N3DEB(3)[6],
+    =N3EG(3)[6],=N3JJT(4)[8],=N3MC(4)[8],=N3MRA(4)[7],=N3QQ(3)[6],=N3RA(4)[8],
+    =N3RC(3)[6],=N3UUS(4)[8],=N3WVB(4)[8],=N3ZZ(4)[7],=N4ARO(4)[8],
+    =N4AU(4)[8],=N4BAA(4)[8],=N4BCD(4)[8],=N4BCT(4)[8],=N4CVG(4)[8],
+    =N4DBR(4)[8],=N4DD(4)[8],=N4DEX(4)[8],=N4DLA(3)[6],=N4DW(4)[8],
+    =N4DXN(4)[8],=N4EJW(4)[8],=N4EL(4)[8],=N4EMP(4)[8],=N4FOC(4)[8],
+    =N4FR(4)[8],=N4FUR(4)[7],=N4GO(4)[8],=N4HAI(4)[8],=N4IAM(4)[8],
+    =N4IDH(4)[8],=N4IN(4)[8],=N4IY(4)[8],=N4JEH(4)[8],=N4JN(4)[8],=N4JR(4)[8],
+    =N4JRG(4)[8],=N4KC(4)[8],=N4KGL(4)[8],=N4KGY(3)[6],=N4KH(4)[8],
+    =N4KWX(4)[8],=N4KZ(4)[8],=N4KZS(4)[8],=N4LCA(4)[8],=N4LJT(4)[8],
+    =N4LR(4)[8],=N4LS(4)[8],=N4LSJ(4)[8],=N4LT(4)[8],=N4MCC(4)[8],=N4MJ(4)[8],
+    =N4MRM(4)[8],=N4MZ(4)[8],=N4NA(4)[8],=N4NJJ(3)[6],=N4NM(4)[8],=N4NP(4)[8],
+    =N4NT(4)[8],=N4NVG(4)[7],=N4OGW(4)[8],=N4PV(4)[8],=N4PWG(4)[8],
+    =N4PX(4)[8],=N4QS(4)[8],=N4QWZ(4)[8],=N4QYO(4)[8],=N4ROA(4)[8],
+    =N4RRR(4)[8],=N4RS(4)[7],=N4RZ(4)[8],=N4SB(4)[8],=N4SCP(4)[8],=N4SS(4)[8],
+    =N4SV(4)[8],=N4TY(4)[8],=N4TZ(4)[8],=N4UC(4)[8],=N4UL(4)[8],=N4UN(4)[8],
+    =N4UW(4)[8],=N4VC(4)[8],=N4VI(4)[7],=N4VN(4)[8],=N4VV(3)[6],=N4WE(4)[8],
+    =N4XFF(4)[8],=N4XTT(4)[8],=N4ZZ(4)[8],=N5BF(3)[6],=N5BLM(4)[8],
+    =N5BLY(4)[8],=N5BO(5)[8],=N5CW(4)[8],=N5DEX(5)[8],=N5DF(4)[8],=N5DX(5)[8],
+    =N5EP(4)[8],=N5FTY(4)[8],=N5GI(5)[8],=N5HC(5)[8],=N5HF(5)[8],=N5HOT(4)[8],
+    =N5JED(4)[8],=N5JEY(5)[8],=N5KO(3)[6],=N5LR(3)[6],=N5LZ(3)[6],
+    =N5NPD(3)[6],=N5RP(4)[8],=N5RTG(5)[8],=N5SA(4)[8],=N5SMQ(5)[8],
+    =N5TB(5)[8],=N5TOO(5)[8],=N5UE(4)[8],=N5VJX(4)[8],=N5VX(5)[8],
+    =N5WCS(4)[8],=N5YJZ(3)[6],=N5YT(4)[8],=N5ZO(3)[6],=N6AR(5)[8],=N6CA(4)[7],
+    =N6DW(5)[8],=N6EV(4)[7],=N6FS(4)[8],=N6GQ(4)[7],=N6GR(4)[7],=N6HEW(4)[7],
+    =N6IGA(4)[6],=N6JRL(4)[8],=N6LEE(4)[7],=N6MA(4)[8],=N6NT(5)[8],
+    =N6QLS(4)[7],=N6RAM(4)[7],=N6RSH(4)[7],=N6TCO(4)[7],=N6US(4)[7],
+    =N6YMM(5)[8],=N6ZFO(5)[8],=N7AGP(4)[6],=N7DED(4)[8],=N7DR(4)[7],
+    =N7EMG(4)[7],=N7FUL(4)[7],=N7GFB(5)[8],=N7HG(3)[7],=N7IV(4)[7],
+    =N7KA(4)[7],=N7ML(4)[6],=N7MM(4)[7],=N7MZW(4)[7],=N7PMS(4)[6],
+    =N7PVW(4)[8],=N7QAX(4)[7],=N7QPP(5)[8],=N7QS(4)[6],=N7SE(4)[7],
+    =N7TJB(4)[8],=N7US(4)[8],=N7UW(4)[7],=N7WY(4)[7],=N7YA(5)[8],=N7YDH(4)[7],
+    =N7ZZ(4)[8],=N8AAY(5)[8],=N8CL(5)[8],=N8CQD(5)[8],=N8DWB(5)[8],
+    =N8ELA(3)[6],=N8GB(5)[8],=N8GU(5)[8],=N8HM(5)[8],=N8II(5)[8],=N8IK(5)[8],
+    =N8IVN(5)[8],=N8JAA(5)[8],=N8KH(5)[8],=N8MD(4)[7],=N8MXL(4)[7],
+    =N8NA(5)[8],=N8NN(5)[8],=N8OO(4)[7],=N8OYY(5)[8],=N8PFK(5)[8],
+    =N8QOT(5)[8],=N8RA(5)[8],=N8RV(5)[8],=N8SLT(5)[8],=N8TP(5)[8],=N8UM(3)[6],
+    =N8UOA(5)[8],=N8URE(5)[8],=N8VCL(4)[7],=N8VU(5)[8],=N8WXQ(5)[8],
+    =N8WXZ(5)[8],=N8XHF(5)[8],=N8XX(5)[8],=N8ZR(5)[8],=N9ARX(4)[7],
+    =N9ATF(4)[7],=N9BD(3)[6],=N9BSO(4)[7],=N9CD(4)[7],=N9CHA(4)[7],
+    =N9CI(4)[7],=N9CIQ(4)[7],=N9CNF(4)[7],=N9DK(3)[6],=N9EA(4)[7],
+    =N9EAT(4)[7],=N9FZ(5)[8],=N9GB(4)[7],=N9HDE(4)[7],=N9JNQ(4)[7],
+    =N9JYJ(4)[7],=N9MM(4)[7],=N9MS(5)[8],=N9NA(3)[6],=N9NB(5)[8],=N9NC(5)[8],
+    =N9NFT(5)[8],=N9NM(4)[7],=N9OF(4)[7],=N9OH(5)[8],=N9OHW(3)[6],=N9PC(4)[7],
+    =N9PGG(5)[8],=N9QY(4)[7],=N9RV(4)[6],=N9SB(4)[7],=N9SEO(4)[7],=N9SM(5)[8],
+    =N9SV(4)[7],=N9TTX(4)[7],=N9VAO(4)[7],=N9VPV(4)[7],=N9ZW(4)[7],
+    =NA1KW(4)[7],=NA2U(3)[6],=NA4A(4)[8],=NA4C(4)[8],=NA4DX(4)[7],=NA4M(4)[7],
+    =NA4MM(4)[8],=NA5DX(4)[8],=NA5NN(4)[8],=NA5Y(5)[8],=NA7L(5)[8],
+    =NA7XX(4)[7],=NA9J(5)[8],=NB3C(4)[7],=NB4A(4)[8],=NB5E(5)[8],=NC6K(4)[7],
+    =ND0L(4)[8],=ND2T(3)[6],=ND3N(4)[8],=ND4U(4)[8],=ND4X(4)[8],=ND4Y(4)[8],
+    =ND8L(5)[8],=ND8N(3)[6],=ND9M(5)[8],=NE1LA(3)[6],=NE2I(4)[7],=NE5W(4)[8],
+    =NE7DX(3)[7],=NE7R(4)[6],=NE7WY(4)[7],=NE8P(5)[8],=NE9U(4)[7],=NF1R(3)[6],
+    =NF6P(5)[8],=NF7D(4)[8],=NF8H(4)[7],=NG2G(3)[6],=NG2S(4)[8],=NG3Q(4)[8],
+    =NG6X(4)[6],=NG7A(4)[7],=NG7IL(4)[7],=NG9B(4)[7],=NH6HE(3)[6],=NH6L(4)[7],
+    =NH6PK(4)[8],=NH6T(4)[8],=NH8S(4)[8],=NI2M(4)[7],=NI5L(3)[7],=NI7R(5)[8],
+    =NJ4P(4)[8],=NJ7T(5)[8],=NJ8J(5)[8],=NJ8M(4)[7],=NJ9L(5)[8],=NK3V(4)[8],
+    =NK4I(4)[8],=NK7U(5)[8],=NL7CQ(4)[7],=NL7WA(5)[8],=NL7XM(5)[8],
+    =NL7XT(4)[8],=NN4NT(4)[8],=NN4SA(4)[8],=NN6TT(4)[8],=NN7A(4)[7],
+    =NN7CW(5)[8],=NN7V(4)[7],=NN9DD(5)[8],=NO2D(4)[7],=NO3OO(4)[7],
+    =NO5O(3)[6],=NO9E(5)[8],=NP2GG(5)[8],=NP3FB(4)[8],=NP3K(5)[8],
+    =NP3XP(4)[7],=NQ4U(4)[8],=NQ4Y(4)[8],=NQ8C(5)[8],=NR3S(3)[6],=NR4L(4)[8],
+    =NR5N(5)[8],=NR5NN(3)[6],=NR7DX(4)[6],=NR7K(4)[8],=NR8Z(5)[8],=NS2X(4)[8],
+    =NS4E(4)[8],=NS4X(4)[8],=NT0K(5)[8],=NT0Y(4)[8],=NT4A(4)[8],=NT4J(4)[8],
+    =NT4M(4)[8],=NT4W(4)[8],=NU4B(4)[8],=NU4N(4)[8],=NU4X(4)[8],=NU7M(4)[7],
+    =NV4B(4)[8],=NV4G(4)[8],=NV9L(5)[8],=NW8U(5)[8],=NX5DX(5)[8],=NX7W(4)[6],
+    =NX9T(5)[8],=NY1V(4)[8],=NY4JB(4)[8],=NY5E(5)[8],=NY6DX(5)[8],=NY9P(4)[7],
+    =NZ2S(3)[6],=NZ6O(5)[8],=W0AG(4)[8],=W0AO(3)[6],=W0BF(3)[6],=W0CGC(4)[8],
+    =W0EBN(4)[8],=W0HJW(3)[6],=W0JX(4)[8],=W0LL(5)[8],=W0LV(3)[6],
+    =W0OIT(3)[6],=W0PV(5)[8],=W0PZ(3)[6],=W0RIC(3)[6],=W0RMX(5)[8],
+    =W0RXC(4)[8],=W0SK(4)[8],=W0YK(3)[6],=W0ZP(4)[8],=W1CAM(4)[7],
+    =W1CHL(4)[8],=W1CR(4)[7],=W1DGL(3)[6],=W1ESE(3)[6],=W1GKT(4)[8],
+    =W1GUU(4)[7],=W1HRB(4)[8],=W1JCW(4)[7],=W1LTC(4)[8],=W1MJC(4)[8],
+    =W1NN(4)[8],=W1NV(4)[7],=W1PD(4)[8],=W1PR(3)[6],=W1RH(3)[6],=W1RO(3)[6],
+    =W1SAV(3)[6],=W1SRD(3)[6],=W1UL(4)[7],=W1WSF(4)[8],=W1YY(3)[6],
+    =W2ACY(4)[7],=W2BJN(4)[8],=W2CO(4)[7],=W2DB(4)[7],=W2DON(3)[6],
+    =W2EH(4)[7],=W2FV(3)[6],=W2GS(4)[7],=W2HZ(3)[6],=W2IJ(4)[7],=W2IY(4)[7],
+    =W2KF(4)[7],=W2KGO(4)[7],=W2NC(3)[6],=W2NQ(3)[6],=W2SKI(4)[7],
     =W2STE(4)[7],=W2UP(4)[7],=W2VJN(3)[6],=W2XX(3)[6],=W3ACO(4)[7],
-    =W3ACR(4)[8],=W3CB(4)[8],=W3CRZ(4)[8],=W3DEV(4)[8],=W3DQN(4)[7],
-    =W3FF(3)[6],=W3HDH(4)[8],=W3HKK(4)[8],=W3IQ(4)[8],=W3LCP(4)[8],
-    =W3PWF(4)[7],=W3RZ(4)[7],=W3TB(4)[8],=W3TZ(4)[7],=W3WRC(3)[6],
-    =W3XO(4)[7],=W4ARM(4)[8],=W4AUB(4)[8],=W4BQK(4)[8],=W4BQN(4)[8],
-    =W4CDA(4)[8],=W4CMG(4)[8],=W4CQE(4)[8],=W4CRV(4)[8],=W4CV(4)[8],
-    =W4DAN(4)[8],=W4DTA(4)[8],=W4DTB(3)[6],=W4EF(3)[6],=W4ENN(4)[8],
-    =W4ER(4)[8],=W4ETA(4)[8],=W4FCL(4)[8],=W4FT(4)[8],=W4GB(4)[8],
-    =W4GHD(4)[8],=W4GKM(4)[8],=W4GV(4)[8],=W4GZX(4)[8],=W4HRC(4)[8],
-    =W4HVH(4)[7],=W4IDX(3)[6],=W4IFI(4)[7],=W4IL(4)[8],=W4IOD(4)[8],
-    =W4IOJ(4)[8],=W4IX(3)[6],=W4JHV(4)[8],=W4JNB(4)[8],=W4JUU(4)[8],
-    =W4KW(4)[8],=W4LC(4)[8],=W4LOO(3)[6],=W4MF(4)[8],=W4ML(3)[6],
-    =W4MTM(4)[8],=W4NBS(4)[8],=W4NEU(4)[8],=W4NI(4)[8],=W4NNF(4)[8],
-    =W4NZ(4)[8],=W4ORS(4)[8],=W4PA(4)[8],=W4PF(4)[8],=W4PGM(4)[8],
-    =W4PHS(4)[8],=W4PV(4)[8],=W4QLC(4)[8],=W4RK(4)[7],=W4RLB(4)[8],
-    =W4RXR(4)[8],=W4RYW(4)[8],=W4SDX(4)[8],=W4SIG(3)[6],=W4SK(4)[8],
-    =W4SSF(4)[8],=W4TLK(4)[8],=W4TTA(4)[8],=W4UAL(4)[8],=W4UAT(3)[6],
-    =W4UT(4)[8],=W4UWC(4)[8],=W4WJK(3)[6],=W4WKU(4)[8],=W4WTS(4)[8],
-    =W4XK(4)[8],=W4XTT(4)[8],=W4YA(4)[8],=W4YEM(4)[8],=W4YPW(4)[8],
-    =W4YTO(4)[8],=W4ZIP(4)[8],=W5ACQ(4)[8],=W5DT(4)[8],=W5DX(5)[8],
-    =W5EK(5)[8],=W5FB(5)[8],=W5GAI(4)[8],=W5JR(5)[8],=W5KBW(4)[8],
-    =W5LE(3)[6],=W5LNX(4)[8],=W5MMW(4)[8],=W5MPB(5)[8],=W5MX(4)[8],
-    =W5NZ(4)[8],=W5OM(3)[6],=W5ORC(4)[8],=W5PET(4)[8],=W5RCG(4)[8],
-    =W5SGL(4)[8],=W5THT(4)[8],=W5UE(4)[8],=W5UHQ(4)[8],=W5VE(5)[8],
-    =W5VS(5)[8],=W5WGF(4)[8],=W5XB(5)[8],=W5YD(4)[8],=W6ADE(4)[7],
-    =W6AQ(4)[7],=W6BIV(4)[7],=W6BSD(4)[7],=W6DVS(5)[8],=W6EHY(4)[7],
-    =W6EMM(4)[8],=W6FB(4)[7],=W6GX(4)[7],=W6HDG(5)[8],=W6HGF(5)[8],
-    =W6IZT(5)[8],=W6JSL(4)[8],=W6JTB(5)[8],=W6KGP(4)[7],=W6KW(5)[8],
-    =W6LFB(4)[7],=W6NDE(5)[8],=W6NJB(4)[7],=W6NWS(5)[8],=W6QUV(4)[7],
-    =W6RIF(5)[8],=W6SAI(4)[8],=W6SFG(5)[8],=W6SID(5)[8],=W6SJ(5)[8],
-    =W6UB(4)[8],=W6WU(5)[8],=W6XR(5)[8],=W6ZD(5)[8],=W7APZ(4)[7],
-    =W7BAZ(4)[8],=W7CSA(5)[8],=W7DGR(4)[7],=W7DXX(4)[7],=W7ED(4)[6],
-    =W7EE(4)[6],=W7EY(4)[6],=W7FW(4)[8],=W7GKF(5)[8],=W7HU(5)[8],=W7II(4)[7],
-    =W7IJ(3)[7],=W7IMP(5)[8],=W7IV(5)[8],=W7IY(5)[8],=W7JW(4)[8],
-    =W7KAM(4)[7],=W7KF(4)[6],=W7KK(4)[6],=W7LG(5)[8],=W7NX(4)[7],
-    =W7PIA(5)[8],=W7PX(4)[6],=W7QC(5)[8],=W7RF(4)[7],=W7RIP(4)[6],
-    =W7RY(4)[7],=W7UT(4)[7],=W7WXR(4)[7],=W7WZ(5)[8],=W7XT(4)[6],
-    =W8AKS(5)[8],=W8AT(5)[8],=W8BFX(3)[6],=W8BLA(5)[8],=W8BRY(5)[8],
-    =W8CS(5)[8],=W8CUL(5)[8],=W8DDS(5)[8],=W8DOF(5)[8],=W8FJ(5)[8],
-    =W8FN(5)[8],=W8GG(5)[8],=W8GJK(3)[6],=W8HAP(5)[8],=W8HC(5)[8],
-    =W8HMK(5)[8],=W8HY(5)[8],=W8IX(5)[8],=W8JA(5)[8],=W8JMV(5)[8],
-    =W8KA(3)[6],=W8KR(4)[7],=W8KRZ(5)[8],=W8LYJ(4)[7],=W8NOR(3)[6],
-    =W8OP(5)[8],=W8OV(4)[7],=W8QZA(3)[6],=W8RA(4)[7],=W8RKW(5)[8],
-    =W8RMB(5)[8],=W8SGK(3)[6],=W8SP(5)[8],=W8TJM(3)[6],=W8TK(3)[6],
-    =W8TN(5)[8],=W8UL(4)[7],=W8WEJ(5)[8],=W8WVA(5)[8],=W8WZ(4)[7],
-    =W8XAL(4)[7],=W8XC(5)[8],=W8ZN(5)[8],=W8ZR(4)[7],=W9ARO(5)[8],
-    =W9AVM(4)[7],=W9AWE(4)[7],=W9BM(4)[7],=W9BS(5)[8],=W9CF(3)[6],
-    =W9CPD(3)[6],=W9CTY(3)[6],=W9DKB(4)[7],=W9DP(4)[7],=W9DX(4)[7],
-    =W9EAU(4)[7],=W9ERE(4)[7],=W9ET(4)[7],=W9FF(4)[7],=W9FI(3)[6],
-    =W9FST(3)[6],=W9FZ(4)[7],=W9GE(5)[8],=W9GNW(5)[8],=W9GOL(5)[8],
-    =W9GYK(5)[8],=W9IL(5)[8],=W9IU(5)[8],=W9JA(4)[7],=W9JJ(5)[8],=W9KB(5)[8],
-    =W9KXI(5)[8],=W9LCQ(4)[7],=W9LG(4)[7],=W9LWO(4)[7],=W9MAF(4)[7],
-    =W9MAK(3)[6],=W9MEG(4)[7],=W9MIC(5)[8],=W9RM(4)[7],=W9RNY(4)[7],
-    =W9SWH(5)[8],=W9TCV(5)[8],=W9TTT(4)[7],=W9TVX(3)[6],=W9TW(4)[7],
-    =W9WE(4)[7],=W9XG(4)[7],=W9YZR(4)[7],=WA0CIE(5)[8],=WA0KDS(3)[6],
+    =W3ACR(4)[8],=W3AW(4)[8],=W3CB(4)[8],=W3CRZ(4)[8],=W3DEV(4)[8],
+    =W3FF(3)[6],=W3GW(4)[7],=W3HDH(4)[8],=W3HKK(4)[8],=W3LS(3)[6],=W3LZ(4)[8],
+    =W3PWF(4)[7],=W3TB(4)[8],=W3USA(4)[8],=W3WCT(4)[8],=W3XO(4)[7],
+    =W4AM(4)[8],=W4ATD(4)[8],=W4AUB(4)[8],=W4BAX(4)[8],=W4BBB(4)[8],
+    =W4BLT(4)[8],=W4BQK(4)[8],=W4BQN(4)[8],=W4BS(4)[8],=W4CDA(4)[8],
+    =W4CK(4)[8],=W4CMG(4)[8],=W4CN(4)[8],=W4CQE(4)[8],=W4CRV(4)[8],
+    =W4DAN(4)[8],=W4EF(3)[6],=W4ER(4)[8],=W4ETA(4)[8],=W4FCL(4)[8],
+    =W4GB(4)[8],=W4GGM(4)[8],=W4GHD(4)[8],=W4GKM(4)[8],=W4IAX(4)[8],
+    =W4IDX(3)[6],=W4IFI(4)[7],=W4IOD(4)[8],=W4IX(3)[6],=W4JDM(4)[8],
+    =W4JHV(4)[8],=W4JNB(4)[8],=W4JUU(4)[8],=W4KAM(4)[8],=W4KRC(4)[8],
+    =W4KW(4)[8],=W4LB(4)[7],=W4LC(4)[8],=W4LOO(3)[6],=W4MF(4)[8],=W4MTO(4)[8],
+    =W4NBS(4)[8],=W4NEU(4)[8],=W4NHO(4)[8],=W4NI(4)[8],=W4NJA(4)[8],
+    =W4NNF(4)[8],=W4NZ(4)[8],=W4OLB(4)[8],=W4ORS(4)[8],=W4PA(4)[8],
+    =W4PF(4)[8],=W4PGM(4)[8],=W4PUD(4)[8],=W4PV(4)[8],=W4PW(4)[8],
+    =W4RLB(4)[8],=W4RYW(4)[8],=W4SDX(4)[8],=W4SHL(4)[8],=W4SIG(3)[6],
+    =W4SK(4)[8],=W4SSF(4)[8],=W4SV(4)[8],=W4TLK(4)[8],=W4TRC(4)[8],
+    =W4TTA(4)[8],=W4UAL(4)[8],=W4UT(4)[8],=W4UWC(4)[8],=W4WC(4)[8],
+    =W4WKN(4)[8],=W4WKU(4)[8],=W4WTS(4)[8],=W4WWV(4)[8],=W4XK(4)[8],
+    =W4XTT(4)[8],=W4YEM(4)[8],=W4YPW(4)[8],=W5ACQ(4)[8],=W5BMO(3)[6],
+    =W5DT(4)[8],=W5DX(5)[8],=W5FB(5)[8],=W5GAI(4)[8],=W5KBW(4)[8],
+    =W5LNX(4)[8],=W5MPB(5)[8],=W5MX(4)[8],=W5NZ(4)[8],=W5OBM(4)[8],
+    =W5ORC(4)[8],=W5OT(3)[6],=W5PET(4)[8],=W5RCG(4)[8],=W5SGL(4)[8],
+    =W5SPH(4)[8],=W5THT(4)[8],=W5UE(4)[8],=W5UHQ(4)[8],=W5UJ(3)[6],
+    =W5VS(5)[8],=W5WTX(4)[8],=W5XB(5)[8],=W5YD(4)[8],=W6ALG(5)[8],=W6AQ(4)[7],
+    =W6BIV(4)[7],=W6BSD(4)[7],=W6DVS(5)[8],=W6EHY(4)[7],=W6EMM(4)[8],
+    =W6FB(4)[7],=W6GOK(5)[8],=W6GRE(4)[7],=W6HDG(5)[8],=W6HN(4)[8],
+    =W6JSL(4)[8],=W6JTB(5)[8],=W6KGP(4)[7],=W6KW(5)[8],=W6LFB(4)[7],
+    =W6LX(4)[8],=W6NJB(4)[7],=W6NWS(5)[8],=W6QUV(4)[7],=W6RIF(5)[8],
+    =W6SFG(5)[8],=W6UB(4)[8],=W6WU(5)[8],=W6WWW(5)[8],=W6ZD(5)[8],
+    =W7DGR(4)[7],=W7EE(4)[6],=W7EY(4)[6],=W7FW(4)[8],=W7HU(5)[8],=W7II(4)[7],
+    =W7IMP(5)[8],=W7IY(5)[8],=W7JR(4)[7],=W7KF(4)[6],=W7KK(4)[6],=W7LG(5)[8],
+    =W7MSL(4)[7],=W7NX(4)[7],=W7PX(4)[6],=W7RF(4)[7],=W7RIP(4)[6],=W7RY(4)[7],
+    =W7TVS(4)[6],=W7UM(4)[7],=W7UT(4)[7],=W7VHW(4)[7],=W7VNE(4)[6],
+    =W7VOA(4)[8],=W7WXR(4)[7],=W7WZ(5)[8],=W7XB(4)[8],=W7XT(4)[6],
+    =W8AKS(5)[8],=W8ANT(5)[8],=W8BFX(3)[6],=W8BLA(5)[8],=W8BRY(5)[8],
+    =W8BT(5)[8],=W8CMK(5)[8],=W8CS(5)[8],=W8CUL(5)[8],=W8DDS(5)[8],
+    =W8DMB(5)[8],=W8DOF(5)[8],=W8ES(5)[8],=W8FJ(5)[8],=W8FN(5)[8],=W8GK(5)[8],
+    =W8GV(5)[8],=W8HAP(5)[8],=W8IX(5)[8],=W8JMV(5)[8],=W8KA(3)[6],=W8KR(4)[7],
+    =W8KRZ(5)[8],=W8KXW(5)[8],=W8LYJ(4)[7],=W8MOX(5)[8],=W8MYL(4)[7],
+    =W8NOR(3)[6],=W8OP(5)[8],=W8OV(4)[7],=W8PAR(5)[8],=W8QI(5)[8],
+    =W8RKW(5)[8],=W8SA(3)[6],=W8SP(5)[8],=W8TJM(3)[6],=W8TK(3)[6],=W8VZ(5)[8],
+    =W8WVA(5)[8],=W8WZ(4)[7],=W8XAL(4)[7],=W8ZN(5)[8],=W9ARO(5)[8],
+    =W9AT(5)[8],=W9AVM(4)[7],=W9AWE(4)[7],=W9BLP(4)[7],=W9CF(3)[6],
+    =W9CPD(3)[6],=W9CTY(3)[6],=W9DC(5)[8],=W9DKB(4)[7],=W9DP(4)[7],
+    =W9EN(3)[6],=W9ERE(4)[7],=W9ET(4)[7],=W9FZ(4)[7],=W9GOL(5)[8],=W9JA(4)[7],
+    =W9JAB(4)[7],=W9JH(3)[6],=W9JJ(5)[8],=W9JXT(3)[6],=W9KB(5)[8],
+    =W9KNI(3)[6],=W9KXI(5)[8],=W9LCQ(4)[7],=W9LG(4)[7],=W9LWO(4)[7],
+    =W9MAF(4)[7],=W9MAK(3)[6],=W9MC(4)[7],=W9MET(5)[8],=W9MIC(5)[8],
+    =W9MVA(4)[7],=W9PR(5)[8],=W9RM(4)[7],=W9RNY(4)[7],=W9TCV(5)[8],
+    =W9TR(4)[7],=W9UP(4)[7],=W9WE(4)[7],=W9XG(4)[7],=W9YV(4)[7],=W9YZR(4)[7],
     =WA0PFC(3)[6],=WA0RMW(3)[6],=WA0WWW(3)[6],=WA0YPC(5)[8],=WA1FCN(4)[8],
-    =WA1FMM(4)[7],=WA1KXV(3)[6],=WA1NHZ(3)[6],=WA1TYB(4)[6],=WA1X(4)[8],
-    =WA2DHG(4)[8],=WA2DLN(4)[8],=WA2EDJ(3)[6],=WA2JQZ(4)[7],=WA2PCN(4)[7],
-    =WA2USA(4)[8],=WA2VAM(4)[8],=WA2VJL(4)[7],=WA2VOI(4)[7],=WA2VYA(4)[7],
-    =WA3C(4)[8],=WA3JAT(4)[8],=WA4CAX(4)[8],=WA4CB(4)[8],=WA4CQG(4)[8],
-    =WA4ELK(3)[6],=WA4GGK(4)[8],=WA4GMW(4)[8],=WA4GNL(4)[8],=WA4HEI(4)[8],
-    =WA4III(4)[8],=WA4JA(4)[8],=WA4JQS(4)[8],=WA4MIT(4)[8],=WA4TTK(4)[8],
-    =WA4TTP(4)[8],=WA4USA(4)[8],=WA4VEK(4)[8],=WA4VGZ(4)[8],=WA4WZR(4)[8],
-    =WA4ZXV(4)[7],=WA5POK(4)[8],=WA5VGI(3)[6],=WA6MM(4)[7],=WA6VZN(5)[8],
-    =WA7AFV(4)[7],=WA7IND(4)[7],=WA7NPX(4)[7],=WA8AHZ(5)[8],=WA8KAN(5)[8],
-    =WA8NLX(5)[8],=WA8OJR(5)[8],=WA8YVF(5)[8],=WA8ZBT(4)[7],=WA8ZID(3)[6],
-    =WA9AFM(4)[7],=WA9JBR(4)[7],=WA9KIA(4)[7],=WA9LT(4)[7],=WA9TTC(5)[8],
-    =WA9YEE(4)[7],=WA9Z(4)[7],=WB0CJB(4)[8],=WB0KWJ(4)[8],=WB1BWQ(4)[7],
-    =WB2GDD(4)[7],=WB2JEP(3)[6],=WB2MFU(4)[7],=WB3JFS(3)[6],=WB3JKQ(4)[8],
-    =WB4BMQ(4)[8],=WB4CS(4)[8],=WB4E(4)[8],=WB4GHZ(4)[8],=WB4IT(4)[8],
-    =WB4KDI(4)[8],=WB4VAM(3)[6],=WB4WXE(4)[8],=WB4YDL(4)[8],=WB4YDY(4)[8],
-    =WB4ZBI(4)[8],=WB4ZUT(4)[8],=WB5EVF(5)[8],=WB5NHL(5)[8],=WB5SKM(4)[8],
-    =WB5WAH(4)[8],=WB5WAJ(4)[8],=WB6HYH(5)[8],=WB6RAB(5)[8],=WB6UIA(4)[7],
-    =WB7BNE(4)[7],=WB7BWZ(4)[7],=WB7GR(4)[7],=WB7PMP(5)[8],=WB7RAV(5)[8],
-    =WB7S(4)[7],=WB7UOF(3)[7],=WB8BPU(5)[8],=WB8CQV(5)[8],=WB8EJN(4)[7],
-    =WB8EKG(5)[8],=WB8FVB(4)[7],=WB8IMY(5)[8],=WB8LYJ(5)[8],=WB8QZM(4)[7],
-    =WB8YQJ(3)[6],=WB8YYY(5)[8],=WB9EWM(4)[7],=WB9G(5)[8],=WB9LUR(5)[8],
-    =WB9PRG(4)[7],=WB9RRU(5)[8],=WB9YLZ(4)[7],=WB9Z(5)[8],=WC0W(5)[8],
-    =WC4D(4)[8],=WC7S(4)[7],=WC8L(4)[7],=WC9B(5)[8],=WC9D(5)[8],
-    =WD0ETG(5)[8],=WD0FYV(5)[8],=WD4CFN(4)[8],=WD4IXD(4)[7],=WD4KTF(4)[8],
-    =WD4MRI(4)[8],=WD4OHD(4)[8],=WD4PTJ(4)[8],=WD4XA(4)[8],=WD5CCA(4)[8],
-    =WD5FCA(4)[8],=WD6BNY(4)[8],=WD8DSV(5)[8],=WD8RYV(5)[8],=WD9EXD(5)[8],
-    =WD9GMK(5)[8],=WD9IGL(4)[7],=WE2DX(4)[8],=WE4BY(3)[6],=WE4DX(3)[6],
-    =WE6EZ(4)[7],=WE8R(5)[8],=WE8RV(3)[6],=WE8USN(5)[8],=WE9N(4)[7],
-    =WF1A(3)[6],=WF3H(4)[7],=WF3T(4)[8],=WF4U(3)[6],=WF5K(4)[8],=WF5W(4)[8],
-    =WF7I(5)[8],=WF7T(4)[8],=WF8D(5)[8],=WF8E(5)[8],=WF9A(5)[8],=WG4M(4)[7],
-    =WG8Y(5)[8],=WH0AI(4)[7],=WH2T(3)[6],=WH2X(3)[6],=WH6A(5)[8],
-    =WH6AQ(5)[8],=WH6FAM(5)[8],=WH6LE(5)[8],=WH6VL(4)[7],=WH7R(4)[7],
-    =WI4T(4)[7],=WJ8L(5)[8],=WJ9B(3)[6],=WL7E(3)[6],=WL7OU(4)[7],=WM0G(5)[8],
-    =WM4Q(4)[8],=WM5DX(4)[8],=WM9X(3)[6],=WN2E(4)[8],=WN4AAA(3)[6],
-    =WN4AT(4)[8],=WN7S(5)[8],=WN7Y(4)[7],=WN8KXY(5)[8],=WN8R(5)[8],
-    =WO1S(3)[6],=WO3X(4)[8],=WO7U(4)[7],=WP3ME(5)[8],=WP4NIB(5)[8],
-    =WP4OUE(5)[8],=WQ0RVO(5)[8],=WQ3U(3)[6],=WQ5L(4)[8],=WQ5O(4)[8],
-    =WQ9T(4)[7],=WR3O(4)[8],=WR4F(4)[8],=WR4T(4)[8],=WR5J(3)[6],=WR7AY(4)[7],
-    =WR8AA(5)[8],=WS0I(5)[8],=WS5H(4)[8],=WS6K(4)[8],=WS6X(5)[8],=WS7X(5)[8],
-    =WS9M(5)[8],=WT1L(3)[6],=WT2P(4)[8],=WT4DX(4)[7],=WT4R(4)[8],=WT5A(4)[8],
-    =WT5L(5)[8],=WT5R(5)[8],=WT7TT(4)[7],=WT8P(3)[6],=WT8V(5)[8],=WT9Q(4)[7],
-    =WU0B(5)[8],=WU5E(5)[8],=WU6W(5)[8],=WU8T(3)[6],=WU9B(3)[6],=WV0T(3)[6],
-    =WV1K(4)[7],=WV4E(4)[8],=WV4P(4)[8],=WV5JW(4)[8],=WV7MS(5)[8],
-    =WV8TG(5)[8],=WW0WWW(5)[8],=WW3K(4)[7],=WW4DD(4)[8],=WW4R(4)[8],
-    =WW5M(4)[8],=WW6W(4)[7],=WW8RR(5)[8],=WW8RT(5)[8],=WW8USA(5)[8],
-    =WX4HP(4)[8],=WX4W(4)[8],=WX4WKY(4)[8],=WX5S(3)[6],=WX7AA(4)[8],
-    =WX7B(4)[7],=WX7MB(5)[8],=WX7P(5)[8],=WX7T(5)[8],=WX7V(4)[7],=WX8C(5)[8],
-    =WY4Y(4)[8],=WY5I(5)[8],=WY7AA(4)[7],=WY7DT(4)[7],=WY7FD(4)[7],
-    =WY7I(4)[8],=WY7KY(4)[7],=WY7M(4)[7],=WY7MT(4)[6],=WZ4F(4)[8],
-    =WZ7I(5)[8],=WZ8T(3)[6];
+    =WA1FMM(4)[7],=WA1UJU(4)[8],=WA1X(4)[8],=WA2DFI(3)[6],=WA2DHG(4)[8],
+    =WA2DLN(4)[8],=WA2EDJ(3)[6],=WA2JQZ(4)[7],=WA2PCN(4)[7],=WA2QWP(3)[6],
+    =WA2USA(4)[8],=WA2VAM(4)[8],=WA2VYA(4)[7],=WA3C(4)[8],=WA3IHV(3)[6],
+    =WA3JAT(4)[8],=WA4CAX(4)[8],=WA4CB(4)[8],=WA4CDP(4)[8],=WA4FAT(4)[8],
+    =WA4FXT(4)[8],=WA4GGK(4)[8],=WA4GNL(4)[8],=WA4JA(4)[8],=WA4JQS(4)[8],
+    =WA4TTP(4)[8],=WA4USA(4)[8],=WA4VEK(4)[8],=WA4WZR(4)[8],=WA4YJB(4)[8],
+    =WA5POK(4)[8],=WA5T(5)[8],=WA5ZQO(4)[8],=WA6CW(4)[8],=WA6VZN(5)[8],
+    =WA7AFV(4)[7],=WA7DIA(5)[8],=WA7EM(4)[7],=WA7NPX(4)[7],=WA8AHZ(5)[8],
+    =WA8KAN(5)[8],=WA8NLX(5)[8],=WA8OJR(5)[8],=WA8PAG(5)[8],=WA8YVF(5)[8],
+    =WA8ZBT(4)[7],=WA9AFM(4)[7],=WA9ETL(4)[7],=WA9JBR(4)[7],=WA9JIB(3)[6],
+    =WA9KIA(4)[7],=WA9LT(4)[7],=WA9Z(4)[7],=WB0CJB(4)[8],=WB0NPR(4)[8],
+    =WB0POH(5)[8],=WB2AWQ(3)[6],=WB2GDD(4)[7],=WB2MFU(4)[7],=WB3JFS(3)[6],
+    =WB3JKQ(4)[8],=WB4BMQ(4)[8],=WB4CS(4)[8],=WB4E(4)[8],=WB4HMA(4)[8],
+    =WB4IT(4)[8],=WB4MSN(4)[8],=WB4NCT(4)[8],=WB4SPB(3)[6],=WB4VAM(3)[6],
+    =WB4WXE(4)[8],=WB4YDL(4)[8],=WB4YDY(4)[8],=WB4ZBI(4)[8],=WB5DXG(4)[8],
+    =WB5EVF(5)[8],=WB5RYB(5)[8],=WB5SKM(4)[8],=WB5WAJ(4)[8],=WB6ARO(4)[8],
+    =WB6BEE(5)[8],=WB6RAB(5)[8],=WB6UIA(4)[7],=WB7BNE(4)[7],=WB7BWZ(4)[7],
+    =WB7PMP(5)[8],=WB7RAV(5)[8],=WB7S(4)[7],=WB7UOF(3)[7],=WB8BEL(5)[8],
+    =WB8BPU(5)[8],=WB8EKG(5)[8],=WB8IMY(5)[8],=WB8LZR(5)[8],=WB8QZM(4)[7],
+    =WB8WUP(5)[8],=WB8YQJ(3)[6],=WB8YYY(5)[8],=WB9COY(3)[6],=WB9DBD(5)[8],
+    =WB9G(5)[8],=WB9JTK(5)[8],=WB9PRG(4)[7],=WB9RRU(5)[8],=WB9WKT(4)[7],
+    =WB9YLZ(4)[7],=WB9Z(5)[8],=WC0W(5)[8],=WC4D(4)[8],=WC4DC(4)[8],
+    =WC7S(4)[7],=WC8L(4)[7],=WC9D(5)[8],=WD0ETG(5)[8],=WD4CFN(4)[8],
+    =WD4IXD(4)[7],=WD4KTF(4)[8],=WD4NYL(4)[8],=WD4OHD(4)[8],=WD4PTJ(4)[8],
+    =WD4XA(4)[8],=WD5CCA(4)[8],=WD5FCA(4)[8],=WD6BNY(4)[8],=WD6V(4)[7],
+    =WD7CW(4)[7],=WD8DII(3)[6],=WD8DSV(5)[8],=WD8RYV(5)[8],=WD9IGL(4)[7],
+    =WE2DX(4)[8],=WE4DX(3)[6],=WE5E(4)[8],=WE5P(4)[8],=WE6EZ(4)[7],
+    =WE8R(5)[8],=WE8RV(3)[6],=WE8USN(5)[8],=WE9N(4)[7],=WF1A(3)[6],
+    =WF3H(4)[7],=WF3T(4)[8],=WF4U(3)[6],=WF7I(5)[8],=WF7T(4)[8],=WF8E(5)[8],
+    =WF9A(5)[8],=WG4M(4)[7],=WG5D(5)[8],=WG8Y(5)[8],=WG9X(5)[8],=WH0AI(4)[7],
+    =WH2T(3)[6],=WH6AQ(5)[8],=WH6LE(5)[8],=WH6VL(4)[7],=WH7R(4)[7],
+    =WI9P(4)[7],=WJ4I(4)[8],=WJ8L(5)[8],=WJ9B(3)[6],=WJ9H(4)[7],=WJ9O(4)[7],
+    =WJ9T(3)[6],=WL7OU(4)[7],=WM0G(5)[8],=WM4Q(4)[8],=WM5DX(4)[8],=WN1R(4)[8],
+    =WN4AAA(3)[6],=WN4AT(4)[8],=WN7S(5)[8],=WN7Y(4)[7],=WN8KXY(5)[8],
+    =WO3X(4)[8],=WO7U(4)[7],=WO8L(5)[8],=WP3ME(5)[8],=WQ0X(5)[8],=WQ5L(4)[8],
+    =WQ5O(4)[8],=WQ9T(4)[7],=WR3O(4)[8],=WR4T(4)[8],=WS6K(4)[8],=WS6X(5)[8],
+    =WS7X(5)[8],=WS9M(5)[8],=WT2P(4)[8],=WT4DX(4)[7],=WT4R(4)[8],=WT4U(4)[8],
+    =WT4W(4)[8],=WT5A(4)[8],=WT5L(5)[8],=WT7TT(4)[7],=WT8P(3)[6],=WT9Q(4)[7],
+    =WT9Y(5)[8],=WU5E(5)[8],=WU5X(4)[8],=WU8T(3)[6],=WV0T(3)[6],=WV4E(4)[8],
+    =WV4P(4)[8],=WV7MS(5)[8],=WV8AR(5)[8],=WV8HAT(5)[8],=WV8HC(5)[8],
+    =WV8TG(5)[8],=WW3K(4)[7],=WW4N(4)[8],=WW4R(4)[8],=WW5M(4)[8],=WW5X(4)[8],
+    =WW6W(4)[7],=WW8L(4)[7],=WX4W(4)[8],=WX5S(3)[6],=WX7AA(4)[8],=WX7T(5)[8],
+    =WX7V(4)[7],=WX8C(5)[8],=WY7AA(4)[7],=WY7FD(4)[7],=WY7KY(4)[7],
+    =WY7M(4)[7],=WY7QP(4)[7],=WZ4F(4)[8],=WZ6P(4)[7],=WZ7I(5)[8],=WZ8T(3)[6],
+    =WZ8X(5)[8];
 Guantanamo Bay:           08:  11:  NA:   20.00:    75.00:     5.0:  KG4:
     KG4,=KG4NE;
 Mariana Islands:          27:  64:  OC:   15.18:  -145.72:   -10.0:  KH0:
-    AH0,KH0,NH0,WH0,=NB9G,=NH2B;
+    AH0,KH0,NH0,WH0,=AH2U,=KO6JPQ,=NA1M,=NB9G,=NH2B,=NO3V;
 Baker & Howland Islands:  31:  61:  OC:    0.00:   176.00:    12.0:  KH1:
     AH1,KH1,NH1,WH1;
 Guam:                     27:  64:  OC:   13.37:  -144.70:   -10.0:  KH2:
-    AH2,KH2,NH2,WH2,=KB0MMR,=KG5MAF,=KG6DX,=KG6JDX,=KH6KK,=KH8K,=KK7FAU,
-    =KO6JHQ,=N1GU,=WB5WB;
+    AH2,KH2,NH2,WH2,=KG6DX,=KG6JDX,=KH6KK,=KK7FAU;
 Johnston Island:          31:  61:  OC:   16.72:   169.53:    10.0:  KH3:
     AH3,KH3,NH3,WH3;
 Midway Island:            31:  61:  OC:   28.20:   177.37:    11.0:  KH4:
@@ -1027,36 +907,35 @@ Midway Island:            31:  61:  OC:   28.20:   177.37:    11.0:  KH4:
 Palmyra & Jarvis Islands: 31:  61:  OC:    5.87:   162.07:    11.0:  KH5:
     AH5,KH5,NH5,WH5;
 Hawaii:                   31:  61:  OC:   21.12:   157.48:    10.0:  KH6:
-    AH6,AH7,KH6,KH7,NH6,NH7,WH6,WH7,=AC1WV,=AG7XY,=K2GT,=K4XV,=K6KO,=K6MGD,
-    =K9LX,=K9MEW,=KA0RGT,=KB0VKF,=KB6EGA,=KD7WJM,=KE0JTC,=KE2BBI,=KE6FZD,
-    =KE7ELS,=KE7SWC,=KF4DUN,=KH0WJ,=KH3AE,=KK7OMR,=KM6FSE,=KM7BNX,=KM7FTJ,
-    =KM7INS,=N2HNQ,=N4ZSU,=N5MRJ,=N6AZU,=N8USA,=ND1A,=WB4JTT,=WB7TSO,=WF1A,
-    =WK1K,=WV6K;
+    AH6,AH7,KH6,KH7,NH6,NH7,WH6,WH7,=AG7XY,=K2GT,=K4RPB,=K4XV,=K6KO,=KA0RGT,
+    =KB0TBA,=KB0VKF,=KB2DJE,=KB6EGA,=KC0QZS,=KC1EGP,=KC1EGQ,=KE6FZD,=KF6AST,
+    =KG5DVX,=KG7WCF,=KH0WJ,=KH3AE,=KH8DN,=KI6AMI,=KI6AMJ,=KK4PEQ,=KK6MZE,
+    =KK6PSW,=KK6VYF,=KM4HKQ,=KN3VER,=KN4FTF,=KN4MTF,=KN6KCA,=KT4GL,=N2HNQ,
+    =N4ZSU,=N6AZU,=N6KB,=N9PK,=ND1A,=NV2T,=W6TDX,=WB4JTT,=WB7N,=WF6K,=WV6K;
 Kure Island:              31:  61:  OC:   29.00:   178.00:    10.0:  KH7K:
     AH7K,KH7K,NH7K,WH7K;
 American Samoa:           32:  62:  OC:  -14.32:   170.78:    11.0:  KH8:
-    AH8,KH8,NH8,WH8,=KH8A;
+    AH8,KH8,NH8,WH8;
 Swains Island:            32:  62:  OC:  -11.05:   171.25:    11.0:  KH8/s:
     =K9CS/KH8S;
 Wake Island:              31:  65:  OC:   19.28:  -166.63:   -12.0:  KH9:
     AH9,KH9,NH9,WH9;
 Alaska:                   01:  01:  NA:   61.40:   148.87:     8.0:  KL:
-    AL,KL,NL,WL,=AI7CC,=AK6VK,=K1LH,=K2KRG,=K7ZAP,=K7ZVZ,=K9RH,=KA1NCN,
-    =KA2ZSD,=KB1OHI,=KB6KSD,=KC5FTM,=KC5SGK,=KC8DIO,=KD2GBT,=KD7RF,=KE0GUV,
-    =KE0HMK,=KE7IIJ,=KE7PA,=KE8WEQ,=KF7MMO,=KF7ROC,=KF8ENL,=KG4HZF,=KG6EMQ,
-    =KG7DVC,=KH6WI,=KI5LTT,=KJ7IEZ,=KK6WJY,=KK7FVU,=KK7JVV,=KK7PAG,=KM4CVQ,
-    =KM4ZBQ,=KM6EJL,=KN6PHX,=KO4BJA,=KQ4EWC,=KQ4TUP,=KR4CNM,=KR8KEN,=KS4VIN,
-    =N1IDR,=N4IJB,=N5UC,=N6QEK,=N7CGC,=N7DKL,=NA7CW,=W0MUD,=W3ALF,=W5MFH,
-    =W7CB,=WA1EXZ,=WD4DUO;
+    AL,KL,NL,WL,=AD4BL,=AI7YJ,=K1LH,=K1TAQ,=K2CRA,=K6JPB,=K7HFU,=K7ZVZ,
+    =KA1NCN,=KA2ZSD,=KB1OHI,=KB6KSD,=KC5SGK,=KC7CRS,=KC9GMO,=KD7CYC,=KD9FBI,
+    =KE0GUV,=KE0HMK,=KF7HGP,=KF7HGR,=KF8ENL,=KG4HZF,=KG7TLW,=KH6RF,=KI7KPB,
+    =KJ7IEZ,=KK6WJY,=KK7GYU,=KK7TSX,=KM4UMZ,=KN4ICW,=KN6NFQ,=KN6PHX,=KO4BJA,
+    =KR4CNM,=KT5Z,=KZ7MFL,=N1TX,=N5UC,=N6MHR,=N7DKL,=N7RNG,=NN7C,=W1TJW,
+    =W3ALF,=W5MFH,=WA6TUX,=WB1BR,=WX4ICE;
 Navassa Island:           08:  11:  NA:   18.40:    75.00:     5.0:  KP1:
     KP1,NP1,WP1;
 US Virgin Islands:        08:  11:  NA:   17.73:    64.80:     4.0:  KP2:
-    KP2,NP2,WP2,=K4JWO,=K9VV,=KC2LMZ,=KD4CDL,=KG5NSU,=N2JVO,=W4LIS;
+    KP2,NP2,WP2,=K4JWO,=K9VV,=KC2LMZ,=KD4CDL,=KF9EM,=N4KK,=W4LIS;
 Puerto Rico:              08:  11:  NA:   18.18:    66.55:     4.0:  KP4:
-    KP3,KP4,NP3,NP4,WP3,WP4,=K1PT,=K2IDA,=K4V,=K4VIC,=KB1RUQ,=KB2YLE,=KD2BK,
-    =KD2GQL,=KI5JBR,=KO4EKW,=KP2Z,=N2LTE,=N4GN,=N7BPT,=NP2R/4,=W4ASC;
+    KP3,KP4,NP3,NP4,WP3,WP4,=K2IDA,=K4VIC,=K4Z,=KD2BK,=KD2VAF,=KK6USA,=KM4DNE,
+    =KP2Z,=N4UXG,=N7BPT,=NP2R/4;
 Desecheo Island:          08:  11:  NA:   18.08:    67.88:     4.0:  KP5:
-    KP5,NP5,WP5;
+    KP5,NP5,WP5,=KP5/NP3VI;
 Norway:                   14:  18:  EU:   61.00:    -9.00:    -1.0:  LA:
     LA,LB,LC,LD,LE,LF,LG,LH,LI,LJ,LK,LL,LM,LN;
 Argentina:                13:  14:  SA:  -32.50:    62.13:     3.0:  LU:
@@ -1156,21 +1035,18 @@ Argentina:                13:  14:  SA:  -32.50:    62.13:     3.0:  LU:
     LW4W[16],LW4X[16],LW4Y[16],LW5V[16],LW5W[16],LW5X[16],LW5Y[16],LW6V[16],
     LW6W[16],LW6X[16],LW6Y[16],LW7V[16],LW7W[16],LW7X[16],LW7Y[16],LW8V[16],
     LW8W[16],LW8X[16],LW8Y[16],LW9V[16],LW9W[16],LW9X[16],LW9Y[16],=LO7E/D,
-    =LU1ALF/D,=LU1AM/D,=LU1ANG/D,=LU1ANG/F,=LU1APS/H,=LU1DHL/D,=LU1DLF/D,
-    =LU1DNQ/D,=LU1DUA/D,=LU1EAF/D,=LU1EAF/F,=LU1EAF/K,=LU1EAF/Q,=LU1EAF/U,
-    =LU1EJK/K,=LU1EVW/D,=LU1HIP/H,=LU1HIP/Y[16],=LU1MAW/D,=LU1UG/U,
-    =LU1VNH/V[16],=LU1VZ/V[16],=LU1WF/W[16],=LU1XAV/XA[16],=LU2AOG/D,
-    =LU2DT/D,=LU2EUX/D,=LU2FEL/F,=LU2HDT/H,=LU2WA/W[16],=LU3BMS/D,=LU3DAR/D,
-    =LU3DVN/X[16],=LU3DXG/D,=LU3EMN/W[16],=LU3EMN/XA[16],=LU3EP/D,=LU3EU/E,
-    =LU3HBC/U,=LU3HGB/H,=LU3HGB/V[16],=LU3HKA/H,=LU3YA/V[16],=LU4ARU/D,
-    =LU4DPL/H,=LU4DQ/D,=LU4FRN/V[16],=LU4HK/H,=LU4HNE/H,=LU4JFM/L,=LU4SCM/S,
-    =LU5DA/D,=LU5DJE/D,=LU5OIJ/O,=LU5SDL/S,=LU5UMB/Q,=LU5UMB/U,=LU5VGP/V[16],
-    =LU5VNL/V[16],=LU5YS/V[16],=LU6DDC/D,=LU6HL/H,=LU6HPA/H,=LU6UVI/D,
-    =LU7BMW/D,=LU7CC/E,=LU7DYL/K,=LU7DYL/S,=LU7DZV/D,=LU7EYX/D,=LU7KDR/O,
-    =LU7VRC/V[16],=LU7YG/Y[16],=LU8DAL/D,=LU8DZE/D,=LU8EMD/D,=LU8HPA/H,
-    =LU8JNS/H,=LU8JNS/W[16],=LU8JNS/XA[16],=LU8SAM/S,=LU8VLW/V[16],=LU9CNS/D,
-    =LU9CNS/F,=LU9IMM/L,=LU9WT/W[16],=LW2HAR/H,=LW3DKC/D,=LW3DMV/D,=LW3EST/D,
-    =LW4DAF/D,=LW4EIN/D,=LW5ECI/D,=LW6DGI/D,=LW6DNF/D;
+    =LU1AAS/XP[16],=LU1AM/D,=LU1ANG/D,=LU1ANG/S,=LU1APS/H,=LU1AW/D,=LU1DHL/D,
+    =LU1DHL/W[16],=LU1DNQ/D,=LU1DUA/D,=LU1DXG/D,=LU1EAF/D,=LU1EJK/K,=LU1EVW/D,
+    =LU1JCE/O,=LU1MAW/D,=LU1UG/U,=LU1VZ/V[16],=LU1WF/W[16],=LU2DGI/D,=LU2DT/D,
+    =LU2HDM/H,=LU2IKP/I,=LU2WA/W[16],=LU3AJL/D,=LU3DVN/X[16],=LU3DXG/D,
+    =LU3EMN/W[16],=LU3EMN/XA[16],=LU3EU/D,=LU3EU/E,=LU3HBC/U,=LU3HGB/H,
+    =LU3HGB/V[16],=LU3HT/H,=LU4ARU/D,=LU4DPL/H,=LU4HDE/H,=LU4HK/H,=LU4SCM/S,
+    =LU5JU/L,=LU5OIJ/O,=LU5VGP/V[16],=LU5VNL/V[16],=LU6DO/V[16],=LU6HL/H,
+    =LU6HPA/H,=LU6UVI/D,=LU7AA/G,=LU7AA/Y[16],=LU7CC/E,=LU7DZV/D,=LU7EYX/D,
+    =LU7HKH/H,=LU7VRC/V[16],=LU7YG/Y[16],=LU8DAL/D,=LU8DCH/D,=LU8EHV/D,
+    =LU8EMD/D,=LU8SAM/S,=LU8YE/Y[16],=LU9CNS/D,=LU9CNS/S,=LU9DCA/D,=LU9EHB/D,
+    =LU9IMM/L,=LU9WT/W[16],=LW2DMD/D,=LW2DO/D,=LW3DMV/D,=LW3EMP/I,=LW4DAF/D,
+    =LW4EIN/D,=LW5ECI/D,=LW6DGA/D,=LW6DGI/D,=LW6DNF/D,=LW8HBE/H,=LW9EVV/D;
 Luxembourg:               14:  27:  EU:   50.00:    -6.00:    -1.0:  LX:
     LX;
 Lithuania:                15:  29:  EU:   55.45:   -23.63:    -2.0:  LY:
@@ -1182,7 +1058,7 @@ Peru:                     10:  12:  SA:  -10.00:    76.00:     5.0:  OA:
 Lebanon:                  20:  39:  AS:   33.83:   -35.83:    -2.0:  OD:
     OD;
 Austria:                  15:  28:  EU:   47.33:   -13.33:    -1.0:  OE:
-    OE,=4U0R,=4U1A,=4U1VIC,=4U2U,=4UNR,=4Y1A,=C7A;
+    OE,=4U0IARU,=4U0R,=4U1A,=4U1VIC,=4U2U,=4UNR,=4Y1A,=C7A;
 Finland:                  15:  18:  EU:   61.38:   -24.82:    -2.0:  OH:
     OF,OG,OH,OI,OJ;
 Aland Islands:            15:  18:  EU:   60.13:   -20.37:    -2.0:  OH0:
@@ -1208,7 +1084,7 @@ Aruba:                    09:  11:  SA:   12.53:    69.98:     4.0:  P4:
 DPR of Korea:             25:  44:  AS:   39.78:  -126.30:    -9.0:  P5:
     P5,P6,P7,P8,P9;
 Netherlands:              14:  27:  EU:   52.28:    -5.47:    -1.0:  PA:
-    PA,PB,PC,PD,PE,PF,PG,PH,PI;
+    PA,PB,PC,PD,PE,PF,PG,PH,PI,=PI4ZWN/MILL;
 Curacao:                  09:  11:  SA:   12.17:    69.00:     4.0:  PJ2:
     PJ2;
 Bonaire:                  09:  11:  SA:   12.20:    68.25:     4.0:  PJ4:
@@ -1225,7 +1101,8 @@ Brazil:                   11:  15:  SA:  -10.00:    53.00:     3.0:  PY:
     PW7[13],PW8[12],PW9[13],PX6[13],PX7[13],PX8[13],PX9[13],PY6[13],PY7[13],
     PY8[13],PY9[13],ZV6[13],ZV7[13],ZV8[13],ZV9[13],ZW6[13],ZW7[13],ZW8[13],
     ZW9[13],ZX6[13],ZX7[13],ZX8[13],ZX9[13],ZY6[13],ZY7[13],ZY8[13],ZY9[13],
-    ZZ6[13],ZZ7[13],ZZ8[13],ZZ9[13];
+    ZZ6[13],ZZ7[13],ZZ8[13],ZZ9[13],=ZV2DF[13],=ZV2TO[13],=ZV8AC[12],
+    =ZV8AM[12],=ZV8RO[12],=ZV8RR[12],=ZV9MS;
 Fernando de Noronha:      11:  13:  SA:   -3.85:    32.43:     2.0:  PY0F:
     PP0F,PP0ZF,PQ0F,PQ0ZF,PR0F,PR0ZF,PS0F,PS0ZF,PT0F,PT0ZF,PU0F,PU0ZF,PV0F,
     PV0ZF,PW0F,PW0ZF,PX0F,PX0ZF,PY0F,PY0Z,ZV0F,ZV0ZF,ZW0F,ZW0ZF,ZX0F,ZX0ZF,
@@ -1287,7 +1164,7 @@ San Marino:               15:  28:  EU:   43.95:   -12.45:    -1.0:  T7:
 Palau:                    27:  64:  OC:    7.45:  -134.53:    -9.0:  T8:
     T8;
 Asiatic Turkey:           20:  39:  AS:   39.18:   -35.65:    -2.0:  TA:
-    TA,TB,TC,YM;
+    TA,TB,TC,YM,=TA1AO/4;
 European Turkey:          20:  39:  EU:   41.02:   -28.97:    -2.0:  *TA1:
     TA1,TB1,TC1,YM1,=TA3AC/1,=TA6CQ/1,=TA7H/1;
 Iceland:                  40:  17:  EU:   64.80:    18.73:     0.0:  TF:
@@ -1315,101 +1192,94 @@ Cote d'Ivoire:            35:  46:  AF:    7.58:     5.80:     0.0:  TU:
 Benin:                    35:  46:  AF:    9.87:    -2.25:    -1.0:  TY:
     TY;
 Mali:                     35:  46:  AF:   18.00:     2.58:     0.0:  TZ:
-    TZ,=VERSION;
+    TZ;
 European Russia:          16:  29:  EU:   53.65:   -41.37:    -4.0:  UA:
-    R,U,UE27,R1I(17)[20],R1N[19],R1O[19],R1P[20],R1Y[19],R1Z[19],R4H[30],
-    R4I[30],R4W[30],R8F(17)[30],R8G(17)[30],R8X(17)[20],R9F(17)[30],
-    R9G(17)[30],R9X(17)[20],RA1I(17)[20],RA1N[19],RA1O[19],RA1P[20],RA1Y[19],
-    RA1Z[19],RA4H[30],RA4I[30],RA4W[30],RA8F(17)[30],RA8G(17)[30],
-    RA8X(17)[20],RA9F(17)[30],RA9G(17)[30],RA9X(17)[20],RC1I(17)[20],
-    RC1N[19],RC1O[19],RC1P[20],RC1Y[19],RC1Z[19],RC4H[30],RC4I[30],RC4W[30],
-    RC8F(17)[30],RC8G(17)[30],RC8X(17)[20],RC9F(17)[30],RC9G(17)[30],
-    RC9X(17)[20],RD1I(17)[20],RD1N[19],RD1O[19],RD1P[20],RD1Y[19],RD1Z[19],
-    RD4H[30],RD4I[30],RD4W[30],RD8F(17)[30],RD8G(17)[30],RD8X(17)[20],
-    RD9F(17)[30],RD9G(17)[30],RD9X(17)[20],RE1I(17)[20],RE1N[19],RE1O[19],
-    RE1P[20],RE1Y[19],RE1Z[19],RE4H[30],RE4I[30],RE4W[30],RE8F(17)[30],
+    R,U,R1I(17)[20],R1N[19],R1O[19],R1P[20],R1Z[19],R4H[30],R4I[30],R4W[30],
+    R8F(17)[30],R8G(17)[30],R8X(17)[20],R9F(17)[30],R9G(17)[30],R9X(17)[20],
+    RA1I(17)[20],RA1N[19],RA1O[19],RA1P[20],RA1Z[19],RA4H[30],RA4I[30],
+    RA4W[30],RA8F(17)[30],RA8G(17)[30],RA8X(17)[20],RA9F(17)[30],RA9G(17)[30],
+    RA9X(17)[20],RC1I(17)[20],RC1N[19],RC1O[19],RC1P[20],RC1Z[19],RC4H[30],
+    RC4I[30],RC4W[30],RC8F(17)[30],RC8G(17)[30],RC8X(17)[20],RC9F(17)[30],
+    RC9G(17)[30],RC9X(17)[20],RD1I(17)[20],RD1N[19],RD1O[19],RD1P[20],
+    RD1Z[19],RD4H[30],RD4I[30],RD4W[30],RD8F(17)[30],RD8G(17)[30],
+    RD8X(17)[20],RD9F(17)[30],RD9G(17)[30],RD9X(17)[20],RE1I(17)[20],RE1N[19],
+    RE1O[19],RE1P[20],RE1Z[19],RE4H[30],RE4I[30],RE4W[30],RE8F(17)[30],
     RE8G(17)[30],RE8X(17)[20],RE9F(17)[30],RE9G(17)[30],RE9X(17)[20],
-    RF1I(17)[20],RF1N[19],RF1O[19],RF1P[20],RF1Y[19],RF1Z[19],RF4H[30],
-    RF4I[30],RF4W[30],RF8F(17)[30],RF8G(17)[30],RF8X(17)[20],RF9F(17)[30],
-    RF9G(17)[30],RF9X(17)[20],RG1I(17)[20],RG1N[19],RG1O[19],RG1P[20],
-    RG1Y[19],RG1Z[19],RG4H[30],RG4I[30],RG4W[30],RG8F(17)[30],RG8G(17)[30],
-    RG8X(17)[20],RG9F(17)[30],RG9G(17)[30],RG9X(17)[20],RI8X(17)[20],
-    RI9X(17)[20],RJ1I(17)[20],RJ1N[19],RJ1O[19],RJ1P[20],RJ1Y[19],RJ1Z[19],
-    RJ4H[30],RJ4I[30],RJ4W[30],RJ8F(17)[30],RJ8G(17)[30],RJ8X(17)[20],
-    RJ9F(17)[30],RJ9G(17)[30],RJ9X(17)[20],RK1I(17)[20],RK1N[19],RK1O[19],
-    RK1P[20],RK1Y[19],RK1Z[19],RK4H[30],RK4I[30],RK4W[30],RK8F(17)[30],
-    RK8G(17)[30],RK8X(17)[20],RK9F(17)[30],RK9G(17)[30],RK9X(17)[20],
-    RL1I(17)[20],RL1N[19],RL1O[19],RL1P[20],RL1Y[19],RL1Z[19],RL4H[30],
+    RF1I(17)[20],RF1N[19],RF1O[19],RF1P[20],RF1Z[19],RF4H[30],RF4I[30],
+    RF4W[30],RF8F(17)[30],RF8G(17)[30],RF8X(17)[20],RF9F(17)[30],RF9G(17)[30],
+    RF9X(17)[20],RG1I(17)[20],RG1N[19],RG1O[19],RG1P[20],RG1Z[19],RG4H[30],
+    RG4I[30],RG4W[30],RG8F(17)[30],RG8G(17)[30],RG8X(17)[20],RG9F(17)[30],
+    RG9G(17)[30],RG9X(17)[20],RI8X(17)[20],RI9X(17)[20],RJ1I(17)[20],RJ1N[19],
+    RJ1O[19],RJ1P[20],RJ1Z[19],RJ4H[30],RJ4I[30],RJ4W[30],RJ8F(17)[30],
+    RJ8G(17)[30],RJ8X(17)[20],RJ9F(17)[30],RJ9G(17)[30],RJ9X(17)[20],
+    RK1I(17)[20],RK1N[19],RK1O[19],RK1P[20],RK1Z[19],RK4H[30],RK4I[30],
+    RK4W[30],RK8F(17)[30],RK8G(17)[30],RK8X(17)[20],RK9F(17)[30],RK9G(17)[30],
+    RK9X(17)[20],RL1I(17)[20],RL1N[19],RL1O[19],RL1P[20],RL1Z[19],RL4H[30],
     RL4I[30],RL4W[30],RL8F(17)[30],RL8G(17)[30],RL8X(17)[20],RL9F(17)[30],
     RL9G(17)[30],RL9X(17)[20],RM1I(17)[20],RM1N[19],RM1O[19],RM1P[20],
-    RM1Y[19],RM1Z[19],RM4H[30],RM4I[30],RM4W[30],RM8F(17)[30],RM8G(17)[30],
-    RM8X(17)[20],RM9F(17)[30],RM9G(17)[30],RM9X(17)[20],RN1I(17)[20],
-    RN1N[19],RN1O[19],RN1P[20],RN1Y[19],RN1Z[19],RN4H[30],RN4I[30],RN4W[30],
-    RN8F(17)[30],RN8G(17)[30],RN8X(17)[20],RN9F(17)[30],RN9G(17)[30],
-    RN9X(17)[20],RO1I(17)[20],RO1N[19],RO1O[19],RO1P[20],RO1Y[19],RO1Z[19],
-    RO4H[30],RO4I[30],RO4W[30],RO8F(17)[30],RO8G(17)[30],RO8X(17)[20],
-    RO9F(17)[30],RO9G(17)[30],RO9X(17)[20],RQ1I(17)[20],RQ1N[19],RQ1O[19],
-    RQ1P[20],RQ1Y[19],RQ1Z[19],RQ4H[30],RQ4I[30],RQ4W[30],RQ8F(17)[30],
-    RQ8G(17)[30],RQ8X(17)[20],RQ9F(17)[30],RQ9G(17)[30],RQ9X(17)[20],
-    RT1I(17)[20],RT1N[19],RT1O[19],RT1P[20],RT1Y[19],RT1Z[19],RT4H[30],
-    RT4I[30],RT4W[30],RT8F(17)[30],RT8G(17)[30],RT8X(17)[20],RT9F(17)[30],
-    RT9G(17)[30],RT9X(17)[20],RU1I(17)[20],RU1N[19],RU1O[19],RU1P[20],
-    RU1Y[19],RU1Z[19],RU4H[30],RU4I[30],RU4W[30],RU8F(17)[30],RU8G(17)[30],
-    RU8X(17)[20],RU9F(17)[30],RU9G(17)[30],RU9X(17)[20],RV1I(17)[20],
-    RV1N[19],RV1O[19],RV1P[20],RV1Y[19],RV1Z[19],RV4H[30],RV4I[30],RV4W[30],
-    RV8F(17)[30],RV8G(17)[30],RV8X(17)[20],RV9F(17)[30],RV9G(17)[30],
-    RV9X(17)[20],RW1I(17)[20],RW1N[19],RW1O[19],RW1P[20],RW1Y[19],RW1Z[19],
-    RW4H[30],RW4I[30],RW4W[30],RW8F(17)[30],RW8G(17)[30],RW8X(17)[20],
-    RW9F(17)[30],RW9G(17)[30],RW9X(17)[20],RX1I(17)[20],RX1N[19],RX1O[19],
-    RX1P[20],RX1Y[19],RX1Z[19],RX4H[30],RX4I[30],RX4W[30],RX8F(17)[30],
-    RX8G(17)[30],RX8X(17)[20],RX9F(17)[30],RX9G(17)[30],RX9X(17)[20],
-    RY1I(17)[20],RY1N[19],RY1O[19],RY1P[20],RY1Y[19],RY1Z[19],RY4H[30],
-    RY4I[30],RY4W[30],RY8F(17)[30],RY8G(17)[30],RY8X(17)[20],RY9F(17)[30],
-    RY9G(17)[30],RY9X(17)[20],RZ1I(17)[20],RZ1N[19],RZ1O[19],RZ1P[20],
-    RZ1Y[19],RZ1Z[19],RZ4H[30],RZ4I[30],RZ4W[30],RZ8F(17)[30],RZ8G(17)[30],
-    RZ8X(17)[20],RZ9F(17)[30],RZ9G(17)[30],RZ9X(17)[20],U1I(17)[20],U1N[19],
-    U1O[19],U1P[20],U1Y[19],U1Z[19],U4H[30],U4I[30],U4W[30],U8F(17)[30],
-    U8G(17)[30],U8X(17)[20],U9F(17)[30],U9G(17)[30],U9X(17)[20],UA1I(17)[20],
-    UA1N[19],UA1O[19],UA1P[20],UA1Y[19],UA1Z[19],UA4H[30],UA4I[30],UA4W[30],
-    UA8F(17)[30],UA8G(17)[30],UA8X(17)[20],UA9F(17)[30],UA9G(17)[30],
-    UA9X(17)[20],UB1I(17)[20],UB1N[19],UB1O[19],UB1P[20],UB1Y[19],UB1Z[19],
-    UB4H[30],UB4I[30],UB4W[30],UB8F(17)[30],UB8G(17)[30],UB8X(17)[20],
-    UB9F(17)[30],UB9G(17)[30],UB9X(17)[20],UC1I(17)[20],UC1N[19],UC1O[19],
-    UC1P[20],UC1Y[19],UC1Z[19],UC4H[30],UC4I[30],UC4W[30],UC8F(17)[30],
+    RM1Z[19],RM4H[30],RM4I[30],RM4W[30],RM8F(17)[30],RM8G(17)[30],
+    RM8X(17)[20],RM9F(17)[30],RM9G(17)[30],RM9X(17)[20],RN1I(17)[20],RN1N[19],
+    RN1O[19],RN1P[20],RN1Z[19],RN4H[30],RN4I[30],RN4W[30],RN8F(17)[30],
+    RN8G(17)[30],RN8X(17)[20],RN9F(17)[30],RN9G(17)[30],RN9X(17)[20],
+    RO1I(17)[20],RO1N[19],RO1O[19],RO1P[20],RO1Z[19],RO4H[30],RO4I[30],
+    RO4W[30],RO8F(17)[30],RO8G(17)[30],RO8X(17)[20],RO9F(17)[30],RO9G(17)[30],
+    RO9X(17)[20],RQ1I(17)[20],RQ1N[19],RQ1O[19],RQ1P[20],RQ1Z[19],RQ4H[30],
+    RQ4I[30],RQ4W[30],RQ8F(17)[30],RQ8G(17)[30],RQ8X(17)[20],RQ9F(17)[30],
+    RQ9G(17)[30],RQ9X(17)[20],RT1I(17)[20],RT1N[19],RT1O[19],RT1P[20],
+    RT1Z[19],RT4H[30],RT4I[30],RT4W[30],RT8F(17)[30],RT8G(17)[30],
+    RT8X(17)[20],RT9F(17)[30],RT9G(17)[30],RT9X(17)[20],RU1I(17)[20],RU1N[19],
+    RU1O[19],RU1P[20],RU1Z[19],RU4H[30],RU4I[30],RU4W[30],RU8F(17)[30],
+    RU8G(17)[30],RU8X(17)[20],RU9F(17)[30],RU9G(17)[30],RU9X(17)[20],
+    RV1I(17)[20],RV1N[19],RV1O[19],RV1P[20],RV1Z[19],RV4H[30],RV4I[30],
+    RV4W[30],RV8F(17)[30],RV8G(17)[30],RV8X(17)[20],RV9F(17)[30],RV9G(17)[30],
+    RV9X(17)[20],RW1I(17)[20],RW1N[19],RW1O[19],RW1P[20],RW1Z[19],RW4H[30],
+    RW4I[30],RW4W[30],RW8F(17)[30],RW8G(17)[30],RW8X(17)[20],RW9F(17)[30],
+    RW9G(17)[30],RW9X(17)[20],RX1I(17)[20],RX1N[19],RX1O[19],RX1P[20],
+    RX1Z[19],RX4H[30],RX4I[30],RX4W[30],RX8F(17)[30],RX8G(17)[30],
+    RX8X(17)[20],RX9F(17)[30],RX9G(17)[30],RX9X(17)[20],RY1I(17)[20],RY1N[19],
+    RY1O[19],RY1P[20],RY1Z[19],RY4H[30],RY4I[30],RY4W[30],RY8F(17)[30],
+    RY8G(17)[30],RY8X(17)[20],RY9F(17)[30],RY9G(17)[30],RY9X(17)[20],
+    RZ1I(17)[20],RZ1N[19],RZ1O[19],RZ1P[20],RZ1Z[19],RZ4H[30],RZ4I[30],
+    RZ4W[30],RZ8F(17)[30],RZ8G(17)[30],RZ8X(17)[20],RZ9F(17)[30],RZ9G(17)[30],
+    RZ9X(17)[20],U1I(17)[20],U1N[19],U1O[19],U1P[20],U1Z[19],U4H[30],U4I[30],
+    U4W[30],U8F(17)[30],U8G(17)[30],U8X(17)[20],U9F(17)[30],U9G(17)[30],
+    U9X(17)[20],UA1I(17)[20],UA1N[19],UA1O[19],UA1P[20],UA1Z[19],UA4H[30],
+    UA4I[30],UA4W[30],UA8F(17)[30],UA8G(17)[30],UA8X(17)[20],UA9F(17)[30],
+    UA9G(17)[30],UA9X(17)[20],UB1I(17)[20],UB1N[19],UB1O[19],UB1P[20],
+    UB1Z[19],UB4H[30],UB4I[30],UB4W[30],UB8F(17)[30],UB8G(17)[30],
+    UB8X(17)[20],UB9F(17)[30],UB9G(17)[30],UB9X(17)[20],UC1I(17)[20],UC1N[19],
+    UC1O[19],UC1P[20],UC1Z[19],UC4H[30],UC4I[30],UC4W[30],UC8F(17)[30],
     UC8G(17)[30],UC8X(17)[20],UC9F(17)[30],UC9G(17)[30],UC9X(17)[20],
-    UD1I(17)[20],UD1N[19],UD1O[19],UD1P[20],UD1Y[19],UD1Z[19],UD4H[30],
-    UD4I[30],UD4W[30],UD8F(17)[30],UD8G(17)[30],UD8X(17)[20],UD9F(17)[30],
-    UD9G(17)[30],UD9X(17)[20],UE1I(17)[20],UE1N[19],UE1O[19],UE1P[20],
-    UE1Y[19],UE1Z[19],UE4H[30],UE4I[30],UE4W[30],UE8F(17)[30],UE8G(17)[30],
-    UE8X(17)[20],UE9F(17)[30],UE9G(17)[30],UE9X(17)[20],UF1I(17)[20],
-    UF1N[19],UF1O[19],UF1P[20],UF1Y[19],UF1Z[19],UF4H[30],UF4I[30],UF4W[30],
-    UF8F(17)[30],UF8G(17)[30],UF8X(17)[20],UF9F(17)[30],UF9G(17)[30],
-    UF9X(17)[20],UG1I(17)[20],UG1N[19],UG1O[19],UG1P[20],UG1Y[19],UG1Z[19],
-    UG4H[30],UG4I[30],UG4W[30],UG8F(17)[30],UG8G(17)[30],UG8X(17)[20],
-    UG9F(17)[30],UG9G(17)[30],UG9X(17)[20],UH1I(17)[20],UH1N[19],UH1O[19],
-    UH1P[20],UH1Y[19],UH1Z[19],UH4H[30],UH4I[30],UH4W[30],UH8F(17)[30],
-    UH8G(17)[30],UH8X(17)[20],UH9F(17)[30],UH9G(17)[30],UH9X(17)[20],
-    UI1I(17)[20],UI1N[19],UI1O[19],UI1P[20],UI1Y[19],UI1Z[19],UI4H[30],
+    UD1I(17)[20],UD1N[19],UD1O[19],UD1P[20],UD1Z[19],UD4H[30],UD4I[30],
+    UD4W[30],UD8F(17)[30],UD8G(17)[30],UD8X(17)[20],UD9F(17)[30],UD9G(17)[30],
+    UD9X(17)[20],UE1I(17)[20],UE1N[19],UE1O[19],UE1P[20],UE1Z[19],UE4H[30],
+    UE4I[30],UE4W[30],UE8F(17)[30],UE8G(17)[30],UE8X(17)[20],UE9F(17)[30],
+    UE9G(17)[30],UE9X(17)[20],UF1I(17)[20],UF1N[19],UF1O[19],UF1P[20],
+    UF1Z[19],UF4H[30],UF4I[30],UF4W[30],UF8F(17)[30],UF8G(17)[30],
+    UF8X(17)[20],UF9F(17)[30],UF9G(17)[30],UF9X(17)[20],UG1I(17)[20],UG1N[19],
+    UG1O[19],UG1P[20],UG1Z[19],UG4H[30],UG4I[30],UG4W[30],UG8F(17)[30],
+    UG8G(17)[30],UG8X(17)[20],UG9F(17)[30],UG9G(17)[30],UG9X(17)[20],
+    UH1I(17)[20],UH1N[19],UH1O[19],UH1P[20],UH1Z[19],UH4H[30],UH4I[30],
+    UH4W[30],UH8F(17)[30],UH8G(17)[30],UH8X(17)[20],UH9F(17)[30],UH9G(17)[30],
+    UH9X(17)[20],UI1I(17)[20],UI1N[19],UI1O[19],UI1P[20],UI1Z[19],UI4H[30],
     UI4I[30],UI4W[30],UI8F(17)[30],UI8G(17)[30],UI8X(17)[20],UI9F(17)[30],
-    UI9G(17)[30],UI9X(17)[20],=RD9M/3,=RI0SP(40),=UA9JKB/6,=R027NY,=R036DX,
-    =R0XAJ/1,=R1AT[19],=R1CAA[19],=R330G[19],=R330P[19],=R330RG[19],
-    =R330RP[19],=R330RSF[19],=R330SF[19],=R4HAT[29],=R4HC[29],=R4HCE[29],
-    =R4HCZ[29],=R4HD[29],=R4HDC[29],=R4HDR[29],=R4HL[29],=R4IC[29],=R4ID[29],
-    =R4II[29],=R4IK[29],=R4IM[29],=R4IN[29],=R4IO[29],=R4IT[29],=R4PH[30],
-    =R4PJ/P,=R4RB[30],=R4RM[30],=R85TOO,=R85ZKP,=R8QBH/1,=R8XF/P(17)[20],
-    =R900BL,=R9GM/6,=R9JQ/6,=RA3X/1(17)[20],=RA4HL[29],=RA4NCC[30],=RA90KI,
-    =RC4HT[29],=RC4I[29],=RJ4I[29],=RK4HM[29],=RL1I/4,=RM4I[29],=RN2F/3,
-    =RN4HFJ[29],=RN4HIF[29],=RT4Q[30],=RT85ZK,=RU1AC[19],=RU4HD[29],
-    =RU4HP[29],=RU4I[29],=RW4HM[29],=RW4HTK[29],=RW4HW[29],=RW4HZ[29],
-    =RW8T/1,=RZ4PXP[30],=UA1A[19],=UA1F[19],=UA4H[29],=UA4HBM[29],
-    =UA4HGL[29],=UA4HIP[29],=UA4HRZ[29],=UA4HY[29],=UA4NF[30],=UA4PN[30],
-    =UA4PRU[30],=UA4Q[30],=UA4RX/1[19],=UA9XL/1,=UA9XL/P,=UC4I[29],=UE0DX,
-    =UG4I[29],=UG4P[30],=UI4I[29];
+    UI9G(17)[30],UI9X(17)[20],=RA0ANB/3,=RA9M/6,=RI0SP(40),=R065A,=R065C,
+    =R065L,=R065N,=R065O,=R065S,=R065YG,=R1AT[19],=R1CAA[19],=R4HAT[29],
+    =R4HC[29],=R4HCE[29],=R4HCZ[29],=R4HD[29],=R4HDC[29],=R4HDR[29],=R4HL[29],
+    =R4IC[29],=R4ID[29],=R4II[29],=R4IK[29],=R4IM[29],=R4IN[29],=R4IO[29],
+    =R4IT[29],=R4PH[30],=R4RB[30],=R4RM[30],=R8FF/3,=R8MB/1(17)[20],=R9GM/6,
+    =R9JQ/6,=R9KC/6,=R9OM/6,=RA3X/1(17)[20],=RA4HL[29],=RA4NCC[30],=RC4HT[29],
+    =RC4I[29],=RJ4I[29],=RK4HM[29],=RL1I/P(17)[20],=RM4I[29],=RN4HFJ[29],
+    =RN4HIF[29],=RT4Q[30],=RU1AC[19],=RU4HD[29],=RU4HP[29],=RU4I[29],
+    =RW4HM[29],=RW4HTK[29],=RW4HW[29],=RW4HZ[29],=RW8T/1,=RZ4PXP[30],
+    =UA1A[19],=UA1F[19],=UA4H[29],=UA4HBM[29],=UA4HGL[29],=UA4HIP[29],
+    =UA4HRZ[29],=UA4HY[29],=UA4NF[30],=UA4PN[30],=UA4PRU[30],=UA4Q[30],
+    =UA4RX/1[19],=UC4I[29],=UG4I[29],=UG4P[30],=UI4I[29];
 Kaliningrad:              15:  29:  EU:   54.72:   -20.52:    -3.0:  UA2:
     R2F,R2K,RA2,RC2F,RC2K,RD2F,RD2K,RE2F,RE2K,RF2F,RF2K,RG2F,RG2K,RJ2F,RJ2K,
     RK2F,RK2K,RL2F,RL2K,RM2F,RM2K,RN2F,RN2K,RO2F,RO2K,RQ2F,RQ2K,RT2F,RT2K,
     RU2F,RU2K,RV2F,RV2K,RW2F,RW2K,RX2F,RX2K,RY2F,RY2K,RZ2F,RZ2K,U2F,U2K,UA2,
-    UB2,UC2,UD2,UE2,UF2,UG2,UH2,UI2,=R2MWO,=R330BF,=R330RBF;
+    UB2,UC2,UD2,UE2,UF2,UG2,UH2,UI2,=R2MWO;
 Asiatic Russia:           17:  30:  AS:   55.88:   -84.08:    -7.0:  UA9:
     R0,R8(17)[30],R9,RA0,RA8(17)[30],RA9,RC0,RC8(17)[30],RC9,RD0,RD8(17)[30],
     RD9,RE0,RE8(17)[30],RE9,RF0,RF8(17)[30],RF9,RG0,RG8(17)[30],RG9,RI0,
@@ -1430,113 +1300,111 @@ Asiatic Russia:           17:  30:  AS:   55.88:   -84.08:    -7.0:  UA9:
     RC8H(18)[31],RC8I(18)[31],RC8O(18)[31],RC8P(18)[31],RC8S(16)[30],
     RC8T(16)[30],RC8U(18)[31],RC8V(18)[31],RC8W(16)[30],RC8Y(18)[31],
     RC8Z(18)[31],RC9I(18)[31],RC9M(17)[30],RC9P(18)[31],RC9S(16),RC9T(16),
-    RC9V(18)[31],RC9W(16),RD0T(18)[32],RD8H(18)[31],RD8I(18)[31],
-    RD8O(18)[31],RD8P(18)[31],RD8S(16)[30],RD8T(16)[30],RD8U(18)[31],
-    RD8V(18)[31],RD8W(16)[30],RD8Y(18)[31],RD8Z(18)[31],RD9I(18)[31],
-    RD9M(17)[30],RD9P(18)[31],RD9S(16),RD9T(16),RD9V(18)[31],RD9W(16),
-    RE0T(18)[32],RE8H(18)[31],RE8I(18)[31],RE8O(18)[31],RE8P(18)[31],
-    RE8S(16)[30],RE8T(16)[30],RE8U(18)[31],RE8V(18)[31],RE8W(16)[30],
-    RE8Y(18)[31],RE8Z(18)[31],RE9I(18)[31],RE9M(17)[30],RE9P(18)[31],
-    RE9S(16),RE9T(16),RE9V(18)[31],RE9W(16),RF0T(18)[32],RF8H(18)[31],
-    RF8I(18)[31],RF8O(18)[31],RF8P(18)[31],RF8S(16)[30],RF8T(16)[30],
-    RF8U(18)[31],RF8V(18)[31],RF8W(16)[30],RF8Y(18)[31],RF8Z(18)[31],
-    RF9I(18)[31],RF9M(17)[30],RF9P(18)[31],RF9S(16),RF9T(16),RF9V(18)[31],
-    RF9W(16),RG0T(18)[32],RG8H(18)[31],RG8I(18)[31],RG8O(18)[31],
-    RG8P(18)[31],RG8S(16)[30],RG8T(16)[30],RG8U(18)[31],RG8V(18)[31],
-    RG8W(16)[30],RG8Y(18)[31],RG8Z(18)[31],RG9I(18)[31],RG9M(17)[30],
-    RG9P(18)[31],RG9S(16),RG9T(16),RG9V(18)[31],RG9W(16),RJ0T(18)[32],
-    RJ8H(18)[31],RJ8I(18)[31],RJ8O(18)[31],RJ8P(18)[31],RJ8S(16)[30],
-    RJ8T(16)[30],RJ8U(18)[31],RJ8V(18)[31],RJ8W(16)[30],RJ8Y(18)[31],
-    RJ8Z(18)[31],RJ9I(18)[31],RJ9M(17)[30],RJ9P(18)[31],RJ9S(16),RJ9T(16),
-    RJ9V(18)[31],RJ9W(16),RK0T(18)[32],RK8H(18)[31],RK8I(18)[31],
-    RK8O(18)[31],RK8P(18)[31],RK8S(16)[30],RK8T(16)[30],RK8U(18)[31],
-    RK8V(18)[31],RK8W(16)[30],RK8Y(18)[31],RK8Z(18)[31],RK9I(18)[31],
-    RK9M(17)[30],RK9P(18)[31],RK9S(16),RK9T(16),RK9V(18)[31],RK9W(16),
-    RL0T(18)[32],RL8H(18)[31],RL8I(18)[31],RL8O(18)[31],RL8P(18)[31],
-    RL8S(16)[30],RL8T(16)[30],RL8U(18)[31],RL8V(18)[31],RL8W(16)[30],
-    RL8Y(18)[31],RL8Z(18)[31],RL9I(18)[31],RL9M(17)[30],RL9P(18)[31],
-    RL9S(16),RL9T(16),RL9V(18)[31],RL9W(16),RM0T(18)[32],RM8H(18)[31],
-    RM8I(18)[31],RM8O(18)[31],RM8P(18)[31],RM8S(16)[30],RM8T(16)[30],
-    RM8U(18)[31],RM8V(18)[31],RM8W(16)[30],RM8Y(18)[31],RM8Z(18)[31],
-    RM9I(18)[31],RM9M(17)[30],RM9P(18)[31],RM9S(16),RM9T(16),RM9V(18)[31],
-    RM9W(16),RN0T(18)[32],RN8H(18)[31],RN8I(18)[31],RN8O(18)[31],
+    RC9V(18)[31],RC9W(16),RD0T(18)[32],RD8H(18)[31],RD8I(18)[31],RD8O(18)[31],
+    RD8P(18)[31],RD8S(16)[30],RD8T(16)[30],RD8U(18)[31],RD8V(18)[31],
+    RD8W(16)[30],RD8Y(18)[31],RD8Z(18)[31],RD9I(18)[31],RD9M(17)[30],
+    RD9P(18)[31],RD9S(16),RD9T(16),RD9V(18)[31],RD9W(16),RE0T(18)[32],
+    RE8H(18)[31],RE8I(18)[31],RE8O(18)[31],RE8P(18)[31],RE8S(16)[30],
+    RE8T(16)[30],RE8U(18)[31],RE8V(18)[31],RE8W(16)[30],RE8Y(18)[31],
+    RE8Z(18)[31],RE9I(18)[31],RE9M(17)[30],RE9P(18)[31],RE9S(16),RE9T(16),
+    RE9V(18)[31],RE9W(16),RF0T(18)[32],RF8H(18)[31],RF8I(18)[31],RF8O(18)[31],
+    RF8P(18)[31],RF8S(16)[30],RF8T(16)[30],RF8U(18)[31],RF8V(18)[31],
+    RF8W(16)[30],RF8Y(18)[31],RF8Z(18)[31],RF9I(18)[31],RF9M(17)[30],
+    RF9P(18)[31],RF9S(16),RF9T(16),RF9V(18)[31],RF9W(16),RG0T(18)[32],
+    RG8H(18)[31],RG8I(18)[31],RG8O(18)[31],RG8P(18)[31],RG8S(16)[30],
+    RG8T(16)[30],RG8U(18)[31],RG8V(18)[31],RG8W(16)[30],RG8Y(18)[31],
+    RG8Z(18)[31],RG9I(18)[31],RG9M(17)[30],RG9P(18)[31],RG9S(16),RG9T(16),
+    RG9V(18)[31],RG9W(16),RJ0T(18)[32],RJ8H(18)[31],RJ8I(18)[31],RJ8O(18)[31],
+    RJ8P(18)[31],RJ8S(16)[30],RJ8T(16)[30],RJ8U(18)[31],RJ8V(18)[31],
+    RJ8W(16)[30],RJ8Y(18)[31],RJ8Z(18)[31],RJ9I(18)[31],RJ9M(17)[30],
+    RJ9P(18)[31],RJ9S(16),RJ9T(16),RJ9V(18)[31],RJ9W(16),RK0T(18)[32],
+    RK8H(18)[31],RK8I(18)[31],RK8O(18)[31],RK8P(18)[31],RK8S(16)[30],
+    RK8T(16)[30],RK8U(18)[31],RK8V(18)[31],RK8W(16)[30],RK8Y(18)[31],
+    RK8Z(18)[31],RK9I(18)[31],RK9M(17)[30],RK9P(18)[31],RK9S(16),RK9T(16),
+    RK9V(18)[31],RK9W(16),RL0T(18)[32],RL8H(18)[31],RL8I(18)[31],RL8O(18)[31],
+    RL8P(18)[31],RL8S(16)[30],RL8T(16)[30],RL8U(18)[31],RL8V(18)[31],
+    RL8W(16)[30],RL8Y(18)[31],RL8Z(18)[31],RL9I(18)[31],RL9M(17)[30],
+    RL9P(18)[31],RL9S(16),RL9T(16),RL9V(18)[31],RL9W(16),RM0T(18)[32],
+    RM8H(18)[31],RM8I(18)[31],RM8O(18)[31],RM8P(18)[31],RM8S(16)[30],
+    RM8T(16)[30],RM8U(18)[31],RM8V(18)[31],RM8W(16)[30],RM8Y(18)[31],
+    RM8Z(18)[31],RM9I(18)[31],RM9M(17)[30],RM9P(18)[31],RM9S(16),RM9T(16),
+    RM9V(18)[31],RM9W(16),RN0T(18)[32],RN8H(18)[31],RN8I(18)[31],RN8O(18)[31],
     RN8P(18)[31],RN8S(16)[30],RN8T(16)[30],RN8U(18)[31],RN8V(18)[31],
     RN8W(16)[30],RN8Y(18)[31],RN8Z(18)[31],RN9I(18)[31],RN9M(17)[30],
     RN9P(18)[31],RN9S(16),RN9T(16),RN9V(18)[31],RN9W(16),RO0T(18)[32],
     RO8H(18)[31],RO8I(18)[31],RO8O(18)[31],RO8P(18)[31],RO8S(16)[30],
     RO8T(16)[30],RO8U(18)[31],RO8V(18)[31],RO8W(16)[30],RO8Y(18)[31],
     RO8Z(18)[31],RO9I(18)[31],RO9M(17)[30],RO9P(18)[31],RO9S(16),RO9T(16),
-    RO9V(18)[31],RO9W(16),RQ0T(18)[32],RQ8H(18)[31],RQ8I(18)[31],
-    RQ8O(18)[31],RQ8P(18)[31],RQ8S(16)[30],RQ8T(16)[30],RQ8U(18)[31],
-    RQ8V(18)[31],RQ8W(16)[30],RQ8Y(18)[31],RQ8Z(18)[31],RQ9I(18)[31],
-    RQ9M(17)[30],RQ9P(18)[31],RQ9S(16),RQ9T(16),RQ9V(18)[31],RQ9W(16),
-    RT0T(18)[32],RT8H(18)[31],RT8I(18)[31],RT8O(18)[31],RT8P(18)[31],
-    RT8S(16)[30],RT8T(16)[30],RT8U(18)[31],RT8V(18)[31],RT8W(16)[30],
-    RT8Y(18)[31],RT8Z(18)[31],RT9I(18)[31],RT9M(17)[30],RT9P(18)[31],
-    RT9S(16),RT9T(16),RT9V(18)[31],RT9W(16),RU0T(18)[32],RU8H(18)[31],
-    RU8I(18)[31],RU8O(18)[31],RU8P(18)[31],RU8S(16)[30],RU8T(16)[30],
-    RU8U(18)[31],RU8V(18)[31],RU8W(16)[30],RU8Y(18)[31],RU8Z(18)[31],
-    RU9I(18)[31],RU9M(17)[30],RU9P(18)[31],RU9S(16),RU9T(16),RU9V(18)[31],
-    RU9W(16),RV0T(18)[32],RV8H(18)[31],RV8I(18)[31],RV8O(18)[31],
-    RV8P(18)[31],RV8S(16)[30],RV8T(16)[30],RV8U(18)[31],RV8V(18)[31],
-    RV8W(16)[30],RV8Y(18)[31],RV8Z(18)[31],RV9I(18)[31],RV9M(17)[30],
-    RV9P(18)[31],RV9S(16),RV9T(16),RV9V(18)[31],RV9W(16),RW0T(18)[32],
-    RW8H(18)[31],RW8I(18)[31],RW8O(18)[31],RW8P(18)[31],RW8S(16)[30],
-    RW8T(16)[30],RW8U(18)[31],RW8V(18)[31],RW8W(16)[30],RW8Y(18)[31],
-    RW8Z(18)[31],RW9I(18)[31],RW9M(17)[30],RW9P(18)[31],RW9S(16),RW9T(16),
-    RW9V(18)[31],RW9W(16),RX0T(18)[32],RX8H(18)[31],RX8I(18)[31],
-    RX8O(18)[31],RX8P(18)[31],RX8S(16)[30],RX8T(16)[30],RX8U(18)[31],
-    RX8V(18)[31],RX8W(16)[30],RX8Y(18)[31],RX8Z(18)[31],RX9I(18)[31],
-    RX9M(17)[30],RX9P(18)[31],RX9S(16),RX9T(16),RX9V(18)[31],RX9W(16),
-    RY0T(18)[32],RY8H(18)[31],RY8I(18)[31],RY8O(18)[31],RY8P(18)[31],
-    RY8S(16)[30],RY8T(16)[30],RY8U(18)[31],RY8V(18)[31],RY8W(16)[30],
-    RY8Y(18)[31],RY8Z(18)[31],RY9I(18)[31],RY9M(17)[30],RY9P(18)[31],
-    RY9S(16),RY9T(16),RY9V(18)[31],RY9W(16),RZ0T(18)[32],RZ8H(18)[31],
-    RZ8I(18)[31],RZ8O(18)[31],RZ8P(18)[31],RZ8S(16)[30],RZ8T(16)[30],
-    RZ8U(18)[31],RZ8V(18)[31],RZ8W(16)[30],RZ8Y(18)[31],RZ8Z(18)[31],
-    RZ9I(18)[31],RZ9M(17)[30],RZ9P(18)[31],RZ9S(16),RZ9T(16),RZ9V(18)[31],
-    RZ9W(16),U0T(18)[32],U8H(18)[31],U8I(18)[31],U8O(18)[31],U8P(18)[31],
-    U8S(16)[30],U8T(16)[30],U8U(18)[31],U8V(18)[31],U8W(16)[30],U8Y(18)[31],
-    U8Z(18)[31],U9I(18)[31],U9M(17)[30],U9P(18)[31],U9S(16),U9T(16),
-    U9V(18)[31],U9W(16),UA0T(18)[32],UA8H(18)[31],UA8I(18)[31],UA8O(18)[31],
-    UA8P(18)[31],UA8S(16)[30],UA8T(16)[30],UA8U(18)[31],UA8V(18)[31],
-    UA8W(16)[30],UA8Y(18)[31],UA8Z(18)[31],UA9I(18)[31],UA9M(17)[30],
-    UA9P(18)[31],UA9S(16),UA9T(16),UA9V(18)[31],UA9W(16),UB0T(18)[32],
-    UB8H(18)[31],UB8I(18)[31],UB8O(18)[31],UB8P(18)[31],UB8S(16)[30],
-    UB8T(16)[30],UB8U(18)[31],UB8V(18)[31],UB8W(16)[30],UB8Y(18)[31],
-    UB8Z(18)[31],UB9I(18)[31],UB9M(17)[30],UB9P(18)[31],UB9S(16),UB9T(16),
-    UB9V(18)[31],UB9W(16),UC0T(18)[32],UC8H(18)[31],UC8I(18)[31],
+    RO9V(18)[31],RO9W(16),RQ0T(18)[32],RQ8H(18)[31],RQ8I(18)[31],RQ8O(18)[31],
+    RQ8P(18)[31],RQ8S(16)[30],RQ8T(16)[30],RQ8U(18)[31],RQ8V(18)[31],
+    RQ8W(16)[30],RQ8Y(18)[31],RQ8Z(18)[31],RQ9I(18)[31],RQ9M(17)[30],
+    RQ9P(18)[31],RQ9S(16),RQ9T(16),RQ9V(18)[31],RQ9W(16),RT0T(18)[32],
+    RT8H(18)[31],RT8I(18)[31],RT8O(18)[31],RT8P(18)[31],RT8S(16)[30],
+    RT8T(16)[30],RT8U(18)[31],RT8V(18)[31],RT8W(16)[30],RT8Y(18)[31],
+    RT8Z(18)[31],RT9I(18)[31],RT9M(17)[30],RT9P(18)[31],RT9S(16),RT9T(16),
+    RT9V(18)[31],RT9W(16),RU0T(18)[32],RU8H(18)[31],RU8I(18)[31],RU8O(18)[31],
+    RU8P(18)[31],RU8S(16)[30],RU8T(16)[30],RU8U(18)[31],RU8V(18)[31],
+    RU8W(16)[30],RU8Y(18)[31],RU8Z(18)[31],RU9I(18)[31],RU9M(17)[30],
+    RU9P(18)[31],RU9S(16),RU9T(16),RU9V(18)[31],RU9W(16),RV0T(18)[32],
+    RV8H(18)[31],RV8I(18)[31],RV8O(18)[31],RV8P(18)[31],RV8S(16)[30],
+    RV8T(16)[30],RV8U(18)[31],RV8V(18)[31],RV8W(16)[30],RV8Y(18)[31],
+    RV8Z(18)[31],RV9I(18)[31],RV9M(17)[30],RV9P(18)[31],RV9S(16),RV9T(16),
+    RV9V(18)[31],RV9W(16),RW0T(18)[32],RW8H(18)[31],RW8I(18)[31],RW8O(18)[31],
+    RW8P(18)[31],RW8S(16)[30],RW8T(16)[30],RW8U(18)[31],RW8V(18)[31],
+    RW8W(16)[30],RW8Y(18)[31],RW8Z(18)[31],RW9I(18)[31],RW9M(17)[30],
+    RW9P(18)[31],RW9S(16),RW9T(16),RW9V(18)[31],RW9W(16),RX0T(18)[32],
+    RX8H(18)[31],RX8I(18)[31],RX8O(18)[31],RX8P(18)[31],RX8S(16)[30],
+    RX8T(16)[30],RX8U(18)[31],RX8V(18)[31],RX8W(16)[30],RX8Y(18)[31],
+    RX8Z(18)[31],RX9I(18)[31],RX9M(17)[30],RX9P(18)[31],RX9S(16),RX9T(16),
+    RX9V(18)[31],RX9W(16),RY0T(18)[32],RY8H(18)[31],RY8I(18)[31],RY8O(18)[31],
+    RY8P(18)[31],RY8S(16)[30],RY8T(16)[30],RY8U(18)[31],RY8V(18)[31],
+    RY8W(16)[30],RY8Y(18)[31],RY8Z(18)[31],RY9I(18)[31],RY9M(17)[30],
+    RY9P(18)[31],RY9S(16),RY9T(16),RY9V(18)[31],RY9W(16),RZ0T(18)[32],
+    RZ8H(18)[31],RZ8I(18)[31],RZ8O(18)[31],RZ8P(18)[31],RZ8S(16)[30],
+    RZ8T(16)[30],RZ8U(18)[31],RZ8V(18)[31],RZ8W(16)[30],RZ8Y(18)[31],
+    RZ8Z(18)[31],RZ9I(18)[31],RZ9M(17)[30],RZ9P(18)[31],RZ9S(16),RZ9T(16),
+    RZ9V(18)[31],RZ9W(16),U0T(18)[32],U8H(18)[31],U8I(18)[31],U8O(18)[31],
+    U8P(18)[31],U8S(16)[30],U8T(16)[30],U8U(18)[31],U8V(18)[31],U8W(16)[30],
+    U8Y(18)[31],U8Z(18)[31],U9I(18)[31],U9M(17)[30],U9P(18)[31],U9S(16),
+    U9T(16),U9V(18)[31],U9W(16),UA0T(18)[32],UA8H(18)[31],UA8I(18)[31],
+    UA8O(18)[31],UA8P(18)[31],UA8S(16)[30],UA8T(16)[30],UA8U(18)[31],
+    UA8V(18)[31],UA8W(16)[30],UA8Y(18)[31],UA8Z(18)[31],UA9I(18)[31],
+    UA9M(17)[30],UA9P(18)[31],UA9S(16),UA9T(16),UA9V(18)[31],UA9W(16),
+    UB0T(18)[32],UB8H(18)[31],UB8I(18)[31],UB8O(18)[31],UB8P(18)[31],
+    UB8S(16)[30],UB8T(16)[30],UB8U(18)[31],UB8V(18)[31],UB8W(16)[30],
+    UB8Y(18)[31],UB8Z(18)[31],UB9I(18)[31],UB9M(17)[30],UB9P(18)[31],UB9S(16),
+    UB9T(16),UB9V(18)[31],UB9W(16),UC0T(18)[32],UC8H(18)[31],UC8I(18)[31],
     UC8O(18)[31],UC8P(18)[31],UC8S(16)[30],UC8T(16)[30],UC8U(18)[31],
     UC8V(18)[31],UC8W(16)[30],UC8Y(18)[31],UC8Z(18)[31],UC9I(18)[31],
     UC9M(17)[30],UC9P(18)[31],UC9S(16),UC9T(16),UC9V(18)[31],UC9W(16),
     UD0T(18)[32],UD8H(18)[31],UD8I(18)[31],UD8O(18)[31],UD8P(18)[31],
     UD8S(16)[30],UD8T(16)[30],UD8U(18)[31],UD8V(18)[31],UD8W(16)[30],
-    UD8Y(18)[31],UD8Z(18)[31],UD9I(18)[31],UD9M(17)[30],UD9P(18)[31],
-    UD9S(16),UD9T(16),UD9V(18)[31],UD9W(16),UE0T(18)[32],UE8H(18)[31],
-    UE8I(18)[31],UE8O(18)[31],UE8P(18)[31],UE8S(16)[30],UE8T(16)[30],
-    UE8U(18)[31],UE8V(18)[31],UE8W(16)[30],UE8Y(18)[31],UE8Z(18)[31],
-    UE9I(18)[31],UE9M(17)[30],UE9P(18)[31],UE9S(16),UE9T(16),UE9V(18)[31],
-    UE9W(16),UF0T(18)[32],UF8H(18)[31],UF8I(18)[31],UF8O(18)[31],
-    UF8P(18)[31],UF8S(16)[30],UF8T(16)[30],UF8U(18)[31],UF8V(18)[31],
-    UF8W(16)[30],UF8Y(18)[31],UF8Z(18)[31],UF9I(18)[31],UF9M(17)[30],
-    UF9P(18)[31],UF9S(16),UF9T(16),UF9V(18)[31],UF9W(16),UG0T(18)[32],
-    UG8H(18)[31],UG8I(18)[31],UG8O(18)[31],UG8P(18)[31],UG8S(16)[30],
-    UG8T(16)[30],UG8U(18)[31],UG8V(18)[31],UG8W(16)[30],UG8Y(18)[31],
-    UG8Z(18)[31],UG9I(18)[31],UG9M(17)[30],UG9P(18)[31],UG9S(16),UG9T(16),
-    UG9V(18)[31],UG9W(16),UH0T(18)[32],UH8H(18)[31],UH8I(18)[31],
-    UH8O(18)[31],UH8P(18)[31],UH8S(16)[30],UH8T(16)[30],UH8U(18)[31],
-    UH8V(18)[31],UH8W(16)[30],UH8Y(18)[31],UH8Z(18)[31],UH9I(18)[31],
-    UH9M(17)[30],UH9P(18)[31],UH9S(16),UH9T(16),UH9V(18)[31],UH9W(16),
-    UI0T(18)[32],UI8H(18)[31],UI8I(18)[31],UI8O(18)[31],UI8P(18)[31],
-    UI8S(16)[30],UI8T(16)[30],UI8U(18)[31],UI8V(18)[31],UI8W(16)[30],
-    UI8Y(18)[31],UI8Z(18)[31],UI9I(18)[31],UI9M(17)[30],UI9P(18)[31],
-    UI9S(16),UI9T(16),UI9V(18)[31],UI9W(16),=RA0LQ/MM,=R036Z(19)[34],
-    =R0KA/9(18)[31],=R2ET/9(18)[31],=R330RTF(19)[34],=R330TF(19)[34],
-    =R3CI/0(19)[25],=R9JAY/0(19)[33],=R9MA(17)[31],=RA0QK/8(17)[30],
-    =RA8AL/9(18)[32],=RA9J[21],=RA9JM[21],=RK4PA/9[20],=RT9J[21],
-    =RV3DSA/0(19)[34],=RV7B/9[20],=RW9AV[21],=RW9C[20],=RX9CC[20],
-    =RY0AAN/P(18)[32],=UA0KBG(19)[26],=UA9JNT[21],=UA9JTJ/4(16),
-    =UA9MW(17)[31],=UD6AOP/0(19)[35],=UE27X(19)[34],=UE27Z(19)[34];
+    UD8Y(18)[31],UD8Z(18)[31],UD9I(18)[31],UD9M(17)[30],UD9P(18)[31],UD9S(16),
+    UD9T(16),UD9V(18)[31],UD9W(16),UE0T(18)[32],UE8H(18)[31],UE8I(18)[31],
+    UE8O(18)[31],UE8P(18)[31],UE8S(16)[30],UE8T(16)[30],UE8U(18)[31],
+    UE8V(18)[31],UE8W(16)[30],UE8Y(18)[31],UE8Z(18)[31],UE9I(18)[31],
+    UE9M(17)[30],UE9P(18)[31],UE9S(16),UE9T(16),UE9V(18)[31],UE9W(16),
+    UF0T(18)[32],UF8H(18)[31],UF8I(18)[31],UF8O(18)[31],UF8P(18)[31],
+    UF8S(16)[30],UF8T(16)[30],UF8U(18)[31],UF8V(18)[31],UF8W(16)[30],
+    UF8Y(18)[31],UF8Z(18)[31],UF9I(18)[31],UF9M(17)[30],UF9P(18)[31],UF9S(16),
+    UF9T(16),UF9V(18)[31],UF9W(16),UG0T(18)[32],UG8H(18)[31],UG8I(18)[31],
+    UG8O(18)[31],UG8P(18)[31],UG8S(16)[30],UG8T(16)[30],UG8U(18)[31],
+    UG8V(18)[31],UG8W(16)[30],UG8Y(18)[31],UG8Z(18)[31],UG9I(18)[31],
+    UG9M(17)[30],UG9P(18)[31],UG9S(16),UG9T(16),UG9V(18)[31],UG9W(16),
+    UH0T(18)[32],UH8H(18)[31],UH8I(18)[31],UH8O(18)[31],UH8P(18)[31],
+    UH8S(16)[30],UH8T(16)[30],UH8U(18)[31],UH8V(18)[31],UH8W(16)[30],
+    UH8Y(18)[31],UH8Z(18)[31],UH9I(18)[31],UH9M(17)[30],UH9P(18)[31],UH9S(16),
+    UH9T(16),UH9V(18)[31],UH9W(16),UI0T(18)[32],UI8H(18)[31],UI8I(18)[31],
+    UI8O(18)[31],UI8P(18)[31],UI8S(16)[30],UI8T(16)[30],UI8U(18)[31],
+    UI8V(18)[31],UI8W(16)[30],UI8Y(18)[31],UI8Z(18)[31],UI9I(18)[31],
+    UI9M(17)[30],UI9P(18)[31],UI9S(16),UI9T(16),UI9V(18)[31],UI9W(16),
+    =R1BJA/0,=UB9MCW/0,=R065X(19)[34],=R065Z(19)[34],=R0KA/9(18)[31],
+    =R0YAC/9(18)[31],=R130EK,=R2FDP/0(19)[35],=R4HMS/0(19)[23],
+    =R5AF/0(19)[34],=R9MA(17)[31],=R9PS/0(18)[33],=RA2FA/0(19)[34],=RA9J[21],
+    =RA9JM[21],=RC9J[21],=RG0C/P(19)[34],=RN1B/0(19)[34],=RT25BU(18)[32],
+    =RT9J[21],=RU4B/4(16),=RV3DSA/0(19)[34],=RW9AV[21],=RW9C[20],
+    =RX0TX/P(18)[32],=RX9CC[20],=RY0AAN/P(18)[32],=UA0KBG(19)[26],=UA9JNT[21],
+    =UA9MW(17)[31],=UD6AOP/0(19)[35];
 Uzbekistan:               17:  30:  AS:   41.40:   -63.97:    -5.0:  UK:
     UJ,UK,UL,UM;
 Kazakhstan:               17:  30:  AS:   48.17:   -65.18:    -5.0:  UN:
@@ -1582,22 +1450,21 @@ Canada:                   05:  09:  NA:   44.35:    78.75:     5.0:  VE:
     CI0(2)[4],CI1(1)[2],CI2,CJ2[4],CK2[4],CY1,CY2(2),CZ0(2)[4],CZ1(1)[2],CZ2,
     VA2[4],VB2[4],VC2[4],VD1,VD2(2),VE2[4],VF1(1)[2],VF2,VG2[4],VO1,VO2(2),
     VX2[4],VY0(2)[4],VY1(1)[2],VY2,XJ1,XJ2(2),XK0(2)[4],XK1(1)[2],XK2,XL2[4],
-    XM2[4],XN1,XN2(2),XO0(2)[4],XO1(1)[2],XO2,=VER20261224,=VA2VVV(2)[4],
+    XM2[4],XN1,XN2(2),XO0(2)[4],XO1(1)[2],XO2,=VER20260325,=VA2VVV(2)[4],
     =VA2WMA(2)[4],=VE2CSI(2)[4],=VE2EKA(2)[4],=VE2FK[9],=VE2IDX(2)[4],
-    =VE2IM(2)[4],=VE2PID/3(4)[4],=VE2TKH(2)[4],=VE3RIA/9,=VE6FXL/1,
-    =VY0ERC(2)[75],=VY0PW(4)[3];
+    =VE2IM(2)[4],=VE2PID/3(4)[4],=VE2TKH(2)[4],=VY0PW(4)[3],=VY0ZOO/VE2(2)[4];
 Australia:                30:  59:  OC:  -23.70:  -132.33:   -10.0:  VK:
-    AX,VI,VJ,VK,VL,AX4[55],VI4[55],VJ4[55],VK4[55],VL4[55],=VK6NX/3,
-    =VK6TX[55];
+    AX,VI,VJ,VK,VL,AX4[55],VI4[55],VJ4[55],VK4[55],VL4[55],=VK6TX[55],
+    =VK70VHF(29)[58];
 Heard Island:             39:  68:  AF:  -53.08:   -73.50:    -5.0:  VK0H:
     =VK0EK;
 Macquarie Island:         30:  60:  OC:  -54.60:  -158.88:   -10.0:  VK0M:
     =VK0MQ;
 Cocos (Keeling) Islands:  29:  54:  OC:  -12.15:   -96.82:    -6.5:  VK9C:
-    AX9C,AX9Y,VI9C,VI9Y,VK9C,VK9FC,VK9KC,VK9Y,VK9ZY,VZ9Y,=VK9/OE3GEA,=VK9BSA,
-    =VK9DEE,=VK9FISH;
+    AX9C,AX9Y,VI9C,VI9Y,VK9C,VK9FC,VK9KC,VK9Y,VK9ZY,VZ9Y,=VK9BSA,=VK9DEE,
+    =VK9FISH;
 Lord Howe Island:         30:  60:  OC:  -31.55:  -159.08:   -10.5:  VK9L:
-    VK9FL;
+    VK9FL,=VK4YQS;
 Mellish Reef:             30:  56:  OC:  -17.40:  -155.85:   -10.0:  VK9M:
     AX9M,VI9M,VK9M,VZ9M;
 Norfolk Island:           32:  60:  OC:  -29.03:  -167.93:   -11.5:  VK9N:
@@ -1605,7 +1472,7 @@ Norfolk Island:           32:  60:  OC:  -29.03:  -167.93:   -11.5:  VK9N:
 Willis Island:            30:  55:  OC:  -16.22:  -150.02:   -10.0:  VK9W:
     AX9W,AX9Z,VI9W,VI9Z,VK9FW,VK9W,VK9Z,VZ9W;
 Christmas Island:         29:  54:  OC:  -10.48:  -105.63:    -7.0:  VK9X:
-    AX9X,VI9X,VK9FX,VK9KX,VK9X,VZ9X,=VK9AFP,=VK9DS;
+    AX9X,VI9X,VK9FX,VK9KX,VK9X,VZ9X,=VK9AFP;
 Anguilla:                 08:  11:  NA:   18.23:    63.00:     4.0:  VP2E:
     VP2E;
 Montserrat:               08:  11:  NA:   16.75:    62.18:     4.0:  VP2M:
@@ -1623,7 +1490,7 @@ Falkland Islands:         13:  16:  SA:  -51.63:    58.72:     4.0:  VP8:
 South Georgia Island:     13:  73:  SA:  -54.48:    37.08:     2.0:  VP8/g:
     VP0G;
 South Shetland Islands:   13:  73:  SA:  -62.08:    58.67:     4.0:  VP8/h:
-    CE9,XR9,=HF0PAS;
+    CE9,XR9,=HF0PAS,=LZ0A;
 South Orkney Islands:     13:  73:  SA:  -60.60:    45.55:     3.0:  VP8/o:
     =LU1DMZ/Z,=LU1ZA;
 South Sandwich Islands:   13:  73:  SA:  -58.43:    26.33:     2.0:  VP8/s:
@@ -1639,7 +1506,7 @@ India:                    22:  41:  AS:   22.50:   -77.58:    -5.5:  VU:
 Andaman & Nicobar Is.:    26:  49:  AS:   12.37:   -92.78:    -5.5:  VU4:
     VU4;
 Lakshadweep Islands:      22:  41:  AS:   11.23:   -72.78:    -5.5:  VU7:
-    VU7;
+    VU7,=AU7RS;
 Mexico:                   06:  10:  NA:   21.32:   100.23:     6.0:  XE:
     4A,4B,4C,6D,6E,6F,6G,6H,6I,6J,XA,XB,XC,XD,XE,XF,XG,XH,XI;
 Revillagigedo:            06:  10:  NA:   18.77:   110.97:     7.0:  XF4:
@@ -1659,10 +1526,9 @@ Afghanistan:              21:  40:  AS:   34.70:   -65.80:    -4.5:  YA:
     T6,YA;
 Indonesia:                28:  54:  OC:   -7.30:  -109.88:    -7.0:  YB:
     7A,7B,7C,7D,7E,7F,7G,7H,7I,8A,8B,8C,8D,8E,8F,8G,8H,8I,PK,PL,PM,PN,PO,YB,
-    YC,YD,YE,YF,YG,YH,=YB9UA[51],=YB9VED[51],=YB9WIC[51],=YB9XFU[51],
-    =YB9YBB[51],=YB9YSS[51],=YC9RHV[51],=YC9RRB[51],=YC9RRR[51],=YC9UAB[51],
-    =YD9RRL[51],=YD9UW[51],=YD9VE[51],=YE9XAC[51],=YE9XAJ[51],=YE9XAO[51],
-    =YF9RBJ[51],=YF9UBD[51];
+    YC,YD,YE,YF,YG,YH,7A9[51],7B9[51],7C9[51],7D9[51],7E9[51],7F9[51],7G9[51],
+    7H9[51],7I9[51],8A9[51],8B9[51],8C9[51],8D9[51],8E9[51],8F9[51],8G9[51],
+    8H9[51],8I9[51],YB9[51],YC9[51],YD9[51],YE9[51],YF9[51],YG9[51],YH9[51];
 Iraq:                     21:  39:  AS:   33.92:   -42.78:    -3.0:  YI:
     HN,YI;
 Vanuatu:                  32:  56:  OC:  -17.67:  -168.38:   -11.0:  YJ:
@@ -1674,7 +1540,7 @@ Latvia:                   15:  29:  EU:   57.03:   -24.65:    -2.0:  YL:
 Nicaragua:                07:  11:  NA:   12.88:    85.05:     6.0:  YN:
     H6,H7,HT,YN;
 Romania:                  20:  28:  EU:   45.78:   -24.70:    -2.0:  YO:
-    YO,YP,YQ,YR;
+    YO,YP,YQ,YR,=YO8DMA/IC;
 El Salvador:              07:  11:  NA:   14.00:    89.00:     6.0:  YS:
     HU,YS;
 Serbia:                   15:  28:  EU:   44.00:   -21.00:    -1.0:  YU:
@@ -1708,7 +1574,7 @@ Cayman Islands:           08:  11:  NA:   19.32:    81.22:     5.0:  ZF:
 Tokelau Islands:          31:  62:  OC:   -9.40:   171.20:   -13.0:  ZK3:
     ZK3;
 New Zealand:              32:  60:  OC:  -39.03:  -174.47:   -12.0:  ZL:
-    ZK,ZL,ZL50,ZM,=ZL1RPC/F;
+    ZK,ZL,ZL50,ZM;
 Chatham Islands:          32:  60:  OC:  -43.85:   176.48:  -12.75:  ZL7:
     ZL7,ZM7;
 Kermadec Islands:         32:  60:  OC:  -29.25:   177.92:   -12.0:  ZL8:
