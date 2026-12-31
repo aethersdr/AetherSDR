@@ -648,7 +648,8 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 
 - **In line** / **Bypass**: tell AetherSDR whether the amplifier is in the
   signal path. It switches nothing on the amplifier. Bypassed, the meters show
-  the radio's own power.
+  the radio's own power and a drive limit lifts, so drive returns to your
+  setting.
 - The output, as **Estimated output 100 W**, or why there is none
   (bypassed, no gain entered, band not covered, transmit frequency outside
   the amplifier's bands, or a TX output the radio cannot measure, such as

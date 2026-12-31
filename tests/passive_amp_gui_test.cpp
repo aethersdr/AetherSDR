@@ -1163,6 +1163,52 @@ void driveLimitUi()
     noGain.clearSettings();
 }
 
+// A radio's name and the amplifier's name come from outside the form; the
+// labels that show them render them as typed, never as markup.
+void markupNamesArePlain()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.name = QStringLiteral("<i>Test PA</i>");
+    c.defaultGain = {14.0, PassiveAmpGainSource::User, QDate()};
+    c.limitDrive = true;
+    model.setConfig(c);
+    const PassiveAmpRadio marked{QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                                 QStringLiteral("<b>HL2</b> bench")};
+    model.setConnectedRadio(marked);
+    model.bindToConnectedRadio();
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    PassiveAmpSettingsWidget form(&model, {});
+    QLabel* radio = form.radioLabel();
+    report("markup: the name would be taken for rich text (control)",
+           Qt::mightBeRichText(radio->text()), radio->text().toStdString());
+    report("markup: the form shows the radio's name as plain text",
+           radio->textFormat() == Qt::PlainText
+           && radio->text().contains(QStringLiteral("<b>HL2</b> bench")),
+           radio->text().toStdString());
+
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    model.setConnectedRadio({QStringLiteral("flex"), QStringLiteral("1234"), QStringLiteral("FLEX-6600")});
+    bool allPlain = true;
+    std::string notPlain;
+    for (const char* name : {"passiveAmpName", "passiveAmpOutput", "passiveAmpGain", "passiveAmpDrive",
+                             "passiveAmpDriveLimit", "passiveAmpSwr", "passiveAmpWarning"}) {
+        QLabel* line = label(&applet, name);
+        if (!line || line->textFormat() != Qt::PlainText) {
+            allPlain = false;
+            notPlain += std::string(name) + " ";
+        }
+    }
+    report("markup: every applet line is plain text", allPlain, notPlain);
+    report("markup: the applet shows both names as typed",
+           label(&applet, "passiveAmpName")->text().contains(QStringLiteral("<i>Test PA</i>"))
+           && label(&applet, "passiveAmpOutput")->text().contains(QStringLiteral("<b>HL2</b> bench")),
+           label(&applet, "passiveAmpOutput")->text().toStdString());
+    model.clearSettings();
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("passive-amp-gui"));
@@ -1192,6 +1238,7 @@ int main(int argc, char** argv)
     applet();
     meters();
     driveLimitUi();
+    markupNamesArePlain();
     multiScaleMeters();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);

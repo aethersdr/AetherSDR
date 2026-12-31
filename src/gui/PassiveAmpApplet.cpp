@@ -18,6 +18,8 @@ QLabel* makeLine(QWidget* parent, const QString& objectName)
 {
     auto* label = new QLabel(parent);
     label->setObjectName(objectName);
+    // Lines carry the radio's own name; never render it as markup.
+    label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     ThemeManager::instance().applyStyleSheet(label,
         "QLabel { color: {{color.text.primary}}; font-size: 11px; }");
@@ -47,8 +49,8 @@ PassiveAmpApplet::PassiveAmpApplet(QWidget* parent)
     m_inLineButton->setAccessibleName(tr("Passive amplifier in line"));
     m_inLineButton->setAccessibleDescription(
         tr("Checked: the amplifier is in line and the TX meters show its output, calculated from its gain. "
-           "Unchecked: bypassed, the meters show the radio's own power. This only tells "
-           "AetherSDR how the station is wired; it switches nothing."));
+           "Unchecked: bypassed, the meters show the radio's own power and any drive limit "
+           "lifts, so drive returns to your setting. It switches nothing on the amplifier."));
     m_inLineButton->setToolTip(m_inLineButton->accessibleDescription());
     ThemeManager::instance().applyStyleSheet(m_inLineButton,
         "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.border.strong}}; "

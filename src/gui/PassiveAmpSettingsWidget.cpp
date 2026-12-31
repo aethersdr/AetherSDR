@@ -102,8 +102,8 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     auto* intro = new QLabel(tr(
         "An amplifier with no data link. AetherSDR estimates its output from the radio's "
         "forward power and the gain below, and shows it on the TX meters labeled EST. With "
-        "Limit drive ticked, the radio's drive is held so the amplifier's input stays within "
-        "its limits.\n\n"
+        "Limit drive ticked and a gain entered, the radio's drive setting is held for the "
+        "amplifier's input; the radio's real output can still be above the limit.\n\n"
         "The estimate cannot detect a faulty, bypassed, standby or tripped amplifier, a wrong "
         "band filter or a failed antenna: it keeps showing a normal reading. An inline meter "
         "after the amplifier shows them."), this);
@@ -142,6 +142,8 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
 
     m_radioLabel = new QLabel(this);
     m_radioLabel->setObjectName(QStringLiteral("passiveAmpRadio"));
+    // Shows the radio's own name; never render it as markup.
+    m_radioLabel->setTextFormat(Qt::PlainText);
     m_radioLabel->setWordWrap(true);
     m_bindRadioButton = new QPushButton(tr("Use with the connected radio"), this);
     m_bindRadioButton->setObjectName(QStringLiteral("passiveAmpBindRadio"));
@@ -216,7 +218,8 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
         covered->setObjectName(QStringLiteral("passiveAmpCovered_%1").arg(band));
         covered->setAccessibleName(tr("%1 covered").arg(band));
         covered->setAccessibleDescription(tr("Off: no estimate on %1; the meters show the radio's "
-                                             "own power there.").arg(band));
+                                             "own power there, and a drive limit still holds "
+                                             "the maximum input.").arg(band));
         auto* gain = makeSpin(bands, 0, 40, 0.1, 1, tr(" dB"),
             QStringLiteral("passiveAmpGain_%1").arg(band), tr("%1 gain").arg(band),
             tr("Gain on %1. Default uses the gain above.").arg(band));
