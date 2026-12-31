@@ -15,6 +15,7 @@ constexpr std::size_t kHistory = 150;    // 3 s of steps
 constexpr std::size_t kLeastHistory = 50;
 constexpr std::size_t kHeardSteps = 10;  // a setting is in use for about 200 ms
 constexpr double kLeastReplayedDb = 0.5;       // less than this doesn't pay
+constexpr double kSwitchDb = 1.5;
 constexpr int kLeastReadings = 9;
 constexpr int kLagSteps = 15;            // 0.3 s
 constexpr double kMostErrorDb = 2.5;     // of a usable phase measurement
@@ -245,6 +246,11 @@ double DiversitySteering::ratio(const Step& mean, std::complex<double> weight, c
         / (d.share * mean.neighbor.power(weight) + d.noiseA + std::norm(weight) * d.noiseB + 1e-30);
 }
 
+double DiversitySteering::ratioSecond(const Step& mean, const Disturbance& d)
+{
+    return mean.wanted.bb / (d.share * mean.neighbor.bb + d.noiseB + 1e-30);
+}
+
 std::complex<double> DiversitySteering::best(const Step& mean, const Disturbance& d)
 {
     // Search the settings the radio has, coarse and then finer around the best.
@@ -282,7 +288,7 @@ std::complex<double> DiversitySteering::best(const Step& mean, const Disturbance
     return std::polar(bestGain, bestAngle);
 }
 
-double DiversitySteering::replay(const Disturbance& d) const
+DiversitySteering::Replayed DiversitySteering::replay(const Disturbance& d) const
 {
     const auto delay = static_cast<std::size_t>(std::lround(m_delaySeconds / kStepSeconds));
     const double keep = std::exp(-kStepSeconds / m_memorySeconds);
@@ -298,7 +304,7 @@ double DiversitySteering::replay(const Disturbance& d) const
         talking += 0.1 * (step.wanted.aa + step.wanted.bb) * kHeardSteps
             / static_cast<double>(m_history.size());
     }
-    double gainDb = 0.0;
+    Replayed gain;
     int moments = 0;
     for (std::size_t i = 0; i < m_history.size(); ++i) {
         add(recent.wanted, m_history[i].wanted, keep);
@@ -324,16 +330,22 @@ double DiversitySteering::replay(const Disturbance& d) const
         }
         sum.noiseA = d.noiseA * kHeardSteps;
         sum.noiseB = d.noiseB * kHeardSteps;
-        gainDb += 10.0 * std::log10((ratio(heard, weight, sum) + 1e-30) / (ratio(heard, 0.0, sum) + 1e-30));
+        const double first = ratio(heard, 0.0, sum) + 1e-30;
+        gain.combinedDb += 10.0 * std::log10((ratio(heard, weight, sum) + 1e-30) / first);
+        gain.secondDb += 10.0 * std::log10((ratioSecond(heard, sum) + 1e-30) / first);
         ++moments;
     }
-    return moments > 0 ? gainDb / moments : 0.0;
+    if (moments > 0) {
+        gain.combinedDb /= moments;
+        gain.secondDb /= moments;
+    }
+    return gain;
 }
 
-std::optional<double> DiversitySteering::replayedGainDb() const
+std::optional<DiversitySteering::Replayed> DiversitySteering::replayed() const
 {
     const std::optional<Disturbance> d = disturbance();
-    return d ? std::optional<double>(replay(*d)) : std::nullopt;
+    return d ? std::optional<Replayed>(replay(*d)) : std::nullopt;
 }
 
 std::optional<double> DiversitySteering::splatterShare() const
@@ -481,8 +493,8 @@ DiversitySteering::escOffset(const std::vector<EscReading>& readings) const
     return found;
 }
 
-std::optional<DiversitySteering::Setting> DiversitySteering::advise(double offsetRad, double phaseRad,
-                                                                    double gain) const
+std::optional<DiversitySteering::Setting> DiversitySteering::advise(
+    std::optional<double> offsetRad, double phaseRad, double gain, bool second) const
 {
     const Stats& s = m_wanted.stats;
     const Stats& n = m_interference.stats;
@@ -498,18 +510,29 @@ std::optional<DiversitySteering::Setting> DiversitySteering::advise(double offse
         * m_memorySeconds * (1.0 - std::exp(-m_seconds / m_memorySeconds));
     const Disturbance sum{d->share, samples * d->noiseA, samples * d->noiseB};
     const Step recent{s, n};
-    const bool pays = replay(*d) >= kLeastReplayedDb;
-    if (!pays) {
-        return gain > 0.0 ? std::optional<Setting>(Setting{phaseRad, 0.0, 0.0}) : std::nullopt;
+    // Changing between one antenna and the other, or to one, is heard: only for
+    // more than the measurement's own ups and downs.
+    const Replayed gained = replay(*d);
+    const bool combining = !second && gain > 0.0 && offsetRad;
+    const double first = 0.0;
+    const double other = gained.secondDb + (second ? kSwitchDb : -kSwitchDb);
+    const double both = offsetRad ? gained.combinedDb - (combining ? 0.0 : 0.5 * kSwitchDb) - kLeastReplayedDb
+                                  : -1.0e9;
+    if (other > first && other > both) {
+        return second ? std::nullopt : std::optional<Setting>(Setting{phaseRad, gain, gained.secondDb, true});
+    }
+    if (both < first) {
+        return second || gain > 0.0 ? std::optional<Setting>(Setting{phaseRad, 0.0, 0.0, false}) : std::nullopt;
     }
     const std::complex<double> weight = best(recent, sum);
     const double improvement =
         10.0 * std::log10(ratio(recent, weight, sum)
-                          / ratio(recent, std::polar(gain, offsetRad - phaseRad), sum));
-    if (!(improvement >= m_deadBandDb)) {
+                          / (second ? ratioSecond(recent, sum)
+                                    : ratio(recent, std::polar(gain, *offsetRad - phaseRad), sum)));
+    if (!second && !(improvement >= m_deadBandDb)) {
         return std::nullopt;
     }
-    return Setting{wrap(offsetRad - std::arg(weight)), std::abs(weight), improvement};
+    return Setting{wrap(*offsetRad - std::arg(weight)), std::abs(weight), improvement, false};
 }
 
 } // namespace AetherSDR

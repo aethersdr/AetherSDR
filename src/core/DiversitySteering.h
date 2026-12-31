@@ -29,6 +29,7 @@ public:
         double phaseRad{0.0};       // 0 to 2 pi, as the radio takes it
         double gain{1.0};           // 0 to maxGain
         double improvementDb{0.0};  // expected, against the setting in use
+        bool second{false};         // antenna b alone, which ESC itself can't give
     };
 
     static constexpr double kMaxGain = 2.0;
@@ -82,14 +83,20 @@ public:
     bool escMoved(const std::vector<EscReading>& readings, const EscFit& fit) const;
 
     // The setting to move to, or nothing while there is too little to go by or
-    // the one in use is good enough. Where steering doesn't pay, as in fast
-    // fading, that is gain 0: antenna a alone.
-    std::optional<Setting> advise(double offsetRad, double phaseRad, double gain) const;
+    // the one in use is good enough. That is whatever did best over the last
+    // seconds: both antennas combined, antenna a alone (gain 0) or antenna b
+    // alone. Without an offset only one antenna can be chosen.
+    std::optional<Setting> advise(std::optional<double> offsetRad, double phaseRad, double gain,
+                                  bool second = false) const;
 
-    // What settings like these would have gained over antenna a alone in the
-    // last seconds, each heard only after the delay. An estimate: it takes the
+    // What each would have gained over antenna a alone in the last seconds, a
+    // combined setting heard only after the delay. An estimate: it takes the
     // splatter to come from the neighbor's own direction.
-    std::optional<double> replayedGainDb() const;
+    struct Replayed {
+        double combinedDb{0.0};
+        double secondDb{0.0};
+    };
+    std::optional<Replayed> replayed() const;
 
     // How much of the neighbor's power reaches the passband, as last measured.
     // Nothing while no neighbor is heard.
@@ -134,7 +141,8 @@ private:
     std::optional<Disturbance> disturbance() const;
     static double ratio(const Step& mean, std::complex<double> weight, const Disturbance& d);
     static std::complex<double> best(const Step& mean, const Disturbance& d);
-    double replay(const Disturbance& d) const;
+    Replayed replay(const Disturbance& d) const;
+    static double ratioSecond(const Step& mean, const Disturbance& d);
     // A reading beside what the antennas had at that moment.
     struct Compared {
         Stats heard;

@@ -70,9 +70,10 @@ void EscAutopilot::setHeld(bool held)
 
 void EscAutopilot::set(const Setting& setting)
 {
+    // Which antenna is heard doesn't change what the meter measures.
+    if (setting.phaseRad != m_current.phaseRad || setting.gain != m_current.gain) { m_setAt = m_now; }
     m_current = setting;
     m_next = setting;
-    m_setAt = m_now;
 }
 
 std::optional<EscAutopilot::Setting> EscAutopilot::takeSetting()
@@ -126,7 +127,8 @@ void EscAutopilot::measure(int stage)
     if (stage == 0) {
         m_testGain = std::clamp(m_meter->balance().value_or(1.0), kLeastTestGain, DiversitySteering::kMaxGain);
     }
-    set({2.0 * std::numbers::pi * stage / kStages, m_testGain});
+    // With the second antenna alone it isn't heard.
+    set({2.0 * std::numbers::pi * stage / kStages, m_testGain, m_before.second});
 }
 
 void EscAutopilot::step()
@@ -136,9 +138,16 @@ void EscAutopilot::step()
     case State::Settling:
     case State::NoSignal:
         if (passed >= (m_state == State::Settling ? kStillSeconds : kRetrySeconds)) {
+            if (!m_comparable) {
+                m_state = State::NoSignal;
+                m_since = m_now;
+                return;
+            }
             m_before = m_current;
             m_readings.clear();
             measure(0);
+        } else if (m_state == State::NoSignal && m_now - m_steeredAt >= kSteerSeconds) {
+            steer();
         }
         return;
     case State::Measuring:
@@ -167,8 +176,8 @@ void EscAutopilot::step()
 DiversitySteering* EscAutopilot::engine()
 {
     // The side whose neighbor is worth steering against.
-    const double here = m_engines[m_side].replayedGainDb().value_or(0.0);
-    const double other = m_engines[1 - m_side].replayedGainDb().value_or(0.0);
+    const double here = m_engines[m_side].replayed().value_or(DiversitySteering::Replayed{}).combinedDb;
+    const double other = m_engines[1 - m_side].replayed().value_or(DiversitySteering::Replayed{}).combinedDb;
     if (other > here + kSideMarginDb) { m_side = 1 - m_side; }
     return &m_engines[m_side];
 }
@@ -176,7 +185,7 @@ DiversitySteering* EscAutopilot::engine()
 void EscAutopilot::steer()
 {
     m_steeredAt = m_now;
-    if (m_now - m_checkedFrom >= kCheckSeconds) {
+    if (m_fit && m_now - m_checkedFrom >= kCheckSeconds) {
         if (m_meter->escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
             m_before = m_current;
             m_readings.clear();
@@ -184,14 +193,18 @@ void EscAutopilot::steer()
             return;
         }
     }
-    const auto advice = engine()->advise(m_fit->offsetRad, m_current.phaseRad, m_current.gain);
-    if (advice) { set({advice->phaseRad, advice->gain}); }
+    const auto advice = engine()->advise(
+        m_fit ? std::optional<double>(m_fit->offsetRad) : std::nullopt, m_current.phaseRad,
+        m_current.gain, m_current.second);
+    if (advice) { set({advice->phaseRad, advice->gain, advice->second}); }
 }
 
 std::optional<double> EscAutopilot::gainDb() const
 {
-    if (m_state != State::Steering || m_held) { return std::nullopt; }
-    return m_engines[m_side].replayedGainDb();
+    if ((m_state != State::Steering && m_state != State::NoSignal) || m_held) { return std::nullopt; }
+    const auto gained = m_engines[m_side].replayed();
+    if (!gained) { return std::nullopt; }
+    return m_current.second ? gained->secondDb : m_current.gain > 0.0 && m_fit ? gained->combinedDb : 0.0;
 }
 
 } // namespace AetherSDR

@@ -189,7 +189,17 @@ int main()
         r.run(6.0);
         report("with nothing in common it says so", r.pilot.state() == State::NoSignal);
         r.run(1.0);
-        report("and puts the setting back", r.esc.phaseRad == 1.0 && r.esc.gain == 0.6);
+        report("and takes the first antenna alone", r.esc.gain == 0.0 && !r.esc.second);
+    }
+    {
+        Radio r;  // streams that could not be lined up
+        r.pilot.setComparable(false);
+        r.wantedOnB = 20.0;
+        r.neighbor = 0.0;
+        r.begin();
+        r.run(5.0);
+        report("without a common signal it never measures", r.pilot.state() == State::NoSignal);
+        report("but still takes the better antenna", r.esc.second);
     }
     {
         Radio r;

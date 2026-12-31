@@ -254,13 +254,29 @@ int main()
             }
         }
         std::printf("       fast fading: at rest %d of %d times, %.1f dB replayed\n", rested, asked,
-                    s.replayedGainDb().value_or(99.0));
+                    s.replayed().value_or(DiversitySteering::Replayed{99.0, 0.0}).combinedDb);
         report("fast fading goes back to one antenna", rested == asked);
         report("and stays there", !s.advise(offset, 1.0, 0.0));
         feed(s, {}, 4.0);
         const auto back = s.advise(offset, 1.0, 0.0);
         report("steady signals bring the steering back", back && back->gain > 0.0
-                   && s.replayedGainDb().value_or(0.0) > 3.0);
+                   && s.replayed().value_or(DiversitySteering::Replayed{}).combinedDb > 3.0);
+    }
+    {
+        // The station is on antenna b, and a only adds noise.
+        DiversitySteering s(kRate, kWanted, kNeighbor);
+        Scene deaf;
+        deaf.wantedOnB = {30.0, 0.0};
+        deaf.neighbor = 0.0;
+        deaf.noise = 0.5;
+        feed(s, deaf, 4.0);
+        const auto best = s.advise(std::nullopt, 0.0, 1.0);
+        report("the better antenna alone is chosen without a phase", best && best->second);
+        report("and kept", !s.advise(std::nullopt, 0.0, 1.0, true));
+        deaf.wantedOnB = {0.03, 0.0};
+        feed(s, deaf, 4.0, 3);
+        const auto back = s.advise(std::nullopt, 0.0, 1.0, true);
+        report("until the other is better", back && !back->second && back->gain == 0.0);
     }
     {
         DiversitySteering s(kRate, kWanted, kNeighbor);

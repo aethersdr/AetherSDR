@@ -22,11 +22,12 @@ public:
         Settling,   // waiting for the frequency to stay
         Measuring,  // audible
         Steering,
-        NoSignal,   // the antennas had too little in common; tries again
+        NoSignal,   // too little in common to combine: the better antenna alone; tries again
     };
     struct Setting {
         double phaseRad{0.0};
         double gain{1.0};
+        bool second{false};  // hear the second antenna alone; ESC stays as it is
     };
     struct Spot {
         double sampleRate{48000.0};
@@ -50,12 +51,15 @@ public:
     void process(const std::complex<float>* a, const std::complex<float>* b, std::size_t count);
     // The radio's ESC level meter, as it comes in.
     void level(double db);
+    // Whether the samples of both antennas are known to belong together. If
+    // not, they can't be combined, but still be chosen from.
+    void setComparable(bool comparable) { m_comparable = comparable; }
 
     // What ESC is to be set to now, once.
     std::optional<Setting> takeSetting();
 
     [[nodiscard]] State state() const { return m_state; }
-    // What the last seconds gained over the first antenna alone; an estimate.
+    // What the choice gained over the first antenna alone; an estimate.
     [[nodiscard]] std::optional<double> gainDb() const;
 
 private:
@@ -92,6 +96,7 @@ private:
     int m_stage{0};
     double m_testGain{1.0};
     bool m_held{false};
+    bool m_comparable{true};
 };
 
 } // namespace AetherSDR
