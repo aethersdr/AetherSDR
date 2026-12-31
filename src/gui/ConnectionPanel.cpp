@@ -496,6 +496,13 @@ bool icomBasePortFromProfile(const QJsonObject& profile, quint16* basePort)
     return true;
 }
 
+// A profile saved before the HL2 port row existed has no port: the radio's own.
+quint16 hl2PortFromProfile(const QJsonObject& profile)
+{
+    const int stored = profile.value("hl2").toObject().value("port").toInt(0);
+    return stored > 0 && stored <= 65535 ? static_cast<quint16>(stored) : hl2::kMetisPort;
+}
+
 // The serial (a resolved address) and the local address learned in Auto mode
 // can both change at login. Match the choices the operator saved instead.
 bool sameIcomPath(const QJsonObject& saved, const QJsonObject& login)
@@ -1203,6 +1210,16 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     }
     AetherSDR::applyComboStyle(m_manualRtlRateCombo, comboExtraRules);
     m_manualRtlRateRow = addManualRow(QStringLiteral("Sample rate:"), m_manualRtlRateCombo);
+
+    m_manualHl2PortSpin = new QSpinBox(manualGroup);
+    m_manualHl2PortSpin->setObjectName(QStringLiteral("connectionManualHl2Port"));
+    m_manualHl2PortSpin->setAccessibleName(tr("Hermes-Lite 2 UDP port"));
+    m_manualHl2PortSpin->setAccessibleDescription(
+        tr("UDP port the radio answers on. The radio's own port is %1; a relay or a "
+           "port forward can use another.").arg(hl2::kMetisPort));
+    m_manualHl2PortSpin->setRange(1, 65535);
+    m_manualHl2PortSpin->setValue(hl2::kMetisPort);
+    m_manualHl2PortRow = addManualRow(QStringLiteral("UDP port:"), m_manualHl2PortSpin);
     selectRtlServerSettings({});
     connect(m_manualRtlPortSpin, &QSpinBox::valueChanged, this, [this] { recallRtlRate(); });
     connect(m_manualRtlRateCombo, &QComboBox::currentIndexChanged, this,
@@ -2137,6 +2154,11 @@ bool ConnectionPanel::automationConnectByIp(const QString& hostOrIp,
     // applySavedSourceSelection() cannot overwrite an explicit request.
     if (!wantedFamily.isEmpty())
         setManualFamily(wantedFamily);
+    if (wantedFamily == QLatin1String(kFamilyHl2)) {
+        // The port saved with this address, not the one shown for another.
+        m_manualHl2PortSpin->setValue(
+            hl2PortFromProfile(loadRoutedProfiles().value(normalizeManualIp(target)).toObject()));
+    }
     if (wantedFamily == QLatin1String(kFamilyRtl)) {
         // Not whatever port the page last showed for another server.
         selectRtlServerSettings(loadRoutedProfiles().value(normalizeManualIp(target).toLower())
@@ -2916,6 +2938,10 @@ void ConnectionPanel::applySavedSourceSelection(const QString& ip, bool restoreF
             standard ? IcomSettings::defaultBasePort() : basePort);
         syncIcomPortCustomRow();
     }
+    if (restoreFamily && familyFromProfile(profile) == QLatin1String(kFamilyHl2)
+        && m_manualHl2PortSpin) {
+        m_manualHl2PortSpin->setValue(hl2PortFromProfile(profile));
+    }
     if (restoreFamily && familyFromProfile(profile) == QLatin1String(kFamilyRtl)) {
         // The address alone was chosen, so it is the server last used there.
         const QJsonObject last = loadRoutedProfiles().value(normalizeManualIp(trimmedIp).toLower())
@@ -3120,6 +3146,12 @@ quint16 ConnectionPanel::selectedIcomBasePort() const
     return IcomSettings::defaultBasePort();
 }
 
+quint16 ConnectionPanel::selectedHl2Port() const
+{
+    return m_manualHl2PortSpin ? static_cast<quint16>(m_manualHl2PortSpin->value())
+                               : hl2::kMetisPort;
+}
+
 void ConnectionPanel::updateManualFamilyHints()
 {
     const QString family = currentManualFamily();
@@ -3152,6 +3184,9 @@ void ConnectionPanel::updateManualFamilyHints()
     }
     if (m_manualRtlRateRow) {
         m_manualRtlRateRow->setVisible(rtl);
+    }
+    if (m_manualHl2PortRow) {
+        m_manualHl2PortRow->setVisible(hl2);
     }
 
     if (icom) {
@@ -3210,7 +3245,8 @@ void ConnectionPanel::updateManualFamilyHints()
                 ? QStringLiteral(
                       "Use this path when discovery broadcasts cannot reach the radio — a VPN, a "
                       "routed subnet, or a switch that drops broadcasts. AetherSDR sends a "
-                      "Hermes-Lite 2 discovery request straight to the address you enter.")
+                      "Hermes-Lite 2 discovery request straight to the address and UDP port "
+                      "you enter.")
                 : anan
                 ? QStringLiteral(
                       "Use this path when discovery broadcasts cannot reach the radio — a VPN, a "
@@ -3307,6 +3343,9 @@ QJsonObject ConnectionPanel::saveManualProfile(const QString& targetIp,
         icom["base_port"] = basePort;
         profile["icom"] = icom;
         profile["schema_version"] = 2;
+    }
+    if (currentManualFamily() == QLatin1String(kFamilyHl2)) {
+        profile["hl2"] = QJsonObject{{"port", selectedHl2Port()}};
     }
     if (currentManualFamily() == QLatin1String(kFamilyRtl)) {
         const int port = m_manualRtlPortSpin->value();
@@ -3805,8 +3844,11 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         // Only a genuine timeout earns the "check the radio" message. A bind
         // failure has already reported itself, and pointing the operator at the
         // radio would be actively wrong. (PR #4528 review.)
-        const Hl2ProbeResult probe = probeHermesLite2(trimmedIp, bindSettings);
-        handleHl2ProbeResult(probe, trimmedIp);
+        const quint16 port = selectedHl2Port();
+        const Hl2ProbeResult probe = m_hl2ProbeForTest
+            ? m_hl2ProbeForTest(trimmedIp, bindSettings, port)
+            : probeHermesLite2(trimmedIp, bindSettings, port);
+        handleHl2ProbeResult(probe, trimmedIp, port);
         return;
     }
 
@@ -3936,14 +3978,15 @@ bool ConnectionPanel::resolveNamedSourceFamily(const QString& host, RadioBindSet
     return true;
 }
 
-void ConnectionPanel::handleHl2ProbeResult(Hl2ProbeResult probe, const QString& trimmedIp)
+void ConnectionPanel::handleHl2ProbeResult(Hl2ProbeResult probe, const QString& trimmedIp,
+                                           quint16 port)
 {
     if (probe == Hl2ProbeResult::NoAnswer) {
         resetManualConnectButton();
         setManualMessage(
             QStringLiteral("No Hermes-Lite 2 answered at %1. Check the address, and that the "
-                           "radio is powered, idle, and reachable on UDP port 1024.")
-                .arg(trimmedIp),
+                           "radio is powered, idle, and reachable on UDP port %2.")
+                .arg(trimmedIp).arg(port),
             true);
         reportStartupProbeFailure(
             QStringLiteral("No Hermes-Lite 2 answered at %1.").arg(trimmedIp));
@@ -4002,7 +4045,7 @@ void ConnectionPanel::resetManualConnectButton()
 // Bounded (~600 ms) blocking wait on a path that is already a modal
 // "Checking..." step, matching the Flex probe's synchronous feel.
 ConnectionPanel::Hl2ProbeResult ConnectionPanel::probeHermesLite2(
-    const QString& ip, const RadioBindSettings& bindSettings)
+    const QString& ip, const RadioBindSettings& bindSettings, quint16 port)
 {
     // Honour the Advanced source-path choice the same way the Flex probe does.
     // On a VPN that exposes more than one adapter, letting the OS pick can send
@@ -4115,7 +4158,7 @@ ConnectionPanel::Hl2ProbeResult ConnectionPanel::probeHermesLite2(
         if (socket->writeDatagram(reinterpret_cast<const char*>(request.data()),
                                   qint64(request.size()),
                                   dest,
-                                  hl2::kMetisPort) >= 0) {
+                                  port) >= 0) {
             sent = true;
         } else {
             lastSendError = socket->errorString();
@@ -4155,7 +4198,7 @@ ConnectionPanel::Hl2ProbeResult ConnectionPanel::probeHermesLite2(
                 RadioInfo info;
                 info.family   = QString::fromLatin1(kFamilyHl2);
                 info.address  = dest;
-                info.port     = hl2::kMetisPort;            // Metis, not Flex 4992
+                info.port     = port;            // Metis (1024 unless relayed), not Flex 4992
                 info.model    = QStringLiteral("Hermes-Lite 2");
                 info.name     = info.model;
                 info.serial   = hl2::Hl2Discovery::macToSerial(reply->mac);

@@ -63,7 +63,7 @@ struct ConnectionPanelStartupTestAccess {
     static void arm(ConnectionPanel& panel) { panel.m_startupProbe = true; }
     static void noAnswer(ConnectionPanel& panel) {
         panel.handleHl2ProbeResult(ConnectionPanel::Hl2ProbeResult::NoAnswer,
-                                   QStringLiteral("192.0.2.10"));
+                                   QStringLiteral("192.0.2.10"), 1024);
     }
     static bool atLocations(const ConnectionPanel& panel) { return panel.m_modeStack->currentIndex() == ConnectionPanel::WorkspaceMode; }
     static quint64 generation(const ConnectionPanel& panel) { return panel.m_connectionGeneration; }

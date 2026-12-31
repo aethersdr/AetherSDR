@@ -270,7 +270,12 @@ private:
         NoAnswer,      // nothing replied within the deadline; caller owns the message
         NotAttempted,  // never got to ask — bind, resolve or send failed; reported here
     };
-    Hl2ProbeResult probeHermesLite2(const QString& ip, const RadioBindSettings& bindSettings);
+    Hl2ProbeResult probeHermesLite2(const QString& ip, const RadioBindSettings& bindSettings,
+                                    quint16 port);
+    // Tests stand in for the probe's socket here; unset in the application.
+    std::function<Hl2ProbeResult(const QString&, const RadioBindSettings&, quint16)> m_hl2ProbeForTest;
+    // The HL2 UDP port shown on the page: 1024 unless a relay or forward listens elsewhere.
+    quint16 selectedHl2Port() const;
     // Directed (unicast) openHPSDR Protocol 2 discovery against one host.
     // Same three-outcome shape as Hl2ProbeResult and for the same reason —
     // a separate enum rather than reusing Hl2ProbeResult, since an
@@ -300,11 +305,12 @@ private:
     // already chosen one for this connection.
     void recallRtlRate();
     void connectRtlServer(const QString& host, const RadioBindSettings& bindSettings);
-    void handleHl2ProbeResult(Hl2ProbeResult probe, const QString& ip);
+    void handleHl2ProbeResult(Hl2ProbeResult probe, const QString& ip, quint16 port);
     void finishManualProbe(const RadioInfo& info, bool routedOnly = false,
                            std::optional<quint64> generation = std::nullopt);
     friend struct ConnectionPanelStartupTestAccess;
     friend struct ConnectionPanelWorkspaceTestAccess;
+    friend struct ConnectionPanelHl2PortTestAccess;
     void resetManualConnectButton();
     // Re-activate the body layout after a page change. The overlap this used to
     // guard against — the Advanced section expanding, or the result line
@@ -483,6 +489,9 @@ private:
     QWidget*     m_manualRtlPortRow{nullptr};
     QSpinBox*    m_manualRtlPortSpin{nullptr};
     QWidget*     m_manualRtlRateRow{nullptr};
+    // The HL2's UDP port. Shown only for family "hl2".
+    QWidget*     m_manualHl2PortRow{nullptr};
+    QSpinBox*    m_manualHl2PortSpin{nullptr};
     QComboBox*   m_manualRtlRateCombo{nullptr};
     bool         m_manualRtlRateChosen{false};
     // The hex entry's own row, shown only for "Custom...". Separate from the

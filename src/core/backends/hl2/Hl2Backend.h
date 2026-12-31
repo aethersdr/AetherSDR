@@ -260,6 +260,7 @@ private:
     friend struct Hl2AdcAgeTestAccess;
     friend struct Hl2FrontEndOverloadTestAccess;
     friend struct Hl2BoardIdentityTestAccess;
+    friend struct Hl2ReconnectPortTestAccess;
     HealthSnapshot healthSnapshot(std::int64_t nowNs) const;
     void applyKeying(bool key, const TxCoordinator::Operation& operation,
                      const TxCoordinator::Completion& completion, bool cwBreakIn);
