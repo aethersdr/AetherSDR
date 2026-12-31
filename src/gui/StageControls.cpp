@@ -571,11 +571,17 @@ void LightLimiterButton::paintEvent(QPaintEvent*)
     p.drawRoundedRect(r, 6.0, 6.0);
     p.setFont(sized(this, 11, QFont::DemiBold));
     p.setPen(m_active ? c.ink : light);
-    p.drawText(r, Qt::AlignCenter, text());
+    // The dot and the word sit centered as one group, with a clear gap.
+    constexpr double kDotR = 2.6;
+    constexpr double kGap = 5.0;
+    const double textW = QFontMetricsF(p.font()).horizontalAdvance(text());
+    const double dotX = r.center().x() - (2.0 * kDotR + kGap + textW) / 2.0 + kDotR;
+    p.drawText(r.adjusted(dotX + kDotR + kGap - r.left(), 0.0, 0.0, 0.0),
+               Qt::AlignLeft | Qt::AlignVCenter, text());
     // A dot, full while the limiter is on: the state without the color.
     p.setPen(QPen(m_active ? c.ink : light, 1.2));
     p.setBrush(isChecked() ? QBrush(m_active ? c.ink : light) : QBrush(Qt::NoBrush));
-    p.drawEllipse(QPointF(r.left() + 10.0, r.center().y()), 2.6, 2.6);
+    p.drawEllipse(QPointF(dotX, r.center().y()), kDotR, kDotR);
 }
 
 }  // namespace AetherSDR
