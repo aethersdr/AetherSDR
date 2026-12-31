@@ -4,6 +4,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 #include <utility>
@@ -16,11 +17,12 @@ namespace AetherSDR {
 class WaterfallPanFilter {
 public:
     QVector<float> process(const QVector<float>& raw, double lowMhz, double highMhz,
-                           quint32 timecode, float msPerRow)
+                           quint32 timecode, float msPerRow, float radioBlackRaw = 0.0f)
     {
         const double span = highMhz - lowMhz;
         if (raw.isEmpty() || !std::isfinite(span) || span <= 0.0) {
             *this = {};
+            m_displayBlackRaw = radioBlackRaw;
             return raw;
         }
 
@@ -53,9 +55,12 @@ public:
         // A few rows can contain energy from both frequency grids. Normal
         // pan detection assumes equal bin widths throughout its reference.
         const bool zooming = !m_zoomReference.bins.isEmpty();
+        bool levelStep = false;
         if (zooming) {
-            if (!correctZoom(m_zoomReference, result, lowMhz, span, missedRow)
-                || msPerRow > kFastRowMs || ++m_zoomReference.rows >= 3) {
+            const bool corrected = correctZoom(m_zoomReference, result, lowMhz, span, missedRow,
+                                               msPerRow <= kFastRowMs);
+            levelStep = corrected && m_zoomReference.rows == 0 && m_zoomReference.adjustLevel;
+            if (!corrected || msPerRow > kFastRowMs || ++m_zoomReference.rows >= 3) {
                 m_zoomReference = {};
             }
             // The pan can advance at the new spacing before the zoom
@@ -70,6 +75,8 @@ public:
         } else if (moved || (comparable && m_checkTail)) {
             correctPeaks(raw, result, offset, moved);
         }
+        const bool continuous = consecutive && msPerRow > 0 && msPerRow <= kFastRowMs;
+        updateBlack(radioBlackRaw, msPerRow, continuous && (comparable || levelStep), levelStep);
         m_checkTail = !zooming && moved && msPerRow <= kFastRowMs;
         m_timecode = timecode;
         m_lowMhz = lowMhz;
@@ -81,7 +88,40 @@ public:
         return result;
     }
 
+    float displayBlackRaw() const { return m_displayBlackRaw; }
+
 private:
+    // On the 6700 the first black estimate after a spacing change can
+    // describe the transient rather than the settled background. Ignore
+    // just that estimate, until a new one arrives or the hold expires.
+    void updateBlack(float raw, float msPerRow, bool continuous, bool levelStep)
+    {
+        if (!continuous || raw <= 0 || m_displayBlackRaw <= 0) {
+            m_blackMs = 0;
+        } else if (levelStep && raw != m_suspectBlackRaw) {
+            // The 6700 updates the estimate about every 320 ms at both
+            // 45 and 80 ms per row. Re-arm on a distinct zoom reversal.
+            m_blackMs = 320.0f;
+            m_suspectBlackRaw = 0;
+        }
+        if (m_blackMs > 0) {
+            constexpr float kBlackJumpRaw = 4.0f * 128.0f;
+            if (m_suspectBlackRaw == 0 && std::abs(raw - m_displayBlackRaw) >= kBlackJumpRaw) {
+                m_suspectBlackRaw = raw;
+                m_blackMs = 400.0f;
+            }
+            m_blackMs -= std::max(40.0f, msPerRow);
+            if (raw == m_suspectBlackRaw) {
+                return;
+            }
+            if (m_suspectBlackRaw != 0) {
+                m_blackMs = 0;
+            }
+        }
+        m_suspectBlackRaw = 0;
+        m_displayBlackRaw = raw;
+    }
+
     struct ZoomReference {
         QVector<float> bins;  // Unmodified baseline for the level estimate.
         QVector<float> peaks; // Old-grid evidence for locating displaced energy.
@@ -106,7 +146,7 @@ private:
     // narrow tile with only its RF interval in the wider one. A new signal
     // outside that interval must not move the reference.
     bool correctZoom(ZoomReference& before, QVector<float>& bins,
-                     double lowMhz, double span, bool missedRow) const
+                     double lowMhz, double span, bool missedRow, bool fast) const
     {
         const double oldWidth = before.binWidth();
         const double width = span / bins.size();
@@ -140,8 +180,17 @@ private:
         const float excursion = zoomOut ? correction : -correction;
         constexpr float kMaxCorrection = 8.0f;
         constexpr float kLimit = 2 * kMaxCorrection;
+        if (!zoomOut && fast && before.rows > 0 && before.adjustLevel && excursion > kLimit) {
+            return correctSlopingRise(bins, previous);
+        }
         if (std::abs(correction) > kLimit || (before.rows == 0 && excursion < -1.0f)) {
             return false;
+        }
+        // A zoom-out dip can briefly overshoot in the other direction.
+        // Correct one small rebound only after the dip was observed.
+        if (zoomOut && before.rows > 0 && before.adjustLevel && excursion <= -1.0f
+            && excursion >= -3.0f) {
+            shiftFloor(bins, current, correction);
         }
 
         const double scale = width / oldWidth;
@@ -185,6 +234,16 @@ private:
             const GridVotes tight = gridVotes(before, bins, previous, scale, shift, 1);
             displaced = tight.unanimous();
             if (!displaced && !tight.mixed()) {
+                // A fourfold jump can leave no usable carriers. Require the
+                // two-step level shift across the shared band, and change
+                // only the background when spacing cannot be confirmed.
+                if (fast && !missedRow && ratio == 4 && before.rows == 0 && before.adjustLevel
+                    && std::abs(excursion - 10.0f) <= 1.0f
+                    && matchesFloorStep(zoomOut ? before.bins : bins,
+                                        zoomOut ? bins : before.bins, start, count)) {
+                    shiftFloor(bins, current, correction);
+                    return true;
+                }
                 return false;
             }
         }
@@ -275,16 +334,74 @@ private:
         }
     }
 
-    static void shiftFloor(QVector<float>& bins, float current, float correction)
+    static bool matchesFloorStep(const QVector<float>& narrow, const QVector<float>& wide,
+                                 qsizetype start, qsizetype count)
+    {
+        if (count < 128) {
+            return false;
+        }
+        for (qsizetype part = 0; part < 4; ++part) {
+            const qsizetype first = count * part / 4;
+            const qsizetype length = count * (part + 1) / 4 - first;
+            const QVector<float> coarse = wide.sliced(start + first, length);
+            const float floor = median(coarse);
+            const float fine = median(narrow.sliced(first * 4, length * 4));
+            if (std::abs(fine - floor - 10.0f) > 1.5f
+                || std::ranges::count_if(coarse, [floor](float v) {
+                    return std::abs(v - floor) >= 1.0f;
+                }) < length / 4) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // A second or third zoom-in tile on the 6700 can have a steep
+    // background slope. A uniform gain step or localized rise must pass
+    // through. Interpolate the measured floor to avoid vertical seams.
+    static bool correctSlopingRise(QVector<float>& bins, float previous)
+    {
+        constexpr qsizetype kSections = 8;
+        if (bins.size() < kSections * 32) {
+            return false;
+        }
+        std::array<float, kSections> floor{};
+        for (qsizetype j = 0; j < kSections; ++j) {
+            const qsizetype first = j * bins.size() / kSections;
+            floor[j] = median(bins.sliced(first, (j + 1) * bins.size() / kSections - first));
+            const float rise = floor[j] - previous;
+            if (rise < 16.0f || rise > 48.0f || (j > 0 && floor[j] > floor[j - 1] + 1.0f)) {
+                return false;
+            }
+        }
+        if (floor.front() - floor.back() < 2.0f) {
+            return false;
+        }
+        for (qsizetype i = 0; i < bins.size(); ++i) {
+            const double pos = std::clamp((i + 0.5) * kSections / bins.size() - 0.5,
+                                          0.0, double(kSections - 1));
+            const qsizetype j = std::min(qsizetype(pos), kSections - 2);
+            const float local = std::lerp(floor[j], floor[j + 1], float(pos - j));
+            shiftBin(bins[i], local, previous - local);
+        }
+        return true;
+    }
+
+    static void shiftBin(float& bin, float current, float correction)
     {
         // Keep detail near the floor. Fade the shift over more than its
         // maximum magnitude so bin ordering is preserved even on zoom-out.
         constexpr float kFadeStart = 5.0f;
         const float fadeWidth = std::max(10.0f, correction + 1.0f);
+        const float weight = std::clamp(
+            (current + kFadeStart + fadeWidth - bin) / fadeWidth, 0.0f, 1.0f);
+        bin += weight * correction;
+    }
+
+    static void shiftFloor(QVector<float>& bins, float current, float correction)
+    {
         for (float& bin : bins) {
-            const float weight = std::clamp(
-                (current + kFadeStart + fadeWidth - bin) / fadeWidth, 0.0f, 1.0f);
-            bin += weight * correction;
+            shiftBin(bin, current, correction);
         }
     }
 
@@ -570,6 +687,9 @@ private:
     }
 
     ZoomReference m_zoomReference;
+    float m_displayBlackRaw{0.0f};
+    float m_suspectBlackRaw{0.0f};
+    float m_blackMs{0};
     QVector<float> m_previous;
     qsizetype m_previousOffset{0};
     QVector<float> m_raw;

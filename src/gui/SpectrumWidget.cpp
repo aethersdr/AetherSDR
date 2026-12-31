@@ -9922,7 +9922,8 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
         m_wfPanFilter = {};
     }
     const QVector<float> binsIntensity = nativeFlex
-        ? m_wfPanFilter.process(rawIntensity, lowFreqMhz, highFreqMhz, timecode, m_wfMsPerRow)
+        ? m_wfPanFilter.process(rawIntensity, lowFreqMhz, highFreqMhz, timecode,
+                                m_wfMsPerRow, m_radioAutoBlackRaw)
         : rawIntensity;
 
     // Client-side auto-black: track the noise floor from tile data and adjust
@@ -9993,6 +9994,9 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
     QVector<quint16> supplementalValues(valueRows ? destWidth : 0,
                                         WaterfallValue::kNoData);
     WaterfallValue::RowScale rowScale = tileRowScale();
+    if (nativeFlex) {
+        rowScale.high = m_wfPanFilter.displayBlackRaw();
+    }
     if (tileBw > 0) {
         for (int x = 0; x < destWidth; ++x) {
             const double freq = panStartMhz + (static_cast<double>(x) / destWidth) * displayBw;
@@ -10008,7 +10012,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
                     values[x] = WaterfallValue::encode(intensity);
                 } else {
                     levels[x] = encodeWaterfallLevel(
-                        intensityToWaterfallLevel(intensity));
+                        intensityToWaterfallLevel(intensity, rowScale.high));
                 }
             }
 
@@ -10036,7 +10040,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
                     WaterfallValue::encode(supplementalIntensity);
             } else {
                 supplementalLevels[x] = encodeWaterfallLevel(
-                    intensityToWaterfallLevel(supplementalIntensity));
+                    intensityToWaterfallLevel(supplementalIntensity, rowScale.high));
             }
         }
     }
@@ -10110,7 +10114,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& rawIntensity,
             } else {
                 // No previous good row yet — fill with noise floor color
                 const quint8 floorLevel = encodeWaterfallLevel(
-                    intensityToWaterfallLevel(baseline));
+                    intensityToWaterfallLevel(baseline, rowScale.high));
                 std::fill(levels.begin(), levels.end(), floorLevel);
                 std::fill(supplementalLevels.begin(),
                           supplementalLevels.end(), floorLevel);
@@ -14074,10 +14078,10 @@ float SpectrumWidget::kiwiSdrWaterfallLevel(float level) const
 // m_wfBlackLevel and m_wfColorGain control the mapping independently from FFT.
 QRgb SpectrumWidget::intensityToRgb(float intensity) const
 {
-    return waterfallLevelToRgb(intensityToWaterfallLevel(intensity));
+    return waterfallLevelToRgb(intensityToWaterfallLevel(intensity, m_radioAutoBlackRaw));
 }
 
-float SpectrumWidget::intensityToWaterfallLevel(float intensity) const
+float SpectrumWidget::intensityToWaterfallLevel(float intensity, float radioBlackRaw) const
 {
     // The law is WaterfallLevelMap::level, so a test can reach it; this only
     // gathers state. With absolute bins the row is the pan frame, dBFS under
@@ -14085,7 +14089,7 @@ float SpectrumWidget::intensityToWaterfallLevel(float intensity) const
     WaterfallLevelMap::Params params;
     params.autoBlack = m_wfAutoBlack;
     params.radioSideAutoBlack = effectiveWfAutoBlackRadioSide();
-    params.radioAutoBlackRaw = m_radioAutoBlackRaw;
+    params.radioAutoBlackRaw = radioBlackRaw;
     params.autoBlackThresh = m_autoBlackThresh;
     params.autoBlackOffset = m_wfAutoBlackOffset;
     params.blackLevel = m_wfBlackLevel;

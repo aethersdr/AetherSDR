@@ -91,6 +91,98 @@ void guardConditions()
     check(filter.process(row(63), 6.9, 7.3, 6, 40) == row(68), "rapid zoom reversal");
 }
 
+void zoomLevelTransients()
+{
+    const QVector<float> wide(1024, 39);
+    const QVector<float> first(1024, 44);
+    const auto replay = [&](const QVector<float>& next, quint32 timecode = 12) {
+        WaterfallPanFilter filter;
+        filter.process(wide, 3.8, 4.2, 10, 80);
+        filter.process(first, 3.9, 4.1, 11, 80);
+        return filter.process(next, 3.9, 4.1, timecode, 80);
+    };
+
+    QVector<float> slope(1024);
+    for (int i = 0; i < 1024; ++i) {
+        slope[i] = 82.0f - i / 128.0f;
+    }
+    slope[200] += 2;
+    slope[700] = 117;
+    const QVector<float> adjusted = replay(slope);
+    check(adjusted[128] < 41 && adjusted[896] > 37 && adjusted[896] < 41,
+          "remove the sloping bright band after a confirmed zoom-in");
+    check(adjusted[200] > adjusted[201] + 1 && adjusted[700] == 117,
+          "retain local variation and strong signals in the bright row");
+    check(replay(slope, 13) == slope, "do not extend brightness correction over a gap");
+    check(replay(QVector<float>(1024, 81)) == QVector<float>(1024, 81),
+          "a uniform gain change is not a sloping zoom transient");
+    QVector<float> partial = slope;
+    std::fill_n(partial.begin(), 256, 39);
+    check(replay(partial) == partial, "a partial-band rise is not a whole-row transient");
+
+    QVector<float> narrow(1024);
+    QVector<float> dim(1024);
+    for (int i = 0; i < 1024; ++i) {
+        narrow[i] = 41 + (i % 5 - 2);
+        dim[i] = narrow[i] - 10;
+    }
+    dim[530] = 110;
+    WaterfallPanFilter filter;
+    filter.process(narrow, 3.95, 4.05, 20, 80);
+    const QVector<float> lifted = filter.process(dim, 3.8, 4.2, 21, 80);
+    check(lifted[320] == narrow[320] && lifted[530] == 110,
+          "correct a fourfold floor step on a quiet band without moving peaks");
+    std::fill_n(dim.begin() + 384, 64, 41);
+    filter.process(narrow, 3.95, 4.05, 30, 80);
+    check(filter.process(dim, 3.8, 4.2, 31, 80) == dim,
+          "require the same dip across the entire shared band");
+}
+
+void zoomAutoBlack()
+{
+    constexpr float kPrior = 2133;
+    constexpr float kSpike = 3149;
+    WaterfallPanFilter filter;
+    filter.process(row(39), 7.0, 7.2, 274, 80, kPrior);
+    const auto feed = [&](quint32 tc, float value, float ms = 80) {
+        filter.process(row(tc == 275 ? 44 : 39), 7.05, 7.15, tc, ms, value);
+        return filter.displayBlackRaw();
+    };
+    for (quint32 tc = 275; tc < 279; ++tc) {
+        check(feed(tc, kSpike) == kPrior, "keep the black point through one transient estimate");
+    }
+    check(feed(279, 2009) == 2009, "use the next radio estimate as soon as it arrives");
+    check(feed(280, kSpike) == kSpike, "do not hold a second estimate outside the zoom");
+
+    filter.process(row(39), 7.0, 7.2, 274, 80, kPrior);
+    feed(275, kPrior);
+    feed(276, kPrior);
+    feed(277, kPrior);
+    check(feed(278, kSpike) == kPrior, "a delayed black estimate can describe the zoom");
+    check(feed(280, kSpike) == kSpike, "a timecode gap cancels the black point hold");
+    filter.process(row(39), 7.0, 7.2, 274, 80, kPrior);
+    for (quint32 tc = 275; tc < 280; ++tc) {
+        feed(tc, kSpike);
+    }
+    check(feed(280, kSpike) == kSpike, "expire the hold if the radio keeps the new black point");
+    filter.process(row(39), 7.0, 7.2, 274, 80, kPrior);
+    check(feed(275, 2300) == 2300, "keep ordinary black point changes");
+    check(feed(276, 0) == 0, "respect loss of radio auto black");
+    filter.process(row(39), 7.0, 7.2, 274, 45, kPrior);
+    for (quint32 tc = 275; tc < 282; ++tc) {
+        check(feed(tc, kSpike, 45) == kPrior, "hold an estimate for the same time at faster rates");
+    }
+    check(feed(282, 2009, 45) == 2009, "accept the settled estimate at faster rates");
+
+    filter.process(row(41), 7.05, 7.15, 300, 80, kPrior);
+    filter.process(row(36), 7.0, 7.2, 301, 80, 1200);
+    check(filter.process(row(43), 7.0, 7.2, 302, 80, 1200) == row(41),
+          "limit a brief rebound after a confirmed zoom-out dip");
+    filter.process(row(44), 7.05, 7.15, 303, 80, kSpike);
+    check(filter.displayBlackRaw() == kPrior, "a quick reversal can produce a second bad estimate");
+    check(feed(304, 2100) == 2100, "the first settled estimate ends a reversal");
+}
+
 void zoomCopies()
 {
     WaterfallPanFilter filter;
@@ -537,6 +629,8 @@ int main()
     zoomOut();
     zoomIn();
     guardConditions();
+    zoomLevelTransients();
+    zoomAutoBlack();
     zoomCopies();
     zoomWhileMoving();
     variableTileWidth();

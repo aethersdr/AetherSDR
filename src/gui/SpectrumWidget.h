@@ -1842,7 +1842,7 @@ private:
     float dbmToWaterfallLevel(float dbm) const;
     WaterfallLevelMap::Window kiwiSdrWaterfallRange() const;
     float kiwiSdrWaterfallLevel(float level) const;
-    float intensityToWaterfallLevel(float intensity) const;
+    float intensityToWaterfallLevel(float intensity, float radioBlackRaw) const;
     QRgb waterfallLevelToRgb(float level) const;
     // The colour a cleared / not-yet-painted waterfall pixel takes: the current
     // palette's floor, not Qt::black. Every preset through Purple is #000000 at
