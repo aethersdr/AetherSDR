@@ -64,8 +64,6 @@ public:
         return output > 0.0f
             ? std::clamp((20.0f * std::log10(output) + 60.0f) / 60.0f, 0.0f, 1.0f) : 0.0f;
     }
-    // False once the feed has reported silence or stopped reporting.
-    bool hasLiveLevel() const { return m_staleTimer.isActive(); }
     bool isDragging() const { return m_dragging; }
 
     void setLogarithmicLevelEnabled(bool enabled) {

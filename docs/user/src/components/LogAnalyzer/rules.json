@@ -425,12 +425,12 @@
         },
         {
           "file": "src/core/PipeWireAudioBridge.cpp",
-          "line": 236,
+          "line": 237,
           "text": "PipeWireAudioBridge: pactl failed:"
         },
         {
           "file": "src/core/PipeWireAudioBridge.cpp",
-          "line": 147,
+          "line": 148,
           "text": "PipeWireAudioBridge: failed to create RX pipe"
         },
         {
