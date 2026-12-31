@@ -6312,6 +6312,10 @@ void SpectrumWidget::appendVisibleRow(const QRgb* rowData,
     }
     const qint64 previousMs = m_wfVisibleTimeRows[m_wfWriteRow].timestampMs;
     m_wfWriteRow = (m_wfWriteRow - 1 + h) % h;
+#ifdef AETHER_GPU_SPECTRUM
+    // A full turn since the last frame, e.g. while minimized: every row is new.
+    if (m_wfWriteRow == m_wfLastUploadedRow) { m_wfTexFullUpload = true; }
+#endif
     m_wfVisibleTimeRows[m_wfWriteRow] = {m_wfIncomingTimestampMs, previousMs};
     auto* row = reinterpret_cast<QRgb*>(m_waterfall.bits() + m_wfWriteRow * m_waterfall.bytesPerLine());
     std::memcpy(row, rowData, m_waterfall.width() * sizeof(QRgb));
