@@ -54,8 +54,8 @@ Every POST needs `Content-Type: application/json` and, once a token was issued,
 | `GET /v1/map?band=20&hour=H` | One band and hour of the forecast |
 | `GET /v1/place?lat=..&lon=..` | Every band, 24 hours, for one place |
 | `GET /v1/history` (token) | The history file |
-| `POST /v1/history` (token) | Merges a history file (`Content-Type: text/plain`) |
-| `POST /v1/history/delete` (token) | Deletes the history |
+| `POST /v1/history` (token) | Merges a history file (`Content-Type: text/plain`): `{"reports":N,"damaged_lines":N}` |
+| `POST /v1/history/delete` (token) | Deletes the history: `{"deleted":true}` |
 
 Settings: `callsign` and `grid` (empty: the radio's own), `power_dbm` (0-60),
 `collect` (bool, off until turned on).
@@ -69,12 +69,13 @@ Settings: `callsign` and `grid` (empty: the radio's own), `power_dbm` (0-60),
      "history":{"reports":10,"stations":5,"first_hour":1,"last_hour":2,
                 "damaged_lines":0,"save_failed":false},
      "solar":{"f107":148,"ap":7,"k":2.33,"fetched":1,"problem":""},
-     "forecast":{"state":"ready","issue_hour":1,"seconds":12.3,"receivers":40,
+     "forecast":{"state":"ready","id":1,"issue_hour":1,"seconds":12.3,"receivers":40,
                  "problem":"","weights":"<first 12 of the sha256>"},
      "load":{"rss_kb":1,"cpu_s":1.0,"radio_busy_pct":9,"radio_available_kb":1650000}}
 
 `load.radio_*` is the whole radio, the rest is this program
 
+`forecast.id` changes with every new forecast, also within an hour.
 `forecast.state`: `none` (no weights in this build), `no_station`, `calculating`,
 `ready`, `failed`. A solar value that is not known is `null`, and the forecast
 then uses quiet ones; `problem` says so.
@@ -86,7 +87,13 @@ then uses quiet ones; `problem` says so.
 "distance_km":8000,"bands":[80,…,10],"chance":[[24 percents] per band]}`, one
 decimal. `receivers` is 0 when nobody known is within 500 km. `distance_km` of
 500 or less is outside what the forecast knows, and `chance` is then `null`.
-A forecast that is not ready answers 503 with `{"error":"…"}`.
+A forecast that is not ready answers 503.
+
+Errors are `{"error":"…"}`: 400 for a wrong value, 401 without the token, 403 for
+another site, or for a first save by host name instead of IP address, 413 and 415.
+`first_hour` is `issue_hour` + 1, and a map can be asked for `issue_hour` to
+`issue_hour` + 48. `transmitted` is in minutes. A lost token cannot be recovered:
+remove the container and install it again, which also deletes the history.
 
 ## Build and test
 

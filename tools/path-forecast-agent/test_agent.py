@@ -433,6 +433,7 @@ class Tests(unittest.TestCase):
         a.call('POST', '/v1/history', rows, {'Content-Type': 'text/plain'})
         known = wait_for(lambda: (f := state())['receivers'] == 5 and f['state'] == 'ready' and f, 60, 'the new forecast')
         self.assertEqual(known['problem'], '')
+        self.assertNotEqual(known['id'], first['id'])
         place = a.get('/v1/place?lat=35.5&lon=139')
         self.assertEqual((place['receivers'], place['first_hour'], place['bands']),
                          (5, known['issue_hour'] + 1, [80, 60, 40, 30, 20, 17, 15, 12, 10]))

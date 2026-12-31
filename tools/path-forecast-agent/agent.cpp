@@ -211,6 +211,7 @@ struct State {
     std::shared_ptr<const forecast::Forecast> forecast;
     string forecast_state = "none", forecast_problem;
     double forecast_seconds = 0;
+    long long forecast_id = 0;  // another one for every forecast, across restarts too
     int history_edits = 0;  // restored or deleted
     std::map<std::pair<int, long long>, string> maps;  // answers of `forecast`
 } S;
@@ -858,8 +859,8 @@ string status_json()
         + ",\"fetched\":" + std::to_string(std::max({solar.f107.fetched, solar.ap.fetched, solar.k.fetched}))
         + ",\"problem\":" + quoted(solar.problem) + "}";
     snprintf(seconds, sizeof seconds, "%.1f", S.forecast_seconds);
-    o += ",\"forecast\":{\"state\":" + quoted(S.forecast_state) + ",\"issue_hour\":"
-        + std::to_string(S.forecast ? S.forecast->issueHour() : 0) + ",\"seconds\":" + seconds + ",\"receivers\":"
+    o += ",\"forecast\":{\"state\":" + quoted(S.forecast_state) + ",\"id\":" + std::to_string(S.forecast ? S.forecast_id : 0)
+        + ",\"issue_hour\":" + std::to_string(S.forecast ? S.forecast->issueHour() : 0) + ",\"seconds\":" + seconds + ",\"receivers\":"
         + std::to_string(S.forecast ? S.forecast->receivers() : 0) + ",\"problem\":" + quoted(S.forecast_problem)
         + ",\"weights\":" + quoted(kWeightsId) + "}";
     return o + ",\"load\":" + load + "}";
@@ -1130,6 +1131,7 @@ void forecast_thread(bool offline)
         std::lock_guard lock(S.mu);
         S.forecast_seconds = mono() - start;
         S.forecast = made;
+        S.forecast_id = std::max(S.forecast_id + 1, (long long)time(nullptr) * 1000);
         S.maps.clear();
         S.forecast_state = made ? "ready" : "failed";
         S.forecast_problem = made ? "" : error;
