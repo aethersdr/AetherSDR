@@ -13832,6 +13832,13 @@ target_link_libraries(tx_linearity_live_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_linearity_live_test COMMAND tx_linearity_live_test)
 set_tests_properties(tx_linearity_live_test PROPERTIES TIMEOUT 120)
 
+# Diversity steering against made-up antennas with a known answer (#6589).
+add_executable(diversity_steering_test tests/diversity_steering_test.cpp)
+target_include_directories(diversity_steering_test PRIVATE src tests)
+target_link_libraries(diversity_steering_test PRIVATE aethercore Qt6::Core)
+add_test(NAME diversity_steering_test COMMAND diversity_steering_test)
+set_tests_properties(diversity_steering_test PROPERTIES TIMEOUT 60)
+
 # What the sampler's IQ sounds like, by mode.
 add_executable(on_air_recorder_test tests/on_air_recorder_test.cpp)
 target_include_directories(on_air_recorder_test PRIVATE src)
