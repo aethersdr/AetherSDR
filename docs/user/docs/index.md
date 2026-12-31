@@ -94,6 +94,7 @@ Prefer paper? Download the [printable manual](pathname:///AetherSDR-Manual.pdf) 
 - [AetherSweep](./aethersweep.md) — In-panadapter SWR analyzer with CSV export
 - [Net Scheduler](./net-scheduler.md) — Recurring net reminders with one-click Tune Now
 - [AetherClock and GPS](./aetherclock-and-gps.md) — WWV/WWVB time-signal decoder and the AetherGPS dashboard
+- [Satellite Passes](./satellite-passes.md) — Upcoming amateur and weather satellite passes with a sky plot and published frequencies
 - [Callsign Lookup](./callsign-lookup.md) — QRZ.com lookups, cache and the live CW contacts window
 
 ## Station Accessories

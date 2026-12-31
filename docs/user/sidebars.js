@@ -111,6 +111,7 @@ const sidebars = {
         "aethersweep",
         "net-scheduler",
         "aetherclock-and-gps",
+        "satellite-passes",
         "callsign-lookup"
       ]
     },

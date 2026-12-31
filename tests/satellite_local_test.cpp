@@ -77,24 +77,24 @@ SatelliteLocal ready(const char* elements = kTle)
 
 void testStation()
 {
-    const auto plain = SatelliteLocal::parseStation(QStringLiteral(" 39.25, -76.5 "));
-    check("latitude, longitude is read as written", plain && plain->latDeg == 39.25 && plain->lonDeg == -76.5);
-    const auto four = SatelliteLocal::parseStation(QStringLiteral("FM19"));
+    const auto plain = SatelliteLocal::parseStation(QStringLiteral(" 40.75, -74.25 "));
+    check("latitude, longitude is read as written", plain && plain->latDeg == 40.75 && plain->lonDeg == -74.25);
+    const auto four = SatelliteLocal::parseStation(QStringLiteral("FN20"));
     check("a four-character locator gives the middle of its square",
-          four && std::abs(four->latDeg - 39.5) < 1e-9 && std::abs(four->lonDeg + 77.0) < 1e-9);
+          four && std::abs(four->latDeg - 40.5) < 1e-9 && std::abs(four->lonDeg + 75.0) < 1e-9);
     double lat = 0, lon = 0;
-    MaidenheadLocator::toLatLon(QStringLiteral("FM19la"), lat, lon);
-    const auto six = SatelliteLocal::parseStation(QStringLiteral("fm19LA"));
+    MaidenheadLocator::toLatLon(QStringLiteral("FN20xq"), lat, lon);
+    const auto six = SatelliteLocal::parseStation(QStringLiteral("fn20XQ"));
     check("six characters agree with the program's own locator code, in either case",
           six && std::abs(six->latDeg - lat) < 1e-9 && std::abs(six->lonDeg - lon) < 1e-9);
-    const auto eight = SatelliteLocal::parseStation(QStringLiteral("FM19la52"));
+    const auto eight = SatelliteLocal::parseStation(QStringLiteral("FN20xq52"));
     check("eight characters land inside the six-character square, more exactly",
           eight && std::abs(eight->latDeg - lat) < 1.0 / 48.0 && std::abs(eight->lonDeg - lon) < 1.0 / 24.0
               && (eight->latDeg != lat || eight->lonDeg != lon));
-    const QStringList bad{QString(), QStringLiteral("FM1"), QStringLiteral("ZZ19"), QStringLiteral("FM19zz"),
-                          QStringLiteral("FM1x"), QStringLiteral("95, 10"), QStringLiteral("10, 200"),
+    const QStringList bad{QString(), QStringLiteral("FN2"), QStringLiteral("ZZ19"), QStringLiteral("FN20zz"),
+                          QStringLiteral("FN2x"), QStringLiteral("95, 10"), QStringLiteral("10, 200"),
                           QStringLiteral("10"), QStringLiteral("a, b"), QStringLiteral("1, 2, 3"),
-                          QStringLiteral("FM19la52aa99"), QStringLiteral("nan, 5"), QStringLiteral("5, nan"),
+                          QStringLiteral("FN20xq52aa99"), QStringLiteral("nan, 5"), QStringLiteral("5, nan"),
                           QStringLiteral("inf, 5"), QStringLiteral("5, -inf")};
     bool none = true;
     for (const QString& s : bad) {
@@ -535,6 +535,80 @@ void testLimits()
           broken.sets.isEmpty() && broken.rejected == 5, QString::number(broken.rejected));
 }
 
+// The pass list is worked out on the GUI thread, so a user's list is capped.
+void testListCap()
+{
+    QVector<SatListEntry> many;
+    for (int i = 0; i < SatelliteLocal::kMaxSatellites + 5; ++i) {
+        SatListEntry e;
+        e.key = QStringLiteral("K%1").arg(i);
+        e.display = QStringLiteral("Sat %1").arg(i);
+        e.elementsName = QStringLiteral("ISS (ZARYA)");
+        e.hidden = i == 1;      // a hidden entry takes no place
+        many.append(e);
+    }
+    SatelliteLocal local;
+    local.setList(many);
+    local.setElements(SatelliteLocal::parseElements(kTle));
+    local.setStation(kStation);
+    QSet<QString> keys;
+    for (const SatPass& p : local.passes(kNow, 5.0).passes) {
+        keys.insert(p.key);
+    }
+    check("a list longer than the cap is worked out only as far as the cap",
+          keys.size() == SatelliteLocal::kMaxSatellites && local.overLimit() == 4
+              && keys.contains("K50") && !keys.contains("K51") && !keys.contains("K1"),
+          QStringLiteral("%1 satellites, %2 over").arg(keys.size()).arg(local.overLimit()));
+    check("a key is shown by its display name, and an unknown key as itself",
+          local.displayName("K7") == "Sat 7" && local.displayName("nope") == "nope");
+    local.setList(many.mid(0, 10));
+    check("a list inside the cap has none left out", local.overLimit() == 0);
+}
+
+// What the applet draws from: the passes still to come, and where the
+// satellite is along the one in progress.
+void testListHelpers()
+{
+    const SatelliteLocal local = ready();
+    const SatPassList list = local.passes(kNow, 5.0, 24.0);
+    check("there are passes to work with", list.passes.size() >= 4);
+    if (list.passes.size() < 4) { return; }
+    const SatPass& first = list.passes.first();
+    const QDateTime during = first.aos.addMSecs(first.aos.msecsTo(first.los) / 2);
+    const auto next = SatelliteLocal::passesFrom(list, during, 3);
+    check("a pass in progress is still listed, and the count is kept",
+          next.size() == 3 && next.first().key == first.key && next.first().aos == first.aos);
+    const auto after = SatelliteLocal::passesFrom(list, first.los.addSecs(1), 3);
+    check("a pass that has set is not", !after.isEmpty() && after.first().aos != first.aos);
+    check("up between rise and set, not before or at the set",
+          SatelliteLocal::isUp(first, during) && !SatelliteLocal::isUp(first, first.aos.addSecs(-1))
+              && !SatelliteLocal::isUp(first, first.los));
+    const auto mid = SatelliteLocal::positionAt(first, during);
+    satcore::Look look{};
+    bool near = false;
+    for (const auto& el : SatelliteLocal::parseElements(kTle).sets) {
+        satcore::Orbit orbit{};
+        if (satcore::initOrbit(el, orbit) != satcore::Fault::None) { continue; }
+        if (satcore::look(orbit, kStation, unixOf(during), look) == satcore::Fault::None
+            && mid && std::abs(look.elDeg - mid->y()) < 1.0
+            && std::abs(std::remainder(look.azDeg - mid->x(), 360.0)) < 3.0) {
+            near = true;
+        }
+    }
+    check("the drawn position is where the orbit puts the satellite", near,
+          mid ? QStringLiteral("%1, %2").arg(mid->x()).arg(mid->y()) : QStringLiteral("none"));
+    check("there is no position outside the pass",
+          !SatelliteLocal::positionAt(first, first.aos.addSecs(-5)) && !SatelliteLocal::positionAt(first, first.los.addSecs(5)));
+    // Across north: 350 to 10 degrees goes through 0, not round by the south.
+    SatPass north;
+    north.aos = kNow;
+    north.los = kNow.addSecs(100);
+    north.track = {QPointF(350.0, 10.0), QPointF(10.0, 20.0)};
+    const auto half = SatelliteLocal::positionAt(north, kNow.addSecs(50));
+    check("a pass across north goes through north", half && (half->x() < 1.0 || half->x() > 359.0),
+          half ? QString::number(half->x()) : QString());
+}
+
 void testShippedList()
 {
     QFile file(QStringLiteral(SATELLITES_JSON));
@@ -740,8 +814,10 @@ int main(int argc, char** argv)
     testPasses();
     testPassInProgress();
     testLive();
+    testListHelpers();
     testPublishedVectors();
     testLimits();
+    testListCap();
     testShippedList();
     testStore();
     std::printf("satellite_local_test: %s (%d failed)\n", g_failed ? "FAILED" : "all checks passed", g_failed);
