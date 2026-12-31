@@ -19,6 +19,7 @@ that can key the radio.
 | `forecast.{h,cpp}` | Runs the engine of `src/core/PathForecast*.cpp`, compiled unchanged against `qtlite/` |
 | `solar.{h,cpp}`, `https.zig` | NOAA's solar values over HTTPS |
 | `web/index.html` | The page, one file, built into the program |
+| `embed.cpp` | Builds the page and the trained weights in |
 | `build.py` | Builds and packages it with zig 0.17.0 |
 
 ## History file
@@ -86,3 +87,12 @@ then uses quiet ones; `problem` says so.
 decimal. `receivers` is 0 when nobody known is within 500 km. `distance_km` of
 500 or less is outside what the forecast knows, and `chance` is then `null`.
 A forecast that is not ready answers 503 with `{"error":"…"}`.
+
+## Build and test
+
+    python3 -I build.py --output OUT --host [--weights FILE]
+    python3 -I test_agent.py OUT/aether-forecast-host
+
+Without `--weights` the program collects reports and has no forecast. The
+weights are not in the repository. `engine_test.cpp` and `solar_test.cpp` say
+how to build and run them.

@@ -164,7 +164,7 @@ class Agent:
             self.port = s.getsockname()[1]
         env = dict(AETHER_FORECAST_RADIO=self.radio.address, AETHER_FORECAST_FEED='127.0.0.1',
                    AETHER_FORECAST_FEED_PORT=str(self.feed.port), AETHER_FORECAST_PORT=str(self.port),
-                   AETHER_FORECAST_SAVE_EVERY='1')
+                   AETHER_FORECAST_SAVE_EVERY='1', AETHER_FORECAST_OFFLINE='1')
         self.log = open(self.folder / 'log', 'ab')
         self.process = subprocess.Popen([str(self.folder / 'aether-forecast')], env=env, stderr=self.log)
         wait_for(lambda: self.up(), what='the web server')
@@ -412,6 +412,57 @@ class Tests(unittest.TestCase):
         a.start()
         self.assertTrue(a.get('/v1/status')['history']['save_failed'])
         self.assertTrue((a.state / 'history.tsv').is_dir())
+
+    def test_forecast(self):
+        a = self.agent
+        state = lambda: a.get('/v1/status')['forecast']
+        if state()['state'] == 'none':
+            self.assertEqual(a.refused('GET', '/v1/map?band=20&hour=1'), 503)
+            self.skipTest('built without weights')
+        a.set(collect=False)
+        first = wait_for(lambda: (f := state())['state'] == 'ready' and f, 60, 'a forecast without reports')
+        self.assertEqual(first['receivers'], 0)
+        hour = first['issue_hour']
+        self.assertEqual(hour, int(time.time()) // 3600)
+        empty = a.get(f'/v1/map?band=20&hour={hour + 5}')
+        self.assertEqual((empty['columns'], empty['rows'], len(empty['chance'])), (90, 36, 3240))
+        self.assertTrue(all(0 <= c <= 100 for c in empty['chance']))
+        # Heard in Japan on 20 m at this hour of the day, every day.
+        rows = ''.join(line('R', hour - 24 * d + h, 20, 'Q0AAA', f'Q{i}JPN', 'FT8', 'ff', -5, 'PM95')
+                       for d in range(1, 21) for h in range(-1, 2) for i in range(1, 6))
+        a.call('POST', '/v1/history', rows, {'Content-Type': 'text/plain'})
+        known = wait_for(lambda: (f := state())['receivers'] == 5 and f['state'] == 'ready' and f, 60, 'the new forecast')
+        self.assertEqual(known['problem'], '')
+        place = a.get('/v1/place?lat=35.5&lon=139')
+        self.assertEqual((place['receivers'], place['first_hour'], place['bands']),
+                         (5, known['issue_hour'] + 1, [80, 60, 40, 30, 20, 17, 15, 12, 10]))
+        self.assertEqual([len(b) for b in place['chance']], [24] * 9)
+        self.assertGreater(place['chance'][4][23], 60)
+        self.assertGreater(place['chance'][4][23], place['chance'][0][23])
+        now = known['issue_hour']
+        cell = a.get(f'/v1/map?band=20&hour={now + 24}')
+        self.assertGreater(max(cell['chance']), 60)
+        self.assertEqual(cell, a.get(f'/v1/map?band=20&hour={now + 24}'))
+        for bad in (f'band=21&hour={now}', f'band=20&hour={now - 1}', f'band=20&hour={now + 49}', 'band=20', 'band=x&hour=1',
+                    'hour=nan&band=20', 'band=1e300&hour=1'):
+            self.assertEqual(a.refused('GET', '/v1/map?' + bad), 400, bad)
+        for bad in ('lat=91&lon=0', 'lat=1', 'lat=0&lon=181', 'lat=inf&lon=0', ''):
+            self.assertEqual(a.refused('GET', '/v1/place?' + bad), 400, bad)
+        self.assertIsNone(a.get('/v1/place?lat=1.1&lon=2.1')['chance'])
+        a.set(callsign='Q0ZZZ')  # another station's reports are not this one's
+        wait_for(lambda: state()['state'] == 'ready' and state()['receivers'] == 0, 60, 'the forecast of another call')
+        a.call('POST', '/v1/history/delete', '{}')
+        a.set(callsign='')
+        wait_for(lambda: state()['state'] == 'ready' and state()['receivers'] == 0, 60, 'a forecast after deleting')
+
+    def test_no_station(self):
+        self.agent.stop()
+        self.radio.call = ''
+        shutil.rmtree(self.agent.state)
+        self.agent.start()
+        time.sleep(3)
+        self.assertIn(self.agent.get('/v1/status')['forecast']['state'], ('no_station', 'none'))
+        self.assertEqual(self.agent.refused('GET', '/v1/map?band=20&hour=1'), 503)
 
     def test_odd_requests(self):
         for data in (b'', b'\r\n\r\n', b'GET', b'GET / HTTP/1.0\r\n\r\n', b'POST /v1/config HTTP/1.0\r\nContent-Length: -1\r\n\r\n',

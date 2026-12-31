@@ -3,7 +3,9 @@
 //
 // On the radio's API it only subscribes and asks for `info`: api_send() has two
 // callers, and nothing here can key the radio.
+#include "forecast.h"
 #include "history.h"
+#include "solar.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <netdb.h>
 #include <netinet/tcp.h>
@@ -32,10 +35,13 @@
 #include <unistd.h>
 #include <vector>
 
-#define AGENT_VERSION "0.1.0"
+#define AGENT_VERSION "0.2.0"
 
 extern const char kPage[];
 extern const std::size_t kPageSize;
+extern const unsigned char kWeights[];
+extern const std::size_t kWeightsSize;  // 0: this build has no forecast
+extern const char kWeightsId[];
 
 namespace {
 
@@ -200,7 +206,17 @@ struct State {
     bool feed_up = false;
     long long feed_since = 0, last_report = 0, feed_reports = 0;
     double started = 0;
+
+    // A new one replaces the last only when it is ready.
+    std::shared_ptr<const forecast::Forecast> forecast;
+    string forecast_state = "none", forecast_problem;
+    double forecast_seconds = 0;
+    int history_edits = 0;  // restored or deleted
+    std::map<std::pair<int, long long>, string> maps;  // answers of `forecast`
 } S;
+
+SolarClient g_solar;
+std::mutex g_compute;  // one answer is calculated at a time: the radio needs its processor
 
 string call_locked() { return upper(S.cfg.callsign.empty() ? S.radio_call : S.cfg.callsign); }
 string grid_locked() { return S.cfg.grid.empty() ? S.gps_grid : S.cfg.grid; }
@@ -808,6 +824,8 @@ string status_json()
     for (const auto &u : {ru, kids})
         cpu += double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
     bool synced = clock_synced();
+    SolarValues solar = g_solar.values();
+    char seconds[32];
     std::lock_guard lock(S.mu);
     std::map<string_view, int> far;
     for (const auto &[k, v] : S.history.reports()) far[k.far]++;
@@ -831,8 +849,19 @@ string status_json()
         + ",\"last_hour\":" + std::to_string(reports.empty() ? 0 : reports.rbegin()->first.hour)
         + ",\"damaged_lines\":" + std::to_string(S.history.damaged_lines())
         + ",\"save_failed\":" + truth(S.history.save_failed() || S.dir_is_ram) + "}";
-    o += ",\"solar\":{\"f107\":null,\"ap\":null,\"k\":null,\"fetched\":0,\"problem\":\"\"}";
-    o += ",\"forecast\":{\"state\":\"none\",\"issue_hour\":0,\"seconds\":0,\"receivers\":0,\"problem\":\"\",\"weights\":\"\"}";
+    auto value = [](const SolarValue &v) {
+        char t[32];
+        snprintf(t, sizeof t, "%.4g", v.value);
+        return string(v.known ? t : "null");
+    };
+    o += ",\"solar\":{\"f107\":" + value(solar.f107) + ",\"ap\":" + value(solar.ap) + ",\"k\":" + value(solar.k)
+        + ",\"fetched\":" + std::to_string(std::max({solar.f107.fetched, solar.ap.fetched, solar.k.fetched}))
+        + ",\"problem\":" + quoted(solar.problem) + "}";
+    snprintf(seconds, sizeof seconds, "%.1f", S.forecast_seconds);
+    o += ",\"forecast\":{\"state\":" + quoted(S.forecast_state) + ",\"issue_hour\":"
+        + std::to_string(S.forecast ? S.forecast->issueHour() : 0) + ",\"seconds\":" + seconds + ",\"receivers\":"
+        + std::to_string(S.forecast ? S.forecast->receivers() : 0) + ",\"problem\":" + quoted(S.forecast_problem)
+        + ",\"weights\":" + quoted(kWeightsId) + "}";
     return o + ",\"load\":" + load + "}";
 }
 
@@ -929,11 +958,184 @@ void import_history(const Request &r)
         if (nl == string_view::npos) break;
         rest.remove_prefix(nl + 1);
     }
+    S.history_edits++;
     bool saved = S.history.save(now);
     std::size_t have = S.history.reports().size();
     lock.unlock();
     if (!saved) return fail(r, 500, "the history could not be saved");
     reply(r, 200, "{\"reports\":" + std::to_string(have) + ",\"damaged_lines\":" + std::to_string(bad) + "}");
+}
+
+// ------------------------------------------------------------- the forecast
+
+std::shared_ptr<const forecast::Forecast> forecast_or_fail(const Request &r)
+{
+    std::unique_lock lock(S.mu);
+    auto f = S.forecast;
+    string why = S.forecast_state == "none" ? "this version has no forecast"
+        : S.forecast_state == "no_station"  ? "the station's grid and callsign are not known yet"
+        : S.forecast_state == "failed"      ? S.forecast_problem
+                                            : "the forecast is being calculated";
+    lock.unlock();
+    if (!f) fail(r, 503, why.c_str());
+    return f;
+}
+
+// A number of the query, which must be there.
+bool query_number(const Request &r, const char *name, double &out)
+{
+    string q = "&" + r.query, want = string("&") + name + "=";
+    std::size_t at = q.find(want);
+    if (at == string::npos) return false;
+    const char *from = q.c_str() + at + want.size();
+    char *end;
+    out = strtod(from, &end);
+    return end != from && (!*end || *end == '&') && std::isfinite(out) && std::abs(out) < 1e9;
+}
+
+void get_map(const Request &r)
+{
+    double band, hour;
+    if (!query_number(r, "band", band) || !query_number(r, "hour", hour)) return fail(r, 400, "band and hour are needed");
+    auto f = forecast_or_fail(r);
+    if (!f) return;
+    std::pair<int, long long> key{int(band), (long long)hour};
+    std::unique_lock one(g_compute);
+    {
+        std::unique_lock lock(S.mu);
+        auto kept = S.maps.find(key);
+        if (f == S.forecast && kept != S.maps.end()) {
+            string out = kept->second;
+            lock.unlock();
+            one.unlock();
+            return reply(r, 200, out);
+        }
+    }
+    std::vector<float> cells = f->map(key.first, key.second);
+    one.unlock();
+    if (cells.empty()) return fail(r, 400, "no such band or hour in this forecast");
+    string out = "{\"issue_hour\":" + std::to_string(f->issueHour()) + ",\"hour\":" + std::to_string(key.second)
+        + ",\"band\":" + std::to_string(key.first) + ",\"columns\":" + std::to_string(forecast::kColumns)
+        + ",\"rows\":" + std::to_string(forecast::kRows) + ",\"chance\":[";
+    for (std::size_t i = 0; i < cells.size(); i++) out += (i ? "," : "") + std::to_string(forecast::wholePercent(cells[i]));
+    out += "]}";
+    {
+        std::lock_guard lock(S.mu);
+        if (f == S.forecast) S.maps[key] = out;
+    }
+    reply(r, 200, out);
+}
+
+void get_place(const Request &r)
+{
+    double lat, lon;
+    if (!query_number(r, "lat", lat) || !query_number(r, "lon", lon)) return fail(r, 400, "lat and lon are needed");
+    auto f = forecast_or_fail(r);
+    if (!f) return;
+    std::unique_lock one(g_compute);
+    forecast::Place p = f->place(lat, lon);
+    one.unlock();
+    if (!p.valid) return fail(r, 400, "no such place");
+    char head[240];
+    snprintf(head, sizeof head,
+             "{\"issue_hour\":%lld,\"first_hour\":%lld,\"lat\":%.4f,\"lon\":%.4f,\"receivers\":%d,\"distance_km\":%.0f,",
+             f->issueHour(), f->firstHour(), lat, lon, p.receivers, p.distanceKm);
+    string out = string(head) + "\"bands\":[";
+    for (std::size_t b = 0; b < forecast::kBands.size(); b++) out += (b ? "," : "") + std::to_string(forecast::kBands[b]);
+    out += "],\"chance\":";
+    if (p.tooClose) return reply(r, 200, out + "null}");
+    char cell[16];
+    for (std::size_t b = 0; b < forecast::kBands.size(); b++) {
+        out += b ? "],[" : "[[";
+        for (int h = 0; h < forecast::kPlaceHours; h++) {
+            snprintf(cell, sizeof cell, h ? ",%.1f" : "%.1f", forecast::tenthPercent(p.chance[b][std::size_t(h)]));
+            out += cell;
+        }
+    }
+    reply(r, 200, out + "]]}");
+}
+
+void solar_thread()
+{
+    while (!g_stop) {
+        // Certificates have dates, so the clock must be right first.
+        if (clock_synced()) g_solar.poll();
+        nap(5);
+    }
+}
+
+// Everything a forecast is made from. A new one is needed when it changes.
+struct Inputs {
+    string call, grid;
+    int power = 0;
+    long long hour = 0;
+    int edits = 0;
+    bool late = false;  // the last hour's reports, which come minutes late, are in
+    double f107 = 0, ap = 0, ap3h = 0;
+    bool operator==(const Inputs &) const = default;
+};
+
+void forecast_thread(bool offline)
+{
+    setpriority(PRIO_PROCESS, 0, 19);  // of this thread alone, on Linux
+    string error;
+    auto weights = forecast::readWeights(kWeights, kWeightsSize, &error);
+    if (!weights) {
+        std::lock_guard lock(S.mu);
+        S.forecast_state = "failed";
+        S.forecast_problem = "the trained weights are damaged: " + error;
+        return;
+    }
+    Inputs last;
+    double began = mono();
+    for (; !g_stop; nap(2)) {
+        SolarValues v = g_solar.values();
+        // Right after a start the solar values are about to come.
+        if (!offline && !v.f107.known && v.problem.empty() && mono() - began < 60) continue;
+        forecast::Solar solar = forecast::solarFrom(v.f107.known ? int(std::lround(v.f107.value)) : -1, -1,
+                                                    v.ap.known ? int(std::lround(v.ap.value)) : -1,
+                                                    v.k.known ? v.k.value : -1.0);
+        long long now = time(nullptr);
+        forecast::Station station;
+        std::vector<forecast::Rec> records;
+        Inputs in;
+        {
+            std::lock_guard lock(S.mu);
+            if (!S.loaded) continue;
+            in = {call_locked(), grid_locked(), S.cfg.power_dbm, now / 3600, S.history_edits, now % 3600 >= 420,
+                  solar.f107, solar.dailyAp, solar.ap3h};
+            if (in == last) continue;
+            if (in.call.empty() || !forecast::locate(in.grid, station.lat, station.lon)) {
+                S.forecast.reset();
+                S.maps.clear();
+                S.forecast_state = "no_station";
+                last = in;
+                continue;
+            }
+            bool other = in.call != last.call || in.grid != last.grid || in.edits != last.edits;
+            if (other) {
+                S.forecast.reset();  // it was about something else
+                S.maps.clear();
+            }
+            if (!S.forecast) S.forecast_state = "calculating";
+            for (const auto &[k, r] : S.history.reports())
+                if (k.own == in.call && k.hour < in.hour && k.hour >= in.hour - forecast::kHistoryHours)
+                    records.push_back({k.hour, k.band, k.far, r.locator, r.snr.value_or(0), r.snr.has_value()});
+        }
+        station.powerDbm = in.power;
+        double start = mono();
+        auto made = forecast::Forecast::prepare(weights, station, records, in.hour, solar, &g_stop, &error);
+        if (g_stop) return;
+        last = in;
+        std::lock_guard lock(S.mu);
+        S.forecast_seconds = mono() - start;
+        S.forecast = made;
+        S.maps.clear();
+        S.forecast_state = made ? "ready" : "failed";
+        S.forecast_problem = made ? "" : error;
+        logf_(made ? "forecast from %zu reports in %.1f s" : "no forecast from %zu reports after %.1f s", records.size(),
+              S.forecast_seconds);
+    }
 }
 
 void handle(const Request &r)
@@ -951,7 +1153,8 @@ void handle(const Request &r)
             lock.unlock();
             return reply(r, 200, out);
         }
-        if (r.path == "/v1/map" || r.path == "/v1/place") return fail(r, 503, "this version has no forecast yet");
+        if (r.path == "/v1/map") return get_map(r);
+        if (r.path == "/v1/place") return get_place(r);
         if (r.path == "/v1/history") {
             if (!allowed(r)) return fail(r, 401, "admin token required");
             std::unique_lock lock(S.mu);
@@ -978,6 +1181,7 @@ void handle(const Request &r)
     if (r.path == "/v1/history/delete") {
         std::unique_lock lock(S.mu);
         bool ok = S.history.clear();
+        S.history_edits++;
         S.last_report = S.feed_reports = 0;
         lock.unlock();
         return ok ? reply(r, 200, "{\"deleted\":true}") : fail(r, 500, "the history could not be deleted");
@@ -1110,6 +1314,7 @@ int main(int argc, char *argv[])
         logf_("no place to keep the history");
         return 1;
     }
+    setpriority(PRIO_PROCESS, 0, 10);  // the radio's own work comes first
     S.started = mono();
     srand(unsigned(getpid()) ^ unsigned(time(nullptr)));
     load_config();
@@ -1128,6 +1333,12 @@ int main(int argc, char *argv[])
     }
     std::thread(web_thread, listener).detach();
     std::thread(radio_thread, radio).detach();
+    if (kWeightsSize) {
+        S.forecast_state = "calculating";
+        bool offline = !env("AETHER_FORECAST_OFFLINE", "").empty();
+        if (!offline) std::thread(solar_thread).detach();
+        std::thread(forecast_thread, offline).detach();
+    }
     if (port == kPort) std::thread(publish_thread).detach();
 
     // The history is read once the clock is right: what is too old depends on it.
