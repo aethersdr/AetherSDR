@@ -49,6 +49,8 @@ constexpr const char* kBandStyle =
 
 constexpr int kKnobGap = 4;     // as on the Multiband page
 constexpr int kGroupGap = 8;    // between the band's knobs and the others
+constexpr int kUnderButtons = 9; // room for the line
+constexpr int kWordedDelayWidth = 450; // from here the word fits over its knob
 constexpr int kOverButtons = 14; // keeps the picture's height
 
 // How often the page checks whether the stage was switched.
@@ -72,6 +74,41 @@ int fftSizeAt(float position)
     const auto last = static_cast<int>(kFftSizes.size()) - 1;
     return kFftSizes[static_cast<std::size_t>(std::clamp(static_cast<int>(std::lround(position)), 0, last))];
 }
+
+// A chip whose sign is drawn, as large in every font.
+class SignButton final : public QPushButton {
+public:
+    enum class Sign { Minus, Previous, Next, Plus };
+    SignButton(Sign sign, QWidget* parent)
+        : QPushButton(parent)
+        , m_sign(sign)
+    {
+    }
+
+protected:
+    void paintEvent(QPaintEvent* ev) override
+    {
+        QPushButton::paintEvent(ev);
+        const stagelight::Palette c = stagelight::paletteFor(this);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor ink = !isEnabled() ? stagelight::withAlpha(c.muted, 0.6) : underMouse() ? c.accent : c.ink;
+        p.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.translate(width() / 2.0, height() / 2.0);
+        if (m_sign == Sign::Previous || m_sign == Sign::Next) {
+            const double way = m_sign == Sign::Next ? 1.0 : -1.0;
+            p.drawPolyline(QPolygonF{{-2.5 * way, -5.5}, {3.0 * way, 0.0}, {-2.5 * way, 5.5}});
+            return;
+        }
+        p.drawLine(QPointF(-4.5, 0.0), QPointF(4.5, 0.0));
+        if (m_sign == Sign::Plus) {
+            p.drawLine(QPointF(0.0, -4.5), QPointF(0.0, 4.5));
+        }
+    }
+
+private:
+    Sign m_sign;
+};
 
 LightKnob* makeKnob(const QString& label, float lo, float hi, float reset)
 {
@@ -119,16 +156,16 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     // what is for the whole voice, in the order the voice meets it.
     auto* choice = new QHBoxLayout;
     choice->setSpacing(kKnobGap);
-    const auto chip = [this](const QString& text, const QString& name, const QString& tip) {
-        auto* button = new QPushButton(text, this);
+    const auto chip = [this](SignButton::Sign sign, const QString& name, const QString& tip) {
+        auto* button = new SignButton(sign, this);
         button->setAccessibleName(name);
         button->setToolTip(tip);
         button->setFixedSize(20, 22);
         stagelight::styleChip(button);
         return button;
     };
-    m_remove = chip(QStringLiteral("\u2212"), tr("Remove band"), tr("Removes this band"));
-    m_previous = chip(QStringLiteral("\u25c2"), tr("Previous band"), tr("Previous band"));
+    m_remove = chip(SignButton::Sign::Minus, tr("Remove band"), tr("Removes this band"));
+    m_previous = chip(SignButton::Sign::Previous, tr("Previous band"), tr("Previous band"));
     m_band = new QSpinBox;
     m_band->setAccessibleName(tr("Band"));
     m_band->setToolTip(tr("The band the three knobs below set"));
@@ -138,8 +175,8 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     m_band->setAlignment(Qt::AlignCenter);
     m_band->setKeyboardTracking(false);
     ThemeManager::instance().applyStyleSheet(m_band, kBandStyle);
-    m_next = chip(QStringLiteral("\u25b8"), tr("Next band"), tr("Next band"));
-    m_add = chip(QStringLiteral("+"), tr("Add band"), tr("Adds a band between this one and the next"));
+    m_next = chip(SignButton::Sign::Next, tr("Next band"), tr("Next band"));
+    m_add = chip(SignButton::Sign::Plus, tr("Add band"), tr("Adds a band between this one and the next"));
     choice->addWidget(m_remove);
     choice->addWidget(m_previous);
     choice->addWidget(m_band, 1);
@@ -153,11 +190,7 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
     m_postEq->setMinimumWidth(64);
     m_postEq->setToolTip(tr("Apply the post-EQ curve after compression"));
     m_delay = makeLabel(QString(), kLabelStyle);
-    m_delay->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    auto* whole = new QHBoxLayout;
-    whole->setSpacing(kKnobGap);
-    whole->addWidget(m_postEq);
-    whole->addWidget(m_delay, 1);
+    m_delay->setAlignment(Qt::AlignCenter);
 
     m_hz = makeKnob(tr("Frequency"), ClientCfc::kMinHz, ClientCfc::kMaxHz, 1000.0f);
     // Even steps in proportion, as along the picture's axis.
@@ -196,23 +229,28 @@ StripCfcPanel::StripCfcPanel(AudioEngine* engine, QWidget* parent)
 
     auto* bandKnobs = new QHBoxLayout;
     bandKnobs->setSpacing(kKnobGap);
-    auto* wholeKnobs = new QHBoxLayout;
-    wholeKnobs->setSpacing(kKnobGap);
     for (LightKnob* knob : {m_hz, m_comp, m_eq}) {
         bandKnobs->addWidget(knob, 1);
     }
+    // Post-EQ over the two gains it stands between, the delay over its knob.
+    auto* whole = new QGridLayout;
+    whole->setHorizontalSpacing(kKnobGap);
+    whole->setVerticalSpacing(kUnderButtons);
+    whole->addWidget(m_postEq, 0, 0, 1, 2, Qt::AlignHCenter);
+    whole->addWidget(m_delay, 0, 2);
+    int column = 0;
     for (LightKnob* knob : {m_precomp, m_postGain, m_fft}) {
-        wholeKnobs->addWidget(knob, 1);
+        whole->addWidget(knob, 1, column);
+        whole->setColumnStretch(column++, 1);
     }
-    auto* controls = new QGridLayout;
-    controls->setHorizontalSpacing(kGroupGap);
-    controls->setVerticalSpacing(9);
-    controls->addLayout(choice, 0, 0);
-    controls->addLayout(whole, 0, 1);
-    controls->addLayout(bandKnobs, 1, 0);
-    controls->addLayout(wholeKnobs, 1, 1);
-    controls->setColumnStretch(0, 1);
-    controls->setColumnStretch(1, 1);
+    auto* band = new QVBoxLayout;
+    band->setSpacing(kUnderButtons);
+    band->addLayout(choice);
+    band->addLayout(bandKnobs);
+    auto* controls = new QHBoxLayout;
+    controls->setSpacing(kGroupGap);
+    controls->addLayout(band, 1);
+    controls->addLayout(whole, 1);
     root->addSpacing(kOverButtons);
     root->addLayout(controls);
 
@@ -451,7 +489,7 @@ void StripCfcPanel::showFft(int fftSize)
         const QSignalBlocker blocker(m_fft);
         m_fft->setValue(static_cast<float>(fftIndex(fftSize)));
     }
-    m_delay->setText(tr("Delay %1 ms").arg(std::lround(fftSize * 1000.0 / 48000.0)));
+    showDelay();
     const QString note =
         tr("Larger FFTs resolve frequency more finely and add more delay. Transmit stays on %1 ms "
            "longer when you release PTT, so the last word gets out.")
@@ -459,6 +497,12 @@ void StripCfcPanel::showFft(int fftSize)
     m_fft->setToolTip(note);
     m_fft->setAccessibleDescription(note);
     m_delay->setToolTip(note);
+}
+
+void StripCfcPanel::showDelay()
+{
+    const long ms = std::lround(fftSizeAt(m_fft->value()) * 1000.0 / 48000.0);
+    m_delay->setText((width() < kWordedDelayWidth ? tr("+%1 ms") : tr("Delay %1 ms")).arg(ms));
 }
 
 void StripCfcPanel::paintEvent(QPaintEvent* ev)
@@ -513,6 +557,7 @@ void StripCfcPanel::moveEvent(QMoveEvent* ev)
 void StripCfcPanel::resizeEvent(QResizeEvent* ev)
 {
     QWidget::resizeEvent(ev);
+    showDelay();
     if (!m_restoring) {
         saveGeometryToSettings();
     }

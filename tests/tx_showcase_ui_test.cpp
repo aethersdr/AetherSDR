@@ -2338,6 +2338,11 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
                 QVERIFY2(before->geometry().right() < knob->x(), row[i]);
             }
         }
+        const QRect pre = knobNamed(m.page, QStringLiteral("Pre-comp"))->geometry();
+        const QRect post = knobNamed(m.page, QStringLiteral("Post"))->geometry();
+        QVERIFY(std::abs(m.button(QStringLiteral("Post-EQ"))->geometry().center().x()
+                         - pre.united(post).center().x()) <= 1);
+        QCOMPARE(m.button(QStringLiteral("Post-EQ"))->y(), choice->y());
         QVERIFY(add->geometry().right() <= knobNamed(m.page, QStringLiteral("Band post-EQ"))->geometry().right() + 1);
     }
 
@@ -2433,6 +2438,7 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
     QVERIFY(m.dsp.postEqEnabled());
 
     // The size, the delay it adds and how much longer PTT is held for it.
+    m.page.resize(500, 420);
     auto* fft = knobNamed(m.page, QStringLiteral("CFC FFT size"));
     const auto says = [&](const QString& text) {
         const auto labels = m.page.findChildren<QLabel*>();
@@ -2445,6 +2451,16 @@ void TxShowcaseUiTest::theCfcsControlsAreTheSame()
         QVERIFY(says(QStringLiteral("Delay %1 ms").arg(delay)));
         QVERIFY(fft->toolTip().contains(QStringLiteral("%1 ms longer").arg(hold)));
         QCOMPARE(fft->accessibleDescription(), fft->toolTip());
+        for (const int wide : {376, 449, 450, 500}) {
+            m.page.resize(wide, 420);
+            QCoreApplication::processEvents();
+            const auto labels = m.page.findChildren<QLabel*>();
+            const auto shown = std::find_if(labels.begin(), labels.end(), [&](const QLabel* label) {
+                return label->text().endsWith(QStringLiteral("%1 ms").arg(delay));
+            });
+            QVERIFY(shown != labels.end());
+            QVERIFY2((*shown)->sizeHint().width() <= (*shown)->width(), qPrintable((*shown)->text()));
+        }
         QTest::keyClick(fft, Qt::Key_Right);
     }
     // A drag rests on a size, never between two, and saves once for each.

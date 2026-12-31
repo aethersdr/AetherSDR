@@ -55,6 +55,7 @@ private:
     void refreshPicture();
     void chooseFft(float position);
     void showFft(int fftSize);
+    void showDelay();
     void saveGeometryToSettings();
     void restoreGeometryFromSettings();
 
