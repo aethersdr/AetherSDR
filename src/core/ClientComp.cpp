@@ -48,6 +48,9 @@ void ClientComp::prepare(double sampleRate)
     m_sampleRate = sampleRate;
     m_envLin     = 0.0f;
     m_limEnvLin  = 0.0f;
+    m_liveHop = {};
+    m_liveHopFrames = std::max(1, static_cast<int>(std::lround(
+        sampleRate * CompLive::kHopMs / 1000.0)));
 
     if (m_phaseRotator) m_phaseRotator->prepare(sampleRate);
 
@@ -164,6 +167,15 @@ void ClientComp::reset() noexcept
     }
 }
 
+void ClientComp::restMeters() noexcept
+{
+    m_meters.inputPeakDb.store(-120.0f, std::memory_order_relaxed);
+    m_meters.outputPeakDb.store(-120.0f, std::memory_order_relaxed);
+    m_meters.gainReductionDb.store(0.0f, std::memory_order_relaxed);
+    m_meters.limiterGrDb.store(0.0f, std::memory_order_relaxed);
+    m_meters.limiterActive.store(false, std::memory_order_relaxed);
+}
+
 float ClientComp::inputPeakDb() const noexcept
 { return m_meters.inputPeakDb.load(std::memory_order_relaxed); }
 float ClientComp::outputPeakDb() const noexcept
@@ -218,12 +230,18 @@ void ClientComp::recacheIfDirty() noexcept
 
 float ClientComp::staticCurveGainDb(float envDb) const noexcept
 {
+    return curveGainDb(envDb, m_cached.thresholdDb, m_cached.ratioInv, m_cached.kneeDb);
+}
+
+float ClientComp::curveGainDb(float envDb, float thresholdDb, float ratioInv,
+                              float kneeDb) noexcept
+{
     // Soft-knee downward compression in dB domain.  Returns the gain
     // adjustment (≤ 0 dB) to apply to the signal at this envelope level.
-    const float T    = m_cached.thresholdDb;
-    const float W    = m_cached.kneeDb;
+    const float T    = thresholdDb;
+    const float W    = kneeDb;
     const float overshoot = envDb - T;
-    const float slope = 1.0f - m_cached.ratioInv;  // 0 = bypass, 1 = limit
+    const float slope = 1.0f - ratioInv;  // 0 = bypass, 1 = limit
 
     if (W <= 0.0f) {
         // Hard knee
@@ -242,6 +260,19 @@ float ClientComp::staticCurveGainDb(float envDb) const noexcept
     return -slope * (x * x) / (2.0f * W);
 }
 
+void ClientComp::finishLiveHop(bool curveOn) noexcept
+{
+    CompLive::Hop& hop = m_liveScratch.recent[m_liveScratch.hops % CompLive::kHops];
+    hop.inputDb = linToDb(std::max(m_liveHop.input, 1e-6f));
+    hop.detectorDb = linToDb(std::max(m_liveHop.detector, 1e-6f));
+    hop.gainDb = curveOn ? staticCurveGainDb(hop.detectorDb) : 0.0f;
+    hop.outputDb = linToDb(std::max(m_liveHop.output, 1e-6f));
+    hop.limiterDb = m_liveHop.limiterDb;
+    m_liveScratch.curveOn = curveOn ? 1 : 0;
+    ++m_liveScratch.hops;
+    m_liveHop = {};
+}
+
 void ClientComp::process(float* interleaved, int frames, int channels) noexcept
 {
     process(interleaved, frames, channels, false, false);
@@ -252,6 +283,8 @@ ClientComp::BlockControls ClientComp::blockControls() noexcept
     recacheIfDirty();
     BlockControls c;
     c.enabled = m_atomics.enabled.load(std::memory_order_acquire);
+    c.ratio = m_atomics.ratio.load(std::memory_order_relaxed);
+    c.makeupDb = m_atomics.makeupDb.load(std::memory_order_relaxed);
     c.driveDb = m_cached.driveDb;
     c.phaseRotatorStages = m_cached.phaseRotatorStages;
     c.limiterEnabled = m_cached.limEnabled;
@@ -286,11 +319,10 @@ void ClientComp::process(float* interleaved, int frames, int channels,
     // symmetrize asymmetric voice peaks; the drive gain then pushes
     // more material across the threshold so the existing comp curve
     // engages harder and the brickwall limiter below contains the
-    // resulting hot peaks. These run independent of the comp's enabled
-    // flag — they're a useful pair even when the comp curve itself is
-    // bypassed (Drive + Limiter alone is the simplest broadcast PAPR
-    // setup). Their work happens *before* the input peak meter so the
-    // GR readout reflects the comp's workload at the boosted level.
+    // resulting hot peaks. In here they do not look at the comp's enabled
+    // flag; AetherTX does not call process() for a stage that is off. Their
+    // work happens *before* the input peak meter so the GR readout reflects
+    // the comp's workload at the boosted level.
     if (!skipRotator && controls.phaseRotatorStages > 0 && m_phaseRotator) {
         m_phaseRotator->process(interleaved, frames, channels);
     }
@@ -312,6 +344,7 @@ void ClientComp::process(float* interleaved, int frames, int channels,
     const float limCeiling   = m_cached.limCeilingLin;
     const float limAttack    = m_cached.limAttackCoeff;
     const float limRelease   = m_cached.limReleaseCoeff;
+    const std::uint32_t liveHopsBefore = m_liveScratch.hops;
 
     for (int f = 0; f < frames; ++f) {
         float l = interleaved[f * channels];
@@ -329,6 +362,7 @@ void ClientComp::process(float* interleaved, int frames, int channels,
         if (enabled) {
             const float alpha = (inAbs > m_envLin) ? attackCoeff : releaseCoeff;
             m_envLin += alpha * (inAbs - m_envLin);
+            m_liveHop.detector = std::max(m_liveHop.detector, m_envLin);
             const float envDb = linToDb(std::max(m_envLin, 1e-6f));
             const float gainDb = staticCurveGainDb(envDb);
             if (gainDb < worstGrDb) worstGrDb = gainDb;
@@ -367,6 +401,7 @@ void ClientComp::process(float* interleaved, int frames, int channels,
                 // so the UI can draw a distinct lim-GR indicator.
                 const float limGrDb = linToDb(reduce);
                 if (limGrDb < worstLimGrDb) worstLimGrDb = limGrDb;
+                m_liveHop.limiterDb = std::min(m_liveHop.limiterDb, limGrDb);
             }
         }
 
@@ -375,6 +410,16 @@ void ClientComp::process(float* interleaved, int frames, int channels,
 
         const float outAbs = std::max(std::fabs(l), std::fabs(r));
         if (outAbs > outPeakLin) outPeakLin = outAbs;
+
+        m_liveHop.input = std::max(m_liveHop.input, inAbs);
+        m_liveHop.output = std::max(m_liveHop.output, outAbs);
+        if (++m_liveHop.frames >= m_liveHopFrames) {
+            finishLiveHop(enabled);
+        }
+    }
+    if (m_liveScratch.hops != liveHopsBefore) {
+        m_live.publish(m_liveScratch);
+        m_liveHops.store(m_liveScratch.hops, std::memory_order_relaxed);
     }
 
     // Publish meter values — audio-thread side of the atomic handoff.

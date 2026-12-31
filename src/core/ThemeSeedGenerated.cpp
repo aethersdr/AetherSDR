@@ -159,6 +159,7 @@ void ThemeManager::seedGeneratedDefaults()
     }
     m_tokens.insert("color.meter.crst", QString("#ff4d4d"));
     m_tokens.insert("color.meter.gainReduction", QString("#f2c14e"));
+    m_tokens.insert("color.meter.gainReductionText", QString("#f2c14e"));
     m_tokens.insert("color.meter.multiscale.caution", QString("#e8d23a"));
     m_tokens.insert("color.meter.multiscale.good", QString("#35c46a"));
     m_tokens.insert("color.meter.multiscale.ink", QString("#f2f2ee"));

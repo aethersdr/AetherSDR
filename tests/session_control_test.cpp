@@ -611,6 +611,37 @@ private slots:
         QCOMPARE(errors.size(), outcome == "refused" || outcome == "expired" ? 1 : 0);
     }
 
+    // The connect enumeration window stays open while the listed slices have no
+    // status yet (#5281); otherwise the slice list reply closes it.
+    void sliceListReplyClosesEnumeration_data()
+    {
+        QTest::addColumn<bool>("accepted");
+        QTest::addColumn<QString>("body");
+        QTest::addColumn<bool>("deferred");
+        QTest::newRow("statuses still in flight") << true << "0 1" << true;
+        QTest::newRow("radio has no slices") << true << "" << false;
+        QTest::newRow("slice list refused") << false << "" << false;
+    }
+    void sliceListReplyClosesEnumeration()
+    {
+        using Kind = RadioControlReply::Kind;
+        QFETCH(bool, accepted);
+        QFETCH(QString, body);
+        QFETCH(bool, deferred);
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        QSignalSpy finished(&model, &RadioModel::sliceConnectEnumerationFinished);
+        SessionControlTestAccess::registerClient(model, "test-client");
+        backend->lastReply("client gui test-client")({Kind::Accepted, 0, {}});
+        backend->lastReply("client udpport 49152")({Kind::Accepted, 0, {}});
+        const auto list = backend->lastReply("slice list");
+        QVERIFY(list);
+        QCOMPARE(finished.size(), 0);
+        list({accepted ? Kind::Accepted : Kind::Refused, accepted ? 0 : 42, body});
+        QCOMPARE(finished.size(), deferred ? 0 : 1);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 2000);
+    }
+
     // A first `client udpport` that expires (Failed) or is never sent
     // (Cancelled) ends a LAN connection. SmartLink registers through
     // udp_register and FlexLib sends no client udpport there, so WAN tolerates

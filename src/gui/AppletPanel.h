@@ -58,6 +58,7 @@ class WaveApplet;
 class AetherClockApplet;
 class WfmApplet;
 class PureSignalApplet;
+class TxLinearityPanel;
 class TxProcApplet;
 class MiniPanApplet;
 class ClientEqApplet;
@@ -66,6 +67,8 @@ class ClientGateApplet;
 class ClientTubeApplet;
 class ClientPuduApplet;
 class ClientReverbApplet;
+class ClientCfcApplet;
+class ClientMultibandApplet;
 class ClientRxDspApplet;
 class ClientChainApplet;
 class CatControlApplet;
@@ -153,6 +156,7 @@ public:
     WfmApplet* wfmApplet() const { return m_wfmApplet; }
     PureSignalApplet* pureSignalApplet() const { return m_pureSignalApplet; }
     TxProcApplet* txProcApplet() const { return m_txProcApplet; }
+    TxLinearityPanel* txLinearityApplet() const { return m_txLinearityApplet; }
     MiniPanApplet*  miniPanApplet() const { return m_miniPanApplet; }
     // Phase 7.1: each side has its own CEQ applet — clientEqTxApplet()
     // is the original "ceq" tile bound to TX, clientEqRxApplet() is
@@ -181,6 +185,8 @@ public:
     ClientPuduApplet* clientPuduTxApplet() { return m_clientPuduApplet; }
     ClientPuduApplet* clientPuduRxApplet() { return m_clientPuduRxApplet; }
     ClientReverbApplet* clientReverbApplet() { return m_clientReverbApplet; }
+    ClientCfcApplet* clientCfcApplet() { return m_clientCfcApplet; }
+    ClientMultibandApplet* clientMultibandApplet() { return m_clientMultibandApplet; }
     ClientRxDspApplet*  clientRxDspApplet() { return m_clientRxDspApplet; }
     ClientChainApplet* clientChainApplet() { return m_clientChainApplet; }
     CatControlApplet* catControlApplet() { return m_catControlApplet; }
@@ -499,6 +505,7 @@ private:
     WfmApplet* m_wfmApplet{nullptr};
     PureSignalApplet* m_pureSignalApplet{nullptr};
     TxProcApplet* m_txProcApplet{nullptr};
+    TxLinearityPanel* m_txLinearityApplet{nullptr};
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};
@@ -510,6 +517,8 @@ private:
     ClientPuduApplet* m_clientPuduApplet{nullptr};
     ClientPuduApplet* m_clientPuduRxApplet{nullptr};
     ClientReverbApplet* m_clientReverbApplet{nullptr};
+    ClientCfcApplet*    m_clientCfcApplet{nullptr};
+    ClientMultibandApplet* m_clientMultibandApplet{nullptr};
     ClientRxDspApplet*  m_clientRxDspApplet{nullptr};
     ClientChainApplet* m_clientChainApplet{nullptr};
     bool m_txAudioPathBlocked{false};

@@ -1,8 +1,11 @@
 #include "TxVoiceProcessor.h"
 
+#include "ClientCfc.h"
+#include "ClientClarity.h"
 #include "ClientComp.h"
 #include "ClientEq.h"
 #include "ClientFinalLimiter.h"
+#include "ClientMultiband.h"
 #include "ClientPudu.h"
 #include "ClientQuindarTone.h"
 #include "ClientReverb.h"
@@ -13,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -47,6 +51,7 @@ bool TxVoiceProcessor::prepare(int inputRate, int maxInputFrames)
 
     m_inputMono.reserve(static_cast<size_t>(maxInputFrames));
     m_egressMono.reserve(static_cast<size_t>(m_maxDspFrames));
+    m_compDry.reserve(static_cast<size_t>(m_maxDspFrames) * kChannels);
     m_resampledMono48.reserve(m_maxDspFrames * static_cast<int>(sizeof(float)));
     m_resampled24.reserve(
         (m_maxDspFrames / 2 + 32) * static_cast<int>(sizeof(float)));
@@ -77,8 +82,17 @@ void TxVoiceProcessor::prepareProcessors()
     if (m_processors.pudu) {
         m_processors.pudu->prepare(kDspRate);
     }
+    if (m_processors.cfc) {
+        m_processors.cfc->prepare(kDspRate);
+    }
+    if (m_processors.multiband) {
+        m_processors.multiband->prepare(kDspRate);
+    }
     if (m_processors.reverb) {
         m_processors.reverb->prepare(kDspRate);
+    }
+    if (m_processors.clarity) {
+        m_processors.clarity->prepare(kDspRate);
     }
     if (m_processors.finalLimiter) {
         m_processors.finalLimiter->prepare(kDspRate);
@@ -105,6 +119,7 @@ void TxVoiceProcessor::reset()
     }
     if (m_processors.comp) {
         m_processors.comp->reset();
+        m_compWet = -1;
     }
     if (m_processors.tube) {
         m_processors.tube->reset();
@@ -112,8 +127,17 @@ void TxVoiceProcessor::reset()
     if (m_processors.pudu) {
         m_processors.pudu->reset();
     }
+    if (m_processors.cfc) {
+        m_processors.cfc->reset();
+    }
+    if (m_processors.multiband) {
+        m_processors.multiband->reset();
+    }
     if (m_processors.reverb) {
         m_processors.reverb->reset();
+    }
+    if (m_processors.clarity) {
+        m_processors.clarity->reset();
     }
     if (m_processors.finalLimiter) {
         m_processors.finalLimiter->reset();
@@ -290,6 +314,41 @@ bool TxVoiceProcessor::processFloat48(const float* interleavedStereo,
     return processWorkBuffer(frames, transportInt16Output);
 }
 
+bool TxVoiceProcessor::clarityRuns() const noexcept
+{
+    return m_processors.clarity && m_processors.clarity->isEnabled()
+        && m_processors.clarity->isReady() && voiceMode()
+        && m_processors.clarity->coversRadioFilter() && (radioHeldFunctions() & kTxClarityMask) == 0;
+}
+
+bool TxVoiceProcessor::cfcRuns() const noexcept
+{
+    if (!m_processors.cfc || !m_processors.cfc->isEnabled()
+        || (radioHeldFunctions() >> txIndex(TxVoiceFunction::Cfc) & 1u) != 0) {
+        return false;
+    }
+    const uint64_t order = stageOrder();
+    for (int index = 0; index < kMaxStages; ++index) {
+        const Stage stage = TxChainLayout::slot<Stage>(order, index);
+        if (stage == Stage::Cfc) {
+            return true;
+        }
+        if (stage == Stage::None) {
+            break;
+        }
+    }
+    return false;
+}
+
+int TxVoiceProcessor::voiceStageDelayFrames() const noexcept
+{
+    if (!voiceMode()) {
+        return 0;
+    }
+    return (cfcRuns() ? m_processors.cfc->tailFrames() : 0)
+        + (clarityRuns() ? m_processors.clarity->latencyFrames() : 0);
+}
+
 bool TxVoiceProcessor::processWorkBuffer(int frames48,
                                          QByteArray& transportInt16Output)
 {
@@ -313,7 +372,25 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     if (m_processors.testTone && m_processors.testTone->isEnabled()) {
         m_processors.testTone->process(work, frames48, kChannels);
     }
-    processChannelStrip(m_work48, packedStages);
+    // One decision for the block: the strip leaves out ClientComp's rotator, the
+    // stage runs and the facts say so, all from this.
+    const bool runClarity = clarityRuns();
+    processChannelStrip(m_work48, packedStages, runClarity);
+    if (m_processors.clarity) {
+        // Every block, so it can fade out and never resumes with old audio.
+        m_processors.clarity->process(reinterpret_cast<float*>(m_work48.data()), frames48,
+                                      kChannels, !runClarity);
+        const bool suppressed = !runClarity && m_processors.clarity->isEnabled()
+            && m_processors.clarity->isReady() && voiceMode()
+            && m_processors.clarity->coversRadioFilter();
+        for (const TxVoiceFunction f : kTxClarityFunctions) {
+            if (runClarity) {
+                m_lastStripFacts.markRan(f);
+            } else if (suppressed && !m_lastStripFacts.ran(f)) {
+                m_lastStripFacts.markSuppressed(f);
+            }
+        }
+    }
     if (m_captureMeasurements) {
         m_postStrip48 = m_work48;
     }
@@ -330,6 +407,7 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     if (m_processors.finalLimiter) {
         m_processors.finalLimiter->process(work, frames48, kChannels);
     }
+    noteContentDelay(frames48);
 
     // The transport carries one voice, so egress resamples the channel mean
     // once. Duplicated mono passes exactly: (x + x) * 0.5f == x for finite
@@ -374,6 +452,69 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     return true;
 }
 
+void TxVoiceProcessor::noteContentDelay(int frames48) noexcept
+{
+    const std::int64_t start = m_framesIn;
+    m_framesIn += frames48;
+
+    int downstream = m_processors.finalLimiter ? m_processors.finalLimiter->latencyFrames() : 0;
+    if (m_egressResampler) {
+        downstream += static_cast<int>(std::lround(
+            static_cast<double>(m_egressResampler->groupDelayInputFrames())
+            * kDspRate / m_egressResampler->srcRate()));
+    }
+    if (m_processors.quindar && m_processors.quindar->toneFrames() > 0) {
+        if (m_toneTo != start + downstream) {
+            m_toneFrom = start + downstream;
+        }
+        m_toneTo = start + downstream + m_processors.quindar->toneFrames();
+    }
+
+    const int stages = (m_processors.clarity ? m_processors.clarity->contentDelayFrames() : 0)
+        + (m_cfcRan ? m_processors.cfc->latencyFrames() : 0);
+    m_contentDelay = stages > 0 ? stages + fixedLatencyFrames() : 0;
+}
+
+void TxVoiceProcessor::noteKeyDown() noexcept
+{
+    m_keyDownFrame = m_framesIn;
+    if (m_processors.cfc) {
+        // Its frames smear what they hold over a whole FFT length, past the
+        // moment that muteBeforeKeyDown() opens. So it forgets the audio.
+        m_processors.cfc->reset();
+    }
+}
+
+bool TxVoiceProcessor::holdsAudioFromBeforeKeyDown() const noexcept
+{
+    return m_contentDelay > 0
+        && m_framesIn - m_contentDelay < m_keyDownFrame + kKeyDownFadeFrames;
+}
+
+void TxVoiceProcessor::muteBeforeKeyDown(QByteArray& transportInt16) const noexcept
+{
+    const int frames = transportInt16.size() / (kChannels * static_cast<int>(sizeof(int16_t)));
+    constexpr int kStep = kDspRate / kTransportRate;
+    if (m_contentDelay <= 0
+        || m_framesIn - static_cast<std::int64_t>(frames) * kStep - m_contentDelay
+            >= m_keyDownFrame + kKeyDownFadeFrames) {
+        return;
+    }
+    auto* samples = reinterpret_cast<int16_t*>(transportInt16.data());
+    for (int frame = 0; frame < frames; ++frame) {
+        const std::int64_t at = m_framesIn - static_cast<std::int64_t>(frames - frame) * kStep;
+        const std::int64_t after = at - m_contentDelay - m_keyDownFrame;
+        if (after >= kKeyDownFadeFrames || (at >= m_toneFrom && at < m_toneTo)) {
+            continue;
+        }
+        const float gain = after <= 0 ? 0.0f : static_cast<float>(after) / kKeyDownFadeFrames;
+        for (int channel = 0; channel < kChannels; ++channel) {
+            auto& sample = samples[frame * kChannels + channel];
+            sample = static_cast<int16_t>(std::lround(static_cast<float>(sample) * gain));
+        }
+    }
+}
+
 uint32_t TxVoiceProcessor::nextDitherRandom24() noexcept
 {
     // SplitMix64 is deterministic, allocation-free, and has no zero-state
@@ -405,12 +546,14 @@ int16_t TxVoiceProcessor::quantizeTransportSample(
 }
 
 void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
-                                           uint64_t packedStages) noexcept
+                                           uint64_t packedStages,
+                                           bool clarityRuns) noexcept
 {
     auto* samples = reinterpret_cast<float*>(float48Stereo.data());
     const int frames = float48Stereo.size()
         / (kChannels * static_cast<int>(sizeof(float)));
     m_lastStripFacts = TxStripFacts{true, 0, 0};
+    const bool cfcRanBefore = std::exchange(m_cfcRan, false);
     const std::uint8_t held = m_radioHeld.load(std::memory_order_relaxed);
     const auto radioHolds = [held](TxVoiceFunction f) {
         return (held >> txIndex(f) & 1u) != 0;
@@ -440,26 +583,8 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     // all come from this snapshot, so a UI toggle between them
                     // cannot leave the facts saying other than what ran.
                     const ClientComp::BlockControls controls = m_processors.comp->blockControls();
-                    if (!(controls.enabled || controls.driveDb > 0.0f
-                          || controls.phaseRotatorStages > 0 || controls.limiterEnabled)) {
-                        break;
-                    }
-                    const bool rotator = aetherTxRotatorRunning(controls.phaseRotatorStages);
-                    const bool compression = aetherTxCompressorRunning(
-                        controls.enabled, controls.driveDb, controls.limiterEnabled);
-                    const bool skipRotator = rotator && radioHolds(TxVoiceFunction::PhaseRotator);
-                    const bool skipCompression =
-                        compression && radioHolds(TxVoiceFunction::Compressor);
-                    m_processors.comp->process(samples, frames, kChannels, controls, skipRotator,
-                                               skipCompression);
-                    if (rotator) {
-                        skipRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)
-                                    : m_lastStripFacts.markRan(TxVoiceFunction::PhaseRotator);
-                    }
-                    if (compression) {
-                        skipCompression ? m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor)
-                                        : m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
-                    }
+                    processComp(samples, frames, controls, radioHolds(TxVoiceFunction::PhaseRotator),
+                                radioHolds(TxVoiceFunction::Compressor), clarityRuns);
                 }
                 break;
             case Stage::Gate:
@@ -481,6 +606,88 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                     m_processors.reverb->process(samples, frames, kChannels);
                 }
                 break;
+            case Stage::Cfc:
+                if (m_processors.cfc && m_processors.cfc->isEnabled()) {
+                    if (radioHolds(TxVoiceFunction::Cfc)) {
+                        m_lastStripFacts.markSuppressed(TxVoiceFunction::Cfc);
+                    } else {
+                        if (!cfcRanBefore) {
+                            // Whatever it still holds is from before it stood by.
+                            m_processors.cfc->reset();
+                        }
+                        m_processors.cfc->process(samples, frames, kChannels);
+                        m_cfcRan = true;
+                        m_lastStripFacts.markRan(TxVoiceFunction::Cfc);
+                    }
+                }
+                break;
+            case Stage::Multiband:
+                if (m_processors.multiband && m_processors.multiband->isEnabled()) {
+                    m_processors.multiband->process(samples, frames, kChannels);
+                }
+                break;
+        }
+    }
+}
+
+void TxVoiceProcessor::processComp(float* samples, int frames,
+                                   const ClientComp::BlockControls& controls,
+                                   bool radioHoldsRotator, bool radioHoldsCompression,
+                                   bool clarityRuns) noexcept
+{
+    ClientComp& comp = *m_processors.comp;
+    // Off means off: nothing of it is in the audio, Drive, Phase and limiter
+    // included. Switched while the strip runs it fades, so it does not click;
+    // the first block of a stream has nothing to fade from.
+    const int target = controls.enabled ? kCompFadeFrames : 0;
+    if (m_compWet < 0) {
+        m_compWet = target;
+    }
+    if (m_compWet == 0 && target == 0) {
+        return;
+    }
+    const bool fading = m_compWet != target;
+    if (fading) {
+        if (m_compWet == 0) {
+            comp.reset();  // what it still holds is from before it was off
+        }
+        m_compDry.assign(samples, samples + static_cast<std::ptrdiff_t>(frames) * kChannels);
+    }
+
+    ClientComp::BlockControls run = controls;
+    run.enabled = true;
+    const AetherTxCompSwitches switches{true, run.ratio, run.driveDb, run.makeupDb,
+                                        run.limiterEnabled, run.phaseRotatorStages};
+    const bool rotator = switches.rotatorRuns();
+    const bool compression = switches.compressionRuns();
+    const bool heldRotator = rotator && radioHoldsRotator;
+    // The clarity stage has a rotator of its own.
+    const bool skipRotator = heldRotator || clarityRuns;
+    const bool skipCompression = compression && radioHoldsCompression;
+    comp.process(samples, frames, kChannels, run, skipRotator, skipCompression);
+    if (rotator && !clarityRuns) {
+        heldRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)
+                    : m_lastStripFacts.markRan(TxVoiceFunction::PhaseRotator);
+    }
+    if (compression) {
+        skipCompression ? m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor)
+                        : m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
+    }
+
+    if (fading) {
+        const int step = target > m_compWet ? 1 : -1;
+        for (int f = 0; f < frames; ++f) {
+            if (m_compWet != target) {
+                m_compWet += step;
+            }
+            const float wet = static_cast<float>(m_compWet) / static_cast<float>(kCompFadeFrames);
+            for (int ch = 0; ch < kChannels; ++ch) {
+                const auto i = static_cast<std::size_t>(f) * kChannels + static_cast<std::size_t>(ch);
+                samples[i] = m_compDry[i] + wet * (samples[i] - m_compDry[i]);
+            }
+        }
+        if (m_compWet == 0) {
+            comp.restMeters();
         }
     }
 }
@@ -501,6 +708,13 @@ const QByteArray& TxVoiceProcessor::postChannelStripFloat48Stereo() const noexce
 }
 
 int TxVoiceProcessor::latencyFrames() const noexcept
+{
+    return fixedLatencyFrames()
+        + (clarityRuns() ? m_processors.clarity->latencyFrames() : 0)
+        + (cfcRuns() ? m_processors.cfc->latencyFrames() : 0);
+}
+
+int TxVoiceProcessor::fixedLatencyFrames() const noexcept
 {
     int frames = 0;
     if (m_inputResampler) {

@@ -488,6 +488,7 @@ float ClientQuindarTone::generateMorseSample(
 
 void ClientQuindarTone::process(float* interleaved, int frames, int channels) noexcept
 {
+    m_toneFrames = 0;
     if (!interleaved || frames <= 0 || channels < 1 || channels > 2) return;
     recacheIfDirty();
 
@@ -558,6 +559,7 @@ void ClientQuindarTone::process(float* interleaved, int frames, int channels) no
             interleaved[f * channels + c] = sample;
         }
         ++m_phaseFrame;
+        ++m_toneFrames;
     }
 }
 

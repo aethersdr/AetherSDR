@@ -7,8 +7,8 @@
 //            over TCI in USB is indistinguishable from TCI voice and gets them
 //   T-OWN-3  AX.25 and QSO playback (Microphone past the strip): none; and the
 //            engine tags them so (AudioEngine::sendModemTxAudio)
-//   T-OWN-4  BYPASS is a one-shot disable: the strip's rotator keeps running, so
-//            the radio's rotator stays off while its EQ and compressor run
+//   T-OWN-4  BYPASS is a one-shot disable: the strip runs nothing, the
+//            Compressor's Phase and Drive included, and the radio's stages do
 //   T-OWN-5  a source change inside one transmission re-asserts nothing (a
 //            request waits for a new TX context); changes mid-over only stop
 //            stages; the strip told of the hold keeps the radio's stage to the
@@ -30,10 +30,14 @@
 //            TxVoiceProcessor passes its one snapshot, never a second read
 //   T-OWN-11 no TX filter-loss pair for a window in which a radio stage ran on any
 //            block, nor for the window after it (a release mid-window)
+//   T-OWN-12 the strip's CFC is the radio's CFC: whichever owns the function at
+//            the over's start runs, the other does not, and never both
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
 #include "core/AudioEngine.h"
+#include "core/ClientClarity.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/TxVoiceProcessor.h"
@@ -343,7 +347,7 @@ void ownBypass(AudioEngine& audio)
     comp->setDriveDb(0.0f);
     audio.setTxBypassed(true);
     check(!eq->isEnabled() && !comp->isEnabled(), "T-OWN-4: BYPASS cleared the strip's enables");
-    check(comp->phaseRotatorStages() == 4, "T-OWN-4: BYPASS left ClientComp's rotator on");
+    check(comp->phaseRotatorStages() == 4, "T-OWN-4: BYPASS keeps the Phase setting");
 
     // The strip as AudioEngine builds it, on these processors.
     TxVoiceProcessor proc;
@@ -360,22 +364,28 @@ void ownBypass(AudioEngine& audio)
     }
     proc.processCapturedInt16(pcm);
     const TxStripFacts facts = proc.lastStripFacts();
-    check(facts.passesStrip && facts.ran(F::PhaseRotator) && !facts.ran(F::Eq)
+    check(facts.passesStrip && !facts.ran(F::PhaseRotator) && !facts.ran(F::Eq)
               && !facts.ran(F::Compressor),
-          "T-OWN-4: under BYPASS the strip really ran its rotator only");
+          "T-OWN-4: under BYPASS the strip ran nothing, Phase included");
 
     Rig r(eqAndComp());
     r.feed(TxAudioSource::Microphone, facts);
-    check(!on(r.applied(), F::PhaseRotator), "T-OWN-4: the radio's rotator stays off (the strip's runs)");
     check(on(r.applied(), F::Eq) && on(r.applied(), F::Compressor),
           "T-OWN-4: the radio's EQ and compressor run (the strip's are bypassed)");
     r.tx.reset();
 
-    // Drive into the limiter is compression although the compressor is off.
+    // Drive into the limiter is compression at 1:1 too, while the stage is on.
     comp->setLimiterEnabled(true);
     comp->setDriveDb(6.0f);
+    comp->setRatio(1.0f);
     proc.processCapturedInt16(pcm);
-    check(proc.lastStripFacts().ran(F::Compressor), "T-OWN-4: drive + limiter counts as compression");
+    check(!proc.lastStripFacts().ran(F::Compressor), "T-OWN-4: Drive does not run in a stage that is off");
+    comp->setEnabled(true);
+    proc.processCapturedInt16(pcm);
+    check(proc.lastStripFacts().ran(F::Compressor) && proc.lastStripFacts().ran(F::PhaseRotator),
+          "T-OWN-4: switched on, drive into the limiter counts as compression at 1:1");
+    comp->setEnabled(false);
+    comp->setRatio(3.0f);
     comp->setDriveDb(0.0f);
     comp->setPhaseRotatorStages(0);
     audio.setTxBypassed(false);
@@ -540,6 +550,118 @@ void ownHold(AudioEngine& audio)
     held.processCapturedInt16(c);
     check(held.lastStripFacts().ran(F::Eq) && held.lastStripFacts().ran(F::Compressor),
           "T-OWN-7: hold cleared -> the strip runs them again");
+}
+
+// ---- T-OWN-11: AetherTX's clarity stage takes the rotator and the compressor ----
+
+void ownClarity()
+{
+    ClientClarity clarity;
+    check(clarity.loadWeights(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin")),
+          "T-OWN-11: the stage has its weights");
+    clarity.setEnabled(true);
+    TxVoiceProcessor strip;
+    TxVoiceProcessor::Processors p;
+    p.clarity = &clarity;
+    strip.setProcessors(p);
+    check(strip.prepare(24000, 4096), "T-OWN-11: strip prepared");
+    const auto facts = [&strip] {
+        QByteArray block(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        strip.processCapturedInt16(block);
+        return strip.lastStripFacts();
+    };
+
+    Rig r(allWanted());
+    r.feed(TxAudioSource::Microphone, facts());
+    check(!on(r.owned(), F::PhaseRotator) && !on(r.owned(), F::Compressor)
+              && on(r.owned(), F::Leveler),
+          "T-OWN-11: on at the over's start, the radio runs no rotator and no compressor");
+    r.tx.reset();
+
+    // The radio owns them at the over's start: AetherTX's stage waits.
+    clarity.setEnabled(false);
+    r.feed(TxAudioSource::Microphone, facts());
+    check(on(r.owned(), F::PhaseRotator) && on(r.owned(), F::Compressor),
+          "T-OWN-11: off at the over's start, the radio runs its own");
+    strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+    clarity.setEnabled(true);
+    const TxStripFacts held = facts();
+    check(!held.ran(F::PhaseRotator) && !held.ran(F::Compressor) && held.suppressed(F::Compressor),
+          "T-OWN-11: switched on mid-over, the stage waits for the next one");
+    r.feed(TxAudioSource::Microphone, held);
+    check(on(r.owned(), F::Compressor), "T-OWN-11: ... and the radio keeps its compressor");
+    r.tx.reset();
+}
+
+// ---- T-OWN-12: the strip's CFC and the radio's: one of the two, never both ------
+
+void ownCfc(AudioEngine& audio)
+{
+    ClientCfc cfc;
+    cfc.setPrecompDb(12.0f);
+    TxVoiceProcessor strip, plain;
+    TxVoiceProcessor::Processors p;
+    p.cfc = &cfc;
+    strip.setProcessors(p);
+    check(strip.prepare(24000, 4096) && plain.prepare(24000, 4096), "T-OWN-12: strips prepared");
+    strip.setStageOrder(audio.txChainPackedForTest());
+    plain.setStageOrder(audio.txChainPackedForTest());
+    int blk = 0;
+    // One 20 ms block through both; whether they sound the same.
+    const auto step = [&] {
+        QByteArray a(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        auto* x = reinterpret_cast<qint16*>(a.data());
+        for (int i = 0; i < 480; ++i) {
+            const double t = (blk * 480 + i) / 24000.0;
+            x[2 * i] = x[2 * i + 1] = static_cast<qint16>(6000.0 * std::sin(2.0 * M_PI * 900.0 * t));
+        }
+        ++blk;
+        QByteArray b = a;
+        strip.processCapturedInt16(a);
+        plain.processCapturedInt16(b);
+        return a == b;
+    };
+    int both = 0;
+    Rig r(allWanted());
+    const auto over = [&](int blocks) {
+        bool same = true;
+        for (int n = 0; n < blocks; ++n) {
+            same = step() && same;
+            r.feed(TxAudioSource::Microphone, strip.lastStripFacts());
+            both += on(r.applied(), F::Cfc) && strip.lastStripFacts().ran(F::Cfc);
+            strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+        }
+        return same;
+    };
+    const auto endOver = [&] {
+        r.tx.reset();
+        strip.setRadioHeldFunctions(static_cast<quint8>(r.tx.radioHeldFunctions()));
+        strip.reset();
+        plain.reset();
+    };
+
+    cfc.setEnabled(true);
+    over(4);
+    check(strip.lastStripFacts().ran(F::Cfc) && !on(r.owned(), F::Cfc) && on(r.owned(), F::Leveler),
+          "T-OWN-12: the strip's CFC on at the over's start -> the radio runs none");
+    check(strip.latencyFrames() == plain.latencyFrames() + 2048, "T-OWN-12: ... with its delay");
+    endOver();
+
+    cfc.setEnabled(false);
+    over(2);
+    check(on(r.owned(), F::Cfc), "T-OWN-12: off at the over's start -> the radio runs its own");
+    cfc.setEnabled(true);  // the operator, mid-over
+    check(over(6) && strip.lastStripFacts().suppressed(F::Cfc) && !strip.lastStripFacts().ran(F::Cfc),
+          "T-OWN-12: switched on mid-over, it waits for the next one, byte for byte as off");
+    check(strip.latencyFrames() == plain.latencyFrames(),
+          "T-OWN-12: ... and its delay is not in the latency, so nor in the PTT hold");
+    endOver();
+
+    over(4);
+    check(strip.lastStripFacts().ran(F::Cfc) && !on(r.owned(), F::Cfc),
+          "T-OWN-12: at the next over it runs and the radio's does not");
+    check(both == 0, "T-OWN-12: the two never ran on one block");
+    endOver();
 }
 
 // ---- T-OWN-8: a mid-over release ramps ------------------------------------------
@@ -837,6 +959,8 @@ int main(int argc, char** argv)
         ownModemTagged(audio, authority);
         ownBypass(audio);
         ownHold(audio);
+        ownCfc(audio);
+    ownClarity();
     }
 
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

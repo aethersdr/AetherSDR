@@ -1,13 +1,21 @@
 #include "ChannelStripPresets.h"
 
 #include "AudioEngine.h"
+#include "ClientCfc.h"
+#include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientComp.h"
+#include "ClientCompOffState.h"
 #include "ClientEq.h"
+#include "ClientClarity.h"
+#include "ClientClarityJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientGate.h"
 #include "ClientPudu.h"
 #include "ClientReverb.h"
 #include "ClientTube.h"
+#include "LogManager.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -39,6 +47,8 @@ QString stageEnumToName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return "Tube";
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
+        case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -178,6 +188,36 @@ QString jstr(const QJsonObject& o, const QString& k,
 {
     const auto v = o.value(k);
     return v.isString() ? v.toString() : fallback;
+}
+
+// AetherTX's Compressor object. 2: off covers its Drive, Phase and limiter.
+constexpr int kCompVersion = 2;
+
+// An object from before that, changed so that it sounds as it did
+// (ClientCompOffState.h). Decided from what the object itself says.
+QJsonObject compWithItsSound(QJsonObject o)
+{
+    if (jnum(o, "version", 1) >= kCompVersion) return o;
+    ClientCompOffState c;
+    c.enabled = jbool(o, "enabled", true);
+    c.ratio = static_cast<float>(jnum(o, "ratio", static_cast<double>(c.ratio)));
+    c.makeupDb = static_cast<float>(jnum(o, "makeupDb", static_cast<double>(c.makeupDb)));
+    c.driveDb = static_cast<float>(jnum(o, "driveDb", 0.0));
+    c.phaseRotatorStages = static_cast<int>(std::clamp(jnum(o, "phaseRotatorStages", 0.0), 0.0, 6.0));
+    c.limiterEnabled = jbool(o, "limiterEnabled", c.limiterEnabled);
+    c.limiterCeilingDb = static_cast<float>(
+        jnum(o, "limiterCeilingDb", static_cast<double>(c.limiterCeilingDb)));
+    if (!c.usedWhileOff()) return o;
+    qCInfo(lcAudioSummary) << "AetherTX profile from an older version: its Compressor was off with Drive,"
+                    << "Phase or its limiter in use, so it is on at 1:1 to sound the same."
+                    << "Before: ratio" << c.ratio << "makeup" << c.makeupDb << "dB, drive"
+                    << c.driveDb << "dB (now the makeup)";
+    c.keepSound();
+    o["enabled"] = c.enabled;
+    o["ratio"] = c.ratio;
+    o["makeupDb"] = c.makeupDb;
+    o["driveDb"] = c.driveDb;
+    return o;
 }
 
 } // namespace
@@ -705,6 +745,7 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
     // Comp.
     if (auto* c = engine->clientCompTx()) {
         QJsonObject o;
+        o["version"]          = kCompVersion;
         o["enabled"]          = c->isEnabled();
         o["thresholdDb"]      = c->thresholdDb();
         o["ratio"]            = c->ratio();
@@ -760,6 +801,21 @@ QJsonObject ChannelStripPresets::captureTxJson(AudioEngine* engine)
         o["preDelayMs"] = r->preDelayMs();
         o["mix"]        = r->mix();
         preset["reverb"] = o;
+    }
+
+    // AetherVoice: the same object as its settings key.
+    if (auto* c = engine->clientClarityTx()) {
+        preset["clarity"] = clientClarityToJson(*c);
+    }
+
+    // CFC: the same object as its settings key.
+    if (auto* c = engine->clientCfcTx()) {
+        preset["cfc"] = clientCfcToJson(*c);
+    }
+
+    // Multiband, likewise. Its solo is not in it.
+    if (auto* m = engine->clientMultibandTx()) {
+        preset["multiband"] = clientMultibandToJson(*m);
     }
 
     // RN2 mic pre-amp (#3054).  Sibling of the per-stage objects so a
@@ -844,7 +900,7 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     // Comp.
     if (auto* c = engine->clientCompTx();
         c && preset.contains("comp") && preset.value("comp").isObject()) {
-        const auto o = preset.value("comp").toObject();
+        const auto o = compWithItsSound(preset.value("comp").toObject());
         c->setEnabled(jbool(o, "enabled", c->isEnabled()));
         c->setThresholdDb(jnum(o, "thresholdDb", c->thresholdDb()));
         c->setRatio(jnum(o, "ratio", c->ratio()));
@@ -903,6 +959,17 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         r->setMix(jnum(o, "mix", r->mix()));
     }
 
+    // CFC.
+    if (auto* c = engine->clientCfcTx();
+        c && preset.contains("cfc") && preset.value("cfc").isObject()) {
+        applyClientCfcJson(*c, preset.value("cfc").toObject());
+    }
+
+    // Multiband. Any profile ends a solo.
+    if (auto* m = engine->clientMultibandTx()) {
+        applyClientMultibandJson(*m, preset.value("multiband").toObject());
+    }
+
     // Final brickwall limiter.
     if (auto* lim = engine->clientFinalLimiterTx();
         lim && preset.contains("finalLimiter")
@@ -913,6 +980,11 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
         lim->setLookaheadMs(jnum(o, "lookaheadMs", lim->lookaheadMs()));
         lim->setOutputTrimDb(jnum(o, "outputTrimDb", lim->outputTrimDb()));
         lim->setDcBlockEnabled(jbool(o, "dcBlock", lim->dcBlockEnabled()));
+    }
+
+    // AetherVoice. A profile saved without it leaves it as it is, as with rn2.
+    if (auto* c = engine->clientClarityTx()) {
+        applyClientClarityJson(*c, preset.value("clarity").toObject());
     }
 
     // RN2 mic pre-amp (#3054).  Only applies the key when present —
@@ -933,6 +1005,9 @@ void ChannelStripPresets::applyTxJson(AudioEngine* engine, const QJsonObject& pr
     engine->saveClientTubeSettings();
     engine->saveClientPuduSettings();
     engine->saveClientReverbSettings();
+    engine->saveClientClaritySettings();
+    engine->saveClientCfcSettings();
+    engine->saveClientMultibandSettings();
     engine->saveClientFinalLimiterSettings();
 }
 
