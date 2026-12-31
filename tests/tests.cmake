@@ -10056,6 +10056,8 @@ add_test(NAME satellite_local_test COMMAND satellite_local_test)
 add_executable(satellite_applet_test
     tests/satellite_applet_test.cpp
     src/gui/SatelliteApplet.cpp
+    src/gui/CanonSurface.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
 )
 target_include_directories(satellite_applet_test PRIVATE src tests)
 target_link_libraries(satellite_applet_test PRIVATE

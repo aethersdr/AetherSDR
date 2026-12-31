@@ -98,6 +98,10 @@ public:
     // Listed satellites with no usable element set (not found, or an orbit
     // this program cannot work out).
     QStringList withoutOrbit() const { return m_withoutOrbit; }
+    // Listed satellites past kMaxSatellites, which are not worked out.
+    int overLimit() const { return m_overLimit; }
+    // What a key is shown as: the list's display name, or the key itself.
+    QString displayName(const QString& key) const;
     QDateTime newestEpoch() const { return m_newestEpoch; }
 
     SatPassList passes(const QDateTime& now, double minElDeg, double hours = 24.0) const;
@@ -113,6 +117,9 @@ public:
     static constexpr int kTrackPoints = 61;
     static constexpr int kMaxPassesPerSatellite = 18;
     static constexpr int kMaxSets = 5000;
+    // The pass list is worked out on the GUI thread: about 1.3 ms a satellite
+    // for 24 hours (measured, optimised build), so this many stay under 0.1 s.
+    static constexpr int kMaxSatellites = 50;
     // Elements are a prediction that goes wrong with age: a month-old set can
     // put a low satellite minutes out and its Doppler kHz out. A set dated
     // ahead of the clock is a damaged file or a wrong clock.
@@ -137,6 +144,7 @@ private:
     std::optional<satcore::Station> m_station;
     QVector<Known> m_known;
     QStringList m_withoutOrbit;
+    int m_overLimit{0};
     QDateTime m_newestEpoch;
 };
 

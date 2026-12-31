@@ -100,6 +100,15 @@ void testPasses()
           text(a, "satelliteDownlink"));
     check("three boxes, the first chosen", box(a, 1)->isChecked() && !box(a, 3)->isHidden()
               && box(a, 3)->text().startsWith("AO-27"));
+    const QString mark = QString::fromUtf8("●");
+    check("the chosen box carries a mark and bold text, not a colour alone",
+          box(a, 1)->text().contains(mark) && !box(a, 2)->text().contains(mark) && !box(a, 3)->text().contains(mark)
+              && box(a, 1)->styleSheet().contains("font-weight: bold"), box(a, 1)->text());
+    check("and says so to a screen reader",
+          box(a, 1)->accessibleName().endsWith("Shown above.") && !box(a, 2)->accessibleName().contains("Shown"),
+          box(a, 1)->accessibleName());
+    check("times are said to be local",
+          box(a, 2)->toolTip().contains("local time") && text(a, "satelliteLater").contains("local time"));
     check("a box says when its pass rises, sets and how high it goes",
           box(a, 2)->accessibleName().startsWith("ISS: rises") && box(a, 2)->accessibleName().contains("40°"),
           box(a, 2)->accessibleName());
@@ -117,6 +126,18 @@ void testPasses()
     box(a, 2)->click();
     a.updateDisplay(at("03:56:00"));
     check("a chosen pass stays chosen", text(a, "satelliteName") == "ISS" && box(a, 2)->isChecked());
+    check("the mark moves with the choice",
+          box(a, 2)->text().contains(mark) && !box(a, 1)->text().contains(mark), box(a, 2)->text());
+    {
+        // Worked out again, a pass's times move by a second or two.
+        SatPassList moved = list();
+        moved.passes[1].aos = moved.passes[1].aos.addSecs(2);
+        moved.passes[1].los = moved.passes[1].los.addSecs(-1);
+        a.applyList(moved, at("03:56:30"));
+        check("the chosen pass is still chosen after the list is worked out again",
+              text(a, "satelliteName") == "ISS" && box(a, 2)->isChecked(), text(a, "satelliteName"));
+        a.applyList(list(), at("03:56:30"));
+    }
     check("its note is shown", text(a, "satelliteNote") == "Cross-band repeater.");
     a.updateDisplay(at("04:11:00"));
     check("when the pass before it has set it is still the one shown",
@@ -131,6 +152,9 @@ void testPasses()
           box(a, 2)->text().contains("&&") && !box(a, 2)->accessibleName().contains("&&"), box(a, 2)->text());
 
     auto* low = a.findChild<QSpinBox*>("satelliteMinElevation");
+    check("the lowest setting is the height passes start at, since lower would do nothing",
+          low->minimum() == static_cast<int>(SatelliteApplet::kHorizonDeg) && low->value() == low->minimum(),
+          QString::number(low->minimum()));
     a.updateDisplay(at("03:40:00"));
     low->setValue(20);
     a.updateDisplay(at("03:40:00"));
@@ -217,9 +241,14 @@ void testStation()
           text(a, "satelliteStatus").contains("not a locator") && SatelliteSettings::station().isEmpty(),
           text(a, "satelliteStatus"));
 
+    a.refresh(now);
+    check("and the reason stays until the position is put right",
+          text(a, "satelliteStatus").contains("not a locator"), text(a, "satelliteStatus"));
+
     edit->setText("FN20");
     emit edit->editingFinished();
     a.refresh(now);
+    check("then it goes", !text(a, "satelliteStatus").contains("not a locator"), text(a, "satelliteStatus"));
     const QString typedFirst = text(a, "satelliteName") + " " + text(a, "satelliteCountdown");
     check("a four-character locator is enough for a pass list", text(a, "satelliteName") != "<hidden>", typedFirst);
     check("it is kept in the feature's own settings object, not a loose key",
@@ -245,6 +274,56 @@ void testStation()
     a.refresh(now);
     check("a fix at 0, 0 is not a position",
           text(a, "satelliteName") + " " + text(a, "satelliteCountdown") == typedFirst);
+
+    // A clock set back by a time sync must not hold the list for as long.
+    a.refresh(now);
+    a.onTick(now.addSecs(SatelliteApplet::kRefreshS - 1));
+    check("inside five minutes the list is not worked out again", a.workedOutAt() == now);
+    a.onTick(now.addSecs(-3600));
+    check("a clock set back works the list out again at once", a.workedOutAt() == now.addSecs(-3600),
+          a.workedOutAt().toString(Qt::ISODate));
+    check("due: not before the time, at the time, and when the clock went back",
+          !SatelliteApplet::due(now, now.addSecs(59), 60) && SatelliteApplet::due(now, now.addSecs(60), 60)
+              && SatelliteApplet::due(now, now.addSecs(-1), 60) && SatelliteApplet::due(QDateTime(), now, 60));
+
+    {
+        // A listed satellite that no element file has.
+        SatelliteApplet b;
+        QByteArray longer(kList);
+        longer.replace("]}", R"(,{"key":"XX-1","display":"Example One","tle":"NOT IN ANY FILE"}]})");
+        b.setElements(SatelliteLocal::parseElements(kTle), SatelliteLocal::parseList(longer));
+        b.refresh(now);
+        check("a satellite with no orbit data is named, by the name the boxes use",
+              text(b, "satelliteStatus") == "Not shown, no orbit data: Example One", text(b, "satelliteStatus"));
+
+        // A source that answered 403 is not asked again, so "it is fetched
+        // again" would not be true.
+        for (const auto& source : SatelliteElementsStore::defaultSources()) {
+            if (source.url.host().contains("celestrak")) {
+                b.store().noteRefused(source, 403);
+            }
+        }
+        b.refresh(now);
+        check("a source that refused is named, once",
+              text(b, "satelliteStatus").count("celestrak.org refused the request") == 1
+                  && text(b, "satelliteStatus").contains("not asked again"), text(b, "satelliteStatus"));
+        SatPassList none;
+        none.at = now;
+        none.outOfDate = QStringList{"RS-44", "ISS"};
+        b.applyList(none, now);
+        check("and out-of-date data is then not promised a fetch",
+              text(b, "satelliteStatus").startsWith("Orbit data is out of date, so no passes are shown.")
+                  && !text(b, "satelliteStatus").contains("fetched again"), text(b, "satelliteStatus"));
+        SatPassList some;
+        some.at = now;
+        some.outOfDate = QStringList{"XX-1"};
+        some.passes = {pass("RS-44", "03:50:00", "04:10:00")};
+        some.passes[0].aos = now.addSecs(600);
+        some.passes[0].los = now.addSecs(1200);
+        b.applyList(some, now);
+        check("the out-of-date list uses the names the boxes use",
+              text(b, "satelliteStatus").contains("orbit data out of date: Example One"), text(b, "satelliteStatus"));
+    }
 
     SatelliteApplet again;
     again.setElements(SatelliteLocal::parseElements(kTle), SatelliteLocal::parseList(kList));

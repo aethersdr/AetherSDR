@@ -537,6 +537,36 @@ void testLimits()
 
 // What the applet draws from: the passes still to come, and where the
 // satellite is along the one in progress.
+// The pass list is worked out on the GUI thread, so a user's list is capped.
+void testListCap()
+{
+    QVector<SatListEntry> many;
+    for (int i = 0; i < SatelliteLocal::kMaxSatellites + 5; ++i) {
+        SatListEntry e;
+        e.key = QStringLiteral("K%1").arg(i);
+        e.display = QStringLiteral("Sat %1").arg(i);
+        e.elementsName = QStringLiteral("ISS (ZARYA)");
+        e.hidden = i == 1;      // a hidden entry takes no place
+        many.append(e);
+    }
+    SatelliteLocal local;
+    local.setList(many);
+    local.setElements(SatelliteLocal::parseElements(kTle));
+    local.setStation(kStation);
+    QSet<QString> keys;
+    for (const SatPass& p : local.passes(kNow, 5.0).passes) {
+        keys.insert(p.key);
+    }
+    check("a list longer than the cap is worked out only as far as the cap",
+          keys.size() == SatelliteLocal::kMaxSatellites && local.overLimit() == 4
+              && keys.contains("K50") && !keys.contains("K51") && !keys.contains("K1"),
+          QStringLiteral("%1 satellites, %2 over").arg(keys.size()).arg(local.overLimit()));
+    check("a key is shown by its display name, and an unknown key as itself",
+          local.displayName("K7") == "Sat 7" && local.displayName("nope") == "nope");
+    local.setList(many.mid(0, 10));
+    check("a list inside the cap has none left out", local.overLimit() == 0);
+}
+
 void testListHelpers()
 {
     const SatelliteLocal local = ready();
@@ -787,6 +817,7 @@ int main(int argc, char** argv)
     testListHelpers();
     testPublishedVectors();
     testLimits();
+    testListCap();
     testShippedList();
     testStore();
     std::printf("satellite_local_test: %s (%d failed)\n", g_failed ? "FAILED" : "all checks passed", g_failed);

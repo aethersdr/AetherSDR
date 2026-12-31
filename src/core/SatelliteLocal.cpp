@@ -349,10 +349,16 @@ void SatelliteLocal::rebuild()
 {
     m_known.clear();
     m_withoutOrbit.clear();
+    m_overLimit = 0;
     m_newestEpoch = {};
     double newest = 0.0;
+    int listed = 0;
     for (const SatListEntry& entry : m_list) {
         if (entry.hidden) {
+            continue;
+        }
+        if (++listed > kMaxSatellites) {
+            ++m_overLimit;      // a user's list is as long as they make it
             continue;
         }
         // The catalogue number is the identity. Without one, the name: exactly
@@ -401,6 +407,16 @@ void SatelliteLocal::rebuild()
     if (newest > 0.0) {
         m_newestEpoch = timeOf(newest);
     }
+}
+
+QString SatelliteLocal::displayName(const QString& key) const
+{
+    for (const SatListEntry& entry : m_list) {
+        if (entry.key == key) {
+            return entry.display.isEmpty() ? entry.key : entry.display;
+        }
+    }
+    return key;
 }
 
 QString SatelliteLocal::notReady() const

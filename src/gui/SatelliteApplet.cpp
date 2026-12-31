@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -33,7 +34,7 @@ public:
         ThemeManager::instance().declareWidgetTokens(this,
             {QStringLiteral("color.border.subtle"), QStringLiteral("color.border.strong"),
              QStringLiteral("color.text.secondary"), QStringLiteral("color.accent"),
-             QStringLiteral("color.accent.success")});
+             QStringLiteral("color.text.primary")});
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
         setAccessibleName(tr("Sky plot of the pass"));
@@ -96,8 +97,10 @@ protected:
             p.drawEllipse(place(m_track.first()), 3, 3);
         }
         if (m_position) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(color("color.accent.success"));
+            // The accent marks what is live (style guide). The ring keeps the
+            // dot apart from the path of the same colour under it.
+            p.setPen(QPen(color("color.text.primary"), 1));
+            p.setBrush(color("color.accent"));
             p.drawEllipse(place(*m_position), 4.5, 4.5);
         }
     }
@@ -124,11 +127,6 @@ QString compass(double az)
     return QLatin1String(kPoints[static_cast<int>(std::lround(az / 45.0)) % 8]);
 }
 
-QString passKey(const SatPass& pass)
-{
-    return pass.name + QLatin1Char('@') + pass.aos.toString(Qt::ISODate);
-}
-
 QString frequency(double mhz, const QString& mode)
 {
     return mhz > 0.0 ? QStringLiteral("%1 %2").arg(mhz, 0, 'f', 3).arg(mode).trimmed()
@@ -138,8 +136,12 @@ QString frequency(double mhz, const QString& mode)
 } // namespace
 
 SatelliteApplet::SatelliteApplet(QWidget* parent)
-    : QWidget(parent)
+    : CanonApplet(parent)
 {
+    setCloseButtonVisible(false);   // the applet panel shows and hides it
+    // The canon scope: the base tokens below resolve to the canon palette.
+    theme::setContainer(this, QStringLiteral("canon/satellite"));
+    QWidget* const body = bodyWidget();
     auto& theme = ThemeManager::instance();
     const QString secondary =
         QStringLiteral("QLabel { color: {{color.text.secondary}}; font-size: 10px; }");
@@ -154,14 +156,15 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
         "border: 1px solid {{color.border.strong}}; border-radius: 3px; font-size: 10px; "
         "padding: 2px 4px; }");
 
-    m_minElevation = SatelliteSettings::minElevation();
+    // Every pass reaches the horizon height, so a lower setting would do nothing.
+    m_minElevation = std::max(SatelliteSettings::minElevation(), static_cast<int>(kHorizonDeg));
     m_typedStation = SatelliteSettings::station();
 
-    auto* root = new QVBoxLayout(this);
+    auto* root = new QVBoxLayout(body);
     root->setContentsMargins(6, 4, 6, 6);
     root->setSpacing(4);
 
-    m_passArea = new QWidget(this);
+    m_passArea = new QWidget(body);
     auto* pass = new QVBoxLayout(m_passArea);
     pass->setContentsMargins(0, 0, 0, 0);
     pass->setSpacing(3);
@@ -220,8 +223,10 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
             "border: 1px solid {{color.border.strong}}; border-radius: 3px; font-size: 10px; "
             "padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.background.2}}; }"
+            // The chosen box is not told apart by colour alone: its text is
+            // bold and carries a mark (see updateDisplay).
             "QPushButton:checked { background: {{color.background.2}}; "
-            "color: {{color.text.primary}}; border-color: {{color.accent}}; }"));
+            "color: {{color.text.primary}}; border-color: {{color.accent}}; font-weight: bold; }"));
         connect(box, &QPushButton::clicked, this, [this, i]() { selectPass(i); });
         boxes->addWidget(box, 1);
         m_passButtons[i] = box;
@@ -237,7 +242,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     pass->addWidget(m_later);
     root->addWidget(m_passArea);
 
-    m_status = new QLabel(this);
+    m_status = new QLabel(body);
     m_status->setObjectName(QStringLiteral("satelliteStatus"));
     m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
@@ -245,7 +250,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     root->addWidget(m_status);
     root->addStretch(1);    // popped out and tall, the messages stay by the passes
 
-    m_settingsRow = new QWidget(this);
+    m_settingsRow = new QWidget(body);
     auto* settings = new QGridLayout(m_settingsRow);
     settings->setContentsMargins(0, 0, 0, 0);
     settings->setVerticalSpacing(2);
@@ -256,7 +261,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     m_minElevationSpin = new QSpinBox(m_settingsRow);
     m_minElevationSpin->setObjectName(QStringLiteral("satelliteMinElevation"));
     m_minElevationSpin->setAccessibleName(tr("Lowest pass to list, in degrees at its highest"));
-    m_minElevationSpin->setRange(0, SatelliteSettings::kMaxMinElevation);
+    m_minElevationSpin->setRange(static_cast<int>(kHorizonDeg), SatelliteSettings::kMaxMinElevation);
     m_minElevationSpin->setSuffix(tr("°"));
     m_minElevationSpin->setToolTip(tr("The list of later passes leaves out any that stay below this height."));
     m_minElevationSpin->setValue(m_minElevation);
@@ -284,7 +289,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     settings->addWidget(m_stationSource, 2, 0, 1, 2);
     root->addWidget(m_settingsRow);
 
-    m_settingsButton = new QPushButton(tr("Settings"), this);
+    m_settingsButton = new QPushButton(tr("Settings"), body);
     m_settingsButton->setObjectName(QStringLiteral("satelliteSettingsButton"));
     m_settingsButton->setAccessibleName(tr("Satellite pass settings"));
     m_settingsButton->setCheckable(true);
@@ -382,15 +387,20 @@ void SatelliteApplet::showSettings(bool show)
 
 void SatelliteApplet::showEvent(QShowEvent* event)
 {
-    QWidget::showEvent(event);
+    CanonApplet::showEvent(event);
     m_tick.start();
-    start(QDateTime::currentDateTimeUtc());
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (event->spontaneous() && m_workedOutAt.isValid()) {
+        onTick(now);    // back from minimised: the files need no reading again
+        return;
+    }
+    start(now);
 }
 
 void SatelliteApplet::hideEvent(QHideEvent* event)
 {
     m_tick.stop();      // a hidden applet works nothing out and fetches nothing
-    QWidget::hideEvent(event);
+    CanonApplet::hideEvent(event);
 }
 
 void SatelliteApplet::start(const QDateTime& now)
@@ -405,6 +415,7 @@ void SatelliteApplet::start(const QDateTime& now)
             qCWarning(lcDevices).noquote() << "SAT applet: your satellites.json was not used:" << listError;
         }
         m_store.refreshIfDue(now);
+        m_fetchCheckedAt = now;
     }
     applyStation();
     refresh(now);
@@ -414,6 +425,7 @@ void SatelliteApplet::refresh(const QDateTime& now)
 {
     m_workedOutAt = now;
     m_problem = m_local.notReady();
+    m_refusedHosts = m_store.refusedHosts();    // files: read here, not on every tick
     if (m_problem.isEmpty()) {
         applyList(m_local.passes(now, kHorizonDeg), now);
         return;
@@ -433,13 +445,19 @@ void SatelliteApplet::acceptStation()
 {
     const QString text = m_stationEdit->text().trimmed();
     if (text == m_typedStation) {
+        if (!m_stationProblem.isEmpty()) {
+            m_stationProblem.clear();   // put back as it was
+            updateDisplay(QDateTime::currentDateTimeUtc());
+        }
         return;
     }
     if (!text.isEmpty() && !SatelliteLocal::parseStation(text)) {
-        m_problem = tr("That is not a locator or a latitude, longitude");
+        // Kept until the box holds something usable: a refresh must not wipe it.
+        m_stationProblem = tr("That is not a locator or a latitude, longitude");
         updateDisplay(QDateTime::currentDateTimeUtc());
         return;
     }
+    m_stationProblem.clear();
     m_typedStation = text;
     SatelliteSettings::setStation(text);
     applyStation();
@@ -448,20 +466,30 @@ void SatelliteApplet::acceptStation()
 
 void SatelliteApplet::onTick(const QDateTime& now)
 {
-    if (!m_folder.isEmpty()) {
+    if (!m_folder.isEmpty() && due(m_fetchCheckedAt, now, kFetchCheckS)) {
+        m_fetchCheckedAt = now;
         m_store.refreshIfDue(now);
     }
-    if (!m_workedOutAt.isValid() || m_workedOutAt.secsTo(now) >= kRefreshS) {
+    if (due(m_workedOutAt, now, kRefreshS)) {
         refresh(now);
         return;     // it has redrawn
     }
     updateDisplay(now);
 }
 
+bool SatelliteApplet::due(const QDateTime& last, const QDateTime& now, int seconds)
+{
+    if (!last.isValid()) {
+        return true;
+    }
+    const qint64 since = last.secsTo(now);
+    return since >= seconds || since < 0;
+}
+
 void SatelliteApplet::selectPass(int index)
 {
     // The first box means "whichever is next", so it keeps following.
-    m_selected = index == 0 ? QString() : m_passKeys[index];
+    m_chosen = index == 0 ? std::nullopt : std::optional<PassId>(m_boxPasses[index]);
     updateDisplay(QDateTime::currentDateTimeUtc());
 }
 
@@ -470,13 +498,19 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
     const int boxes = static_cast<int>(m_passButtons.size());
     const auto passes = m_list ? SatelliteLocal::passesFrom(*m_list, now, boxes) : QVector<SatPass>{};
     const SatPass* shown = passes.isEmpty() ? nullptr : &passes.first();
-    for (const SatPass& pass : passes) {
-        if (passKey(pass) == m_selected) {
-            shown = &pass;
+    if (m_chosen && shown) {
+        const SatPass* chosen = nullptr;
+        for (const SatPass& pass : passes) {
+            if (pass.name == m_chosen->name && pass.aos < m_chosen->los && m_chosen->aos < pass.los) {
+                chosen = &pass;
+            }
         }
-    }
-    if (shown && passKey(*shown) != m_selected) {
-        m_selected.clear();     // the chosen pass is over
+        if (chosen) {
+            shown = chosen;
+            m_chosen = PassId{chosen->name, chosen->aos, chosen->los};
+        } else {
+            m_chosen.reset();   // the chosen pass is over
+        }
     }
     const bool up = shown && SatelliteLocal::isUp(*shown, now);
 
@@ -487,23 +521,30 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
             continue;
         }
         const SatPass& pass = passes.at(i);
-        m_passKeys[i] = passKey(pass);
+        m_boxPasses[i] = PassId{pass.name, pass.aos, pass.los};
+        const bool chosen = &pass == shown;
         const QString rises = QLocale().toString(pass.aos.toLocalTime(), QStringLiteral("HH:mm"));
         const QString sets = QLocale().toString(pass.los.toLocalTime(), QStringLiteral("HH:mm"));
         const QString when = SatelliteLocal::isUp(pass, now) ? tr("Up now") : rises;
-        QString name = box->fontMetrics().elidedText(pass.name, Qt::ElideRight, box->width() - 8);
+        QFont boxFont = box->font();
+        boxFont.setBold(chosen);
+        QString name = QFontMetrics(boxFont).elidedText(pass.name, Qt::ElideRight, box->width() - 8);
         name.replace(QLatin1Char('&'), QLatin1String("&&"));
-        const QString text = name + QLatin1Char('\n') + when;
+        // The mark says which pass is shown above, without relying on colour.
+        const QString text = name + QLatin1Char('\n') + (chosen ? tr("● %1").arg(when) : when);
         if (box->text() != text) {
             box->setText(text);
         }
-        const QString about = tr("%1: rises %2, sets %3, %4° at the highest")
+        QString about = tr("%1: rises %2, sets %3 (local time), %4° at the highest")
             .arg(pass.name, rises, sets).arg(std::lround(pass.peakEl));
+        if (chosen) {
+            about = tr("%1. Shown above.").arg(about);
+        }
         if (box->toolTip() != about) {
             box->setToolTip(about);
             box->setAccessibleName(about);
         }
-        box->setChecked(&pass == shown);
+        box->setChecked(chosen);
     }
 
     m_passArea->setVisible(shown != nullptr);
@@ -560,7 +601,7 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
             later << tr("and %n more", nullptr, more);
         }
         if (!later.isEmpty()) {
-            later.prepend(tr("Later, in the next %n hours:", nullptr, kLaterHours));
+            later.prepend(tr("Later, in the next %n hours (local time):", nullptr, kLaterHours));
         }
     }
     const QString laterText = later.join(QLatin1Char('\n'));
@@ -569,32 +610,58 @@ void SatelliteApplet::updateDisplay(const QDateTime& now)
     }
     m_later->setVisible(!laterText.isEmpty());
 
-    QString status;
-    if (!m_problem.isEmpty()) {
-        status = m_store.busy() ? tr("Fetching orbit elements") : m_problem;
-        if (!m_store.busy() && !m_store.lastError().isEmpty() && m_local.newestEpoch().isNull()) {
-            status = m_store.lastError();
+    // The first few by the name the boxes use, the rest counted.
+    const auto named = [this](const QStringList& keys) {
+        QStringList names;
+        for (const QString& key : keys.mid(0, kOutOfDateNames)) {
+            names << m_local.displayName(key);
         }
+        if (keys.size() > names.size()) {
+            names << tr("%n more", nullptr, static_cast<int>(keys.size() - names.size()));
+        }
+        return names.join(QStringLiteral(", "));
+    };
+    QStringList lines;
+    if (!m_stationProblem.isEmpty()) {
+        lines << m_stationProblem;
+    }
+    if (!m_problem.isEmpty()) {
+        QString why = m_store.busy() ? tr("Fetching orbit elements") : m_problem;
+        if (!m_store.busy() && !m_store.lastError().isEmpty() && m_local.newestEpoch().isNull()) {
+            why = m_store.lastError();
+        }
+        lines << why;
     } else if (m_list && !m_list->outOfDate.isEmpty() && m_list->passes.isEmpty()) {
         // Every satellite's elements are too old (or dated ahead of the
         // clock) to give a pass or a frequency that could be trusted.
-        status = tr("Orbit data is out of date, so no passes are shown. It is fetched again when there is a connection.");
-    } else if (!shown) {
-        status = tr("No passes to show");
-    } else if (m_list && m_list->newestEpoch.isValid() && m_list->newestEpoch.daysTo(now) >= 7) {
-        status = tr("Orbit data is %1 days old").arg(m_list->newestEpoch.daysTo(now));
-    }
-    if (m_problem.isEmpty() && m_list && !m_list->outOfDate.isEmpty() && !m_list->passes.isEmpty()) {
-        // Some are missing from the list above: say which, so that a
-        // satellite that is simply not there is not taken for "no pass today".
-        QStringList names = m_list->outOfDate.mid(0, kOutOfDateNames);
-        const int more = static_cast<int>(m_list->outOfDate.size() - names.size());
-        if (more > 0) {
-            names << tr("%n more", nullptr, more);
+        QString text = tr("Orbit data is out of date, so no passes are shown.");
+        if (m_refusedHosts.isEmpty()) {     // a source that refused is not asked again
+            text += QLatin1Char(' ') + tr("It is fetched again when there is a connection.");
         }
-        const QString missing = tr("Not shown, orbit data out of date: %1").arg(names.join(QStringLiteral(", ")));
-        status = status.isEmpty() ? missing : status + QLatin1Char('\n') + missing;
+        lines << text;
+    } else if (!shown) {
+        lines << tr("No passes to show");
+    } else if (m_list && m_list->newestEpoch.isValid() && m_list->newestEpoch.daysTo(now) >= 7) {
+        lines << tr("Orbit data is %1 days old").arg(m_list->newestEpoch.daysTo(now));
     }
+    if (m_problem.isEmpty()) {
+        // Satellites missing from the list above are named, so that one that
+        // is simply not there is not taken for "no pass today".
+        if (m_list && !m_list->outOfDate.isEmpty() && !m_list->passes.isEmpty()) {
+            lines << tr("Not shown, orbit data out of date: %1").arg(named(m_list->outOfDate));
+        }
+        if (!m_local.withoutOrbit().isEmpty()) {
+            lines << tr("Not shown, no orbit data: %1").arg(named(m_local.withoutOrbit()));
+        }
+        if (m_local.overLimit() > 0) {
+            lines << tr("Only the first %1 satellites in the list are used").arg(SatelliteLocal::kMaxSatellites);
+        }
+    }
+    for (const QString& host : m_refusedHosts) {
+        lines << tr("%1 refused the request for orbit data, so it is not asked again. "
+                    "The user guide says how to ask once more.").arg(host);
+    }
+    const QString status = lines.join(QLatin1Char('\n'));
     if (m_status->text() != status) {
         m_status->setText(status);
     }

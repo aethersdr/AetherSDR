@@ -67,7 +67,8 @@ The top of the applet shows one pass:
   example).
 
 Below it, three boxes hold the next three passes, each with its rise time or
-**Up now**. Click a box to look at that pass. The first box always follows
+**Up now**. Click a box to look at that pass. The box for the pass shown
+above is marked with a dot and bold text. The first box always follows
 whichever pass is next; a pass you chose stays on screen until it has set.
 
 Under the boxes, **Later, in the next 6 hours** lists up to eight more
@@ -78,7 +79,7 @@ passes with their rise time, greatest height and downlink mode.
 | Control | What it does |
 |---------|--------------|
 | **Settings** | Shows or hides the two settings below. |
-| **Lowest pass listed** | Leaves passes that stay below this height (0° to 45°, default 0°) out of the *Later* list. The three boxes always show the next three passes. |
+| **Lowest pass listed** | Leaves passes that stay below this height (5° to 45°, default 5°) out of the *Later* list. The three boxes always show the next three passes. |
 | Position box | Your locator, or latitude and longitude. Used when the radio reports no position. |
 
 A pass starts and ends when the satellite is 5° above the horizon. Times are
@@ -96,7 +97,9 @@ settings file (see [Settings and Backups](./settings-and-backups.md)). To add
 a satellite or correct one, put a file named `satellites.json` in that
 folder, in the same format as the shipped list. An entry with the same `key`
 as a shipped one replaces it, and one with `"hidden": true` takes that
-satellite off the list.
+satellite off the list. The first 50 satellites in the list are used; with
+more than that the applet says **Only the first 50 satellites in the list
+are used**.
 
 ## Troubleshooting
 
@@ -129,10 +132,31 @@ shown**.
 Connect to the internet with the applet open and it fetches a fresh copy. If
 the message stays, check this computer's date.
 
+### The applet says "Not shown, no orbit data"
+
+The satellites it names are in the list, but none of the orbit data files
+has them. A satellite that has come down is dropped from those files. For
+one of your own, check the `tle` name or `catalog` number in your
+`satellites.json` against the name in the orbit data.
+
+### The applet says a site "refused the request for orbit data"
+
+The site answered with an HTTP 403 or 404. A site that keeps being asked
+after an answer like that may block the asker, so AetherSDR doesn't ask it
+again, and the saved copy from that site slowly goes out of date.
+
+To let AetherSDR ask once more, close the applet, delete the matching
+`.refused` file from the `satellites` folder (`elements-amsat.refused`,
+`elements-celestrak-amateur.refused` or `elements-celestrak-weather.refused`)
+and open the applet again. The file is plain text and holds the address
+that refused. A new AetherSDR release that changes the address asks again
+by itself.
+
 ### A satellite I expect is missing
 
-It isn't in the list, or it isn't in the orbit data. Add it to your own
-`satellites.json` as described above.
+If the applet names it under **Not shown**, see the two entries above.
+Otherwise it isn't in the list: add it to your own `satellites.json` as
+described above.
 
 ## See also
 
