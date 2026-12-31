@@ -101,10 +101,23 @@ EqView::EqView(QWidget* parent)
     , m_canvas(new LightEqCanvas(this))
     , m_ordered(EqLive::kSamples)
 {
-    setAccessibleName(tr("What the EQ does to your voice"));
-    setToolTip(tr("The bright curve is what the EQ boosts and cuts at each frequency. Behind it, "
-                  "your voice before and after; while the EQ is off, your voice as it is. Drag a dot to change a band; right-click it for "
-                  "its type."));
+    setReceiving(false);
+}
+
+void EqView::setReceiving(bool receiving)
+{
+    StageView::setReceiving(receiving);
+    if (receiving) {
+        setAccessibleName(tr("What the EQ does to the received audio"));
+        setToolTip(tr("The bright curve is what the EQ boosts and cuts at each frequency. Behind "
+                      "it, the received audio before and after; while the EQ is off, as it is. "
+                      "Drag a dot to change a band; right-click it for its type."));
+    } else {
+        setAccessibleName(tr("What the EQ does to your voice"));
+        setToolTip(tr("The bright curve is what the EQ boosts and cuts at each frequency. Behind it, "
+                      "your voice before and after; while the EQ is off, your voice as it is. Drag a dot to change a band; right-click it for "
+                      "its type."));
+    }
 }
 
 EqView::~EqView() = default;
@@ -160,9 +173,10 @@ float EqView::voiceOutDb(float hz) const
 
 // ── Readings ────────────────────────────────────────────────────────────
 
-void EqView::offerVoice(const std::vector<float>& samples)
+void EqView::offerVoice(const std::vector<float>& samples, double rate)
 {
-    if (!isRunning() && samples.size() == m_ordered.size()) {
+    if (!isRunning() && samples.size() == m_ordered.size() && rate > 0.0) {
+        m_offeredRate = rate;
         m_ordered = samples;
         m_offered = true;
     }
@@ -179,7 +193,7 @@ bool EqView::advanceWhileOff(qint64 nowMs)
     if (!isHearing() && !sounds(m_ordered, kFloorDb)) {
         return false;
     }
-    m_rate = m_eq ? m_eq->sampleRate() : m_rate;
+    m_rate = m_offeredRate;
     m_inDb = m_outDb = meanDb(m_ordered);
     m_out.update(m_ordered.data(), static_cast<int>(m_ordered.size()));
     m_canvas->setFftBinsDb(m_out.magnitudesDb(), m_rate);
@@ -216,7 +230,7 @@ bool EqView::advance(qint64 nowMs)
     if (!isHearing() && !sounds(live.input, kFloorDb) && !sounds(live.output, kFloorDb)) {
         return false;
     }
-    m_rate = m_eq->sampleRate();
+    m_rate = live.rate;  // a KiwiSDR's is not the stage's own
     const auto take = [&](const std::array<float, EqLive::kSamples>& ring) {
         const auto start = static_cast<std::ptrdiff_t>(live.frames % EqLive::kSamples);
         std::rotate_copy(ring.begin(), ring.begin() + start, ring.end(), m_ordered.begin());
@@ -285,7 +299,8 @@ bool EqView::takeSettingsChange()
 QString EqView::spokenState() const
 {
     if (!isRunning()) {
-        return isHearing() ? tr("EQ off. Voice at %1 dB").arg(qRound(m_inDb)) : tr("EQ off");
+        return !isHearing() ? tr("EQ off")
+            : (isReceiving() ? tr("EQ off. Audio at %1 dB") : tr("EQ off. Voice at %1 dB")).arg(qRound(m_inDb));
     }
     // Where the voice is, from 100 Hz to 6 kHz.
     float high = 0.0f;
@@ -317,7 +332,8 @@ QString EqView::spokenState() const
     if (parts.isEmpty()) {
         parts << tr("Flat");
     }
-    parts << (isHearing() ? tr("Voice in %1 dB, out %2 dB").arg(qRound(m_inDb)).arg(qRound(m_outDb))
+    parts << (isHearing() ? (isReceiving() ? tr("Audio in %1 dB, out %2 dB") : tr("Voice in %1 dB, out %2 dB"))
+                                .arg(qRound(m_inDb)).arg(qRound(m_outDb))
                           : tr("No audio"));
     return parts.join(QStringLiteral(". "));
 }
@@ -391,7 +407,7 @@ void EqView::paintFrequencies(QPainter& p, const Palette& c) const
     }
     if (m_set.filterHighHz > 0) {
         p.drawLine(QPointF(to, field.top()), QPointF(to, field.bottom()));
-        const QString text = tr("TX filter");
+        const QString text = isReceiving() ? tr("RX filter") : tr("TX filter");
         const double wide = metrics.horizontalAdvance(text);
         const bool right = to + wide + 8.0 < field.right();
         p.setPen(isRunning() ? c.soft : c.muted);
@@ -598,7 +614,8 @@ void EqView::paintStill(QPainter& p, const Palette& c)
     paintFrequencies(p, c);
     const QRectF keys(0.0, 0.0, static_cast<double>(width()), kTopInset - 3.0);
     if (!isRunning()) {
-        const Key voice{tr("Voice"), tr("Voice"), c.muted, 1.0};
+        const QString name = isReceiving() ? tr("Audio") : tr("Voice");
+        const Key voice{name, name, c.muted, 1.0};
         if (m_set.holdsPeaks) {
             drawKeys(p, c, keys, {voice, {tr("Peaks"), tr("Peaks"), c.muted, 1.0}});
         } else {
@@ -608,8 +625,8 @@ void EqView::paintStill(QPainter& p, const Palette& c)
         // The key's strokes are the lines' own: thin before, bold after.
         drawKeys(p, c, keys,
                  {{tr("EQ curve"), tr("EQ"), c.ink, 3.0},
-                  {tr("Voice in"), tr("In"), c.accent, 1.0},
-                  {tr("Voice out"), tr("Out"), c.bright, 2.4},
+                  {isReceiving() ? tr("Audio in") : tr("Voice in"), tr("In"), c.accent, 1.0},
+                  {isReceiving() ? tr("Audio out") : tr("Voice out"), tr("Out"), c.bright, 2.4},
                   {tr("Peaks"), tr("Peaks"), c.peak, 1.0}});
     }
 

@@ -525,6 +525,14 @@ void ClientEq::computeCoefficients(Runtime& runtime) noexcept
     }
 }
 
+void ClientEq::copyLiveFrom(const ClientEq& source) noexcept
+{
+    EqLive live;
+    if (source.readLive(live)) {
+        m_live.publish(live);
+    }
+}
+
 void ClientEq::keepLive(std::array<float, EqLive::kSamples>& ring, const float* interleaved,
                         int frames, int channels) const noexcept
 {
@@ -648,6 +656,7 @@ void ClientEq::process(float* interleaved, int frames, int channels) noexcept
     m_liveUnpublished += frames;
     if (m_liveUnpublished >= static_cast<int>(sampleRate() / 100.0)) {
         m_liveUnpublished = 0;
+        m_liveScratch.rate = static_cast<float>(sampleRate());
         m_live.publish(m_liveScratch);
     }
 }

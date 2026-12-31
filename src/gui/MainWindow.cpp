@@ -2746,9 +2746,11 @@ MainWindow::~MainWindow()
         m_ax25HfPacketDecodeDialog = nullptr;
     }
 
-    // Its pages read the AetherTX stages, also while they hide.
+    // Their pages read the stages in AudioEngine, also while they hide.
     delete m_aetherialStrip;
     m_aetherialStrip = nullptr;
+    delete m_rxDialog.data();
+    m_rxDialog = nullptr;
 
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
@@ -8808,7 +8810,7 @@ void MainWindow::pushRxFilterCutoffsToEq()
     // beneath its toolbar -- so it gets the ladder for the mode as well.
     if (m_rxDialog && m_rxDialog->eqPanel()) {
         StripEqPanel* eq = m_rxDialog->eqPanel();
-        eq->setRxFilterCutoffs(audioLow, audioHigh);
+        m_rxDialog->setFilterEdges(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
             const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
                 ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;

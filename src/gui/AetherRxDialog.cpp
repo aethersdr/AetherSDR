@@ -174,10 +174,10 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     addStage(Nr, QStringLiteral("AetherNR"), m_widget);
 
     // -- The RX chain, in the order the signal meets it ------------------
-    m_gate = new StripGatePanel(audio, this);
+    m_gate = new StripGatePanel(audio, this, StageLook::Light);
     addStage(Gate, QStringLiteral("Gate"), buildStagePage(m_gate));
 
-    m_eq = new StripEqPanel(audio, this);
+    m_eq = new StripEqPanel(audio, this, StageLook::Light);
     // Straight through: the panel asks, MainWindow decides what a width means
     // for the mode the slice is in.
     connect(m_eq, &StripEqPanel::rxFilterWidthRequested,
@@ -186,13 +186,13 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
             this, &AetherRxDialog::cutoffsDragRequested);
     addStage(Eq, QStringLiteral("EQ"), buildStagePage(m_eq));
 
-    m_comp = new StripCompPanel(audio, this);
+    m_comp = new StripCompPanel(audio, this, StageLook::Light);
     addStage(Comp, QStringLiteral("Compressor"), buildStagePage(m_comp));
 
-    m_tube = new StripTubePanel(audio, this);
+    m_tube = new StripTubePanel(audio, this, StageLook::Light);
     addStage(Tube, QStringLiteral("Tube"), buildStagePage(m_tube));
 
-    m_voice = new StripPuduPanel(audio, this);
+    m_voice = new StripPuduPanel(audio, this, StageLook::Light);
     addStage(Voice, QStringLiteral("Exciter"), buildStagePage(m_voice));
 
     // Output and waveform share the last tab: the meter is what you read and
@@ -203,8 +203,8 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
         auto* col = new QVBoxLayout(page);
         col->setContentsMargins(0, 0, 0, 0);
         col->setSpacing(8);
-        m_output = new StripRxOutputPanel(audio, this);
-        m_waveform = new StripWaveformPanel(audio, this);
+        m_output = new StripRxOutputPanel(audio, this, StageLook::Light);
+        m_waveform = new StripWaveformPanel(audio, this, StageLook::Light);
         col->addWidget(m_output, 0, Qt::AlignTop);
         col->addWidget(m_waveform, 1);
         addStage(Output, QStringLiteral("Final Output"), page);
@@ -278,6 +278,13 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
         // statement of that anywhere in this dialog; Qt discards per-action
         // tooltips unless the menu opts in (#5546).
         menu.setToolTipsVisible(true);
+        theme::setContainer(&menu, QStringLiteral("canon/aetherRx"));
+        ThemeManager::instance().applyStyleSheet(&menu, QStringLiteral(
+            "QMenu { background: {{color.canon.control}}; color: {{color.canon.ink}};"
+            " border: 1px solid {{color.canon.cyan}}; border-radius: 6px; padding: 4px; }"
+            "QMenu::item { padding: 5px 18px; border-radius: 4px; }"
+            "QMenu::item:selected { background: {{color.canon.nested}}; color: {{color.canon.cyan}}; }"
+            "QMenu::item:disabled { color: {{color.canon.muted}}; }"));
         menu.addAction(m_txPlaybackAction);
         menu.exec(m_playBtn->mapToGlobal(pos));
     });
@@ -594,6 +601,12 @@ void AetherRxDialog::setTxPlaybackActive(bool on)
         m_txPlaybackAction->setChecked(on);
     }
     setPlayEnabled(m_playEnabled);
+}
+
+void AetherRxDialog::setFilterEdges(int lowHz, int highHz)
+{
+    if (m_eq) m_eq->setRxFilterCutoffs(lowHz, highHz);
+    if (m_widget) m_widget->setFilterEdges(lowHz, highHz);
 }
 
 void AetherRxDialog::syncFromEngine()

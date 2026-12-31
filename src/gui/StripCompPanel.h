@@ -34,7 +34,7 @@ class StripCompPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    // AetherRX keeps the Classic look; AetherTX passes Light, which puts a
+    // AetherTX and AetherRX pass Light, which puts a
     // CompView in the canvas's place and changes no control.
     explicit StripCompPanel(AudioEngine* engine, QWidget* parent = nullptr,
                             StageLook look = StageLook::Classic);

@@ -25,6 +25,7 @@ public:
     explicit ExciterView(QWidget* parent = nullptr);
 
     void setExciter(ClientPudu* exciter);
+    void setReceiving(bool receiving) override;
 
     // What is added, as a share of the voice, in percent of its level.
     [[nodiscard]] float addedPercent() const { return m_added; }

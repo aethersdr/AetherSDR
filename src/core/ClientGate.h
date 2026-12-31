@@ -72,6 +72,11 @@ public:
     float gainReductionDb() const noexcept;   // ≤ 0 dB (attenuation)
     bool  gateOpen() const noexcept;          // true when signal is above threshold
 
+    // Counts processed blocks, so that a display can tell new audio from an
+    // old reading.
+    std::uint32_t liveBlocks() const noexcept
+    { return m_liveBlocks.load(std::memory_order_relaxed); }
+
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
     void copyMeteringFrom(const ClientGate& source) noexcept;
@@ -121,6 +126,7 @@ private:
     Atomics  m_atomics;
     Cached   m_cached;
     Meters   m_meters;
+    std::atomic<std::uint32_t> m_liveBlocks{0};
 
     // Audio-thread state — accessed only from process().
     uint64_t m_lastVersion{0};

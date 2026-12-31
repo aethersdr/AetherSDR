@@ -341,7 +341,10 @@ void StripTubePanel::bindPicture()
 {
     if (!tube()) return;
     if (m_curve) m_curve->setTube(tube());
-    if (m_view) m_view->setTube(tube());
+    if (m_view) {
+        m_view->setTube(tube());
+        m_view->setReceiving(m_side == Side::Rx);
+    }
 }
 
 void StripTubePanel::refreshPicture()

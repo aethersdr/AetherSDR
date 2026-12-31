@@ -175,6 +175,7 @@ void ClientGate::copyMeteringFrom(const ClientGate& source) noexcept
     m_meters.outputPeakDb.store(source.outputPeakDb(), std::memory_order_relaxed);
     m_meters.gainReductionDb.store(source.gainReductionDb(), std::memory_order_relaxed);
     m_meters.gateOpen.store(source.gateOpen(), std::memory_order_relaxed);
+    m_liveBlocks.fetch_add(1, std::memory_order_relaxed);
 }
 
 void ClientGate::recacheIfDirty() noexcept
@@ -338,6 +339,7 @@ void ClientGate::process(float* interleaved, int frames, int channels) noexcept
                                 std::memory_order_relaxed);
     m_meters.gainReductionDb.store(worstGrDb, std::memory_order_relaxed);
     m_meters.gateOpen.store(openAny, std::memory_order_relaxed);
+    m_liveBlocks.fetch_add(1, std::memory_order_relaxed);
 }
 
 } // namespace AetherSDR

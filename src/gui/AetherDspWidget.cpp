@@ -9,10 +9,12 @@
 #include "CanonIndicators.h"
 #include "ModemChrome.h"
 #include "NrGainStrip.h"
+#include "NrView.h"
 #include "Theme.h"
 #include "ScopedChildWidget.h"
 
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QSet>
 #include <QHash>
 
@@ -524,6 +526,9 @@ void AetherDspWidget::syncDspSelectorFromEngine()
         m_gainStrip->reset();
     }
     m_lastActiveDsp = active;
+    if (m_view) {
+        m_view->setRunning(active >= 0);
+    }
     refreshStatusStrip();
 }
 
@@ -711,6 +716,7 @@ void AetherDspWidget::setDialogMode(bool on)
     applyCanonSheet(this, [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
     });
+    layOutLight();
 }
 
 void AetherDspWidget::setNr2Available(bool available, const QString& tooltip)
@@ -1935,6 +1941,9 @@ void AetherDspWidget::rebuildBnrRows(const QStringList& names)
         m_bnrAfxListLayout->addWidget(r.detail, row, 2);
         m_bnrAfxRows.append(r);
         ++row;
+    }
+    if (auto* list = findChild<QScrollArea*>(QStringLiteral("bnrComponents"))) {
+        list->setVisible(row > 0);
     }
 }
 

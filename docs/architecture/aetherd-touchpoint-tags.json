@@ -2021,6 +2021,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/dsp/NrTap.h": {
+  "tag": "universal",
+  "note": "The received audio before and after the client noise reduction, as plain samples for AetherRX's picture. No DSP of its own, no radio surface.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/dsp/ClarityLive.h": {
   "tag": "universal",
   "note": "One reading of the AetherTX AetherVoice stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",

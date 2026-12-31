@@ -349,7 +349,10 @@ void StripCompPanel::bindPicture()
 {
     if (!comp()) return;
     if (m_canvas) m_canvas->setComp(comp());
-    if (m_view) m_view->setComp(comp());
+    if (m_view) {
+        m_view->setComp(comp());
+        m_view->setReceiving(m_side == Side::Rx);
+    }
 }
 
 void StripCompPanel::refreshPicture()

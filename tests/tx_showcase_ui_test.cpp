@@ -1,5 +1,5 @@
 // The pictures on AetherTX's stage pages: they draw what the audio meets, move only with audio, say in words what they show, and
-// leave every control doing what it does in the look AetherRX keeps.
+// leave every control doing what it does in the Classic look.
 // No radio, no audio device, isolated settings.
 
 #include "TestSettingsProfile.h"
@@ -418,8 +418,8 @@ class TxShowcaseUiTest : public QObject {
 
 private slots:
     void init();
-    void aetherRxKeepsItsLook();
     void aetherVoiceIsInTheChain();
+    void theClassicLookIsUntouched();
     void theCompressorsControlsAreTheSame();
     void theTubesControlsAreTheSame();
     void theCompressorsCurveIsWhatTheAudioMeets_data();
@@ -491,7 +491,7 @@ void TxShowcaseUiTest::init()
     AppSettings::instance().remove(QStringLiteral("ClientCfcTx"));
 }
 
-void TxShowcaseUiTest::aetherRxKeepsItsLook()
+void TxShowcaseUiTest::theClassicLookIsUntouched()
 {
     AudioEngine audio;
     StripCompPanel comp(&audio);
@@ -785,7 +785,7 @@ void TxShowcaseUiTest::theFirstSoundAfterASilenceShowsAtOnce()
                 recent.push_back(level * static_cast<float>(
                     std::sin(2.0 * std::numbers::pi * 700.0 * at / kRate)));
             }
-            f.view->offerVoice(recent);
+            f.view->offerVoice(recent, f.dsp.sampleRate());
         });
     } else if (stage == QLatin1String("Multiband")) {
         Multiband f;

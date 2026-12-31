@@ -14870,6 +14870,36 @@ add_test(NAME tx_showcase_ui_test COMMAND tx_showcase_ui_test)
 set_tests_properties(tx_showcase_ui_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# AetherRX's pictures: the noise reduction's two spectra show the same moment,
+# the gate's curve is the gate's, and the pages' controls do what
+# they did in the plain look. No radio, no audio device, isolated settings.
+add_executable(rx_showcase_ui_test
+    tests/rx_showcase_ui_test.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientCompMeter.cpp
+    src/gui/ClientCompThresholdFader.cpp
+    src/gui/ClientCompLimiterButton.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqFftAnalyzer.cpp
+    src/gui/ClientGateCurveWidget.cpp
+    src/gui/ClientGateLevelView.cpp
+    src/gui/ClientLevelMeter.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/GateView.cpp
+    src/gui/NrView.cpp
+    src/gui/StageControls.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/StripGatePanel.cpp
+    src/gui/StripRxOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(rx_showcase_ui_test PRIVATE src tests)
+target_link_libraries(rx_showcase_ui_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME rx_showcase_ui_test COMMAND rx_showcase_ui_test)
+set_tests_properties(rx_showcase_ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.

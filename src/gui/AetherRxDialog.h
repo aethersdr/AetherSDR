@@ -46,6 +46,7 @@ public:
     explicit AetherRxDialog(AudioEngine* audio, QWidget* parent = nullptr);
 
     // Sync UI from current AudioEngine state.
+    void setFilterEdges(int lowHz, int highHz);  // of the receive filter, audio Hz
     void syncFromEngine();
 
     // The profile library: save, load, import, export the receive chain.

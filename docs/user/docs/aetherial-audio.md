@@ -225,7 +225,7 @@ first; AetherRX adds finishing on top.
 
 | Tab | What it does |
 |---|---|
-| **AetherNR** | The client-side noise-reduction methods (NR2, RN2, NR4, MNR, BNR, DFNR and NNR) with their full settings. Always first. See [DSP Noise Mitigation](./dsp-noise-mitigation.md). |
+| **AetherNR** | The client-side noise-reduction methods (NR2, RN2, NR4, MNR, BNR, DFNR and NNR) with their full settings, and a picture of what they take out. Always first. See [DSP Noise Mitigation](./dsp-noise-mitigation.md). |
 | **Gate** | Expander or gate, useful for knocking down hiss between overs. |
 | **EQ** | Parametric EQ. The page also draws the slice's receive filter edges; dragging an edge changes the receive filter. |
 | **Compressor** | Gentle levelling between loud and quiet stations. |
@@ -325,8 +325,10 @@ page.
 **Expander** (gentle, snaps to 2:1 and −15 dB). Switching mode changes only
 ratio and floor; every other knob stays where you put it.
 
-**View:** **Level** shows the live level history; **Curve** shows the static
-transfer curve.
+The picture shows the received level of the last 4 seconds (thin) and what the
+gate let through (bold). The solid gold line is **Thresh**; drag it to move it.
+The gate closes again below the dashed line. On the right is how loud each input
+level comes out.
 
 **Peek:** look-ahead, in steps of Off, 1, 1.5, 3 and 5 ms, so the gate opens
 before a transient instead of clipping its start.
@@ -352,7 +354,9 @@ bands, high shelf and low-pass), each with frequency, gain and Q. Drag band
 handles on the response curve, or select a band and type values. Screen
 readers announce the band number and parameter for each edit field.
 
-In AetherTX the picture shows what the EQ does to your voice right now:
+The picture shows what the EQ does to the audio right now. In AetherTX that is
+your voice, in AetherRX (**Audio in**, **Audio out**, **RX filter**) the received
+audio:
 
 - **EQ curve** is the bright line: above the middle it boosts, below it cuts.
   Each band's part has the color of its dot, its button above and its values
@@ -383,8 +387,7 @@ Toolbar controls:
 
 *AetherTX with the EQ stage selected.*
 
-- **Ref:** overlays a reference target curve (dotted in AetherTX, amber in
-  AetherRX): Off, AT&T 1959, Heil DX,
+- **Ref:** overlays a reference target curve (dotted): Off, AT&T 1959, Heil DX,
   Astatic D-104, Shure 444 or Heil HC-5. It is a visual guide only; it does
   not change the audio.
 - **Smoothing:** fractional-octave smoothing of the analyzer trace (display
@@ -596,7 +599,8 @@ stay available. If you enabled the compressor only in AetherTX, it stays on.
 
 *AetherTX with the Compressor stage selected.*
 
-In AetherTX the picture shows what the compressor is doing to your voice:
+The picture shows what the compressor is doing to your voice, or in AetherRX to
+the received audio:
 
 - **The curve** is what comes out for each input level, with makeup, Drive and
   the ceiling included. The bright dot is your voice on it.
@@ -666,7 +670,8 @@ BYPASS.
 **Model:** **A** (symmetric, neutral warmth), **B** (hard clip into soft
 saturation, edgier) or **C** (asymmetric, even harmonics, warmest).
 
-In AetherTX the picture shows what the tube is doing to your voice:
+The picture shows what the tube is doing to your voice, or in AetherRX to the
+received audio:
 
 - **Input to output:** the tube's curve, bent by the drive in force. The
   glowing points on it are your voice's own samples. Tone is a filter, so it
@@ -706,12 +711,11 @@ with symmetric shaping (edgier).
 | High | **Air** | 0 to 24 dB | Amount of high-frequency harmonic generation |
 | High | **Mix** | 0 to 100 % | How much high-frequency enhancement is added |
 
-In AetherTX, your voice hangs under the line, low tones on the left and high
+Your voice (in AetherRX, the received audio) hangs under the line, low tones on the left and high
 tones on the right, and what the exciter adds rises over it on the same scale.
 The number is the level of what is added, as a percentage of your voice. The
 two marks are the **Tune** settings of Body and Clarity; drag them or use the
-knobs. In AetherRX, the **Exciter** wordmark glows with the level of what is
-added.
+knobs.
 
 **Pitfall:** stacking the exciter on top of a bright EQ shelf and heavy tube
 drive gives a harsh, hyped sound. Pick one place to add brightness.
@@ -884,7 +888,7 @@ when you unkey. Right-click **QUIN** to set:
 ### Final Output (AetherRX)
 
 Output **Trim** (−12 to +12 dB), **MUTE** and **BOOST**, with a level meter
-and a waveform scope, so you can match the processed receive path against the
+(the gold mark is the peak) and a waveform scope, so you can match the processed receive path against the
 dry one.
 
 ### Starting points by mic and voice

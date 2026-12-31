@@ -36,7 +36,7 @@ class StripEqPanel : public QWidget {
     Q_OBJECT
 
 public:
-    // AetherRX keeps the Classic look; Light is AetherTX's.
+    // Light is the look of AetherTX and AetherRX.
     explicit StripEqPanel(AudioEngine* engine, QWidget* parent = nullptr,
                           StageLook look = StageLook::Classic);
     ~StripEqPanel() override;
@@ -126,6 +126,7 @@ private:
     // public header.
     QWidget*                   m_titleBar{nullptr};
     QComboBox*                 m_familyCombo{nullptr};
+    QList<QWidget*>            m_toolbarNames;  // the Light look's, hidden when it is narrow
     QPushButton*               m_bypass{nullptr};
     ClientEqIconRow*           m_iconRow{nullptr};
     ClientEqEditorCanvas*      m_canvas{nullptr};
