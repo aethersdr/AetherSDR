@@ -342,10 +342,6 @@ void assignDiversityPairDirections(const QVector<VfoPos>& vfos,
         diversityIndices.append(i);
     }
 
-    if (diversityIndices.size() != 2) {
-        return;
-    }
-
     std::sort(diversityIndices.begin(), diversityIndices.end(),
               [&vfos](int lhs, int rhs) {
         const int lhsKey = diversityOrderKeyForVfo(vfos[lhs]);
@@ -356,13 +352,30 @@ void assignDiversityPairDirections(const QVector<VfoPos>& vfos,
         return vfos[lhs].sliceId < vfos[rhs].sliceId;
     });
 
-    // After the sort, position 0 is the DIV parent when the radio reports
-    // diversity_parent, else the lower slice ID. diversityPairFlagDir locks
-    // it RIGHT to match SmartSDR and position 1 LEFT.
-    dirMap[vfos[diversityIndices[0]].sliceId] =
-        VfoWidget::diversityPairFlagDir(0);
-    dirMap[vfos[diversityIndices[1]].sliceId] =
-        VfoWidget::diversityPairFlagDir(1);
+    // One pan can hold more than one pair (#7468). In sort order, the first of
+    // a pair is its DIV parent when the radio reports one, else the lower slice
+    // ID: it locks RIGHT to match SmartSDR, its partner LEFT.
+    for (int i = 0; i < diversityIndices.size(); ++i) {
+        const VfoPos& first = vfos[diversityIndices[i]];
+        if (dirMap.contains(first.sliceId)) {
+            continue;
+        }
+        for (int j = i + 1; j < diversityIndices.size(); ++j) {
+            const VfoPos& second = vfos[diversityIndices[j]];
+            // Two parents or two children are never a pair, even before the
+            // radio has sent partner indices.
+            const bool sameRole =
+                (first.overlay->diversityParent && second.overlay->diversityParent)
+                || (first.overlay->diversityChild && second.overlay->diversityChild);
+            if (dirMap.contains(second.sliceId) || sameRole
+                || !overlaysAreAttachedDiversityPair(first.overlay, *second.overlay)) {
+                continue;
+            }
+            dirMap[first.sliceId] = VfoWidget::diversityPairFlagDir(0);
+            dirMap[second.sliceId] = VfoWidget::diversityPairFlagDir(1);
+            break;
+        }
+    }
 }
 
 void assignModeForcedDirections(const QVector<SpectrumWidget::SliceOverlay>& overlays,
