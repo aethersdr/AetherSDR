@@ -49,7 +49,7 @@ void IqRecorder::stop()
 
 void IqRecorder::endStream(const QString& reason)
 {
-    if (m_status.state == IqRecorderStatus::State::Recording) { finish(reason); }
+    if (m_status.state != IqRecorderStatus::State::Idle) { finish(reason); }
 }
 
 void IqRecorder::setCenter(double centerHz)

@@ -176,7 +176,6 @@ void endsWithItsStream(const QTemporaryDir& dir)
 {
     const auto record = [&](Rig& rig, const char* name) {
         rig.recorder.start(dir.filePath(QLatin1String(name)), kChannel, kCenterHz, {});
-        rig.recorder.endStream(QStringLiteral("not yet started"));
         rig.feed(0);
         rig.feed(1);
     };

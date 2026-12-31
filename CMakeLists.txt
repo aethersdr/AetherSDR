@@ -1341,6 +1341,7 @@ set(CORE_SOURCES
     src/core/txlinearity/TxLinearityController.cpp
     src/core/iq/SigMfWriter.cpp
     src/core/iq/IqRecorder.cpp
+    src/core/IqRecordingSettings.cpp        # the IQ recorder's own settings object
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
@@ -1764,6 +1765,7 @@ set(MODEL_SOURCES
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
+    src/models/IqRecorderModel.cpp
     src/models/TxLinearityModel.cpp
     src/models/OnAirMonitor.cpp
     src/models/TxLinearityRun.cpp
@@ -2130,6 +2132,7 @@ set(GUI_SOURCES
     src/gui/PowerGeniusSetupDialog.cpp
     src/gui/ShackSwitchApplet.cpp
     src/gui/SatelliteApplet.cpp
+    src/gui/IqRecorderApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
     src/gui/CanonStatusBar.cpp

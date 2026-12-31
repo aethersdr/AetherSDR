@@ -48,7 +48,7 @@ public slots:
     void start(const QString& basePath, int channel, double centerHz, const QString& hardware);
     void stop();
     // The channel's stream was turned off or changed; reason is shown to the
-    // operator. A recorder still waiting for its first packet goes on waiting.
+    // operator.
     void endStream(const QString& reason);
     void setCenter(double centerHz);
     void setTransmitting(bool keyed);

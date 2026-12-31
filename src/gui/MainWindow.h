@@ -267,6 +267,7 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamModel;
+class IqRecorderModel;
 class OnAirMonitor;
 class TxLinearityModel;
 
@@ -2743,6 +2744,8 @@ private:
     void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
+    std::unique_ptr<IqRecorderModel> m_iqRecorder;   // DAX IQ to a file (#7707)
+    void wireIqRecorder();
     void setKiwiCquamEnabled(int sliceId, bool on);
     bool kiwiServesSlice(int sliceId) const;
 

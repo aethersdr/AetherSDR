@@ -34,6 +34,7 @@
 #include "RxApplet.h"
 #include "VfoWidget.h"
 #include "DaxIqApplet.h"
+#include "IqRecorderApplet.h"
 #include "MainWindowHelpers.h"
 #include "PanadapterApplet.h"
 #include "PanadapterStack.h"
@@ -62,6 +63,7 @@
 #include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
 #include "models/CquamModel.h"
+#include "models/IqRecorderModel.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
 #include "models/BandPlanManager.h"
@@ -1724,6 +1726,15 @@ void MainWindow::wireCquam()
     connect(m_audio, &AudioEngine::rxOutputOpenChanged,
             m_cquam.get(), &CquamModel::setOutputAvailable, Qt::QueuedConnection);
     connect(m_cquam.get(), &CquamModel::statusMessage, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 5000); });
+}
+
+void MainWindow::wireIqRecorder()
+{
+    m_iqRecorder = std::make_unique<IqRecorderModel>(m_radioModel);
+    m_appletPanel->iqRecorderApplet()->setModel(m_iqRecorder.get());
+    // The applet goes away with the radio, so a disconnect is told here too.
+    connect(m_iqRecorder.get(), &IqRecorderModel::statusMessage, this,
             [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }
 
