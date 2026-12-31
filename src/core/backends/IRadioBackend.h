@@ -58,6 +58,7 @@
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
 #include "core/backends/WaveformSession.h"
+#include "core/backends/DigitalVoiceControl.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -310,6 +311,10 @@ public:
         }
         return ReceiveDispatch::Unsupported;
     }
+    virtual ReceiveDispatch requestDigitalVoice(const DigitalVoiceRequest&,
+                                                const RadioControlFence&,
+                                                const RadioControlCompletion&)
+    { return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestWaveform(const WaveformRequest&,
         const RadioControlCompletion&, const FileTransferGuard&, const RadioControlFence&)
     { return ReceiveDispatch::Unsupported; }

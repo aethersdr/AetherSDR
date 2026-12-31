@@ -7245,7 +7245,7 @@ target_link_libraries(waveform_install_session_test PRIVATE aethercore Qt6::Core
 add_test(NAME waveform_install_session_test COMMAND waveform_install_session_test)
 set_tests_properties(waveform_install_session_test PROPERTIES TIMEOUT 30)
 
-# D-STAR capability/build visibility and delayed-start admission. Pure policy:
+# D-STAR capability/build visibility. Pure policy:
 # no QApplication, settings, helper process, serial device, or sockets.
 add_executable(dstar_availability_gate_test tests/dstar_availability_gate_test.cpp)
 target_include_directories(dstar_availability_gate_test PRIVATE src)
@@ -10311,6 +10311,13 @@ set_tests_properties(flex_wan_session_test PROPERTIES TIMEOUT 30)
 
 # Socket-free production LAN lifecycle, cancellation and Demo integration.
 add_executable(flex_lan_session_test tests/flex_lan_session_test.cpp)
+add_executable(digital_voice_control_test tests/digital_voice_control_test.cpp)
+target_include_directories(digital_voice_control_test PRIVATE src tests)
+target_link_libraries(digital_voice_control_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(digital_voice_control_test PROPERTIES AUTOMOC ON)
+add_test(NAME digital_voice_control_test COMMAND digital_voice_control_test)
+set_tests_properties(digital_voice_control_test PROPERTIES TIMEOUT 30)
+
 add_executable(flex_command_session_test tests/flex_command_session_test.cpp)
 target_include_directories(flex_command_session_test PRIVATE src)
 target_link_libraries(flex_command_session_test PRIVATE aethercore Qt6::Core Qt6::Test)

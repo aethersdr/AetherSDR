@@ -1103,6 +1103,9 @@ MainWindow::MainWindow(QWidget* parent)
     , m_session(m_sessions.front().get())
     , m_radioModel(m_session->radioModel())
 {
+#ifdef AETHER_ENABLE_DIGITAL_VOICE_HELPER
+    m_radioModel.enableDigitalVoiceHelper();
+#endif
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet

@@ -2,7 +2,6 @@
 
 #include <QDateTime>
 #include <QHash>
-#include <QHostAddress>
 #include <QList>
 #include <QMap>
 #include <QObject>
@@ -129,7 +128,6 @@ public:
                              QString* error = nullptr);
     static DStarRouteRequest routeRequestForConfiguration(
         const DStarConfiguration& config);
-    static QString runtimeSetCommand(const DStarConfiguration& config);
     bool setConfiguration(const DStarConfiguration& config,
                           const QString& fallbackMyCall = {},
                           QString* error = nullptr);
@@ -149,7 +147,6 @@ public:
     void clearTraffic();
     void setTrafficPersistencePath(const QString& path);
 
-    bool start(const QHostAddress& radioAddress, const QString& radioCallsign);
     void stop();
     bool serviceActive() const;
     bool serviceStopping() const;
@@ -170,6 +167,7 @@ signals:
     void serviceChanged();
 
 private:
+    friend class RadioModel;
     static QString decodeStatusValue(const QString& value, int maximumLength);
     static QMap<QString, QString> normalizedReport(const QMap<QString, QString>& report);
     static bool reportHasAny(const QMap<QString, QString>& report,

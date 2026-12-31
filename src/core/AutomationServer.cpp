@@ -6943,19 +6943,22 @@ QJsonObject AutomationServer::doWaveform(const QString& action,
             return err(QStringLiteral("unsupported digital-voice mode '" )
                        + requestedMode + QStringLiteral("'"));
         }
-        const bool accepted = process.startForRadio(
-            m_radioModel->radioAddress(), m_radioModel->callsign());
+        QString reason;
+        const bool accepted = m_radioModel->startDigitalVoice(&reason);
         return QJsonObject{
             {QStringLiteral("ok"), accepted},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())},
             {QStringLiteral("status"), process.statusText()},
             {QStringLiteral("registration"), process.registrationName()},
-            {QStringLiteral("error"), process.lastError()}
+            {QStringLiteral("error"), reason}
         };
     }
 
     if (normalizedAction == QLatin1String("stop")) {
-        process.stop();
+        if (!m_radioModel || (process.isActive() && !m_radioModel->dstarModel().serviceActive())) {
+            return err(QStringLiteral("digital voice belongs to another radio session"));
+        }
+        m_radioModel->stopDigitalVoice();
         return QJsonObject{
             {QStringLiteral("ok"), true},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())}

@@ -12,6 +12,8 @@ namespace AetherSDR {
 void RadioModel::resetSessionControls()
 {
     m_sessionCommands.retireSession();
+    resetDigitalVoiceControls();
+    stopDigitalVoice();
     const auto cancelled = std::exchange(m_sessionCancellations, {});
     for (const auto& cancel : cancelled) { cancel(); }
 }
