@@ -935,7 +935,8 @@ void TitleBar::syncWaveTimer()
     const QAccessibilityHints* hints = QGuiApplication::styleHints()->accessibility();
     const bool reducedMotion = hints
         && hints->motionPreference() == Qt::MotionPreference::ReducedMotion;
-    const bool shouldRun = is2027 && isVisible() && !m_minimalMode && !reducedMotion;
+    const bool shouldRun = is2027 && isVisible() && !window()->isMinimized()
+        && !m_minimalMode && !reducedMotion;
     if (shouldRun && !m_waveTimer->isActive()) {
         m_waveTimer->start();
     } else if (!shouldRun && m_waveTimer->isActive()) {
@@ -1310,6 +1311,7 @@ bool TitleBar::eventFilter(QObject* obj, QEvent* ev)
     if (obj == window() && ev->type() == QEvent::WindowStateChange) {
         updateMaximizeIcon();
         updateChromeLayout();
+        syncWaveTimer();
         return QWidget::eventFilter(obj, ev);
     }
 

@@ -1829,6 +1829,13 @@ int main(int argc, char** argv)
                                     QStringLiteral("../escaped")));
         EXPECT_TRUE(tm.availableThemes().contains(QStringLiteral("Nigel's Theme (v2)")));
 
+        // Built-in names, the old "Default Dark" included, are reserved in both.
+        for (const char* reserved : {"Default Dark", "AetherSDR 2026"}) {
+            EXPECT_TRUE(!tm.saveCurrentThemeAs(QString::fromLatin1(reserved)));
+            EXPECT_TRUE(!tm.renameTheme(QStringLiteral("Nigel's Theme (v2)"),
+                                        QString::fromLatin1(reserved)));
+        }
+
         // The rest of the "typed name becomes a filename" class, rejected on
         // every platform because a theme file is portable — the name is typed
         // on one OS and the file gets opened on another.

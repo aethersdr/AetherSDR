@@ -892,9 +892,13 @@ void ThemeEditorDialog::onSaveAsClicked()
         return;
     }
 
-    // Disallow overwriting a built-in (bundled :/themes/*.json) — that
-    // would silently shadow it from the user dir which is confusing.
-    // User-dir themes can be overwritten freely.
+    // Built-in names are reserved. User themes can be overwritten.
+    if (tm.isBuiltInTheme(name)) {
+        showNotice(this, QStringLiteral("Reserved name"),
+            QStringLiteral("\"%1\" is a built-in theme name and can't be used.")
+                .arg(name));
+        return;
+    }
     const QStringList existing = tm.availableThemes();
     if (existing.contains(name)) {
         const bool overwrite = confirmDestructive(this,

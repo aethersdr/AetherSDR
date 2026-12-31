@@ -274,7 +274,7 @@ void ContainerStatusLight::paintEvent(QPaintEvent*)
                 glint.setAlphaF(0.65);
                 p.setPen(Qt::NoPen);
                 p.setBrush(glint);
-                p.drawEllipse(center + QPointF(-0.9, -0.9), 0.9, 0.9);
+                p.drawEllipse(center + QPointF(-1.8, -1.8), 0.7, 0.7);
             }
         }
     }

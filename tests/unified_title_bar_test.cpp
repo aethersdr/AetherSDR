@@ -35,6 +35,7 @@
 #include "gui/WindowChrome.h"
 #include "core/ThemeManager.h"
 
+#include <QTimer>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QColor>
@@ -1305,6 +1306,29 @@ int main(int argc, char** argv)
         app.setStyleSheet(priorSheet);
         app.setFont(priorFont);
         ThemeManager::instance().setActiveTheme(QStringLiteral("Default Dark"));
+    }
+
+    // The 2027 wave does not wake the GUI thread while the window is minimized.
+    {
+        const QString before = ThemeManager::instance().activeTheme();
+        const auto waveRuns = [bar] {
+            for (const QTimer* timer : bar->findChildren<QTimer*>(Qt::FindDirectChildrenOnly)) {
+                if (timer->interval() == 50 && timer->isActive()) { return true; }
+            }
+            return false;
+        };
+        ThemeManager::instance().setActiveTheme(QStringLiteral("AetherSDR 2027"));
+        QWidget* top = bar->window();
+        top->showNormal();
+        QCoreApplication::processEvents();
+        check(waveRuns(), "the title bar wave runs while the window is shown");
+        top->showMinimized();
+        QCoreApplication::processEvents();
+        check(!waveRuns(), "the title bar wave stops while the window is minimized");
+        top->showNormal();
+        QCoreApplication::processEvents();
+        check(waveRuns(), "the title bar wave restarts with the window");
+        ThemeManager::instance().setActiveTheme(before);
     }
 
     // ── Discovered-radios popover ───────────────────────────────────────────

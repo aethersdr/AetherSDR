@@ -1062,7 +1062,7 @@ bool ThemeManager::renameTheme(const QString& oldName, const QString& newName)
                             "built-in theme" << oldName;
         return false;
     }
-    if (m_themePaths.contains(trimmed)) {
+    if (isBuiltInTheme(trimmed) || m_themePaths.contains(trimmed)) {
         qCWarning(lcGui) << "ThemeManager::renameTheme: target already exists"
                          << trimmed;
         return false;
@@ -1249,6 +1249,11 @@ bool ThemeManager::saveCurrentThemeAs(const QString& newThemeName)
     if (!isValidThemeName(name, &why)) {
         qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing name"
                          << newThemeName << "—" << why;
+        return false;
+    }
+    if (isBuiltInTheme(name)) {
+        qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing built-in name"
+                         << name;
         return false;
     }
 
