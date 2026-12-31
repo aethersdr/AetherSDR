@@ -15271,6 +15271,107 @@ void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
     batch->uploadStaticBuffer(m_dssMeshLineVbo, line.constData());
 }
 
+bool SpectrumWidget::ensureDssSmoothTarget(const QSize& size,
+                                           QRhiResourceUpdateBatch* batch)
+{
+    if (m_dssSmoothTargetFailed || size.isEmpty()) {
+        return false;
+    }
+    if (m_dssSmoothPipeline && m_dssSmoothTex->pixelSize() == size) {
+        return true;
+    }
+
+    QRhi* r = rhi();
+    constexpr int kSamples = 4;
+    releaseDssSmoothTarget();
+    const auto fail = [this](const char* what) {
+        qCWarning(lcGui) << "SpectrumWidget: 3D edge smoothing unavailable:" << what;
+        releaseDssSmoothTarget();
+        m_dssSmoothTargetFailed = true;
+        return false;
+    };
+    if (!r->isFeatureSupported(QRhi::MultisampleRenderBuffer)
+        || !r->supportedSampleCounts().contains(kSamples)) {
+        return fail("no 4x multisampling");
+    }
+
+    m_dssSmoothSamples = r->newRenderBuffer(
+        QRhiRenderBuffer::Color, size, kSamples, {}, QRhiTexture::RGBA8);
+    m_dssSmoothTex = r->newTexture(
+        QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget);
+    if (!m_dssSmoothSamples->create() || !m_dssSmoothTex->create()) {
+        return fail("render buffer");
+    }
+    QRhiColorAttachment attachment(m_dssSmoothSamples);
+    attachment.setResolveTexture(m_dssSmoothTex);
+    m_dssSmoothRt = r->newTextureRenderTarget(
+        QRhiTextureRenderTargetDescription(attachment));
+    m_dssSmoothRpDesc = m_dssSmoothRt->newCompatibleRenderPassDescriptor();
+    m_dssSmoothRt->setRenderPassDescriptor(m_dssSmoothRpDesc);
+    if (!m_dssSmoothRt->create()) {
+        return fail("render target");
+    }
+
+    m_dssSmoothSrb = r->newShaderResourceBindings();
+    m_dssSmoothSrb->setBindings({
+        QRhiShaderResourceBinding::sampledTexture(
+            1, QRhiShaderResourceBinding::FragmentStage,
+            m_dssSmoothTex, m_ovSampler),
+    });
+
+    // Same quad as the overlays, except that OpenGL stores a rendered image
+    // bottom row first.
+    const float top = r->isYUpInFramebuffer() ? 1.0f : 0.0f;
+    const float quad[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f - top,
+         1.0f, -1.0f, 1.0f, 1.0f - top,
+        -1.0f,  1.0f, 0.0f, top,
+         1.0f,  1.0f, 1.0f, top,
+    };
+    m_dssSmoothQuadVbo = r->newBuffer(
+        QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(quad));
+    if (!m_dssSmoothSrb->create() || !m_dssSmoothQuadVbo->create()) {
+        return fail("composite quad");
+    }
+    batch->uploadStaticBuffer(m_dssSmoothQuadVbo, quad);
+
+    // The mesh pipeline again, for the multisampled pass.
+    m_dssSmoothPipeline = r->newGraphicsPipeline();
+    m_dssSmoothPipeline->setShaderStages(
+        m_dssMeshFillPipeline->cbeginShaderStages(),
+        m_dssMeshFillPipeline->cendShaderStages());
+    m_dssSmoothPipeline->setVertexInputLayout(
+        m_dssMeshFillPipeline->vertexInputLayout());
+    m_dssSmoothPipeline->setTopology(QRhiGraphicsPipeline::Triangles);
+    m_dssSmoothPipeline->setShaderResourceBindings(m_dssMeshSrb);
+    m_dssSmoothPipeline->setRenderPassDescriptor(m_dssSmoothRpDesc);
+    m_dssSmoothPipeline->setSampleCount(kSamples);
+    m_dssSmoothPipeline->setTargetBlends(
+        m_dssMeshFillPipeline->cbeginTargetBlends(),
+        m_dssMeshFillPipeline->cendTargetBlends());
+    if (!m_dssSmoothPipeline->create()) {
+        return fail("pipeline");
+    }
+    return true;
+}
+
+void SpectrumWidget::releaseDssSmoothTarget()
+{
+    const auto release = [](QRhiResource* resource) {
+        if (resource) {
+            resource->deleteLater();
+        }
+    };
+    release(std::exchange(m_dssSmoothPipeline, nullptr));
+    release(std::exchange(m_dssSmoothSrb, nullptr));
+    release(std::exchange(m_dssSmoothQuadVbo, nullptr));
+    release(std::exchange(m_dssSmoothRt, nullptr));
+    release(std::exchange(m_dssSmoothRpDesc, nullptr));
+    release(std::exchange(m_dssSmoothTex, nullptr));
+    release(std::exchange(m_dssSmoothSamples, nullptr));
+    m_dssSmoothTargetFailed = false;
+}
+
 void SpectrumWidget::releaseDssGpuResources()
 {
     const auto releaseAfterFrame = [](QRhiResource* resource) {
@@ -15285,6 +15386,7 @@ void SpectrumWidget::releaseDssGpuResources()
     m_dssTexNeedsUpload = true;
     m_dssLastUploadedGen = ~0ull;
 
+    releaseDssSmoothTarget();
     releaseAfterFrame(std::exchange(m_dssMeshFillPipeline, nullptr));
     releaseAfterFrame(std::exchange(m_dssMeshLinePipeline, nullptr));
     releaseAfterFrame(std::exchange(m_dssMeshSrb, nullptr));
@@ -17341,7 +17443,34 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         QRect(wfRect.x(), wfRect.y(),
               std::min(wfContentW, waterfallTimeScaleRect(wfRect).left() - wfRect.left()),
               wfRect.height()), logicalSize);
+    // The smooth 3D surface is drawn in its own multisampled pass, so only it
+    // pays for edge smoothing. Without support it draws directly, as before.
+    const float dssDpr = renderTarget()->pixelSize().width()
+        / static_cast<float>(qMax(1, w));
+    const int dssSmoothRows = m_dss.visibleRowCount();
+    const bool dssSmoothPass = is3D && m_dssSmoothSurface && m_dssMeshReady
+        && m_dssMeshFillPipeline && m_ovPipeline && dssSmoothRows > 0
+        && ensureDssSmoothTarget(
+            QSize(qRound(specContentW * dssDpr),
+                  qRound(specRect.height() * dssDpr)), batch);
+    if (!(is3D && m_dssSmoothSurface) && m_dssSmoothPipeline) {
+        releaseDssSmoothTarget();
+    }
     cb->resourceUpdate(batch);
+    if (dssSmoothPass) {
+        const QSize size = m_dssSmoothTex->pixelSize();
+        cb->beginPass(m_dssSmoothRt, Qt::transparent, {1.0f, 0});
+        cb->setGraphicsPipeline(m_dssSmoothPipeline);
+        cb->setShaderResources(m_dssMeshSrb);
+        cb->setViewport({0.0f, 0.0f, static_cast<float>(size.width()),
+                         static_cast<float>(size.height())});
+        const QRhiCommandBuffer::VertexInput vbuf(m_dssMeshVbo, 0);
+        cb->setVertexInput(0, 1, &vbuf);
+        cb->draw(dssSmoothRows * dssFillVerticesPerRow(), 1,
+                 (DssRenderer::kVisibleRows - dssSmoothRows)
+                     * dssFillVerticesPerRow(), 0);
+        cb->endPass();
+    }
 
     // Begin render pass
     const QColor clearColor(0x0a, 0x0a, 0x14);
@@ -17398,7 +17527,19 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
     // below, static overlay on top).
     int dssMeshOutlineRows = 0;
     int dssMeshOutlineSkippedRows = 0;
-    if (is3D && m_dssMeshReady && m_dssMeshFillPipeline) {
+    if (dssSmoothPass) {
+        // Whole pixels, so the finished image is placed one to one.
+        const QSize size = m_dssSmoothTex->pixelSize();
+        cb->setGraphicsPipeline(m_ovPipeline);
+        cb->setShaderResources(m_dssSmoothSrb);
+        cb->setViewport({static_cast<float>(qRound(specRect.x() * dpr)),
+                         static_cast<float>(qRound((h - specRect.bottom() - 1) * dpr)),
+                         static_cast<float>(size.width()),
+                         static_cast<float>(size.height())});
+        const QRhiCommandBuffer::VertexInput vbuf(m_dssSmoothQuadVbo, 0);
+        cb->setVertexInput(0, 1, &vbuf);
+        cb->draw(4);
+    } else if (is3D && m_dssMeshReady && m_dssMeshFillPipeline) {
         // GPU height-map mesh: static grid, height from the ring texture.
         const QRhiViewport vp(static_cast<float>(specRect.x()) * dpr,
                               static_cast<float>(h - specRect.bottom() - 1) * dpr,
@@ -17625,6 +17766,7 @@ void SpectrumWidget::releaseResources()
     m_dssLastUploadedGen = ~0ull;
 
     // 3DSS GPU mesh.
+    releaseDssSmoothTarget();
     delete m_dssMeshFillPipeline; m_dssMeshFillPipeline = nullptr;
     delete m_dssMeshLinePipeline; m_dssMeshLinePipeline = nullptr;
     delete m_dssMeshSrb;          m_dssMeshSrb = nullptr;

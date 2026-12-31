@@ -2771,6 +2771,18 @@ private:
     QRhiBuffer* m_dssMeshVbo{nullptr};       // batched curtain triangles, static
     QRhiBuffer* m_dssMeshLineVbo{nullptr};   // batched ridge ribbons, static
     QRhiBuffer* m_dssMeshUbo{nullptr};       // dynamic uniforms
+    // Smooth style only: the mesh drawn with 4x multisampling into its own
+    // image, then placed in the main pass. Built on first use, per pane size.
+    bool ensureDssSmoothTarget(const QSize& size, QRhiResourceUpdateBatch* batch);
+    void releaseDssSmoothTarget();
+    QRhiRenderBuffer* m_dssSmoothSamples{nullptr};
+    QRhiTexture* m_dssSmoothTex{nullptr};
+    QRhiTextureRenderTarget* m_dssSmoothRt{nullptr};
+    QRhiRenderPassDescriptor* m_dssSmoothRpDesc{nullptr};
+    QRhiGraphicsPipeline* m_dssSmoothPipeline{nullptr};
+    QRhiShaderResourceBindings* m_dssSmoothSrb{nullptr};
+    QRhiBuffer* m_dssSmoothQuadVbo{nullptr};
+    bool m_dssSmoothTargetFailed{false};
     // std140 UBO float count — must match dss_mesh.{vert,frag}'s U block AND the
     // ubo writer in renderGpuFrame(): 21 scalars padded out to a vec4 boundary,
     // bgFill, eight slice band descriptors, eight slice styles, shadow metadata,

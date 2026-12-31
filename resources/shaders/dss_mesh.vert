@@ -64,19 +64,21 @@ layout(std140, binding = 0) uniform U {
 // tile is consulted only outside an FFT row's captured frequency frame.
 layout(binding = 1) uniform sampler2D heightTex;
 
-layout(location = 0) out float vLut;    // palette lookup coord (floor->peak gradient)
-layout(location = 1) out float vDepth;  // row depth 0..1 for haze/fade
-layout(location = 2) out float vEdge;   // edge tag passthrough
-layout(location = 3) out float vBoundaryFade;
+// centroid: with multisampling a thin triangle would otherwise take its color
+// from a point outside itself. Without multisampling it changes nothing.
+layout(location = 0) centroid out float vLut;    // palette lookup coord (floor->peak gradient)
+layout(location = 1) centroid out float vDepth;  // row depth 0..1 for haze/fade
+layout(location = 2) centroid out float vEdge;   // edge tag passthrough
+layout(location = 3) centroid out float vBoundaryFade;
 layout(location = 4) out float vFrequency;
-layout(location = 5) out float vLayerAlpha;
+layout(location = 5) centroid out float vLayerAlpha;
 layout(location = 6) out float vRibbonCoord;  // -1..+1 across AA outline
 layout(location = 7) flat out float vOverlayLayer;
 // Distance to this row's silhouette in plot-width units. vFrequency can no
 // longer serve: past the plot edge it leaves [0,1] and reads as "outside".
-layout(location = 8) out float vSideDistance;
-layout(location = 9) out float vLight;    // smooth style: diffuse light, 1 = level
-layout(location = 10) out float vSheen;   // smooth style: glint strength 0..1
+layout(location = 8) centroid out float vSideDistance;
+layout(location = 9) centroid out float vLight;    // smooth style: diffuse light, 1 = level
+layout(location = 10) centroid out float vSheen;   // smooth style: glint strength 0..1
 
 vec4 sampleHistory(float texU, float sourceAge, float rows)
 {
@@ -158,10 +160,65 @@ vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
     return vec2(floorDbm, 0.0);
 }
 
+// Smooth style: position between two stored bins, for whichever channel serves
+// this frequency. x = fraction past the lower bin, y = one bin in viewport
+// units, so freqUnit - x*y lands exactly on the lower bin.
+vec2 binPhaseAt(float freqUnit, float sampleAge)
+{
+    vec4 frame = rowFrames[int(clamp(floor(sampleAge + 0.5), 0.0, 103.0))];
+    float target = max(targetBandwidthMhz, 0.000001);
+    float bandwidth = frame.y > 0.0 ? frame.y : target;
+    float sourceU = 0.5 + (targetCenterOffsetMhz - frame.x) / bandwidth
+        + (freqUnit - 0.5) * target / bandwidth;
+    if ((sourceU < 0.0 || sourceU > 1.0) && frame.w > 0.0) {
+        bandwidth = frame.w;
+        sourceU = 0.5 + (targetCenterOffsetMhz - frame.z) / bandwidth
+            + (freqUnit - 0.5) * target / bandwidth;
+    }
+    float bins = max(texCols - 1.0, 1.0);
+    return vec2(fract(sourceU * bins), bandwidth / (target * bins));
+}
+
+// Straight line between the two bins around freqUnit.
+float linearDbmAt(float freqUnit, float sampleAge, float rows)
+{
+    vec2 phase = binPhaseAt(freqUnit, sampleAge);
+    float lower = freqUnit - phase.x * phase.y;
+    vec2 a = effectiveDbmAt(lower, sampleAge, rows);
+    vec2 b = effectiveDbmAt(lower + phase.y, sampleAge, rows);
+    if (a.y < 0.5 || b.y < 0.5) {
+        return phase.x < 0.5 ? a.x : b.x;
+    }
+    return mix(a.x, b.x, phase.x);
+}
+
+// Curve through the bins around freqUnit. It passes through every stored bin
+// and never leaves the range of the two it joins, so no level is invented.
+// Only frequency is interpolated; rows are still never blended in time.
+vec2 curvedDbmAt(float freqUnit, float sampleAge, float rows)
+{
+    vec2 phase = binPhaseAt(freqUnit, sampleAge);
+    float t = phase.x;
+    float lower = freqUnit - t * phase.y;
+    vec2 b = effectiveDbmAt(lower, sampleAge, rows);
+    vec2 c = effectiveDbmAt(lower + phase.y, sampleAge, rows);
+    if (b.y < 0.5 || c.y < 0.5) {
+        return t < 0.5 ? b : c;
+    }
+    vec2 a = effectiveDbmAt(lower - phase.y, sampleAge, rows);
+    vec2 d = effectiveDbmAt(lower + 2.0 * phase.y, sampleAge, rows);
+    float p0 = a.y < 0.5 ? b.x : a.x;
+    float p3 = d.y < 0.5 ? c.x : d.x;
+    float curve = b.x + 0.5 * t * (c.x - p0
+        + t * (2.0 * p0 - 5.0 * b.x + 4.0 * c.x - p3
+        + t * (3.0 * (b.x - c.x) + p3 - p0)));
+    return vec2(clamp(curve, min(b.x, c.x), max(b.x, c.x)), 1.0);
+}
+
 // Ridge height at a surface point as a fraction of the plot height.
 float surfaceHeightAt(float freqUnit, float sampleAge, float rows)
 {
-    float dbm = effectiveDbmAt(freqUnit, sampleAge, rows).x;
+    float dbm = linearDbmAt(freqUnit, sampleAge, rows);
     float strength = clamp((dbm - floorDbm) / max(rangeDb, 1.0), 0.0, 1.0);
     return pow(strength, max(zCurve, 0.05)) * frontMaxRidgeFrac;
 }
@@ -240,10 +297,26 @@ void main()
     // move together, so heights are still never interpolated in time. The
     // fixed front and back rows stay curtains and close the surface.
     bool smoothSurface = surfaceSheen.a > 0.5 && !ribbonOutline;
-    if (smoothSurface && !boundaryRow && edge > 0.5) {
-        sampleAge -= 1.0;
-        geometryV -= 1.0 / depthRows;
+    if (smoothSurface && !boundaryRow) {
+        // Whole ages, one formula: the edge two ribbons share is bit-identical,
+        // so no hairline can open between them.
+        sampleAge = floor(sourceAge + 0.5) - (edge > 0.5 ? 1.0 : 0.0);
+        geometryV = (sampleAge - remainingRows) / depthRows;
         edge = 0.0;
+    }
+    if (smoothSurface && vLayerAlpha <= 0.0) {
+        // Never visible: skip the sampling and leave the clip volume.
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vLut = 0.0;
+        vDepth = 0.0;
+        vEdge = 0.0;
+        vBoundaryFade = 0.0;
+        vFrequency = 0.0;
+        vOverlayLayer = 0.0;
+        vSideDistance = 0.0;
+        vLight = 1.0;
+        vSheen = 0.0;
+        return;
     }
 
     // Sample texel CENTRES on both axes so Nearest filtering can't pick up the
@@ -253,7 +326,9 @@ void main()
     // baseline before both height and colour mapping so later range changes
     // cannot recolour or lift it, while leaving row/layer visibility untouched.
     float freqUnit = dssFreqUnit(u);
-    vec2 sampled = effectiveDbmAt(freqUnit, sampleAge, rows);
+    vec2 sampled = smoothSurface
+        ? curvedDbmAt(freqUnit, sampleAge, rows)
+        : effectiveDbmAt(freqUnit, sampleAge, rows);
     float dbm = sampled.x;
     // Linear strength drives COLOUR (LUT[sLin] = dbmToRgb(floor+sLin*range),
     // matching the CPU path); the zCurve lift applies to HEIGHT only.

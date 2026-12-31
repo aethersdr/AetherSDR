@@ -4,17 +4,17 @@
 // full-height coloured curtains on phase-stable geometry. Outline vertices
 // (edge < 0) draw the retained traces.
 
-layout(location = 0) in float vLut;
-layout(location = 1) in float vDepth;
-layout(location = 2) in float vEdge;
-layout(location = 3) in float vBoundaryFade;
+layout(location = 0) centroid in float vLut;
+layout(location = 1) centroid in float vDepth;
+layout(location = 2) centroid in float vEdge;
+layout(location = 3) centroid in float vBoundaryFade;
 layout(location = 4) in float vFrequency;   // viewport units; leaves [0,1] when widened
-layout(location = 5) in float vLayerAlpha;
+layout(location = 5) centroid in float vLayerAlpha;
 layout(location = 6) in float vRibbonCoord;
 layout(location = 7) flat in float vOverlayLayer;
-layout(location = 8) in float vSideDistance;  // to the row silhouette, plot units
-layout(location = 9) in float vLight;
-layout(location = 10) in float vSheen;
+layout(location = 8) centroid in float vSideDistance;  // to the row silhouette, plot units
+layout(location = 9) centroid in float vLight;
+layout(location = 10) centroid in float vSheen;
 
 layout(std140, binding = 0) uniform U {
     float rowOffset;
