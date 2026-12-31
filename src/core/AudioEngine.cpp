@@ -7159,7 +7159,8 @@ AudioEngine::TxChainOrder AudioEngine::txChainOrder() const
 void AudioEngine::migrateClientCompOffState()
 {
     auto& s = AppSettings::instance();
-    if (s.contains(kClientCompTxKey)) return;
+    // The flat key: test builds of this change wrote it.
+    if (s.contains(kClientCompTxKey) || s.contains("ClientCompTxVersion")) return;
     ClientCompOffState c;
     c.enabled = s.value("ClientCompTxEnabled", "False").toString() == "True";
     c.ratio = s.value("ClientCompTxRatio", c.ratio).toFloat();

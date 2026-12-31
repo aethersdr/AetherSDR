@@ -2530,6 +2530,8 @@ void TxShowcaseUiTest::aetherVoiceIsInTheChain()
     QTest::mouseMove(&chain, at - QPoint(60, 0));
     QTest::mouseRelease(&chain, Qt::LeftButton, {}, at - QPoint(60, 0));
     QCOMPARE(audio.txChainStages(), order);
+    QTest::qWait(QApplication::doubleClickInterval() + 200);
+    QCOMPARE(audio.clientClarityTxEnabled(), !was);
     QSignalSpy opened(&chain, &ClientChainWidget::editRequested);
     QTest::mouseDClick(&chain, Qt::LeftButton, {}, at);
     QCOMPARE(opened.count(), 1);

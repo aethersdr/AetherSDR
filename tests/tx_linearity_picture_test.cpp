@@ -205,7 +205,7 @@ void TxLinearityPictureTest::spillOverTheLimitIsRed()
         const QColor line = lineAt(view.grab().toImage(), now.hz, now.spill);
         QVERIFY2(isRed(line) == now.over, qPrintable(QStringLiteral("%1 Hz %2 dB: %3").arg(now.hz).arg(now.spill).arg(line.name())));
         // Said as well as painted.
-        QCOMPARE(view.spokenState().contains(QLatin1String("Over the limit")), now.over);
+        QCOMPARE(view.spokenState().contains(QLatin1String("over the limit lines")), now.over);
     }
     // Only the part that is over.
     auto next = signal(-20.0);

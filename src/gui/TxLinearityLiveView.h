@@ -27,6 +27,7 @@ public:
     const txlin::LiveSnapshot& said() const { return m_said; }
 
     [[nodiscard]] QString spokenState() const override;
+    [[nodiscard]] const std::vector<float>& shownDb() const;   // the trace that is painted
 
     QSize minimumSizeHint() const override { return {180, 130}; }
     QSize sizeHint() const override { return {480, 220}; }

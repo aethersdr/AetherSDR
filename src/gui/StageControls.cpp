@@ -115,10 +115,10 @@ void styleLamp(QWidget* lamp, bool lit, const QString& on)
     const QString line = lit ? on : QStringLiteral("color.canon.line");
     ThemeManager::instance().applyStyleSheet(lamp, QStringLiteral(
         // Lit is filled with dark text: told from unlit without its color.
-        "* { background: {{%1}}; color: {{%2}}; border: 1px solid {{%3}}; border-radius: 6px; "
+        "* { background: %1; color: {{%2}}; border: 1px solid {{%3}}; border-radius: 6px; "
         "font-size: 10px; font-weight: 600; padding: 1px 3px; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }")
-        .arg(lit ? on : QStringLiteral("color.canon.ground"),
+        .arg(lit ? QStringLiteral("{{%1}}").arg(on) : QStringLiteral("transparent"),
              lit ? QStringLiteral("color.canon.ground") : QStringLiteral("color.canon.muted"), line));
 }
 

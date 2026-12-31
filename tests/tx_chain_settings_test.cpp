@@ -410,6 +410,7 @@ void saveComp(bool enabled, float drive, int phase, bool limiter, float ceiling)
 {
     auto& s = AppSettings::instance();
     s.remove("ClientCompTx");  // as an older version left it
+    s.remove("ClientCompTxVersion");
     s.setValue("ClientCompTxEnabled", enabled ? "True" : "False");
     s.setValue("ClientCompTxRatio", "4.5");
     s.setValue("ClientCompTxMakeupDb", "7");
@@ -495,6 +496,16 @@ void TxChainSettingsTest::anUntouchedCompressorStaysOff()
         s.load();
         QVERIFY(s.contains("ClientCompTx"));
     };
+    // Marked by a test build, then switched off with Drive still up: stays off.
+    saveComp(false, 6.0f, 2, true, -1.0f);
+    s.setValue("ClientCompTxVersion", "2");
+    s.save();
+    {
+        AudioEngine engine;
+        QVERIFY(!engine.clientCompTx()->isEnabled());
+        QCOMPARE(engine.clientCompTx()->ratio(), 4.5f);
+    }
+    s.remove("ClientCompTxVersion");
     // Never saved, and saved as shipped (another control writes the lot).
     clearComp();
     staysAsItIs(false);

@@ -587,7 +587,10 @@ void ClientChainWidget::mouseMoveEvent(QMouseEvent* ev)
     if ((ev->position().toPoint() - m_pressPos).manhattanLength() < 6) return;
 
     const auto& b = m_boxes[m_pressIndex];
-    if (b.isVoice) return;   // its place is fixed
+    if (b.isVoice) {   // its place is fixed, and a pull is no click
+        m_pressIndex = -1;
+        return;
+    }
     auto* drag = new QDrag(this);
     auto* mime = new QMimeData;
     mime->setData(kMimeFormat,

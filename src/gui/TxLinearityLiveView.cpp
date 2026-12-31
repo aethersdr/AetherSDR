@@ -181,9 +181,9 @@ QString TxLinearityLiveView::spokenState() const
     if (isTrusted()) {
         // What the picture paints red.
         const QRegion over = overLimits();
-        const QPolygonF signal = outline(m_now.averageDb.empty() ? m_now.currentDb : m_now.averageDb);
+        const QPolygonF signal = outline(shownDb());
         if (std::ranges::any_of(signal, [&](const QPointF& at) { return over.contains(at.toPoint()); })) {
-            text += tr(". Over the limit");
+            text += tr(". Some of it is over the limit lines");
         }
     }
     return m_now.state == LiveState::Held ? tr("Last transmission. %1").arg(text) : text;
@@ -305,6 +305,12 @@ void TxLinearityLiveView::paintLimits(QPainter& p, const Palette& c) const
     }
 }
 
+const std::vector<float>& TxLinearityLiveView::shownDb() const
+{
+    const bool calm = m_now.state == LiveState::Held || isMotionReduced();
+    return calm && !m_now.averageDb.empty() ? m_now.averageDb : m_now.currentDb;
+}
+
 QRegion TxLinearityLiveView::overLimits() const
 {
     const QRectF f = plot();
@@ -391,8 +397,7 @@ void TxLinearityLiveView::paintLive(QPainter& p, const Palette& c)
         };
         // The average stands still enough for reduced motion and for a signal
         // that is over; otherwise the signal as it is now.
-        const bool calm = (held || isMotionReduced()) && !m_now.averageDb.empty();
-        const QPolygonF signal = outline(calm ? m_now.averageDb : m_now.currentDb);
+        const QPolygonF signal = outline(shownDb());
         const QPolygonF peaks = outline(m_now.heldDb);
         const double low = std::clamp(xFor(m_frame.filterLowHz), f.left(), f.right());
         const double high = std::clamp(xFor(m_frame.filterHighHz), f.left(), f.right());
