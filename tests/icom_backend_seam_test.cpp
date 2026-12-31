@@ -1116,8 +1116,6 @@ void captureTxWarning(QtMsgType type, const QMessageLogContext& ctx, const QStri
     }
 }
 
-// TUNE power applies live to the carrier, and RF power set during TUNE is what
-// the unkey restores, not a write over the tune drive.
 // Review of #7872 (29-12): an RF power read sent during TUNE whose reply
 // arrives after TUNE has ended carries the carrier's level. It must not be
 // published as the RF power setting, or a client transverter's restore value
@@ -1166,6 +1164,8 @@ void testLateTuneRfPowerReplyIsNotTheSetting()
     check(fresh && *fresh == 37, "a read sent after TUNE is published as the RF power");
 }
 
+// TUNE power applies live to the carrier, and RF power set during TUNE is what
+// the unkey restores, not a write over the tune drive.
 void testTunePowerAppliesLive()
 {
     const auto powerWrites = [](const std::vector<CivFrame>& frames) {
