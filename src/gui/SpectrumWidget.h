@@ -1590,7 +1590,7 @@ private:
         double kiwiLastWaterfallCenterMhz{0.0};
         double kiwiLastWaterfallBandwidthMhz{0.0};
         bool kiwiLastWaterfallFrameValid{false};
-        // Heap-indirected (#4595): DssRenderer holds ~800KB of row buffers, too big
+        // Heap-indirected (#4595): DssRenderer holds ~1.6MB of row buffers, too big
         // for stack-local WaterfallStreamState copies. DeepCopyDssPtr (not shared_ptr)
         // keeps the type copy-constructible for QHash rehash/detach without aliasing
         // between profile states. Always non-null.
@@ -1874,6 +1874,7 @@ private:
                                       bool updateLiveSurface = true);
     void resetDssUploadState();
     void refreshDssSurfaceStyle();
+    void applyDssStyle(DssRenderer& dss) const;
     // Token folding the dbmToRgb() palette inputs so the 3DSS cache rebuilds
     // when the colour mapping (scheme/gain/floor) changes.
     quint64 dssPaletteToken() const;
@@ -2807,6 +2808,7 @@ private:
     bool m_dssFallbackFailed{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
+    int  m_dssMeshCols{DssRenderer::kCols};  // height texture columns of the built mesh
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
     quint64 m_dssMeshRowGenUploaded{~0ull};  // DssRenderer rowGeneration uploaded
     quint64 m_dssLutToken{~0ull};            // token of the palette LUT last baked

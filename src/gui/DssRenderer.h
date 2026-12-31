@@ -29,6 +29,10 @@ public:
     static constexpr int kTransitionRows = 8;
     static constexpr int kRows = kVisibleRows + kTransitionRows;
     static constexpr int kCols = 768;  // resampled columns per row
+    // Columns for the smooth style on the GPU mesh, about one per bin on a wide
+    // panadapter.
+    static constexpr int kDetailCols = 1536;
+    static constexpr int kMaxCols = kDetailCols;
     static constexpr int kHistoryChunkRows = 256;
 
     DssRenderer() = default;
@@ -64,22 +68,18 @@ public:
     static constexpr float kMaxRowSpanFactor = 1.0f / kBackWidthFrac;
 
     // Mesh columns per row for the GPU path. The mesh spans rowSpanFactor x the
-    // viewport, while the height texture holds kCols texels ACROSS THE VIEWPORT
-    // — so a kCols-wide mesh would leave (span-1)/span of those texels unread.
+    // viewport, while the height texture holds cols() texels ACROSS THE VIEWPORT
+    // — so a cols()-wide mesh would leave (span-1)/span of those texels unread.
     // That is not shimmer: the mesh-column-to-frequency mapping is static, so
     // the same texels are missed every frame and a narrow carrier landing on one
     // is permanently invisible at a fixed screen position. Size the mesh for the
     // widest span instead, so the on-screen region is never sparser than the
     // texture it samples. Below the widest span it merely oversamples, which
     // Nearest filtering absorbs by repeating texels.
-    static constexpr int kMeshCols =
-        static_cast<int>(kCols * kMaxRowSpanFactor) + 1;
-    // The invariant dss_mesh.vert's Nearest height sampler depends on: at the
-    // widest span the on-screen columns (kMeshCols / kMaxRowSpanFactor) must
-    // still be at least kCols, or bins fall between samples and vanish.
-    static_assert(static_cast<float>(kMeshCols) >= kCols * kMaxRowSpanFactor,
-                  "kMeshCols must keep the on-screen grid at texel density "
-                  "at kMaxRowSpanFactor");
+    static constexpr int meshColumns(int columns)
+    {
+        return static_cast<int>(columns * kMaxRowSpanFactor) + 1;
+    }
 
     // Perspective narrowing with depth — the only thing that places a frequency.
     static float depthScale(float depth)
@@ -193,7 +193,7 @@ public:
     };
 
     // Push one freshly-decoded FFT row (any bin count, dBm). Peak-preserving
-    // downsample to kCols and store it as the newest (front) trace.
+    // downsample to cols() and store it as the newest (front) trace.
     void pushRow(const QVector<float>& binsDbm,
                  double centerMhz = 0.0,
                  double bandwidthMhz = 0.0);
@@ -249,8 +249,11 @@ public:
     void setSmoothSurface(bool on);
     bool smoothSurface() const { return m_smoothSurface; }
 
+    // Columns per row, up to kMaxCols. Rows already stored are converted.
+    void setColumns(int columns);
+
     // One display row with its noise softened for the smooth style: out must
-    // hold kCols values. Only small differences are averaged, so a signal
+    // hold cols() values. Only small differences are averaged, so a signal
     // keeps its level and edges. It looks at the row itself and OLDER rows
     // only, so a row never changes after it has been drawn once.
     void softenedRow(int age, float* out, bool supplemental = false) const;
@@ -265,7 +268,7 @@ public:
     // ── Data-model accessors for the GPU mesh path ──────────────────────────
     // The renderer doubles as the smoothed dBm ring store that the GPU height-map
     // mesh uploads from (one new row per frame). Indices are RING indices.
-    int cols() const { return kCols; }
+    int cols() const { return m_cols; }
     int rows() const { return kRows; }
     int rowCount() const { return m_count; }     // valid rows (0..kRows)
     int visibleRowCount() const
@@ -301,18 +304,18 @@ public:
 private:
     struct LiveStorage {
         // Circular store: m_head indexes the newest row.
-        std::array<std::array<float, kCols>, kRows> rows{};
+        std::array<std::array<float, kMaxCols>, kRows> rows{};
         // One byte per bin records whether that frequency existed in the captured
         // row. Reprojection-created gaps remain drawable floor lines, but the
         // marker lets both renderers keep their height/colour independent of later
         // zoom and dBm-range changes.
-        std::array<std::array<quint8, kCols>, kRows> rowCoverage{};
+        std::array<std::array<quint8, kMaxCols>, kRows> rowCoverage{};
         // Native FLEX waterfall tiles cover more spectrum than the FFT viewport.
         // Keep that calibrated overhang in separate channels so it can fill only
         // frequencies the exact FFT row never captured; it must never resample or
         // replace the working FFT trace.
-        std::array<std::array<float, kCols>, kRows> rowSupplemental{};
-        std::array<std::array<quint8, kCols>, kRows> rowSupplementalCoverage{};
+        std::array<std::array<float, kMaxCols>, kRows> rowSupplemental{};
+        std::array<std::array<quint8, kMaxCols>, kRows> rowSupplementalCoverage{};
         // Each live row keeps the frequency frame in which its bins were captured.
         // The GPU maps rows independently during pan previews, allowing retained
         // off-screen data and newly received radio coverage to coexist.
@@ -324,16 +327,16 @@ private:
 
         // Last two RAW (pre-smoothing) resampled rows, for temporal median-of-3
         // impulse rejection of broadband interference bursts.
-        std::array<float, kCols> rawPrev1{};
-        std::array<float, kCols> rawPrev2{};
+        std::array<float, kMaxCols> rawPrev1{};
+        std::array<float, kMaxCols> rawPrev2{};
         // Independent smoothing state for the calibrated native-tile overhang.
-        std::array<float, kCols> supplementalRawPrev1{};
-        std::array<float, kCols> supplementalRawPrev2{};
+        std::array<float, kMaxCols> supplementalRawPrev1{};
+        std::array<float, kMaxCols> supplementalRawPrev2{};
     };
 
     struct HistorySmoothingState {
-        std::array<float, kCols> rawPrev1{};
-        std::array<float, kCols> rawPrev2{};
+        std::array<float, kMaxCols> rawPrev1{};
+        std::array<float, kMaxCols> rawPrev2{};
     };
 
     struct HistoryChunk {
@@ -356,7 +359,7 @@ private:
                  const QColor& bgFill);
 
     // Returns the dBm row at the given age (0 = newest/front).
-    const std::array<float, kCols>& rowAt(int age) const;
+    const std::array<float, kMaxCols>& rowAt(int age) const;
 
     // Parked waterfall states have value semantics even when a row store
     // has been allocated. Keep copying local to the owning pointer.
@@ -397,6 +400,7 @@ private:
     int     m_count = 0;         // number of valid rows (0..kRows)
     bool    m_dirty = true;
     bool m_smoothSurface{false};
+    int m_cols{kCols};
     quint64 m_generation = 0;    // bumped on each rebuild
     quint64 m_rowGeneration = 0; // bumped whenever stored row contents change
 

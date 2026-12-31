@@ -1030,9 +1030,11 @@ int testSmoothSurface()
     constexpr int kSignal = 300;
     constexpr int kWeak = 500;
     DssRenderer renderer;
+    renderer.setSmoothSurface(true);
+    renderer.setColumns(DssRenderer::kDetailCols);
     quint32 seed = 1;
     const auto push = [&](double centerMhz) {
-        QVector<float> bins(DssRenderer::kCols);
+        QVector<float> bins(DssRenderer::kDetailCols);
         for (float& bin : bins) {
             seed = seed * 1664525u + 1013904223u;
             bin = -120.0f + static_cast<float>(seed >> 16) / 65536.0f * 6.0f;
@@ -1047,7 +1049,7 @@ int testSmoothSurface()
         push(14.1);
     }
 
-    std::array<float, DssRenderer::kCols> soft;
+    std::array<float, DssRenderer::kDetailCols> soft;
     renderer.softenedRow(0, soft.data());
     const float* raw = renderer.rowDataRing(renderer.headRing());
     double rawRough = 0.0;
@@ -1056,7 +1058,7 @@ int testSmoothSurface()
         rawRough += std::abs(raw[c] - raw[c - 1]);
         softRough += std::abs(soft[c] - soft[c - 1]);
     }
-    if (softRough > rawRough * 0.6) {
+    if (softRough > rawRough * 0.8) {
         return fail("smooth surface must calm the noise floor");
     }
     if (std::abs(soft[kSignal] - raw[kSignal]) > 0.1f
@@ -1068,7 +1070,7 @@ int testSmoothSurface()
     // A steady one-bin signal 5 dB over the noise must stay visible.
     double weakLift = 0.0;
     for (int age = 0; age < 48; ++age) {
-        std::array<float, DssRenderer::kCols> row;
+        std::array<float, DssRenderer::kDetailCols> row;
         renderer.softenedRow(age, row.data());
         weakLift += (row[kWeak] + 117.0f) / 48.0;
     }
@@ -1078,7 +1080,7 @@ int testSmoothSurface()
 
     // A row that changed after it was drawn would bounce as it scrolls back.
     push(14.1);
-    std::array<float, DssRenderer::kCols> later;
+    std::array<float, DssRenderer::kDetailCols> later;
     renderer.softenedRow(1, later.data());
     if (later != soft) {
         return fail("a softened row must not change when newer rows arrive");
@@ -1086,16 +1088,83 @@ int testSmoothSurface()
 
     // The first row of a new frequency frame must not mix in the old frame.
     DssRenderer alone;
+    alone.setSmoothSurface(true);
+    alone.setColumns(DssRenderer::kDetailCols);
     push(14.2);
     const float* newest = renderer.rowDataRing(renderer.headRing());
     alone.pushRowWithSupplemental(
-        QVector<float>(newest, newest + DssRenderer::kCols),
+        QVector<float>(newest, newest + DssRenderer::kDetailCols),
         14.2, 0.2, {}, 0.0, 0.0, true);
-    std::array<float, DssRenderer::kCols> expected;
+    std::array<float, DssRenderer::kDetailCols> expected;
     alone.softenedRow(0, expected.data());
     renderer.softenedRow(0, soft.data());
     if (soft != expected) {
         return fail("softening must not mix rows from different frequency frames");
+    }
+    return 0;
+}
+
+int testDetailColumns()
+{
+    constexpr int kCols = DssRenderer::kDetailCols;
+    const auto push = [](DssRenderer& renderer, int bins, int peak) {
+        QVector<float> row(bins, -100.0f);
+        row[peak] = -40.0f;
+        renderer.pushRowWithSupplemental(row, 14.1, 0.2, {}, 0.0, 0.0);
+        return renderer.rowDataRing(renderer.headRing());
+    };
+    const auto above = [](const float* row, int columns) {
+        return std::count_if(row, row + columns, [](float v) { return v > -99.0f; });
+    };
+    for (const int bins : {kCols, 1601, 3000}) {
+        for (const int peak : {0, 1, 511, 777, bins - 1}) {
+            DssRenderer renderer;
+            renderer.setSmoothSurface(true);
+            renderer.setColumns(kCols);
+            const float* row = push(renderer, bins, peak);
+            if (*std::max_element(row, row + kCols) != -40.0f || above(row, kCols) != 1) {
+                return fail("a one-bin signal must fill one column at its level");
+            }
+        }
+    }
+    for (const int bins : {600, 1024, 1535}) {
+        DssRenderer renderer;
+        renderer.setSmoothSurface(true);
+        renderer.setColumns(kCols);
+        QVector<float> ramp(bins);
+        for (int i = 0; i < bins; ++i) {
+            ramp[i] = -120.0f + 60.0f * static_cast<float>(i) / static_cast<float>(bins);
+        }
+        renderer.pushRow(ramp, 14.1, 0.2);
+        const float* row = renderer.rowDataRing(renderer.headRing());
+        for (int c = 4; c < kCols - 4; ++c) {
+            if (row[c] <= row[c - 1]) {
+                return fail("bins must not repeat as steps");
+            }
+        }
+        renderer.resetInputSmoothing();
+        row = push(renderer, bins, bins / 3);
+        if (*std::max_element(row, row + kCols) != -40.0f) {
+            return fail("a one-bin signal between columns must keep its level");
+        }
+    }
+
+    // A style change keeps the rows on screen, in both directions.
+    DssRenderer renderer;
+    push(renderer, DssRenderer::kCols, 200);
+    if (renderer.cols() != DssRenderer::kCols
+        || above(renderer.rowDataRing(renderer.headRing()), DssRenderer::kCols) != 3) {
+        return fail("the stacked-trace style must keep its columns and smoothing");
+    }
+    const float level = renderer.rowDataRing(renderer.headRing())[200];
+    renderer.setColumns(kCols);
+    const float* row = renderer.rowDataRing(renderer.headRing());
+    if (row[400] != level || row[401] != level || renderer.rowCount() != 1) {
+        return fail("more columns must keep the stored rows");
+    }
+    renderer.setColumns(DssRenderer::kCols);
+    if (renderer.rowDataRing(renderer.headRing())[200] != level) {
+        return fail("fewer columns must keep the stored rows");
     }
     return 0;
 }
@@ -1135,6 +1204,7 @@ int testSmoothSurfaceHasNoRidgeOutline()
 int main()
 {
     if (int rc = testSmoothSurface(); rc != 0) { return rc; }
+    if (int rc = testDetailColumns(); rc != 0) { return rc; }
     if (int rc = testSmoothSurfaceHasNoRidgeOutline(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }

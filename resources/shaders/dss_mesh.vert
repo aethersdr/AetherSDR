@@ -431,7 +431,7 @@ void main()
     vLight = 1.0;
     vSheen = 0.0;
     if (smoothSurface && edge < 0.5) {
-        float du = 3.0 / max(texCols - 1.0, 1.0);
+        float du = 2.0 / max(texCols - 1.0, 1.0);
         float left = surfaceHeightAt(freqUnit - du, sampleAge, rows);
         float right = surfaceHeightAt(freqUnit + du, sampleAge, rows);
         float farther = surfaceHeightAt(freqUnit, sampleAge + 2.0, rows);
