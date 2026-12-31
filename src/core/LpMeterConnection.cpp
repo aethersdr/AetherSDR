@@ -514,7 +514,6 @@ void LpMeterConnection::onTransportDown()
     m_gateSettleTimer.stop();
     m_parser.reset();
     m_gate.reset();
-    forgetSettings();
     setDataFlowing(false);
     if (wasConnected) {
         qCDebug(lcTuner) << "LpMeterConnection: disconnected";
@@ -689,6 +688,10 @@ void LpMeterConnection::onReading(const LpMeter::Reading& reading)
 
     m_lastReading = reading;
     setDataFlowing(true);
+    // A later step can pass through Off even if the first was safe.
+    if (seesPower()) {
+        m_alarmSteps.wanted = m_alarmSteps.before = -1;
+    }
     m_dataWatchdog.start();  // restart: a valid record is the liveness proof
     emit readingUpdated(reading);
 }
@@ -696,6 +699,10 @@ void LpMeterConnection::onReading(const LpMeter::Reading& reading)
 void LpMeterConnection::setDataFlowing(bool flowing)
 {
     if (m_dataFlowStateKnown && m_dataFlowing == flowing) { return; }
+    if (!flowing) {
+        // A quiet link or a different meter must not inherit queued writes.
+        forgetSettings();
+    }
     m_dataFlowing = flowing;
     m_dataFlowStateKnown = true;
     if (flowing) {

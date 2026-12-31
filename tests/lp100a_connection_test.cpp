@@ -186,6 +186,43 @@ public:
             connection.pollTick();
             connection.pollTick();
             check("a press shows one more screen", sink.accepted.count(LpMeter::kModeCommand) == 1);
+
+            sink.accepted.clear();
+            record(connection, '1', '4');
+            connection.changeSetting(Setting::SwrAlarm, 0);
+            connection.pollTick();
+            record(connection, '1', '5', "0001.00");
+            connection.pollTick();
+            record(connection, '1', '5');
+            connection.pollTick();
+            check("power arriving mid-change cancels the alarm before Off, even after power drops",
+                  sink.accepted.count(LpMeter::kAlarmCommand) == 1 && !connection.isChangingSetting());
+
+            for (const bool disconnect : {false, true}) {
+                PollSink pending;
+                LpMeterConnection link;
+                start(link, pending);
+                record(link, '1', '5');
+                link.changeSetting(Setting::SwrAlarm, 0);
+                link.changeSetting(Setting::PowerReading, 2);
+                link.showNextScreen();
+                if (disconnect) {
+                    link.disconnect();
+                    start(link, pending);
+                } else {
+                    dim(link);
+                    link.pollTick();
+                }
+                record(link, '1', '5');
+                for (int i = 0; i < 4; ++i) {
+                    link.pollTick();
+                }
+                check(disconnect ? "explicit disconnect discards all pending commands"
+                                 : "lost readings discard all pending commands",
+                      !link.isChangingSetting() && !pending.accepted.contains(LpMeter::kPeakAvgCommand)
+                      && !pending.accepted.contains(LpMeter::kAlarmCommand)
+                      && !pending.accepted.contains(LpMeter::kModeCommand));
+            }
         }
         for (const qint64 result : {qint64{-1}, qint64{0}}) {
             PollSink sink;

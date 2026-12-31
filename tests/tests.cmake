@@ -14966,6 +14966,7 @@ set(AETHER_SETTINGS_CONSUMERS
     amp_applet_test
     lp500_meter_applet_test
     lp_meter_pill_contrast_test
+    lp100a_settings_dialog_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test

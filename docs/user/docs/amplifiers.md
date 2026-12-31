@@ -749,7 +749,9 @@ change the meter itself, over the cable:
   moves with your voice.
 - **SWR alarm:** the SWR that trips the meter's alarm. **User** is the value
   set on the meter. The meter steps through the other settings on its way,
-  including **Off**, so it can't be changed while you transmit.
+  including **Off**. Wait until the change finishes before transmitting.
+  If the meter reports 1 W or more, the app stops stepping and disables
+  the alarm controls. Check the reported setting before trying again.
 - **Meter screen:** **Next screen** does the same as the meter's Mode button.
   The meter doesn't report which screen it shows.
 - **Power gauge full scale:** the meter reports which range it is on but not
