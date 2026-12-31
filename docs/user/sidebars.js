@@ -77,6 +77,25 @@ const sidebars = {
     },
     {
       "type": "category",
+      "label": "AetherTX Guide",
+      "items": [
+        "aethertx-guide",
+        "aethertx-record",
+        "aethertx-tube",
+        "aethertx-eq",
+        "aethertx-multiband",
+        "aethertx-cfc",
+        "aethertx-compressor",
+        "aethertx-exciter",
+        "aethertx-reverb",
+        "aethertx-aethervoice",
+        "aethertx-final-output",
+        "aethertx-linearity",
+        "aethertx-profiles"
+      ]
+    },
+    {
+      "type": "category",
       "label": "CW & Digital Modes",
       "items": [
         "cwx-panel",

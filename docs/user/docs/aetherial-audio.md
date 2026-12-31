@@ -50,6 +50,9 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
+New to AetherTX? The [AetherTX Guide](./aethertx-guide.md) explains each stage in
+plain words, with moving pictures. This page is the reference.
+
 ## Requirements
 
 AetherTX needs a computer microphone. AetherRX has no requirements: it

@@ -126,6 +126,11 @@ and by OCR (`tesseract`), plus any `redact` boxes in the manifest. It then
 OCRs the result again and reports anything that still looks like one; look at
 every image before committing it all the same.
 
+`static/img/aethertx/` holds the moving pictures of the AetherTX Guide: an
+animated `.webp` and, under the same name, a still `.png` for the PDF and for
+readers who ask for reduced motion. Embed both on one line, as
+`aethertx-guide.md` does. `capture_screenshots.py` does not make these.
+
 `tools/docs/embed_screenshots.py` puts each shot on its `page` under its
 `anchor_heading` (`intro` is the end of the introduction) as an `<img>` sized
 to its logical width, so the HiDPI PNG stays sharp, with its alt text and

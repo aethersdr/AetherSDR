@@ -66,7 +66,14 @@ ADMONITION_OPEN_RE = re.compile(r"^:::(\w+)(?:\[(.*)\])?\s*$")
 HTML_IMG_RE = re.compile(r'^\s*<img src="([^"]+)"[^>]*?\balt="([^"]*)"[^>]*/?>\s*$')
 
 
+# An animated picture, on one line: <picture><source srcset="still.png" .../><img
+# src="moving.webp" .../></picture>. The site shows the still to readers who ask
+# for reduced motion; the PDF, which cannot move, always prints it.
+HTML_PICTURE_RE = re.compile(r'^\s*<picture><source srcset="([^"]+)"[^>]*/?>(<img src=")[^"]+(".*/?>)</picture>\s*$')
+
+
 def html_img_to_markdown(line: str) -> str:
+    line = HTML_PICTURE_RE.sub(r"\2\1\3", line)
     m = HTML_IMG_RE.match(line)
     if not m:
         return line
