@@ -13837,6 +13837,11 @@ add_executable(diversity_steering_test tests/diversity_steering_test.cpp)
 target_include_directories(diversity_steering_test PRIVATE src tests)
 target_link_libraries(diversity_steering_test PRIVATE aethercore Qt6::Core)
 add_test(NAME diversity_steering_test COMMAND diversity_steering_test)
+
+# The two antennas' IQ side by side, by the radio's time stamps (#8354).
+add_executable(diversity_iq_pair_test tests/diversity_iq_pair_test.cpp)
+target_link_libraries(diversity_iq_pair_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME diversity_iq_pair_test COMMAND diversity_iq_pair_test)
 set_tests_properties(diversity_steering_test PROPERTIES TIMEOUT 60)
 
 # What the sampler's IQ sounds like, by mode.

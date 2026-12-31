@@ -1283,6 +1283,12 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         frame.streamId = streamId;
         frame.sampleRate = rate;
         frame.producedNs = PcmFrame::clockNs();
+        // Seconds, and picoseconds within the second (TSF type 2, real time).
+        const quint32 header = qFromBigEndian<quint32>(raw);
+        if ((header & 0x00C00000u) != 0 && (header & 0x00300000u) == 0x00200000u) {
+            frame.radioTimeNs = qint64{qFromBigEndian<quint32>(raw + 16)} * 1'000'000'000
+                + static_cast<qint64>(qFromBigEndian<quint64>(raw + 20) / 1000);
+        }
         frame.samples.resize(payloadBytes / 4);
         // Flex IQ is float32le, unlike the network-order audio packets.
         for (qsizetype i = 0; i < frame.samples.size(); ++i) {
