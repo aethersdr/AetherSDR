@@ -51,8 +51,8 @@ in the samples; the difference is the offset from sample power to dBm.
 
 Readings taken while transmitting, or while the passband is not wholly inside the
 recording, are left out. The three fields are missing when there was no slice on
-the pan, or when the slice was tuned or its filter changed during the recording,
-because the average would then mix two bands.
+the pan, or when the slice was tuned, its filter changed or the pan's RF gain
+changed during the recording: the average would then mix two bands or two offsets.
 
 ## The `aethersdr` extension, version 1.0.0
 

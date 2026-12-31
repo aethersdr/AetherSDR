@@ -53,6 +53,7 @@ public slots:
     void setCenter(double centerHz);
     void setTransmitting(bool keyed);
     void addLevelReading(double dbm, double lowHz, double highHz);
+    void dropLevelReference();
 
 signals:
     void statusChanged(const AetherSDR::IqRecorderStatus& status);
@@ -75,6 +76,7 @@ private:
     QString m_hardware;
     double m_centerHz = 0.0;
     bool m_keyed = false;
+    bool m_revoked = false;
 };
 
 } // namespace AetherSDR

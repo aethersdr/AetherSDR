@@ -118,6 +118,8 @@ void IqRecorderModel::start(int channel)
     m_connections << connect(pan, &PanadapterModel::infoChanged, recorder,
         [recorder](double centerMhz) { recorder->setCenter(centerMhz * 1e6); });
     m_connections << connect(&m_radio, &RadioModel::radioTransmittingChanged, recorder, &IqRecorder::setTransmitting);
+    // RF gain moves the S-meter against the samples, dB for dB.
+    m_connections << connect(pan, &PanadapterModel::rfGainChanged, recorder, &IqRecorder::dropLevelReference);
     m_connections << source->subscribeIq(recorder, [recorder](const DaxIqFrame& frame) { recorder->receive(frame); });
 
     bindLevel();

@@ -202,8 +202,14 @@ void keepsALevelReference(const QTemporaryDir& dir)
         recorder.addLevelReading(-80.0, 7090150.0, 7093000.0);
         recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
     });
-    check(!moved.isEmpty() && !moved.contains(QStringLiteral("aethersdr:level_ref_dbm")),
-        "level: a passband that moved leaves no reference");
+    const QJsonObject dropped = record("dropped", [](IqRecorder& recorder) {
+        recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
+        recorder.dropLevelReference();
+        recorder.addLevelReading(-88.0, 7094150.0, 7097000.0);
+    });
+    check(!moved.isEmpty() && !moved.contains(QStringLiteral("aethersdr:level_ref_dbm"))
+        && !dropped.isEmpty() && !dropped.contains(QStringLiteral("aethersdr:level_ref_dbm")),
+        "level: a passband that moved or a dropped reference leaves none");
 }
 
 void endsWithItsStream(const QTemporaryDir& dir)

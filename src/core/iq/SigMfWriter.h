@@ -44,6 +44,8 @@ public:
     // only while receiving and while the recording holds the whole passband. A
     // passband that moves drops the reference: the average would mix two bands.
     void addLevelReading(double dbm, double lowHz, double highHz);
+    // The samples no longer stand in one relation to dBm for this recording.
+    void dropLevelReference();
 
     bool isOpen() const { return m_data.isOpen(); }
     bool metadataChanged() const { return m_metadataChanged; }
@@ -89,7 +91,7 @@ private:
     qint64 m_levelReadings = 0;
     qint64 m_levelLowHz = 0;
     qint64 m_levelHighHz = 0;
-    bool m_levelMoved = false;
+    bool m_levelDropped = false;
 };
 
 } // namespace AetherSDR

@@ -1733,7 +1733,7 @@ void MainWindow::wireIqRecorder()
 {
     m_iqRecorder = std::make_unique<IqRecorderModel>(m_radioModel);
     m_appletPanel->iqRecorderApplet()->setModel(m_iqRecorder.get());
-    // The applet goes away with the radio, so a disconnect is told here too.
+    // The applet may be closed or out of sight when a recording ends by itself.
     connect(m_iqRecorder.get(), &IqRecorderModel::statusMessage, this,
             [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }

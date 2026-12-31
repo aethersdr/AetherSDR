@@ -8,6 +8,7 @@
 #include <QStorageInfo>
 
 #include <chrono>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -69,6 +70,11 @@ void IqRecorder::addLevelReading(double dbm, double lowHz, double highHz)
     m_writer.addLevelReading(dbm, lowHz, highHz);
 }
 
+void IqRecorder::dropLevelReference()
+{
+    m_writer.dropLevelReference();
+}
+
 // Returns what went wrong, or nothing.
 QString IqRecorder::open(const DaxIqFrame& frame)
 {
@@ -83,6 +89,7 @@ QString IqRecorder::open(const DaxIqFrame& frame)
     m_writer.setTransmitting(m_keyed);
     m_gaps.reset();
     m_lease = frame.active;
+    m_revoked = false;
     m_status.state = IqRecorderStatus::State::Recording;
     m_status.sampleRate = frame.sampleRate;
     m_status.dataPath = m_writer.dataPath();
@@ -154,7 +161,9 @@ void IqRecorder::receive(const DaxIqFrame& frame)
 // A revoked stream delivers no packet, so its end is only seen from here.
 void IqRecorder::check()
 {
-    if (!m_lease->load(std::memory_order_acquire)) {
+    // Its owner learns the cause a moment later, so endStream() gets one more
+    // interval to say it.
+    if (!m_lease->load(std::memory_order_acquire) && std::exchange(m_revoked, true)) {
         finish(QStringLiteral("The IQ stream ended."));
         return;
     }

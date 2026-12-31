@@ -40,7 +40,16 @@ const QString kRecording = QStringLiteral(
 
 QString labelStyle(const char* token, int pixels)
 {
-    return QStringLiteral("QLabel { color: {{%1}}; font-size: %2px; }").arg(QLatin1String(token)).arg(pixels);
+    return QStringLiteral("QLabel { color: {{%1}}; background: transparent; font-size: %2px; }")
+        .arg(QLatin1String(token)).arg(pixels);
+}
+
+// The applet panel gives every QWidget a background, which would cover the ground.
+void clearBackground(QWidget* widget, const char* name)
+{
+    widget->setObjectName(QLatin1String(name));
+    ThemeManager::instance().applyStyleSheet(widget,
+        QStringLiteral("QWidget#%1 { background: transparent; }").arg(QLatin1String(name)));
 }
 
 QString clockText(double seconds)
@@ -82,6 +91,7 @@ IqRecorderApplet::IqRecorderApplet(QWidget* parent)
     root->addLayout(top);
 
     m_figures = new QWidget(body);
+    clearBackground(m_figures, "iqRecorderFigures");
     auto* figures = new QHBoxLayout(m_figures);
     figures->setContentsMargins(0, 0, 0, 0);
     m_time = new QLabel(m_figures);
@@ -111,6 +121,7 @@ IqRecorderApplet::IqRecorderApplet(QWidget* parent)
     root->addStretch(1);
 
     m_settings = new QWidget(body);
+    clearBackground(m_settings, "iqRecorderSettings");
     auto* settings = new QHBoxLayout(m_settings);
     settings->setContentsMargins(0, 0, 0, 0);
     settings->setSpacing(4);
