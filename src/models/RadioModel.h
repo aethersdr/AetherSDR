@@ -3300,6 +3300,8 @@ private:
     void commitClientTransverterProbe(const ClientTransverterSet& probe);
     void cacheClientTransverterNativeRange();
     QString clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const;
+    // Why VOX may not be turned on on this transverter; empty = admitted.
+    QString clientTransverterVoxRefusal(const ClientTransverter& t) const;
     // The record, on a backend with one receiver: the active transverter is a
     // single model-wide state.
     bool backendQualifiesForClientTransverters() const;
@@ -3307,6 +3309,71 @@ private:
     // slice does not go on showing a frequency the radio is not on.
     void showLastReportedSliceFrequency(SliceModel* slice);
     QHash<int, double> m_xvtrReportedRadioMhz;
+    // The active client transverter's Max Power in percent; 0 when none is
+    // active or it has none set.
+    int clientTransverterPowerCap() const;
+    // The cap power requests are held to: the active transverter's, or after
+    // leaving it while the radio is still keyed or on its IF, the cap that was
+    // in force when it stopped applying. 0 = none.
+    int clientTransverterHeldPowerCap() const;
+    // A power request held to that cap; unchanged when there is no cap.
+    int clientTransverterCappedPower(int percent) const;
+    // Lowers the radio's RF power to the cap on entering a capped transverter
+    // and writes the earlier value back once the cap no longer applies, the
+    // radio is unkeyed and it reports a frequency off the transverter's IF.
+    // Never raises power while keyed or on the IF, and never keys.
+    void applyClientTransverterPowerCap();
+    void writeClientTransverterPower(int percent);
+    // Keyed by anything: this client's MOX or TUNE, the radio's own PTT or
+    // key, a TX activity in flight, or a CI-V keyer message that may play.
+    bool radioMayBeKeyed() const;
+    // This client's own over is live: a TX activity it holds or a CI-V keyer
+    // message it sent that may still play.
+    bool clientOverLive() const;
+    // A reported radio frequency lies in the held transverter's IF range, or
+    // none has been reported.
+    bool radioOnHeldClientTransverterIf() const;
+    // A radio-reported power other than the one the radio confirmed for the
+    // cap is a change made at the radio: the earlier power is not restored.
+    void noteRadioPowerUnderClientTransverterCap();
+    // A radio-reported RF power above the cap during this client's own over
+    // ends that over: the key-on check cannot see a raise made after key-on.
+    void unkeyIfRadioPowerAboveCap();
+    // With VOX on, a radio-reported power above the cap turns VOX off and
+    // ends a VOX over: the radio keys VOX itself, past the key-on check.
+    void endVoxIfRadioPowerAboveCap();
+    // Logs the radio's keying and power reports, on change, while a Max
+    // Power is in force.
+    void logClientTransverterTxReport(const TransmitDelta& d);
+    // The same for the level the radio reports while this client's TUNE
+    // carrier runs (TransmitDelta::tuneCarrierPower).
+    void unkeyIfTuneCarrierAboveCap(int percent);
+    void unkeyAboveClientTransverterCap(int percent, int cap);
+    // The RF power to write back on leaving the capped transverter; -1 = none.
+    int m_xvtrRestoreRfPower{-1};
+    // The last Max Power applied; held after leaving until the radio is
+    // unkeyed and off the IF.
+    int m_xvtrAppliedCap{0};
+    // The IF range of the transverter the held cap belongs to.
+    double m_xvtrHeldIfLowMhz{0.0};
+    double m_xvtrHeldIfHighMhz{0.0};
+    // The cap no longer applies, but power stays held until the radio is
+    // unkeyed and reports a frequency off the IF.
+    bool m_xvtrHoldAfterLeave{false};
+    // The RF power the radio was last set to for the cap, and whether the
+    // radio has reported it since. -1 = none.
+    int m_xvtrLastWrittenPower{-1};
+    // The last keying and power values logged while a Max Power is in force;
+    // -1 = none logged yet.
+    int m_xvtrLoggedMox{-1};
+    int m_xvtrLoggedTune{-1};
+    int m_xvtrLoggedRfPower{-1};
+    int m_xvtrLoggedCarrier{-1};
+    bool m_xvtrWriteConfirmed{false};
+    QTimer* m_xvtrRestoreRetry{nullptr};
+    // The cap waits for the radio's first RF power report.
+    bool m_xvtrCapPending{false};
+    bool m_xvtrWritingPower{false};
 
     // Backward-compat helpers for active panadapter (Phase 1)
     QString activeWfId() const {

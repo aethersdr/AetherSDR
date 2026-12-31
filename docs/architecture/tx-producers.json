@@ -606,7 +606,9 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
-        "setProducerTransmit"
+        "requestTransmitStop",
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",
