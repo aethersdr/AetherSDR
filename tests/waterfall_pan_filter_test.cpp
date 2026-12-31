@@ -3,6 +3,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 
@@ -621,6 +622,39 @@ void pan()
     check(result[60] == 72 && result[50] == 109, "retain RF peak and remove old bin copy");
     check(filter.process(moved, 7.01, 7.138, 3, 40)[60] == 72, "pan tail");
     check(filter.process(moved, 7.01, 7.138, 4, 40) == moved, "pan tail expires");
+
+    for (int dir : {-1, 1}) {
+        // A 1.6-bin step can move a narrow carrier by just one bin.
+        const double shift = dir * 0.0016;
+        filter.process(prior, 7.0, 7.128, 10, 40);
+        QVector<float> narrow = prior;
+        narrow[60 - dir] = 109;
+        const QVector<float> small = filter.process(narrow, 7.0 + shift, 7.128 + shift, 11, 40);
+        QVector<float> expected = narrow;
+        expected[60] = 72;
+        check(small == expected, "keep a rounded RF match but remove its copy");
+        check(filter.process(narrow, 7.0 + shift, 7.128 + shift, 12, 40) == expected,
+              "preserve the carrier when the small pan stops");
+
+        // A second station starts one pan step away from the first.
+        for (double step : {12.0, 12.4}) {
+            filter.process(prior, 7.0, 7.128, 20, 40);
+            for (int n = 1; n <= 4; ++n) {
+                const double low = 7.0 + n * dir * step * 0.001;
+                QVector<float> pair = row(72);
+                pair[60 - dir * std::lround(n * step)] = 110;
+                pair[60 - dir * std::lround((n - 1) * step)] = 108;
+                const QVector<float> out = filter.process(pair, low, low + 0.128, 20 + n, 40);
+                check(n == 1 || out == pair, "recover a new station while the pan is still moving");
+            }
+        }
+    }
+
+    filter.process(prior, 7.0, 7.128, 30, 40);
+    filter.process(moved, 7.01, 7.138, 31, 40);
+    moved[60] = 72;
+    check(filter.process(moved, 7.02, 7.148, 32, 40)[50] == 72,
+          "a displaced sample alone cannot confirm another copy on the next step");
 }
 } // namespace
 

@@ -36,6 +36,7 @@ public:
         const qsizetype offset = comparable ? std::llround(shift / binWidth) : 0;
         QVector<float> result = raw;
         constexpr float kFastRowMs = 100.0f;
+        constexpr int kMaxZoomRows = 3;
         // One missing timecode breaks pan continuity. A resolution change
         // can still be verified independently from several RF landmarks.
         const bool missedRow = !m_clean.isEmpty() && timecode - m_timecode == 2u
@@ -60,7 +61,7 @@ public:
             const bool corrected = correctZoom(m_zoomReference, result, lowMhz, span, missedRow,
                                                msPerRow <= kFastRowMs);
             levelStep = corrected && m_zoomReference.rows == 0 && m_zoomReference.adjustLevel;
-            if (!corrected || msPerRow > kFastRowMs || ++m_zoomReference.rows >= 3) {
+            if (!corrected || msPerRow > kFastRowMs || ++m_zoomReference.rows >= kMaxZoomRows) {
                 m_zoomReference = {};
             }
             // The pan can advance at the new spacing before the zoom
@@ -73,7 +74,7 @@ public:
                 }
             }
         } else if (moved || (comparable && m_checkTail)) {
-            correctPeaks(raw, result, offset, moved);
+            correctPeaks(raw, result, shift / binWidth, moved);
         }
         const bool continuous = consecutive && msPerRow > 0 && msPerRow <= kFastRowMs;
         updateBlack(radioBlackRaw, msPerRow, continuous && (comparable || levelStep), levelStep);
@@ -96,21 +97,24 @@ private:
     // just that estimate, until a new one arrives or the hold expires.
     void updateBlack(float raw, float msPerRow, bool continuous, bool levelStep)
     {
+        constexpr float kEstimatePeriodMs = 320.0f;
+        constexpr float kMaxHoldMs = 400.0f;
+        constexpr float kMinRowMs = 40.0f;
+        constexpr float kBlackJumpRaw = 4.0f * 128.0f;
         if (!continuous || raw <= 0 || m_displayBlackRaw <= 0) {
             m_blackMs = 0;
         } else if (levelStep && raw != m_suspectBlackRaw) {
             // The 6700 updates the estimate about every 320 ms at both
             // 45 and 80 ms per row. Re-arm on a distinct zoom reversal.
-            m_blackMs = 320.0f;
+            m_blackMs = kEstimatePeriodMs;
             m_suspectBlackRaw = 0;
         }
         if (m_blackMs > 0) {
-            constexpr float kBlackJumpRaw = 4.0f * 128.0f;
             if (m_suspectBlackRaw == 0 && std::abs(raw - m_displayBlackRaw) >= kBlackJumpRaw) {
                 m_suspectBlackRaw = raw;
-                m_blackMs = 400.0f;
+                m_blackMs = kMaxHoldMs;
             }
-            m_blackMs -= std::max(40.0f, msPerRow);
+            m_blackMs -= std::max(kMinRowMs, msPerRow);
             if (raw == m_suspectBlackRaw) {
                 return;
             }
@@ -238,7 +242,7 @@ private:
                 // two-step level shift across the shared band, and change
                 // only the background when spacing cannot be confirmed.
                 if (fast && !missedRow && ratio == 4 && before.rows == 0 && before.adjustLevel
-                    && std::abs(excursion - 10.0f) <= 1.0f
+                    && std::abs(excursion - kFourfoldFloorStep) <= kFloorStepTolerance
                     && matchesFloorStep(zoomOut ? before.bins : bins,
                                         zoomOut ? bins : before.bins, start, count)) {
                     shiftFloor(bins, current, correction);
@@ -334,9 +338,13 @@ private:
         }
     }
 
+    static constexpr float kFourfoldFloorStep = 10.0f;
+    static constexpr float kFloorStepTolerance = 1.0f;
+
     static bool matchesFloorStep(const QVector<float>& narrow, const QVector<float>& wide,
                                  qsizetype start, qsizetype count)
     {
+        constexpr float kSectionTolerance = 1.5f;
         if (count < 128) {
             return false;
         }
@@ -346,7 +354,7 @@ private:
             const QVector<float> coarse = wide.sliced(start + first, length);
             const float floor = median(coarse);
             const float fine = median(narrow.sliced(first * 4, length * 4));
-            if (std::abs(fine - floor - 10.0f) > 1.5f
+            if (std::abs(fine - floor - kFourfoldFloorStep) > kSectionTolerance
                 || std::ranges::count_if(coarse, [floor](float v) {
                     return std::abs(v - floor) >= 1.0f;
                 }) < length / 4) {
@@ -362,6 +370,10 @@ private:
     static bool correctSlopingRise(QVector<float>& bins, float previous)
     {
         constexpr qsizetype kSections = 8;
+        constexpr float kMinRise = 16.0f;
+        constexpr float kMaxRise = 48.0f;
+        constexpr float kSectionJitter = 1.0f;
+        constexpr float kMinDrop = 2.0f;
         if (bins.size() < kSections * 32) {
             return false;
         }
@@ -370,11 +382,12 @@ private:
             const qsizetype first = j * bins.size() / kSections;
             floor[j] = median(bins.sliced(first, (j + 1) * bins.size() / kSections - first));
             const float rise = floor[j] - previous;
-            if (rise < 16.0f || rise > 48.0f || (j > 0 && floor[j] > floor[j - 1] + 1.0f)) {
+            if (rise < kMinRise || rise > kMaxRise
+                || (j > 0 && floor[j] > floor[j - 1] + kSectionJitter)) {
                 return false;
             }
         }
-        if (floor.front() - floor.back() < 2.0f) {
+        if (floor.front() - floor.back() < kMinDrop) {
             return false;
         }
         for (qsizetype i = 0; i < bins.size(); ++i) {
@@ -631,9 +644,12 @@ private:
     }
 
     void correctPeaks(const QVector<float>& raw, QVector<float>& result,
-                      qsizetype offset, bool moved) const
+                      double step, bool moved) const
     {
         const qsizetype count = raw.size();
+        const qsizetype offset = std::llround(step);
+        const qsizetype stepFloor = static_cast<qsizetype>(std::floor(step));
+        const qsizetype stepCeil = static_cast<qsizetype>(std::ceil(step));
         const float mean = std::accumulate(m_raw.cbegin(), m_raw.cend(), 0.0) / count;
         // A reversal must not treat a previously removed copy as a source.
         const QVector<float>& source = moved ? m_clean : m_raw;
@@ -680,9 +696,29 @@ private:
                     oldPeak = std::max(oldPeak, nearbyPeak(m_raw, i, 1));
                 }
             }
-            if (std::min(raw[i], oldPeak) > std::max(mean, aligned) + kPeakMargin) {
-                result[i] = aligned;
+            const float peak = std::min(raw[i], oldPeak);
+            if (peak <= std::max(mean, aligned) + kPeakMargin) {
+                continue;
             }
+            // A two-bin rounded step can move a carrier just one bin,
+            // inside the old-position window. Preserve that match at RF.
+            const qsizetype adjacent = i + (offset > 0 ? 1 : -1);
+            if (std::abs(offset) == 2 && peak <= m_clean.value(adjacent, mean) + kPeakMargin) {
+                continue;
+            }
+            // A new station one pan step away may be suppressed once.
+            // Trust its previous raw sample only on a steady drag where
+            // the other station also moved. Either RF bin can match.
+            if (moved && offset == m_previousOffset) {
+                const float station = std::max(raw.value(i - stepFloor, mean),
+                                               raw.value(i - stepCeil, mean));
+                const float prior = std::max(m_raw.value(i + stepFloor, mean),
+                                             m_raw.value(i + stepCeil, mean));
+                if (station > mean + kPeakMargin && peak <= prior + kPeakMargin) {
+                    continue;
+                }
+            }
+            result[i] = aligned;
         }
     }
 

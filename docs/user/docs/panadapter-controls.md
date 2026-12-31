@@ -34,9 +34,6 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 - **View → Single-Click to Tune** (off by default) makes a single click tune instead of a double-click.
 - Clicking an empty part of a panadapter that has no slice on it adds a new slice there.
 - Dragging a slice to the edge of the pan keeps panning the display, unless [Lock view](#lock-view) is on. While it is on, dragging the display or the frequency scale and Ctrl+scroll do nothing.
-- With a FlexRadio's native waterfall, new rows keep scrolling as you drag. If several signals still line up with the previous center, AetherSDR can shift them back to their frequencies. It also reduces misplaced copies in the display and scrollback.
-- When you zoom a FlexRadio's native waterfall, AetherSDR compares signals by frequency to reduce misplaced dots and brief changes in background brightness. If one row is missing during a fast zoom, AetherSDR only adjusts the next row when several signals confirm the change in spacing. Older rows stay blank at the edges where the radio did not capture those frequencies.
-- A fast zoom can briefly change the brightness across the whole waterfall. AetherSDR reduces these bands even on quiet frequencies. With hardware auto black, the display can keep the previous black level for a fraction of a second while the radio updates its estimate. This does not change the radio's settings.
 - When the radio's span is fixed, the − and + zoom buttons are dimmed and their tooltip says why. Ctrl+scroll, pinch-to-zoom, dragging the frequency scale and the zoom shortcuts leave the range unchanged. Dragging the spectrum or waterfall still moves the center if the radio allows it. A pane showing KiwiSDR still zooms the KiwiSDR view.
 - On a trackpad, scroll vertically to tune. Sideways swipes are ignored. If your system supports pinch-to-zoom, point at a signal in the spectrum or waterfall and pinch to change the span. The frequency under the pointer stays in place.
 - If the wheel tunes the wrong way for your mouse or trackball, turn on **Radio Setup → Appearance & Behavior → Reverse mouse-wheel tuning direction**.
@@ -116,6 +113,14 @@ Thin lines across the waterfall at clock boundaries, each labeled with its UTC t
 ### FFT/waterfall split
 
 Drag the divider between the spectrum and the waterfall to resize them. The split is remembered.
+
+### FlexRadio native waterfall
+
+During receive, AetherSDR compares nearby waterfall rows when the center frequency or zoom changes. This also applies when the radio or another client recenters the panadapter. The correction runs automatically on FlexRadio models with a native waterfall. It has been verified only on the FLEX-6700. There is no setting to turn it off.
+
+- When signals still line up with the previous center, AetherSDR can realign them and reduce extra copies in the live display and scrollback. A new signal can briefly look like a copy. If a signal seems to disappear, stop panning and check the incoming rows at that frequency.
+- During a zoom, AetherSDR reduces misplaced dots and short bands of uneven brightness. With hardware auto black, the display can keep the previous black level for a fraction of a second while the radio updates its estimate. The radio's settings stay unchanged.
+- Older rows stay blank at the edges where the radio did not capture those frequencies.
 
 ### dBm scale
 
