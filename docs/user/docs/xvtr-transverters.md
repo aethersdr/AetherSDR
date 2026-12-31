@@ -176,6 +176,12 @@ When on an XVTR band (antenna XVTA/XVTB or frequency above 54 MHz):
 
 Direct entry works above 450 MHz.
 
+On a FlexRadio, two transverters can cover the same band. When you move into
+that band by typing a frequency or recalling a memory, AetherSDR picks the one
+with the highest **RF Freq** at or below that frequency. A band button has no
+target frequency, so it uses the setup order. A transverter named exactly after
+the band is always picked first.
+
 ## Reference
 
 ### Microwave bands

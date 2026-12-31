@@ -86,7 +86,8 @@ std::pair<int, int> setupRank(const Transverter& xvtr)
 
 BandStackKeyResult resolveBandStackKey(const QString& bandName,
                                        const QVector<Transverter>& xvtrs,
-                                       ModelCapabilities caps)
+                                       ModelCapabilities caps,
+                                       std::optional<double> targetMhz)
 {
     static const QMap<QString, int> kNumericBandSlots = {
         { QStringLiteral("WWV"), 33 },
@@ -107,20 +108,29 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
         return {QString("X%1").arg(xvtr.index), {}};
     }
 
-    // No transverter is named after the band. The operator names a transverter
-    // freely on the radio ("144", "VHF"), while callers ask by the band-plan
-    // label a frequency falls in ("2m"), so fall back to the valid transverter
-    // whose RF frequency lies in that band-plan entry (#7662). A same-named
-    // transverter has already won above (#4191). With several in one entry the
-    // lowest setup order wins, then the lowest index; an entry with no order
-    // sorts last.
+    // No transverter is named after the band (the operator may call it "144"),
+    // so take a valid one whose RF lies in the band-plan entry (#7662). With
+    // several: the highest RF at or below the target, else the lowest setup
+    // order, then index; an entry with no order sorts last (#7738).
     if (const BandDef* band = bandPlanEntry(bandName)) {
+        const auto reaches = [targetMhz](const Transverter& xvtr) {
+            return targetMhz && xvtr.rfFreqMhz <= *targetMhz;
+        };
+        const auto preferred = [&reaches](const Transverter& a, const Transverter& b) {
+            if (reaches(a) != reaches(b)) {
+                return reaches(a);
+            }
+            if (reaches(a) && a.rfFreqMhz != b.rfFreqMhz) {
+                return a.rfFreqMhz > b.rfFreqMhz;
+            }
+            return setupRank(a) < setupRank(b);
+        };
         const Transverter* best = nullptr;
         for (const auto& xvtr : xvtrs) {
             if (!xvtr.isValid || xvtr.rfFreqMhz < band->lowMhz || xvtr.rfFreqMhz > band->highMhz) {
                 continue;
             }
-            if (!best || setupRank(xvtr) < setupRank(*best)) {
+            if (!best || preferred(xvtr, *best)) {
                 best = &xvtr;
             }
         }
@@ -172,7 +182,7 @@ BandTuneAdmissibility evaluateBandTune(bool usesFlexCommandPlane,
         return admitted;
     }
 
-    const auto stackKeyResult = resolveBandStackKey(bandName, xvtrs, caps);
+    const auto stackKeyResult = resolveBandStackKey(bandName, xvtrs, caps, targetMhz);
     if (stackKeyResult.isSupported()) {
         BandTuneAdmissibility admitted;
         admitted.supported = true;

@@ -234,6 +234,25 @@ void testBandStackKeysFallBackToTheTransverterInTheBand()
                           {xvtr(2, 0, "above", 148.001, 28.0)},
                           "has no Flex display pan band= mapping");
 
+    // #7738: with a target, the closest transverter at or below it answers,
+    // whatever the setup order.
+    const QVector<XvtrPolicy::Transverter> pair = {
+        xvtr(1, 0, "low", 144.0, 28.0),
+        xvtr(2, 1, "high", 145.0, 28.0),
+    };
+    const auto keyAt = [&pair](double mhz) {
+        return XvtrPolicy::resolveBandStackKey(QStringLiteral("2m"), pair, {}, mhz).key;
+    };
+    report("a target above both picks the higher transverter", keyAt(145.3) == "X2");
+    report("a target equal to an RF frequency picks it", keyAt(145.0) == "X2");
+    report("a target between them picks the lower transverter", keyAt(144.2) == "X1");
+    report("a target below both falls back to setup order", keyAt(143.9) == "X1");
+    expectBandKey("no target keeps setup order", "2m", pair, "X1");
+    expectBandTuneAdmitted("a typed tune passes its frequency to the choice",
+                           XvtrPolicy::evaluateBandTune(true, QStringLiteral("2m"), 145.3,
+                                                        0.0, 0.0, pair),
+                           QStringLiteral("X2"));
+
     // A native band never reaches the fallback.
     expectBandKey("native 2m wins over a transverter that sits in the band", "2m",
                   {xvtr(1, 1, "144", 144.0, 28.0)}, "2", {.has2Meters = true});

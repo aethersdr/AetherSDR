@@ -7979,8 +7979,8 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             m_bandSettings.setCurrentBand(memoryBand);
         } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
-            const auto stackKeyResult =
-                XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
+            const auto stackKeyResult = XvtrPolicy::resolveBandStackKey(
+                memoryBand, xvtrs, m_radioModel.capabilities(), memoryFreqMhz);
             if (stackKeyResult.isSupported()) {
                 qCDebug(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall preselecting band stack memory="
