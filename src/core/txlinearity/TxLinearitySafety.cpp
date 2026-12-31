@@ -22,6 +22,31 @@ std::string hzText(double hz)
     return std::string(buf);
 }
 
+struct Span {
+    double lowHz = 0.0;            // the tones
+    double highHz = 0.0;
+    double occupiedLowHz = 0.0;    // with their products
+    double occupiedHighHz = 0.0;
+};
+
+Span spanOf(const RunRequest& request)
+{
+    const double lo = std::min(request.tone1Hz, request.tone2Hz);
+    const double hi = std::max(request.tone1Hz, request.tone2Hz);
+    // Order N reaches ((N-1)/2) tone spacings beyond each tone.
+    const double reach = (hi - lo) * double(std::max(1, (request.maxOrder - 1) / 2));
+    return {lo, hi, lo - reach, hi + reach};
+}
+
+const AllocationRange* allocationOf(const RunRequest& request, const Span& span)
+{
+    const auto it = std::find_if(request.allocations.begin(), request.allocations.end(),
+                                 [&](const AllocationRange& r) {
+                                     return span.lowHz >= r.lowHz && span.highHz <= r.highHz;
+                                 });
+    return it == request.allocations.end() ? nullptr : &*it;
+}
+
 }  // namespace
 
 std::string abortReasonText(AbortReason reason)
@@ -66,25 +91,49 @@ bool TxLinearitySafety::setLimits(const SafetyLimits& limits, bool allowOverride
     return true;
 }
 
+std::vector<std::string> bandEdgeWarnings(const RunRequest& request)
+{
+    std::vector<std::string> out;
+    const Span span = spanOf(request);
+    const AllocationRange* const it = allocationOf(request, span);
+    if (!it) {
+        return out;
+    }
+    if (span.occupiedLowHz < it->lowHz) {
+        out.push_back(
+            "Order-" + std::to_string(request.maxOrder) + " products reach "
+            + hzText(span.occupiedLowHz) + ", below the band edge at " + hzText(it->lowHz));
+    } else if (span.occupiedLowHz - it->lowHz < kBandEdgeWarnHz) {
+        out.push_back("Occupied bandwidth comes within "
+                               + hzText(span.occupiedLowHz - it->lowHz)
+                               + " of the lower band edge");
+    }
+    if (span.occupiedHighHz > it->highHz) {
+        out.push_back(
+            "Order-" + std::to_string(request.maxOrder) + " products reach "
+            + hzText(span.occupiedHighHz) + ", above the band edge at " + hzText(it->highHz));
+    } else if (it->highHz - span.occupiedHighHz < kBandEdgeWarnHz) {
+        out.push_back("Occupied bandwidth comes within "
+                               + hzText(it->highHz - span.occupiedHighHz)
+                               + " of the upper band edge");
+    }
+    return out;
+}
+
 PreflightResult TxLinearitySafety::preflight(const RunRequest& request) const
 {
     PreflightResult out;
 
-    const double lo = std::min(request.tone1Hz, request.tone2Hz);
-    const double hi = std::max(request.tone1Hz, request.tone2Hz);
-    const double spacing = hi - lo;
-    // Occupied span including the highest odd product the test generates:
-    // order N reaches ((N-1)/2) tone spacings beyond each tone.
-    const double reach = spacing * double(std::max(1, (request.maxOrder - 1) / 2));
-    out.occupiedLowHz = lo - reach;
-    out.occupiedHighHz = hi + reach;
+    const Span span = spanOf(request);
+    out.occupiedLowHz = span.occupiedLowHz;
+    out.occupiedHighHz = span.occupiedHighHz;
 
     if (m_running) {
         out.verdict = PreflightVerdict::AlreadyRunning;
         out.message = "A measurement is already running";
         return out;
     }
-    if (spacing <= 0.0) {
+    if (span.highHz <= span.lowHz) {
         out.verdict = PreflightVerdict::InvalidToneSpacing;
         out.message = "The two test tones must be at different frequencies";
         return out;
@@ -111,39 +160,21 @@ PreflightResult TxLinearitySafety::preflight(const RunRequest& request) const
     //
     // An empty allocation list means the band plan has not loaded. Fail closed:
     // no data is not permission.
-    const auto containsTones = [&](const AllocationRange& r) {
-        return lo >= r.lowHz && hi <= r.highHz;
-    };
-    const auto it = std::find_if(request.allocations.begin(), request.allocations.end(),
-                                 containsTones);
-    if (it == request.allocations.end()) {
+    if (!allocationOf(request, span)) {
         out.verdict = PreflightVerdict::OutsideAllocation;
         out.message = request.allocations.empty()
                           ? "No band plan is loaded, so the test frequency cannot be verified"
-                          : ("Test tones at " + hzText(lo) + " to " + hzText(hi)
+                          : ("Test tones at " + hzText(span.lowHz) + " to " + hzText(span.highHz)
                              + " are outside the licensed amateur allocation");
         return out;
     }
-
-    if (out.occupiedLowHz < it->lowHz) {
-        out.warnings.push_back(
-            "Order-" + std::to_string(request.maxOrder) + " products reach "
-            + hzText(out.occupiedLowHz) + ", below the band edge at " + hzText(it->lowHz));
-    } else if (out.occupiedLowHz - it->lowHz < kBandEdgeWarnHz) {
-        out.warnings.push_back("Occupied bandwidth comes within "
-                               + hzText(out.occupiedLowHz - it->lowHz)
-                               + " of the lower band edge");
-    }
-    if (out.occupiedHighHz > it->highHz) {
-        out.warnings.push_back(
-            "Order-" + std::to_string(request.maxOrder) + " products reach "
-            + hzText(out.occupiedHighHz) + ", above the band edge at " + hzText(it->highHz));
-    } else if (it->highHz - out.occupiedHighHz < kBandEdgeWarnHz) {
-        out.warnings.push_back("Occupied bandwidth comes within "
-                               + hzText(it->highHz - out.occupiedHighHz)
-                               + " of the upper band edge");
+    if (const AbortReason unsafe = unsafeVitals(request.vitals); unsafe != AbortReason::None) {
+        out.verdict = PreflightVerdict::UnsafeVitals;
+        out.message = abortReasonText(unsafe);
+        return out;
     }
 
+    out.warnings = bandEdgeWarnings(request);
     out.verdict = PreflightVerdict::Ok;
     return out;
 }
@@ -161,6 +192,17 @@ void TxLinearitySafety::noteRunStopped()
     m_running = false;
     // Single-use confirmation. The next run asks again — see the header.
     m_dummyLoadConfirmed = false;
+}
+
+AbortReason TxLinearitySafety::unsafeVitals(const TxTelemetry& telemetry) const
+{
+    if (telemetry.paTempC.has_value() && *telemetry.paTempC > m_limits.maxPaTempC) {
+        return AbortReason::PaOverTemp;
+    }
+    if (telemetry.supplyVolts.has_value() && *telemetry.supplyVolts < m_limits.minSupplyVolts) {
+        return AbortReason::LowSupplyVoltage;
+    }
+    return AbortReason::None;
 }
 
 AbortReason TxLinearitySafety::evaluate(std::int64_t nowMs,
@@ -191,11 +233,8 @@ AbortReason TxLinearitySafety::evaluate(std::int64_t nowMs,
         && *telemetry.swr > m_limits.maxSwr) {
         return AbortReason::HighSwr;
     }
-    if (telemetry.paTempC.has_value() && *telemetry.paTempC > m_limits.maxPaTempC) {
-        return AbortReason::PaOverTemp;
-    }
-    if (telemetry.supplyVolts.has_value() && *telemetry.supplyVolts < m_limits.minSupplyVolts) {
-        return AbortReason::LowSupplyVoltage;
+    if (const AbortReason unsafe = unsafeVitals(telemetry); unsafe != AbortReason::None) {
+        return unsafe;
     }
     if ((m_needPaTemp && !telemetry.paTempC) || (m_needSupply && !telemetry.supplyVolts)) {
         return AbortReason::VitalsLost;

@@ -75,6 +75,9 @@ struct RunRequest {
     int maxOrder = 7;
     std::vector<AllocationRange> allocations;
     bool captureReady = false;
+    // The last readings. Only PA temperature and supply count before key-down;
+    // the transmit meters start after it.
+    TxTelemetry vitals;
 };
 
 enum class PreflightVerdict {
@@ -84,6 +87,7 @@ enum class PreflightVerdict {
     NoCaptureSource,
     InvalidToneSpacing,
     OutsideAllocation,
+    UnsafeVitals,        // the PA is too hot or the supply too low already
 };
 
 struct PreflightResult {
@@ -116,6 +120,10 @@ enum class AbortReason {
 };
 
 std::string abortReasonText(AbortReason reason);
+
+// Where the tones' products come close to a band edge or cross it, whether or
+// not the test may run. Empty when the tones are outside every allocation.
+std::vector<std::string> bandEdgeWarnings(const RunRequest& request);
 
 class TxLinearitySafety {
 public:
@@ -164,6 +172,8 @@ public:
     [[nodiscard]] std::int64_t transmitElapsedMs(std::int64_t nowMs) const;
 
 private:
+    [[nodiscard]] AbortReason unsafeVitals(const TxTelemetry& telemetry) const;
+
     SafetyLimits m_limits;
     bool m_dummyLoadConfirmed = false;
     bool m_running = false;

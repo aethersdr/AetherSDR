@@ -30,6 +30,7 @@ class StripMultibandPanel : public QWidget {
 
 public:
     explicit StripMultibandPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    ~StripMultibandPanel() override;
 
     // What the stage does, in one line, for its row.
     [[nodiscard]] static QString purpose();

@@ -60,8 +60,12 @@ void writeWav(const QString& name, const char* pcm, qsizetype bytes)
 {
     // Overwritten on each recording.  Purely for offline inspection; playback
     // uses the in-memory buffer.
-    QFile f(QDir::temp().filePath(name));
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    // The folder is shared with other users: a new file, for its owner only.
+    const QString path = QDir::temp().filePath(name);
+    QFile::remove(path);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return;
     f.write(makeWavHeader(static_cast<quint32>(bytes)));
     f.write(pcm, bytes);
 }

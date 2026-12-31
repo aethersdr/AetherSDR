@@ -328,6 +328,12 @@ StripMultibandPanel::StripMultibandPanel(AudioEngine* engine, QWidget* parent)
     }
 }
 
+StripMultibandPanel::~StripMultibandPanel()
+{
+    // Its last word, as it hides, would come to a panel that is half gone.
+    disconnect(m_view, nullptr, this, nullptr);
+}
+
 void StripMultibandPanel::showForTx()
 {
     syncControlsFromEngine();

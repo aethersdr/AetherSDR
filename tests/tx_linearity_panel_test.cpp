@@ -98,6 +98,15 @@ int main(int argc, char** argv)
     save(page, "live-page");
     save(applet, "live-applet");
     check(report->isEnabled() && clear->isEnabled(), "live figures can be reported and cleared");
+    r.key(false);
+    r.bandPlan.setSegmentsForTest({{14.0, 14.116, {}, {}, {}}});
+    emit r.bandPlan.planChanged();
+    check(run->isEnabled() && run->toolTip().contains(QLatin1String("band edge"))
+              && run->accessibleDescription() == run->toolTip(), "near the band edge the test button says so");
+    r.bandPlan.setSegmentsForTest({{14.0, 14.35, {}, {}, {}}});
+    emit r.bandPlan.planChanged();
+    check(!run->toolTip().contains(QLatin1String("band edge")), "and no longer than it is so");
+    r.key(true);
     // The figures, in the report behind its button.
     find<QPushButton>(page, "txLinearityReportButton")->click();
     const auto reports = [] {
@@ -382,6 +391,21 @@ int main(int argc, char** argv)
     check(r.model.active(), "one view left");
     applet.hide();
     check(!r.model.active() && !r.model.recordingRun(), "none left: nothing runs, and nothing records");
+    {
+        // The main window lets the model go first, with a page still open.
+        TxLinearityPanel late(TxLinearityPanel::Layout::Page);
+        {
+            RadioModel radio;
+            TxLinearityModel gone(radio);
+            late.setModel(&gone);
+            late.show();
+            QCoreApplication::processEvents();
+            check(gone.active(), "a page is open");
+        }
+        QCoreApplication::processEvents();
+        late.hide();
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     std::printf("%s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
 }

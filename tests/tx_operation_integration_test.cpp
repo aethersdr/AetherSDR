@@ -3351,6 +3351,23 @@ void voiceTailYieldsToEveryStop()
         delta.mode = QStringLiteral("CW");
         f.radio.slice(0)->applyChanges(delta);
     });
+    // Reported by the radio, as another client or its front panel moves it.
+    stops("a retune within the band", [](TailFixture& f) {
+        SliceDelta delta;
+        delta.frequency = f.radio.slice(0)->frequency() + 0.005;
+        f.radio.slice(0)->applyChanges(delta);
+    });
+    stops("another transmit antenna", [](TailFixture& f) {
+        SliceDelta delta;
+        delta.txAntenna = QStringLiteral("ANT2");
+        f.radio.slice(0)->applyChanges(delta);
+    });
+    stops("XIT", [](TailFixture& f) {
+        SliceDelta delta;
+        delta.xitOn = true;
+        delta.xitFreq = 500;
+        f.radio.slice(0)->applyChanges(delta);
+    });
     stops("a band change", [](TailFixture& f) {
         SliceDelta delta;
         delta.frequency = 7.150;

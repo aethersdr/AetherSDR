@@ -112,6 +112,8 @@ public:
     // Runs preflight itself and refuses if it does not pass — a caller cannot
     // skip the interlocks by not calling preflight().
     bool startRun(const RunRequest& request, const RunConfig& config);
+    // While a run is being admitted this withdraws it: startRun() then keys
+    // nothing, or releases once what the radio had already accepted.
     void stopRun(AbortReason reason = AbortReason::OperatorStop);
 
     // The radio left transmit, or somebody else ended the tune.
@@ -138,6 +140,7 @@ signals:
 private:
     void tick();
     void releaseKey();
+    void stopSource();
     void teardown();
 
     ITxCaptureSource* m_source = nullptr;
@@ -148,6 +151,8 @@ private:
     RunConfig m_config;
 
     bool m_running = false;
+    bool m_admitting = false;   // inside startRun(), before the run exists
+    bool m_withdrawn = false;   // and stopped there
     bool m_keyed = false;
     bool m_gateOpened = false;
     bool m_measured = false;   // this run has a valid result

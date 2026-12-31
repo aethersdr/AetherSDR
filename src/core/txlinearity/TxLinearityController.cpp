@@ -143,8 +143,11 @@ void TxLinearityController::noteTransmitEnded()
 
 void TxLinearityController::setCaptureSource(ITxCaptureSource* source)
 {
-    if (m_running) {
+    if (m_running || m_admitting) {
         stopRun(AbortReason::OperatorStop);
+    }
+    if (m_admitting) {
+        stopSource();   // the caller may free it as soon as this returns
     }
     m_source = source;
 }
@@ -153,11 +156,17 @@ PreflightResult TxLinearityController::preflight(const RunRequest& request) cons
 {
     RunRequest req = request;
     req.captureReady = req.captureReady && (m_source != nullptr);
+    if (m_telemetry) {
+        req.vitals = m_telemetry().telemetry;
+    }
     return m_safety.preflight(req);
 }
 
 bool TxLinearityController::startRun(const RunRequest& request, const RunConfig& config)
 {
+    if (m_admitting) {
+        return false;
+    }
     // Preflight is run HERE, not merely offered to the caller, so there is no
     // code path that transmits without it.
     const PreflightResult pre = preflight(request);
@@ -226,9 +235,17 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
                                   Qt::QueuedConnection);
     });
 
-    if (!m_source->start(config.capture)) {
+    // From here to the end of the key request the radio's answers may come in,
+    // and close the view or drop the capture. stopRun() then only notes it.
+    m_admitting = true;
+    m_withdrawn = false;
+    const bool capturing = m_source->start(config.capture);
+    if (!capturing || m_withdrawn) {
+        m_admitting = false;
         teardown();
-        emit refused(QStringLiteral("The TX capture stream could not be started"), {});
+        if (!capturing) {
+            emit refused(QStringLiteral("The TX capture stream could not be started"), {});
+        }
         return false;
     }
 
@@ -237,13 +254,19 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
     // Key LAST, once every non-transmitting prerequisite has succeeded. A
     // failure after this point unkeys; a failure before it never keyed.
     const KeyResult key = m_keyRequest(true);
+    m_admitting = false;
+    m_keyed = key.accepted;
+    if (m_withdrawn) {
+        releaseKey();
+        teardown();
+        return false;
+    }
     if (!key.accepted) {
         teardown();
         emit refused(key.reason.isEmpty() ? QStringLiteral("The radio refused to transmit")
                                           : key.reason, {});
         return false;
     }
-    m_keyed = true;
     m_keyedAtMs = nowMs();
     m_gateOpened = false;
     m_measured = false;
@@ -264,6 +287,10 @@ bool TxLinearityController::startRun(const RunRequest& request, const RunConfig&
 
 void TxLinearityController::stopRun(AbortReason reason)
 {
+    if (m_admitting) {
+        m_withdrawn = true;
+        return;
+    }
     if (!m_running && !m_keyed) {
         return;
     }
@@ -303,7 +330,7 @@ void TxLinearityController::releaseKey()
     }
 }
 
-void TxLinearityController::teardown()
+void TxLinearityController::stopSource()
 {
     if (m_source != nullptr) {
         // Clear the callbacks before stopping so a frame already in flight
@@ -312,6 +339,11 @@ void TxLinearityController::teardown()
         m_source->setErrorCallback(nullptr);
         m_source->stop();
     }
+}
+
+void TxLinearityController::teardown()
+{
+    stopSource();
     if (m_analysisThread.isRunning()) {
         m_analysisThread.quit();
         m_analysisThread.wait();

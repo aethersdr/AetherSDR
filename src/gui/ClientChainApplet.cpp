@@ -385,7 +385,10 @@ void ClientChainApplet::applyRecordButtonStyle()
         style += m_monRecPulseDim ? kMonRecActiveDim : kMonRecActiveBright;
         style += " }";
     } else if (m_monWaiting) {
-        style += "QPushButton { color: #f2c14e; background: rgba(242,193,78,40); }";
+        const QColor gold =
+            ThemeManager::instance().color(this, QStringLiteral("color.meter.gainReductionText"));
+        style += QStringLiteral("QPushButton { color: %1; background: rgba(%2,%3,%4,40); }")
+                     .arg(gold.name()).arg(gold.red()).arg(gold.green()).arg(gold.blue());
     } else {
         style += kMonRecIdle;
     }

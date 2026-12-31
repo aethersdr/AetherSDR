@@ -373,6 +373,7 @@ TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::
         if (d.latest && d.latest->measurement.valid) {
             now.tones = d.latest->measurement;
             now.limits = d.latest->limits;
+            now.bandEdge = d.latest->bandEdge;
         }
         out.sides << side(QString(), tr("Now"), &now, false);
         out.sides.first().when = now.empty() ? tr("Nothing measured yet") : tr("The last measurement");
@@ -387,6 +388,12 @@ TxLinearityReport txLinearityReport(const TxLinearityModel& model, const txlin::
     for (const auto& [run, name] : {std::pair{a, tr("Run A")}, {b, tr("Run B")}}) {
         if (run && run->setupChanged) {
             out.notes << tr("%1: settings changed while it was recorded").arg(name);
+        }
+    }
+    for (const auto& [run, name] : {std::pair{a, tr("Run A")}, {b, tr("Run B")},
+                                    {static_cast<const Run*>(&now), tr("Two-tone test")}}) {
+        for (const QString& warning : run && run->hasTones() ? run->bandEdge : QStringList()) {
+            out.notes << tr("%1: %2").arg(name, warning);
         }
     }
     if ((a && a->hasTones()) || (b && b->hasTones()) || now.hasTones()) {

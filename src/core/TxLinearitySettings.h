@@ -5,14 +5,16 @@
 
 namespace AetherSDR {
 
+class RadioSettingsScope;
+
 // Configuration of the linearity check: one JSON object under a single root key
 // ("TxLinearity"), read and written as a unit.
 //
 // Shape:
 //   {"daxChannel":int, "averages":int, "timeoutSec":int, "window":string,
-//    "maxOrder":int, "powerSource":string, "owedTuneMode":{serial:string}, "owedReceiver":{serial:object}}
-// The last two are there only while something is owed; see owedTuneMode() and
-// owedReceiver().
+//    "maxOrder":int, "powerSource":string}
+// What is owed to one radio is in that radio's own "TxLinearity" document of
+// the radio_settings store; see owedTuneMode() and owedReceiver().
 //
 // There is no legacy-flat-key migration here because this feature has never
 // shipped: the object is the only shape its settings have ever had.
@@ -50,14 +52,14 @@ struct TxLinearitySettings {
     // The tune generator setting a two-tone test replaced on one radio, kept
     // until that radio has it back, so that a crash or a dropped connection
     // cannot leave the operator's TUNE button sending two tones.
-    // Empty: nothing is owed.
-    static QString owedTuneMode(const QString& serial);
-    static void setOwedTuneMode(const QString& serial, const QString& mode);
+    // Empty: nothing is owed. A write that fails is logged and returns false.
+    static QString owedTuneMode(const RadioSettingsScope& radio);
+    static bool setOwedTuneMode(const RadioSettingsScope& radio, const QString& mode);
 
     // The same for the operator's receiver while it listens to the sampler: its
     // antenna, full duplex and mutes, as TxLinearityModel wrote them.
-    static QJsonObject owedReceiver(const QString& serial);
-    static void setOwedReceiver(const QString& serial, const QJsonObject& receiver);
+    static QJsonObject owedReceiver(const RadioSettingsScope& radio);
+    static bool setOwedReceiver(const RadioSettingsScope& radio, const QJsonObject& receiver);
 
     static QString rootKey();   // "TxLinearity"
 };

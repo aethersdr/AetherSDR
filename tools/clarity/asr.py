@@ -26,7 +26,7 @@ class W2V:
     def __init__(s, name='facebook/wav2vec2-base-960h'):
         s.m = Wav2Vec2ForCTC.from_pretrained(name).eval().requires_grad_(False); s.v = Wav2Vec2Processor.from_pretrained(name).tokenizer.get_vocab()
     def loss(s, w, txt):
-        w = (w-w.mean(1, keepdim=True))/(w.std(1, keepdim=True)+1e-5); 
+        w = (w-w.mean(1, keepdim=True))/(w.std(1, keepdim=True)+1e-5);
         f = lambda v: s.m(v).logits
         with half(w): o = torch.cat([torch.utils.checkpoint.checkpoint(f, v, use_reentrant=False) if w.requires_grad else f(v) for v in w.split(s.chunk)])
         lp = F.log_softmax(o.float(), -1).transpose(0, 1)

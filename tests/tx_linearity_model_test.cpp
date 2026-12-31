@@ -214,7 +214,7 @@ void anotherInput()
         }
         return false;
     };
-    const auto stored = [&] { return TxLinearitySettings::owedReceiver(r.radio.serial()); };
+    const auto stored = [&] { return TxLinearitySettings::owedReceiver(r.radio.settingsScope()); };
     SliceModel* slice = r.radio.txSlice();
     const auto back = [&](const char* what) {
         const bool asked = sent(QStringLiteral("rxant=ANT1")) && duplexAnswered(false) && !slice->audioMute();
@@ -407,7 +407,7 @@ void anotherInput()
     slice->setAudioMute(false);
 
     // A crash while it was borrowed: the next start finds the debt on disk.
-    TxLinearitySettings::setOwedReceiver(r.radio.serial(), {{"pan", r.pan}, {"input", "ANT1"}, {"antenna", "ANT2"},
+    TxLinearitySettings::setOwedReceiver(r.radio.settingsScope(), {{"pan", r.pan}, {"input", "ANT1"}, {"antenna", "ANT2"},
         {"fullDuplex", true}, {"muted", QJsonArray{}}});
     {
         TxLinearityReplay next(true, true);
@@ -526,7 +526,7 @@ void tuneModeIsTheOperators()
 
 const QString kSingle = QStringLiteral("single_tone");
 const QString kTwo = QStringLiteral("two_tone");
-QString owed(const TxLinearityReplay& r) { return TxLinearitySettings::owedTuneMode(r.radio.serial()); }
+QString owed(const TxLinearityReplay& r) { return TxLinearitySettings::owedTuneMode(r.radio.settingsScope()); }
 // The desktop's own TUNE button, as TxApplet presses it.
 void pressTune(TxLinearityReplay& r, bool on)
 {
@@ -566,10 +566,10 @@ void tuneModeComesBack()
     {
         Shown r;   // a crash: the next run of the app finds the debt on disk
         r.dropConnection();
-        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), kSingle);
+        TxLinearitySettings::setOwedTuneMode(r.radio.settingsScope(), kSingle);
         r.reconnect();
         check(r.radioTuneMode == kSingle && !r.wire.isEmpty() && r.wire.value(0) == kSingle, "a debt left by a crash is paid at once");
-        TxLinearitySettings::setOwedTuneMode(r.radio.serial(), {});
+        TxLinearitySettings::setOwedTuneMode(r.radio.settingsScope(), {});
         Shown late;   // TUNE is pressed before the radio has reported anything
         late.echoTuneMode = false;
         late.ready();
@@ -677,6 +677,93 @@ void stopInReach()
     TxController remote(&s.radio);
     remote.capture(TxController::Activity::Tune).stop();
     check(s.model.diagnostic().state == State::Running, "another producer's stop releases only its own");
+}
+
+// The radio's answers come in while the key is still being asked for.
+void withdrawnWhileKeying()
+{
+    for (const bool last : {true, false}) {
+        Shown r;
+        QObject other;
+        if (!last) { r.model.setViewVisible(&other, true); }
+        r.ready();
+        const auto c = QObject::connect(&r.radio.transmitModel(), &TransmitModel::tuneChanged, &r.radio, [&r](bool on) {
+            if (on) { r.model.setViewVisible(&r.view, false); }
+        });
+        const bool started = r.model.startTwoToneTest(&r.view);
+        QObject::disconnect(c);
+        QCoreApplication::sendPostedEvents();
+        check(!started && r.model.diagnostic().state != State::Running,
+              last ? "the last view closes inside the key request: no test" : "so does the one with the Stop button");
+        std::printf("[INFO] keying: %s\n", qPrintable(r.txCommands.join(QStringLiteral(", "))));
+        check(r.txCommands == QStringList({"transmit tune 1", "transmit tune 0"}) && !r.radio.transmitModel().isTuning(),
+              "  and what was keyed is released, once");
+        if (last) { r.radio.daxIqModel().handleStreamRemoved(0x120); }
+        r.clear();
+        r.model.setViewVisible(&r.view, true);
+        r.txCommands.clear();
+        if (last && !r.answerStream(0x130)) {
+            check(false, "  and the feedback comes back");
+            continue;
+        }
+        r.play(TxLinearityReplay::noise(0.3));
+        check(r.model.startTwoToneTest(&r.view), "  and the next test runs");
+        r.model.stopTwoToneTest();
+        r.model.setViewVisible(&other, false);
+    }
+    // The controller alone: whatever its owner does in there.
+    for (const bool drop : {true, false}) {
+        qint64 now = 0;
+        QStringList keys;
+        auto capture = std::make_unique<txlin::IqStreamCapture>(1.0, "test");
+        txlin::TxLinearityController controller;
+        controller.setStepped([&now] { return now; });
+        controller.setCaptureSource(capture.get());
+        controller.setTelemetryProvider([] { return txlin::TxLinearityController::TelemetrySnapshot{}; });
+        controller.setKeyRequest([&](bool on) {
+            keys << (on ? QStringLiteral("on") : QStringLiteral("off"));
+            if (on && drop) {
+                controller.setCaptureSource(nullptr);
+                capture.reset();
+            } else if (on) {
+                controller.stopRun();
+            }
+            return txlin::TxLinearityController::KeyResult{true, {}};
+        });
+        controller.safety().confirmDummyLoad();
+        txlin::RunRequest request;
+        request.tone1Hz = 14.1e6;
+        request.tone2Hz = 14.101e6;
+        request.captureReady = true;
+        request.allocations = {{14.0e6, 14.35e6}};
+        check(!controller.startRun(request, {}) && !controller.running() && keys == QStringList({"on", "off"}),
+              drop ? "the capture goes away inside the key request: released once" : "a stop inside it: released once");
+    }
+}
+
+void bandEdge()
+{
+    Shown r;
+    r.bandPlan.setSegmentsForTest({{14.0, 14.120, {}, {}, {}}});
+    r.ready();
+    check(r.model.diagnostic().bandEdge.isEmpty(), "2.5 kHz inside the band: nothing to say");
+    r.status(QStringLiteral("slice 0"), {{"RF_frequency", "14.115"}});
+    const QStringList near = r.model.diagnostic().bandEdge;
+    check(r.model.diagnostic().state == State::Ready && near.size() == 1 && r.txCommands.isEmpty(),
+          "its products would cross the edge: it says so before the test");
+    r.model.startTwoToneTest();
+    r.play(tones(3.0, kPa));
+    check(r.model.diagnostic().bandEdge == near, "and during it");
+    r.model.stopTwoToneTest();
+    r.status(QStringLiteral("slice 0"), {{"RF_frequency", "14.112"}});
+    check(r.model.diagnostic().bandEdge.isEmpty(), "away from the edge it is gone");
+    check(r.model.diagnostic().latest && r.model.diagnostic().latest->bandEdge == near, "and stays with the result");
+    r.status(QStringLiteral("slice 0"), {{"xit_on", "1"}, {"xit_freq", "3000"}});
+    check(r.model.diagnostic().bandEdge.size() == 1, "XIT counts");
+    r.status(QStringLiteral("slice 0"), {{"xit_on", "0"}});
+    r.bandPlan.setSegmentsForTest({{14.0, 14.116, {}, {}, {}}});
+    emit r.bandPlan.planChanged();
+    check(r.model.diagnostic().bandEdge.size() == 1, "and so does another band plan");
 }
 
 void iqRateComesBack()
@@ -874,6 +961,15 @@ void aborts()
         Shown r;
         say("a sagging supply ends the test", abortedBy(r, 5.0, carrierless, vital(r, "+13.8A", "Volts", 10 * 256)), "supply");
     }
+    for (const bool pa : {true, false}) {
+        // Known before the click: nothing is keyed at all.
+        Shown r;
+        r.ready();
+        (pa ? vital(r, "PATEMP", "degC", 80 * 64) : vital(r, "+13.8A", "Volts", 10 * 256))(0);
+        const bool started = r.model.startTwoToneTest();
+        check(!started && r.txCommands.isEmpty() && r.wire.isEmpty(), pa ? "a hot PA: no key request" : "a low supply: no key request");
+        say("  and why", r.model.diagnostic().reason, pa ? "PA too hot" : "supply");
+    }
     {
         // As a FLEX-8600 sends them: up to 2.4 s apart.
         Shown r;
@@ -914,8 +1010,8 @@ void aborts()
         PanControlFixture bare;
         bool keyed = false;
         {
-            txlin::TxLinearityController controller;
             txlin::IqStreamCapture capture(1.0, "test");
+            txlin::TxLinearityController controller;
             controller.setCaptureSource(&capture);
             controller.setKeyRequest([&keyed](bool on) { keyed = on; return txlin::TxLinearityController::KeyResult{true, {}}; });
             controller.setTelemetryProvider([] { return txlin::TxLinearityController::TelemetrySnapshot{}; });
@@ -1077,6 +1173,8 @@ int main(int argc, char** argv)
     outputPower();
     changesDuringATest();
     stopInReach();
+    withdrawnWhileKeying();
+    bandEdge();
     iqRateComesBack();
     packetGap();
     knownDistortion();

@@ -521,7 +521,7 @@ double ssbEnvelopePeak(const std::vector<float>& audio, std::size_t skip, double
         const double sinc = k == 0 ? half / M_PI : std::sin(half * k) / (M_PI * k);
         const double phase = 2.0 * M_PI * n / (kTaps - 1);
         const double window = 0.42 - 0.5 * std::cos(phase) + 0.08 * std::cos(2.0 * phase);
-        taps[n] = std::polar(2.0 * sinc * window, center * k);
+        taps[n] = 2.0 * sinc * window * std::polar(1.0, center * k);
     }
     double peak = 0.0;
     for (std::size_t i = skip + kTaps; i < audio.size(); ++i) {

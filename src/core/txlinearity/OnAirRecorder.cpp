@@ -104,7 +104,9 @@ void OnAirRecorder::configure(const Signal& signal, int rate)
         const double t = double(i) - double(kChannelTaps - 1) / 2.0;
         const double v = width / kRate * sinc(width / kRate * t) * blackman(i, kChannelTaps);
         // Reversed, so that it runs along the window.
-        m_channel[kChannelTaps - 1 - i] = std::complex<float>(std::polar(v, 2.0 * kPi * center / kRate * t));
+        // The side lobes are negative, which std::polar() takes for no magnitude.
+        m_channel[kChannelTaps - 1 - i] =
+            std::complex<float>(v * std::polar(1.0, 2.0 * kPi * center / kRate * t));
     }
 }
 

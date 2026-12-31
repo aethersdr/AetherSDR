@@ -1,5 +1,5 @@
 """Clips of 5 to 30 words, up to 30 a speaker and shard, from LibriSpeech train-clean-100: data/hf3 under CLARITY_WORK."""
-import io, os, sys, urllib.request, pyarrow.parquet as pq
+import io, os, re, sys, urllib.request, pyarrow.parquet as pq
 from concurrent.futures import ThreadPoolExecutor
 B='https://huggingface.co/datasets/openslr/librispeech_asr/resolve/refs%2Fconvert%2Fparquet/'; O=os.environ.get('CLARITY_WORK', '.')+'/data/hf3/'; os.makedirs(O, exist_ok=True)
 class R(io.RawIOBase):
@@ -25,6 +25,7 @@ def job(p):
             t=f.read_row_group(i,columns=['audio','text','speaker_id','id']).to_pylist(); n=0
             for r in t:
                 w=r['text'].split(); b=r['audio']['bytes']
+                if not re.fullmatch(r'\d+-\d+-\d+',r['id'],re.ASCII): continue   # it becomes a file name
                 if 5<=len(w)<=30 and cnt.get(r['speaker_id'],0)<30 and len(b)<260000: open(O+r['id']+'.flac','wb').write(b); out.append(r['id']+' '+r['text']); cnt[r['speaker_id']]=cnt.get(r['speaker_id'],0)+1
     except Exception as e: print('FAIL',p,repr(e)[:150],flush=True)
     return out

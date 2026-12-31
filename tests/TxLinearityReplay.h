@@ -71,6 +71,8 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     bool packetsLost = false;                       // before the next one fed
     std::size_t received = 0;                       // floats the model side has seen
     AetherSDR::BandPlanManager bandPlan;
+    // What is owed to a radio is stored under its serial number.
+    const bool identified = (AetherSDR::TxOperationIntegrationTestAccess::serial(radio, QStringLiteral("0000-1111-2222-3333")), true);
     AetherSDR::TxLinearityModel model{radio};
 
     // `stepped` false: the real threads and timers, in real time.

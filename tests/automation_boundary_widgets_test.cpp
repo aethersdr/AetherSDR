@@ -556,6 +556,10 @@ int main(int argc, char** argv)
           "setValue sets a knob of our own and echoes its value", reply);
     reply = send(R"({"cmd":"invoke","target":"Test knob","action":"setValue","value":"loud"})");
     check(!ok(reply) && knob.value == -2.5, "a word is no value for a knob", reply);
+    // A gauge has a value too, but nobody sets it.
+    knob.setFocusPolicy(Qt::NoFocus);
+    reply = send(R"({"cmd":"invoke","target":"Test knob","action":"setValue","value":"4"})");
+    check(!ok(reply) && knob.value == -2.5, "what the keyboard cannot reach is not set", reply);
 
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;

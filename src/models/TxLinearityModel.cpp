@@ -120,9 +120,8 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     m_controller.setKeyRequest([this](bool on) { return key(on); });
     m_controller.setTelemetryProvider([this] { return telemetry(); });
     connect(&m_controller, &txlin::TxLinearityController::refused, this,
-            [this](const QString& message, const QStringList& warnings) {
+            [this](const QString& message) {
                 m_refusal = message;
-                m_diagnostic.warnings = warnings;
                 updateDiagnostic();
             });
     connect(&m_controller, &txlin::TxLinearityController::aborted, this,
@@ -236,8 +235,8 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
         }
         startFeedbackByItself();
     });
-    connect(&m_radio, &RadioModel::sliceAdded, this, &TxLinearityModel::watchMute);
-    for (SliceModel* slice : m_radio.slices()) { watchMute(slice); }
+    connect(&m_radio, &RadioModel::sliceAdded, this, &TxLinearityModel::watchSlice);
+    for (SliceModel* slice : m_radio.slices()) { watchSlice(slice); }
     connect(&m_radio, &RadioModel::capabilitiesChanged, this, &TxLinearityModel::refresh);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
@@ -354,6 +353,7 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
         }
     }
     updateActivity();
+    updateDiagnostic();   // the slice may have moved while nobody looked
 }
 
 void TxLinearityModel::refresh()
@@ -816,6 +816,31 @@ void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input
     }
 }
 
+void TxLinearityModel::watchSlice(SliceModel* slice)
+{
+    watchMute(slice);
+    // What the test would transmit; a running one has its own watch.
+    const auto moved = [this] {
+        if (active() && !m_controller.running()) { updateDiagnostic(); }
+    };
+    connect(slice, &SliceModel::frequencyChanged, this, moved);
+    connect(slice, &SliceModel::modeChanged, this, moved);
+    connect(slice, &SliceModel::xitChanged, this, moved);
+    connect(slice, &SliceModel::txSliceChanged, this, moved);
+}
+
+void TxLinearityModel::setBandPlan(const BandPlanManager* bandPlan)
+{
+    if (m_bandPlan) {
+        disconnect(m_bandPlan, nullptr, this, nullptr);
+    }
+    m_bandPlan = bandPlan;
+    if (m_bandPlan) {
+        connect(m_bandPlan, &BandPlanManager::planChanged, this, &TxLinearityModel::updateDiagnostic);
+    }
+    updateDiagnostic();
+}
+
 // In full duplex every receiver that is not muted plays the operator's own
 // voice, so none may join in: not a new one, nor one that is unmuted.
 void TxLinearityModel::watchMute(SliceModel* slice)
@@ -878,7 +903,7 @@ void TxLinearityModel::storeOwedReceiver()
                 {QStringLiteral("fullDuplex"), m_borrowed->fullDuplex}, {QStringLiteral("muted"), muted}};
     }
     m_owedReceiverSerial = m_radio.serial();
-    TxLinearitySettings::setOwedReceiver(m_radio.serial(), owed);
+    TxLinearitySettings::setOwedReceiver(m_radio.settingsScope(), owed);
 }
 
 void TxLinearityModel::loadOwedReceiver()
@@ -887,7 +912,7 @@ void TxLinearityModel::loadOwedReceiver()
         || m_borrowed || !m_askedAntenna.isEmpty()) {
         return;
     }
-    const QJsonObject owed = TxLinearitySettings::owedReceiver(m_radio.serial());
+    const QJsonObject owed = TxLinearitySettings::owedReceiver(m_radio.settingsScope());
     if (owed.isEmpty()) {
         m_owedReceiverSerial = m_radio.serial();
         return;
@@ -1270,6 +1295,31 @@ QString TxLinearityModel::testUnavailable() const
     return {};
 }
 
+txlin::RunRequest TxLinearityModel::testRequest(int maxOrder) const
+{
+    txlin::RunRequest request;
+    toneFrequencies(request.tone1Hz, request.tone2Hz);
+    request.maxOrder = maxOrder;
+    request.captureReady = true;
+    if (m_bandPlan) {
+        const double centerMhz = 0.5e-6 * (request.tone1Hz + request.tone2Hz);
+        for (const BandPlanManager::Region& region :
+             m_bandPlan->contiguousRegionsForBand(centerMhz - 2.0, centerMhz + 2.0)) {
+            request.allocations.push_back({region.lowMhz * 1e6, region.highMhz * 1e6});
+        }
+    }
+    return request;
+}
+
+QStringList TxLinearityModel::bandWarnings(const txlin::RunRequest& request)
+{
+    QStringList out;
+    for (const std::string& warning : txlin::bandEdgeWarnings(request)) {
+        out << QString::fromStdString(warning);
+    }
+    return out;
+}
+
 bool TxLinearityModel::toneFrequencies(double& lowHz, double& highHz) const
 {
     const SliceModel* slice = m_radio.txSlice();
@@ -1334,7 +1384,6 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     }
     m_refusal.clear();
     m_radioRefusal.clear();
-    m_diagnostic.warnings.clear();
     const auto refuse = [this](const QString& why) {
         m_refusal = why;
         updateDiagnostic();
@@ -1357,17 +1406,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     }
 
     const TxLinearitySettings settings = TxLinearitySettings::load();
-    txlin::RunRequest request;
-    toneFrequencies(request.tone1Hz, request.tone2Hz);
-    request.maxOrder = settings.maxOrder;
-    request.captureReady = true;
-    if (m_bandPlan) {
-        const double centerMhz = 0.5e-6 * (request.tone1Hz + request.tone2Hz);
-        for (const BandPlanManager::Region& region :
-             m_bandPlan->contiguousRegionsForBand(centerMhz - 2.0, centerMhz + 2.0)) {
-            request.allocations.push_back({region.lowMhz * 1e6, region.highMhz * 1e6});
-        }
-    }
+    const txlin::RunRequest request = testRequest(settings.maxOrder);
 
     txlin::TxLinearityController::RunConfig config;
     config.capture.sampleRateHz = m_feedback.sampleRateHz;
@@ -1394,12 +1433,16 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
     m_diagnostic.measured = false;
     m_runContext = testContext();
     watchTestContext();
+    m_runBandEdge = bandWarnings(request);
+    m_runView = view;   // keying lets the radio's answers in, and the view may close
     m_controller.safety().confirmDummyLoad();   // the click, for this one run
     if (!m_controller.startRun(request, config)) {
         m_controller.safety().clearDummyLoadConfirmation();
+        m_runView = nullptr;
+        m_runContext.reset();
+        updateDiagnostic();
         return false;
     }
-    m_runView = view;
     checkTestContext();   // keying lets the radio's answers in
     if (!m_controller.running()) {
         return false;
@@ -1423,7 +1466,7 @@ void TxLinearityModel::loadOwedTuneMode()
         return;
     }
     m_owedSerial = m_radio.serial();
-    m_owedTuneMode = TxLinearitySettings::owedTuneMode(*m_owedSerial);
+    m_owedTuneMode = TxLinearitySettings::owedTuneMode(m_radio.settingsScope());
     m_tuneModeGivenBack = false;
     m_twoToneAnswered = false;
     m_twoToneReported = m_radio.transmitModel().tuneMode() == kTwoTone;
@@ -1439,7 +1482,7 @@ void TxLinearityModel::setOwedTuneMode(const QString& mode)
     m_tuneModeGivenBack = false;
     m_twoToneAnswered = false;
     m_twoToneReported = false;
-    TxLinearitySettings::setOwedTuneMode(m_radio.serial(), mode);
+    TxLinearitySettings::setOwedTuneMode(m_radio.settingsScope(), mode);
 }
 
 void TxLinearityModel::giveTuneModeBack()
@@ -1550,6 +1593,7 @@ void TxLinearityModel::onResult(const txlin::LinearityResult& result)
     entry.correction = correctionState();
     entry.conditions = m_runConditions;
     entry.measuredAtMs = epochMs();
+    entry.bandEdge = m_runBandEdge;
     if (!sameCorrection(entry.correction, m_runCorrection)) {
         entry.correction.applied = false;
         entry.correction.text = tr("Changed during the test");
@@ -1570,6 +1614,7 @@ void TxLinearityModel::onResult(const txlin::LinearityResult& result)
         m_recording.tones = result;
         m_recording.limits = entry.limits;
         m_recording.tonesAtMs = entry.measuredAtMs;
+        m_recording.bandEdge = entry.bandEdge;
         emit runsChanged();
     }
     updateComparison();
@@ -1761,7 +1806,6 @@ void TxLinearityModel::clearTestResults()
     m_diagnostic.latest.reset();
     m_diagnostic.correctionOff.reset();
     m_diagnostic.correctionOn.reset();
-    m_diagnostic.warnings.clear();
     m_refusal.clear();
     updateComparison();
     updateDiagnostic();
@@ -1855,22 +1899,22 @@ void TxLinearityModel::updateDiagnostic()
         : !connected             ? tr("Choose a sampler input")
                                  : QString();
 
+    // Those of the running test, else of the one that would start here.
+    d.bandEdge = running ? m_runBandEdge
+        : blocked.isEmpty() && active()
+            ? bandWarnings(testRequest(TxLinearitySettings::load().maxOrder))
+            : QStringList();
+    d.warnings.clear();
+    // The app's own limits run in the app.
+    if (blocked.isEmpty() && tx.interlockTimeout() <= 0) {
+        d.warnings.append(tr("The radio's transmit time-out is off"));
+    }
     // A sampler on INTERNAL shares the receiver port with the feedback.
     const SliceModel* slice = m_radio.txSlice();
-    static const QString kSamplerWarning =
-        tr("APD samples INTERNAL: listen on the transmit antenna");
-    d.warnings.removeAll(kSamplerWarning);
-    // The app's own limits run in the app.
-    static const QString kNoRadioTimeout =
-        tr("The radio's transmit time-out is off");
-    d.warnings.removeAll(kNoRadioTimeout);
-    if (blocked.isEmpty() && tx.interlockTimeout() <= 0) {
-        d.warnings.append(kNoRadioTimeout);
-    }
     if (d.correction.enabled && connected && slice && m_target
         && m_target->antenna != slice->txAntenna()
         && tx.apdSampler(slice->txAntenna()).selected == QLatin1String("INTERNAL")) {
-        d.warnings.append(kSamplerWarning);
+        d.warnings.append(tr("APD samples INTERNAL: listen on the transmit antenna"));
     }
     emit diagnosticChanged();
 }

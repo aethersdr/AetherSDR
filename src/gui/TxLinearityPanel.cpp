@@ -146,7 +146,10 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     });
 }
 
-TxLinearityPanel::~TxLinearityPanel() = default;
+TxLinearityPanel::~TxLinearityPanel()
+{
+    setModel(nullptr);
+}
 
 QWidget* TxLinearityPanel::buildHead(bool compact)
 {
@@ -369,10 +372,10 @@ void TxLinearityPanel::setModel(TxLinearityModel* model)
     if (m_model == model) {
         return;
     }
-    reportVisible(false);
     if (m_model) {
         disconnect(m_model, nullptr, this, nullptr);
     }
+    reportVisible(false);
     m_model = model;
     if (!m_model) {
         return;
@@ -460,7 +463,8 @@ void TxLinearityPanel::updateStatus()
     QString text;
     if (m_pages->currentIndex() == 1) {
         text = !d.reason.isEmpty() ? d.reason
-            : d.latest && d.state != TxLinearityModel::TestState::Running
+            : d.state == TxLinearityModel::TestState::Running ? d.bandEdge.join(QLatin1Char('\n'))
+            : d.latest
                 ? QString::fromStdString(d.latest->limits.text) : QString();
     } else if (!m_notice.isEmpty()) {
         text = m_notice;
@@ -641,7 +645,7 @@ void TxLinearityPanel::updateTest()
     }
     QString about = tr("Transmits at Tune power %1 on %2. Use a dummy load.")
                         .arg(d.tunePower).arg(m_model->transmitOutput());
-    for (const QString& warning : d.warnings) {
+    for (const QString& warning : d.bandEdge + d.warnings) {
         about += QLatin1Char('\n') + warning;
     }
     setUsable(m_run, d.state == State::Ready,

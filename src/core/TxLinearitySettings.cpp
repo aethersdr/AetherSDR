@@ -1,6 +1,8 @@
 #include "core/TxLinearitySettings.h"
 
 #include "core/AppSettings.h"
+#include "core/LogManager.h"
+#include "core/RadioSettingsScope.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +13,7 @@ namespace AetherSDR {
 namespace {
 
 const QString kRootKey = QStringLiteral("TxLinearity");
+constexpr int kRadioSchemaVersion = 1;
 
 constexpr const char* kFieldDaxChannel = "daxChannel";
 constexpr const char* kFieldAverages = "averages";
@@ -27,30 +30,41 @@ QJsonObject stored()
     return QJsonDocument::fromJson(json.toUtf8()).object();
 }
 
-void store(const QJsonObject& obj)
+// Null: nothing is owed there any more. Never the family's row: a debt is one
+// radio's.
+bool storeOwed(const RadioSettingsScope& radio, const char* field, const QJsonValue& what)
 {
-    AppSettings& settings = AppSettings::instance();
-    settings.setValue(kRootKey,
-                      QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
-    settings.save();
+    const auto failed = [&](const char* why) {
+        qCWarning(lcTransmit) << "Linearity check:" << field << "not stored:" << why;
+        return false;
+    };
+    if (!radio.isValid() || !radio.hasRadioIdentity()) {
+        return failed("no radio identity");
+    }
+    int version = 0;
+    AppSettings::FeatureReadStatus status;
+    QJsonObject doc = radio.featureExact(kRootKey, &version, &status);
+    if (version > kRadioSchemaVersion || status == AppSettings::FeatureReadStatus::Corrupt
+        || status == AppSettings::FeatureReadStatus::Unavailable) {
+        return failed("the radio's document is unreadable or newer");
+    }
+    if (what.isNull()) {
+        if (!doc.contains(QLatin1String(field))) {
+            return true;
+        }
+        doc.remove(QLatin1String(field));
+    } else {
+        doc[QLatin1String(field)] = what;
+    }
+    const bool written = doc.isEmpty() ? radio.removeFeature(kRootKey)
+                                       : radio.setFeature(kRootKey, kRadioSchemaVersion, doc);
+    return written || failed("the write did not persist");
 }
 
-// What one radio is owed under `field`; null: nothing any more.
-void storeOwed(const char* field, const QString& serial, const QJsonValue& what)
+QJsonValue owed(const RadioSettingsScope& radio, const char* field)
 {
-    QJsonObject obj = stored();
-    QJsonObject owed = obj.value(QLatin1String(field)).toObject();
-    if (what.isNull()) {
-        owed.remove(serial);
-    } else {
-        owed[serial] = what;
-    }
-    if (owed.isEmpty()) {
-        obj.remove(QLatin1String(field));
-    } else {
-        obj[QLatin1String(field)] = owed;
-    }
-    store(obj);
+    return radio.hasRadioIdentity() ? radio.featureExact(kRootKey).value(QLatin1String(field))
+                                    : QJsonValue();
 }
 
 // Read one field, keeping the caller's default when the key is absent OR
@@ -117,34 +131,37 @@ TxLinearitySettings TxLinearitySettings::load()
 
 void TxLinearitySettings::save() const
 {
-    QJsonObject obj = stored();   // keeps a debt
+    QJsonObject obj;
     obj[QLatin1String(kFieldDaxChannel)] = daxChannel;
     obj[QLatin1String(kFieldAverages)] = averages;
     obj[QLatin1String(kFieldTimeout)] = timeoutSec;
     obj[QLatin1String(kFieldWindow)] = window;
     obj[QLatin1String(kFieldMaxOrder)] = maxOrder;
     obj[QLatin1String(kFieldPowerSource)] = powerSource;
-    store(obj);
+    AppSettings& settings = AppSettings::instance();
+    settings.setValue(kRootKey,
+                      QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+    settings.save();
 }
 
-QString TxLinearitySettings::owedTuneMode(const QString& serial)
+QString TxLinearitySettings::owedTuneMode(const RadioSettingsScope& radio)
 {
-    return stored().value(QLatin1String(kFieldOwedTuneMode)).toObject().value(serial).toString();
+    return owed(radio, kFieldOwedTuneMode).toString();
 }
 
-void TxLinearitySettings::setOwedTuneMode(const QString& serial, const QString& mode)
+bool TxLinearitySettings::setOwedTuneMode(const RadioSettingsScope& radio, const QString& mode)
 {
-    storeOwed(kFieldOwedTuneMode, serial, mode.isEmpty() ? QJsonValue() : QJsonValue(mode));
+    return storeOwed(radio, kFieldOwedTuneMode, mode.isEmpty() ? QJsonValue() : QJsonValue(mode));
 }
 
-QJsonObject TxLinearitySettings::owedReceiver(const QString& serial)
+QJsonObject TxLinearitySettings::owedReceiver(const RadioSettingsScope& radio)
 {
-    return stored().value(QLatin1String(kFieldOwedReceiver)).toObject().value(serial).toObject();
+    return owed(radio, kFieldOwedReceiver).toObject();
 }
 
-void TxLinearitySettings::setOwedReceiver(const QString& serial, const QJsonObject& receiver)
+bool TxLinearitySettings::setOwedReceiver(const RadioSettingsScope& radio, const QJsonObject& receiver)
 {
-    storeOwed(kFieldOwedReceiver, serial, receiver.isEmpty() ? QJsonValue() : QJsonValue(receiver));
+    return storeOwed(radio, kFieldOwedReceiver, receiver.isEmpty() ? QJsonValue() : QJsonValue(receiver));
 }
 
 }  // namespace AetherSDR

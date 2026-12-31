@@ -14,6 +14,7 @@
 #include "TestSettingsProfile.h"
 
 #include "core/AppSettings.h"
+#include "core/RadioSettingsScope.h"
 #include "core/TxLinearitySettings.h"
 
 #include <QCoreApplication>
@@ -51,6 +52,7 @@ int main(int argc, char** argv)
     // Must precede QCoreApplication and the first AppSettings touch.
     TestSettingsProfile profile(QStringLiteral("tx-linearity-settings-test"));
     QCoreApplication app(argc, argv);
+    AppSettings::instance().load();
 
     // ── Absent: the compiled-in defaults ARE the answer ─────────────────────
     {
@@ -153,6 +155,33 @@ int main(int argc, char** argv)
         const TxLinearitySettings s = TxLinearitySettings::load();
         check(s.averages == 8 && s.timeoutSec == 10,
               "a corrupt document yields the defaults rather than breaking the view");
+    }
+
+    // ── What is owed to a radio is that radio's own document ────────────────
+    {
+        const RadioSettingsScope one(QStringLiteral("flex"), QStringLiteral("1111"));
+        const RadioSettingsScope two(QStringLiteral("flex"), QStringLiteral("2222"));
+        const RadioSettingsScope unknown(QStringLiteral("flex"), QString());
+        const QString key = TxLinearitySettings::rootKey();
+        check(TxLinearitySettings::setOwedTuneMode(one, QStringLiteral("single_tone"))
+                  && TxLinearitySettings::setOwedReceiver(one, {{"antenna", "ANT1"}}), "both debts are stored");
+        check(TxLinearitySettings::owedTuneMode(one) == QLatin1String("single_tone")
+                  && TxLinearitySettings::owedReceiver(one)["antenna"].toString() == QLatin1String("ANT1"),
+              "and read back");
+        check(TxLinearitySettings::owedTuneMode(two).isEmpty() && TxLinearitySettings::owedReceiver(two).isEmpty(),
+              "another radio is owed nothing");
+        check(!TxLinearitySettings::setOwedTuneMode(unknown, QStringLiteral("single_tone"))
+                  && unknown.featureExact(key).isEmpty(), "without an identity nothing goes to the family's row");
+        TxLinearitySettings{}.save();
+        check(!AppSettings::instance().value(key, QString{}).toString().contains(QLatin1String("owed"))
+                  && !TxLinearitySettings::owedTuneMode(one).isEmpty(), "saving the choices leaves the debts alone");
+        check(TxLinearitySettings::setOwedTuneMode(one, {}) && TxLinearitySettings::owedTuneMode(one).isEmpty()
+                  && !TxLinearitySettings::owedReceiver(one).isEmpty(), "one is paid, the other stays");
+        check(TxLinearitySettings::setOwedReceiver(one, {}) && one.featureExact(key).isEmpty(),
+              "nothing owed: no document");
+        check(one.setFeature(key, 99, {{"owedTuneMode", "later"}})
+                  && !TxLinearitySettings::setOwedTuneMode(one, QStringLiteral("single_tone")),
+              "a newer document is not overwritten, and the caller learns it");
     }
 
     if (g_failures == 0) {

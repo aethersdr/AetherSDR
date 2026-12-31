@@ -139,6 +139,28 @@ int main()
               "a stopped run has nothing to abort");
     }
 
+    // ── What is already known to be unsafe refuses the key-down ─────────────
+    {
+        TxLinearitySafety safety;
+        safety.confirmDummyLoad();
+        RunRequest req = makeRequest(14200000.0, 14202000.0);
+        req.vitals.paTempC = 80.0;
+        check(safety.preflight(req).verdict == PreflightVerdict::UnsafeVitals
+                  && !safety.preflight(req).message.empty(), "a hot PA refuses the test");
+        req.vitals = {};
+        req.vitals.supplyVolts = 10.0;
+        check(safety.preflight(req).verdict == PreflightVerdict::UnsafeVitals, "so does a low supply");
+        req.vitals = TxTelemetry{9.0, 40.0, 13.8, 100.0};
+        check(safety.preflight(req).ok(), "an old SWR reading does not: it means nothing before key-down");
+    }
+
+    // ── The band-edge note needs no confirmation and no permission to run ───
+    {
+        check(bandEdgeWarnings(makeRequest(14200000.0, 14201200.0)).empty(), "mid-band: no note");
+        check(bandEdgeWarnings(makeRequest(14346500.0, 14347700.0)).size() == 1, "products over the edge: one note");
+        check(bandEdgeWarnings(makeRequest(14351000.0, 14352200.0)).empty(), "outside the band the refusal says it");
+    }
+
     // ── Band plan ───────────────────────────────────────────────────────────
     {
         TxLinearitySafety safety;

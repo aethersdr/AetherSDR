@@ -75,6 +75,7 @@ struct TxLinearityRun
     txlin::LinearityResult tones;   // valid: there was one
     txlin::LimitCheck limits;
     std::int64_t tonesAtMs{0};
+    QStringList bandEdge;           // how near one its products came
     Powers tonePower;
 
     void addVoice(const txlin::LiveSnapshot& s);

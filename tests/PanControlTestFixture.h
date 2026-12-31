@@ -22,6 +22,7 @@ public:
         FlexCommandTestAccess::inject(radio, &connection);
         radio.m_flexBackend = backend;
     }
+    static void serial(RadioModel& radio, const QString& serial) { radio.m_lastInfo.serial = serial; }
     static void release(RadioModel& radio) { FlexCommandTestAccess::inject(radio, nullptr); }
     static void status(RadioModel& radio, const QString& object, const QMap<QString, QString>& values)
     { radio.handleStatusForTest(object, values); }

@@ -77,6 +77,7 @@ public:
         CorrectionState correction;
         QString conditions;    // what must match for two results to be compared
         qint64 measuredAtMs{0};
+        QStringList bandEdge;  // how near one it transmitted
     };
     struct Comparison {
         bool valid{false};
@@ -90,6 +91,7 @@ public:
         TestState state{TestState::Unavailable};
         QString reason;            // unavailable, refused or aborted: why
         QStringList warnings;
+        QStringList bandEdge;      // how near one the products come, of this test or the next
         qint64 remainingMs{0};     // of the key-down limit
         qint64 limitMs{0};
         bool measured{false};      // `latest` is of the last test started
@@ -106,7 +108,7 @@ public:
     explicit TxLinearityModel(RadioModel& radio, QObject* parent = nullptr);
     ~TxLinearityModel() override;
 
-    void setBandPlan(const BandPlanManager* bandPlan) { m_bandPlan = bandPlan; }
+    void setBandPlan(const BandPlanManager* bandPlan);
     // Whether the computer's microphone chain is what the radio transmits.
 
     // Nothing is computed and no radio stream is held unless a view is visible.
@@ -257,6 +259,8 @@ private:
     void updateDiagnostic();
     [[nodiscard]] QString testUnavailable() const;
     bool toneFrequencies(double& lowHz, double& highHz) const;
+    [[nodiscard]] txlin::RunRequest testRequest(int maxOrder) const;
+    [[nodiscard]] static QStringList bandWarnings(const txlin::RunRequest& request);
     txlin::TxLinearityController::KeyResult key(bool on);
     [[nodiscard]] txlin::TxLinearityController::TelemetrySnapshot telemetry() const;
     void onResult(const txlin::LinearityResult& result);
@@ -288,6 +292,7 @@ private:
     void clearLeftover(PanadapterModel* pan);
     [[nodiscard]] bool isTaken(const PanadapterModel& pan) const;
     bool connectAwaited();
+    void watchSlice(SliceModel* slice);
     void watchMute(SliceModel* slice);
     void keepMuted(int sliceId);
     void returnReceiver(bool leaving = false);
@@ -344,6 +349,7 @@ private:
     bool m_keyedByUs{false};
     QObject* m_runView{nullptr};   // compared, never used
     std::optional<TestContext> m_runContext;
+    QStringList m_runBandEdge;
     QList<QMetaObject::Connection> m_contextConns;
 
     QString m_owedTuneMode;            // empty: nothing owed

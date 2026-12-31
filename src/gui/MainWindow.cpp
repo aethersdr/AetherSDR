@@ -2742,6 +2742,10 @@ MainWindow::~MainWindow()
         m_ax25HfPacketDecodeDialog = nullptr;
     }
 
+    // Its pages read the AetherTX stages, also while they hide.
+    delete m_aetherialStrip;
+    m_aetherialStrip = nullptr;
+
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
     // are freed below, before deleteChildren() would reach the dialog.

@@ -2218,18 +2218,20 @@ RadioModel::RadioModel(QObject* parent)
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateTuneAvailability);
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
-        // A held release must not air on another band, slice or mode.
+        // A held release must not air on another frequency, antenna, slice or mode.
         const auto target = [this] { m_transmitModel.txTargetMayHaveChanged(); };
         connect(slice, &SliceModel::frequencyChanged, this, target);
         connect(slice, &SliceModel::modeChanged, this, target);
         connect(slice, &SliceModel::txSliceChanged, this, target);
+        connect(slice, &SliceModel::txAntennaChanged, this, target);
+        connect(slice, &SliceModel::xitChanged, this, target);
         updateTuneAvailability();
         updateAtuAvailability();
     });
     m_transmitModel.setTxTargetGetter([this]() -> QString {
         const SliceModel* s = txSlice();
-        return s ? QStringLiteral("%1 %2 %3 %4").arg(s->sliceId()).arg(s->mode(),
-                       BandSettings::bandForFrequency(s->frequency()))
+        return s ? QStringLiteral("%1 %2 %3 %4 %5").arg(s->sliceId()).arg(s->mode(), s->txAntenna())
+                       .arg(std::llround(s->frequency() * 1e6) + (s->xitOn() ? s->xitFreq() : 0))
                        .arg(m_panTransmitInhibitReasons.contains(s->panId()))
                  : QString();
     });

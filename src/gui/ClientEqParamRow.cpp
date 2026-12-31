@@ -1,4 +1,5 @@
 #include "ClientEqParamRow.h"
+#include "core/ThemeManager.h"
 #include "ClientEqCurveWidget.h"
 
 #include <QDoubleValidator>
@@ -321,8 +322,12 @@ private:
             qCol.setAlphaF(0.35f);
         }
         // What a value looks like while it is edited, and marked.
-        QString editing = QStringLiteral("background: #0a0a18; border: 1px solid #00b4d8;");
-        QString marking = QStringLiteral("selection-background-color: #0070c0;");
+        const ThemeManager& theme = ThemeManager::instance();
+        QString editing = QStringLiteral("background: %1; border: 1px solid %2;")
+                              .arg(theme.color(this, QStringLiteral("color.background.0")).name(),
+                                   theme.color(this, QStringLiteral("color.accent")).name());
+        QString marking = QStringLiteral("selection-background-color: %1;")
+                              .arg(theme.color(this, QStringLiteral("color.accent.dim")).name());
         if (const std::optional<EqRowColors>& colors = m_row->m_colors) {
             accent = m_bandEnabled ? colors->band[static_cast<std::size_t>(m_bandIdx)]
                                    : colors->off;

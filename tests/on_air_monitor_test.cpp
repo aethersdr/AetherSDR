@@ -178,6 +178,16 @@ void nothingArrives()
     check(!t.monitor.hasOnAir() && !t.onAir.notice().isEmpty(), "a silent sampler is said so");
     t.onAir.setOnAir(false);
     check(t.monitor.hasRecording(), "and AetherTX's version is still there");
+    // The folder is shared: the voice is for its owner only, also over an old file.
+    const QString file = QDir::temp().filePath(QStringLiteral("pudu_monitor.wav"));
+    QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadOther);
+    t.monitor.startRecording();
+    t.monitor.feedTxPostDsp(QByteArray(48000, '\1'));
+    t.monitor.stopRecording();
+#ifndef Q_OS_WIN
+    check(QFile::exists(file) && !(QFile::permissions(file) & (QFileDevice::ReadGroup | QFileDevice::ReadOther)),
+          "nobody else can read the recording");
+#endif
 }
 
 void refused()
@@ -268,7 +278,7 @@ void samplerInput(Ending ending)
     }
     const auto home = [&] {
         return r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("ANT1") && !r.radio.fullDuplexEnabled()
-            && !r.radio.txSlice()->audioMute() && TxLinearitySettings::owedReceiver(r.radio.serial()).isEmpty();
+            && !r.radio.txSlice()->audioMute() && TxLinearitySettings::owedReceiver(r.radio.settingsScope()).isEmpty();
     };
     check(home(), "RX_A is chosen, and with the page closed the receiver is at home");
     t.onAir.setOnAir(true);

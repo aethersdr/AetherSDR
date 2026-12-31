@@ -163,12 +163,14 @@ Use a dummy load. The **Two-tone test** button keys the radio at once, at its **
 
 :::
 
+Where the distortion products come close to a band edge or cross it, the tooltip says so, also before the test, and the report keeps the note with the result.
+
 The radio makes the two tones itself, at 710 and 1900 Hz. They **do not pass through AetherTX**, so the test says nothing about your compressor, AetherVoice or microphone. It checks the radio and the amplifier.
 
 1. Connect the dummy load, and set the radio's Tune power to a low value.
 2. Press **Two-tone test**. **Stop** ends it at once. So do **Back to live**, closing the view you started it from, and the lit **TUNE** button.
 
-The figures are measured again about once a second while it transmits, and the last ones stay. There is no rest period between tests: let the PA and the dummy load cool when you run several. The test ends by itself when:
+The figures are measured again about once a second while it transmits, and the last ones stay. There is no rest period between tests: let the PA and the dummy load cool when you run several. A PA that is already too hot, or a supply that is already too low, refuses the test before anything is sent. The test ends by itself when:
 
 - the time limit is reached
 - SWR goes above 2.0
