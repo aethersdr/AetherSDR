@@ -2661,6 +2661,8 @@ MainWindow::~MainWindow()
 #endif
     ShutdownTrace destructorTrace("main_window.destructor_body");
     qApp->removeEventFilter(this);
+    // Before the path forecast model it uses, which is an older child.
+    delete m_pskReporterMapDialog.data();
 
     // The Runtime Monitor reads m_memoryHistory, m_cpuHistory and
     // m_uiTickLagMeter, which are unique_ptr members and so are gone before

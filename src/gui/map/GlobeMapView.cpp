@@ -149,6 +149,16 @@ QVector4D normalizedRadarTextureBounds(const QRectF& bounds)
     return { minimumU, minimumV, maximumU, maximumV };
 }
 
+constexpr char kSurfaceVertexShader[] = R"(
+    attribute highp vec3 position;
+    uniform highp mat4 matrix;
+    varying highp vec3 earthPosition;
+    void main() {
+        earthPosition = position;
+        gl_Position = matrix * vec4(position, 1.0);
+    }
+)";
+
 std::unique_ptr<QOpenGLTexture> makeRadarTexture(const QImage& image)
 {
     return WeatherRadarTexture::makeTexture(image);
@@ -313,6 +323,8 @@ void GlobeMapView::cleanupOpenGlResources()
     m_texture.reset();
     m_cityLightsTexture.reset();
     m_cityLightsProgram.reset();
+    m_forecastHeatTexture.reset();
+    m_forecastHeatProgram.reset();
     m_radarTexture.reset();
     m_previousRadarTexture.reset();
     m_preloadedRadarTexture.reset();
@@ -643,6 +655,7 @@ void GlobeMapView::paintGL()
     m_program->release();
 
     drawCityLights(matrix);
+    drawForecastHeat(matrix);
 
     if (m_weatherRadarVisible && m_radarProgram != nullptr) {
         if (m_pendingWeatherRadarPlaybackFrameDirty) {
@@ -793,6 +806,7 @@ void GlobeMapView::paintVectorOverlay(QPainter& painter)
     }
     paintPaths(painter, m_overlayModel, m_overlayViewProjection);
     paintMarkers(painter, m_overlayModel, m_overlayViewProjection);
+    paintForecastRoute(painter);
 }
 
 void GlobeMapView::drawRadarCoverage(const QMatrix4x4& matrix)
@@ -2034,16 +2048,8 @@ void GlobeMapView::drawCityLights(const QMatrix4x4& matrix)
     }
     if (m_cityLightsProgram == nullptr) {
         m_cityLightsProgram = std::make_unique<QOpenGLShaderProgram>();
-        static constexpr char vertex[] = R"(
-            attribute highp vec3 position;
-            uniform highp mat4 matrix;
-            varying highp vec3 earthPosition;
-            void main() {
-                earthPosition = position;
-                gl_Position = matrix * vec4(position, 1.0);
-            }
-        )";
-        if (!m_cityLightsProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, vertex)
+        if (!m_cityLightsProgram->addShaderFromSourceCode(QOpenGLShader::Vertex,
+                                                          kSurfaceVertexShader)
             || !m_cityLightsProgram->addShaderFromSourceCode(QOpenGLShader::Fragment,
                                                              CityLightsShading::fragmentShaderSource())
             || !m_cityLightsProgram->link()) {
@@ -2061,14 +2067,6 @@ void GlobeMapView::drawCityLights(const QMatrix4x4& matrix)
     if (m_cityLightsTexture == nullptr) {
         return;
     }
-    // Same surface-order rule as radar: the globe's coarse mesh is below
-    // basemap detail triangles. Cull the back hemisphere, not the base map.
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CW);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     m_cityLightsProgram->bind();
     m_cityLightsProgram->setUniformValue("matrix", matrix);
     m_cityLightsProgram->setUniformValue("lights", 0);
@@ -2080,23 +2078,126 @@ void GlobeMapView::drawCityLights(const QMatrix4x4& matrix)
     m_cityLightsProgram->setUniformValue("sunDirection", geoVector(
         qRadiansToDegrees(sun.declinationRad), qRadiansToDegrees(sun.subsolarLonRad)));
     m_cityLightsProgram->setUniformValue("nightOnly", m_terminatorVisible ? 1.0F : 0.0F);
-    m_cityLightsTexture->bind(0);
+    drawSurfaceOverlay(*m_cityLightsProgram, *m_cityLightsTexture);
+}
+
+void GlobeMapView::drawSurfaceOverlay(QOpenGLShaderProgram& program, QOpenGLTexture& texture)
+{
+    // Same surface-order rule as radar: the globe's coarse mesh is below
+    // basemap detail triangles. Cull the back hemisphere, not the base map.
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CW);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    texture.bind(0);
     m_vertexBuffer.bind();
     m_indexBuffer.bind();
-    const int position = m_cityLightsProgram->attributeLocation("position");
-    m_cityLightsProgram->enableAttributeArray(position);
-    m_cityLightsProgram->setAttributeBuffer(position, GL_FLOAT,
-        offsetof(Vertex, position), 3, sizeof(Vertex));
+    const int position = program.attributeLocation("position");
+    program.enableAttributeArray(position);
+    program.setAttributeBuffer(position, GL_FLOAT, offsetof(Vertex, position), 3,
+                               sizeof(Vertex));
     glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
-    m_cityLightsProgram->disableAttributeArray(position);
+    program.disableAttributeArray(position);
     m_indexBuffer.release();
     m_vertexBuffer.release();
-    m_cityLightsTexture->release();
-    m_cityLightsProgram->release();
+    texture.release();
+    program.release();
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
     glFrontFace(GL_CCW);
     glEnable(GL_DEPTH_TEST);
+}
+
+void GlobeMapView::setForecastHeat(const QImage& image, const QRectF& bounds)
+{
+    m_forecastHeat = image;
+    m_forecastHeatBounds = bounds;
+    m_forecastHeatDirty = true;
+    update();
+}
+
+void GlobeMapView::drawForecastHeat(const QMatrix4x4& matrix)
+{
+    if (m_forecastHeat.isNull() || m_forecastHeatBounds.isEmpty()) {
+        return;
+    }
+    if (m_forecastHeatProgram == nullptr) {
+        // Web Mercator ends at 85 degrees; nearer the poles its last row goes on.
+        static constexpr char fragment[] = R"(
+            varying highp vec3 earthPosition;
+            uniform sampler2D heat;
+            uniform highp vec4 bounds;
+            void main() {
+                highp vec3 n = normalize(earthPosition);
+                highp float latitude = asin(clamp(n.y, -0.996272, 0.996272));
+                highp vec2 worldUv = vec2(atan(n.x, n.z) / 6.283185307 + 0.5,
+                    0.5 - log(tan(0.785398163 + latitude / 2.0)) / 6.283185307);
+                gl_FragColor = texture2D(heat, (worldUv - bounds.xy) / (bounds.zw - bounds.xy));
+            }
+        )";
+        m_forecastHeatProgram = std::make_unique<QOpenGLShaderProgram>();
+        if (!m_forecastHeatProgram->addShaderFromSourceCode(QOpenGLShader::Vertex,
+                                                            kSurfaceVertexShader)
+            || !m_forecastHeatProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, fragment)
+            || !m_forecastHeatProgram->link()) {
+            qCWarning(lcPskReporterGlobe) << "Forecast shader:" << m_forecastHeatProgram->log();
+            return;
+        }
+    }
+    if (!m_forecastHeatProgram->isLinked()) {
+        return;
+    }
+    if (m_forecastHeatDirty || m_forecastHeatTexture == nullptr) {
+        m_forecastHeatTexture = WeatherRadarTexture::makeTexture(m_forecastHeat);
+        m_forecastHeatDirty = false;
+    }
+    if (m_forecastHeatTexture == nullptr) {
+        return;
+    }
+    m_forecastHeatProgram->bind();
+    m_forecastHeatProgram->setUniformValue("matrix", matrix);
+    m_forecastHeatProgram->setUniformValue("heat", 0);
+    m_forecastHeatProgram->setUniformValue("bounds",
+                                           normalizedRadarTextureBounds(m_forecastHeatBounds));
+    drawSurfaceOverlay(*m_forecastHeatProgram, *m_forecastHeatTexture);
+}
+
+void GlobeMapView::setForecastRoute(const PathForecastRoute& route)
+{
+    m_forecastRoute = route;
+    m_vectorOverlayDirty = true;
+    update();
+}
+
+void GlobeMapView::paintForecastRoute(QPainter& painter)
+{
+    if (!m_forecastRoute.destination) {
+        return;
+    }
+    QPainterPath line;
+    QPointF point;
+    bool drawing = false;
+    for (int step = 0; step <= PathForecastRoute::kSegments; ++step) {
+        const PathForecastPosition place = m_forecastRoute.at(step);
+        const bool visible = projectPoint(geoPoint(place.lat, place.lon), m_overlayModel,
+                                          m_overlayViewProjection, &point);
+        if (visible && drawing) {
+            line.lineTo(point);
+        } else if (visible) {
+            line.moveTo(point);
+        }
+        drawing = visible;
+    }
+    PathForecastRoute::paintLine(painter, line);
+    const auto visible = [&](const PathForecastPosition& place) {
+        return projectPoint(geoPoint(place.lat, place.lon), m_overlayModel,
+                            m_overlayViewProjection, &point)
+            ? std::optional(point) : std::nullopt;
+    };
+    PathForecastRoute::paintEnds(painter, visible(m_forecastRoute.station),
+                                 visible(*m_forecastRoute.destination), m_forecastRoute);
 }
 
 void GlobeMapView::setWeatherRadarVisible(bool visible)
@@ -2528,6 +2629,10 @@ void GlobeMapView::mouseReleaseEvent(QMouseEvent* event)
             updateHover(event->position());
             if (m_hoverMarker >= 0 && m_hoverMarker < m_markers.size()) {
                 emit markerClicked(m_markers.at(m_hoverMarker));
+            } else if (const auto place = m_navigation.placeAt(
+                           event->position(), size(), m_cameraDistance,
+                           kVerticalFieldOfViewDegrees)) {
+                emit mapClicked(place->first, place->second);
             }
         } else {
             update();
@@ -2541,6 +2646,7 @@ void GlobeMapView::mouseReleaseEvent(QMouseEvent* event)
 void GlobeMapView::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
+        emit mapDoubleClicked();
         animateZoomTo(m_cameraDistance * kZoomFactor);
         event->accept();
         return;
