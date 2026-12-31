@@ -558,6 +558,12 @@ struct RadioCapabilities {
     // backend only ever sees its native IF.
     std::optional<ClientTransverterSupport> clientTransverters;
 
+    // The radio keeps its own band stack, keyed by band and transverter name, and preselects it on a band change
+    // (Flex: `display pan band=`). Absent: a tune is admitted on the declared tuning range alone
+    // (XvtrPolicy::evaluateBandTune). A record, not a family check.
+    struct RadioBandStack {};
+    std::optional<RadioBandStack> radioBandStack;
+
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
     int maxNotchFilters = 0;
@@ -1158,6 +1164,7 @@ struct RadioCapabilities {
     // modifiers. The CI-V text keyer sends a whole message at a time.
     QString cwTextKeyerName{QStringLiteral("CWX")};
     std::optional<CwTextControl> cwTextControl;
+    std::optional<CwStoredMacrosControl> cwStoredMacrosControl;
     int cwTextMinWpm = 5;
     int cwTextMaxWpm = 100;
     int cwTextMaxMessageChars = 0;  // 0 = backend has no fixed whole-message limit
@@ -1191,6 +1198,16 @@ struct RadioCapabilities {
     // action; meaningless unless hasWaveforms is also true.
     struct WaveformEnvControl {};
     std::optional<WaveformEnvControl> waveformEnvControl;
+    // The radio lets this client host a waveform in-process: it offers the
+    // waveform's mode in each slice's mode list and exchanges the slice's
+    // passband with the client (Flex Waveform API, `waveform create` from this
+    // connection). Engaged gates WaveformSessionRequest; maxSessions is how many
+    // the backend will hold open at once. Flex engages it on a LAN session only
+    // (a VPN to the radio's network counts): over SmartLink the radio sends no
+    // waveform data to the client, so LAN-only is by design (RADE V2 design doc
+    // §6 decision 11, §16 Q12).
+    struct WaveformHost { int maxSessions{1}; };
+    std::optional<WaveformHost> waveformHost;
     // The radio keeps its own list of NTP time sources that a client can list,
     // add, remove, enable and disable (Flex `ntp_sources …`, SmartSDR 4.3.16+ on
     // every platform, FLEX-6000 included). Engaged gates NtpSourceRequest and the

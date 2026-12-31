@@ -348,7 +348,7 @@ void ClientPuduMonitor::startPlayback()
 
         // ── SwitchedPcm → QAudioSink (pull mode) ───────────────────
         // Sink pulls from it at its own cadence.  No timer, no
-        // feedDecodedSpeech, no RX-buffer routing — the sink's internal
+        // RX-buffer routing — the sink's internal
         // ring buffer absorbs scheduler jitter so the audio comes out
         // cleanly on every platform.  When it hits end-of-data the
         // sink transitions to IdleState and we stop cleanly.

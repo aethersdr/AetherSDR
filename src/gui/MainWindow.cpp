@@ -9,6 +9,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
 #include "models/OnAirMonitor.h"
 #include "models/TxLinearityModel.h"
@@ -152,6 +155,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -284,10 +288,6 @@
 #include "core/AutomationServer.h"
 #include "core/SpotCommandPolicy.h"
 #include "core/SpotModeResolver.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#include "RadeApplet.h"
-#endif
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/IRadioBackend.h"   // seam: SimBackend::audioFrameReady wiring
 #include "core/backends/hl2/Hl2Backend.h"  // dynamic_cast for WDSP setup progress
@@ -1422,7 +1422,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_audio->setCwKeyDown(down);   // keys audible + recorder sidetone
     });
     // Monitor owns a dedicated QAudioSink in pull mode — no
-    // feedDecodedSpeech routing, no timer pacing.  Keeps playback
+    // RX-buffer routing, no timer pacing.  Keeps playback
     // glitch-free on macOS/Windows where QTimer jitter was starving
     // the shared RX sink.
     // Live RX leaves the sink while the monitor is recording or playing, so the
@@ -1894,14 +1894,6 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_appletPanel->rxApplet(), &RxApplet::muteAllToggled,
             this, &MainWindow::onMuteAllSlicesToggle);
-
-#ifdef HAVE_RADE
-    connect(m_appletPanel->rxApplet(), &RxApplet::radeActivated,
-            this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
 
     connect(m_appletPanel->rxApplet(), &RxApplet::wfmActivated,
             this, [this](bool on, int sliceId) {
@@ -2651,6 +2643,11 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
     m_radioModel.transmitModel().setVoiceTailGetter({});
@@ -2659,6 +2656,8 @@ MainWindow::~MainWindow()
 #endif
     ShutdownTrace destructorTrace("main_window.destructor_body");
     qApp->removeEventFilter(this);
+    // Before the path forecast model it uses, which is an older child.
+    delete m_pskReporterMapDialog.data();
 
     // The Runtime Monitor reads m_memoryHistory, m_cpuHistory and
     // m_uiTickLagMeter, which are unique_ptr members and so are gone before
@@ -2714,9 +2713,11 @@ MainWindow::~MainWindow()
     m_onAirMonitor.reset();
     m_txLinearity.reset();
     m_cquam->deactivate();
-#ifdef HAVE_RADE
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2) {
+        m_radeV2->teardown();
+        m_radeV2.reset();  // before the RadioModel it refers to
+    }
 #endif
     // Network diagnostics polls AudioEngine once per second. Destroy the
     // modeless dialog before the audio worker is torn down so no queued refresh
@@ -3655,7 +3656,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_passiveAmpModel);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4471,6 +4472,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
     m_lp500Conn.disconnect();
+    // The ACOM may also sit behind a shared ser2net proxy (#8300).
+    m_acomConn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -4628,14 +4631,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
     m_cquam->deactivate();
 
-#ifdef HAVE_RADE
-    // Deactivate RADE before disconnecting so the mute-restore command
-    // reaches the radio while the connection is still alive. Without this,
-    // the destructor's deactivateRADE() runs after disconnectFromRadio()
-    // has already closed the socket — audio_mute=1 is left stranded on
-    // the radio and the slice appears muted on the next session.
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // Deactivate before disconnecting so `waveform remove` reaches the radio
+    // while the connection is still up. §7.1 N1 measured that teardown is
+    // clean even on an abrupt kill — the slice reverts and nothing is
+    // stranded — so unlike V1 this is tidiness rather than a rescue. Do it
+    // anyway: leaving a registration behind for the radio to garbage-collect
+    // is not a habit worth forming.
+    if (m_radeV2) { m_radeV2->teardown(); }
 #endif
 
     // Stop NR2 wisdom generation from starting another plan: the disconnect
@@ -5831,7 +5834,7 @@ void MainWindow::buildUI()
     m_connPanel->hide();
 
     // CWX panel — left of spectrum, hidden by default
-    m_cwxPanel = new CwxPanel(&m_radioModel.cwxModel(), splitter);
+    m_cwxPanel = new CwxPanel(m_radioModel, splitter);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -7853,12 +7856,6 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
         }, Qt::QueuedConnection);
     }
 
-    // Demo ANF / NB / VFO / mode forwarding: no longer wired here. Both ends
-    // are SimBackend's own objects (its synthetic RadioConnection back into
-    // itself), so the wiring moved into SimBackend's constructor where the
-    // pair lives and dies together (M0, #5263) — this site used to rewire it
-    // per backend swap behind a dynamic_cast.
-
     // Spectrum seam (RFC #4288 Route A) is not rendered here:
     // RadioModel::onBackendSpectrumFrame re-emits it on the neutral panFeed path
     // that wireDiscovery() renders, which also feeds the adaptive RX filter and
@@ -8558,12 +8555,18 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_cwxIndicator->setVisible(cwx);
     }
     if (m_cwxPanel) {
+        const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+            ? *caps.cwStoredMacrosControl
+            : CwStoredMacrosControl{};
         m_cwxPanel->configureTextKeyer(
             cwKeyerName,
             connected ? caps.cwTextMinWpm : 5,
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
-            !connected || caps.cwTextHasStoredMacros);
+            !connected || caps.cwTextHasStoredMacros,
+            macroCaps.slotCount,
+            connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
+            macroCaps.supportsSpeedStep);
     }
     if (!cwx) {
         // No keyer, so no panel to show or clear the mode: leave practice here,
@@ -9427,7 +9430,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
             m_appletPanel->rxApplet()->syncStepFromSlice(s->stepHz(), s->stepList());
         }
 
-        // Switch active VFO widget display (NR2/RN2/RADE are wired permanently
+        // Switch active VFO widget display (NR2/RN2 are wired permanently
         // in wireVfoWidget, no disconnect/reconnect needed)
         sw->setActiveVfoWidget(sliceId);
     } else if (s->stepHz() > 0) {
@@ -9456,7 +9459,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
         m_bandSettings.setCurrentBand(BandSettings::bandForFrequency(s->frequency()));
 
 
-    // NOTE: RADE audio mode is now driven by the TX slice (in updateDaxTxMode),
+    // NOTE: RAD2's transmit audio follows the TX slice (RadeV2Controller),
     // not the active/selected slice. Switching which slice the user is looking at
     // should not change the TX audio routing.
 
@@ -9889,22 +9892,11 @@ void MainWindow::onMuteAllSlicesToggle()
     // (foreign clients' slices are deleted from m_slices on client_handle).
     bool anyUnmuted = false;
     for (const SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        if (s && s->sliceId() == m_radeSliceId) continue;  // RADE owns its mute
-#endif
         if (kiwiOwnsSliceMute(s)) continue;  // Kiwi Audio owns its replaced slice
         if (s && !s->audioMute()) { anyUnmuted = true; break; }
     }
 
     for (SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        // Skip the RADE-managed slice in both directions.
-        // Muting: the RADE slice is already forced muted by activateRADE();
-        //   setAudioMute(true) would no-op, but skipping is clearer intent.
-        // Unmuting: setAudioMute(false) would break RADE's audio gating and
-        //   corrupt m_radePrevMute's restore value on deactivateRADE().
-        if (s && s->sliceId() == m_radeSliceId) continue;
-#endif
         if (kiwiOwnsSliceMute(s)) continue;
         if (s) s->setAudioMute(anyUnmuted);
     }
@@ -9932,6 +9924,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10101,6 +10095,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())

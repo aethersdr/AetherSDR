@@ -197,12 +197,12 @@ private slots:
         QCOMPARE(ntp.size(), 1);
     }
 
-    // With value decoding off (SimBackend) a line reaches only lineAccepted:
+    // With value decoding off for replay a line reaches only lineAccepted:
     // no deltas, no DAX TX state.
     void valueDecodingCanBeOff()
     {
         FlexStatusIngress ingress;
-        ingress.setDecodeValues(false);
+        ingress.setDecodeValuesForTest(false);
         QSignalSpy transmit(&ingress, &FlexStatusIngress::transmitChanged);
         QSignalSpy dax(&ingress, &FlexStatusIngress::daxTxStreamChanged);
         QSignalSpy accepted(&ingress, &FlexStatusIngress::lineAccepted);
@@ -235,7 +235,6 @@ private slots:
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
-        model.enableDaxIqRegistry();
         model.handleLineForTest(QStringLiteral(
             "S0|stream 0x20000001 type=dax_iq daxiq_channel=1 daxiq_rate=96000 pan=0x40000000 client_handle=0x00000000 ip=10.0.0.5"));
         QVERIFY(model.daxIqModel().stream(1).exists);
@@ -248,9 +247,12 @@ private slots:
         model.handleLineForTest(QStringLiteral(
             "S0|stream 0x20000003 type=dax_iq daxiq_channel=3 client_handle=0x00000000 ip=0.0.0.0"));
         QVERIFY(!model.daxIqModel().stream(3).exists);
-        // An owner that does not parse counts as no owner, as before.
+        // Malformed ownership cannot be treated as a legacy omission.
         model.handleLineForTest(QStringLiteral(
             "S0|stream 0x20000004 type=dax_iq daxiq_channel=4 client_handle=0xZZ ip=10.0.0.5"));
+        QVERIFY(!model.daxIqModel().stream(4).exists);
+        model.handleLineForTest(QStringLiteral(
+            "S0|stream 0x20000004 type=dax_iq daxiq_channel=4 client_handle=0x0"));
         QVERIFY(model.daxIqModel().stream(4).exists);
         model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 removed"));
         QVERIFY(!model.daxIqModel().stream(1).exists);
@@ -259,16 +261,42 @@ private slots:
         QVERIFY(!model.daxIqModel().stream(4).exists);
     }
 
-    // Until the desktop enables it, an IQ stream reaches neither DaxIqModel
-    // nor PipeWire (headless, tests).
-    void iqRegistryIsOffByDefault()
+    void refusedIqDoesNotAdoptTheNextStream()
+    {
+        DaxIqModel iq;
+        iq.setSampleRateProvider([] { return QList<int>{48000, 96000}; });
+        iq.setSampleRate(1, 96000);
+        QVERIFY(!iq.createStream(1));
+        QVERIFY(!iq.createPending(1));
+        QSignalSpy commands(&iq, &DaxIqModel::controlRequested);
+        AudioStreamDelta status;
+        status.kind = AudioStreamKind::Iq;
+        status.streamId = 0x20000001;
+        status.channel = 1;
+        status.iqRate = 48000;
+        iq.applyStreamDelta(status);
+        QVERIFY(iq.stream(1).exists);
+        QVERIFY(!iq.stream(1).rateSettling);
+        QVERIFY(commands.isEmpty());
+    }
+
+    void passiveIqDoesNotRequestRateOrOutputs()
     {
         TestSettingsProfile profile(QStringLiteral("flex-status-ingress-iq-off"));
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
+        QSignalSpy commands(&model.daxIqModel(), &DaxIqModel::controlRequested);
+        model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 type=dax_iq daxiq_channel=1 daxiq_rate=96000"));
+        QVERIFY(model.daxIqModel().stream(1).exists);
+        QCOMPARE(model.daxIqModel().stream(1).sampleRate, 96000);
+        QVERIFY(!model.daxIqModel().stream(1).rateSettling);
+        QVERIFY(!model.daxIqModel().outputsEnabled());
+        QVERIFY(commands.isEmpty());
+        model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 client_handle=0x1234"));
         model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 type=dax_iq daxiq_channel=1"));
         QVERIFY(!model.daxIqModel().stream(1).exists);
+        QVERIFY(commands.isEmpty());
     }
 
     // A radio status line's pll_done reaches the setup dialog typed, read as

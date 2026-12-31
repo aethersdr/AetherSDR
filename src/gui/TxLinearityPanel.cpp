@@ -76,7 +76,7 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     const bool compact = layout == Layout::Applet;
     setObjectName(compact ? QStringLiteral("txLinearityApplet") : QStringLiteral("txLinearityPage"));
     setAccessibleName(tr("Transmit linearity"));
-    applyCanonSheet(this, [] { return QStringLiteral(
+    applyCanonSheet(this, [compact] { return QStringLiteral(
         "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
         "QPushButton { font-weight: 600; padding: 3px 4px; }"
@@ -99,6 +99,11 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         "QPushButton#txLinearityStop:hover, QPushButton#txLinearityStop:focus {"
         " border-color: {{color.canon.ink}}; }"
         "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        // Four of one size across the applet's column.
+        + (compact ? QStringLiteral(
+            "#txLinearityRunA, #txLinearityRunB, #txLinearityReportButton, #txLinearityClear { padding: 3px 2px; }"
+            "#txLinearityRunA:focus, #txLinearityRunB:focus, #txLinearityReportButton:focus,"
+            "#txLinearityClear:focus { padding: 2px 1px; }") : QString())
         + canonIndicatorRules() + canonScrollBarRules(); });
     auto* box = new QVBoxLayout(this);
     box->setContentsMargins(compact ? 6 : 10, 6, compact ? 6 : 10, 6);
@@ -200,7 +205,7 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     buttons->setSpacing(compact ? 6 : 4);
     if (compact) {
         auto* runs = new QHBoxLayout;
-        runs->setSpacing(6);
+        runs->setSpacing(4);
         for (QPushButton* b : results) {
             runs->addWidget(b, 1);
         }

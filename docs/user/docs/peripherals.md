@@ -101,6 +101,11 @@ device from connecting, keep its row and turn the toggle off.
 **Reconnect automatically** on the same page retries every peripheral after a
 connection drops. (The VK3AMP reads this setting only at startup.)
 
+If you see **No greeting from the Antenna Genius** or
+**Reply was not an Antenna Genius greeting**, check that the address and port
+reach the Antenna Genius. AetherSDR waits five seconds for the greeting. This
+timeout does not count as a rejected access code.
+
 ### Access codes (AUTH)
 
 A TGXL, PGXL or Antenna Genius can require an access code before it accepts a
@@ -399,6 +404,7 @@ tuner while it is connected directly. See
 | RF-KIT Amplifier | HTTP (REST/JSON) | 8080 |
 | LP-100A Meter | Serial (115200 8N1), a ser2net host in raw mode, or the radio's USB port (Radio USB) | 2000 |
 | LP-500/700 Meter | USB HID on this computer | — |
+| Passive amplifier (no data link) | None; its output is estimated ([Amplifiers](./amplifiers.md#using-a-passive-amplifier-no-data-link)) | — |
 
 ### LP-100A diagnostics
 

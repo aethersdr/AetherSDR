@@ -4,6 +4,7 @@
 // Runs once at construction.
 
 #include "MainWindow.h"
+#include "models/PathForecastLayerModel.h"
 
 #include "AppletPanel.h"
 #include "MainWindowHelpers.h"
@@ -77,6 +78,8 @@ void MainWindow::wireSpotSubsystem()
     m_eibiClient = new EibiClient;
     m_n1mmSpotClient = new N1MMSpotClient;
     m_wsprFeed = new WsprSpotFeed(this);
+    // Keeps the operator's report history also while AetherMap is closed.
+    m_pathForecast = new PathForecastLayerModel(&m_radioModel, this);
     m_ft8Feed = new Ft8SpotFeed(this);
 #ifdef HAVE_WEBSOCKETS
     m_freedvClient = new FreeDvClient;

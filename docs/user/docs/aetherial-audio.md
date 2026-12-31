@@ -241,7 +241,9 @@ the same path as the record and play buttons on the VFO flag.
 Right-click **PLAY** for **TX Playback**, which transmits the last client-side
 recording on the active slice. Select it again to stop. Playback is capped at
 the idle timeout set in the recording settings (**Settings → Radio Setup... → Audio**), and the
-transmitter is released if anything refuses or the radio disconnects.
+transmitter is released if anything refuses or the radio disconnects. It doesn't
+transmit while the TX slice is in [RAD2](./rade-digital-voice.md), which sends only
+the microphone.
 
 ### BYPASS
 

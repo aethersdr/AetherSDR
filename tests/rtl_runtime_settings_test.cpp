@@ -96,6 +96,48 @@ static QJsonObject legacy()
         {"filterHighHz", 8000}, {"sampleRateHz", 2400000},
         {"ext", QJsonObject{{"rfGain", QJsonObject{{"gainDb", 24}}}}}, {"future", "preserve"}};
 }
+// An rtl_tcp address names a server, not the dongle in it: another dongle's
+// correction must not be applied, but slices and rate are remembered.
+static void networkCorrectionIsSessionOnly()
+{
+    const QString address = QStringLiteral("tcp:192.0.2.40:1234");
+    const RadioSettingsScope scope("rtl", address);
+    QString reason;
+    check(RtlDeviceSettings(scope).saveAccepted({25, true, false}, reason), "a stale correction is seeded");
+    RtlSliceSettings::Slice saved;
+    saved.id = 1; saved.frequencyHz = 162'400'000; saved.mode = QStringLiteral("FM");
+    saved.filterLowHz = -7000; saved.filterHighHz = 7000;
+    check(RtlSliceSettings(scope).patch(162'400'000, 1'000'000, {saved}), "slices are saved by address and port");
+    rtl::RtlSdrBackend backend;
+    backend.configureSettingsScope(scope, {address, false, true});
+    backend.applyRestoredState({});
+    check(rtl::RtlCaptureBackendTestAccess::restoredPpm(backend) == 0, "a network dongle starts without a saved correction");
+    check(backend.currentOperatingState().sampleRateHz == 1'000'000, "a network dongle keeps its saved sample rate");
+    auto device = std::make_shared<test::DeviceState>();
+    device->releaseReadback();
+    rtl::RtlCaptureBackendTestAccess::start(backend, std::make_unique<test::InjectedDevice>(device));
+    QVariantMap status;
+    QObject::connect(&backend, &IRadioBackend::extensionResult, &backend, [&](quint64 id, const QVariant& value) {
+        if (id == 9201) { status = value.toMap(); }
+    });
+    QElapsedTimer deadline; deadline.start();
+    bool sent = false;
+    while (deadline.elapsed() < 10'000) {
+        device->block();
+        QCoreApplication::processEvents(); QThread::msleep(2);
+        if (!sent && rtl::RtlCaptureBackendTestAccess::restoreFinished(backend)) {
+            backend.invokeExtension("rtl", "ppm.set", 9200, 40); sent = true;
+        }
+        if (sent && !rtl::RtlCaptureBackendTestAccess::busy(backend)) {
+            backend.invokeExtension("rtl", "settings.get", 9201); break;
+        }
+    }
+    check(status.value("ppm").toInt() == 40 && !status.value("saved").toBool()
+          && status.value("saveReason").toString().contains(QLatin1String("rtl_tcp")),
+          "a correction set during the session applies, is not saved, and says why");
+    backend.disconnectRadio();
+    check(RtlDeviceSettings(scope).load().values.ppm == 25, "the session wrote no device correction");
+}
 static void reconnectAtCaptureLimits()
 {
     struct SavedCapture {
@@ -549,6 +591,7 @@ int main(int argc, char** argv)
         live.disconnectRadio();
     }
     reconnectAtCaptureLimits();
+    networkCorrectionIsSessionOnly();
     unsupportedStoredWfmRemainsIntact();
     cappedRestoreKeepsEdgeSliceReceiving();
     std::fprintf(stderr, "rtl_runtime_settings_test: %d failures\n", failures);

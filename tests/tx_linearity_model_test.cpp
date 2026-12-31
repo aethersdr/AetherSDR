@@ -702,7 +702,7 @@ void packetGap()
     for (std::size_t at = 0; at + TxLinearityReplay::kFrameSamples <= signal.size(); at += TxLinearityReplay::kFrameSamples) {
         // Half a frame is lost five times a second, as PanadapterStream reports it.
         const bool lost = (at / TxLinearityReplay::kFrameSamples) % 6 == 5;
-        if (lost) { r.radio.daxIqModel().noteIqGap(r.channel); }
+        if (lost) { r.packetsLost = true; }
         const std::size_t skip = lost ? 3111 : 0;
         r.feedIq(signal.data() + at + skip, TxLinearityReplay::kFrameSamples - skip);
         r.frame();

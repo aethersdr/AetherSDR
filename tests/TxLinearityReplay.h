@@ -3,7 +3,7 @@
 // Feeds recorded or synthetic signals to the linearity check through the
 // production path, without a radio, a socket or a real clock.
 //
-//   signal -> DaxIqModel::feedRawIqPacket -> DaxIqWorker -> DaxIqChannelLease
+//   signal -> PanadapterStream::iqDataReady -> DaxIqModel -> DaxIqChannelLease
 //          -> TxLinearityModel -> LiveMonitor / IqStreamCapture -> snapshot
 //
 // Time moves only in frame(), 1/30 s a call, so the same input always gives the
@@ -37,9 +37,12 @@
 #include <QtEndian>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <functional>
+#include <memory>
+#include <utility>
 #include <vector>
 
 struct TxLinearityReplay : AetherSDR::PanControlFixture {
@@ -65,6 +68,7 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     std::function<void()> onFrame;
     int channel = 0;
     quint32 streamId = 0;
+    bool packetsLost = false;                       // before the next one fed
     std::size_t received = 0;                       // floats the model side has seen
     AetherSDR::BandPlanManager bandPlan;
     AetherSDR::TxLinearityModel model{radio};
@@ -207,13 +211,20 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         constexpr std::size_t kPacket = 512;
         for (std::size_t at = 0; at < count; at += kPacket) {
             const std::size_t n = std::min(kPacket, count - at);
-            QByteArray payload(qsizetype(n * 2 * sizeof(float)), Qt::Uninitialized);
+            AetherSDR::DaxIqFrame packet;
+            packet.channel = channel;
+            packet.streamId = streamId;
+            packet.sampleRate = rate;
+            packet.active = m_packetsCurrent;
+            packet.producedNs = AetherSDR::PcmFrame::clockNs();
+            packet.discontinuity = std::exchange(packetsLost, false);
+            packet.samples.resize(qsizetype(n * 2));
             for (std::size_t i = 0; i < n; ++i) {
-                qToLittleEndian(float(iq[at + i].real() * 32768.0), payload.data() + 8 * i);
-                qToLittleEndian(float(iq[at + i].imag() * 32768.0), payload.data() + 8 * i + 4);
+                packet.samples[qsizetype(2 * i)] = float(iq[at + i].real() * 32768.0);
+                packet.samples[qsizetype(2 * i + 1)] = float(iq[at + i].imag() * 32768.0);
             }
             const std::size_t want = received + 2 * n;
-            radio.daxIqModel().feedRawIqPacket(channel, payload, rate);
+            emit backend->panStream()->iqDataReady(packet);
             QElapsedTimer guard;
             guard.start();
             while (received < want && guard.elapsed() < 2000) {
@@ -277,5 +288,6 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
     }
 
 private:
+    std::shared_ptr<const std::atomic_bool> m_packetsCurrent = std::make_shared<std::atomic_bool>(true);
     bool m_stepped;
 };

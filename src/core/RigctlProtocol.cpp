@@ -366,6 +366,7 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
         {"DFM",  "FM"},   {"FDM",  "FM"},
         {"DIGU", "PKTUSB"}, {"DIGL", "PKTLSB"},
         {"FDV",  "PKTUSB"}, {"FDVU", "PKTUSB"}, {"FDVL", "PKTLSB"},
+        {"RAD2", "PKTUSB"},
         {"RTTY", "RTTY"},
     };
     return map.value(mode.toUpper(), "USB");
@@ -386,6 +387,14 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         // narrow widths is handled in the GUI path; rigctld uses the
         // wide-fallback geometry from VfoWidget::applyFilterPreset.
         return {-passband, -95};
+    }
+    if (m == "RAD2") {
+        // The RADE V2 modem fills about 1000-1940 Hz. Edges placed from 95 Hz
+        // would cut it, so the width is centred on its 1500 Hz, and is never
+        // less than the mode's own 800-2200 Hz filter.
+        const int width = std::max(passband, 1400);
+        const int low = std::max(0, 1500 - width / 2);
+        return {low, low + width};
     }
     if (m == "RTTY") {
         // Mark at 0, space at -shift: centre on the midpoint, as the GUI
@@ -961,9 +970,9 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
     if (!slice) return rprt(-8);
 
     QString sdrMode = hamlibToSmartSDR(hamlibMode);
-    // A FreeDV slice reports as PKTUSB/PKTLSB; the same mode coming back must
-    // not switch the slice out of FreeDV.
-    if (slice->mode().startsWith(QLatin1String("FDV"))
+    // A FreeDV slice (RAD2 included) reports as PKTUSB/PKTLSB; the same mode
+    // coming back must not switch the slice out of FreeDV.
+    if ((slice->mode().startsWith(QLatin1String("FDV")) || slice->mode() == QLatin1String("RAD2"))
         && smartsdrToHamlib(slice->mode()) == hamlibMode)
         sdrMode = slice->mode();
 

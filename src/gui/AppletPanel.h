@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "SharedTxMeterSelection.h"
 #include "VuMeterSettings.h"
 
 #include <QWidget>
@@ -40,6 +41,7 @@ class DemoApplet;
 class AcomApplet;
 class SpeApplet;
 class VkampApplet;
+class PassiveAmpApplet;
 class Kpa500Applet;
 class Kat500Applet;
 class Kxpa100Applet;
@@ -83,7 +85,7 @@ class HealthApplet;
 class MqttApplet;
 class KiwiSdrApplet;
 class FavoritesPickerDialog;
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 class RadeApplet;
 #endif
 
@@ -122,7 +124,12 @@ public:
                                          float swr,
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
-    void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // fittedRedStartWatts above 0: a passive amplifier's fitted S-Meter arc
+    // (SharedTxMeterSelection::fittedRedStartWatts).
+    void setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts = 0);
+    // The shared TX power is an estimated or measured output of an amplifier
+    // with no data link (None: the source reports its own power).
+    void setMeterTxPowerQualifier(TxPowerQualifier qualifier);
     // The shared TX meter source changed; call before setMeterPowerScale().
     void meterSourceChanged();
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
@@ -133,6 +140,7 @@ public:
     VkampApplet*  vkampApplet()   { return m_vkampApplet; }
     Kat500Applet* kat500Applet() { return m_kat500Applet; }
     Kxpa100Applet* kxpa100Applet() { return m_kxpa100Applet; }
+    PassiveAmpApplet* passiveAmpApplet() { return m_passiveAmpApplet; }
     Kpa500Applet* kpa500Applet()  { return m_kpa500Applet; }
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
@@ -190,6 +198,7 @@ public:
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    QPushButton* lpMeterSettingsButton() { return m_lpMeterSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
@@ -199,7 +208,7 @@ public:
     ProfileSwitcherApplet* profileSwitcherApplet() { return m_profApplet; }
     HealthApplet* healthApplet() { return m_healthApplet; }
     KiwiSdrApplet* kiwiSdrApplet() { return m_kiwiSdrApplet; }
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     RadeApplet*   radeApplet()   { return m_radeApplet; }
 #endif
 #ifdef HAVE_MQTT
@@ -243,6 +252,10 @@ public:
     // amplifier connection. Independent of every other amplifier applet for
     // the same reason setKpa1500Visible is.
     void setRfkitVisible(bool visible);
+
+    // Show/hide the PAMP button and applet: a passive amplifier (no data link)
+    // is listed under Peripherals. There is no connection to gate on.
+    void setPassiveAmpVisible(bool visible);
 
     // Show/hide the LP100 button and applet from the direct LP-100A connection,
     // independent of any amplifier applet. Gated on the connection like
@@ -473,10 +486,12 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    QPushButton* m_lpMeterSettingsBtn{nullptr};   // gear in the applet's title bar
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
     Kxpa100Applet* m_kxpa100Applet{nullptr};
+    PassiveAmpApplet* m_passiveAmpApplet{nullptr};
     Kpa500Applet* m_kpa500Applet{nullptr};
     QPushButton*  m_kpa500Btn{nullptr};
     TxApplet*      m_txApplet{nullptr};
@@ -520,7 +535,7 @@ private:
     ProfileSwitcherApplet* m_profApplet{nullptr};
     HealthApplet* m_healthApplet{nullptr};
     KiwiSdrApplet* m_kiwiSdrApplet{nullptr};
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     RadeApplet*  m_radeApplet{nullptr};
 #endif
 #ifdef HAVE_MQTT

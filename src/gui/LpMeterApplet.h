@@ -47,16 +47,16 @@ public:
 
     LpMeter::RangeCeilings ceilings() const { return m_ceilings; }
     void setCeilings(const LpMeter::RangeCeilings& ceilings);
+    // The operator's choice, from LpMeterSettingsDialog.
+    void chooseCeilings(const LpMeter::RangeCeilings& ceilings, int editedRange);
 
 signals:
-    // Emitted when the operator edits a range ceiling from the context menu.
+    // Emitted when the operator edits a range ceiling.
     // editedRange is 0..2 for one range, or -1 when resetting all ranges.
     void ceilingsChanged(const AetherSDR::LpMeter::RangeCeilings& ceilings,
                          int editedRange);
 
 private:
-    void showContextMenu(const QPoint& pos);
-    void editCeiling(int rangeIndex);
     void refreshLabels();      // 10 Hz throttled
     void refreshStatusPill();
     void applyDimming();

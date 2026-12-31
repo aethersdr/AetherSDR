@@ -234,6 +234,11 @@ public:
     {
         server.handleTrxRequest(&socket, {receiver, on, QStringLiteral("tci")});
     }
+    static void retireTciRequest(TciServer& server, TciClient& socket)
+    {
+        const TxCoordinator::Request held = server.clientStateFor(&socket)->pttRequest;
+        server.retireTrxRequest(&socket, held);
+    }
     static void tciSplit(TciServer& server, bool enabled)
     {
         server.m_routingState.setSplitRequested(enabled);
@@ -4275,6 +4280,48 @@ void producerNormalTails()
     f.radio.setProducerTransmit(fourth, false);
 }
 
+// RADE holds the PTT-off hook for its end-of-over; a lost client must not wait
+// for it (RFC #8112). A key retired while the client is live still does.
+void lostTciClientSkipsPttOffHook()
+{
+    Fixture f;
+    TciClient socket;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciClient(server, socket, f.radio);
+    int held = 0;
+    TransmitModel::PttRelease tail;
+    f.radio.transmitModel().setPttOffHook([&](TransmitModel::PttRelease release) {
+        ++held;
+        tail = std::move(release);
+    });
+    TxOperationIntegrationTestAccess::tciRequest(server, socket, true);
+    QCoreApplication::processEvents();
+    check(f.commands == QStringList{"mox:on"}, "TCI lost client: the client keys");
+    // A repeated trx true that was already queued when the socket closed.
+    socket.lifetime->live.store(false, std::memory_order_release);
+    TxOperationIntegrationTestAccess::tciRequest(server, socket, true);
+    check(held == 0 && f.commands == QStringList({"mox:on", "mox:off"}),
+          "TCI lost client: a queued repeat unkeys at once, without the PTT-off hook");
+    QCoreApplication::processEvents();
+
+    Fixture g;
+    TciClient other;
+    TciServer second(&g.radio);
+    TxOperationIntegrationTestAccess::addTciClient(second, other, g.radio);
+    held = 0;
+    g.radio.transmitModel().setPttOffHook([&](TransmitModel::PttRelease release) {
+        ++held;
+        tail = std::move(release);
+    });
+    TxOperationIntegrationTestAccess::tciRequest(second, other, true);
+    QCoreApplication::processEvents();
+    TxOperationIntegrationTestAccess::retireTciRequest(second, other);
+    check(held == 1 && g.commands == QStringList{"mox:on"},
+          "TCI live client: retiring its key still goes through the PTT-off hook");
+    tail.release();
+    QCoreApplication::processEvents();
+}
+
 void producerCwxQueue()
 {
     Fixture f;
@@ -7792,6 +7839,7 @@ int main(int argc, char** argv)
     protocolProducerLifetimes();
     txTimeoutLatchThroughProducers();
     producerNormalTails();
+    lostTciClientSkipsPttOffHook();
     producerTuneAndAtu();
     producerCwxQueue();
     practiceCwxStaysOffTheAir();

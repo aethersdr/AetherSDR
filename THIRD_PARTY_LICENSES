@@ -337,17 +337,31 @@ Bundled at third_party/mosquitto/
   Source:  https://github.com/eclipse/mosquitto
 
 
-8. RADAE — Radio Autoencoder
------------------------------
-Bundled at third_party/radae/
+8. RADE V2 — FreeDV Radio Autoencoder codec and text channel
+------------------------------------------------------------
+Bundled at third_party/radae_v2/ (codec) and third_party/radae_v2_text/
+(callsign text channel)
 
+  Codec (rade_c v2.0.0):
   Copyright (c) 2026 Peter B Marks
+  Copyright (C) 2024-2025 David Rowe
+  Copyright (c) 2022 Amazon
+  Copyright (C) 2026 Mooneer Salem
   License: BSD-2-Clause
-  Source:  https://github.com/drowe67/radae
+  Source:  https://github.com/freedv/rade_c
+
+  KISS FFT (inside the codec):
+  Copyright (c) 2003-2010, Mark Borgerding
+  License: BSD-3-Clause
+
+  Text channel (freedv-backend v2.0.0):
+  Copyright (c) 2026 Mooneer Salem
+  License: BSD-2-Clause
+  Source:  https://github.com/freedv/freedv-backend
 
 
-9. opus-rade — Opus Codec (RADE variant)
------------------------------------------
+9. Opus — Opus Codec 1.6.1
+--------------------------
 Bundled at third_party/opus-rade/
 
   Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
@@ -355,7 +369,7 @@ Bundled at third_party/opus-rade/
                       CSIRO, Gregory Maxwell, Mark Borgerding,
                       Erik de Castro Lopo, Mozilla, Amazon
   License: BSD-3-Clause
-  Source:  https://github.com/nicoboss/opus-rade
+  Source:  https://opus-codec.org/
 
 
 10. DeepFilterNet — Deep Noise Suppression
@@ -1081,3 +1095,36 @@ The license ships as Contents/Resources/OpenSSL-LICENSE.txt.
              Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
   License:   Apache-2.0
   Source:    https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
+
+
+47. SGP4 — satellite orbit model (ported code in-binary)
+-------------------------------------------------------------------------------
+The near-earth SGP4 in src/core/satcore/satcore.cpp (initOrbit, propagate) is a
+C++ port of sgp4init and sgp4 from the reference code that accompanies
+"Revisiting Spacetrack Report #3" (AIAA 2006-6753), with that code's names and
+its WGS-72 constants. The deep-space part is not ported. The element reading,
+look angles, Doppler and pass search in the same file are AetherSDR's.
+
+  Authors:   David A. Vallado, Paul Crawford, Richard Hujsak, T.S. Kelso
+  License:   None. CelesTrak's FAQ for the code says: "There is no license
+             associated with the code and you may use it for any purpose".
+             It asks for a citation in documentation and source, given here
+             and in satcore.cpp.
+  Source:    https://celestrak.org/publications/AIAA/2006-6753/
+             https://celestrak.org/publications/AIAA/2006-6753/faq.php
+
+
+48. WSJT-X — the FT8/FT4 window's behavior and decoder interface
+-------------------------------------------------------------------------------
+The FT8/FT4 window (src/models/Ft8*, src/gui/Ft8*) is derived in part from
+WSJT-X: src/models/Ft8Jt9DecData.h is its commons.h without the first member,
+and other files follow its source where their headers and comments say so.
+AetherSDR ships no WSJT-X program: the window runs the jt9 of the user's own
+WSJT-X as a separate process. WSJT-X's copyright notice is shown word for word
+in the window (File > About FT8/FT4) and kept in src/models/Ft8WsjtxCredit.h.
+The GPL text is at LICENSE.
+
+  Copyright: Copyright (C) 2001-2026 by Joseph Taylor, K1JT, and other members
+             of the WSJT Development Group
+  License:   GPL-3.0-or-later
+  Source:    https://github.com/WSJTX/wsjtx

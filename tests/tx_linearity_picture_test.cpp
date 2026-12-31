@@ -545,6 +545,7 @@ void TxLinearityPictureTest::stopStops()
     QCoreApplication::processEvents();
     QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
     const QRect seen(stop->mapTo(column.viewport(), QPoint()), stop->size());
+    QVERIFY2(applet->width() <= column.viewport()->width(), "the applet is no wider than its column");
     QVERIFY(column.viewport()->rect().contains(seen));
     QVERIFY(stop->hasFocus());
     QTest::keyClick(stop, Qt::Key_Space);

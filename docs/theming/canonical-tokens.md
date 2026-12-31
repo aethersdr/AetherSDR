@@ -80,10 +80,15 @@ single-use colours snap to the nearest canonical neighbour.
 | `color.accent.warning` | `#ffb84d` | `#f2c14e` (81), `#ffd070` (9), `#e8a540` (9), `#e8b977` (7), `#ff8c00` (6), `#ffff00` (8) ≈ 120 refs |
 | `color.accent.danger` | `#ff4d4d` | `#ff4444` (12), `#ff4040` (11), `#ff6b6b` (10), `#c03030` (9), `#ff8080` (8) ≈ 50 refs |
 
-Default Light darkens `color.accent.warning` to `#a85a00` in the two scopes where it
-draws a propagation reading's border, which must clear 3:1 against the panel:
-`dialog/propDashboard` (the HF Propagation Dashboard) and
-`canon/aetherMap/bandConditions` (AetherMap's band conditions).
+Default Light's `color.accent.warning` is `#8a5200`, dark enough for warning text on
+its light surfaces (#6765). Two scopes that draw a propagation reading's border keep
+the lighter `#a85a00`, which clears 3:1 against the panel: `dialog/propDashboard` (the
+HF Propagation Dashboard) and `canon/aetherMap/bandConditions` (AetherMap's band
+conditions).
+
+Surfaces that stay dark in Default Light keep `color.amber.500`: `spectrum/vfo` (the
+VFO flag) and `spectrum/tnfPopup` (the notch hover popup). The flag's `DUP+` badge is a
+fill under light text, so `spectrum/vfo/duplexBadge` uses `#8a5200`.
 
 ### SWR meter zones
 
@@ -393,6 +398,15 @@ PSK Reporter dark-map luminance ramp. Both bundled themes use the same dark
 cartographic palette; selecting the light app theme does not turn an explicitly
 enabled dark map light. These tokens affect only basemap images, not data
 overlays, attribution, or window chrome.
+
+## Path forecast
+
+AetherMap's path forecast has three tokens. `color.map.forecast.ramp` is a linear
+gradient from no chance (0) to a chance of 60 percent or more (1); the map, the
+table, and the legend share it. The alpha of each stop is how much of the map
+shows through, so the low end stays clear or faint. `color.map.forecast.route` is
+the dotted path to the destination and `color.map.forecast.destination` the ring
+around it; `color.background.0` outlines both.
 
 ### Waterfall time markers
 

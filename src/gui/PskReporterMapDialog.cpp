@@ -1,5 +1,6 @@
 #include "PskReporterMapDialog.h"
 #include "GuardedSlider.h"
+#include "PathForecastFeature.h"
 #include "PropagationSeverity.h"
 #include "PskBeaconLevelPolicy.h"
 #include "CanonIndicators.h"
@@ -13,6 +14,7 @@
 #include "core/LogManager.h"
 #include "core/MaidenheadLocator.h"
 #include "core/PropForecastClient.h"
+#include "models/PathForecastLayerModel.h"
 #include "core/PskReporterClient.h"
 #include "core/RadioSettingsScope.h"
 #include "core/TxKeyingMarker.h"
@@ -47,6 +49,7 @@
 #include <QGroupBox>
 #include <QHash>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
@@ -416,12 +419,14 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
                                            RadioModel* radioModel,
                                            PropForecastClient* propForecast,
                                            WsprSpotFeed* wsprFeed,
+                                           PathForecastLayerModel* pathForecast,
                                            QWidget* parent)
     : CanonWindow(QStringLiteral("AetherMap"), parent, Kind::Workspace)
     , m_audioEngine(audioEngine)
     , m_radioModel(radioModel)
     , m_client(new PskReporterClient(this))
     , m_globalClient(new PskReporterClient(this))
+    , m_forecastModel(pathForecast)
     , m_propForecast(propForecast)
 {
     // The callsign layer is MQTT-only. The independent all-stations client
@@ -509,6 +514,37 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     m_activeMonitorsCheck->setChecked(
         pskSettings().value("showActiveMonitors").toBool(true));
 
+
+    m_collectReportsCheck = new QCheckBox(tr("Keep my report history"), reportsBox);
+    m_collectReportsCheck->setObjectName(QStringLiteral("pskReporterKeepHistory"));
+    m_collectReportsCheck->setAccessibleName(m_collectReportsCheck->text());
+    m_collectReportsCheck->setAccessibleDescription(PathForecastLayerModel::canKeepHistory()
+        ? tr("While AetherSDR runs, saves who reported your signal, on which band, in "
+             "which mode and when, for the last 30 days. It also saves when the live feed "
+             "was connected and when your radio transmitted. It uses the PSK Reporter live "
+             "feed even when this map is closed. The history stays on this computer.")
+        : tr("Not available: this version of AetherSDR was built without MQTT, which the "
+             "PSK Reporter live feed needs."));
+    m_collectReportsCheck->setToolTip(m_collectReportsCheck->accessibleDescription());
+    m_collectReportsCheck->setEnabled(PathForecastLayerModel::canKeepHistory());
+    connect(m_collectReportsCheck, &QCheckBox::toggled, m_forecastModel,
+            &PathForecastLayerModel::setKeepsHistory);
+    m_deleteHistoryButton = new QPushButton(tr("Delete history…"), reportsBox);
+    m_deleteHistoryButton->setObjectName(QStringLiteral("pskReporterDeleteHistory"));
+    m_deleteHistoryButton->setAccessibleName(m_deleteHistoryButton->text());
+    m_deleteHistoryButton->setToolTip(
+        tr("Delete the saved reports of your signal from this computer. Asks first."));
+    m_deleteHistoryButton->setAccessibleDescription(m_deleteHistoryButton->toolTip());
+    m_deleteHistoryButton->setAutoDefault(false);
+    connect(m_deleteHistoryButton, &QPushButton::clicked, this,
+            &PskReporterMapDialog::confirmDeleteHistory);
+    m_historyProblem = new QLabel(reportsBox);
+    m_historyProblem->setObjectName(QStringLiteral("pskReporterHistoryProblem"));
+    m_historyProblem->setWordWrap(true);
+    m_historyProblem->setTextFormat(Qt::PlainText);
+    connect(m_forecastModel, &PathForecastLayerModel::historyStatusChanged, this,
+            &PskReporterMapDialog::showHistoryStatus);
+    showHistoryStatus();
 
     m_globeCheck = new QCheckBox(tr("Globe"), reportsBox);
     m_globeCheck->setObjectName(QStringLiteral("pskReporterGlobeToggle"));
@@ -905,7 +941,15 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     reportsForm->addRow(tr("Lookback:"), m_lookbackCombo);
     reportsForm->addRow(m_allCallsignsCheck);
     reportsForm->addRow(m_activeMonitorsCheck);
+    reportsForm->addRow(m_collectReportsCheck);
+    reportsForm->addRow(m_historyProblem);
+    reportsForm->addRow(m_deleteHistoryButton);
+    m_pathForecast = new PathForecastFeature(m_forecastModel, this);
+    m_pathForecast->setBeaconPower(m_beaconPower->currentData().toInt());
+    reportsForm->addRow(m_pathForecast->historyOffer());
     sections->addWidget(reportsBox);
+
+    sections->addWidget(m_pathForecast->controls());
 
     auto* mapBox = new QGroupBox(tr("Map"), controls);
     QFormLayout* mapForm = formFor(mapBox);
@@ -1078,7 +1122,8 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     sidebar->setWidget(controls);
 
     auto* wheelGuard = new SidebarValueWheelGuard(sidebar);
-    for (QWidget* control : QList<QWidget*>{m_beaconTone, m_beaconLevel, basemapBrightness,
+    for (QWidget* control : QList<QWidget*>{m_beaconTone, m_beaconLevel,
+             m_pathForecast->powerField(), basemapBrightness,
              m_cityLightsBrightness, m_cityLightsFaintLights, m_cityLightsWarmth,
              m_weatherRadarSpeedSlider}) {
         wheelGuard->guard(control);
@@ -1090,11 +1135,12 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     }
     // Creation order differs from display order; keep keyboard navigation
     // following the sidebar from the beacon down through the overlays.
-    const QList<QWidget*> tabOrder = {
+    const QList<QWidget*> tabOrder = QList<QWidget*>{
         m_beaconCallsign, m_beaconGrid, m_beaconBand, m_beaconPower,
         m_beaconTone, m_beaconLevel, m_beaconButton, m_queryCallsign,
         m_bandCombo, m_modeCombo, m_lookbackCombo, m_allCallsignsCheck,
-        m_activeMonitorsCheck, m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
+        m_activeMonitorsCheck, m_collectReportsCheck, m_deleteHistoryButton}
+        + m_pathForecast->tabOrder() + QList<QWidget*>{m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
         m_cityLightsCheck, m_cityLightsBrightness, m_cityLightsFaintLights,
         m_cityLightsWarmth, m_weatherRadarCheck, m_radarRegionChecks[3], m_radarRegionChecks[0], m_radarRegionChecks[1], m_radarRegionChecks[2], m_radarCoverageCheck, m_radarLegendCheck, m_radarLegendTopCheck, m_weatherRadarPlayButton,
         m_weatherRadarHistoryCombo, m_weatherRadarSpeedSlider};
@@ -1169,6 +1215,8 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         m_mapView->setCityLightsBrightness(percent);
     });
     mapLayout->addWidget(m_mapView, 1);
+    mapLayout->addWidget(m_pathForecast->tablePanel());
+    m_pathForecast->attach(m_mapView, m_propForecast);
 
     connect(m_pathsCheck, &QCheckBox::toggled, this, [this](bool on) {
         writePskSetting("showPaths", on);
@@ -1558,6 +1606,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
             this, [this] { scheduleBeacon(); });
     connect(m_beaconPower, &QComboBox::currentIndexChanged, this, [this] {
         writePskSetting("beaconPowerDbm", m_beaconPower->currentData().toInt());
+        m_pathForecast->setBeaconPower(m_beaconPower->currentData().toInt());
     });
     // Grid persists here, next to the other beacon fields.
     connect(m_beaconGrid, &QLineEdit::editingFinished, this, [this] {
@@ -2049,6 +2098,44 @@ void PskReporterMapDialog::scheduleBeacon()
         }
         scheduleBeacon(controller, input);
     }
+}
+
+void PskReporterMapDialog::showHistoryStatus()
+{
+    const QSignalBlocker blocker(m_collectReportsCheck);
+    m_collectReportsCheck->setChecked(m_forecastModel->keepsHistory());
+    m_historyProblem->setText(m_forecastModel->historyProblem());
+    m_historyProblem->setVisible(!m_historyProblem->text().isEmpty());
+}
+
+void PskReporterMapDialog::confirmDeleteHistory()
+{
+    auto* box = new QMessageBox(
+        QMessageBox::Question, tr("Delete report history"),
+        tr("Delete the saved reports of your signal? This cannot be undone, and the path "
+           "forecast starts learning your station again."),
+        QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_forecastModel->keepsHistory()) {
+        box->setInformativeText(
+            tr("\"Keep my report history\" stays on, so new reports are still saved."));
+    }
+    QPushButton* confirm = box->addButton(tr("Delete history"), QMessageBox::DestructiveRole);
+    box->setDefaultButton(QMessageBox::Cancel);
+    connect(confirm, &QPushButton::clicked, m_forecastModel, [this] {
+        m_forecastModel->deleteHistory().then(this, [this](bool deleted) {
+            if (!deleted) {
+                auto* failed = new QMessageBox(
+                    QMessageBox::Warning, tr("Delete report history"),
+                    tr("The report history could not be deleted completely. Close other copies "
+                       "of AetherSDR and try again."),
+                    QMessageBox::Ok, this);
+                failed->setAttribute(Qt::WA_DeleteOnClose);
+                failed->open();
+            }
+        });
+    });
+    box->open();
 }
 
 PskReporterMapDialog::~PskReporterMapDialog()
@@ -3033,6 +3120,7 @@ void PskReporterMapDialog::showEvent(QShowEvent* event)
         m_propForecast->fetchDetail();
         updateBandConditions();
     }
+    m_pathForecast->setWindowOpen(true);
     if (!m_started) {
         m_started = true;
         restartClients();
@@ -3050,6 +3138,7 @@ void PskReporterMapDialog::done(int result)
     m_globalClient->stop();
     m_mapView->setWeatherRadarVisible(false);
     m_mapView->setRadarCoverageVisible(false);
+    m_pathForecast->setWindowOpen(false);
     m_started = false;
     CanonWindow::done(result);
 }

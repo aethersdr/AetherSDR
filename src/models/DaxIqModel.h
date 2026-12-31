@@ -13,6 +13,7 @@
 #include <array>
 #include <utility>
 #include "core/backends/AudioControlRequest.h"
+#include "core/backends/DaxReceive.h"
 #include "core/backends/ReceiveCommand.h"
 
 namespace AetherSDR {
@@ -22,9 +23,7 @@ namespace AetherSDR {
 // radio's DDC at 24/48/96/192 kHz. The radio is authoritative for all
 // stream state — we send commands and reflect status.
 //
-// IQ data processing (byte-swap, pipe write, metering) runs on a dedicated
-// worker thread to avoid blocking the main thread at high sample rates.
-
+// Sample delivery and optional desktop output have independent queues.
 class DaxIqWorker;
 
 class DaxIqModel : public QObject {
@@ -56,6 +55,7 @@ public:
     using ControlDispatcher = std::function<ReceiveDispatch(AudioStreamRequest, const AudioStreamCompletion&)>;
     void setControlDispatcher(ControlDispatcher dispatcher) { m_dispatcher = std::move(dispatcher); }
     bool createPending(int channel) const;
+    bool retiringCreate(int channel) const;
     quint64 streamRevision(int channel) const;
 
     // Queried on the owner thread at request time so model/backend replacement
@@ -95,21 +95,23 @@ public:
     // them shown "On" with no stream on the radio. (#3522)
     void handleDisconnect();
 
-    // Feed raw IQ packet from PanadapterStream (main thread → worker thread)
-    void feedRawIqPacket(int channel, const QByteArray& rawPayload, int sampleRate);
-    // Packets were lost before the next one fed. Keeps its place in the queue.
-    void noteIqGap(int channel);
+    void bindReceive(DaxReceive* source);
+    void enableOutputs();
+    bool outputsEnabled() const { return m_outputs; }
 
 signals:
     void streamChanged(int channel);
     void controlRequested(const AetherSDR::AudioStreamRequest& request);
     void iqLevelReady(int channel, float rms);
     void iqSamplesReady(int channel, QVector<float> iqInterleaved, int sampleRate);
+    // Samples were lost before the next iqSamplesReady().
     void iqGap(int channel);
 
 private:
     ReceiveDispatch dispatch(AudioStreamRequest request, const AudioStreamCompletion& completion = {});
+    bool issueCreate(int channel);
     ControlDispatcher m_dispatcher;
+    std::array<quint64, NUM_CHANNELS> m_createAttempts{};
     std::array<bool, NUM_CHANNELS> m_createPending{};
     std::array<bool, NUM_CHANNELS> m_wanted{};
     std::array<bool, NUM_CHANNELS> m_intentKnown{};
@@ -119,9 +121,18 @@ private:
     std::array<quint64, NUM_CHANNELS> m_streamRevisions{};
     std::array<AudioControlGuard, NUM_CHANNELS> m_createGuards;
     quint64 m_controlSession{0};
-    // Worker→model relay: converts to QVector<float> and re-emits
-    // iqSamplesReady only when a consumer (WFM demodulator) is connected.
-    void relayIqSamples(int channel, const QByteArray& iqBytes, int sampleRate);
+    bool m_outputs{};
+    DaxReceive* m_receive{};
+    QMetaObject::Connection m_samples;
+    QMetaObject::Connection m_pipe;
+    void bindOutput();
+    void receive(const DaxIqFrame& frame);
+    struct Meter {
+        double sumSq{};
+        int count{};
+        std::shared_ptr<const std::atomic_bool> lease;
+    };
+    std::array<Meter, NUM_CHANNELS> m_meters;
 
     IqStream m_streams[NUM_CHANNELS];  // index 0-3 for channels 1-4
     int      m_desiredRate[NUM_CHANNELS]{48000, 48000, 48000, 48000};  // user-selected rate, applied after (re)create
@@ -129,14 +140,14 @@ private:
     int m_capacity{0};
     int m_available{0};
 
-    // Worker thread for IQ processing (byte-swap, pipe write, metering)
+    // Optional desktop pipe writer
     QThread m_workerThread;
     DaxIqWorker* m_worker{nullptr};
 
     int channelIndex(int channel) const { return channel - 1; }
 };
 
-// Worker object — lives on m_workerThread, handles IQ byte-swap and pipe I/O.
+// Pipe operations live on the worker thread.
 class DaxIqWorker : public QObject {
     Q_OBJECT
 
@@ -145,24 +156,16 @@ public:
     ~DaxIqWorker() override;
 
     // Pipe management (called from main thread before/after worker processes data)
-    void createPipe(int channel, int sampleRate);
+    void createPipe(int channel, int sampleRate, quint32 streamId);
     void destroyPipe(int channel);
 
-public slots:
-    void processIqPacket(int channel, const QByteArray& rawPayload, int sampleRate);
-
-signals:
-    void levelReady(int channel, float rms);
-    // Byte-swapped native-endian float32 IQ; QByteArray so the cross-thread
-    // emission only refs the implicitly-shared buffer (no per-packet copy).
-    void samplesReady(int channel, QByteArray iqBytes, int sampleRate);
-    void gapReached(int channel);
+    void writeFrame(const DaxIqFrame& frame);
 
 private:
     int m_pipeFds[DaxIqModel::NUM_CHANNELS]{-1, -1, -1, -1};
     quint32 m_pipeModuleIdx[DaxIqModel::NUM_CHANNELS]{};  // pactl module idx per pipe (0=none)
-    int m_sampleCount[DaxIqModel::NUM_CHANNELS]{};
-    double m_sumSq[DaxIqModel::NUM_CHANNELS]{};
+    quint32 m_pipeStream[DaxIqModel::NUM_CHANNELS]{};
+    int m_pipeRate[DaxIqModel::NUM_CHANNELS]{};
 };
 
 } // namespace AetherSDR

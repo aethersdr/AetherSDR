@@ -48,6 +48,13 @@ AcomConnection::AcomConnection(QObject* parent)
     connect(&m_systemConfigRetryTimer, &QTimer::timeout, this, &AcomConnection::sendSystemConfigRequest);
 }
 
+AcomConnection::~AcomConnection()
+{
+    // ~QTcpSocket closes an open link and emits disconnected() after the parser
+    // and timers are gone, so onTransportDown() must not run by then (#8300).
+    m_socket.disconnect(this);
+}
+
 QString AcomConnection::description() const
 {
     if (m_mode == Mode::Network) {

@@ -5,8 +5,10 @@
 #include "FlexCwControls.h"
 #include "FlexStatusIngress.h"
 #include "FlexCommandSession.h"
+#include <QHostAddress>
 #include <QPointer>
 #include <optional>
+#include <utility>
 
 #include <QMap>
 #include <QSet>
@@ -29,6 +31,7 @@ class FlexLanSession;
 class FlexWanSession;
 class PanadapterStream;
 class FlexReceiveData;
+class FlexWaveformTransport;
 class SpeakerFrameQueue;
 
 // FlexBackend — the IRadioBackend for the SmartSDR / FlexRadio wire stack.
@@ -60,6 +63,7 @@ public:
     // valid for the backend's lifetime. RadioModel grabs these post-construction
     // and its connection()/panStream() getters delegate to them.
     RadioConnection*  connection() const { return m_connection; }
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
 
     // Every Flex wire line reaches the model through this status ingress: one
@@ -170,6 +174,14 @@ public:
     // ---- IRadioBackend ----
     RadioCapabilities capabilities() const override;
     void onRadioSessionEstablished() override;
+    void syncReceiveDisplays(const ReceiveDisplays& desired) override;
+    SpectrumDecodeScale setReceiveRange(quint32 id, float low, float high, bool waitForEcho) override;
+    void cancelReceiveRange(quint32 id) override;
+    void setReceiveHeight(quint32 id, int pixels) override;
+    void setReceiveBufferBytes(int bytes) override;
+    void setReceiveConcealment(bool enabled) override;
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+    void resetReceiveOrphans() override;
     std::optional<ReceiveTelemetry> receiveTelemetry() const override { return m_receiveTelemetry; }
     void retireReceiveData() override;
     void connectRadio(const RadioConnectRequest& request) override;
@@ -232,6 +244,16 @@ public:
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        const RadioControlCompletion& completion = {},
                                        const RadioControlFence& current = {}) override;
+    ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
+                                           const RadioControlCompletion& completion = {},
+                                           const RadioControlFence& current = {}) override;
+    void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                             const std::vector<float>& mono) override;
+    // Where a hosted waveform's streams go, without a connected radio.
+    void setWaveformRadioAddressForTest(const QHostAddress& address)
+    { m_waveformRadioAddressForTest = address; }
+    void setWaveformContestTimingForTest(int settleMs, int attemptScalePercent)
+    { m_waveformContestTimingForTest = {settleMs, attemptScalePercent}; }
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,
                                      const RadioControlCompletion& completion = {},
                                      const RadioControlFence& current = {}) override;
@@ -293,8 +315,6 @@ signals:
     void streamStatusObserved(const AetherSDR::StreamStatusDelta& delta);
     // A radio spot's status (Flex-only; SpotModel keeps the spots).
     void spotStatusObserved(const AetherSDR::SpotStatusDelta& delta);
-    // The radio's CWX status (Flex-only; CwxModel applies it).
-    void cwxStatusObserved(const AetherSDR::CwxStatusDelta& delta);
     // The radio's graphic EQ status (Flex-only; EqualizerModel applies it).
     void graphicEqStatusObserved(const AetherSDR::GraphicEqStatus& status);
     // The radio's waveform status (Flex-only; FlexWaveformModel applies it).
@@ -307,6 +327,14 @@ signals:
 
 private:
     void initializeCommands();
+    // Close the hosted waveform, if any: unregister it, release its streams and
+    // report Closed (unless `report` is false, for the destructor).
+    void closeWaveformSession(const QString& reason, bool report = true);
+    QPointer<FlexWaveformTransport> m_waveformSession;  // owned; at most one
+    QString m_waveformSessionName;
+    RadioControlCompletion m_waveformOpenCompletion;     // until Opened or Failed
+    QHostAddress m_waveformRadioAddressForTest;
+    std::optional<std::pair<int, int>> m_waveformContestTimingForTest;
     bool dispatchCommand(const QString& command, const FlexCommandSession::Options& options,
                          FlexCommandSession::Completion completion);
     bool dispatchControl(const QString& command, const RadioControlCompletion& completion,
@@ -351,6 +379,8 @@ private:
     quint64 m_daxTxSession{0};
     AnsweredCommandSink m_answeredSink;
     std::function<bool(const QString&, const RadioSetupCompletion&)> m_setupSink;
+    // As m_setupSink, waiting NtpSourceRequest::kListTimeoutMs for the reply.
+    std::function<bool(const QString&, const RadioSetupCompletion&)> m_ntpListSink;
     SessionCommandSink m_sessionSink;
     AdministrationCommandSink m_administrationSink;
     quint64 m_nicknameSession{0};

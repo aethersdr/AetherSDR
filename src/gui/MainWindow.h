@@ -104,6 +104,7 @@
 #include "core/Kpa500Connection.h"
 #include "models/Kat500Model.h"
 #include "models/Kxpa100Model.h"
+#include "models/PassiveAmpModel.h"
 #include "core/Kpa1500Connection.h"
 #include "core/RfkitConnection.h"
 #include "core/DxccColorProvider.h"
@@ -156,6 +157,7 @@ struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
+class PathForecastLayerModel;
 class AetherClockEngine;
 class AetherClockModel;
 class AntennaAnalyzerModel;
@@ -220,6 +222,8 @@ class DxClusterDialog;
 class CallsignLookupDialog;
 class LiveCwContactsDialog;
 class Ax25HfPacketDecodeDialog;
+class Ft8ReceiveModel;
+class Ft8Window;
 class PskReporterMapDialog;
 class GpsLocationDialog;
 class MultiFlexDialog;
@@ -245,8 +249,11 @@ class CwxPanel;
 class DvkPanel;
 class MicInputLevelController;
 class VoiceKeyerController;
-#ifdef HAVE_RADE
-class RADEEngine;
+#ifdef HAVE_RADE_V2
+class RadeApplet;
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+class RadeV2Controller;
 #endif
 #if defined(Q_OS_MACOS)
 class VirtualAudioBridge;
@@ -527,6 +534,9 @@ private:
     void audioStopRx();
     void audioStartTx(const QHostAddress& addr, quint16 port);
     void audioStopTx();
+    bool radeV2NeedsMicCapture() const;
+    void followRadeV2Mode(const SliceModel* slice);
+    void showRadeV2OnVfo(VfoWidget* vfo);
     void updatePcAudioTooltip();
     void setupAudioDeviceChangeMonitor();
     void scheduleAudioDeviceChangeCheck();
@@ -771,9 +781,7 @@ private:
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
     void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    QMetaObject::Connection m_tciPcmConnection;
     void wirePanStreamTciSinks();             // MainWindow_Session.cpp
-    void wirePanStreamDaxIqSink();            // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;
@@ -1298,6 +1306,8 @@ private:
     void showHelpGuide(const QString& title, const QString& resourcePath);
     void showAgcCalibrationDialog(int sliceId);
     void showAx25HfPacketDecodeDialog();
+    void showFt8Window(); // Tools -> FT8/FT4
+    void tuneFt8Slice(double mhz, const QString& mode); // the FT8/FT4 window's band selector
     // Construct the AetherModem window hidden if it does not exist yet, and
     // return it. The window hosts the KISS TNC, the mailbox, and the terminal,
     // so the automation bridge has to be able to reach it on a headless box
@@ -1542,6 +1552,7 @@ private:
     SmartLinkAccountModel& m_smartLink{m_radioModel.smartLinkAccounts()};
     AntennaGeniusModel m_antennaGenius;
     TgxlConnection    m_tgxlConn;        // direct TCP 9010 to TGXL for manual relay control
+    class TgxlTxController* m_tgxlTxController{nullptr};
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
@@ -1550,6 +1561,7 @@ private:
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
     Kxpa100Model      m_kxpa100Model;
+    PassiveAmpModel   m_passiveAmpModel;   // external amplifier with no data link
     class Kxpa100RadioAssociation* m_kxpa100Association = nullptr;
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
@@ -1569,6 +1581,7 @@ private:
     CwRxModel         m_cwDecoder;
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
+    std::unique_ptr<Ft8ReceiveModel> m_ft8Receive; // created on first Tools -> FT8/FT4
     QPointer<TuningIndicatorBar> m_tuningBarShown;
     QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
@@ -1608,6 +1621,7 @@ private:
     // The WSPR receiver on the radio (tools/wspr-agent): its spots for
     // SpotHub and the panadapter. Main thread; it only polls HTTP.
     WsprSpotFeed*        m_wsprFeed{nullptr};
+    PathForecastLayerModel* m_pathForecast{nullptr};
     Ft8SpotFeed*         m_ft8Feed{nullptr};
     // Reserves the WSPR receiver's slice in RadioModel when the receiver
     // at `radio` names one, then calls `done`. Waits at most
@@ -1833,6 +1847,9 @@ private:
     QElapsedTimer m_ampRelayTxStamp;
     void applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured = true);
     SharedTxMeterSelection sharedTxMeterSelection();
+    // Marks the shared TX meters as an estimated or measured passive-amplifier
+    // output, or clears the mark.
+    void updatePassiveAmpMeterQualifier();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX
     EvdevEncoderManager*       m_dialBackend{nullptr};
@@ -2017,6 +2034,7 @@ private:
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
+    QPointer<Ft8Window> m_ft8Window;
 #ifdef AETHER_ASR_ENABLED
     QPointer<CopyAssistController> m_copyAssistController;
     QPointer<PanadapterApplet> m_copyAssistApplet;
@@ -2526,36 +2544,39 @@ private:
 // AetherClock (MainWindow_AetherClock.cpp)
     AetherClockEngine* m_clockEngine{nullptr};
     AetherClockModel* m_clockModel{nullptr};
-    QMetaObject::Connection m_clockDaxConn;  // daxPcmReady feed — live only while the engine runs
+    QMetaObject::Connection m_clockDaxConn;  // DAX feed — live only while the engine runs
     QMetaObject::Connection m_clockSliceAudioConn;  // seam per-slice audio feed — same lifetime
     void setupAetherClock();
 
     TxCoordinator::Producer m_microphoneTxProducer;
-#ifdef HAVE_RADE
-    RADEEngine* m_radeEngine{nullptr};
-    QThread*    m_radeThread{nullptr};
-    int  m_radeSliceId{-1};
-    bool m_radePrevMute{false};
-    int m_radeDaxChannel{0};  // DAX channel RADE holds via PanadapterStream (#3305)
-    QMetaObject::Connection m_radeDaxReconcileConn;  // RADE slice dax= change → move the Rade hold
-    QMetaObject::Connection m_freedvMoxConn;
-    QMetaObject::Connection m_radeMoxFallbackConn;
-    QMetaObject::Connection m_radePttIntentConn;
-    QString m_lastRadeRxCallsign;
-    bool m_radeEooPending{false};
-    TransmitModel::PttRelease m_radePttRelease;
-    quint64 m_radeEooRequestId{0};
-    std::shared_ptr<std::atomic<bool>> m_radeFallbackReleaseFence;
-    bool m_radeTxActive{false};
-    // RADE's hold on the radio's `transmit dax` flag where nothing else
-    // drives it from the slice mode (Windows, Linux without PipeWire).
-    void syncRadeTransmitDax(bool radeOwnsTx);
-    void activateRADE(int sliceId);
-    void deactivateRADE();
-    void onRadeSliceModeChanged(const QString& mode);
+
+#ifdef AETHER_ENABLE_RADE_V2
+    // FreeDV Reporter station reporting for the RAD2 slice. One slice reports
+    // at a time; stop is a no-op for any other.
     void startFreeDvReporting(int sliceId);
     void stopFreeDvReporting(int sliceId);
-    // FreeDV Docker waveform sync/SNR display state
+    int m_freedvReportSliceId{-1};
+    QVector<QMetaObject::Connection> m_freedvReportConns;
+
+    // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
+    // owns registration, the codec and the transmit sequence; MainWindow
+    // connects it to the telemetry widgets and starts and stops mic capture.
+    // Declared after m_sessions so it is destroyed before the RadioModel it
+    // holds a reference to.
+    std::unique_ptr<RadeV2Controller> m_radeV2;
+    void onRadeV2Engaged(int sliceId);
+    void onRadeV2Disengaged(int sliceId);
+    // Keeps "RAD2 isn't receiving" in the status bar while that is so.
+    void onRadeV2ReceivingData(bool receiving);
+    QString m_radeV2NoDataMessage;  // the one shown, to clear no other
+    // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
+    // mode. False, changing nothing, when this radio does not offer RAD2.
+    bool selectRad2(SliceModel* slice);
+#endif
+
+#ifdef HAVE_RADE_V2
+    // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
+    // Shares the VFO and applet widgets with RAD2.
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
     bool m_fdvSynced{false};
@@ -2563,6 +2584,8 @@ private:
     void deactivateFdvDisplay();
     void onFdvMeterUpdated(int index, float value);
     void onFdvMetersChanged();
+    // The applet, or null while a RAD2 slice has it: there is only one.
+    RadeApplet* fdvApplet() const;
 #endif
 
     // Center Lock — per-pan mode that keeps a selected slice centered while
@@ -2722,6 +2745,7 @@ private:
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
+    QMetaObject::Connection m_daxBridgeAudio;
     QString m_savedMicSelection;  // restore on stopDax
     RadioControlSession m_daxMicOverrideSession{};
     quint64 m_daxMicOverrideRevision{0};

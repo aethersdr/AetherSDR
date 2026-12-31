@@ -180,7 +180,7 @@ A SmartSDR+ subscription licenses every feature released before it expires, and 
 
 The transmit slice is not in a voice mode; or **Radio DVK** is selected and the radio reports no SmartSDR+ license, or has no voice keyer of its own (a Hermes-Lite 2 or Networked Icom radio).
 
-1. Switch the TX slice to a voice mode (USB, LSB, DSB, AM, AME, SAM, FM or NFM). Outside a voice mode the panel can't be opened.
+1. Switch the TX slice to a voice mode (USB, LSB, DSB, AM, AME, SAM, FM or NFM). Outside a voice mode the panel can't be opened. [RAD2](./rade-digital-voice.md) is a digital voice mode, and the DVK isn't available in it.
 2. In a voice mode, open the panel anyway. If its status line says the radio isn't licensed, renew SmartSDR+ on the radio, or click **⚙** and choose **Local — recordings on this computer**.
 3. On a radio with no voice keyer of its own, the status line reads `This radio has no DVK. Choose Local with ⚙.` Click **⚙** and pick **Local — recordings on this computer** or **Automatic by radio license**.
 

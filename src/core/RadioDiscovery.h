@@ -2,6 +2,7 @@
 
 #include "RadioSettingsIdentity.h"
 
+#include <array>
 #include <QObject>
 #include <QUdpSocket>
 #include <QTimer>
@@ -11,6 +12,23 @@
 #include <QHostAddress>
 
 namespace AetherSDR {
+
+// A dongle shared over the network by an rtl_tcp server. The protocol reports
+// no serial number, so the endpoint is the dongle's settings identity: the
+// transport is recorded separately from the settings key.
+struct RtlTcpEndpoint {
+    static constexpr quint16 kDefaultPort = 1234;
+    // The stream costs 16 bits per sample, so a network dongle starts narrower
+    // than a USB one: 16 Mbit/s instead of 38.
+    static constexpr quint32 kDefaultSampleRateHz = 1'000'000;
+    static constexpr std::array<quint32, 5> kSampleRatesHz{
+        250'000, 1'000'000, 1'536'000, 2'000'000, 2'400'000};
+
+    static QString identity(const QString& host, quint16 port)
+    {
+        return QStringLiteral("tcp:%1:%2").arg(host.toLower()).arg(port);
+    }
+};
 
 enum class RadioBindMode : quint8 {
     Auto,
@@ -95,6 +113,9 @@ struct RadioInfo {
     QString bands;
     RadioBindSettings bindSettings;
     QHostAddress sessionBindAddress;
+    // Receive sample rate the operator chose for this connection; 0 leaves it to
+    // the backend.
+    quint32 requestedSampleRateHz{0};
 
     // Connected GUI client info (from discovery broadcast)
     QStringList guiClientStations;

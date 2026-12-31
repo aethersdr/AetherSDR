@@ -31,13 +31,14 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 - **AetherModem packet radio** — KISS-over-TCP TNC, a direct-typing ANSI-BBS terminal for connected-mode AX.25, a personal mailbox, a WIDE1-1 fill-in digipeater, and an **APRS client** (station table, GPS beacon, messaging) on multi-lane 1200 and 300 baud demodulators (derived from Direwolf) that repair damaged frames, plus a receive-only **HF Data** monitor for Data2G
 - **AetherLab** — an experimental vector network analyzer workspace for the RigExpert Stick Pro over USB, a proof of concept with hardware sweeps qualified on one Stick Pro 108 on macOS: SWR, return loss, impedance and series/parallel R, X, L and C with markers and JSON session export
 - **AetherSweep** — in-panadapter SWR analyzer with log scale, threshold-band shading and interpolated bandwidth at SWR ≤ 1.5 / 2.0
+- **FT8/FT4 window** — experimental and receive-only: decodes the active slice with the jt9 of an installed [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0, 3.0.1 or 3.0.2, with callsigns on the waterfall and stations on a map
 - **AetherFT8** — an experimental receive-only FT8 decoder that runs on a FlexRadio and sends its decodes to SpotHub and the panadapter when AetherSDR is connected
 - **AetherWSPR** — a receive-only WSPR receiver that runs on the radio itself (FLEX-8000 and Aurora as a container, FLEX-6000 as a legacy waveform), with its spots in SpotHub, on the panadapter and on AetherMap, and optional WSPRnet upload
 - **SpotHub** — DX Cluster, RBN, WSJT-X, POTA, FreeDV Reporter, N1MM+/DXLog contest bandmap, the EiBi shortwave schedule and the KiwiSDR DX Community database, with auto-mode switch and per-feed colouring
 - **Local voice keyer** — twelve PC-microphone recordings up to 30 seconds each, with preview, import/export and F1–F12 playback; radio DVK remains available separately
 - **CW operator suite** — a tuning indicator in the VFO flag for CW and RTTY, ggmorse plus download-on-demand DeepCW and DeepFist receive decoders where ONNX Runtime is available (ggmorse only on Intel macOS), MIDI/keyboard straight-key and iambic paddles with full QSK, optional Quindar tones
 - **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence color-coding and an optional English-only streaming live preview, optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
-- **FreeDV RADE** — AI digital-voice codec with a client-side neural encoder/decoder
+- **FreeDV RADE V2** — AI digital voice as the `RAD2` mode, with a client-side neural encoder/decoder
 - **AetherMap (PSK Reporter) overlays** — optional global precipitation (LibreWXR, with NOAA, ECCC and EUMETNET OPERA regional radar backups and a per-provider legend), NOAA/NWS weather radar with observation playback ([`docs`](docs/psk-reporter-weather-radar.md)) and a NASA/GSFC VIIRS night-lights layer that fades through civil twilight ([`docs`](docs/psk-reporter-city-lights.md)), on both the 2D map and 3D globe
 - **SmartLink remote, remote over CGNAT, and a TCI server** — Auth0/TLS WAN operation; an in-radio Tailscale node, signed in with a QR code, that carries AetherSDR to a FLEX-8000 or Aurora radio behind CGNAT, and to a FLEX-6000 as a legacy waveform (not yet run end to end from AetherSDR); and CAT + audio + IQ + CW + spots + tune and receiver events over a single TCI WebSocket announcing protocol 2.1
 - **Keyboard and MIDI actions from one registry** — band, mode, slice, panadapter, memory, antenna, filter, RIT/XIT and transmit actions, each bindable to a key and a MIDI control
@@ -272,8 +273,8 @@ cmake --build build -j$(nproc)
 ./build/AetherSDR
 ```
 
-RADE-enabled builds use a vendored Opus snapshot, so no additional Opus download
-is required during configure or build.
+The default build includes RADE V2, which uses a vendored Opus release, so no
+additional Opus download is required during configure or build.
 
 ### Install (optional, Linux)
 

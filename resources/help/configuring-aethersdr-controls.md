@@ -457,7 +457,7 @@ Examples include:
 - CW speed
 - TX and RX EQ bands
 - Master and headphone volume
-- RADE modem on/off on the active slice (switches it to DIGU/DIGL and makes it the TX slice)
+- RADE modem on/off: puts the TX slice, or the active slice while a SPLIT badge shows, in RAD2, or returns it to its earlier mode
 - Next and previous slice
 
 ### The best way to map knobs

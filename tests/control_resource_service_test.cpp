@@ -972,6 +972,15 @@ bool testSimBackendEndToEnd()
         return false;
     }
 
+    int liveReports = 0;
+    const auto connection = QObject::connect(radio.backend(), &IRadioBackend::sliceObserved,
+        &radio, [&](const SliceObservation& observation) {
+            if (observation.sliceId == 0 && observation.values.inUse.value_or(false)
+                && observation.values.frequency && radio.backend()->connectionSession()
+                && observation.statusEpoch == radio.backend()->connectionSession()->epoch) {
+                ++liveReports;
+            }
+        });
     radio.connectToRadio(demoInfo());
     const bool reclaimed = waitUntil([&] {
         return radio.isConnected()
@@ -980,8 +989,9 @@ bool testSimBackendEndToEnd()
     });
     radio.disconnectFromRadio();
     waitUntil([&radio] { return !radio.isConnected(); });
-    return check(reclaimed,
-                 "reconnect must republish reclaimed slice and panadapter resources");
+    QObject::disconnect(connection);
+    return check(reclaimed && liveReports == 1,
+                 "one fresh owned receiver report must republish the slice and panadapter");
 }
 
 } // namespace

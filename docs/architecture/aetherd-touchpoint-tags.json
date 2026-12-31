@@ -29,6 +29,48 @@
   "split": "",
   "confidence": "high"
  },
+ "core/backends/WaveformSession.h": {
+  "tag": "universal",
+  "note": "Seam vocabulary for a client-hosted waveform: the spec with its validation, the open/close/TX-step request, lifecycle events and the passband block. No wire text; FlexBackend encodes it and capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/RadeV2Controller.h": {
+  "tag": "universal",
+  "note": "RADE V2 (RAD2) lifecycle and transmit sequence over the generic hosted-waveform seam (WaveformSessionRequest, waveformSessionEvent). No wire text, no vendor include; capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformProvider.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR Waveform API control plane: waveform create/set/remove and the create reply's stream ids.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformRxPacer.h": {
+  "tag": "vendor(flex)",
+  "note": "Paces a hosted waveform's decoded audio to one packet per rx_stream_in packet. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformSilenceGate.h": {
+  "tag": "vendor(flex)",
+  "note": "Zeroes the pauses in a hosted waveform's decoded audio, which the radio otherwise amplifies. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformStream.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR waveform VITA-49 passband UDP: FlexLib PCCs, stream ids, packet counters.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformTransport.h": {
+  "tag": "vendor(flex)",
+  "note": "One client-hosted SmartSDR waveform: provider, stream and the synthesized end-of-over TX clock. Owned by FlexBackend.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RigExpertHidTransport.h": {
   "tag": "peripheral(rigexpert)",
   "note": "Independent Stick Pro HID instrument transport; no radio backend, audio or transceiver commands. USB proof of concept under RFC #6471.",
@@ -767,12 +809,6 @@
   "split": "",
   "confidence": "high"
  },
- "core/RADEEngine.h": {
-  "tag": "universal",
-  "note": "Engine-side RADE/FreeDV digital-voice codec (PCM in/out, EOO, sync/SNR); DAX mentions are just audio plumbing",
-  "split": "",
-  "confidence": "high"
- },
  "core/backends/flex/RadioConnection.h": {
   "tag": "vendor(flex)",
   "note": "SmartSDR TCP text-protocol connection (commands/replies/status) \u2014 Flex wire protocol, per calibration anchor",
@@ -848,6 +884,12 @@
  "core/SignalClassifier.h": {
   "tag": "universal",
   "note": "ONNX CNN voice/carrier classifier over spectrogram patches; radio-agnostic engine DSP/analysis feature",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
   "split": "",
   "confidence": "high"
  },
@@ -1151,6 +1193,18 @@
   "split": "",
   "confidence": "high"
  },
+ "models/OnAirMonitor.h": {
+  "tag": "universal",
+  "note": "REC and PLAY for both versions of a recording: what AetherTX sent, and what the radio put out as heard through TxLinearityModel's feedback. Waits for the operator's transmission; cannot key. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TxLinearityRun.h": {
+  "tag": "universal",
+  "note": "A finished linearity run as plain data: spectrum, products, power and the settings it was made with, for the A/B report. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "models/TxLinearityModel.h": {
   "tag": "mixed(flex)",
   "note": "Transmit linearity check: the live measurement of the operator's signal, the two-tone test through TxController, and the DAX IQ feedback both read. The GUI's one touchpoint for either view",
@@ -1190,6 +1244,72 @@
  "models/FlexWaveformModel.h": {
   "tag": "vendor(flex)",
   "note": "Flex waveform/WFP status mirror with typed management intents; the backend encodes commands.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (time span, CQs only); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReceiveModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ToolConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
   "split": "",
   "confidence": "high"
  },
@@ -1549,7 +1669,7 @@
  },
  "core/backends/sim/DemoRadioConstants.h": {
   "tag": "vendor(sim)",
-  "note": "Backend-only Demo identity, synthetic Flex waterfall rate and pan span; shared compatibility data, not a general engine API.",
+  "note": "Backend-only Demo identity, waterfall rate and pan span; shared compatibility data, not a general engine API.",
   "split": "",
   "confidence": "high"
  },
@@ -1694,6 +1814,12 @@
  "core/CtcssTones.h": {
   "tag": "universal",
   "note": "Canonical CTCSS tone vocabulary shared by operator controls and automation validation. Radio-family-neutral state and validation data.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
   "split": "",
   "confidence": "high"
  },
@@ -2003,9 +2129,21 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TgxlTxController.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Engine-owned direct-only TGXL carrier-first tune coordinator through typed RadioModel and captured TX input; TGXL remains an independent peripheral. No vendor radio wire or GUI dependency.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Kxpa100Model.h": {
   "tag": "peripheral(elecraft)",
   "note": "Confirmed state and bounded operations for the independent Elecraft KXPA100 serial/TCP accessory; no radio wire or GUI dependency.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PassiveAmpModel.h": {
+  "tag": "universal",
+  "note": "Passive amplifier with no data link: its configuration, the bundled preset parser and an output estimate from the radio's forward power and a per-band gain. No protocol, transport or vendor ties; presets are data.",
   "split": "",
   "confidence": "high"
  },

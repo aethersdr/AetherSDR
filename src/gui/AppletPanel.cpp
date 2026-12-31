@@ -17,6 +17,7 @@
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
+#include "PassiveAmpApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -57,7 +58,7 @@
 #include "ProfileSwitcherApplet.h"
 #include "HealthApplet.h"
 #include "KiwiSdrApplet.h"
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
 #endif
 #ifdef HAVE_MQTT
@@ -852,7 +853,6 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     }
 
     // Demo mode noise control — shown only while the demo radio is connected
-    // (MainWindow calls setAppletVisible("DEMO", isSyntheticDemo)). RFC #4288.
     m_demoApplet = new DemoApplet;
     {
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,
@@ -909,6 +909,18 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                                m_drawer, m_drawerLayout);
         m_vkampBtn = entry.btn;
         markHardwareConditional("VKAMP");
+        m_appletOrder.append(entry);
+    }
+
+    // An amplifier with no data link: shown while it is listed under
+    // Peripherals. Its output is an estimate.
+    m_passiveAmpApplet = new PassiveAmpApplet;
+    {
+        auto entry = makeEntry("PAMP", "Passive Amplifier", m_passiveAmpApplet, false,
+                               m_drawer, m_drawerLayout);
+        entry.btn->setObjectName(QStringLiteral("passiveAmpBarButton"));
+        entry.btn->setAccessibleName(tr("Passive amplifier, no data link"));
+        markHardwareConditional("PAMP");
         m_appletOrder.append(entry);
     }
 
@@ -1006,6 +1018,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     {
         auto entry = makeEntry("LP100", "LP-100A Meter", m_lpMeterApplet, false,
                                m_drawer, m_drawerLayout);
+        m_lpMeterSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                   ->addSettingsButton(tr("Open LP-100A settings"));
+        m_lpMeterSettingsBtn->setToolTip(tr("Power reading, SWR alarm, meter screen and full scale"));
+        m_lpMeterSettingsBtn->setAccessibleDescription(m_lpMeterSettingsBtn->toolTip());
         markHardwareConditional("LP100");
         m_appletOrder.append(entry);
     }
@@ -1179,7 +1195,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_appletOrder.append(makeEntry("KSDR", "KiwiSDR", m_kiwiSdrApplet, false,
                                    m_drawer, m_drawerLayout));
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     m_radeApplet = new RadeApplet;
     m_appletOrder.append(makeEntry("RADE", "RADE Status", m_radeApplet, false, m_drawer, m_drawerLayout));
 #endif
@@ -1377,10 +1393,18 @@ void AppletPanel::meterSourceChanged()
     }
 }
 
-void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
+void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts)
 {
-    m_sMeter->setPowerScale(maxWatts, amplifierActive);
+    m_sMeter->setPowerScale(maxWatts, amplifierActive, fittedRedStartWatts);
     m_crossNeedleApplet->setPowerScale(maxWatts, amplifierActive);
+}
+
+void AppletPanel::setMeterTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    m_sMeter->setTxPowerQualifier(qualifier);
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->setTxPowerQualifier(qualifier);
+    }
 }
 
 void AppletPanel::persistVuMeterSettings() const
@@ -1451,6 +1475,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("KAT500"), QStringLiteral("Transmit")},
         {QStringLiteral("KXPA100"), QStringLiteral("Transmit")},
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
+        {QStringLiteral("PAMP"),  QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("RFKIT"), QStringLiteral("Amplifiers")},
         {QStringLiteral("EQ"),    QStringLiteral("Audio & DSP")},
@@ -1902,6 +1927,12 @@ void AppletPanel::setSpeVisible(bool visible)
 void AppletPanel::setVkampVisible(bool visible)
 {
     updateHardwareAvailability("VKAMP", "Applet_VKAMP", visible);
+    applyBarLayout();
+}
+
+void AppletPanel::setPassiveAmpVisible(bool visible)
+{
+    updateHardwareAvailability("PAMP", "Applet_PAMP", visible);
     applyBarLayout();
 }
 
