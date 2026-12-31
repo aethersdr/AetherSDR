@@ -637,16 +637,20 @@ void pan()
               "preserve the carrier when the small pan stops");
 
         // A second station starts one pan step away from the first.
-        for (double step : {12.0, 12.4}) {
+        const auto checkPair = [&](double step, int extra) {
             filter.process(prior, 7.0, 7.128, 20, 40);
             for (int n = 1; n <= 4; ++n) {
                 const double low = 7.0 + n * dir * step * 0.001;
                 QVector<float> pair = row(72);
                 pair[60 - dir * std::lround(n * step)] = 110;
-                pair[60 - dir * std::lround((n - 1) * step)] = 108;
+                pair[60 - dir * std::lround((n - 1) * step) + extra] = 108;
                 const QVector<float> out = filter.process(pair, low, low + 0.128, 20 + n, 40);
                 check(n == 1 || out == pair, "recover a new station while the pan is still moving");
             }
+        };
+        for (int extra : {-1, 0, 1}) {
+            checkPair(12.0, extra);
+            checkPair(5.5, extra);
         }
     }
 

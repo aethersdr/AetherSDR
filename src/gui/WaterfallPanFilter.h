@@ -643,6 +643,24 @@ private:
         }
     }
 
+    // The old-position match has one bin of slack. Follow that station
+    // from its measured bin, excluding the candidate itself as evidence.
+    bool stationMoved(const QVector<float>& raw, qsizetype candidate, qsizetype stepFloor,
+                      qsizetype stepCeil, float threshold) const
+    {
+        for (qsizetype old = candidate - 1; old <= candidate + 1; ++old) {
+            if (old < 0 || old >= m_clean.size() || m_clean[old] <= threshold) {
+                continue;
+            }
+            for (qsizetype bin = old - stepCeil; bin <= old - stepFloor; ++bin) {
+                if (bin != candidate && bin >= 0 && bin < raw.size() && raw[bin] > threshold) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     void correctPeaks(const QVector<float>& raw, QVector<float>& result,
                       double step, bool moved) const
     {
@@ -709,12 +727,11 @@ private:
             // A new station one pan step away may be suppressed once.
             // Trust its previous raw sample only on a steady drag where
             // the other station also moved. Either RF bin can match.
-            if (moved && offset == m_previousOffset) {
-                const float station = std::max(raw.value(i - stepFloor, mean),
-                                               raw.value(i - stepCeil, mean));
+            if (moved && (m_previousOffset == stepFloor || m_previousOffset == stepCeil)) {
                 const float prior = std::max(m_raw.value(i + stepFloor, mean),
                                              m_raw.value(i + stepCeil, mean));
-                if (station > mean + kPeakMargin && peak <= prior + kPeakMargin) {
+                if (peak <= prior + kPeakMargin
+                    && stationMoved(raw, i, stepFloor, stepCeil, mean + kPeakMargin)) {
                     continue;
                 }
             }
