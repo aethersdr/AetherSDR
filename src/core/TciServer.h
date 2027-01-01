@@ -872,6 +872,11 @@ private:
     bool              m_tuneDrivePending{false};  // tunePowerChanged since last flush
     int               m_lastDriveSent{-1};
     int               m_lastTuneDriveSent{-1};
+    // Last rx_record:/rx_play: value announced per "name:trx", so a model
+    // change that only confirms a SET's echo is not announced twice.
+    QHash<QString, bool> m_announcedRecordPlay;
+    // Records the line's value; true when it differs from the last announced.
+    bool noteRecordPlayAnnounced(const QString& line);
     // Last resolved TX-slice trx, used to label drive:/tune_drive: when a
     // band-change slice recreation momentarily leaves no slice marked TX.
     int               m_lastTxTrx{0};

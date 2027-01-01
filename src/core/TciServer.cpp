@@ -2129,6 +2129,7 @@ void TciServer::onTextMessage(const QString& msg)
         const QString notification = client.protocol->pendingNotification();
         if (!notification.isEmpty()) {
             broadcast(notification);
+            noteRecordPlayAnnounced(notification);
         }
         // The power echo carries the client's TRX and the requested value, so
         // it says nothing about what the TX TRX was last told. Forget that, and
@@ -4198,6 +4199,22 @@ void TciServer::broadcastTxPermissions()
     }
 }
 
+bool TciServer::noteRecordPlayAnnounced(const QString& line)
+{
+    if (!line.startsWith(QLatin1String("rx_record:"))
+        && !line.startsWith(QLatin1String("rx_play:"))) {
+        return false;
+    }
+    const QString key = line.section(QLatin1Char(','), 0, 0);
+    const bool on = line.endsWith(QLatin1String("true;"));
+    const auto last = m_announcedRecordPlay.constFind(key);
+    if (last != m_announcedRecordPlay.constEnd() && *last == on) {
+        return false;
+    }
+    m_announcedRecordPlay.insert(key, on);
+    return true;
+}
+
 void TciServer::wireSlice(int trx, SliceModel* slice)
 {
     if (!slice) return;
@@ -4422,12 +4439,24 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireFlag(&SliceModel::xitChanged,     "xit_enable", [slice]{ return slice->xitOn(); });
 
     // Quick record/playback: relayed on change only, with no settled seed, so
-    // a new slice adds no lines. Playback also ends on its own.
-    connect(slice, &SliceModel::recordOnChanged, this, [slice, emitFlag](bool on) {
-        emitFlag(slice, "rx_record", on);
+    // a new slice adds no lines. Playback also ends on its own. A change that
+    // only confirms what a SET's echo already announced is not sent again.
+    m_announcedRecordPlay.remove(QStringLiteral("rx_record:%1").arg(trx));
+    m_announcedRecordPlay.remove(QStringLiteral("rx_play:%1").arg(trx));
+    auto relayRecordPlay = [this, emitFlag](SliceModel* s, const char* cmd, bool on) {
+        const QString line = QStringLiteral("%1:%2,%3;")
+                                 .arg(QLatin1String(cmd))
+                                 .arg(m_trxMap.trxForSlice(m_model, s))
+                                 .arg(on ? "true" : "false");
+        if (noteRecordPlayAnnounced(line)) {
+            emitFlag(s, cmd, on);
+        }
+    };
+    connect(slice, &SliceModel::recordOnChanged, this, [slice, relayRecordPlay](bool on) {
+        relayRecordPlay(slice, "rx_record", on);
     });
-    connect(slice, &SliceModel::playOnChanged, this, [slice, emitFlag](bool on) {
-        emitFlag(slice, "rx_play", on);
+    connect(slice, &SliceModel::playOnChanged, this, [slice, relayRecordPlay](bool on) {
+        relayRecordPlay(slice, "rx_play", on);
     });
 
     // RIT/XIT offsets and AGC mode/gain from the GUI reached no client: the
