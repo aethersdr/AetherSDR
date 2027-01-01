@@ -122,6 +122,53 @@ schema and stale-selection failures, lifecycle conflicts, target loss, rate
 isolation and absent TX. Native firmware convergence requires separate hardware
 validation; the daemon integration smoke uses only the production simulator.
 
+## Headless spectrum startup
+
+On a registered local radio session, the experimental daemon checks each
+published panadapter it owns. For a registered stream with pixel controls and
+startup dimensions (1–100 pixels on either axis), it waits 250 ms for restored
+settings. With no usable dimension report, three consecutive tiny spectra
+can establish the need. A working pair or a known larger axis is preserved.
+SmartLink, routed radio connections and Tailscale radio paths are excluded.
+The engine-to-radio path determines eligibility regardless of connected viewers.
+
+The daemon can request 1024 × 700 once per eligible startup. Profile loads
+suspend sizing, and another pixel request takes precedence. Some radios apply
+the request without echoing the dimensions. If an axis is still missing after
+250 ms, the daemon asks once for current display status. This readback covers
+concurrent requests and never resends the dimensions. The three-second
+deadline still starts at the original request. A timeout leaves receive running. Only a new pan lifetime or a confirmed
+working pan returning to startup size permits another attempt, with at least
+five seconds between automatic requests on the same live pan. This policy
+leaves tuning, saved levels and frame rates alone.
+
+A confirmed request requires a radio-reported height, a matching reported
+width and three complete spectra received after decoder synchronization on a
+stable scale. A width observed only in frames is identified separately.
+Receipt time dates the packet completing assembly. It cannot establish when
+every fragment arrived or prove absolute RF calibration. Waterfall progress
+is independent and uses the paired stream's own frequency bounds.
+
+### Local diagnostics
+
+Set `AETHERD_DISPLAY_DIAGNOSTICS=1` on the daemon to log `PAN_STATS` at
+five-second intervals and at retirement. Use `observe` for an instrumented
+baseline that suppresses automatic sizing. Unset the variable for normal
+operation. Summaries use a process-local pan number. Frame counts, gaps and
+extrema cover the interval. Packet and byte counters cover all pans and are
+cumulative. A stale feed has exceeded both one second and three estimated
+arrival periods. Qualification records startup success, independently of
+ongoing feed health. These diagnostics add no client resource or display
+transport.
+
+For one pan at unchanged rates, capture at least 70 seconds with `observe`
+and 310 seconds with `1` after connecting. Compare the two private daemon logs
+with `python3 tools/compare_headless_display.py baseline.log candidate.log`.
+The tool skips the first interval and the final partial interval, rejects
+incomplete counter windows, and reports each feed's cadence ratio. A ratio
+below 0.95 returns a failure. Inspect startup confirmation, gaps and levels
+separately. Keep full protocol logs private.
+
 ## Explicit SmartLink startup
 
 `--allow-local-control --smartlink-account ACCOUNT_ID --smartlink-radio SERIAL`

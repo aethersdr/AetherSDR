@@ -11401,6 +11401,10 @@ add_executable(headless_pan_sizing_test tests/headless_pan_sizing_test.cpp)
 target_include_directories(headless_pan_sizing_test PRIVATE src tests)
 target_link_libraries(headless_pan_sizing_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME headless_pan_sizing_test COMMAND headless_pan_sizing_test)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME headless_display_comparison_test
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/headless_display_comparison_test.py)
+endif()
 
 add_executable(pan_dimension_routing_test tests/pan_dimension_routing_test.cpp)
 target_include_directories(pan_dimension_routing_test PRIVATE src tests)
