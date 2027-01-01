@@ -1,4 +1,5 @@
 #include "ClientCompLimiterButton.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPaintEvent>
@@ -93,6 +94,15 @@ void ClientCompLimiterButton::paintEvent(QPaintEvent*)
 
     p.setBrush(bg);
     p.setPen(QPen(border, 1.0));
+    if (tileglass::active(this)) {
+        // A lit key, as on the applets: green when armed, red while it clamps.
+        const char* kind = m_active ? "danger" : isChecked() ? "good" : "key";
+        const QString token = QStringLiteral("color.tile.") + QLatin1String(kind);
+        p.setBrush(ThemeManager::instance().brush(this, underMouse() && !m_active
+            ? token + QStringLiteral("Hover") : token, rect()));
+        p.setPen(QPen(ThemeManager::instance().color(this, token + QStringLiteral("Edge")), 1.0));
+        textColor = ThemeManager::instance().color(this, token + QStringLiteral("Ink"));
+    }
     p.drawRoundedRect(r, radius, radius);
 
     // Active halo — soft red glow around the button when firing.  Small

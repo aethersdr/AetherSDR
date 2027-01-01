@@ -2,6 +2,9 @@
 #include "ClientCompKnob.h"
 #include "ClientGateLevelView.h"
 #include "EditorFramelessTitleBar.h"
+#include "StageEditorGlass.h"
+#include "TileGlass.h"
+#include "core/ThemeManager.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientGate.h"
@@ -27,28 +30,6 @@ namespace {
 constexpr int kDefaultWidth  = 760;
 constexpr int kDefaultHeight = 380;
 
-constexpr const char* kWindowStyle =
-    "QWidget { background: #08121d; color: #d7e7f2; }"
-    "QLabel  { background: transparent; color: #8aa8c0; font-size: 11px; }";
-
-const QString kBypassStyle = QStringLiteral(
-    "QPushButton {"
-    "  background: #0e1b28;"
-    "  color: #8aa8c0;"
-    "  border: 1px solid #243a4e;"
-    "  border-radius: 3px;"
-    "  font-size: 11px;"
-    "  font-weight: bold;"
-    "  padding: 3px 12px;"
-    "}"
-    "QPushButton:hover { background: #1a2a3a; }"
-    "QPushButton:checked {"
-    "  background: #3a2a0e;"
-    "  color: #f2c14e;"
-    "  border: 1px solid #f2c14e;"
-    "}"
-    "QPushButton:checked:hover { background: #4a3a1e; }");
-
 // Flip (Expander/Gate) — two custom checked states instead of the
 // usual idle→active swap: Expander (unchecked) uses the SQL/MIC
 // green palette, Gate (checked) uses the amber palette that marks
@@ -56,14 +37,14 @@ const QString kBypassStyle = QStringLiteral(
 // itself tells you which mode you're in without reading the label.
 const QString kFlipStyle = QStringLiteral(
     "QPushButton {"
-    "  background: #006040; border: 1px solid #00a060; border-radius: 3px;"
-    "  color: #00ff88; font-size: 10px; font-weight: bold; padding: 3px 6px;"
+    "  background: {{color.tile.good|#006040}}; border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: 3px;"
+    "  color: {{color.tile.goodInk|#00ff88}}; font-size: 10px; font-weight: bold; padding: 3px 6px;"
     "}"
-    "QPushButton:hover { background: #007050; }"
+    "QPushButton:hover { background: {{color.tile.goodHover|#007050}}; }"
     "QPushButton:checked {"
-    "  background: #3a2a0e; color: #f2c14e; border: 1px solid #f2c14e;"
+    "  background: {{color.tile.warn|#3a2a0e}}; color: {{color.tile.warnInk|#f2c14e}}; border: 1px solid {{color.tile.warnEdge|#f2c14e}};"
     "}"
-    "QPushButton:checked:hover { background: #4a3a1e; }");
+    "QPushButton:checked:hover { background: {{color.tile.warnHover|#4a3a1e}}; }");
 
 // Lookahead dropdown values in ms.  0 disables the delay line; 1 and
 // 1.5 ms match Ableton's preset options; 3 / 5 added for users who
@@ -77,7 +58,6 @@ ClientGateEditor::ClientGateEditor(AudioEngine* engine, QWidget* parent)
     , m_audio(engine)
 {
     setWindowTitle("Aetherial Gate");
-    setStyleSheet(kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
 
     auto* root = new QVBoxLayout(this);
@@ -87,6 +67,7 @@ ClientGateEditor::ClientGateEditor(AudioEngine* engine, QWidget* parent)
     auto* titleBar = new EditorFramelessTitleBar;
     m_titleBar = titleBar;
     root->addWidget(titleBar);
+    new StageEditorGlass(this, titleBar);
 
     // Bypass moved to the CHAIN widget's single-click gesture.
 
@@ -143,9 +124,12 @@ ClientGateEditor::ClientGateEditor(AudioEngine* engine, QWidget* parent)
         auto* lookLbl = new QLabel("Peek:");
         lookWrap->addWidget(lookLbl);
         m_lookahead = new QComboBox;
-        m_lookahead->setStyleSheet(
-            "QComboBox { padding-left: 0px; padding-right: 0px; }"
-            "QComboBox::drop-down { width: 14px; }");
+        const auto padLookahead = [this] {
+            m_lookahead->setStyleSheet(QStringLiteral(
+                "QComboBox { padding-left: %1px; padding-right: 0px; }"
+                "QComboBox::drop-down { width: 14px; }").arg(tileglass::active(this) ? 6 : 0));
+        };
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_lookahead, padLookahead);
         for (float v : kLookaheadOptions) {
             const QString label = (v <= 0.0f)
                 ? "Off" : (QString::number(v, 'g', 2) + " ms");
@@ -159,12 +143,13 @@ ClientGateEditor::ClientGateEditor(AudioEngine* engine, QWidget* parent)
         });
         lookWrap->addWidget(m_lookahead, 1);
         left->addLayout(lookWrap);
+        padLookahead();
     }
 
     // Flip button (Expander ↔ Gate) — bottom-most control.
     m_flip = new QPushButton("Flip");
     m_flip->setCheckable(true);
-    m_flip->setStyleSheet(kFlipStyle);
+    ThemeManager::instance().applyStyleSheet(m_flip, kFlipStyle);
     m_flip->setFixedHeight(22);
     m_flip->setToolTip(
         "Flip between downward Expander (gentle) and Gate (hard) "

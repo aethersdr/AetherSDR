@@ -1,4 +1,5 @@
 #include "ClientEqIconRow.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "ClientEqCurveWidget.h"
 #include "core/AudioEngine.h"
@@ -52,13 +53,14 @@ protected:
         // Background — darker pill, brightened when selected.
         const std::optional<EqRowColors>& colors = m_row->m_colors;
         const auto slot = static_cast<std::size_t>(m_bandIdx);
-        QColor bg = m_selected ? QColor("#1a2e42") : QColor("#0e1b28");
+        QColor bg = m_selected ? tileglass::color(this, "lineHi", QColor("#1a2e42"))
+                               : tileglass::color(this, "field", QColor("#0e1b28"));
         QColor accent = colors ? colors->band[slot] : ClientEqCurveWidget::bandColor(m_bandIdx);
         if (colors) {
             bg = colors->cell;
             p.setPen(QPen(m_selected ? accent : colors->cellLine, m_selected ? 1.6 : 1.0));
         } else {
-            p.setPen(QPen(m_selected ? accent : QColor("#243a4e"), 1.0));
+            p.setPen(QPen(m_selected ? accent : tileglass::color(this, "line", QColor("#243a4e")), 1.0));
         }
         p.setBrush(bg);
         p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4.0, 4.0);

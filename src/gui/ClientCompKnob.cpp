@@ -610,7 +610,8 @@ void ClientCompKnob::paintLight(bool lit, bool main)
     p.setBrush(Qt::NoBrush);
     if (hasFocus()) {
         p.setPen(QPen(c.ink, 2.0));
-        p.drawEllipse(thumb, 7.5 * thick, 7.5 * thick);
+        const double around = std::min(7.5 * thick, thumb.y() - 1.0);   // whole at the top of the ring
+        p.drawEllipse(thumb, around, around);
     }
 
     if (main) {

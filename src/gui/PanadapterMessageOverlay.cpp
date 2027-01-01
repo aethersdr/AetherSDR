@@ -1,5 +1,7 @@
 #include "PanadapterMessageOverlay.h"
 
+#include "TileGlass.h"
+
 #include "core/ThemeManager.h"
 
 #include <QAccessible>
@@ -171,15 +173,15 @@ QString toneName(PanadapterOverlayMessageTone tone)
     return QStringLiteral("info");
 }
 
-QColor accentForTone(PanadapterOverlayMessageTone tone, int alpha = 245)
+QColor accentForTone(const QWidget* overlay, PanadapterOverlayMessageTone tone, int alpha = 245)
 {
     switch (tone) {
     case PanadapterOverlayMessageTone::Warning:
-        return AetherSDR::theme::withAlpha(QStringLiteral("color.accent.danger"), alpha);
+        return AetherSDR::theme::withAlpha(overlay, QStringLiteral("color.accent.danger"), alpha);
     case PanadapterOverlayMessageTone::Info:
-        return AetherSDR::theme::withAlpha(QStringLiteral("color.accent.bright"), alpha);
+        return AetherSDR::theme::withAlpha(overlay, QStringLiteral("color.accent.bright"), alpha);
     }
-    return AetherSDR::theme::withAlpha(QStringLiteral("color.accent.bright"), alpha);
+    return AetherSDR::theme::withAlpha(overlay, QStringLiteral("color.accent.bright"), alpha);
 }
 
 QString countdownText(qint64 expiresAtMs, bool removing, qint64 nowMs)
@@ -256,6 +258,7 @@ PanadapterMessageOverlay::PanadapterMessageOverlay(QWidget* parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("panadapterMessageOverlay"));
+    theme::setContainer(this, QStringLiteral("applet/message"));
     setAccessibleName(tr("Panadapter message overlay"));
     setAutoFillBackground(false);
     setAttribute(Qt::WA_NoSystemBackground);
@@ -438,7 +441,7 @@ void PanadapterMessageOverlay::paintEvent(QPaintEvent* event)
         p.setOpacity(item.opacity);
 
         const QRectF box = item.currentRect;
-        const QColor accent = accentForTone(item.message.tone);
+        const QColor accent = accentForTone(this, item.message.tone);
 
         for (int shadow = 3; shadow >= 1; --shadow) {
             const int alpha = 28 + shadow * 6;
@@ -450,11 +453,21 @@ void PanadapterMessageOverlay::paintEvent(QPaintEvent* event)
         }
 
         QLinearGradient fill(box.topLeft(), box.bottomLeft());
-        fill.setColorAt(0.0, AetherSDR::theme::withAlpha("color.background.1", 238));
-        fill.setColorAt(1.0, AetherSDR::theme::withAlpha("color.background.0", 226));
+        const bool glass = tileglass::active(this);
+        if (glass) {
+            // The menus' glass: 98 % opaque, so a signal behind it does not disturb the words.
+            constexpr int kAlpha = 250;
+            fill.setColorAt(0.0, AetherSDR::theme::withAlpha(this, "color.canon.glass.top", kAlpha));
+            fill.setColorAt(0.5, AetherSDR::theme::withAlpha(this, "color.canon.glass.mid", kAlpha));
+            fill.setColorAt(1.0, AetherSDR::theme::withAlpha(this, "color.canon.glass.bottom", kAlpha));
+        } else {
+            fill.setColorAt(0.0, AetherSDR::theme::withAlpha("color.background.1", 238));
+            fill.setColorAt(1.0, AetherSDR::theme::withAlpha("color.background.0", 226));
+        }
 
         p.setBrush(fill);
-        p.setPen(QPen(AetherSDR::theme::withAlpha("color.background.3", 180), 1));
+        p.setPen(QPen(tileglass::color(this, "lineHi",
+                                       AetherSDR::theme::withAlpha("color.background.3", 180)), 1));
         p.drawRoundedRect(box, 7, 7);
 
         p.setPen(QPen(QColor(255, 255, 255, 32), 1));
@@ -478,7 +491,7 @@ void PanadapterMessageOverlay::paintEvent(QPaintEvent* event)
             pillFont.setPointSize(11);
             pillFont.setBold(true);
             p.setFont(pillFont);
-            p.setPen(AetherSDR::ThemeManager::instance().color("color.text.primary"));
+            p.setPen(AetherSDR::ThemeManager::instance().color(this, "color.text.primary"));
 
             const qreal textLeft = box.left() + kAccentRailWidth
                                  + kCollapsedPaddingX;
@@ -545,7 +558,7 @@ void PanadapterMessageOverlay::paintEvent(QPaintEvent* event)
 
         if (hasTitle) {
             p.setFont(titleFont);
-            p.setPen(AetherSDR::ThemeManager::instance().color("color.text.primary"));
+            p.setPen(AetherSDR::ThemeManager::instance().color(this, "color.text.primary"));
             QFontMetrics titleFm(titleFont);
             const QRect titleBounds = titleFm.boundingRect(
                 QRect(0, 0, qRound(textRect.width()), 200),
@@ -560,7 +573,7 @@ void PanadapterMessageOverlay::paintEvent(QPaintEvent* event)
 
         if (hasDetail) {
             p.setFont(detailFont);
-            p.setPen(AetherSDR::ThemeManager::instance().color("color.text.secondary"));
+            p.setPen(AetherSDR::ThemeManager::instance().color(this, "color.text.secondary"));
             const qreal detailRight = countdownRect.isValid()
                 ? qMin(textRect.right(), countdownRect.left() - kCountdownGap)
                 : textRect.right();
@@ -864,8 +877,8 @@ void PanadapterMessageOverlay::updateActionButtons(Item& item)
         ThemeManager::instance().applyStyleSheet(
             button,
             QStringLiteral("QPushButton { color: {{color.text.primary}};"
-                           " background: {{color.background.2}};"
-                           " border: 1px solid {{color.border.strong}}; border-radius: 4px;"
+                           " background: {{color.tile.key|color.background.2}};"
+                           " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 4px;"
                            " font-size: 10pt; padding: 0px 8px; }"
                            "QPushButton:hover, QPushButton:focus {"
                            " border-color: {{color.accent.bright}}; }"));

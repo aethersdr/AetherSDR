@@ -1,5 +1,7 @@
 #include "DspParamPopup.h"
 #include "GuardedSlider.h"
+#include "CanonIndicators.h"
+#include "RoundedMenu.h"
 #include "Theme.h"
 
 #include <QVBoxLayout>
@@ -11,6 +13,8 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QEvent>
+#include <QPainter>
+#include <QStyleOption>
 #include <QApplication>
 #include <QScreen>
 #include "core/ThemeManager.h"
@@ -18,20 +22,31 @@
 namespace AetherSDR {
 
 static const QString kPopupStyle = QStringLiteral(
-    "QWidget#DspParamPopup { background: rgba(15, 15, 26, 240);"
-    "  border: 1px solid #304050; border-radius: 4px; }"
-    "QLabel { color: #8090a0; font-size: 11px; border: none; }"
-    "QRadioButton { color: #c8d8e8; font-size: 11px; }"
-    "QCheckBox { color: #c8d8e8; font-size: 11px; }"
-    "QPushButton { background: #1a2a3a; color: #c8d8e8; border: 1px solid #304050;"
+    "QWidget#DspParamPopup { background: {{color.menu.glass|#f00f0f1a}};"
+    "  border: 1px solid {{color.menu.edge|#304050}}; border-radius: %1px; }"
+    "QLabel { color: {{color.tile.inkSoft|#8090a0}}; font-size: 11px; border: none; }"
+    "QRadioButton { color: {{color.tile.ink|#c8d8e8}}; font-size: 11px; }"
+    "QCheckBox { color: {{color.tile.ink|#c8d8e8}}; font-size: 11px; }"
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}};"
+    "  border: 1px solid {{color.tile.keyEdge|#304050}};"
     "  border-radius: 3px; padding: 3px 8px; font-size: 11px; }"
-    "QPushButton:hover { background: rgba(0, 112, 192, 180); border: 1px solid #0090e0; }");
+    "QPushButton:hover { background: {{color.tile.keyHover|#b40070c0}};"
+    "  border: 1px solid {{color.tile.accent|#0090e0}}; }");
 
 DspParamPopup::DspParamPopup(QWidget* parent)
     : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint)
 {
     setObjectName("DspParamPopup");
-    setStyleSheet(kPopupStyle);
+    theme::setContainer(this, QStringLiteral("applet/dspPopup"));
+    if (glassMenus()) {
+        // The round corners need a see-through window.
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+    ThemeManager::instance().applyStyleSheet(this, kPopupStyle.arg(glassMenus() ? 8 : 4)
+        + (glassMenus() ? QStringLiteral("QLabel, QRadioButton, QCheckBox { background: transparent; }"
+                                             "QLabel:disabled { color: {{color.tile.off}}; }")
+                              + canonIndicatorRules(this)
+                        : QString()));
     setAttribute(Qt::WA_DeleteOnClose);
     setMinimumWidth(220);
 
@@ -182,6 +197,18 @@ void DspParamPopup::showAt(const QPoint& globalPos)
         pos.setY(globalPos.y() - height());
     move(pos);
     show();
+}
+
+void DspParamPopup::paintEvent(QPaintEvent* ev)
+{
+    QWidget::paintEvent(ev);
+    if (testAttribute(Qt::WA_TranslucentBackground)) {
+        // Qt leaves the sheet's background of a see-through window to the widget.
+        QStyleOption option;
+        option.initFrom(this);
+        QPainter p(this);
+        style()->drawPrimitive(QStyle::PE_Widget, &option, &p, this);
+    }
 }
 
 bool DspParamPopup::event(QEvent* ev)

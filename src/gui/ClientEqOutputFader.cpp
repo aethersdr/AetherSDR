@@ -1,4 +1,5 @@
 #include "ClientEqOutputFader.h"
+#include "TileGlass.h"
 
 #include <QEvent>
 #include <QFocusEvent>
@@ -541,7 +542,10 @@ void ClientEqOutputFader::paintVertical(QPainter& p)
     const QRect barR(barLeft, stripTop, kBarW, m_stripLength);
 
     // Background for the bar — dark inset.
-    p.fillRect(barR, QColor("#06111c"));
+    const bool glass = tileglass::drawWell(p, this, barR, 3.0);
+    if (!glass) {
+        p.fillRect(barR, QColor("#06111c"));
+    }
 
     // Level fill — gradient bottom green → top red, clipped to the level
     // height derived from the smoothed peak.
@@ -562,9 +566,11 @@ void ClientEqOutputFader::paintVertical(QPainter& p)
     }
 
     // Bar outline.
-    p.setPen(QPen(QColor("#243a4e"), 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(barR.adjusted(0, 0, -1, -1));
+    if (!glass) {
+        p.setPen(QPen(QColor("#243a4e"), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(barR.adjusted(0, 0, -1, -1));
+    }
 
     // dB scale labels + tick marks on the left side.
     QFont f = p.font();
@@ -587,7 +593,7 @@ void ClientEqOutputFader::paintVertical(QPainter& p)
         const float norm = (t.db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
         const int y = stripTop + static_cast<int>((1.0f - norm) * m_stripLength);
 
-        p.setPen(QColor("#7f93a5"));
+        p.setPen(tileglass::color(this, "muted", QColor("#7f93a5")));
         const QString s = QString::fromLatin1(t.label);
         const int tw = fm.horizontalAdvance(s);
         const int ty = std::clamp(y + fm.ascent() / 2 - 1,
@@ -595,7 +601,7 @@ void ClientEqOutputFader::paintVertical(QPainter& p)
                                   stripTop + m_stripLength - 1);
         p.drawText(textRight - tw, ty, s);
 
-        p.setPen(QColor("#405060"));
+        p.setPen(tileglass::color(this, "lineHi", QColor("#405060")));
         p.drawLine(textRight, y, barLeft - 1, y);
     }
 

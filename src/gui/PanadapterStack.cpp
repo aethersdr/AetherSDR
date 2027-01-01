@@ -1,4 +1,5 @@
 #include "PanadapterStack.h"
+#include "GlassGround.h"
 #include "BandStackPanel.h"
 #include "FloatingRestorePolicy.h"
 #include "PanFloatingWindow.h"
@@ -94,6 +95,7 @@ PanadapterStack::PanadapterStack(QWidget* parent)
 
     // Band stack panel (hidden by default, left of panadapter)
     m_bandStackPanel = new BandStackPanel(this);
+    new GlassGround(m_bandStackPanel, nullptr, nullptr);
     m_bandStackPanel->setVisible(false);
     hbox->addWidget(m_bandStackPanel);
 

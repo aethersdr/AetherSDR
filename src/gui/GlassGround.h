@@ -38,6 +38,14 @@ public:
     // Call before setting the window flags, including on a live frame change.
     static void prepareWindow(QWidget* window, bool frameless);
 
+    // For a hidden window that is kept and shown again: if the theme now wants
+    // the other kind of surface, drop the native window so the next show makes it.
+    static void remakeWindow(QWidget* window);
+    static void dropWindow(QWidget* window);
+
+    // For a window whose own plain ground is not color.background.0.
+    void setPlainGround(const QColor& color) { m_plain = color; }
+
     // The glass defaults for a dialog body, empty where the theme is not
     // glass. For a body that sets a sheet of its own: put these before it.
     static QString bodyRules(const QWidget* scope);
@@ -53,6 +61,7 @@ private:
     FramelessWindowTitleBar* m_titleBar;
     QString                  m_bodyTemplate;   // what this set, to leave a dialog's own sheet alone
     QPixmap                  m_ground;
+    QColor                   m_plain;
     qreal                    m_radius{0.0};
 };
 

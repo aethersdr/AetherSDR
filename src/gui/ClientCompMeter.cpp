@@ -1,4 +1,5 @@
 #include "ClientCompMeter.h"
+#include "TileGlass.h"
 #include "PanelTick.h"
 
 #include <QAccessible>
@@ -215,13 +216,15 @@ void ClientCompMeter::paintEvent(QPaintEvent*)
         p.drawText(QRectF(0, 0, w, labelH), Qt::AlignCenter, m_label);
     }
 
-    p.fillRect(bar, kBarBg(this));
-    // Border matches the THRESH fader so the paired meters read as
-    // one visual idiom across the comp editor.
-    p.setPen(QPen(AetherSDR::ThemeManager::instance().color(this, "color.background.1"), 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(QRectF(bar.left(), bar.top(),
-                      bar.width() - 1, bar.height() - 1));
+    if (!tileglass::drawWell(p, this, bar, 3.0)) {
+        p.fillRect(bar, kBarBg(this));
+        // Border matches the THRESH fader so the paired meters read as
+        // one visual idiom across the comp editor.
+        p.setPen(QPen(AetherSDR::ThemeManager::instance().color(this, "color.background.1"), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(bar.left(), bar.top(),
+                          bar.width() - 1, bar.height() - 1));
+    }
 
     if (m_mode == Mode::Level) {
         const float fillH = m_smooth.value() * bar.height();

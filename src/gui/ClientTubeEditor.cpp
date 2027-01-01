@@ -3,6 +3,8 @@
 #include "ClientLevelMeter.h"
 #include "ClientTubeCurveWidget.h"
 #include "EditorFramelessTitleBar.h"
+#include "StageEditorGlass.h"
+#include "core/ThemeManager.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientTube.h"
@@ -28,37 +30,15 @@ namespace {
 constexpr int kDefaultWidth  = 720;
 constexpr int kDefaultHeight = 360;
 
-constexpr const char* kWindowStyle =
-    "QWidget { background: #08121d; color: #d7e7f2; }"
-    "QLabel  { background: transparent; color: #8aa8c0; font-size: 11px; }";
-
-const QString kBypassStyle = QStringLiteral(
-    "QPushButton {"
-    "  background: #0e1b28;"
-    "  color: #8aa8c0;"
-    "  border: 1px solid #243a4e;"
-    "  border-radius: 3px;"
-    "  font-size: 11px;"
-    "  font-weight: bold;"
-    "  padding: 3px 12px;"
-    "}"
-    "QPushButton:hover { background: #1a2a3a; }"
-    "QPushButton:checked {"
-    "  background: #3a2a0e;"
-    "  color: #f2c14e;"
-    "  border: 1px solid #f2c14e;"
-    "}"
-    "QPushButton:checked:hover { background: #4a3a1e; }");
-
 const QString kModelStyle = QStringLiteral(
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #2a4458; border-radius: 3px;"
-    "  color: #8aa8c0; font-size: 11px; font-weight: bold;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 11px; font-weight: bold;"
     "  padding: 3px 10px; min-width: 26px;"
     "}"
-    "QPushButton:hover { background: #24384e; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#24384e}}; }"
     "QPushButton:checked {"
-    "  background: #3a2a0e; color: #f2c14e; border: 1px solid #f2c14e;"
+    "  background: {{color.tile.on|#3a2a0e}}; color: {{color.tile.onInk|#f2c14e}}; border: 1px solid {{color.tile.onEdge|#f2c14e}};"
     "}");
 
 } // namespace
@@ -68,7 +48,6 @@ ClientTubeEditor::ClientTubeEditor(AudioEngine* engine, QWidget* parent)
     , m_audio(engine)
 {
     setWindowTitle("Aetherial Tube");
-    setStyleSheet(kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
 
     auto* root = new QVBoxLayout(this);
@@ -78,6 +57,7 @@ ClientTubeEditor::ClientTubeEditor(AudioEngine* engine, QWidget* parent)
     auto* titleBar = new EditorFramelessTitleBar;
     m_titleBar = titleBar;
     root->addWidget(titleBar);
+    new StageEditorGlass(this, titleBar);
 
     // Bypass moved to the CHAIN widget's single-click gesture.
     // Exclusive model group — buttons are created below in the Tone/Bias
@@ -188,7 +168,7 @@ ClientTubeEditor::ClientTubeEditor(AudioEngine* engine, QWidget* parent)
             auto addModelBtn = [&](const QString& label, int idx) {
                 auto* btn = new QPushButton(label);
                 btn->setCheckable(true);
-                btn->setStyleSheet(kModelStyle);
+                ThemeManager::instance().applyStyleSheet(btn, kModelStyle);
                 btn->setFixedSize(22, 20);
                 m_modelGroup->addButton(btn, idx);
                 modelCol->addWidget(btn);

@@ -1,4 +1,5 @@
 #include "PanadapterApplet.h"
+#include "GlassGround.h"
 #include "PanSliceTitle.h"
 #include "PanadapterHeader.h"
 #include "models/CwRxModel.h"
@@ -815,7 +816,7 @@ CopyAssistPanel* PanadapterApplet::copyAssistPanel()
     m_copyAssistDock->setFixedHeight(m_copyAssistHeight);
     m_copyAssistDock->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_copyAssistDock,
-        "QWidget#copyAssistDock { background: {{color.background.0}};"
+        "QWidget#copyAssistDock { background: {{color.tile.clear|color.background.0}};"
         " border-top: 1px solid {{color.background.1}}; }");
 
     auto* dockLayout = new QVBoxLayout(m_copyAssistDock);
@@ -833,6 +834,10 @@ CopyAssistPanel* PanadapterApplet::copyAssistPanel()
     dockLayout->addWidget(m_copyAssistGrip);
 
     m_copyAssistPanel = new CopyAssistPanel(m_copyAssistDock);
+    new GlassGround(m_copyAssistDock, m_copyAssistPanel, nullptr);
+    for (QSlider* slider : m_copyAssistPanel->findChildren<QSlider*>()) {
+        applyPrimarySliderStyle(slider);
+    }
     dockLayout->addWidget(m_copyAssistPanel, 1);
     // Shown/hidden via the status-bar "ASR" toggle (setCopyAssistVisible); the
     // panel has no close button of its own.

@@ -2085,6 +2085,7 @@ set(GUI_SOURCES
     src/gui/StripRxOutputPanel.cpp
     src/gui/ClientRxChainWidget.cpp
     src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StageEditorGlass.cpp
     src/gui/containers/ContainerManager.cpp
     src/gui/containers/ContainerTitleBar.cpp
     src/gui/containers/ContainerWidget.cpp

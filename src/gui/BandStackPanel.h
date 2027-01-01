@@ -51,6 +51,7 @@ signals:
 
 private:
     void rebuildLayout();
+    void styleBookmark(QPushButton* button, const QColor& color);
     QLabel* createBandHeader(const QString& bandName, double lowMhz, double highMhz);
     static QString bandNameForFrequency(double freqMhz);
 

@@ -81,6 +81,33 @@ void GlassGround::prepareWindow(QWidget* window, bool frameless)
     }
 }
 
+void GlassGround::dropWindow(QWidget* window)
+{
+    // QWidget::destroy() is protected.
+    struct NativeWindow : QWidget {
+        static void drop(QWidget* w) { (w->*(&NativeWindow::destroy))(true, true); }
+    };
+    NativeWindow::drop(window);
+}
+
+void GlassGround::remakeWindow(QWidget* window)
+{
+    const bool clear = window->windowFlags().testFlag(Qt::FramelessWindowHint) && active(window);
+    if (clear == window->testAttribute(Qt::WA_TranslucentBackground)) {
+        return;
+    }
+    window->setAttribute(Qt::WA_TranslucentBackground, clear);
+    if (!clear) {
+        window->setAttribute(Qt::WA_NoSystemBackground, false);   // the line above set it too
+    }
+    if (window->testAttribute(Qt::WA_WState_Created)) {
+        dropWindow(window);
+    }
+    for (GlassGround* ground : window->findChildren<GlassGround*>(Qt::FindDirectChildrenOnly)) {
+        ground->refresh();
+    }
+}
+
 void GlassGround::refresh()
 {
     const bool on = active(parentWidget());
@@ -114,7 +141,8 @@ void GlassGround::paintEvent(QPaintEvent*)
     if (!active(top)) {
         // Opened on glass, now on a theme without it: nothing else paints the
         // ground of a translucent window.
-        QPainter(this).fillRect(rect(), ThemeManager::instance().color(top, QStringLiteral("color.background.0")));
+        QPainter(this).fillRect(rect(), m_plain.isValid()
+            ? m_plain : ThemeManager::instance().color(top, QStringLiteral("color.background.0")));
         return;
     }
     const bool rounded = top->testAttribute(Qt::WA_TranslucentBackground)

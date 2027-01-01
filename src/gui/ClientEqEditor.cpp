@@ -7,6 +7,7 @@
 #include "ClientEqParamRow.h"
 #include "ComboStyle.h"
 #include "EditorFramelessTitleBar.h"
+#include "StageEditorGlass.h"
 #include "WindowShowState.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
@@ -34,30 +35,6 @@ namespace {
 constexpr int kDefaultWidth  = 900;
 constexpr int kDefaultHeight = 520;
 
-constexpr const char* kWindowStyle =
-    "QWidget { background: #08121d; color: #d7e7f2; }"
-    "QLabel  { background: transparent; color: #8aa8c0; font-size: 11px; }";
-
-// Bypass button visual: unchecked = EQ active (subtle), checked = bypass
-// engaged (amber, signals "this is muting your work").  Plugin convention.
-const QString kBypassStyle = QStringLiteral(
-    "QPushButton {"
-    "  background: #0e1b28;"
-    "  color: #8aa8c0;"
-    "  border: 1px solid #243a4e;"
-    "  border-radius: 3px;"
-    "  font-size: 11px;"
-    "  font-weight: bold;"
-    "  padding: 3px 12px;"
-    "}"
-    "QPushButton:hover { background: #1a2a3a; }"
-    "QPushButton:checked {"
-    "  background: #3a2a0e;"
-    "  color: #f2c14e;"
-    "  border: 1px solid #f2c14e;"
-    "}"
-    "QPushButton:checked:hover { background: #4a3a1e; }");
-
 } // namespace
 
 ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
@@ -65,7 +42,6 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
     , m_audio(engine)
 {
     setWindowTitle("Aetherial Parametric EQ");
-    setStyleSheet(kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
 
     auto* root = new QVBoxLayout(this);
@@ -81,6 +57,7 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
     auto* titleBar = new EditorFramelessTitleBar;
     m_titleBar = titleBar;
     root->addWidget(titleBar);
+    new StageEditorGlass(this, titleBar);
 
     // Interaction hint + filter family + bypass strip.  Path heading
     // lives in the frameless title bar above instead.
@@ -183,16 +160,16 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
             "Freeze the analyzer peak-hold trace at its highest level.\n"
             "Toggle off to resume normal decay.");
         AetherSDR::ThemeManager::instance().applyStyleSheet(peakHoldBtn, "QPushButton {"
-            "  background: {{color.background.0}}; color: {{color.text.primary}};"
-            "  border: 1px solid {{color.background.1}}; border-radius: 3px;"
+            "  background: {{color.tile.key|color.background.0}}; color: {{color.text.primary}};"
+            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 3px;"
             "  padding: 2px 12px; font-size: 11px; font-weight: bold;"
             "}"
-            "QPushButton:hover { background: {{color.background.1}}; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
             "QPushButton:checked {"
-            "  background: #c8a040; color: {{color.background.0}};"
-            "  border-color: #d4b050;"
+            "  background: {{color.tile.toggle|#c8a040}}; color: {{color.tile.toggleInk|color.background.0}};"
+            "  border-color: {{color.tile.toggleEdge|#d4b050}};"
             "}"
-            "QPushButton:checked:hover { background: #d4b050; }");
+            "QPushButton:checked:hover { background: {{color.tile.toggle|#d4b050}}; }");
         connect(peakHoldBtn, &QPushButton::toggled, this, [this](bool on) {
             if (m_canvas) m_canvas->setPeakHoldFrozen(on);
         });
@@ -236,12 +213,12 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
         resetBtn->setFixedHeight(24);
         resetBtn->setToolTip("Reset all bands to default values");
         AetherSDR::ThemeManager::instance().applyStyleSheet(resetBtn, "QPushButton {"
-            "  background: {{color.background.0}}; color: {{color.text.primary}};"
-            "  border: 1px solid {{color.background.1}}; border-radius: 3px;"
+            "  background: {{color.tile.key|color.background.0}}; color: {{color.text.primary}};"
+            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 3px;"
             "  padding: 2px 12px; font-size: 11px; font-weight: bold;"
             "}"
-            "QPushButton:hover { background: {{color.background.1}}; }"
-            "QPushButton:pressed { background: {{color.background.1}}; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+            "QPushButton:pressed { background: {{color.tile.on|color.background.1}}; }");
         connect(resetBtn, &QPushButton::clicked, this, [this]() {
             ClientEq* eq = (m_path == ClientEqApplet::Path::Rx)
                 ? m_audio->clientEqRx() : m_audio->clientEqTx();
