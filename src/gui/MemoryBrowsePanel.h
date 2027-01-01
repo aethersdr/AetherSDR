@@ -2,6 +2,8 @@
 
 #include "models/RadioModel.h"
 
+#include "PanMenuGlass.h"
+
 #include <QWidget>
 
 class QLabel;
@@ -25,9 +27,14 @@ signals:
     void memoryActivated(int memoryIndex);
     void quickAddRequested();
 
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
 private:
+    panmenu::GlassCard m_card;
     void populateTable();
-    QColor rowBackground(const MemoryEntry& memory, bool highlight) const;
+    void colorRows();
+    QColor rowBackground(int memoryIndex, bool highlight) const;
     void scrollToHighlightedRow();
 
     QMap<int, MemoryEntry> m_memories;

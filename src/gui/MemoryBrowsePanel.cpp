@@ -1,4 +1,5 @@
 #include "MemoryBrowsePanel.h"
+#include "VfoFlagGlass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,9 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
 {
     theme::setContainer(this, QStringLiteral("panel/memoryBrowse"));
     setFixedWidth(252);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "background: rgba(15, 15, 26, 220); border: 1px solid {{color.background.2}}; border-radius: 3px;");
+    panmenu::skin(this,
+        "background: rgba(15, 15, 26, 220); border: 1px solid {{color.background.2}}; border-radius: 3px;",
+        "AetherSDR--MemoryBrowsePanel { background: transparent; border: none; }");
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(3, 3, 3, 3);
@@ -51,7 +54,8 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     m_emptyLabel = new QLabel("No memories are available yet.", this);
     m_emptyLabel->setAlignment(Qt::AlignCenter);
     m_emptyLabel->setWordWrap(true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_emptyLabel, "QLabel { color: {{color.text.label}}; font-size: 12px; padding: 12px 8px; }");
+    panmenu::skin(m_emptyLabel, "QLabel { color: {{color.text.label}}; font-size: 12px; padding: 12px 8px; }",
+        "QLabel { background: transparent; border: none; color: {{color.vfoFlag.inkDim}}; font-size: 12px; padding: 12px 8px; }");
     root->addWidget(m_emptyLabel, 1);
 
     m_table = new QTableWidget(0, 2, this);
@@ -71,13 +75,20 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_table->setColumnWidth(0, 96);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_table, "QTableWidget { background: #0f1720; border: 1px solid {{color.background.1}}; border-radius: 2px; "
+    panmenu::skin(m_table, "QTableWidget { background: #0f1720; border: 1px solid {{color.background.1}}; border-radius: 2px; "
         "color: #d2dbe4; selection-background-color: #2060a0; selection-color: {{color.text.primary}}; }"
         "QHeaderView::section { background: #101b26; color: #70879b; border: none; "
         "border-bottom: 1px solid {{color.background.1}}; font-size: 11px; font-weight: bold; padding: 4px 3px; }"
         "QScrollBar:vertical { background: {{color.background.0}}; width: 6px; }"
         "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }");
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }",
+        "QTableWidget { background: transparent; border: 1px solid {{color.vfoFlag.lineDim}}; border-radius: 5px; "
+        "color: {{color.vfoFlag.ink}}; selection-background-color: {{color.vfoFlag.light}}; "
+        "selection-color: {{color.vfoFlag.wellTop}}; }"
+        "QHeaderView { background: transparent; border: none; }"
+        "QHeaderView::section { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.ink}}; border: none; "
+        "border-bottom: 1px solid {{color.vfoFlag.line}}; font-size: 11px; font-weight: bold; padding: 4px 3px; }"
+        + panmenu::scrollBarSheet());
     root->addWidget(m_table, 1);
     m_table->hide();
 
@@ -89,11 +100,11 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     m_addBtn->setAccessibleDescription(
         QStringLiteral("Save the current slice on this panadapter as a memory."));
     m_addBtn->setFixedHeight(22);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_addBtn, "QPushButton { background: rgba(20, 30, 45, 240); "
+    panmenu::skin(m_addBtn, "QPushButton { background: rgba(20, 30, 45, 240); "
         "border: 1px solid rgba(255, 255, 255, 40); border-radius: 2px; "
         "color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }"
         "QPushButton:hover { background: rgba(0, 112, 192, 180); "
-        "border: 1px solid {{color.accent.dim}}; }");
+        "border: 1px solid {{color.accent.dim}}; }", panmenu::keySheet(11));
     m_addBtn->setToolTip("Save the current slice on this panadapter as a memory.");
     auto* actions = new QHBoxLayout;
     actions->setSpacing(4);
@@ -106,10 +117,13 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     searchButton->setToolTip(QStringLiteral("Search memories"));
     searchButton->setCheckable(true);
     searchButton->setFixedSize(22, 22);
-    ThemeManager::instance().applyStyleSheet(searchButton,
+    panmenu::skin(searchButton,
         "QToolButton { background: {{color.canon.control}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 2px; }"
         "QToolButton:hover { background: {{color.canon.nested}}; }"
-        "QToolButton:checked, QToolButton:focus { border-color: {{color.canon.cyan}}; }");
+        "QToolButton:checked, QToolButton:focus { border-color: {{color.canon.cyan}}; }",
+        "QToolButton { background: {{color.vfoFlag.key}}; border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px; }"
+        "QToolButton:hover { background: {{color.vfoFlag.keyHover}}; }"
+        "QToolButton:checked, QToolButton:focus { border: 1px solid {{color.vfoFlag.lightHot}}; }");
     const auto updateSearchIcon = [searchButton] {
         const qreal dpr = searchButton->devicePixelRatioF();
         QPixmap icon(qRound(16 * dpr), qRound(16 * dpr));
@@ -138,10 +152,13 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     m_searchEdit->setPlaceholderText(QStringLiteral("Search memory names"));
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->setFixedHeight(22);
-    ThemeManager::instance().applyStyleSheet(m_searchEdit,
+    panmenu::skin(m_searchEdit,
         "QLineEdit { background: {{color.canon.control}}; color: {{color.canon.ink}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 2px; padding: 0 4px; }"
-        "QLineEdit:focus { border-color: {{color.canon.cyan}}; }");
+        "QLineEdit:focus { border-color: {{color.canon.cyan}}; }",
+        "QLineEdit { background: {{color.vfoFlag.wellBottom}}; color: {{color.vfoFlag.ink}};"
+        " border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px; padding: 0 4px; }"
+        "QLineEdit:focus { border: 1px solid {{color.vfoFlag.lightHot}}; }");
     root->insertWidget(1, m_searchEdit);
     m_searchEdit->hide();
     connect(m_searchEdit, &QLineEdit::textChanged, this, &MemoryBrowsePanel::populateTable);
@@ -156,6 +173,12 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     });
     connect(m_addBtn, &QPushButton::clicked, this,
             &MemoryBrowsePanel::quickAddRequested);
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        m_card.reset();
+        panmenu::reskin(this);
+        colorRows();   // in place: keeps the selection and scroll position
+        update();
+    });
 
     connect(m_table, &QTableWidget::cellClicked, this, [this](int row, int) {
         auto* indexItem = m_table->item(row, 0);
@@ -172,6 +195,13 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     });
 }
 
+void MemoryBrowsePanel::paintEvent(QPaintEvent* event)
+{
+    if (!m_card.paint(this)) {
+        QWidget::paintEvent(event);
+    }
+}
+
 void MemoryBrowsePanel::setMemories(const QMap<int, MemoryEntry>& memories)
 {
     m_memories = memories;
@@ -184,6 +214,7 @@ void MemoryBrowsePanel::setWritable(bool writable)
     m_addBtn->setToolTip(writable
         ? QStringLiteral("Save the current slice on this panadapter as a memory.")
         : QStringLiteral("Radio memories are read-only in this version."));
+    m_addBtn->setAccessibleDescription(m_addBtn->toolTip());
 }
 
 void MemoryBrowsePanel::focusClosestToFrequency(double frequencyMhz)
@@ -211,13 +242,34 @@ void MemoryBrowsePanel::focusClosestToFrequency(double frequencyMhz)
     populateTable();
 }
 
-QColor MemoryBrowsePanel::rowBackground(const MemoryEntry& memory, bool highlight) const
+QColor MemoryBrowsePanel::rowBackground(int memoryIndex, bool highlight) const
 {
+    if (vfoglass::isEnabled(this)) {
+        const auto c = vfoglass::paletteFor(this);
+        return highlight ? vfoglass::withAlpha(c.light, 0.34)
+            : memoryIndex % 2 == 0 ? vfoglass::withAlpha(c.chromeMid, 0.10) : QColor(Qt::transparent);
+    }
     if (highlight)
         return QColor(0x24, 0x3b, 0x4d);
-    return (memory.index % 2 == 0)
+    return (memoryIndex % 2 == 0)
         ? QColor(0x17, 0x25, 0x34)
         : QColor(0x11, 0x19, 0x23);
+}
+
+void MemoryBrowsePanel::colorRows()
+{
+    const QColor ink = vfoglass::isEnabled(this)
+        ? ThemeManager::instance().color(this, QStringLiteral("color.vfoFlag.ink"))
+        : QColor(0xd2, 0xdb, 0xe4);
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        for (int column = 0; column < m_table->columnCount(); ++column) {
+            if (auto* item = m_table->item(row, column)) {
+                const int index = item->data(Qt::UserRole).toInt();
+                item->setBackground(rowBackground(index, index == m_highlightedMemoryIndex));
+                item->setForeground(ink);
+            }
+        }
+    }
 }
 
 void MemoryBrowsePanel::scrollToHighlightedRow()
@@ -266,25 +318,18 @@ void MemoryBrowsePanel::populateTable()
         const int row = m_table->rowCount();
         m_table->insertRow(row);
 
-        const bool highlight = (memory.index == m_highlightedMemoryIndex);
-        const QColor bg = rowBackground(memory, highlight);
-        const QColor fg = QColor(0xd2, 0xdb, 0xe4);
-
         auto* freqItem = new QTableWidgetItem(QString::number(memory.freq, 'f', 6));
         freqItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        freqItem->setBackground(bg);
-        freqItem->setForeground(fg);
         freqItem->setData(Qt::UserRole, memory.index);
         freqItem->setToolTip(QString("%1 MHz").arg(QString::number(memory.freq, 'f', 6)));
         m_table->setItem(row, 0, freqItem);
 
         auto* nameItem = new QTableWidgetItem(displayMemoryName(memory));
-        nameItem->setBackground(bg);
-        nameItem->setForeground(fg);
         nameItem->setData(Qt::UserRole, memory.index);
         nameItem->setToolTip(nameItem->text());
         m_table->setItem(row, 1, nameItem);
     }
+    colorRows();
 
     m_emptyLabel->setText(sortedMemories.isEmpty()
         ? QStringLiteral("No memories are available yet.")
