@@ -8,6 +8,8 @@
 #include <QComboBox>
 #include <QPainter>
 
+#include <utility>
+
 namespace AetherSDR::panmenu {
 
 namespace {

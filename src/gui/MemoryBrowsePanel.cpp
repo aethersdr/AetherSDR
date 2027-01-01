@@ -176,7 +176,7 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
         m_card.reset();
         panmenu::reskin(this);
-        populateTable();   // the rows carry their own colors
+        colorRows();   // in place: keeps the selection and scroll position
         update();
     });
 
@@ -214,6 +214,7 @@ void MemoryBrowsePanel::setWritable(bool writable)
     m_addBtn->setToolTip(writable
         ? QStringLiteral("Save the current slice on this panadapter as a memory.")
         : QStringLiteral("Radio memories are read-only in this version."));
+    m_addBtn->setAccessibleDescription(m_addBtn->toolTip());
 }
 
 void MemoryBrowsePanel::focusClosestToFrequency(double frequencyMhz)
@@ -241,18 +242,34 @@ void MemoryBrowsePanel::focusClosestToFrequency(double frequencyMhz)
     populateTable();
 }
 
-QColor MemoryBrowsePanel::rowBackground(const MemoryEntry& memory, bool highlight) const
+QColor MemoryBrowsePanel::rowBackground(int memoryIndex, bool highlight) const
 {
     if (vfoglass::isEnabled(this)) {
         const auto c = vfoglass::paletteFor(this);
         return highlight ? vfoglass::withAlpha(c.light, 0.34)
-            : memory.index % 2 == 0 ? vfoglass::withAlpha(c.chromeMid, 0.10) : QColor(Qt::transparent);
+            : memoryIndex % 2 == 0 ? vfoglass::withAlpha(c.chromeMid, 0.10) : QColor(Qt::transparent);
     }
     if (highlight)
         return QColor(0x24, 0x3b, 0x4d);
-    return (memory.index % 2 == 0)
+    return (memoryIndex % 2 == 0)
         ? QColor(0x17, 0x25, 0x34)
         : QColor(0x11, 0x19, 0x23);
+}
+
+void MemoryBrowsePanel::colorRows()
+{
+    const QColor ink = vfoglass::isEnabled(this)
+        ? ThemeManager::instance().color(this, QStringLiteral("color.vfoFlag.ink"))
+        : QColor(0xd2, 0xdb, 0xe4);
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        for (int column = 0; column < m_table->columnCount(); ++column) {
+            if (auto* item = m_table->item(row, column)) {
+                const int index = item->data(Qt::UserRole).toInt();
+                item->setBackground(rowBackground(index, index == m_highlightedMemoryIndex));
+                item->setForeground(ink);
+            }
+        }
+    }
 }
 
 void MemoryBrowsePanel::scrollToHighlightedRow()
@@ -301,27 +318,18 @@ void MemoryBrowsePanel::populateTable()
         const int row = m_table->rowCount();
         m_table->insertRow(row);
 
-        const bool highlight = (memory.index == m_highlightedMemoryIndex);
-        const QColor bg = rowBackground(memory, highlight);
-        const QColor fg = vfoglass::isEnabled(this)
-            ? ThemeManager::instance().color(this, QStringLiteral("color.vfoFlag.ink"))
-            : QColor(0xd2, 0xdb, 0xe4);
-
         auto* freqItem = new QTableWidgetItem(QString::number(memory.freq, 'f', 6));
         freqItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        freqItem->setBackground(bg);
-        freqItem->setForeground(fg);
         freqItem->setData(Qt::UserRole, memory.index);
         freqItem->setToolTip(QString("%1 MHz").arg(QString::number(memory.freq, 'f', 6)));
         m_table->setItem(row, 0, freqItem);
 
         auto* nameItem = new QTableWidgetItem(displayMemoryName(memory));
-        nameItem->setBackground(bg);
-        nameItem->setForeground(fg);
         nameItem->setData(Qt::UserRole, memory.index);
         nameItem->setToolTip(nameItem->text());
         m_table->setItem(row, 1, nameItem);
     }
+    colorRows();
 
     m_emptyLabel->setText(sortedMemories.isEmpty()
         ? QStringLiteral("No memories are available yet.")

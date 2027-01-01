@@ -33,7 +33,8 @@ protected:
 private:
     panmenu::GlassCard m_card;
     void populateTable();
-    QColor rowBackground(const MemoryEntry& memory, bool highlight) const;
+    void colorRows();
+    QColor rowBackground(int memoryIndex, bool highlight) const;
     void scrollToHighlightedRow();
 
     QMap<int, MemoryEntry> m_memories;

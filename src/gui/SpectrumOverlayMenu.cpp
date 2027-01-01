@@ -2498,15 +2498,16 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_bgFillColorBtn->setToolTip("Solid fill colour painted beneath the background image");
         // Initial styling — overridden by syncExtraDisplaySettings once the
         // SpectrumWidget reports its loaded m_bgFillColor.
-        panmenu::skin(m_bgFillColorBtn,
-            "QPushButton { background: #0a0a14; border: 1px solid #2a3a4d; border-radius: 2px; }"
-            "QPushButton:hover { border: 1px solid #00b4d8; }",
-            panmenu::swatchSheet(QStringLiteral("#0a0a14")));
-        connect(m_bgFillColorBtn, &QPushButton::clicked, this, [this] {
+        const QString defaultFill = QStringLiteral("#0a0a14");
+        panmenu::skin(m_bgFillColorBtn, QStringLiteral(
+            "QPushButton { background: %1; border: 1px solid #2a3a4d; border-radius: 2px; }"
+            "QPushButton:hover { border: 1px solid #00b4d8; }").arg(defaultFill),
+            panmenu::swatchSheet(defaultFill));
+        connect(m_bgFillColorBtn, &QPushButton::clicked, this, [this, defaultFill] {
             // Seed the picker with the current swatch colour by parsing its
             // own background hex out of the inline stylesheet.
             QRegularExpression hexRe(QStringLiteral("background:\\s*(#[0-9a-fA-F]{6})"));
-            QColor initial(QStringLiteral("#0a0a14"));
+            QColor initial(defaultFill);
             const auto m = hexRe.match(m_bgFillColorBtn->styleSheet());
             if (m.hasMatch()) initial = QColor(m.captured(1));
             QColor chosen = QColorDialog::getColor(initial, this,
@@ -3532,6 +3533,9 @@ void SpectrumOverlayMenu::setWnbAvailability(bool hasRadioDsp, bool supported)
     m_wnbSlider->setToolTip(supported
         ? tr("Adjusts WNB threshold. Higher values blank more aggressively.") : reason);
     m_wnbRow->setToolTip(supported ? QString() : reason);
+    m_wnbBtn->setAccessibleDescription(m_wnbBtn->toolTip());
+    m_wnbSlider->setAccessibleDescription(m_wnbSlider->toolTip());
+    m_wnbRow->setAccessibleDescription(m_wnbRow->toolTip());
 }
 
 void SpectrumOverlayMenu::setNotchesSupported(bool supported)
@@ -3662,6 +3666,7 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         btn->setChecked(step > 0);
         btn->setToolTip(!available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
                             .arg(what, position, labels.join(" / ")));
+        btn->setAccessibleDescription(btn->toolTip());
     };
 
     apply(m_preampRow, m_preampBtn, m_preampLabels, m_preampStep,
@@ -3809,6 +3814,7 @@ void SpectrumOverlayMenu::updateLoopButtonVisibility()
         m_loopABtn->setToolTip(canSelectLoop
             ? QStringLiteral("Toggle the LoopA receive loop/preselector path for this panadapter.")
             : QStringLiteral("LoopA requires RX ANT set to ANT1 or ANT2."));
+        m_loopABtn->setAccessibleDescription(m_loopABtn->toolTip());
     }
     if (m_loopBBtn) {
         if (!showLoopB) {
@@ -3820,6 +3826,7 @@ void SpectrumOverlayMenu::updateLoopButtonVisibility()
         m_loopBBtn->setToolTip(canSelectLoop
             ? QStringLiteral("Toggle the LoopB receive loop/preselector path for this panadapter.")
             : QStringLiteral("LoopB requires RX ANT set to ANT1 or ANT2."));
+        m_loopBBtn->setAccessibleDescription(m_loopBBtn->toolTip());
     }
     if (m_loopRow)
         m_loopRow->setVisible(showLoopA || showLoopB);
@@ -4150,6 +4157,7 @@ void SpectrumOverlayMenu::applyTuningRangeToBandButtons()
             : tr("Outside this radio's tuning range (%1–%2 MHz)")
                   .arg(m_tuningMinMhz, 0, 'f', 3)
                   .arg(m_tuningMaxMhz, 0, 'f', 3));
+        btn->setAccessibleDescription(btn->toolTip());
         ++it;
     }
 }
