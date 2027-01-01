@@ -337,19 +337,30 @@ private:
     void scanEdge(std::size_t edge, const Wedge& wedge, double distanceFt, double amplitude,
                   double phase, bool mustClear)
     {
+        // The directions, and so the paths, depend on the edge alone: waves
+        // that reach the same edge one after another share them.
+        if (m_exitEdge != edge) {
+            m_exitEdge = edge;
+            m_exits.clear();
+        }
         for (int step = 0; step < wedge.scanSteps; ++step) {
             const double around = wedge.scanAngle(step);
-            const Polar d = diffraction(wedge, distanceFt, around);
-            const double ray = wedge.rayAngle(around);
-            if (d.magnitude < kMinDiffraction || ray > kHalfPi) {
-                continue;
+            if (static_cast<std::size_t>(step) == m_exits.size()) {
+                const double ray = wedge.rayAngle(around);
+                Trace out;
+                out.angle = -kHalfPi;
+                m_exits.push_back(ray > kHalfPi ? out : trace(edge, m_points.size() - 1, ray, 0.0));
             }
-            const Trace out = trace(edge, m_points.size() - 1, ray, phase - d.phase);
+            const Trace& out = m_exits[static_cast<std::size_t>(step)];
             if ((mustClear && !out.cleared) || out.angle < 0.0 || out.angle > kMaxOutRad) {
                 continue;
             }
+            const Polar d = diffraction(wedge, distanceFt, around);
+            if (d.magnitude < kMinDiffraction) {
+                continue;
+            }
             add(static_cast<int>(std::lround(out.angle / kBinRad)),
-                out.amplitude * d.magnitude * amplitude, out.phase, out.height);
+                out.amplitude * d.magnitude * amplitude, phase - d.phase + out.phase, out.height);
         }
     }
 
@@ -396,8 +407,8 @@ private:
 
     void addEdgePairs()
     {
-        for (std::size_t a = 0; a < m_edges.size(); ++a) {
-            for (std::size_t b = a + 1; b < m_edges.size(); ++b) {
+        for (std::size_t b = 1; b < m_edges.size(); ++b) {
+            for (std::size_t a = 0; a < b; ++a) {
                 const std::size_t first = m_edges[a];
                 const std::size_t second = m_edges[b];
                 if (second - first == 1) {
@@ -413,6 +424,8 @@ private:
                 if (!between.hit) {
                     continue;
                 }
+                // Past the first edge the whole stack is one wave.
+                Complex wave;
                 for (std::size_t e = 0; e < m_elements.size(); ++e) {
                     const Direct& direct = m_direct[e][first];
                     if (!direct.visible) {
@@ -422,9 +435,13 @@ private:
                     const double phase = direct.slantFt * m_k + elementPhase(e);
                     const Polar d = diffraction(wedge, m_lossy ? direct.slantFt : phase / m_k,
                                                 wedge.aroundAngle(angle));
+                    wave += std::polar(1.0, phase - d.phase)
+                        * (d.magnitude * elementField(direct.angle));
+                }
+                if (wave != Complex{}) {
                     scanEdge(second, Wedge(slope(second), slope(second + 1), angle),
-                             between.slantFt, d.magnitude * elementField(direct.angle),
-                             phase - d.phase + m_k * between.slantFt, true);
+                             between.slantFt, std::abs(wave),
+                             std::arg(wave) + m_k * between.slantFt, true);
                 }
             }
         }
@@ -621,6 +638,8 @@ private:
     std::vector<bool> m_isEdge;
     std::vector<std::size_t> m_edges;
     std::vector<std::vector<Direct>> m_direct;
+    std::size_t m_exitEdge{0};
+    std::vector<Trace> m_exits;
     std::array<Complex, kBins> m_field{};
 };
 

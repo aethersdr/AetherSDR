@@ -1148,6 +1148,7 @@ LibriSpeech's train-clean-100. No recording is in AetherSDR.
 The engine in src/core/terrain/TerrainAnalysis.cpp is a C++ port of OpenHFTA's
 terrain analysis core, with lossy-ground reflection and diffraction added.
 
+  Authors:   Rio DX Group: Paulo Matias and contributors
   License:   0BSD
   Source:    https://github.com/RioDXGroup/openhfta
 

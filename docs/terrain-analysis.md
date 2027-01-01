@@ -77,7 +77,8 @@ do not all pass. The feature stays experimental.
 - `FullWave` is weaker where the ground falls steeply, by about 8 degrees or more.
 - Profiles reach 50,000 ft at most, with at most 20,000 ft between the lowest and
   highest point. The longest takes 12 seconds at 54 MHz on a
-  desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds.
+  desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds. The ray models
+  take up to about 8 seconds, on a bowl-shaped profile of 1,000 points.
 
 ## Terrain from public elevation data
 
