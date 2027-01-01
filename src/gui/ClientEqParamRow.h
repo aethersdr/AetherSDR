@@ -52,6 +52,8 @@ private:
     // With m_colors: too many bands for the width, so the values go without
     // their units.
     bool         m_narrow{false};
+    // With m_colors: the units fit in smaller text.
+    bool         m_tight{false};
 };
 
 } // namespace AetherSDR

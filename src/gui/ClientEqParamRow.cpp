@@ -108,7 +108,7 @@ public:
             le->setAlignment(Qt::AlignCenter);
             if (row->m_colors) {
                 le->setMinimumWidth(0);
-                le->setTextMargins(-2, 0, -2, 0);
+                le->setTextMargins(-3, 0, -3, 0);
             }
             le->setFrame(false);
             le->installEventFilter(this);
@@ -163,7 +163,10 @@ public:
         const bool narrow = m_row->m_narrow;
         safeSet(m_freqEdit, narrow && bp.freqHz >= 1000.0f
                 ? QString::number(static_cast<double>(bp.freqHz) / 1000.0, 'f', 1) + QLatin1Char('k')
-                : narrow ? QString::number(qRound(bp.freqHz)) : formatFreq(bp.freqHz));
+                : narrow ? QString::number(qRound(bp.freqHz))
+                : m_row->m_tight && bp.freqHz >= 10000.0f
+                ? QString::number(static_cast<double>(bp.freqHz) / 1000.0, 'f', 1) + QLatin1String(" kHz")
+                : formatFreq(bp.freqHz));
         safeSet(m_gainEdit, narrow ? QString::asprintf("%+.1f", static_cast<double>(bp.gainDb))
                                    : formatGain(bp.gainDb));
         safeSet(m_qEdit,    formatQ(bp.q));
@@ -366,7 +369,9 @@ private:
             ).arg(qColName, editing, marking);
         if (m_row->m_colors) {
             freqStyle.replace(QLatin1String("font-size: 10px"), QLatin1String("font-size: 9px"));
-            gainStyle.replace(QLatin1String("font-size: 12px"), QLatin1String("font-size: 11px"));
+            gainStyle.replace(QLatin1String("font-size: 12px"),
+                              m_row->m_tight ? QLatin1String("font-size: 10px")
+                                             : QLatin1String("font-size: 11px"));
             gainStyle.replace(QLatin1String("padding: 1px 0"), QLatin1String("padding: 0"));
         }
         m_freqEdit->setStyleSheet(freqStyle);
@@ -434,10 +439,15 @@ void ClientEqParamRow::resizeEvent(QResizeEvent* event)
 
 void ClientEqParamRow::updateNarrow()
 {
-    constexpr int kUnitsWidth = 50;
-    const bool narrow = m_colors && m_eq && width() < m_eq->activeBandCount() * kUnitsWidth;
-    if (m_narrow != narrow) {
+    // Per band: "+10.0 dB" fits at its full size, and at all.
+    constexpr int kFullWidth = 54;
+    constexpr int kUnitsWidth = 48;
+    const int bands = m_colors && m_eq ? m_eq->activeBandCount() : 0;
+    const bool narrow = width() < bands * kUnitsWidth;
+    const bool tight = !narrow && width() < bands * kFullWidth;
+    if (m_narrow != narrow || m_tight != tight) {
         m_narrow = narrow;
+        m_tight = tight;
         refreshValues();
     }
 }
