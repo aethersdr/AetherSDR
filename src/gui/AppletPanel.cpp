@@ -783,11 +783,19 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
 
-    // A second view of AetherTX's Linearity tab. Off until opened: showing it
+    // The Linearity window's picture and power meter. Off until opened: showing it
     // is what starts the measurement.
     m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
-    m_appletOrder.append(makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
-                                   m_drawer, m_drawerLayout));
+    {
+        auto entry = makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
+                               m_drawer, m_drawerLayout);
+        m_txLinearitySettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                       ->addSettingsButton(tr("Open the Linearity window"));
+        m_txLinearitySettingsBtn->setToolTip(
+            tr("Antennas, power source, runs, report and two-tone test"));
+        m_txLinearitySettingsBtn->setAccessibleDescription(m_txLinearitySettingsBtn->toolTip());
+        m_appletOrder.append(entry);
+    }
 
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /

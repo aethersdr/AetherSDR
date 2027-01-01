@@ -147,7 +147,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         // AetherVoice is fixed last before Final Output: it bounds the peaks
         // of everything ahead of it, so it cannot move.
         const auto stage = static_cast<Stage>(id);
-        return stage != Output && stage != AetherVoice && id != kLinearityTab;
+        return stage != Output && stage != AetherVoice;
     };
     host.stageEnabled = [this](int id) { return stageEnabled(static_cast<Stage>(id)); };
     host.setStageEnabled = [this](int id, bool on) {
@@ -360,8 +360,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         tr("Settings"), QStringLiteral("aetherTxSettingsButton"),
         tr("Settings: save, load, import and export transmit chain profiles."));
 
-    // Room for these stages and one more, the linearity check.
-    m_tabs->fitRows(StageCount + 1);
+    m_tabs->fitRows(StageCount);
 
     // Pin every panel to its TX engine instance, then show the first stage.
     if (m_eq)          m_eq->showForPath(ClientEqApplet::Path::Tx);
@@ -431,15 +430,6 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
             this, &AetherialAudioStrip::cutoffsDragRequested);
 }
 
-
-void AetherialAudioStrip::setLinearityPage(QWidget* page)
-{
-    m_tabs->addStage(kLinearityTab, tr("Linearity"), /*wantsCheckbox=*/false);
-    if (auto* tab = m_tabs->findChild<QPushButton*>(QStringLiteral("aetherTxTabLinearity"))) {
-        tab->setAccessibleName(tr("Linearity check"));   // the bar calls every row a stage
-    }
-    m_stack->insertWidget(kLinearityTab, page);
-}
 
 void AetherialAudioStrip::addStage(Stage stage, const QString& label, QWidget* page)
 {

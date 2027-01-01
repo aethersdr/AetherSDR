@@ -17,7 +17,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QScreen>
@@ -27,7 +26,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <vector>
 
 namespace AetherSDR {
 
@@ -70,12 +68,12 @@ void setUsable(QWidget* w, bool on, const QString& reason, const QString& whenOn
 
 } // namespace
 
-TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(parent)
+TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(parent), m_compact(layout == Layout::Applet)
 {
-    const bool compact = layout == Layout::Applet;
+    const bool compact = m_compact;
     setObjectName(compact ? QStringLiteral("txLinearityApplet") : QStringLiteral("txLinearityPage"));
     setAccessibleName(tr("Transmit linearity"));
-    applyCanonSheet(this, [compact] { return QStringLiteral(
+    applyCanonSheet(this, [] { return QStringLiteral(
         "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.key|color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
         "QPushButton { font-weight: 600; padding: 3px 4px; }"
@@ -98,38 +96,46 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         "QPushButton#txLinearityStop:hover, QPushButton#txLinearityStop:focus {"
         " border-color: {{color.canon.ink}}; }"
         "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        // Four of one size across the applet's column.
-        + (compact ? QStringLiteral(
-            "#txLinearityRunA, #txLinearityRunB, #txLinearityReportButton, #txLinearityClear { padding: 3px 2px; }"
-            "#txLinearityRunA:focus, #txLinearityRunB:focus, #txLinearityReportButton:focus,"
-            "#txLinearityClear:focus { padding: 2px 1px; }") : QString())
         + canonIndicatorRules() + canonScrollBarRules(); });
     auto* box = new QVBoxLayout(this);
     box->setContentsMargins(compact ? 6 : 10, 6, compact ? 6 : 10, 6);
-    // Over both pages, so that it is there whichever is open.
-    m_stop = new QPushButton(tr("Stop"), this);
-    m_stop->setObjectName(QStringLiteral("txLinearityStop"));
-    m_stop->setMinimumHeight(kStopHeight);
-    m_stop->hide();
-    connect(m_stop, &QPushButton::clicked, this, [this] {
-        if (m_model) {
-            m_model->stopTwoToneTest();
-        }
-    });
-    box->addWidget(m_stop);
-    box->addWidget(buildHead(compact));
+    m_powerBar = new TxPowerBar(this);
+    m_powerBar->setObjectName(QStringLiteral("txLinearityPowerBar"));
+    if (!compact) {
+        // Over both pages, so that it is there whichever is open.
+        m_stop = new QPushButton(tr("Stop"), this);
+        m_stop->setObjectName(QStringLiteral("txLinearityStop"));
+        m_stop->setMinimumHeight(kStopHeight);
+        m_stop->hide();
+        connect(m_stop, &QPushButton::clicked, this, [this] {
+            if (m_model) {
+                m_model->stopTwoToneTest();
+            }
+        });
+        box->addWidget(m_stop);
+        // Empty while all is well: the picture speaks for itself.
+        m_status = label(this, tr("Status"));
+        m_status->setObjectName(QStringLiteral("txLinearityStatus"));
+        box->addWidget(buildHead());
+    }
     m_pages = new QStackedWidget(this);
     m_liveView = new TxLinearityLiveView(m_pages);
-    m_testView = new TxLinearitySpectrumView(m_pages);
     m_pages->addWidget(m_liveView);
-    m_pages->addWidget(m_testView);
-    if (!compact) {
+    if (compact) {
+        m_pages->setMinimumHeight(m_liveView->sizeHint().height());
+    } else {
+        m_testView = new TxLinearitySpectrumView(m_pages);
+        m_pages->addWidget(m_testView);
         m_pages->setMinimumHeight(130);
         m_pages->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     }
     box->addWidget(m_pages, 1);
-    box->addWidget(buildFoot(compact));
-    m_compact = compact;
+    if (compact) {
+        m_powerBar->setFixedHeight(m_powerBar->sizeHint().height());
+        box->addWidget(m_powerBar);
+    } else {
+        box->addWidget(buildFoot());
+    }
 
     m_powerTimer = new QTimer(this);
     m_powerTimer->setTimerType(Qt::PreciseTimer);
@@ -151,7 +157,7 @@ TxLinearityPanel::~TxLinearityPanel()
     setModel(nullptr);
 }
 
-QWidget* TxLinearityPanel::buildHead(bool compact)
+QWidget* TxLinearityPanel::buildHead()
 {
     auto* head = new QWidget(this);
     auto* col = new QVBoxLayout(head);
@@ -199,29 +205,15 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
         b->setMinimumWidth(size.width());
         b->setFixedHeight(size.height());
     }
-    // Empty while all is well: the picture speaks for itself.
-    m_status = label(head, tr("Status"));
-    m_status->setObjectName(QStringLiteral("txLinearityStatus"));
 
     auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(compact ? 6 : 4);
-    if (compact) {
-        auto* runs = new QHBoxLayout;
-        runs->setSpacing(4);
-        for (QPushButton* b : results) {
-            runs->addWidget(b, 1);
-        }
-        col->addLayout(runs);
-        buttons->addWidget(m_correction, 1);
-        buttons->addWidget(m_run, 1);
-    } else {
-        for (QPushButton* b : results) {
-            buttons->addWidget(b);
-        }
-        buttons->addStretch(1);
-        buttons->addWidget(m_correction);
-        buttons->addWidget(m_run);
+    buttons->setSpacing(4);
+    for (QPushButton* b : results) {
+        buttons->addWidget(b);
     }
+    buttons->addStretch(1);
+    buttons->addWidget(m_correction);
+    buttons->addWidget(m_run);
     col->addLayout(buttons);
     auto* said = new QHBoxLayout;
     said->setSpacing(6);
@@ -264,16 +256,15 @@ QWidget* TxLinearityPanel::buildHead(bool compact)
     return head;
 }
 
-QWidget* TxLinearityPanel::buildFoot(bool compact)
+QWidget* TxLinearityPanel::buildFoot()
 {
     auto* foot = new QWidget(this);
     auto* col = new QVBoxLayout(foot);
     col->setContentsMargins(0, 2, 0, 0);
     col->setSpacing(4);
-    std::vector<QLabel*> names;
     const auto choice = [&](QBoxLayout* into, const QString& name, const QString& objectName, int stretch) {
         // Side by side they share one row, so that equal stretch is equal width.
-        QBoxLayout* const pair = stretch > 0 && !compact ? into : new QHBoxLayout;
+        QBoxLayout* const pair = stretch > 0 ? into : new QHBoxLayout;
         QLabel* text = label(foot, name);
         text->setText(name);
         text->setWordWrap(false);
@@ -283,7 +274,6 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
         combo->setObjectName(objectName);
         combo->setAccessibleName(name);
         text->setBuddy(combo);
-        names.push_back(text);
         pair->addWidget(text);
         pair->addWidget(combo, 1);
         if (pair != into) {
@@ -291,12 +281,7 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
         }
         return combo;
     };
-    const auto across = [&] {
-        return compact ? static_cast<QBoxLayout*>(new QVBoxLayout) : static_cast<QBoxLayout*>(new QHBoxLayout);
-    };
-    auto* power = across();
-    m_powerBar = new TxPowerBar(foot);
-    m_powerBar->setObjectName(QStringLiteral("txLinearityPowerBar"));
+    auto* power = new QHBoxLayout;
     m_powerChoice = choice(power, tr("Power"), QStringLiteral("txLinearityPowerChoice"), 0);
     m_powerChoice->setAccessibleName(tr("Power measured by"));
     m_powerChoice->setMinimumContentsLength(9);   // "SPE 1.5K-FA"
@@ -304,18 +289,10 @@ QWidget* TxLinearityPanel::buildFoot(bool compact)
     power->addWidget(m_powerBar, 1);
     col->addLayout(power);
     // Where the radio transmits, and where its sample comes back in.
-    auto* antennas = across();
+    auto* antennas = new QHBoxLayout;
     m_outputChoice = choice(antennas, tr("TX output"), QStringLiteral("txLinearityOutputChoice"), 1);
-    if (!compact) {
-        antennas->addSpacing(14);
-    }
+    antennas->addSpacing(14);
     m_feedbackChoice = choice(antennas, tr("Sampler input"), QStringLiteral("txLinearityFeedbackChoice"), 1);
-    if (compact) {
-        // One above the other: the names take the same room.
-        const int room = std::max(names[1]->sizeHint().width(), names[2]->sizeHint().width());
-        names[1]->setMinimumWidth(room);
-        names[2]->setMinimumWidth(room);
-    }
     col->addLayout(antennas);
 
     connect(m_powerChoice, &QComboBox::activated, this, [this](int index) {
@@ -411,26 +388,21 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
     m_powerTimer->start(std::clamp(int(1000.0 / std::max(rate, 1.0)), 7, 16));
 }
 
-// The applet column gives a widget its minimum height, and wrapped text needs
-// one that follows the width.
 bool TxLinearityPanel::event(QEvent* event)
 {
     const bool handled = QWidget::event(event);
     if (!m_compact && event->type() == QEvent::Resize) {
-        // Six buttons in AetherTX's smallest window.
+        // Keep the six buttons on one row in a narrow Linearity window.
         m_run->setText(width() < 460 ? tr("Two-tone") : tr("Two-tone test"));
-    }
-    if (m_compact && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)) {
-        const int wanted = layout()->heightForWidth(width());
-        if (wanted > 0 && wanted != minimumHeight()) {
-            setMinimumHeight(wanted);
-        }
     }
     return handled;
 }
 
 void TxLinearityPanel::hideEvent(QHideEvent* event)
 {
+    if (!m_compact && m_model && !event->spontaneous()) {
+        m_model->finishRun();   // closed, not minimized: only this window shows that a run records
+    }
     reportVisible(false);
     m_powerTimer->stop();
     QWidget::hideEvent(event);
@@ -454,7 +426,7 @@ void TxLinearityPanel::updateLive()
 // A few words when something is wrong; otherwise nothing.
 void TxLinearityPanel::updateStatus()
 {
-    if (!m_model) {
+    if (!m_model || m_compact) {
         return;
     }
     const TxLinearityModel::Diagnostic& d = m_model->diagnostic();
@@ -481,7 +453,7 @@ void TxLinearityPanel::updateStatus()
 // "Run A", how long it has been recorded, or a check mark once there is one.
 void TxLinearityPanel::updateRuns()
 {
-    if (!m_model) {
+    if (!m_model || m_compact) {
         return;
     }
     for (std::size_t i = 0; i < m_runs.size(); ++i) {
@@ -515,6 +487,9 @@ void TxLinearityPanel::updateRuns()
 // What there is to report, and to forget.
 void TxLinearityPanel::updateResults()
 {
+    if (m_compact) {
+        return;
+    }
     const bool testing = m_model->diagnostic().state == TxLinearityModel::TestState::Running;
     const bool some = m_model->hasResults();
     const bool clearable = !testing && (some || m_model->recordingRun());
@@ -531,6 +506,13 @@ void TxLinearityPanel::updatePower()
     if (!m_model) {
         return;
     }
+    // The applet's meter follows the source chosen on the page.
+    const QString source = m_model->powerSource();
+    const TxLinearityModel::PowerReading reading = m_model->power(source);
+    m_powerBar->setReading(reading, reading.connected ? tr("No reading") : tr("No radio"));
+    if (m_compact) {
+        return;
+    }
     // Devices come and go.
     const QList<TxLinearityModel::PowerSource> sources = m_model->powerSources();
     bool same = m_powerChoice->count() == sources.size();
@@ -543,12 +525,9 @@ void TxLinearityPanel::updatePower()
             m_powerChoice->addItem(s.name, s.id);
         }
     }
-    const QString source = m_model->powerSource();
     if (const int at = m_powerChoice->findData(source); m_powerChoice->currentIndex() != at) {
         m_powerChoice->setCurrentIndex(at);
     }
-    const TxLinearityModel::PowerReading reading = m_model->power(source);
-    m_powerBar->setReading(reading, reading.connected ? tr("No reading") : tr("No radio"));
     if (m_model->recordingRun() && (!m_clockAge.isValid() || m_clockAge.elapsed() >= 100)) {
         m_clockAge.start();
         updateRuns();   // the clock
@@ -580,7 +559,7 @@ void TxLinearityPanel::updateReport()
 
 void TxLinearityPanel::updateFeedback()
 {
-    if (!m_model || !isVisible()) {
+    if (!m_model || m_compact || !isVisible()) {
         return;
     }
     using State = TxLinearityModel::FeedbackState;
@@ -620,25 +599,9 @@ void TxLinearityPanel::updateFeedback()
               running || onAir ? tr("Stop transmitting first") : tr("Choose a transmit slice"));
 }
 
-// The key that started the test stops it, and in a scrolled column the button
-// comes into sight.
-void TxLinearityPanel::showStop()
-{
-    if (m_run->hasFocus()) {
-        m_stop->setFocus();
-    }
-    layout()->activate();
-    for (QWidget* w = parentWidget(); w; w = w->parentWidget()) {
-        if (auto* scroll = qobject_cast<QScrollArea*>(w)) {
-            scroll->ensureWidgetVisible(m_stop);
-            break;
-        }
-    }
-}
-
 void TxLinearityPanel::updateTest()
 {
-    if (!m_model || !isVisible()) {
+    if (!m_model || m_compact || !isVisible()) {
         return;
     }
     using State = TxLinearityModel::TestState;
@@ -648,7 +611,9 @@ void TxLinearityPanel::updateTest()
     setUsable(m_stop, running, tr("No test is running"));
     m_stop->setVisible(running);
     if (started) {
-        showStop();
+        if (m_run->hasFocus()) {
+            m_stop->setFocus();   // the key that started the test stops it
+        }
     }
     QString about = tr("Transmits at Tune power %1 on %2. Use a dummy load.")
                         .arg(d.tunePower).arg(m_model->transmitOutput());

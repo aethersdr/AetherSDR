@@ -1,4 +1,4 @@
-// The Linearity tab's pictures: they put a signal where it was measured, show
+// The Linearity window's pictures: they put a signal where it was measured, show
 // spill without judging it, move only while there is something to see, and
 // give way to Stop while the test transmits.
 #include "TestSettingsProfile.h"
@@ -19,7 +19,6 @@
 #include <QLabel>
 #include <QPalette>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSet>
 #include <QTest>
 
@@ -447,25 +446,21 @@ void TxLinearityPictureTest::aProductUnderTheNoiseGetsNoLevel()
 
 void TxLinearityPictureTest::stopOutranksEverything_data()
 {
-    QTest::addColumn<bool>("applet");
     QTest::addColumn<QSize>("size");
     QTest::addColumn<bool>("onTestPage");
-    QTest::newRow("page") << false << QSize(480, 400) << true;
-    QTest::newRow("smallest page") << false << QSize(350, 320) << true;
-    QTest::newRow("largest page") << false << QSize(860, 680) << true;
-    QTest::newRow("page, live open") << false << QSize(480, 400) << false;
-    QTest::newRow("applet") << true << QSize(260, 700) << true;
-    QTest::newRow("applet, live open") << true << QSize(260, 700) << false;
+    QTest::newRow("page") << QSize(480, 400) << true;
+    QTest::newRow("smallest page") << QSize(350, 320) << true;
+    QTest::newRow("largest page") << QSize(860, 680) << true;
+    QTest::newRow("page, live open") << QSize(480, 400) << false;
 }
 
 void TxLinearityPictureTest::stopOutranksEverything()
 {
-    QFETCH(bool, applet);
     QFETCH(QSize, size);
     QFETCH(bool, onTestPage);
     Replay r;
     TxLinearityPanel other(TxLinearityPanel::Layout::Page);
-    TxLinearityPanel panel(applet ? TxLinearityPanel::Layout::Applet : TxLinearityPanel::Layout::Page);
+    TxLinearityPanel panel(TxLinearityPanel::Layout::Page);
     for (TxLinearityPanel* p : {&other, &panel}) {
         p->setModel(&r.model);
         p->resize(size);
@@ -527,29 +522,21 @@ void TxLinearityPictureTest::stopOutranksEverything()
 
 void TxLinearityPictureTest::stopStops()
 {
-    // The key that started the test ends it, and a scrolled column brings the
-    // button into sight.
+    // The key that started the test ends it.
     Replay r;
-    QScrollArea column;
-    column.setWidgetResizable(true);
-    auto* applet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
-    column.setWidget(applet);
-    applet->setModel(&r.model);
-    column.resize(270, 200);
-    column.show();
-    QVERIFY(QTest::qWaitForWindowActive(&column));
+    TxLinearityPanel page(TxLinearityPanel::Layout::Page);
+    page.setModel(&r.model);
+    page.resize(480, 400);
+    page.show();
+    QVERIFY(QTest::qWaitForWindowActive(&page));
     r.connectFeedback();
     r.play(Replay::noise(1.0));
-    auto* run = named<QPushButton>(*applet, "txLinearityRun");
-    auto* stop = named<QPushButton>(*applet, "txLinearityStop");
-    column.ensureWidgetVisible(run);
+    auto* run = named<QPushButton>(page, "txLinearityRun");
+    auto* stop = named<QPushButton>(page, "txLinearityStop");
     run->setFocus();
     QTest::keyClick(run, Qt::Key_Space);
     QCoreApplication::processEvents();
     QCOMPARE(r.model.diagnostic().state, TxLinearityModel::TestState::Running);
-    const QRect seen(stop->mapTo(column.viewport(), QPoint()), stop->size());
-    QVERIFY2(applet->width() <= column.viewport()->width(), "the applet is no wider than its column");
-    QVERIFY(column.viewport()->rect().contains(seen));
     QVERIFY(stop->hasFocus());
     QTest::keyClick(stop, Qt::Key_Space);
     QVERIFY(r.txCommands.contains(QStringLiteral("transmit tune 0")));
