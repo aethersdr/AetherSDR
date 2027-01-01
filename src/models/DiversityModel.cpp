@@ -180,8 +180,13 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     m_leftovers.setSingleShot(true);
     m_leftovers.setInterval(kLeftoversMs);
     connect(&m_leftovers, &QTimer::timeout, this, &DiversityModel::giveBackLeftovers);
+    m_payBack.setInterval(kTickMs);
+    connect(&m_payBack, &QTimer::timeout, this, &DiversityModel::giveBackOwed);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
-        if (connected) { m_leftovers.start(); } else { m_leftovers.stop(); }
+        if (connected) { m_leftovers.start(); return; }
+        m_leftovers.stop();
+        m_payBack.stop();
+        m_owed.reset();  // the note stays for the next connection
     });
     // While the radio can still be told.
     connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] { setOn(false); });
@@ -334,6 +339,7 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
     if (const QString why = reasonForRadio(); !why.isEmpty()) { return why; }
     if (!slice) { return tr("Choose a slice first."); }
     // Its note would be replaced by a new one.
+    if (m_owed) { return tr("One moment: the radio is loading a profile."); }
     if (m_leftovers.isActive() && !m_radio.settingsScope().featureExact(kFeature).isEmpty()) {
         return tr("One moment: first the radio gets back what was left from last time.");
     }
@@ -397,6 +403,8 @@ void DiversityModel::start(SliceModel* slice)
     m_second = partner(*slice);
     m_pan = m_radio.panadapter(slice->panId());
     m_centerMhz = m_pan->centerMhz();
+    m_mainAntenna = slice->rxAntenna();
+    m_secondAntenna = m_second->rxAntenna();
     m_tooFar = false;
     m_testing = false;
     m_stale = false;
@@ -456,11 +464,17 @@ void DiversityModel::start(SliceModel* slice)
         }
     });
     connect(m_pan, &PanadapterModel::rfGainChanged, m_links, [this] { beginSpot(); });
+    // It may follow its panadapter's later, and what was learned goes by it.
+    connect(slice, &SliceModel::rxAntennaChanged, m_links, [this](const QString& antenna) {
+        if (std::exchange(m_mainAntenna, antenna) != antenna) { beginSpot(); }
+    });
     const auto again = [this] {
         // Its IQ would still come from the old one, or with the old gain.
         letGo(tr("The second antenna was changed."));
     };
-    connect(m_second, &SliceModel::rxAntennaChanged, m_links, again);
+    connect(m_second, &SliceModel::rxAntennaChanged, m_links, [this, again](const QString& antenna) {
+        if (antenna != m_secondAntenna) { again(); }
+    });
     connect(m_second, &SliceModel::rfGainChanged, m_links, again);
     for (SliceModel* each : {m_slice.data(), m_second.data()}) {
         connect(each, &SliceModel::audioMuteChanged, m_links, [this] { keepSound(); });
@@ -582,7 +596,8 @@ void DiversityModel::beginSpot(std::optional<EscAutopilot::Setting> start)
 {
     // Without the linked slice the next tick lets go.
     if (!m_on || !m_secondHeld || !m_slice || !m_second) { return; }
-    m_stale = m_radio.profileLoadRadioStateWritesHeld();  // then it isn't set yet
+    // Then nothing is set or recalled yet, and it begins again afterwards.
+    m_stale = m_held || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting();
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.
     EscAutopilot::Setting current = m_testing
@@ -628,7 +643,7 @@ void DiversityModel::tick()
     const bool writesHeld = m_radio.profileLoadRadioStateWritesHeld();
     const bool hold = writesHeld || m_radio.isRadioTransmitting();
     m_stale = m_stale || writesHeld;
-    if (hold != m_held) {
+    if (hold != m_held || (!hold && m_stale && m_secondHeld)) {  // or held only between two ticks
         m_held = hold;
         if (!hold && m_stale) {
             // The radio took no new center meanwhile.
@@ -739,18 +754,25 @@ void DiversityModel::playSecond(bool on)
         if (main) { setEsc(*main, false); }
     } else {
         m_secondAlone = false;
-        // With a KiwiSDR ESC stays off, and its sound is not ours to mute.
-        const bool external = externalReceiverOn(main->panId());
-        if (second && !second->externalReceiveReplacementActive()) { second->setAudioMute(true); }
-        if (main && second && main->isDiversityParent() && !external) { setEsc(*main, true); }
-        if (main) { main->setAudioMute(m_soundMuted); }
-        if (main) { correctOnce(main); }
+        playMain(main, second);
         noteBorrowed();
     }
     m_writing = false;
     m_soundUntilMs = m_clock.elapsed() + kEchoMs;
     keepSound();
     emit changed();
+}
+
+void DiversityModel::playMain(SliceModel* mainSlice, SliceModel* secondSlice)
+{
+    const QPointer<SliceModel> main = mainSlice;
+    const QPointer<SliceModel> second = secondSlice;
+    // With a KiwiSDR ESC stays off, and its sound is not ours to mute.
+    const bool external = externalReceiverOn(main->panId());
+    if (second && !second->externalReceiveReplacementActive()) { second->setAudioMute(true); }
+    if (main && second && main->isDiversityParent() && !external) { setEsc(*main, true); }
+    if (main) { main->setAudioMute(m_soundMuted); }
+    if (main) { correctOnce(main); }
 }
 
 void DiversityModel::setEsc(SliceModel& main, bool on)
@@ -826,10 +848,17 @@ void DiversityModel::escSeen(double value, QList<Write>& writes)
 void DiversityModel::stop()
 {
     if (!m_on) { return; }
+    // While a profile loads the radio would be told nothing.
+    const bool later = m_radio.isConnected() && m_radio.profileLoadRadioStateWritesHeld();
+    if (later) {
+        m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], m_secondAlone, m_testing && m_slice,
+                      m_slice ? m_slice->escPhaseShift() : 0.0f, m_slice ? m_slice->escGain() : 0.0f, m_kept};
+        m_secondAlone = false;
+        m_payBack.start();
+    }
     // A setting that was only a test doesn't stay.
-    // Also while transmitting: nothing comes after this. A profile that is
-    // loading brings its own.
-    if (m_testing && m_slice && m_radio.isConnected() && !m_radio.profileLoadRadioStateWritesHeld()) {
+    // Also while transmitting: nothing comes after this.
+    if (m_testing && m_slice && m_radio.isConnected() && !later) {
         m_writing = true;
         const QPointer<SliceModel> slice = m_slice;
         slice->setEscPhaseShift(static_cast<float>(m_kept.phaseRad));
@@ -854,9 +883,13 @@ void DiversityModel::stop()
         m_channels[i] = 0;
     }
     if (m_radio.backend()) { m_radio.backend()->releaseAntennaIq(); }
-    if (oursOnPan && m_radio.isConnected()) { m_radio.requestPanIqBinding(m_pan, 0); }
+    if (later) {
+        if (oursOnPan) { m_owed->pan = m_pan; }
+    } else if (oursOnPan && m_radio.isConnected()) {
+        m_radio.requestPanIqBinding(m_pan, 0);
+    }
     // Cut off, nothing went back: the note stays for the next connection.
-    if (m_radio.isConnected()) { forgetBorrowed(); }
+    if (m_radio.isConnected() && !later) { forgetBorrowed(); }
     m_latest.reset();
     m_fresh.reset();
     m_secondAlone = false;
@@ -1060,6 +1093,27 @@ void DiversityModel::giveBackLeftovers()
         partner(*muted)->setAudioMute(true);
         muted->setAudioMute(false);
     }
+}
+
+void DiversityModel::giveBackOwed()
+{
+    if (m_owed && m_radio.isConnected() && m_radio.profileLoadRadioStateWritesHeld()) { return; }
+    m_payBack.stop();
+    const auto owed = std::exchange(m_owed, std::nullopt);
+    if (!owed || !m_radio.isConnected()) { return; }
+    // What the profile has changed is the operator's.
+    const QPointer<SliceModel> main = owed->main;
+    if (main && owed->test && main->escPhaseShift() == owed->phaseRad && main->escGain() == owed->gain) {
+        main->setEscPhaseShift(static_cast<float>(owed->kept.phaseRad));
+        if (main) { main->setEscGain(static_cast<float>(owed->kept.gain)); }
+    }
+    if (main && owed->alone && main->audioMute() && !main->escEnabled()) { playMain(main, owed->second); }
+    if (owed->pan && !m_radio.daxIqModel().stream(owed->channel).exists
+        && (owed->pan->daxiqChannel() == 0 || owed->pan->daxiqChannel() == owed->channel)) {
+        m_radio.requestPanIqBinding(owed->pan, 0);
+    }
+    forgetBorrowed();
+    emit changed();
 }
 
 void DiversityModel::letGo(const QString& why)

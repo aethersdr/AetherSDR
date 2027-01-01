@@ -126,6 +126,10 @@ private:
     void learn();
     void storeLearned();
     void giveBackLeftovers();
+    // Turned off while a profile loads, when the radio is told nothing.
+    void giveBackOwed();
+    // The main slice plays again, with ESC.
+    void playMain(SliceModel* main, SliceModel* second);
     void spotChanged();
     void beginSpot(std::optional<EscAutopilot::Setting> start = std::nullopt);
     void followBeam();
@@ -173,6 +177,8 @@ private:
     int m_rate{0};
     int m_run{0};
     double m_centerMhz{0.0};
+    QString m_mainAntenna;   // the radio repeats them unchanged
+    QString m_secondAntenna;
     double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QJsonObject m_noted;
@@ -202,6 +208,19 @@ private:
     QString m_note;
     QTimer m_tick;
     QTimer m_leftovers;
+    struct Owed {
+        QPointer<SliceModel> main;
+        QPointer<SliceModel> second;
+        QPointer<PanadapterModel> pan;  // null: nothing to unbind
+        int channel{0};
+        bool alone{false};
+        bool test{false};               // these two were a test, `kept` is not
+        float phaseRad{0.0f};
+        float gain{0.0f};
+        EscAutopilot::Setting kept;
+    };
+    std::optional<Owed> m_owed;
+    QTimer m_payBack;
     QElapsedTimer m_clock;
     qint64 m_heardMs[2]{0, 0};  // what it can use
     QString m_unusable;         // why what came last was not
