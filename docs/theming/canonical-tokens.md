@@ -328,7 +328,7 @@ theme defines these tokens so custom themes derived from any base stay complete.
 
 | Token group | Role |
 |---|---|
-| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags and Canon light default meter faces; `"2026"` for classic flat chrome |
+| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags, a smooth lit 3D panadapter surface and Canon light default meter faces; `"2026"` for classic flat chrome |
 | `color.titlebar.gradientTop`, `.gradientBottom` | main title bar vertical obsidian backdrop gradient |
 | `color.titlebar.bloomBrand`, `.bloomTab`, `.bloomTx` | ambient radial blooms behind the brand mark, active radio tab, and while transmitting |
 | `color.titlebar.waveCore`, `.waveHalo`, `.waveTxCore`, `.waveTxHalo` | 5% dual-wave RF ribbon drifting in the title bar drag gutter (RX and TX) |
@@ -351,7 +351,7 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 |---|---|
 | `color.vfoFlag.glassTop`, `.glassMid`, `.glassBottom` | the pane, top to bottom. Translucent, so the panadapter shows through |
 | `color.vfoFlag.chromeHigh`, `.chromeMid`, `.chromeLow`, `.chromeHorizon` | the rim, and the beads beside the flag |
-| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point |
+| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point. `.lightHot` also colors the glint on the 2027 theme's 3D surface |
 | `color.vfoFlag.over` | the meter past S9 |
 | `color.vfoFlag.tx`, `.txHot` | the same light while transmitting |
 | `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |

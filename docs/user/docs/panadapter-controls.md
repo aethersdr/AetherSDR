@@ -133,7 +133,9 @@ During receive, AetherSDR compares nearby waterfall rows when the center frequen
 
 **Display → 3D VIEW → Spectrum: 3D Stacked Trace** turns the spectrum into a perspective surface built from recent traces receding into the distance. Ridge height is measured from the noise floor and colored from floor to peak, and single-frame impulse bursts are rejected. The waterfall, scales and every overlay (spots, memories, markers, band plan) still draw as normal, and the dBm scale stays on the right as a full-height axis. It works on KiwiSDR sources too, and uses the GPU where available (see [GPU Rendering](./gpu-rendering.md)).
 
-Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. Slower waterfall rates take longer to fill the 96 rows. Switching back to 2D releases the 3D surface and its scrollback.
+On the **AetherSDR 2027** theme the traces join into one smooth, lit surface without lines between them. Small noise differences are averaged over the last few rows, so a very weak signal that has just appeared can look slightly lower than in the 2D trace. With most radios, on every theme, the 3D view also drops spikes that last a single row, so a new signal shows from its second row. The other themes draw each trace with its outline, as in the picture.
+
+Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. It holds 96 rows by default and up to 384 with **3D History** at 400; slower waterfall rates take longer to fill them. Where the 3D view is drawn without the graphics card, it stays at 96. The 3D view has no scrollback, and switching back to 2D releases it.
 
 <img src="/img/screens/pan-3d-stacked-trace.png" width="1340" alt="Panadapter in 3D Stacked Trace mode. Above the frequency scale from 14.150 to 14.350 MHz, successive spectrum traces are stacked into a blue landscape that recedes towards the top, with SSB signals standing out as green ridges running back in time. The slice A VFO flag sits at 14.250.000." />
 
@@ -410,6 +412,8 @@ The 3D view is not part of the history: it always shows the live signal, also wh
 | **3D Floor** | 0–24, default 6 | How far below the noise floor the surface starts. |
 | **3D Gain** | 0–100, default 70 | Ridge height. |
 | **3D Span** | 0–100, default 100 | How far the nearest rows overhang the plot edges. 100 fills edge to edge; 0 gives a narrowing trapezoid. |
+| **3D Tilt** | 10–90, default 58 | Height of the back edge, as a percentage of the plot (with 3D History at 100; more history reaches higher). Lower is flatter; higher looks down on the surface from above. Near the top of the range the ridges get shorter so that strong signals still fit. |
+| **3D History** | 100–400, default 100 | How far back in time the surface reaches. 400 is four times as long as 100. The added history lies behind the surface and recedes toward the horizon, so signals move at the same speed. A lower **3D Tilt** leaves more room for it. After you raise it, the surface fills in from the front as new signals arrive. More history uses more of the graphics card. |
 
 #### SYSTEM
 

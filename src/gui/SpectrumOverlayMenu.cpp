@@ -2602,14 +2602,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     if (m_dssRowSpanSlider) {
         m_dssRowSpanSlider->setObjectName("dssRowSpanSlider");
         m_dssRowSpanSlider->setAccessibleName(tr("3D Span"));
-        m_dssRowSpanSlider->setAccessibleDescription(
-            tr("How far the nearest 3D traces overhang the plot edges, using "
-               "spectrum from outside the panadapter. 0 keeps the classic "
-               "narrowing trapezoid."));
-        // Tooltip text lives in setDssRowSpanSupported() so the enabled and
+        // Tooltip and description live in setDssRowSpanSupported() so the enabled and
         // unavailable wordings cannot drift apart.
-        m_dssRowSpanSupported = false;
-        setDssRowSpanSupported(true);
     }
     connect(m_dssRowSpanSlider, &QSlider::valueChanged, this, [this](int v) {
         if (m_dssRowSpanLabel) {
@@ -2617,6 +2611,40 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         }
         emit dssRowSpanChanged(v);
     });
+
+    // ── 3D tilt — how high the back edge sits ─────────────────────────────
+    makeRow("3D Tilt:", 10, 90, 58, m_dssTiltSlider, m_dssTiltLabel);
+    m_dssTiltSlider->setObjectName("dssTiltSlider");
+    m_dssTiltSlider->setAccessibleName(tr("3D Tilt"));
+    m_dssTiltSlider->setAccessibleDescription(
+        tr("Height of the back edge of the 3D view, as a percentage of the "
+           "plot. Lower is flatter; higher looks down on it from above."));
+    m_dssTiltSlider->setToolTip(
+        tr("Height of the back edge of the 3D view.\nLower = flatter; "
+           "higher = seen more from above."));
+    connect(m_dssTiltSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_dssTiltLabel->setText(QString::number(v));
+        emit dssTiltChanged(v);
+    });
+
+    // ── 3D history — how far back in time the surface reaches ─────────────
+    makeRow("3D History:", 100, 400, 100, m_dssHistorySlider, m_dssHistoryLabel,
+            &m_dssHistoryTitle);
+    m_dssHistorySlider->setObjectName("dssHistorySlider");
+    m_dssHistorySlider->setSingleStep(25);
+    m_dssHistorySlider->setPageStep(100);
+    m_dssHistorySlider->setAccessibleName(tr("3D History"));
+    connect(m_dssHistorySlider, &QSlider::valueChanged, this, [this](int v) {
+        const int step = (v + 12) / 25 * 25;
+        if (step != v) {
+            m_dssHistorySlider->setValue(step);  // arrives here again
+            return;
+        }
+        m_dssHistoryLabel->setText(QString::number(v));
+        emit dssHistoryChanged(v);
+    });
+    m_dssRowSpanSupported = false;
+    setDssRowSpanSupported(true);  // sets the tooltips and descriptions of both rows
 
     makeHeader("SYSTEM");
 
@@ -2872,7 +2900,9 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
                                                int dssFloorDepth,
                                                int dssGain,
                                                const QColor& lineColor,
-                                               int dssRowSpan)
+                                               int dssRowSpan,
+                                               int dssTilt,
+                                               int dssHistory)
 {
     if (!m_avgSlider) return;  // panel not built yet
 
@@ -2951,6 +2981,16 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
             m_dssRowSpanLabel->setText(QString::number(dssRowSpan));
         }
     }
+    if (m_dssTiltSlider) {
+        QSignalBlocker bt(m_dssTiltSlider);
+        m_dssTiltSlider->setValue(dssTilt);
+        m_dssTiltLabel->setText(QString::number(dssTilt));
+    }
+    if (m_dssHistorySlider) {
+        QSignalBlocker bh(m_dssHistorySlider);
+        m_dssHistorySlider->setValue(dssHistory);
+        m_dssHistoryLabel->setText(QString::number(dssHistory));
+    }
 }
 
 void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
@@ -2966,6 +3006,22 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
     if (m_dssRowSpanTitle) {
         m_dssRowSpanTitle->setEnabled(supported);
     }
+    if (m_dssHistorySlider) {
+        m_dssHistorySlider->setEnabled(supported);
+        m_dssHistoryLabel->setEnabled(supported);
+        m_dssHistoryTitle->setEnabled(supported);
+        m_dssHistorySlider->setToolTip(supported
+            ? tr("How far back in time the 3D view reaches.\n100 = the shortest "
+                 "view; 400 = four times as long.\nMore history uses more of "
+                 "the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which\nis too slow for more history."));
+        m_dssHistorySlider->setAccessibleDescription(supported
+            ? tr("How far back in time the 3D view reaches, in percent of the "
+                 "shortest view. More history uses more of the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which is too slow for more history."));
+    }
     m_dssRowSpanSlider->setToolTip(supported
         ? QStringLiteral(
               "3D surface width: how far the nearest traces overhang the plot "
@@ -2978,6 +3034,12 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
               "draws\nthe narrowing trapezoid. The GPU mesh path this control "
               "drives\nneeds float (RGBA16F) textures, which this system's "
               "graphics\ndriver does not report."));
+    m_dssRowSpanSlider->setAccessibleDescription(supported
+        ? tr("How far the nearest 3D traces overhang the plot edges, using "
+             "spectrum from outside the panadapter. 0 keeps the classic "
+             "narrowing trapezoid.")
+        : tr("Unavailable: the 3D view is drawn without the graphics card, "
+             "which always draws the narrowing trapezoid."));
 }
 
 void SpectrumOverlayMenu::setKiwiWaterfallControlMode(bool kiwiMode)

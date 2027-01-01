@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -18,10 +19,17 @@ constexpr float  kTemporalAlpha = 0.60f; // temporal IIR: fraction of the new ro
 constexpr double kSlopeGain     = 0.55;  // slope shading strength
 constexpr double kShadeLo       = 0.68;
 constexpr double kShadeHi       = 1.32;
-using CoverageRow = std::array<quint8, DssRenderer::kCols>;
+// The invariant dss_mesh.vert's Nearest height sampler depends on: at the widest
+// span the on-screen mesh columns must still number at least one per texel.
+static_assert(DssRenderer::meshColumns(DssRenderer::kCols)
+              >= DssRenderer::kCols * DssRenderer::kMaxRowSpanFactor);
+static_assert(DssRenderer::meshColumns(DssRenderer::kDetailCols)
+              >= DssRenderer::kDetailCols * DssRenderer::kMaxRowSpanFactor);
+
+using CoverageRow = std::array<quint8, DssRenderer::kMaxCols>;
 
 struct ReprojectedRow {
-    std::array<float, DssRenderer::kCols> values;
+    std::array<float, DssRenderer::kMaxCols> values;
     CoverageRow coverage;
 };
 
@@ -59,30 +67,30 @@ bool frequencyFramesMatch(double firstCenterMhz, double firstBandwidthMhz,
         && nearlyEqual(firstBandwidthMhz, secondBandwidthMhz);
 }
 
-float rowSample(const std::array<float, DssRenderer::kCols>& row,
-                const CoverageRow* coverage,
+float rowSample(const std::array<float, DssRenderer::kMaxCols>& row,
+                const CoverageRow* coverage, int cols,
                 double srcLeft, double srcRight, double srcCenter,
                 float fallback, bool& sampledCoverage)
 {
     sampledCoverage = false;
-    if (srcRight <= 0.0 || srcLeft >= DssRenderer::kCols) {
+    if (srcRight <= 0.0 || srcLeft >= cols) {
         return fallback;
     }
 
     const double clampedLeft =
-        std::clamp(srcLeft, 0.0, static_cast<double>(DssRenderer::kCols));
+        std::clamp(srcLeft, 0.0, static_cast<double>(cols));
     const double clampedRight =
-        std::clamp(srcRight, 0.0, static_cast<double>(DssRenderer::kCols));
+        std::clamp(srcRight, 0.0, static_cast<double>(cols));
     if (clampedRight <= clampedLeft) {
         return fallback;
     }
 
     if (clampedRight - clampedLeft <= 1.0) {
         const double clampedCenter =
-            std::clamp(srcCenter, 0.0, static_cast<double>(DssRenderer::kCols - 1));
+            std::clamp(srcCenter, 0.0, static_cast<double>(cols - 1));
         const int left = std::clamp(static_cast<int>(std::floor(clampedCenter)),
-                                    0, DssRenderer::kCols - 1);
-        const int right = std::min(left + 1, DssRenderer::kCols - 1);
+                                    0, cols - 1);
+        const int right = std::min(left + 1, cols - 1);
         const float frac = static_cast<float>(clampedCenter - left);
         double weightedSum = 0.0;
         double totalWeight = 0.0;
@@ -104,9 +112,9 @@ float rowSample(const std::array<float, DssRenderer::kCols>& row,
     }
 
     const int first = std::clamp(static_cast<int>(std::floor(clampedLeft)),
-                                 0, DssRenderer::kCols - 1);
+                                 0, cols - 1);
     const int last = std::clamp(static_cast<int>(std::ceil(clampedRight)) - 1,
-                                0, DssRenderer::kCols - 1);
+                                0, cols - 1);
     double weightedSum = 0.0;
     double totalWeight = 0.0;
     for (int i = first; i <= last; ++i) {
@@ -132,8 +140,9 @@ float rowSample(const std::array<float, DssRenderer::kCols>& row,
 }
 
 ReprojectedRow reprojectRow(
-    const std::array<float, DssRenderer::kCols>& row,
+    const std::array<float, DssRenderer::kMaxCols>& row,
     const CoverageRow* sourceCoverage,
+    int cols,
     double oldCenterMhz,
     double oldBandwidthMhz,
     double newCenterMhz,
@@ -151,9 +160,9 @@ ReprojectedRow reprojectRow(
     const double oldEndMhz = oldCenterMhz + oldBandwidthMhz * 0.5;
     const double newStartMhz = newCenterMhz - newBandwidthMhz * 0.5;
     const double srcWidthBins = newBandwidthMhz / oldBandwidthMhz;
-    for (int dst = 0; dst < DssRenderer::kCols; ++dst) {
+    for (int dst = 0; dst < cols; ++dst) {
         const double dstFrac =
-            (static_cast<double>(dst) + 0.5) / DssRenderer::kCols;
+            (static_cast<double>(dst) + 0.5) / cols;
         const double freqMhz = newStartMhz + dstFrac * newBandwidthMhz;
         if (freqMhz < oldStartMhz || freqMhz > oldEndMhz) {
             continue;
@@ -161,15 +170,16 @@ ReprojectedRow reprojectRow(
 
         const double srcCenter =
             ((freqMhz - oldStartMhz) / oldBandwidthMhz)
-                * DssRenderer::kCols - 0.5;
+                * cols - 0.5;
         if (srcCenter < -0.5
-            || srcCenter > static_cast<double>(DssRenderer::kCols) - 0.5) {
+            || srcCenter > static_cast<double>(cols) - 0.5) {
             continue;
         }
         bool sampledCoverage = false;
         remapped.values[dst] = rowSample(
             row,
             sourceCoverage,
+            cols,
             srcCenter - srcWidthBins * 0.5,
             srcCenter + srcWidthBins * 0.5,
             srcCenter,
@@ -180,24 +190,52 @@ ReprojectedRow reprojectRow(
     return remapped;
 }
 
-std::array<float, DssRenderer::kCols> resampledRawRow(
+std::array<float, DssRenderer::kMaxCols> resampledRawRow(
     const QVector<float>& binsDbm,
-    float fallback)
+    float fallback, int cols, bool keepDetail)
 {
-    std::array<float, DssRenderer::kCols> row;
+    std::array<float, DssRenderer::kMaxCols> row;
     const int n = binsDbm.size();
     if (n <= 0) {
         row.fill(fallback);
         return row;
     }
 
-    if (n == DssRenderer::kCols) {
-        for (int c = 0; c < DssRenderer::kCols; ++c) {
+    if (n == cols) {
+        for (int c = 0; c < cols; ++c) {
             row[c] = std::isfinite(binsDbm[c]) ? binsDbm[c] : fallback;
         }
+    } else if (keepDetail) {
+        const auto level = [&](int i) {
+            return std::isfinite(binsDbm[i]) ? binsDbm[i] : fallback;
+        };
+        if (n > cols) {
+            // Each bin counts in one column, so a signal is not widened.
+            row.fill(fallback);
+            int previousColumn = -1;
+            for (int i = 0; i < n; ++i) {
+                const int c = static_cast<int>(static_cast<qint64>(i) * cols / n);
+                row[c] = c == previousColumn ? std::max(row[c], level(i)) : level(i);
+                previousColumn = c;
+            }
+        } else {
+            // Fewer bins than columns: join them with straight lines instead
+            // of repeating them, and keep every bin's exact level.
+            const double step = static_cast<double>(n) / cols;
+            for (int c = 0; c < cols; ++c) {
+                const double at = std::clamp((c + 0.5) * step - 0.5, 0.0, n - 1.0);
+                const int left = static_cast<int>(at);
+                const int right = std::min(left + 1, n - 1);
+                const float t = static_cast<float>(at - left);
+                row[c] = level(left) + t * (level(right) - level(left));
+            }
+            for (int i = 0; i < n; ++i) {
+                row[std::min(static_cast<int>((i + 0.5) / step), cols - 1)] = level(i);
+            }
+        }
     } else {
-        const double step = static_cast<double>(n) / DssRenderer::kCols;
-        for (int c = 0; c < DssRenderer::kCols; ++c) {
+        const double step = static_cast<double>(n) / cols;
+        for (int c = 0; c < cols; ++c) {
             int i0 = static_cast<int>(std::floor(c * step));
             int i1 = static_cast<int>(std::ceil((c + 1) * step));
             i0 = std::clamp(i0, 0, n - 1);
@@ -215,16 +253,16 @@ std::array<float, DssRenderer::kCols> resampledRawRow(
     return row;
 }
 
-std::array<float, DssRenderer::kCols> smoothDssRow(
-    const std::array<float, DssRenderer::kCols>& raw,
-    std::array<float, DssRenderer::kCols>& rawPrev1,
-    std::array<float, DssRenderer::kCols>& rawPrev2,
-    int& rawHistCount,
-    const std::array<float, DssRenderer::kCols>* previousSmoothed)
+std::array<float, DssRenderer::kMaxCols> smoothDssRow(
+    const std::array<float, DssRenderer::kMaxCols>& raw,
+    std::array<float, DssRenderer::kMaxCols>& rawPrev1,
+    std::array<float, DssRenderer::kMaxCols>& rawPrev2,
+    int& rawHistCount, int cols, bool keepDetail,
+    const std::array<float, DssRenderer::kMaxCols>* previousSmoothed)
 {
-    std::array<float, DssRenderer::kCols> row = raw;
+    std::array<float, DssRenderer::kMaxCols> row = raw;
     if (rawHistCount >= 2) {
-        for (int c = 0; c < DssRenderer::kCols; ++c) {
+        for (int c = 0; c < cols; ++c) {
             row[c] = median3(raw[c], rawPrev1[c], rawPrev2[c]);
         }
     }
@@ -233,15 +271,15 @@ std::array<float, DssRenderer::kCols> smoothDssRow(
     rawPrev1 = raw;
     rawHistCount = std::min(rawHistCount + 1, 2);
 
-    std::array<float, DssRenderer::kCols> smoothed = row;
-    for (int c = 0; c < DssRenderer::kCols; ++c) {
+    std::array<float, DssRenderer::kMaxCols> smoothed = row;
+    for (int c = 0; c < cols && !keepDetail; ++c) {
         const float a = row[std::max(0, c - 1)];
         const float b = row[c];
-        const float d = row[std::min(DssRenderer::kCols - 1, c + 1)];
+        const float d = row[std::min(cols - 1, c + 1)];
         smoothed[c] = 0.25f * a + 0.5f * b + 0.25f * d;
     }
     if (previousSmoothed != nullptr) {
-        for (int c = 0; c < DssRenderer::kCols; ++c) {
+        for (int c = 0; c < cols; ++c) {
             smoothed[c] = kTemporalAlpha * smoothed[c]
                 + (1.0f - kTemporalAlpha) * (*previousSmoothed)[c];
         }
@@ -266,7 +304,11 @@ int DssRenderer::historyChunkRowCount(int chunkIndex) const
 
 DssRenderer::LiveStorage& DssRenderer::ensureLive()
 {
-    return m_live.ensure();
+    LiveStorage& live = m_live.ensure();
+    if (live.rows.size() != static_cast<size_t>(m_rows)) {
+        live.forEachRing([this](auto& ring) { ring.resize(m_rows); });
+    }
+    return live;
 }
 
 DssRenderer::HistorySmoothingState& DssRenderer::ensureHistorySmoothing()
@@ -276,8 +318,8 @@ DssRenderer::HistorySmoothingState& DssRenderer::ensureHistorySmoothing()
 
 const float* DssRenderer::rowDataRing(int ringIndex) const
 {
-    static const std::array<float, kCols> kEmptyRow = [] {
-        std::array<float, kCols> r;
+    static const std::array<float, kMaxCols> kEmptyRow = [] {
+        std::array<float, kMaxCols> r;
         r.fill(-200.0f);
         return r;
     }();
@@ -286,14 +328,14 @@ const float* DssRenderer::rowDataRing(int ringIndex) const
 
 const quint8* DssRenderer::rowCoverageRing(int ringIndex) const
 {
-    static const std::array<quint8, kCols> kEmptyCoverage{};
+    static const std::array<quint8, kMaxCols> kEmptyCoverage{};
     return m_live ? m_live->rowCoverage[ringIndex].data() : kEmptyCoverage.data();
 }
 
 const float* DssRenderer::rowSupplementalDataRing(int ringIndex) const
 {
-    static const std::array<float, kCols> kEmptyRow = [] {
-        std::array<float, kCols> r;
+    static const std::array<float, kMaxCols> kEmptyRow = [] {
+        std::array<float, kMaxCols> r;
         r.fill(-200.0f);
         return r;
     }();
@@ -302,7 +344,7 @@ const float* DssRenderer::rowSupplementalDataRing(int ringIndex) const
 
 const quint8* DssRenderer::rowSupplementalCoverageRing(int ringIndex) const
 {
-    static const std::array<quint8, kCols> kEmptyCoverage{};
+    static const std::array<quint8, kMaxCols> kEmptyCoverage{};
     return m_live
         ? m_live->rowSupplementalCoverage[ringIndex].data()
         : kEmptyCoverage.data();
@@ -342,6 +384,9 @@ quint64 DssRenderer::fixedStorageBytes() const
     quint64 bytes = 0;
     if (m_live) {
         bytes += sizeof(LiveStorage);
+        m_live->forEachRing([&bytes](const auto& ring) {
+            bytes += static_cast<quint64>(ring.capacity()) * sizeof(ring[0]);
+        });
     }
     if (m_historySmoothing) {
         bytes += sizeof(HistorySmoothingState);
@@ -374,18 +419,18 @@ quint64 DssRenderer::allocatedBytes() const
     return fixedStorageBytes() + historyStorageBytes() + cacheStorageBytes();
 }
 
-const std::array<float, DssRenderer::kCols>&
+const std::array<float, DssRenderer::kMaxCols>&
 DssRenderer::rowAt(int age) const
 {
-    static const std::array<float, kCols> kEmptyRow = [] {
-        std::array<float, kCols> r;
+    static const std::array<float, kMaxCols> kEmptyRow = [] {
+        std::array<float, kMaxCols> r;
         r.fill(-200.0f);
         return r;
     }();
     if (!m_live) {
         return kEmptyRow;
     }
-    const int idx = (m_head + age) % kRows;
+    const int idx = (m_head + age) % m_rows;
     return m_live->rows[idx];
 }
 
@@ -415,7 +460,8 @@ DssRenderer::RowStats DssRenderer::rowStats(int age, float epsilonDb) const
     const auto& row = rowAt(age);
     stats.minDbm = std::numeric_limits<float>::infinity();
     stats.maxDbm = -std::numeric_limits<float>::infinity();
-    for (const float value : row) {
+    for (int c = 0; c < m_cols; ++c) {
+        const float value = row[c];
         if (!std::isfinite(value)) {
             continue;
         }
@@ -433,7 +479,8 @@ DssRenderer::RowStats DssRenderer::rowStats(int age, float epsilonDb) const
     int currentRun = 0;
     float previous = 0.0f;
     bool havePrevious = false;
-    for (const float value : row) {
+    for (int c = 0; c < m_cols; ++c) {
+        const float value = row[c];
         if (!std::isfinite(value)) {
             currentRun = 0;
             havePrevious = false;
@@ -473,7 +520,8 @@ void DssRenderer::pushRowWithSupplemental(
     double supplementalBandwidthMhz, bool preserveInput)
 {
     LiveStorage& live = ensureLive();
-    const std::array<float, kCols> raw = resampledRawRow(binsDbm, -200.0f);
+    const std::array<float, kMaxCols> raw = resampledRawRow(
+        binsDbm, -200.0f, m_cols, m_smoothSurface);
     const bool sameFrameAsPrevious =
         m_count > 0
         && frequencyFramesMatch(
@@ -484,19 +532,20 @@ void DssRenderer::pushRowWithSupplemental(
         // Blending them would smear a signal in the direction of the pan.
         m_rawHistCount = 0;
     }
-    const std::array<float, kCols>* previous =
+    const std::array<float, kMaxCols>* previous =
         (sameFrameAsPrevious && !m_skipLiveTemporalBlendOnce)
             ? &live.rows[m_head]
             : nullptr;
     m_skipLiveTemporalBlendOnce = false;
-    const std::array<float, kCols> nr = preserveInput ? raw
-        : smoothDssRow(raw, live.rawPrev1, live.rawPrev2, m_rawHistCount, previous);
+    const std::array<float, kMaxCols> nr = preserveInput ? raw
+        : smoothDssRow(raw, live.rawPrev1, live.rawPrev2, m_rawHistCount,
+                       m_cols, m_smoothSurface, previous);
     if (preserveInput) {
         m_rawHistCount = 0;
         m_skipLiveTemporalBlendOnce = true;
     }
 
-    m_head = (m_head - 1 + kRows) % kRows;
+    m_head = (m_head - 1 + m_rows) % m_rows;
     live.rows[m_head] = nr;
     live.rowCoverage[m_head].fill(1);
     live.rowCenterMhz[m_head] = centerMhz;
@@ -508,9 +557,10 @@ void DssRenderer::pushRowWithSupplemental(
         && supplementalCenterMhz > 0.0
         && supplementalBandwidthMhz > 0.0;
     if (supplementalValid) {
-        const std::array<float, kCols> supplementalRaw =
-            resampledRawRow(supplementalBinsDbm, -200.0f);
-        const int previousRing = (m_head + 1) % kRows;
+        const std::array<float, kMaxCols> supplementalRaw =
+            resampledRawRow(
+                supplementalBinsDbm, -200.0f, m_cols, m_smoothSurface);
+        const int previousRing = (m_head + 1) % m_rows;
         const bool sameSupplementalFrameAsPrevious =
             m_count > 0
             && frequencyFramesMatch(
@@ -520,7 +570,7 @@ void DssRenderer::pushRowWithSupplemental(
         if (m_count > 0 && !sameSupplementalFrameAsPrevious) {
             m_supplementalRawHistCount = 0;
         }
-        const std::array<float, kCols>* supplementalPrevious =
+        const std::array<float, kMaxCols>* supplementalPrevious =
             (sameSupplementalFrameAsPrevious
              && !m_skipSupplementalTemporalBlendOnce)
                 ? &live.rowSupplemental[previousRing]
@@ -530,7 +580,7 @@ void DssRenderer::pushRowWithSupplemental(
             supplementalRaw,
             live.supplementalRawPrev1,
             live.supplementalRawPrev2,
-            m_supplementalRawHistCount,
+            m_supplementalRawHistCount, m_cols, m_smoothSurface,
             supplementalPrevious);
         if (preserveInput) {
             m_supplementalRawHistCount = 0;
@@ -548,7 +598,7 @@ void DssRenderer::pushRowWithSupplemental(
         m_supplementalRawHistCount = 0;
     }
     live.preserveSupplementalFrame[m_head] = preserveInput && supplementalValid;
-    m_count = std::min(m_count + 1, kRows);
+    m_count = std::min(m_count + 1, m_rows);
     m_dirty = true;
     ++m_rowGeneration;
 }
@@ -604,9 +654,10 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
         setHistoryCapacityRows(m_historyCapacityRows);
     }
 
-    const std::array<float, kCols> raw = resampledRawRow(binsDbm, fallbackDbm);
-    std::array<float, kCols> previousRow;
-    const std::array<float, kCols>* previous = nullptr;
+    const std::array<float, kMaxCols> raw = resampledRawRow(
+        binsDbm, fallbackDbm, m_cols, m_smoothSurface);
+    std::array<float, kMaxCols> previousRow;
+    const std::array<float, kMaxCols>* previous = nullptr;
     if (m_historyRowCount > 0 && !m_skipHistoryTemporalBlendOnce) {
         const int prevChunkIdx = m_historyWriteRow / kHistoryChunkRows;
         const int prevRowInChunk = m_historyWriteRow % kHistoryChunkRows;
@@ -618,8 +669,8 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
                     previousCenterMhz, previousBandwidthMhz,
                     centerMhz, bandwidthMhz)) {
                 const qfloat16* src =
-                    prevChunk.rows.constData() + prevRowInChunk * kCols;
-                for (int c = 0; c < kCols; ++c) {
+                    prevChunk.rows.constData() + prevRowInChunk * m_cols;
+                for (int c = 0; c < m_cols; ++c) {
                     previousRow[c] = static_cast<float>(src[c]);
                 }
                 previous = &previousRow;
@@ -632,7 +683,7 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
         }
     }
     m_skipHistoryTemporalBlendOnce = false;
-    std::array<float, kCols> row;
+    std::array<float, kMaxCols> row;
     if (preserveInput) {
         row = raw;
         resetHistorySmoothing();
@@ -640,7 +691,7 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
     } else {
         HistorySmoothingState& smooth = ensureHistorySmoothing();
         row = smoothDssRow(raw, smooth.rawPrev1, smooth.rawPrev2,
-                           m_historyRawHistCount, previous);
+                           m_historyRawHistCount, m_cols, m_smoothSurface, previous);
     }
     m_historyWriteRow =
         (m_historyWriteRow - 1 + m_historyCapacityRows) % m_historyCapacityRows;
@@ -649,12 +700,12 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
     HistoryChunk& chunk = m_historyChunks[chunkIdx];
     if (!chunk.isAllocated()) {
         const int rowsInChunk = historyChunkRowCount(chunkIdx);
-        chunk.rows = QVector<qfloat16>(rowsInChunk * kCols);
+        chunk.rows = QVector<qfloat16>(rowsInChunk * m_cols);
         chunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
         chunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
     }
-    qfloat16* dst = chunk.rows.data() + rowInChunk * kCols;
-    for (int c = 0; c < kCols; ++c) {
+    qfloat16* dst = chunk.rows.data() + rowInChunk * m_cols;
+    for (int c = 0; c < m_cols; ++c) {
         dst[c] = qfloat16(row[c]);
     }
     chunk.centerMhz[rowInChunk] = centerMhz;
@@ -669,13 +720,14 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
         HistoryChunk& suppChunk = m_historySupplementalChunks[chunkIdx];
         if (!suppChunk.isAllocated()) {
             const int rowsInChunk = historyChunkRowCount(chunkIdx);
-            suppChunk.rows = QVector<qfloat16>(rowsInChunk * kCols);
+            suppChunk.rows = QVector<qfloat16>(rowsInChunk * m_cols);
             suppChunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
             suppChunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
         }
-        const std::array<float, kCols> supplemental = resampledRawRow(supplementalBinsDbm, fallbackDbm);
-        qfloat16* supplementalDst = suppChunk.rows.data() + rowInChunk * kCols;
-        for (int c = 0; c < kCols; ++c) {
+        const std::array<float, kMaxCols> supplemental = resampledRawRow(
+            supplementalBinsDbm, fallbackDbm, m_cols, m_smoothSurface);
+        qfloat16* supplementalDst = suppChunk.rows.data() + rowInChunk * m_cols;
+        for (int c = 0; c < m_cols; ++c) {
             supplementalDst[c] = qfloat16(supplemental[c]);
         }
         suppChunk.centerMhz[rowInChunk] = supplementalCenterMhz;
@@ -703,7 +755,7 @@ void DssRenderer::restoreHistorySupplemental(int historyRing, int visibleRing)
         center = suppChunk.centerMhz.value(rowInChunk, 0.0);
         bandwidth = suppChunk.bandwidthMhz.value(rowInChunk, 0.0);
         if (center > 0.0 && bandwidth > 0.0) {
-            source = suppChunk.rows.constData() + rowInChunk * kCols;
+            source = suppChunk.rows.constData() + rowInChunk * m_cols;
         }
     }
     const bool present = (source != nullptr);
@@ -712,7 +764,7 @@ void DssRenderer::restoreHistorySupplemental(int historyRing, int visibleRing)
     live.rowSupplementalBandwidthMhz[visibleRing] = present ? bandwidth : 0.0;
     live.rowSupplementalCoverage[visibleRing].fill(present ? 1 : 0);
     if (present) {
-        for (int c = 0; c < kCols; ++c) {
+        for (int c = 0; c < m_cols; ++c) {
             live.rowSupplemental[visibleRing][c] = float(source[c]);
         }
     } else {
@@ -741,7 +793,7 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
 
     LiveStorage& live = ensureLive();
     offsetRows = std::clamp(offsetRows, 0, m_historyRowCount - 1);
-    const int rowsToCopy = std::min(kRows, m_historyRowCount - offsetRows);
+    const int rowsToCopy = std::min(m_rows, m_historyRowCount - offsetRows);
     m_head = 0;
     m_count = rowsToCopy;
 
@@ -752,14 +804,14 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
         const int chunkIdx = historyRing / kHistoryChunkRows;
         const int rowInChunk = historyRing % kHistoryChunkRows;
         const HistoryChunk& chunk = m_historyChunks[chunkIdx];
-        std::array<float, kCols> row;
+        std::array<float, kMaxCols> row;
         CoverageRow coverage;
         double rowCenterMhz = 0.0;
         double rowBandwidthMhz = 0.0;
         if (chunk.isAllocated()) {
-            const qfloat16* src = chunk.rows.constData() + rowInChunk * kCols;
+            const qfloat16* src = chunk.rows.constData() + rowInChunk * m_cols;
             coverage.fill(1);
-            for (int c = 0; c < kCols; ++c) {
+            for (int c = 0; c < m_cols; ++c) {
                 row[c] = static_cast<float>(src[c]);
             }
             rowCenterMhz = chunk.centerMhz.value(rowInChunk, 0.0);
@@ -775,6 +827,7 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
             const ReprojectedRow remapped = reprojectRow(
                 row,
                 nullptr,
+                m_cols,
                 rowCenterMhz, rowBandwidthMhz,
                 centerMhz, bandwidthMhz,
                 fallbackDbm);
@@ -805,7 +858,7 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
         return;
     }
     LiveStorage& live = *m_live;
-    // The compact visible ring is already resampled to kCols. Reprojecting it
+    // The compact visible ring is already resampled to m_cols. Reprojecting it
     // repeatedly across large zoom changes compounds that loss: zooming far
     // out can collapse a signal into one column, and zooming back in expands
     // that column into a false ridge while uncovered bins become flat floor
@@ -821,15 +874,15 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
             const int chunkIdx = historyRing / kHistoryChunkRows;
             const int rowInChunk = historyRing % kHistoryChunkRows;
             const HistoryChunk& chunk = m_historyChunks[chunkIdx];
-            std::array<float, kCols> row;
+            std::array<float, kMaxCols> row;
             CoverageRow coverage;
             double rowCenterMhz = 0.0;
             double rowBandwidthMhz = 0.0;
             if (chunk.isAllocated()) {
                 const qfloat16* src =
-                    chunk.rows.constData() + rowInChunk * kCols;
+                    chunk.rows.constData() + rowInChunk * m_cols;
                 coverage.fill(1);
-                for (int c = 0; c < kCols; ++c) {
+                for (int c = 0; c < m_cols; ++c) {
                     row[c] = static_cast<float>(src[c]);
                 }
                 rowCenterMhz = chunk.centerMhz.value(rowInChunk, 0.0);
@@ -845,6 +898,7 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
                 const ReprojectedRow remapped = reprojectRow(
                     row,
                     nullptr,
+                    m_cols,
                     rowCenterMhz, rowBandwidthMhz,
                     newCenterMhz, newBandwidthMhz,
                     fallbackDbm);
@@ -852,7 +906,7 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
                 coverage = remapped.coverage;
             }
 
-            const int visibleRing = (m_head + age) % kRows;
+            const int visibleRing = (m_head + age) % m_rows;
             live.rows[visibleRing] = row;
             live.rowCoverage[visibleRing] = coverage;
             live.rowCenterMhz[visibleRing] = newCenterMhz;
@@ -873,10 +927,11 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
     }
 
     for (int age = 0; age < m_count; ++age) {
-        const int ring = (m_head + age) % kRows;
+        const int ring = (m_head + age) % m_rows;
         const ReprojectedRow remapped = reprojectRow(
             live.rows[ring],
             &live.rowCoverage[ring],
+            m_cols,
             live.preserveSupplementalFrame[ring] ? live.rowCenterMhz[ring] : oldCenterMhz,
             live.preserveSupplementalFrame[ring] ? live.rowBandwidthMhz[ring] : oldBandwidthMhz,
             newCenterMhz, newBandwidthMhz,
@@ -905,7 +960,7 @@ double DssRenderer::rowCenterMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowCenterMhz[(m_head + age) % kRows];
+    return m_live->rowCenterMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowBandwidthMhzAtAge(int age) const
@@ -913,7 +968,7 @@ double DssRenderer::rowBandwidthMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowBandwidthMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowSupplementalCenterMhzAtAge(int age) const
@@ -921,7 +976,7 @@ double DssRenderer::rowSupplementalCenterMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowSupplementalCenterMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalCenterMhz[(m_head + age) % m_rows];
 }
 
 double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
@@ -929,7 +984,157 @@ double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
     if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_live->rowSupplementalBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalBandwidthMhz[(m_head + age) % m_rows];
+}
+
+void DssRenderer::setSmoothSurface(bool on)
+{
+    if (on != m_smoothSurface) {
+        m_smoothSurface = on;
+        m_dirty = true;
+    }
+}
+
+void DssRenderer::setDepthSpan(float depthSpan)
+{
+    if (depthSpan != m_depthSpan) {
+        m_depthSpan = depthSpan;
+        m_dirty = true;
+    }
+}
+
+void DssRenderer::setColumns(int columns)
+{
+    columns = std::clamp(columns, 2, kMaxCols);
+    if (columns == m_cols) {
+        return;
+    }
+    // Keep the rows on screen: repeat columns when growing, keep the strongest
+    // when shrinking.
+    const int from = std::exchange(m_cols, columns);
+    const auto convert = [from, columns](auto& row) {
+        const auto old = row;
+        for (int c = 0; c < columns; ++c) {
+            const int first = static_cast<int>(static_cast<qint64>(c) * from / columns);
+            const int end = std::max(
+                first + 1, static_cast<int>(static_cast<qint64>(c + 1) * from / columns));
+            row[c] = *std::max_element(old.begin() + first, old.begin() + end);
+        }
+    };
+    if (m_live) {
+        for (int ring = 0; ring < m_rows; ++ring) {
+            convert(m_live->rows[ring]);
+            convert(m_live->rowCoverage[ring]);
+            convert(m_live->rowSupplemental[ring]);
+            convert(m_live->rowSupplementalCoverage[ring]);
+        }
+    }
+    if (m_historyCapacityRows > 0) {
+        // Retained rows are packed at the old width.
+        const int rows = std::exchange(m_historyCapacityRows, 0);
+        setHistoryCapacityRows(rows);
+    }
+    resetInputSmoothing();
+    m_dirty = true;
+    m_rowGeneration += kMaxRows;  // every row changed, not only the newest
+}
+
+void DssRenderer::setVisibleRows(int visibleRows)
+{
+    visibleRows = std::clamp(visibleRows, kVisibleRows, kMaxVisibleRows);
+    if (visibleRows == m_visibleRows) {
+        return;
+    }
+    m_visibleRows = visibleRows;
+    m_rows = visibleRows + kTransitionRows;
+    if (m_live) {
+        // Newest row first, then drop the oldest or leave room for new ones.
+        m_live->forEachRing([this](auto& ring) {
+            std::rotate(ring.begin(), ring.begin() + m_head, ring.end());
+            ring.resize(m_rows);
+        });
+    }
+    m_head = 0;
+    m_count = std::min(m_count, m_rows);
+    m_dirty = true;
+    m_rowGeneration += kMaxRows;  // every row moved
+}
+
+void DssRenderer::softenedRow(int age, float* out, bool supplemental) const
+{
+    if (!m_live || age < 0 || age >= m_count) {
+        return;
+    }
+    // Differences well below kSoftenDb are noise and average away; larger ones
+    // are signal and lose their weight. Nearly all the averaging runs along
+    // time: noise differs from row to row while a weak steady signal does not.
+    // Averaging across bins would flatten a one-bin signal into the floor.
+    constexpr float kSoftenDb = 2.5f;
+    constexpr int kOlderRows = 4;
+    constexpr int kReach = 1;
+    constexpr std::array<float, kOlderRows + 1> kRowWeight{
+        1.0f, 1.0f, 0.95f, 0.85f, 0.75f};
+    constexpr std::array<float, kReach + 1> kColWeight{1.0f, 0.15f};
+
+    const LiveStorage& live = *m_live;
+    const auto& values = supplemental ? live.rowSupplemental : live.rows;
+    const auto& coverage =
+        supplemental ? live.rowSupplementalCoverage : live.rowCoverage;
+    const auto& centers =
+        supplemental ? live.rowSupplementalCenterMhz : live.rowCenterMhz;
+    const auto& bandwidths =
+        supplemental ? live.rowSupplementalBandwidthMhz : live.rowBandwidthMhz;
+
+    const int ring = (m_head + age) % m_rows;
+    std::array<int, kOlderRows + 1> rings{};
+    int rowsUsed = 0;
+    for (int n = 0; n <= kOlderRows && age + n < m_count; ++n) {
+        const int other = (m_head + age + n) % m_rows;
+        // Bins of a row from another frequency frame are other frequencies.
+        if (n > 0 && (centers[other] != centers[ring]
+                      || bandwidths[other] != bandwidths[ring])) {
+            break;
+        }
+        rings[rowsUsed++] = other;
+    }
+
+    // One pass over the whole row per neighbor, on padded copies: the compiler
+    // can then work on many bins at once.
+    const int cols = m_cols;
+    static_assert(kReach == 1, "the padded copies hold one bin on each side");
+    const std::array<float, kMaxCols>& own = values[ring];
+    std::array<float, kMaxCols> sum{};
+    std::array<float, kMaxCols> total{};
+    std::array<float, kMaxCols + 2> other;
+    std::array<float, kMaxCols + 2> covered;
+    for (int n = 0; n < rowsUsed; ++n) {
+        const auto& row = values[rings[n]];
+        const auto& rowCovered = coverage[rings[n]];
+        other.front() = 0.0f;
+        other[cols + 1] = 0.0f;
+        covered.front() = 0.0f;
+        covered[cols + 1] = 0.0f;
+        for (int c = 0; c < cols; ++c) {
+            other[c + 1] = row[c];
+            covered[c + 1] = rowCovered[c] != 0 ? 1.0f : 0.0f;
+        }
+        for (int shift = 0; shift <= 2 * kReach; ++shift) {
+            const float weight =
+                kRowWeight[n] * kColWeight[std::abs(shift - kReach)];
+            for (int c = 0; c < cols; ++c) {
+                const float d = other[c + shift] - own[c];
+                const float r = d * (1.0f / kSoftenDb);
+                const float r2 = r * r;
+                const float w = weight * covered[c + shift] / (1.0f + r2 * r2);
+                sum[c] += w * d;
+                total[c] += w;
+            }
+        }
+    }
+    for (int c = 0; c < cols; ++c) {
+        out[c] = coverage[ring][c] != 0 && total[c] > 0.0f
+            ? own[c] + sum[c] / total[c] : own[c];
+    }
 }
 
 const QImage& DssRenderer::image(const QSize& px, int scaleStripPx,
@@ -988,14 +1193,14 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
 
     const double zc            = std::max(0.05, static_cast<double>(zCurve));
     const double bottomY       = H;                       // plot floor
-    const double depthSpan     = H * kDepthSpanFrac;
-    const double frontMaxRidge = H * kFrontMaxRidgeFrac;
+    const double depthSpan     = H * m_depthSpan;
+    const double frontMaxRidge = H * maxRidgeFrac(m_depthSpan);
     // Match dss_mesh.vert's depth parametrization exactly (v = rr / rows), so
     // the CPU fallback and the GPU mesh place rows at the same depth.
-    const double denom         = kVisibleRows;
+    const double denom         = m_visibleRows;
 
-    std::array<QPointF, kCols> pts;
-    std::array<QColor, kCols>  cols;   // depth/slope-shaded fill colour per column
+    std::array<QPointF, kMaxCols> pts;
+    std::array<QColor, kMaxCols>  cols;   // depth/slope-shaded fill colour per column
 
     QPolygonF poly;                    // reused (clear keeps capacity → no realloc)
     poly.reserve(4);
@@ -1015,13 +1220,17 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
         const double maxRidge     = frontMaxRidge * rowWidthFrac;
         const double dim          = kMinDim + (1.0 - kMinDim) * (1.0 - depthFrac);
 
-        const auto& row = rowAt(age);
-        const int ring = (m_head + age) % kRows;
+        std::array<float, kMaxCols> softened;
+        if (m_smoothSurface) {
+            softenedRow(age, softened.data());
+        }
+        const auto& row = m_smoothSurface ? softened : rowAt(age);
+        const int ring = (m_head + age) % m_rows;
         const auto& coverage = m_live->rowCoverage[ring];
         // Pass 1: geometry — noise-floor-anchored ridge heights, with the same
         // pow(s, zCurve) floor-lift the GPU shader applies.
-        for (int c = 0; c < kCols; ++c) {
-            const double x = inset + (kCols > 1 ? double(c) / (kCols - 1) : 0.0) * rowW;
+        for (int c = 0; c < m_cols; ++c) {
+            const double x = inset + (m_cols > 1 ? double(c) / (m_cols - 1) : 0.0) * rowW;
             const float dbm = coverage[c] != 0 ? row[c] : floorDbm;
             double strength = std::clamp(
                 (dbm - floorDbm) / rangeDb, 0.0f, 1.0f);
@@ -1030,9 +1239,9 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
         }
         // Pass 2: colour — palette by amplitude, hazed by depth, lit by slope.
         const double slopeScale = (maxRidge > 1.0) ? maxRidge : 1.0;
-        for (int c = 0; c < kCols; ++c) {
+        for (int c = 0; c < m_cols; ++c) {
             const int cl = std::max(0, c - 1);
-            const int cr = std::min(kCols - 1, c + 1);
+            const int cr = std::min(m_cols - 1, c + 1);
             const double slope = (pts[cl].y() - pts[cr].y()) / slopeScale; // +: rises to right
             const double shade = std::clamp(1.0 + kSlopeGain * slope, kShadeLo, kShadeHi);
             const float dbm = coverage[c] != 0 ? row[c] : floorDbm;
@@ -1046,7 +1255,7 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
         // jagged upper edge. No per-column gradient → no per-column allocs.
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setPen(Qt::NoPen);
-        for (int c = 0; c < kCols - 1; ++c) {
+        for (int c = 0; c < m_cols - 1; ++c) {
             poly.clear();
             poly << pts[c] << pts[c + 1]
                  << QPointF(pts[c + 1].x(), bottomY)
@@ -1055,10 +1264,19 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
             p.drawPolygon(poly);
         }
 
-        // Ridge line — bright per-amplitude rim, AA on for a crisp crest.
+        // Ridge line — bright per-amplitude rim, AA on for a crisp crest. The
+        // smooth style keeps the fill color, so it only softens the edge.
         p.setRenderHint(QPainter::Antialiasing, true);
-        ridgePen.setWidthF(age == 0 ? 1.6 : 1.0);
-        for (int c = 0; c < kCols - 1; ++c) {
+        ridgePen.setWidthF(age == 0 && !m_smoothSurface ? 1.6 : 1.0);
+        if (m_smoothSurface) {
+            for (int c = 0; c < m_cols - 1; ++c) {
+                ridgePen.setColor(cols[c]);
+                p.setPen(ridgePen);
+                p.drawLine(pts[c], pts[c + 1]);
+            }
+            continue;
+        }
+        for (int c = 0; c < m_cols - 1; ++c) {
             const float dbm = coverage[c] != 0 ? row[c] : floorDbm;
             QColor rc = QColor(palette(dbm)).lighter(165);
             rc = lerpColor(rc, bgFill, depthFrac * kHaze);
