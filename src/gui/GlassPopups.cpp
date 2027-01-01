@@ -188,10 +188,14 @@ void GlassPopups::dress(QDialog* dialog)
         || dialog->findChild<GlassGround*>(Qt::FindDirectChildrenOnly)) {
         return;
     }
-    if (theme::containerOf(dialog).isEmpty()) {
+    const bool unscoped = theme::containerOf(dialog).isEmpty();
+    if (unscoped) {
         theme::setContainer(dialog, QStringLiteral("dialog"));
     }
     if (!GlassGround::active(dialog)) {
+        if (unscoped) {
+            theme::setContainer(dialog, QString());   // as it was: its parent's scope
+        }
         return;
     }
 
