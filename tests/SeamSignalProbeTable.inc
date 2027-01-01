@@ -15,6 +15,7 @@ AETHER_SEAM_PROBE(audioStreamChanged);
 AETHER_SEAM_PROBE(independentTxStopped);
 AETHER_SEAM_PROBE(transmitControlAnswered);
 AETHER_SEAM_PROBE(connectionSessionStarting);
+AETHER_SEAM_PROBE(antennaIqLost);
 AETHER_SEAM_PROBE(connectionVersionReceived);
 AETHER_SEAM_PROBE(connectionCertificateRequired);
 AETHER_SEAM_PROBE(connectionPingMeasured);
