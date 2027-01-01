@@ -175,7 +175,7 @@ DspAdvancedControls::DspAdvancedControls(QWidget* parent)
         "QSpinBox[unsent=true], QComboBox[unsent=true] { color: {{color.canon.aqua}}; font-weight: bold; }"
         "QTabBar:focus, QPushButton:focus, QComboBox:focus, QSpinBox:focus { border-color: {{color.canon.cyan}}; }"
         "QFrame#ControlsFrame QPushButton:focus:enabled {"
-        "background: {{color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
+        "background: {{color.canon.keyLit|color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
     connect(m_tabs, &QTabBar::currentChanged, this, [this] {
         m_resetIntent.reset();
         for (Row& row : m_rows) {

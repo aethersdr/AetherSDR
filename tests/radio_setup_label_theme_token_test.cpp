@@ -205,7 +205,7 @@ private slots:
         auto assertPainted = [&labels](const char* theme) {
             auto& tm = ThemeManager::instance();
             QVERIFY(tm.setActiveTheme(QLatin1String(theme)));
-            const QColor want = tm.color(QStringLiteral("color.canon.inkSoft"));
+            const QColor want = tm.color(labels.first(), QStringLiteral("color.canon.inkSoft"));
             for (QLabel* l : labels) {
                 const QColor got = polished(l, QPalette::WindowText);
                 QVERIFY2(got == want,
@@ -239,7 +239,7 @@ private slots:
         const QList<QLabel*> labels = captionLabels(&dialog);
         QVERIFY(!labels.isEmpty());
         QLabel* label = labels.first();
-        const QColor caption = tm.color(QStringLiteral("color.canon.inkSoft"));
+        const QColor caption = tm.color(label, QStringLiteral("color.canon.inkSoft"));
         const QColor error   = tm.color(QStringLiteral("color.accent.danger"));
         const QColor ok      = tm.color(QStringLiteral("color.accent.success"));
         // CONTROL: the three colors are distinguishable.
@@ -271,8 +271,8 @@ private slots:
         auto assertPainted = [&edits](const char* theme) {
             auto& tm = ThemeManager::instance();
             QVERIFY(tm.setActiveTheme(QLatin1String(theme)));
-            const QColor fill = tm.color(QStringLiteral("color.canon.control"));
-            const QColor ink  = tm.color(QStringLiteral("color.canon.ink"));
+            const QColor fill = tm.color(edits.first(), QStringLiteral("color.canon.control"));
+            const QColor ink  = tm.color(edits.first(), QStringLiteral("color.canon.ink"));
             int checked = 0;
             for (QLineEdit* e : edits) {
                 // A read-only field sits nested rather than on control.
@@ -324,7 +324,8 @@ private slots:
 
         for (const char* theme : {kDarkTheme, kLightTheme, kDarkTheme}) {
             QVERIFY(tm.setActiveTheme(QLatin1String(theme)));
-            QCOMPARE(cable->foreground().color(), tm.color(QStringLiteral("color.canon.muted")));
+            QCOMPARE(cable->foreground().color(),
+                     tm.color(cable->listWidget(), QStringLiteral("color.canon.muted")));
         }
     }
 

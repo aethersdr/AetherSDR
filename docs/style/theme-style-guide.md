@@ -41,7 +41,9 @@ Tokens can also be **scoped**: the theme JSON can override a token for
 a widget subtree (for example, the `applet/tx` scope turns the
 checked-toggle accent red where the root theme has it blue — scope
 paths are slash-joined, and a widget opts in by carrying the path in
-its `themeContainer` property). The `canon` scope does the same for
+its `themeContainer` property). The `dialog` scope gives older dialogs such
+as Panadapter Layout their 2027 glass colors. Network Diagnostics and
+Waveforms use `canon/networkDiag` and `canon/waveforms`. The `canon` scope does the same for
 whole windows: AetherRX, AetherTX, AetherModem, AetherMap, AetherGPS, SpotHub, FreeDV Reporter, AetherControl, the multiFLEX Dashboard, Radio Setup,
 TX Band Settings, Callsign Lookup, Connect to Radio, AGC-T Calibration, Icom RC-28 Button Mapping, FFTW Wisdom, MQTT Settings, Keyboard Shortcuts, Ulanzi Dial — Control Mapping, Net Scheduler, Memory Channels, Theme Editor, Support & Diagnostics, the Help guides, Runtime Monitor, What's New, Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping and Settings Browser sit under `canon/aetherRx`, `canon/aetherTx`, `canon/aetherModem`,
 `canon/aetherMap`, `canon/aetherGps`, `canon/spotHub`, `canon/freedvReporter`, `canon/aetherControl`, `canon/multiFlex`, `canon/radioSetup`, `canon/txBand`, `canon/callsignLookup`, `canon/connection`, `canon/agcCalibration`, `canon/rc28Mapping`, `canon/nr2Wisdom`, `canon/mqttSettings`, `canon/shortcuts`, `canon/ulanziDial`, `canon/netScheduler`, `canon/memory`, `canon/themeEditor`, `canon/support`, `canon/help`, `canon/runtimeMonitor`, `canon/whatsNew`, `canon/radioHealth`, `canon/profileManager`, `canon/profileIO`, `canon/midiMapping` and `canon/settingsBrowser`, and it maps the base tokens onto the canon palette

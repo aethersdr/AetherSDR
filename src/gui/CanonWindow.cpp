@@ -1,5 +1,7 @@
 #include "CanonWindow.h"
 
+#include "CanonIndicators.h"
+#include "CanonScrollBarStyle.h"
 #include "FramelessMoveHelper.h"
 
 #include "core/AppSettings.h"
@@ -58,9 +60,22 @@ CanonWindow::CanonWindow(const QString& title, QWidget* parent, Kind kind)
 
     // The app stylesheet gives dialogs an opaque background, which would fill
     // the square behind the rounded corners. This window paints its own ground.
-    ThemeManager::instance().applyStyleSheet(
-        this, "AetherSDR--CanonWindow { background: transparent; border: none; }"
-              "QWidget#canonBody { background: transparent; }");
+    // On glass, a group's title takes the window's accent: the app stylesheet
+    // otherwise colors it with the accent outside the canon scope.
+    const QString inherited = ThemeManager::instance().containerPathFor(parent);
+    if (inherited != QStringLiteral("canon") && !inherited.startsWith(QStringLiteral("canon/"))) {
+        theme::setContainer(this, QStringLiteral("canon"));
+    }
+    applyCanonSheet(this, [this] {
+        const bool glass = !ThemeManager::instance().value(
+            this, QStringLiteral("color.canon.glass.top")).isEmpty();
+        return QStringLiteral("AetherSDR--CanonWindow { background: transparent; border: none; }"
+                              "QWidget#canonBody { background: transparent; }")
+            + (glass ? QStringLiteral("QGroupBox::title { color: {{color.canon.cyan}}; }"
+                                      "QAbstractItemView { alternate-background-color: {{color.canon.raised}}; }")
+                         + canonScrollBarRules()
+                     : QString());
+    });
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(kInset, kInset, kInset, kInset);

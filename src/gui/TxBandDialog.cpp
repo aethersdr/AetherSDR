@@ -48,8 +48,8 @@ QWidget#canonBody QMenu::item {
     padding: 4px 18px;
 }
 QWidget#canonBody QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QWidget#canonBody QMenu::item:disabled {
     color: {{color.control.unavailable}};

@@ -325,15 +325,15 @@ QScrollBar::sub-line:vertical {
     height: 0;
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 5px 12px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
@@ -5079,7 +5079,7 @@ void ConnectionPanel::buildWorkspace(QVBoxLayout* root)
     m_workspaceConnect->setObjectName(QStringLiteral("connectionWorkspaceConnect"));
     m_workspaceConnect->setAccessibleName(tr("Connect to selected radio"));
     applyStyle(m_workspaceConnect,
-        "QPushButton { background: {{color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold;"
+        "QPushButton { background: {{color.canon.keyLit|color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold;"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 8px 14px; }"
         "QPushButton:disabled { background: {{color.canon.control}}; color: {{color.canon.muted}}; }");
     detailLayout->addWidget(m_workspaceConnect);
@@ -6415,7 +6415,7 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         dialog->setObjectName(QStringLiteral("connectionRemoveConfirmation"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         applyCanonSheet(dialog->bodyWidget(), [] {
-            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules();
+            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules(QStringLiteral("color.canon.lineHi"));
         });
         auto* layout = new QVBoxLayout(dialog->bodyWidget());
         layout->setContentsMargins(18, 14, 18, 14);

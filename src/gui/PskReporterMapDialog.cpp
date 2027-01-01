@@ -239,8 +239,8 @@ QCheckBox {
 }
 QPushButton,
 QToolButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 5px 12px;
@@ -248,7 +248,7 @@ QToolButton {
 }
 QPushButton:hover,
 QToolButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus,
@@ -257,9 +257,9 @@ QToolButton:focus {
 }
 QPushButton:checked,
 QToolButton:checked {
-    color: {{color.canon.aqua}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
     border-color: {{color.canon.aqua}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.keyOn|color.canon.nested}};
 }
 QPushButton:disabled,
 QToolButton:disabled {

@@ -1,4 +1,5 @@
 #include "PanLayoutDialog.h"
+#include "GlassGround.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -55,14 +56,21 @@ protected:
         const int h = height() - pad * 2;
         const int gap = 3;
 
+        const bool glass = GlassGround::active(this);
+        auto& tm = ThemeManager::instance();
+
         // Background
         QColor bg = m_current ? QColor(0x00, 0x60, 0x7a) : QColor(0x1a, 0x2a, 0x3a);
         if (!m_enabled) bg = QColor(0x10, 0x10, 0x18);
-        p.fillRect(rect(), bg);
+        if (!glass) { p.fillRect(rect(), bg); }
 
         // Border
         QColor border = m_current ? QColor(0x00, 0xb4, 0xd8) : QColor(0x30, 0x40, 0x50);
         if (!m_enabled) border = QColor(0x20, 0x20, 0x30);
+        if (glass) {
+            border = tm.color(this, m_current ? QStringLiteral("color.canon.cyan")
+                                              : QStringLiteral("color.canon.line"));
+        }
         p.setPen(QPen(border, m_current ? 2 : 1));
         p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 4, 4);
 
@@ -73,6 +81,12 @@ protected:
 
         QColor cellColor = m_enabled ? QColor(0x2a, 0x5a, 0x8a) : QColor(0x1a, 0x1a, 0x2a);
         QColor textColor = m_enabled ? QColor(0xc8, 0xd8, 0xe8) : QColor(0x40, 0x40, 0x50);
+
+        if (glass) {
+            textColor = tm.color(this, !m_enabled ? QStringLiteral("color.control.unavailable")
+                                     : m_current ? QStringLiteral("color.canon.keyOnInk")
+                                                 : QStringLiteral("color.canon.ink"));
+        }
 
         int letterIdx = 0;
         for (int r = 0; r < totalRows; ++r) {
@@ -86,6 +100,13 @@ protected:
 
                 p.setPen(Qt::NoPen);
                 p.setBrush(cellColor);
+                if (glass) {
+                    p.setPen(QPen(tm.color(this, m_enabled ? QStringLiteral("color.canon.lineHi")
+                                                           : QStringLiteral("color.control.unavailable")), 1));
+                    p.setBrush(!m_enabled ? QBrush(Qt::NoBrush)
+                                          : tm.brush(this, m_current ? QStringLiteral("color.canon.keyOn")
+                                                                     : QStringLiteral("color.canon.key"), cellRect));
+                }
                 p.drawRoundedRect(cellRect, 3, 3);
 
                 // Letter label
@@ -111,7 +132,7 @@ PanLayoutDialog::PanLayoutDialog(int maxPans, const QString& currentLayout,
     : PersistentDialog("Panadapter Layout", /*geomKey*/ QString(), parent)
 {
     theme::setContainer(this, QStringLiteral("dialog/panLayout"));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QDialog { background: {{color.background.0}}; }"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; }"
                   "QLabel { color: {{color.text.primary}}; }");
     // Fixed body width keeps the 3-column thumbnail grid centred; the height is
     // left to the layout so the Cancel button always sits below the grid rather
@@ -179,9 +200,9 @@ void PanLayoutDialog::buildUI(int maxPans, const QString& currentLayout)
 
     auto* cancelBtn = new QPushButton("Cancel");
     cancelBtn->setFixedWidth(80);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.canon.key|color.background.2}}; border: 1px solid {{color.background.2}}; "
         "border-radius: 3px; color: {{color.text.primary}}; font-size: 11px; padding: 4px; }"
-        "QPushButton:hover { background: {{color.background.1}}; }");
+        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; }");
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     vbox->addWidget(cancelBtn, 0, Qt::AlignCenter);
 }

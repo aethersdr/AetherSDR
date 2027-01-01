@@ -31,7 +31,7 @@ DxClusterStartupCommandsDialog::DxClusterStartupCommandsDialog(
     theme::setContainer(this, QStringLiteral("dialog/dxClusterStartup"));
     setModal(true);
     setMinimumSize(560, 380);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QDialog { background: {{color.background.0}}; color: {{color.text.primary}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; color: {{color.text.primary}}; }");
 
     auto* root = new QVBoxLayout(bodyWidget());
     root->setSpacing(10);
@@ -61,19 +61,19 @@ DxClusterStartupCommandsDialog::DxClusterStartupCommandsDialog(
     btnRow->addStretch();
 
     auto* cancelBtn = new QPushButton("Cancel");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}}; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.primary}}; "
         "border: 1px solid {{color.background.2}}; border-radius: 3px;"
         " padding: 6px 16px; font-size: 11px; }"
-        "QPushButton:hover { background: {{color.background.1}}; border-color: {{color.accent.dim}}; }");
+        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; border-color: {{color.accent.dim}}; }");
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     btnRow->addWidget(cancelBtn);
 
     auto* okBtn = new QPushButton("OK");
     okBtn->setDefault(true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(okBtn, "QPushButton { background: {{color.accent}}; color: {{color.background.0}}; font-weight: bold;"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(okBtn, "QPushButton { background: {{color.canon.keyLit|color.accent}}; color: {{color.background.0}}; font-weight: bold;"
         " border: 1px solid {{color.accent.dim}}; border-radius: 3px;"
         " padding: 6px 16px; font-size: 11px; }"
-        "QPushButton:hover { background: {{color.accent.bright}}; }"
+        "QPushButton:hover { background: {{color.canon.keyLit|color.accent.bright}}; }"
         "QPushButton:default { border: 2px solid #00f0ff; }");
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
     btnRow->addWidget(okBtn);

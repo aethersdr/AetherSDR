@@ -63,14 +63,14 @@ void LiveCwContactsDialog::applyTheme()
 {
     auto& tm = ThemeManager::instance();
     tm.applyStyleSheet(bodyWidget(),
-        "QWidget { background: {{color.canon.ground}}; }");
+        "QWidget { background: {{color.canon.glass.clear|color.canon.ground}}; }");
     tm.applyStyleSheet(m_waiting,
         QStringLiteral("QLabel { color: {{color.canon.inkSoft}}; font-size: %1px; }").arg(m_textFontPx));
     tm.applyStyleSheet(m_closeBtn,
-        QStringLiteral("QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}};"
+        QStringLiteral("QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}};"
                        " border: 1px solid {{color.canon.lineHi}}; border-radius: 4px;"
                        " padding: 8px 14px; font-size: %1px; }"
-                       "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }")
+                       "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }")
             .arg(m_textFontPx));
 }
 
@@ -113,8 +113,8 @@ CallsignLookupDialog::CallsignLookupDialog(QWidget* parent)
                    "QMenu { color: {{color.canon.inkSoft}}; background: {{color.canon.raised}};"
                    " border: 1px solid {{color.canon.lineHi}}; }"
                    "QMenu::item { padding: 4px 18px; }"
-                   "QMenu::item:selected { color: {{color.canon.onAccent}};"
-                   " background: {{color.canon.cyan}}; }"
+                   "QMenu::item:selected { color: {{color.canon.keyOnInk|color.canon.onAccent}};"
+                   " background: {{color.canon.tabOn|color.canon.cyan}}; }"
                    "QMenu::item:disabled { color: {{color.control.unavailable}}; }"
                    "QMenu::separator { height: 1px; margin: 4px 8px;"
                    " background: {{color.canon.line}}; }");
