@@ -38,6 +38,7 @@ public:
         m_said.reset();
         m_samples = 0;
         m_flowed = false;
+        m_aligned = false;
     }
     void begin(int run, const EscAutopilot::Spot& spot, const EscAutopilot::Setting& current, bool held)
     {
@@ -61,8 +62,11 @@ public:
         if (run != m_run || !m_pilot || rate != static_cast<int>(m_spot.sampleRate)) { return; }
         m_pair.feed(antenna, timeNs, rate, iq.constData(), static_cast<std::size_t>(iq.size() / 2));
         const DiversityIqPair::Block block = m_pair.take();
-        if (block.restarted && m_flowed) {
-            // Samples were lost: the phase between the streams is void.
+        const bool wereAligned = std::exchange(m_aligned, m_pair.aligned());
+        if (block.restarted && m_flowed && wereAligned) {
+            // Samples were lost: the phase between the streams is void. Lined
+            // up for the first time, there was none yet: starting over would
+            // throw away what lined them up.
             m_flowed = false;
             emit restarted(m_run);
         }
@@ -97,6 +101,7 @@ private:
     std::optional<EscAutopilot::State> m_said;
     qint64 m_samples{0};
     bool m_flowed{false};
+    bool m_aligned{false};
 };
 
 DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)

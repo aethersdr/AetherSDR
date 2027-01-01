@@ -522,7 +522,7 @@ std::optional<DiversitySteering::Setting> DiversitySteering::advise(
     const double other = gained.secondDb + (second ? kSwitchDb : -kSwitchDb);
     const double both = offsetRad ? gained.combinedDb - (combining ? 0.0 : 0.5 * kSwitchDb) - kLeastReplayedDb
                                   : -1.0e9;
-    if (other > first && other > both) {
+    if (m_secondAllowed && other > first && other > both) {
         return second ? std::nullopt : std::optional<Setting>(Setting{phaseRad, gain, gained.secondDb, true});
     }
     if (both < first) {

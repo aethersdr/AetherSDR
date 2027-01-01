@@ -45,6 +45,8 @@ public:
     void setMemory(double seconds);
     // How far back it can compare, 3 s unless set.
     void setHistory(double seconds);
+    // Whether antenna b can be heard alone. If not, it is never chosen.
+    void setSecondAllowed(bool allowed) { m_secondAllowed = allowed; }
     // The smallest improvement worth moving the controls for.
     void setDeadBandDb(double db) { m_deadBandDb = db; }
 
@@ -169,6 +171,7 @@ private:
     std::size_t m_phase{0};
     std::size_t m_stepSamples{0};  // taken since the last entry in m_history
     bool m_held{false};
+    bool m_secondAllowed{true};
     std::deque<Step> m_history;
     Channel m_wanted;
     Channel m_interference;

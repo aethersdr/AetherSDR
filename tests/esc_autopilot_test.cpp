@@ -48,6 +48,7 @@ struct Radio {
 
     Radio()
     {
+        pilot.setSecondAllowed(true);
         std::uniform_real_distribution<double> any(0.0, 2.0 * kPi);
         for (int i = 0; i < 12; ++i) {
             wantedTones.push_back({400.0 + i * 187.3, any(rng)});
@@ -200,6 +201,35 @@ int main()
         r.run(5.0);
         report("without a common signal it never measures", r.pilot.state() == State::NoSignal);
         report("but still takes the better antenna", r.esc.second);
+        r.pilot.setComparable(true);
+        r.run(0.2);
+        report("once they are lined up it measures at once", r.pilot.state() == State::Measuring);
+    }
+    {
+        Radio r;  // the second antenna can't be played alone
+        r.pilot.setSecondAllowed(false);
+        r.pilot.setComparable(false);
+        r.wantedOnB = 20.0;
+        r.neighbor = 0.0;
+        r.begin();
+        r.run(5.0);
+        report("what can't be played is not chosen", !r.esc.second && r.pilot.gainDb().value_or(0.0) == 0.0);
+    }
+    {
+        Radio r;  // now one antenna is better, now the other
+        r.pilot.setComparable(false);
+        r.neighbor = 0.0;
+        r.begin();
+        int switches = 0;
+        bool last = r.esc.second;
+        for (int i = 0; i < 40; ++i) {
+            r.wantedOnB = i % 3 == 0 ? 6.0 : 0.15;
+            r.run(0.6);
+            switches += r.esc.second != last ? 1 : 0;
+            last = r.esc.second;
+        }
+        std::printf("       %d switches in 24 s\n", switches);
+        report("it doesn't hop between antennas", switches <= 6);
     }
     {
         Radio r;

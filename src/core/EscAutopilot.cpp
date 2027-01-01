@@ -39,12 +39,15 @@ void EscAutopilot::begin(const Spot& spot, const Setting& current)
     m_fit.reset();
     m_engines.clear();
     m_side = 0;
+    m_sourceAt.reset();
+    m_leaning.reset();
     const DiversitySteering::Band wanted{spot.lowHz, spot.highHz};
     const double near = kNeighborGapHz;
     const double far = kNeighborGapHz + kNeighborWidthHz;
     m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.lowHz - far, spot.lowHz - near});
     m_engines.emplace_back(spot.sampleRate, wanted, DiversitySteering::Band{spot.highHz + near, spot.highHz + far});
     const DiversitySteering::Band meter{spot.carrierHz - kMeterHz, spot.carrierHz + kMeterHz};
+    for (DiversitySteering& engine : m_engines) { engine.setSecondAllowed(m_secondAllowed); }
     m_meter.emplace(spot.sampleRate, meter, meter, kMeterSkirtHz);
     m_meter->setHistory(kStages * kStageSeconds + kLastLag + 0.5);
     m_meter->setHeld(m_held);
@@ -67,6 +70,44 @@ void EscAutopilot::setHeld(bool held)
         m_state = State::Settling;
         m_since = m_now;
     }
+}
+
+void EscAutopilot::setComparable(bool comparable)
+{
+    // Lined up at last: no need to sit out the wait.
+    if (comparable && !m_comparable && m_state == State::NoSignal) { m_since = m_now - kRetrySeconds; }
+    m_comparable = comparable;
+}
+
+void EscAutopilot::setSecondAllowed(bool allowed)
+{
+    m_secondAllowed = allowed;
+    for (DiversitySteering& engine : m_engines) { engine.setSecondAllowed(allowed); }
+}
+
+EscAutopilot::Source EscAutopilot::sourceOf(const Setting& s)
+{
+    return s.second ? Source::Second : s.gain > 0.0 ? Source::Both : Source::First;
+}
+
+bool EscAutopilot::settled(const Setting& advice)
+{
+    const Source source = sourceOf(advice);
+    if (source == sourceOf(m_current)) {
+        m_leaning.reset();
+        return true;
+    }
+    if (m_leaning != source) {
+        m_leaning = source;
+        m_leaningSince = m_now;
+    }
+    // The first choice on a frequency doesn't wait.
+    if (m_sourceAt && (m_now - *m_sourceAt < kSourceSeconds || m_now - m_leaningSince < kSourceSureSeconds)) {
+        return false;
+    }
+    m_sourceAt = m_now;
+    m_leaning.reset();
+    return true;
 }
 
 void EscAutopilot::set(const Setting& setting)
@@ -197,7 +238,12 @@ void EscAutopilot::steer()
     const auto advice = engine()->advise(
         m_fit ? std::optional<double>(m_fit->offsetRad) : std::nullopt, m_current.phaseRad,
         m_current.gain, m_current.second);
-    if (advice) { set({advice->phaseRad, advice->gain, advice->second}); }
+    if (!advice) {
+        m_leaning.reset();
+        return;
+    }
+    const Setting next{advice->phaseRad, advice->gain, advice->second};
+    if (settled(next)) { set(next); }
 }
 
 std::optional<double> EscAutopilot::gainDb() const

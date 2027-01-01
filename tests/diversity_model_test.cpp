@@ -35,6 +35,7 @@ struct Radio : PanControlFixture {
     double t{0.0};
     double offset{2.0};
     double meter{0.0};
+    bool apart{false};
 
     explicit Radio(bool licensed = true)
     {
@@ -120,7 +121,7 @@ struct Radio : PanControlFixture {
                 if (std::fmod(at, 0.7) < 0.25) { wanted = 0.0; }
                 if (std::fmod(at, 0.9) < 0.2) { near = bad = 0.0; }
                 const Cplx x = wanted + near + bad + 1e-3 * Cplx(gauss(rng), gauss(rng));
-                const Cplx y = 0.8 * wanted + Cplx(0.0, 0.7) * (near + bad) + 1e-3 * Cplx(gauss(rng), gauss(rng));
+                const Cplx y = apart ? 0.05 * Cplx(gauss(rng), gauss(rng)) : 0.8 * wanted + Cplx(0.0, 0.7) * (near + bad) + 1e-3 * Cplx(gauss(rng), gauss(rng));
                 a[2 * i] = float(x.real()); a[2 * i + 1] = float(x.imag());
                 b[2 * i] = float(y.real()); b[2 * i + 1] = float(y.imag());
                 power += std::norm(x + w * y);  // the meter covers more than the passband
@@ -192,6 +193,19 @@ private slots:
         QVERIFY(r.gaveBack());
         QCOMPARE(r.parent()->escPhaseShift(), phase);  // what was found stays
         QVERIFY(r.model.lastNote().isEmpty());
+    }
+
+    // Nothing in common at first, as with a deaf antenna, then a signal on both.
+    void linedUpLateItStillMeasures()
+    {
+        Radio r;
+        r.lend();
+        r.apart = true;
+        QVERIFY(r.until(Activity::NoSignal, 5));
+        QCOMPARE(r.parent()->escPhaseShift(), 1.0f);
+        r.apart = false;
+        QVERIFY(r.until(Activity::Measuring, 3));
+        QVERIFY(r.until(Activity::Steering, 6));
     }
 
     void itLetsGoOfAControlThatIsMoved()

@@ -42,6 +42,9 @@ public:
 
     static constexpr double kStillSeconds = 2.0;
     static constexpr double kRetrySeconds = 30.0;
+    // Between one antenna, the other and both: heard, so not at every breath.
+    static constexpr double kSourceSeconds = 4.0;   // at least this long on one
+    static constexpr double kSourceSureSeconds = 1.0;  // the same advice all along
 
     // A new frequency, filter or stream. `current` is what ESC is set to.
     void begin(const Spot& spot, const Setting& current);
@@ -53,7 +56,9 @@ public:
     void level(double db);
     // Whether the samples of both antennas are known to belong together. If
     // not, they can't be combined, but still be chosen from.
-    void setComparable(bool comparable) { m_comparable = comparable; }
+    void setComparable(bool comparable);
+    // Whether the second antenna can be played alone. Off unless set.
+    void setSecondAllowed(bool allowed);
 
     // What ESC is to be set to now, once.
     std::optional<Setting> takeSetting();
@@ -63,6 +68,8 @@ public:
     [[nodiscard]] std::optional<double> gainDb() const;
 
 private:
+    enum class Source { First, Second, Both };
+    [[nodiscard]] static Source sourceOf(const Setting& s);
     struct Reading {
         double at;
         Setting with;
@@ -72,6 +79,7 @@ private:
     void set(const Setting& setting);
     void measure(int stage);
     void steer();
+    [[nodiscard]] bool settled(const Setting& advice);
     void resetEngines();
     [[nodiscard]] DiversitySteering* engine();
     [[nodiscard]] std::vector<DiversitySteering::EscReading> readings(double since) const;
@@ -97,6 +105,10 @@ private:
     double m_testGain{1.0};
     bool m_held{false};
     bool m_comparable{true};
+    bool m_secondAllowed{false};
+    std::optional<double> m_sourceAt;  // when the source was last chosen, on this spot
+    std::optional<Source> m_leaning;
+    double m_leaningSince{0.0};
 };
 
 } // namespace AetherSDR
