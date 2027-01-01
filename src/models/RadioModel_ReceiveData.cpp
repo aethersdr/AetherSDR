@@ -52,6 +52,13 @@ void RadioModel::resetReceiveOrphans()
     if (m_backend) { m_backend->resetReceiveOrphans(); }
 }
 
+static bool matchesDisplay(const PanadapterModel* pan, const ReceivePanMapping& mapping)
+{
+    return pan && pan->centerKnown() && mapping.ordinal
+        && qRound64(pan->centerMhz() * 1e6) == mapping.centerHz
+        && qRound64(pan->bandwidthMhz() * 1e6) == mapping.bandwidthHz;
+}
+
 void RadioModel::wireBackendReceiveData()
 {
     const quint64 generation = m_backendReceiverGeneration;
@@ -63,15 +70,37 @@ void RadioModel::wireBackendReceiveData()
             [model, generation](const ReceiveSpectrumFrame& frame) {
         if (!model || generation != model->m_backendReceiverGeneration || !frame.current()) { return; }
         model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
-        emit model->panFeedSpectrumReady(frame.streamId, frame.binsDbm, frame.emittedNs, frame.decodeScale);
+        quint32 stream = frame.streamId;
+        PanDelivery delivery;
+        if (!frame.mapping.id.isEmpty()) {
+            const auto* pan = model->resolveBackendPan(frame.mapping.id);
+            if (!matchesDisplay(pan, frame.mapping)) { return; }
+            stream = pan->panStreamId();
+            delivery.ordinal = frame.mapping.ordinal;
+            delivery.height = frame.mapping.height;
+        }
+        delivery.valid = [lease = frame.lease] { return lease->current(); };
+        emit model->panFeedSpectrumReady(stream, frame.binsDbm, frame.emittedNs, frame.decodeScale, delivery);
     });
     connect(m_backend.get(), &IRadioBackend::receiveWaterfallReady, this,
             [model, generation](const ReceiveWaterfallRow& row) {
         if (!model || generation != model->m_backendReceiverGeneration || !row.current()) { return; }
+        PanDelivery delivery;
+        delivery.valid = [lease = row.lease] { return lease->current(); };
+        if (!row.mapping.id.isEmpty()) {
+            const auto* pan = model->resolveBackendPan(row.mapping.id);
+            if (!matchesDisplay(pan, row.mapping) || !pan->wfStreamId()) { return; }
+            delivery.ordinal = row.mapping.ordinal;
+            if (row.mapping.hasBlack) { delivery.black = row.autoBlack; }
+            emit model->panFeedWaterfallRowReady(pan->wfStreamId(), row.intensity, row.lowMhz,
+                row.highMhz, row.timecode, row.emittedNs, row.mapping.coherent, delivery);
+            return;
+        }
+        delivery.black = row.autoBlack;
         emit model->panFeedWaterfallAutoBlackLevel(row.streamId, row.autoBlack);
         if (!model || generation != model->m_backendReceiverGeneration || !row.current()) { return; }
         emit model->panFeedWaterfallRowReady(row.streamId, row.intensity, row.lowMhz,
-                                           row.highMhz, row.timecode, row.emittedNs);
+                                           row.highMhz, row.timecode, row.emittedNs, false, delivery);
     });
     connect(m_backend.get(), &IRadioBackend::receiveMetersReady, this,
             [model, generation](const ReceiveMeterBatch& batch) {

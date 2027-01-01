@@ -3424,6 +3424,8 @@ if(Qt6WebSockets_FOUND)
     target_compile_definitions(aethercore PUBLIC HAVE_WEBSOCKETS)
     target_sources(aethercore PRIVATE
         src/core/FreeDvClient.cpp
+        src/core/control/RemoteDisplaySession.cpp
+        src/core/control/RemoteDisplaySource.cpp
         src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
         src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
         src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned

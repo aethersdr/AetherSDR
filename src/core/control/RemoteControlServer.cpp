@@ -25,6 +25,7 @@ struct RemoteControlServer::Client {
 
     std::unique_ptr<ControlSession> session;
     std::unique_ptr<ControlInputPump> input;
+    std::unique_ptr<RemoteDisplaySession> display;
     // Request lines waiting for the pump: each accepted text frame plus '\n',
     // so the pump frames them exactly as it frames the local socket.
     QByteArray pending;
@@ -278,6 +279,12 @@ void RemoteControlServer::acceptConnections()
         auto owned = std::make_unique<Client>(&m_engine.resources, m_limits.maxQueuedOutputBytes);
         Client* client = owned.get();
         ++m_engine.networkSessions;
+        if (m_displayProvider) {
+            client->display = std::make_unique<RemoteDisplaySession>(*client->session, *socket,
+                m_displayProvider, [this, socket](const QJsonObject& event) {
+                    return send(socket, event);
+                });
+        }
         if (m_mode == Mode::Secure) {
             client->session->allowPairing();   // the code's check digits pin this certificate
         }

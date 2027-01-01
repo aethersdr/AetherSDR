@@ -13,6 +13,16 @@
 
 namespace AetherSDR {
 
+// Captured with the samples. Mapped streams must stay on this exact
+// presentation lifetime through any deferred delivery.
+struct PanDelivery {
+    std::function<bool()> valid;
+    std::optional<quint32> black;
+    quint64 ordinal = 0;
+    int height = 0;
+    bool current() const { return !valid || valid(); }
+};
+
 // Per-panadapter state model. Replaces the single-pan fields that were
 // previously in RadioModel. Each PanadapterModel represents one FFT/waterfall
 // display on the radio, identified by its hex pan ID (e.g. "0x40000000").
