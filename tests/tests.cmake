@@ -609,6 +609,7 @@ target_include_directories(remote_display_codec_test PRIVATE src)
 target_link_libraries(remote_display_codec_test PRIVATE Qt6::Core)
 add_test(NAME remote_display_codec_test COMMAND remote_display_codec_test
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_display_vectors.txt)
+find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME remote_display_decoder_test
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_display_decoder_test.py)
@@ -10714,6 +10715,12 @@ if(Qt6WebSockets_FOUND)
         aethercore Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
     add_test(NAME aetherd_remote_engine_loopback_test COMMAND aetherd_remote_engine_loopback_test)
     set_tests_properties(aetherd_remote_engine_loopback_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+    # Socket-free display authority, admission, pacing and retirement.
+    add_executable(remote_display_session_test tests/remote_display_session_test.cpp)
+    target_include_directories(remote_display_session_test PRIVATE src)
+    target_link_libraries(remote_display_session_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME remote_display_session_test COMMAND remote_display_session_test)
 
     # Socket-owning test of our own WSS listener, ephemeral 127.0.0.1 only.
     # Skip 77 when openssl is absent or the loopback bind fails.
