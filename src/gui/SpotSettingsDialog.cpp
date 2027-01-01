@@ -1,4 +1,5 @@
 #include "SpotSettingsDialog.h"
+#include "GlassColorDialog.h"
 #include "GuardedSlider.h"
 #include "models/RadioModel.h"
 #include "core/AppSettings.h"
@@ -219,7 +220,7 @@ SpotSettingsDialog::SpotSettingsDialog(RadioModel* model, QWidget* parent)
     m_colorPickerBtn->setFixedSize(24, 24);
     updateColorSwatch(m_colorPickerBtn, m_spotColor);
     connect(m_colorPickerBtn, &QPushButton::clicked, this, [this, save]() {
-        QColor c = QColorDialog::getColor(m_spotColor, this, "Spot Text Color");
+        QColor c = QColorDialog::getColor(m_spotColor, this, "Spot Text Color", glassColorOptions());
         if (c.isValid()) {
             m_spotColor = c;
             updateColorSwatch(m_colorPickerBtn, c);
@@ -262,7 +263,7 @@ SpotSettingsDialog::SpotSettingsDialog(RadioModel* model, QWidget* parent)
     m_bgColorPickerBtn->setFixedSize(24, 24);
     updateColorSwatch(m_bgColorPickerBtn, m_bgColor);
     connect(m_bgColorPickerBtn, &QPushButton::clicked, this, [this, save]() {
-        QColor c = QColorDialog::getColor(m_bgColor, this, "Spot Background Color");
+        QColor c = QColorDialog::getColor(m_bgColor, this, "Spot Background Color", glassColorOptions());
         if (c.isValid()) {
             m_bgColor = c;
             updateColorSwatch(m_bgColorPickerBtn, c);
