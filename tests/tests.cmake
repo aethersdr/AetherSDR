@@ -10715,6 +10715,14 @@ if(Qt6WebSockets_FOUND)
     add_test(NAME aetherd_remote_engine_loopback_test COMMAND aetherd_remote_engine_loopback_test)
     set_tests_properties(aetherd_remote_engine_loopback_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
+    # Socket-owning test of our own WSS listener, ephemeral 127.0.0.1 only.
+    # Skip 77 when openssl is absent or the loopback bind fails.
+    add_executable(remote_display_loopback_test tests/remote_display_loopback_test.cpp)
+    target_include_directories(remote_display_loopback_test PRIVATE src tests)
+    target_link_libraries(remote_display_loopback_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
+    add_test(NAME remote_display_loopback_test COMMAND remote_display_loopback_test)
+    set_tests_properties(remote_display_loopback_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+
     add_executable(aetherd_remote_pairing_policy_test tests/aetherd_remote_pairing_policy_test.cpp)
     target_include_directories(aetherd_remote_pairing_policy_test PRIVATE src tests)
     target_link_libraries(aetherd_remote_pairing_policy_test PRIVATE
