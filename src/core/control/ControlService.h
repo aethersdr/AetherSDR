@@ -4,6 +4,7 @@
 #include "ControlProtocolCodec.h"
 #include "ControlResourceStore.h"
 #include "ControlSession.h"
+#include "LocalDisplayClient.h"
 #include "RadioConnectionTarget.h"
 #include "SliceFrequencyTarget.h"
 #include "ReceiveControlTarget.h"
@@ -40,6 +41,7 @@ public:
     [[nodiscard]] bool bindReceiveTarget(ReceiveControlTarget* target);
     // Optional trusted verifier, loaded before serving. Its absence retains
     // the existing credential-rejecting local endpoint.
+    [[nodiscard]] bool bindLocalDisplays(LocalDisplayFactory factory);
     [[nodiscard]] bool bindCredentials(ControlCredentials* credentials);
     [[nodiscard]] bool bindTransmitTarget(TransmitControlTarget* target);
     // Remote-client pairing (aetherd-remote-clients.md §3). Bound only when a
@@ -92,6 +94,7 @@ private:
     bool m_frequencyTargetBound{false};
     QPointer<ReceiveControlTarget> m_receiveTarget;
     bool m_receiveTargetBound{false};
+    LocalDisplayFactory m_localDisplays;
     QPointer<ControlCredentials> m_credentials;
     bool m_credentialsBound{false};
     std::optional<PairingBinding> m_pairingBinding;
