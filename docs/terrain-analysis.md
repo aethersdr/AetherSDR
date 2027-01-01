@@ -75,6 +75,9 @@ do not all pass. The feature stays experimental.
 - The first two angles, 0.25 and 0.5 degrees, are not modelled, and `FullWave` is
   unreliable up to about 1 degree.
 - `FullWave` is weaker where the ground falls steeply, by about 8 degrees or more.
+- The ray models drop points that differ in height from the last kept point by
+  less than an eighth of a wavelength. This can move the start of a slope, or
+  turn a cliff after level ground into a gentler slope.
 - Profiles reach 50,000 ft at most, with at most 20,000 ft between the lowest and
   highest point. The longest takes 12 seconds at 54 MHz on a
   desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds. The ray models

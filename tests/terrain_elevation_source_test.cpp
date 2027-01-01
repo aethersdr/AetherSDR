@@ -213,7 +213,7 @@ int main(int argc, char** argv)
               "turning downloads off stops the ones under way");
     }
     {
-        // Each of these must end the request, and keep nothing.
+        // Each of these must end the request with the error given.
         const auto painted = [](QSize size, const QColor& color) {
             return [size, color](const QUrl&) {
                 QImage image(size, QImage::Format_RGB888);
