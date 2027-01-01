@@ -2154,6 +2154,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.voxControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
+    c.networkModulationRouting = std::nullopt;
     c.txWaterfallClientFlag = RadioCapabilities::TxWaterfallClientFlag{
          true};
     c.hasMainFanTelemetry = false;

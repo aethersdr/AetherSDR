@@ -2362,6 +2362,14 @@ target_include_directories(icom_backend_seam_test PRIVATE src tests)
 target_link_libraries(icom_backend_seam_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_backend_seam_test COMMAND icom_backend_seam_test)
 
+# Socket-free automatic networked Icom modulation input routing (#7658, #6474):
+# idle-TX gate, WLAN/LAN selection, per-radio opt-out, operator override,
+# refused writes, readback mismatch, reconnect, dual-receiver DATA1-3, restore.
+add_executable(icom_modulation_routing_test tests/icom_modulation_routing_test.cpp)
+target_include_directories(icom_modulation_routing_test PRIVATE src tests)
+target_link_libraries(icom_modulation_routing_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME icom_modulation_routing_test COMMAND icom_modulation_routing_test)
+
 # Socket-free CI-V stall policy: IC-9700 0x04 restart ladder vs warn-only for
 # other models. Waits ~5 s once for the backend's monotonic clock to pass the
 # stall threshold; the serial stream is a never-bound IcomStream test writer.
@@ -15382,6 +15390,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_adc_age_gate_test
     icom_identity_test
     icom_control_profile_test
+    icom_modulation_routing_test
     control_resource_service_test
     flex_display_observation_test
     pan_rf_gain_seed_test

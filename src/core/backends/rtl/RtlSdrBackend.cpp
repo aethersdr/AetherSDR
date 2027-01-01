@@ -268,6 +268,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.predistortionControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
+    c.networkModulationRouting = std::nullopt;
     c.txWaterfallClientFlag = std::nullopt;
     c.hasAgcThreshold = true;
     c.hasHostNoiseBlanker = true;

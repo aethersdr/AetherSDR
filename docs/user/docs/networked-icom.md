@@ -82,7 +82,7 @@ Disconnect immediately clears buffered CW text. AetherSDR checks the power setti
 
 AetherSDR treats an Icom differently from a FlexRadio:
 
-- **The radio is authoritative.** It remembers its own frequency, mode and filter. AetherSDR reads the radio's state and levels when it connects and never pushes saved state onto it. The one thing it initializes is the scope mode, described under [Panadapter scope modes](#panadapter-scope-modes).
+- **The radio is authoritative.** It remembers its own frequency, mode and filter. AetherSDR reads the radio's state and levels when it connects and never pushes saved state onto it. For supported models it initializes the scope mode as described under [Panadapter scope modes](#panadapter-scope-modes), and routes voice and data modulation inputs over the network for the session as described under [PC Audio and data modes](#pc-audio-and-data-modes).
 - **Unknown models fail closed.** Each verified model has its own command profile. A control that has not been proven on a model is hidden, and a radio AetherSDR does not recognize gets no panadapter and no transmit, rather than guessed defaults.
 
 What you can do:
@@ -119,7 +119,17 @@ Tuning works the same way as on other radios: click, drag the tuned-frequency ma
 
 ### PC Audio and data modes
 
-The **PC Audio** toggle chooses the radio's DATA OFF modulation input: **WLAN** on the IC-705, **LAN** on the IC-7300MK2, and **MIC** when PC Audio is off. The radio's DATA MOD setting is left alone. On a model AetherSDR cannot verify, the toggle refuses.
+When connected to a supported networked Icom while the transmitter is confirmed idle, AetherSDR reads the radio's current modulation inputs first and selects the model's network source (**WLAN** on the IC-705; **LAN** on the IC-7300MK2, IC-9700, IC-7610, IC-7760 and IC-7850/7851):
+
+- **DATA OFF MOD** (voice) is moved to the network source when **PC Audio** is on. With **PC Audio** off at connect, **DATA OFF MOD** is left alone.
+- **DATA MOD** (digital modes) is moved to the network source on single-receiver models (IC-705, IC-7300MK2 and IC-9700). On dual-receiver models with **DATA1–3 MOD** (IC-7610, IC-7760 and IC-7850/7851), only the **DATA** input used by the transmitting receiver is changed, when a DATA mode is active; on those three models, automatic modulation routing follows their CI-V guides and is **not hardware-confirmed**.
+- Any input already set to **WLAN** or **LAN** is left untouched and is not changed at disconnect.
+- On orderly disconnect, including app quit and before standby, AetherSDR waits for the transmitter to be idle. It checks each input it changed and restores the original value only if the radio still reports the network source. It checks for idle again immediately before each restore and reads back each restored value. The originals stay in memory for this session only.
+- If you change an input on the radio's front panel or from another app during the session, AetherSDR stops owning that input, will not automatically change it again in that session, and will not overwrite it on disconnect.
+- If a write is refused, a restore cannot be confirmed, or the network link drops mid-session, AetherSDR warns naming the affected input and the front-panel menu (**MENU > SET > Connectors > MOD Input**, where both **DATA OFF MOD** and **DATA MOD** / **DATA1–3 MOD** can be restored).
+- To keep physical inputs (**MIC**, **USB**, **ACC**) unchanged for a specific radio, clear **Automatically select network modulation input (LAN/WLAN)** under **Radio Setup → Audio** while connected to that radio (on by default, stored per radio). This cancels pending automatic changes. Inputs already switched to the network source are still checked for restoration at disconnect. If a modulation input still needs the network source after an opt-out or a refused write, AetherSDR names the control or front-panel menu that fixes it.
+
+The **PC Audio** toggle controls whether this computer supplies voice audio. Clicking **PC Audio** on selects the network source in **DATA OFF MOD**. Clicking it off restores the previous input (or **MIC** if none was captured). If you change the input on the radio and then turn **PC Audio** on again, AetherSDR uses your latest input for restoration. Clicking **PC Audio** never changes **DATA MOD**. On a model without a modulation profile, automatic setup and the toggle refuse.
 
 **DIGU**, **DIGL** and **DFM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
 
@@ -312,9 +322,13 @@ tuning leaves transmit routing unchanged. The radio's split setting determines
 the transmit receiver. The VFO card's **TX** button selects MAIN (split off) or
 SUB (split on) without keying PTT. The card changes after radio readback, and
 keying waits while the selection is unconfirmed. Actual transmit frequency is read back from the
-radio. Configure **LAN** as the modulation source for the DATA mode you use;
-DATA1, DATA2 and DATA3 have separate radio settings. **PC Audio** changes DATA
-OFF input only when requested. Radio Health names the active DATA variant;
+radio. DATA1, DATA2 and DATA3 have separate radio modulation settings; while
+idle and not opted out, AetherSDR automatically switches only the **DATA**
+variant active on the transmitting receiver to **LAN** when first used and
+restores it on orderly disconnect (automatic modulation routing on the IC-7610,
+IC-7760 and IC-7850/7851 follows their CI-V guides and is **not
+hardware-confirmed**). **PC Audio** changes DATA
+OFF input only. Radio Health names the active DATA variant;
 the source warning checks that variant, so D1 on USB does not imply D2 is also
 on USB. **IC-7760 transmit is enabled from its CI-V guide using the shared
 IC-7610 transmit path; it is not yet confirmed on hardware.** The IC-7851
@@ -428,12 +442,13 @@ AetherSDR does not wake the radio unless you ask it to.
 2. For a custom CI-V address, also pick the model in **Icom CI-V:**.
 3. On an IC-705, make sure the radio is still on your Wi-Fi network in standby; a radio that has dropped off the network cannot be woken.
 
-### Data-mode transmit warns about the modulation input
+### Data-mode or voice transmit warns about the modulation input
 
-The radio's modulation input does not match the PC Audio setting.
+The radio's **DATA OFF MOD** or **DATA MOD** (**DATA1–3 MOD** on dual-receiver models) input is not set to the network source — for example, because automatic modulation routing is turned off for this radio, a write was refused, or the input was changed on the front panel during the session.
 
-1. Toggle **PC Audio** off and on to select the right input.
-2. Or set it on the radio's front panel: MENU > SET > Connectors > MOD Input (WLAN on the IC-705, LAN on the IC-7300MK2).
+1. For voice (**DATA OFF MOD**): toggle **PC Audio** off and on, or set **DATA OFF MOD** on the radio's front panel under **MENU > SET > Connectors > MOD Input** (**WLAN** on the IC-705, **LAN** on Ethernet models).
+2. For digital modes (**DATA MOD** or **DATA1–3 MOD**): **PC Audio** changes **DATA OFF MOD** only. Set **DATA MOD** (or the active **DATA1–3 MOD** variant) to **WLAN** or **LAN** under **MENU > SET > Connectors > MOD Input**, or enable **Automatically select network modulation input (LAN/WLAN)** under **Radio Setup → Audio** and reconnect.
+3. If an unplanned network drop left the radio on **WLAN** or **LAN**, restore **DATA OFF MOD** and **DATA MOD** (**DATA1–3 MOD**) from **MENU > SET > Connectors > MOD Input** on the radio's front panel.
 
 ## See also
 

@@ -265,13 +265,43 @@ The same setting is exposed in Radio Setup > Audio > PC Audio Devices as
 "Prompt on Audio Device Changes"; that checkbox is checked when notifications
 are enabled and unchecked when the suppression setting is active.
 
-On networked Icom radios an operator **click** on the title-bar PC Audio toggle
-also requests the voice-mode input selection. On selects the model's network
-source in `DATA OFF MOD` (WLAN on IC-705, LAN on IC-7300MK2) and opens PC
-microphone capture; off puts back whatever the radio held before the first
-request of the session — `MIC` only when nothing was captured — and closes
-capture. `DATA MOD` is separate radio-owned state and is never changed by this
-toggle.
+On networked Icom radios with a modulation profile (IC-705 using `WLAN`;
+IC-7300MK2, IC-9700, IC-7610, IC-7760 and IC-7850/7851 using `LAN`), once model
+identification, current input readbacks, and an idle transmitter (`1C 00 == 0`)
+are confirmed, the backend automatically switches non-network inputs to the
+model's fixed network source and confirms each write by readback (#7658):
+
+- `DATA OFF MOD` is switched only when client **PC Audio** is enabled.
+- `DATA MOD` is switched on single-receiver models whenever the radio is not
+  opted out; on dual-receiver models (`DATA1–3 MOD`), only the DATA variant
+  actively used by the transmitting receiver is switched, when first used.
+- Each input has one session-only latch shared between **PC Audio** off and
+  orderly disconnect restore. The backend captures it when it dispatches the
+  setter. If the session worker drops an automatic setter before sending it,
+  AetherSDR releases the latch and can retry on fresh idle. Inputs already on
+  `WLAN`/`LAN` are untouched.
+- Automatic setup requires an idle PTT report less than two seconds old.
+  The backend rechecks before dispatch. The session checks a revocable permit
+  before sending or replaying a packet. A keyed report, PTT request or
+  admitted CW text cancels unsent automatic setters and revokes replay.
+- If the radio reports an external change during the session, AetherSDR
+  relinquishes ownership of that input and clears its latch. Only an explicit
+  **PC Audio** click can take voice ownership again, using the latest source.
+- Orderly disconnect (including app shutdown and pre-standby disconnect) waits
+  for an idle transmitter after aborting buffered CW and sending unkey. It
+  rereads each owned input and restores only those still on the network source.
+  Each restore setter needs its own idle PTT reply less than 250 ms old and
+  a matching readback. All CI-V `1A 05` menu reads match the menu item number.
+  Refused writes, unconfirmed restores, and unplanned link drops warn with
+  the affected input(s) and the front-panel
+  recovery path (`MENU > SET > Connectors > MOD Input`).
+- A per-radio opt-out (`ModulationRouting.autoSelectNetworkInput`, default on,
+  stored under the radio's `RadioSettingsScope`) disables automatic writes for
+  stations using physical inputs during network sessions. Disabling automatic
+  setup cancels queued changes but preserves restoration for inputs already
+  switched. Clicking **PC Audio** still explicitly switches `DATA OFF MOD`
+  on or restores the latched voice input, and never writes `DATA MOD`.
+  Models without a modulation profile are refused.
 
 The networked Icom session owns control, CI-V and audio sockets on
 `IcomSessionThread`. Single-receiver input and the TX resampler use the
@@ -284,15 +314,6 @@ The live microphone packet queue caps pending audio at four frames and trims
 to two whole frames on overflow. DATA, client-leveled audio and TUNE retain
 the normal queue. These are client settings. RS-BA1 still requests a 300 ms
 radio buffer by default. The backend does not enable adaptive negotiation.
-
-Only a click writes. `DATA OFF MOD` is a SET-menu register the radio persists,
-so Constitution III forbids replaying the client-persisted `PcAudioEnabled` key
-onto it: a connect *publishes* the client's PC Audio state
-(`RadioModel::notePcAudioEnabled`) so the backend can warn about a mismatch, and
-never commands. Without that split an operator who set `DATA OFF MOD` to USB for
-a rig interface would find it silently rewritten on every connect. On a model
-with no verified SET-menu map the click is refused and says so, rather than
-guessing another radio's item numbers.
 
 Accepting the dialog queues `AudioEngine::setInputDevice()` and
 `AudioEngine::setOutputDevice()` onto the audio worker thread. Those setters are
