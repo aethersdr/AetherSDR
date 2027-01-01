@@ -2189,6 +2189,15 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::sliceAdded, this, [this](SliceModel* slice) {
+        // Initial TX status can precede sliceAdded and the txSliceChanged connection.
+        if (m_hardwareDaxLive && slice->isTxSlice()) {
+            retireHardwareDax();
+        }
+        connect(slice, &SliceModel::panIdChanged, this, [this] {
+            if (m_hardwareDaxLive && !transmitInhibitMessageForTxSlice().isEmpty()) {
+                retireHardwareDax();
+            }
+        });
         connect(slice, &SliceModel::modeChanged, this, &RadioModel::updateTuneAvailability);
         const auto cancelMovedKey = [this, slice] {
             if (m_deferredKeyOn && (m_deferredKeyOn->slice != txSlice()

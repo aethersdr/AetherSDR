@@ -200,8 +200,8 @@ void hardwarePttBridge()
     f.audio.setDaxTxUseRadioRoute(true);
     f.stream(true);
     using Fields = QMap<QString, QString>;
-    const auto interlock = [&](const Fields& fields) { f.model.handleStatusForTest("interlock", fields); };
-    const auto transmit = [&](const Fields& fields) { f.model.handleStatusForTest("transmit", fields); };
+    const auto interlock = [&](const Fields& fields) { FlexStatusTestPeer::status(f.model, "interlock", fields); };
+    const auto transmit = [&](const Fields& fields) { FlexStatusTestPeer::status(f.model, "transmit", fields); };
     const auto rx = [&] { interlock({{"state", "READY"}}); };
     const auto permitted = [&] { return media.permitsDispatch(TxCoordinator::monotonicMs()); };
     const Fields mic{{"state", "TRANSMITTING"}, {"source", "MIC"},
@@ -296,6 +296,31 @@ void hardwarePttBridge()
     check(!permitted(), "changing the TX target stops audio");
     key();
     check(permitted(), "new physical over permits the new digital target");
+    for (const Fields& delta : {Fields{{"tx_allowed", "0"}}, Fields{{"reason", "TX_INHIBIT"}},
+                                Fields{{"tx_client_handle", "0xabcdef12"}}}) {
+        interlock(delta);
+        check(!permitted(), "denial or foreign attribution stops hardware DAX immediately");
+        key();
+        check(permitted(), "a fresh local edge restores audio");
+    }
+    transmit({{"dax", "0"}});
+    check(!permitted(), "turning DAX off ends hardware audio");
+    transmit({{"dax", "1"}});
+    key();
+    check(permitted(), "hardware audio active before slice publication");
+    applyFlexSliceStatus(f.model, 1, {{"in_use", "1"}, {"client_handle", "0x12345678"},
+                                      {"tx", "1"}, {"mode", "DIGU"}, {"RF_frequency", "14.220000"}});
+    check(!permitted(), "a slice published with TX already set ends hardware audio");
+    applyFlexSliceStatus(f.model, 1, {{"tx", "0"}});
+    f.model.setPanTransmitInhibited("0x40000001", true, "RX only");
+    key();
+    check(permitted(), "inhibit on another pan allows hardware audio");
+    applyFlexSliceStatus(f.model, 0, {{"pan", "0x40000001"}});
+    check(!permitted(), "moving the TX slice onto an inhibited pan stops hardware audio");
+    f.model.setPanTransmitInhibited("0x40000001", false, {});
+    applyFlexSliceStatus(f.model, 0, {{"tx", "1"}});
+    key();
+    check(permitted(), "hardware audio active before rebinding");
     QObject replacement;
     f.model.bindDaxTxBridge(&replacement, receive);
     interlock(mic);
@@ -318,7 +343,7 @@ void softwarePttBridge()
     Fixture f;
     f.stream(true);
     applyFlexSliceStatus(f.model, 0, {{"mode", "DIGU"}});
-    f.model.handleStatusForTest("transmit", {{"dax", "1"}, {"ptt_mic_override", "1"}});
+    FlexStatusTestPeer::status(f.model, "transmit", {{"dax", "1"}, {"ptt_mic_override", "1"}});
     QObject endpoint;
     TxCoordinator::Context media;
     f.model.bindDaxTxBridge(&endpoint, [&](const TxCoordinator::Context& context) { media = context; });
@@ -346,13 +371,13 @@ void hardwarePttHandoff()
     Fixture f;
     f.stream(true);
     applyFlexSliceStatus(f.model, 0, {{"mode", "DIGU"}});
-    f.model.handleStatusForTest("transmit", {{"dax", "1"}, {"ptt_mic_override", "0"}});
+    FlexStatusTestPeer::status(f.model, "transmit", {{"dax", "1"}, {"ptt_mic_override", "0"}});
     QObject endpoint;
     TxCoordinator::Context media;
     f.model.bindDaxTxBridge(&endpoint, [&](const TxCoordinator::Context& context) { media = context; });
     const auto key = [&] {
-        f.model.handleStatusForTest("interlock", {{"state", "READY"}});
-        f.model.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}, {"source", "MIC"},
+        FlexStatusTestPeer::status(f.model, "interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(f.model, "interlock", {{"state", "TRANSMITTING"}, {"source", "MIC"},
             {"tx_allowed", "1"}, {"tx_client_handle", "0x12345678"}});
     };
     key();

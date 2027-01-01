@@ -190,7 +190,9 @@ On a FlexRadio, **MOX** uses the selected DAX TX stream when DAX is on. With DAX
 
 **If MOX works but the footswitch does not**, check [PTT Mic Override](./tx-controls.md#hardware-ptt-and-the-tx-source). On Flex firmware v4.3 and later, leave it off to send the selected DAX audio with a footswitch or mic PTT. With the override on, or on earlier firmware, hardware PTT selects the analog microphone.
 
-On macOS and Linux, AetherSDR starts feeding **AetherSDR TX** only when the radio confirms that this station is transmitting from hardware PTT alone, with DAX and the local stream already selected. If the source or stream changes during transmission, release PTT, verify the settings and key again.
+On macOS and Linux, AetherSDR starts feeding **AetherSDR TX** only when the radio confirms that this station is transmitting from hardware PTT alone, with DAX and the local stream already selected. Anything playing into **AetherSDR TX** can go on air while you hold PTT.
+
+Changing the PTT source, stream, TX slice, frequency, mode, TX antenna or XIT stops DAX audio even if the radio stays keyed. Starting tune, turning DAX off, loading a profile or moving to a transmit-inhibited pan also stops audio. Release PTT, verify the settings and key again.
 
 ### A DAX row is missing
 
