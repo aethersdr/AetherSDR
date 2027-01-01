@@ -1283,6 +1283,11 @@ add_test(NAME control_front_end_overload_test COMMAND control_front_end_overload
 add_executable(aetherd_receive_smoke EXCLUDE_FROM_ALL tools/aetherd_receive_smoke.cpp)
 target_link_libraries(aetherd_receive_smoke PRIVATE Qt6::Core Qt6::Network)
 
+# Optional read-only diagnostic for an existing same-user daemon.
+add_executable(aetherd_display_probe EXCLUDE_FROM_ALL tools/aetherd_display_probe.cpp)
+target_include_directories(aetherd_display_probe PRIVATE src)
+target_link_libraries(aetherd_display_probe PRIVATE aethercore Qt6::Core Qt6::Network)
+
 # Real factory wiring, with local=false: simulator metadata only, no sockets,
 # device scans, radio connections or third-party firmware stand-ins.
 add_executable(radio_discovery_source_test tests/radio_discovery_source_test.cpp)
