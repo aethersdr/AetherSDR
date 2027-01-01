@@ -1141,3 +1141,12 @@ LibriSpeech's train-clean-100. No recording is in AetherSDR.
              ICASSP 2015
   License:   CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
   Source:    https://www.openslr.org/12
+
+
+50. OpenHFTA — terrain analysis engine (ported code in-binary)
+-------------------------------------------------------------------------------
+The engine in src/core/terrain/TerrainAnalysis.cpp is a C++ port of OpenHFTA's
+terrain analysis core, with lossy-ground reflection and diffraction added.
+
+  License:   0BSD
+  Source:    https://github.com/RioDXGroup/openhfta

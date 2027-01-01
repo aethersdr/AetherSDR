@@ -9303,6 +9303,16 @@ target_include_directories(mqtt_antenna_alias_test PRIVATE src)
 target_link_libraries(mqtt_antenna_alias_test PRIVATE Qt6::Core)
 add_test(NAME mqtt_antenna_alias_test COMMAND mqtt_antenna_alias_test)
 
+# Terrain analysis: the engine against independent solutions, and .PRO reading.
+add_executable(terrain_analysis_test
+    tests/terrain_analysis_test.cpp
+    src/core/terrain/TerrainAnalysis.cpp
+    src/core/terrain/TerrainProfileFile.cpp
+)
+target_include_directories(terrain_analysis_test PRIVATE src)
+target_link_libraries(terrain_analysis_test PRIVATE Qt6::Core)
+add_test(NAME terrain_analysis_test COMMAND terrain_analysis_test)
+
 # Green Heron Everyware antenna switch. The protocol test is pure — verbatim
 # wire fixtures in, records out, no socket — which is why GreenHeronProtocol.cpp
 # has no I/O in it.

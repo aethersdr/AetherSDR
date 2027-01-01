@@ -1330,6 +1330,8 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
     src/core/TxLinearitySettings.cpp # owned config object, "TxLinearity" root key
+    src/core/terrain/TerrainAnalysis.cpp
+    src/core/terrain/TerrainProfileFile.cpp
     src/core/txlinearity/SpectrumWindow.cpp
     src/core/txlinearity/TxSpectrumAnalyzer.cpp
     src/core/txlinearity/ImdAnalyzer.cpp
