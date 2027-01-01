@@ -1,4 +1,5 @@
 #include "SettingsDatabase.h"
+#include "SqliteFile.h"
 
 #include <QDebug>
 #include <QFile>
@@ -125,6 +126,97 @@ bool hardenDatabaseFilePermissions(const QString& path, QString& error)
 }
 
 } // namespace
+
+SqliteFile::SqliteFile(const QString& path, Mode mode)
+{
+    const int flags =
+        SQLITE_OPEN_READWRITE | (mode == Mode::CreateIfMissing ? SQLITE_OPEN_CREATE : 0);
+    if (sqlite3_open_v2(path.toUtf8().constData(), &m_db, flags, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(m_db, kBusyTimeoutMs);
+    }
+}
+
+SqliteFile::~SqliteFile()
+{
+    sqlite3_close(m_db);
+}
+
+bool SqliteFile::isOpen() const
+{
+    return sqlite3_errcode(m_db) == SQLITE_OK;
+}
+
+bool SqliteFile::exec(const char* sql)
+{
+    return sqlite3_exec(m_db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+}
+
+int SqliteFile::version()
+{
+    SqliteStatement statement(*this, "PRAGMA user_version");
+    return statement.step() == SqliteStatement::Step::Row ? static_cast<int>(statement.number(0))
+                                                          : -1;
+}
+
+QString SqliteFile::error() const
+{
+    return QString::fromUtf8(sqlite3_errmsg(m_db));
+}
+
+bool SqliteFile::isDamaged() const
+{
+    const int code = sqlite3_errcode(m_db);
+    return code == SQLITE_CORRUPT || code == SQLITE_NOTADB || code == SQLITE_ERROR;
+}
+
+SqliteStatement::SqliteStatement(SqliteFile& file, const char* sql)
+{
+    sqlite3_prepare_v2(file.m_db, sql, -1, &m_stmt, nullptr);
+}
+
+SqliteStatement::~SqliteStatement()
+{
+    sqlite3_finalize(m_stmt);
+}
+
+void SqliteStatement::bind(int index, qint64 value)
+{
+    sqlite3_bind_int64(m_stmt, index, value);
+}
+
+void SqliteStatement::bind(int index, const QString& text)
+{
+    bindText(m_stmt, index, text);
+}
+
+SqliteStatement::Step SqliteStatement::step()
+{
+    const int result = sqlite3_step(m_stmt);
+    return result == SQLITE_ROW ? Step::Row : result == SQLITE_DONE ? Step::Done : Step::Failed;
+}
+
+bool SqliteStatement::run()
+{
+    const bool done = step() == Step::Done;
+    sqlite3_reset(m_stmt);
+    sqlite3_clear_bindings(m_stmt);
+    return done;
+}
+
+qint64 SqliteStatement::number(int column) const
+{
+    return sqlite3_column_int64(m_stmt, column);
+}
+
+bool SqliteStatement::isNull(int column) const
+{
+    return sqlite3_column_type(m_stmt, column) == SQLITE_NULL;
+}
+
+QString SqliteStatement::text(int column) const
+{
+    return columnText(m_stmt, column);
+}
 
 SettingsDatabase::SettingsDatabase() = default;
 

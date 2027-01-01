@@ -43,6 +43,25 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.accessory.key.meffa.standby.foreground", QString("#008040"));
     m_tokens.insert("color.accessory.key.standby.background", QString("#5a3a0a"));
     m_tokens.insert("color.accessory.key.standby.foreground", QString("#ffb84d"));
+    m_tokens.insert("color.appletHeader.bloom", QString("#00000000"));
+    m_tokens.insert("color.appletHeader.bottomLine", QString("#ff0a1a28"));
+    m_tokens.insert("color.appletHeader.gradientBottom", QString("#1e2e3e"));
+    m_tokens.insert("color.appletHeader.gradientMid", QString("#384e68"));
+    m_tokens.insert("color.appletHeader.gradientTop", QString("#5a7494"));
+    m_tokens.insert("color.appletHeader.grip", QString("#8ea8c0"));
+    m_tokens.insert("color.appletHeader.gripHover", QString("#e0ecf4"));
+    m_tokens.insert("color.appletHeader.hoverBottom", QString("#233446"));
+    m_tokens.insert("color.appletHeader.hoverMid", QString("#3f5773"));
+    m_tokens.insert("color.appletHeader.hoverTop", QString("#627d9e"));
+    m_tokens.insert("color.appletHeader.icon", QString("#c8d8e8"));
+    m_tokens.insert("color.appletHeader.iconHover", QString("#ffffff"));
+    m_tokens.insert("color.appletHeader.iconHoverBg", QString("#1cffffff"));
+    m_tokens.insert("color.appletHeader.pinChecked", QString("#ffd166"));
+    m_tokens.insert("color.appletHeader.title", QString("#e0ecf4"));
+    m_tokens.insert("color.appletHeader.titleHover", QString("#ffffff"));
+    m_tokens.insert("color.appletHeader.topLineEnd", QString("#00000000"));
+    m_tokens.insert("color.appletHeader.topLineMid", QString("#00000000"));
+    m_tokens.insert("color.appletHeader.topLineStart", QString("#00000000"));
     m_tokens.insert("color.background.0", QString("#0f0f1a"));
     m_tokens.insert("color.background.1", QString("#1a2a3a"));
     m_tokens.insert("color.background.2", QString("#304050"));
@@ -60,11 +79,25 @@ void ThemeManager::seedGeneratedDefaults()
         ThemeGradient g;
         g.type = ThemeGradient::Linear;
         g.angle = 100.0;
+        g.stops.append({0.0, QColor("#1f7cff")});
+        g.stops.append({0.55, QColor("#4dbbff")});
+        g.stops.append({1.0, QColor("#8ef2ff")});
+        m_tokens.insert("color.brand.causticGradient", QVariant::fromValue(g));
+    }
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 100.0;
         g.stops.append({0.0, QColor("#3aa7ff")});
         g.stops.append({0.42, QColor("#5de3ff")});
         g.stops.append({1.0, QColor("#8ef7e6")});
         m_tokens.insert("color.brand.gradient", QVariant::fromValue(g));
     }
+    m_tokens.insert("color.brand.peakGlow", QString("#88a8ebff"));
+    m_tokens.insert("color.brand.sdrGlow", QString("#8c2a91ff"));
+    m_tokens.insert("color.brand.waveGlow", QString("#992684ff"));
+    m_tokens.insert("color.brand.wavePrimary", QString("#f2f9ff"));
+    m_tokens.insert("color.brand.waveSecondary", QString("#2684ff"));
     m_tokens.insert("color.brand.wordmark", QString("#eaf2fb"));
     m_tokens.insert("color.button.background.disabled", QString("#203040"));
     m_tokens.insert("color.button.border.disabled", QString("#304050"));
@@ -125,6 +158,21 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.log.warning", QString("#f0a35e"));
     m_tokens.insert("color.map.darkBackground", QString("#18212b"));
     m_tokens.insert("color.map.darkDetail", QString("#c8d8e8"));
+    m_tokens.insert("color.map.forecast.destination", QString("#f6f23c"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 90.0;
+        g.stops.append({0.0, QColor("#800a1224")});
+        g.stops.append({0.05, QColor("#90102254")});
+        g.stops.append({0.17, QColor("#b41652be")});
+        g.stops.append({0.33, QColor("#cc16a0f0")});
+        g.stops.append({0.53, QColor("#d01ed6cd")});
+        g.stops.append({0.73, QColor("#d046e06e")});
+        g.stops.append({1.0, QColor("#e0f6f23c")});
+        m_tokens.insert("color.map.forecast.ramp", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.map.forecast.route", QString("#ffffff"));
     m_tokens.insert("color.map.snr.faint", QString("#e5484d"));
     m_tokens.insert("color.map.snr.fair", QString("#e8c81a"));
     m_tokens.insert("color.map.snr.good", QString("#8fcf2a"));
@@ -144,6 +192,7 @@ void ThemeManager::seedGeneratedDefaults()
     }
     m_tokens.insert("color.meter.crst", QString("#ff4d4d"));
     m_tokens.insert("color.meter.gainReduction", QString("#f2c14e"));
+    m_tokens.insert("color.meter.gainReductionText", QString("#f2c14e"));
     m_tokens.insert("color.meter.multiscale.caution", QString("#e8d23a"));
     m_tokens.insert("color.meter.multiscale.good", QString("#35c46a"));
     m_tokens.insert("color.meter.multiscale.ink", QString("#f2f2ee"));
@@ -215,6 +264,16 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.spectrum.zoomButton.disabled.background", QString("#5a0f0f1a"));
     m_tokens.insert("color.spectrum.zoomButton.disabled.border", QString("#5a304050"));
     m_tokens.insert("color.spectrum.zoomButton.disabled.text", QString("#8c90a0b0"));
+    m_tokens.insert("color.statusbar.causticEdge", QString("#ff3aa8ff"));
+    m_tokens.insert("color.statusbar.causticEdgePeak", QString("#ffd7f5ff"));
+    m_tokens.insert("color.statusbar.causticEdgeTx", QString("#ffff5f37"));
+    m_tokens.insert("color.statusbar.causticEdgeTxPeak", QString("#ffffdcbe"));
+    m_tokens.insert("color.statusbar.gradientBottom", QString("#040a16"));
+    m_tokens.insert("color.statusbar.gradientTop", QString("#081325"));
+    m_tokens.insert("color.statusbar.horizonCore", QString("#38c3f0ff"));
+    m_tokens.insert("color.statusbar.horizonOuter", QString("#201e84ff"));
+    m_tokens.insert("color.statusbar.horizonTxCore", QString("#45ffb98c"));
+    m_tokens.insert("color.statusbar.horizonTxOuter", QString("#28ff4e2a"));
     m_tokens.insert("color.terminal.ansi.0", QString("#0b1320"));
     m_tokens.insert("color.terminal.ansi.1", QString("#cc444b"));
     m_tokens.insert("color.terminal.ansi.10", QString("#55e88a"));
@@ -250,6 +309,9 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.titlebar.applet.link.offline", QString("#ff8080"));
     m_tokens.insert("color.titlebar.applet.link.relayed", QString("#ffb84d"));
     m_tokens.insert("color.titlebar.background", QString("#eb0d1624"));
+    m_tokens.insert("color.titlebar.bloomBrand", QString("#3d1c7aff"));
+    m_tokens.insert("color.titlebar.bloomTab", QString("#362b88ff"));
+    m_tokens.insert("color.titlebar.bloomTx", QString("#40ff4c2a"));
     m_tokens.insert("color.titlebar.border", QString("#2978bee6"));
     m_tokens.insert("color.titlebar.caption.close.glyph", QString("#ffffff"));
     m_tokens.insert("color.titlebar.caption.close.hover", QString("#c42b1c"));
@@ -261,6 +323,12 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.titlebar.caption.semantic.inactive", QString("#565a60"));
     m_tokens.insert("color.titlebar.caption.semantic.maximize", QString("#28c840"));
     m_tokens.insert("color.titlebar.caption.semantic.minimize", QString("#febc2e"));
+    m_tokens.insert("color.titlebar.causticEdge", QString("#ff2d8cff"));
+    m_tokens.insert("color.titlebar.causticEdgePeak", QString("#ffd4ecff"));
+    m_tokens.insert("color.titlebar.causticEdgeTx", QString("#ffff6941"));
+    m_tokens.insert("color.titlebar.causticEdgeTxPeak", QString("#ffffe1c8"));
+    m_tokens.insert("color.titlebar.gradientBottom", QString("#091426"));
+    m_tokens.insert("color.titlebar.gradientTop", QString("#050c1b"));
     m_tokens.insert("color.titlebar.menu.background", QString("#eb0f0f1a"));
     m_tokens.insert("color.titlebar.otherTx.background", QString("#ffffff"));
     m_tokens.insert("color.titlebar.status.available", QString("#506070"));
@@ -268,7 +336,18 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.titlebar.status.inUse", QString("#ffb84d"));
     m_tokens.insert("color.titlebar.tab.active.background", QString("#1a00b4d8"));
     m_tokens.insert("color.titlebar.tab.active.border", QString("#7300b4d8"));
+    m_tokens.insert("color.titlebar.tab.active.bottom", QString("#4a0b2148"));
+    m_tokens.insert("color.titlebar.tab.active.innerGlow", QString("#523d9cff"));
+    m_tokens.insert("color.titlebar.tab.active.rimEnd", QString("#5c4da3ff"));
+    m_tokens.insert("color.titlebar.tab.active.rimMid", QString("#592b88ff"));
+    m_tokens.insert("color.titlebar.tab.active.rimStart", QString("#66b8dcff"));
+    m_tokens.insert("color.titlebar.tab.active.top", QString("#292682ff"));
+    m_tokens.insert("color.titlebar.tab.active.topGlint", QString("#80cce6ff"));
     m_tokens.insert("color.titlebar.tab.hover", QString("#12ffffff"));
+    m_tokens.insert("color.titlebar.waveCore", QString("#ffc8e6ff"));
+    m_tokens.insert("color.titlebar.waveHalo", QString("#ff2684ff"));
+    m_tokens.insert("color.titlebar.waveTxCore", QString("#ffffc39b"));
+    m_tokens.insert("color.titlebar.waveTxHalo", QString("#ffff5630"));
     m_tokens.insert("color.toggle.accent.background.checked", QString("#0070c0"));
     m_tokens.insert("color.toggle.accent.border.checked", QString("#00b4d8"));
     m_tokens.insert("color.toggle.accent.foreground.checked", QString("#00b4d8"));
@@ -294,6 +373,104 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.tx.mox.border.hover", QString("#e09030"));
     m_tokens.insert("color.tx.mox.text", QString("#f0c890"));
     m_tokens.insert("color.tx.mox.text.hover", QString("#ffd8a0"));
+    m_tokens.insert("color.vfoFlag.chromeHigh", QString("#f4faff"));
+    m_tokens.insert("color.vfoFlag.chromeHorizon", QString("#0a1220"));
+    m_tokens.insert("color.vfoFlag.chromeLow", QString("#3c516d"));
+    m_tokens.insert("color.vfoFlag.chromeMid", QString("#9db6d2"));
+    m_tokens.insert("color.vfoFlag.digitBottom", QString("#d8ecff"));
+    m_tokens.insert("color.vfoFlag.digitGhost", QString("#148fc4ff"));
+    m_tokens.insert("color.vfoFlag.digitMid", QString("#a9d2ff"));
+    m_tokens.insert("color.vfoFlag.digitTop", QString("#ffffff"));
+    m_tokens.insert("color.vfoFlag.glassBottom", QString("#e6040914"));
+    m_tokens.insert("color.vfoFlag.glassMid", QString("#dc0c1930"));
+    m_tokens.insert("color.vfoFlag.glassTop", QString("#d4203656"));
+    m_tokens.insert("color.vfoFlag.glint", QString("#ffffff"));
+    m_tokens.insert("color.vfoFlag.ink", QString("#d8ecff"));
+    m_tokens.insert("color.vfoFlag.inkDim", QString("#a3b8d1"));
+    m_tokens.insert("color.vfoFlag.inkHot", QString("#ffffff"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#3e96beeb")});
+        g.stops.append({0.49, QColor("#225a82b4")});
+        g.stops.append({0.5, QColor("#3c142848")});
+        g.stops.append({1.0, QColor("#3e3c6eaf")});
+        m_tokens.insert("color.vfoFlag.key", QVariant::fromValue(g));
+    }
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#8a5e10")});
+        g.stops.append({0.49, QColor("#684400")});
+        g.stops.append({0.5, QColor("#533500")});
+        g.stops.append({1.0, QColor("#744c00")});
+        m_tokens.insert("color.vfoFlag.keyAmber", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyAmberEdge", QString("#ffc850"));
+    m_tokens.insert("color.vfoFlag.keyAmberInk", QString("#ffd970"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#3f8cf0")});
+        g.stops.append({0.49, QColor("#1f66cc")});
+        g.stops.append({0.5, QColor("#1552ac")});
+        g.stops.append({1.0, QColor("#2470d8")});
+        m_tokens.insert("color.vfoFlag.keyBlue", QVariant::fromValue(g));
+    }
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#2f9a58")});
+        g.stops.append({0.49, QColor("#1b7440")});
+        g.stops.append({0.5, QColor("#125c30")});
+        g.stops.append({1.0, QColor("#1f8048")});
+        m_tokens.insert("color.vfoFlag.keyGreen", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyGreenEdge", QString("#8ff0b4"));
+    m_tokens.insert("color.vfoFlag.keyHover", QString("#4696beeb"));
+    m_tokens.insert("color.vfoFlag.keyOff", QString("#168cb4e1"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#a83434")});
+        g.stops.append({0.49, QColor("#7c1c1c")});
+        g.stops.append({0.5, QColor("#641212")});
+        g.stops.append({1.0, QColor("#8a2020")});
+        m_tokens.insert("color.vfoFlag.keyRed", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.keyRedEdge", QString("#ff9a8a"));
+    m_tokens.insert("color.vfoFlag.light", QString("#2b88ff"));
+    m_tokens.insert("color.vfoFlag.lightHot", QString("#cce6ff"));
+    m_tokens.insert("color.vfoFlag.line", QString("#5f9db6d2"));
+    m_tokens.insert("color.vfoFlag.lineDim", QString("#289db6d2"));
+    m_tokens.insert("color.vfoFlag.over", QString("#ff5463"));
+    {
+        ThemeGradient g;
+        g.type = ThemeGradient::Linear;
+        g.angle = 180.0;
+        g.stops.append({0.0, QColor("#e6243a5c")});
+        g.stops.append({0.49, QColor("#e6122038")});
+        g.stops.append({0.5, QColor("#eb0a1526")});
+        g.stops.append({1.0, QColor("#eb101f38")});
+        m_tokens.insert("color.vfoFlag.pill", QVariant::fromValue(g));
+    }
+    m_tokens.insert("color.vfoFlag.rxAntenna", QString("#8cc4ff"));
+    m_tokens.insert("color.vfoFlag.shade", QString("#000000"));
+    m_tokens.insert("color.vfoFlag.tabLine", QString("#3d9cff"));
+    m_tokens.insert("color.vfoFlag.tabOnInk", QString("#6fe39a"));
+    m_tokens.insert("color.vfoFlag.tabOnLine", QString("#35c46a"));
+    m_tokens.insert("color.vfoFlag.tx", QString("#ff3a28"));
+    m_tokens.insert("color.vfoFlag.txAntenna", QString("#ff8a7a"));
+    m_tokens.insert("color.vfoFlag.txGem", QString("#cc1010"));
+    m_tokens.insert("color.vfoFlag.txGemHot", QString("#ff2a1c"));
+    m_tokens.insert("color.vfoFlag.txHot", QString("#ffd2b8"));
+    m_tokens.insert("color.vfoFlag.wellBottom", QString("#081428"));
+    m_tokens.insert("color.vfoFlag.wellTop", QString("#01040a"));
     {
         ThemeGradient g;
         g.type = ThemeGradient::Linear;
@@ -434,6 +611,7 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("sizing.panel.cornerRadius", 4);
     m_tokens.insert("sizing.panel.padding", 4);
     m_tokens.insert("sizing.panel.spacing", 4);
+    m_tokens.insert("style.chrome", QString("2026"));
 
     // scope: applet/comp
     seedScopedToken(QStringLiteral("applet/comp"), "color.knob.foreground", QString("#ffb84d"));

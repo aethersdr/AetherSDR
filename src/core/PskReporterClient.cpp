@@ -697,6 +697,17 @@ void PskReporterClient::handleParsedHttpSnapshot(
     emit spotsUpdated();
 }
 
+QStringList PskReporterClient::mqttTopics(const QString& callsign)
+{
+    // The feed writes the slash of a call such as Q0AAA/P as a dot in its
+    // topics; the messages keep the slash. "+" and "#" would match other calls.
+    QString level = callsign;
+    level.replace(u'/', u'.');
+    level.remove(u'+').remove(u'#');
+    return {QStringLiteral("pskr/filter/v2/+/+/%1/#").arg(level),
+            QStringLiteral("pskr/filter/v2/+/+/+/%1/#").arg(level)};
+}
+
 void PskReporterClient::startMqtt()
 {
 #ifdef HAVE_MQTT
@@ -744,10 +755,7 @@ void PskReporterClient::startMqtt()
     if (m_httpPollingEnabled) {
         poll();
     }
-    m_mqtt->setSubscriptions({
-        QStringLiteral("pskr/filter/v2/+/+/%1/#").arg(m_callsign),
-        QStringLiteral("pskr/filter/v2/+/+/+/%1/#").arg(m_callsign)
-    });
+    m_mqtt->setSubscriptions(mqttTopics(m_callsign));
     m_mqtt->connectToBroker(QString::fromLatin1(kMqttHost), kMqttPort,
                             {}, {}, /*useTls=*/false);
     m_mqttMsgWindow = 0;
@@ -810,6 +818,7 @@ void PskReporterClient::handleMqttMessage(const QString& topic,
     ++m_mqttMsgTotal;
     ++m_mqttMsgWindow;
     m_mqttLastMsgEpoch = QDateTime::currentSecsSinceEpoch();
+    emit liveSpotReceived(spot);
     appendSpot(spot);
     pruneOldSpots();
     emit spotsUpdated();
@@ -893,6 +902,9 @@ QString PskReporterClient::cacheFilePath(QueryScope scope,
 
 void PskReporterClient::loadCache()
 {
+    if (!m_cacheEnabled) {
+        return;
+    }
     const QString scopedPath = cacheFilePath();
     QFile f(scopedPath);
     bool legacyCache = false;
@@ -983,6 +995,9 @@ void PskReporterClient::restoreCachedMonitors(
 
 void PskReporterClient::saveCache()
 {
+    if (!m_cacheEnabled) {
+        return;
+    }
     saveCacheSnapshot(m_scope, m_callsign, m_spots, m_monitors);
     m_cacheDirty = false;
 }

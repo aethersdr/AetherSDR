@@ -199,6 +199,7 @@ bool RADEV2Engine::start() {
     m_txOut24k.clear();
     m_synced = false;
     m_snrDb  = 0.0f;
+    m_tuneHint = 0;
     m_textStaleAfterTx = false;
     m_stats  = Stats{};
 
@@ -241,6 +242,7 @@ void RADEV2Engine::stop() {
     m_tailQueued = false;
     m_tailDone = false;
     m_synced = false;
+    setTuneHint(0);
     // Catches an RX-only session, which never reaches the end-of-over path.
     RADE_V2_TAP_RX_FLUSH();
 
@@ -251,6 +253,14 @@ bool  RADEV2Engine::isAvailable() { return true; }
 bool  RADEV2Engine::isActive() const { return m_rade != nullptr; }
 bool  RADEV2Engine::isSynced() const { return m_synced; }
 float RADEV2Engine::snrDb() const    { return m_snrDb; }
+int   RADEV2Engine::tuneHint() const { return m_tuneHint.load(); }
+
+void RADEV2Engine::setTuneHint(int direction) {
+    const int clamped = std::clamp(direction, -1, 1);
+    if (m_tuneHint.exchange(clamped) != clamped) {
+        emit tuneHintChanged(clamped);
+    }
+}
 
 RADEV2Engine::Stats RADEV2Engine::stats() const { return m_stats; }
 
@@ -427,6 +437,9 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
         }
         emit freqOffsetChanged(float(rade_freq_offset(m_rade)));
     }
+    // rade_mistune() reports +1 (signal too high) / -1 (too low) while idle and
+    // vetoed for ~31..94 Hz offset; force 0 when synced or transmitting.
+    setTuneHint((synced || m_txActive) ? 0 : rade_mistune(m_rade));
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -439,6 +452,7 @@ void RADEV2Engine::beginTx(quint64 over) {
 
     m_txActive   = true;
     m_textStaleAfterTx = true;
+    setTuneHint(0);
     m_tailQueued = false;
     m_tailDone   = false;
     m_txStarted  = false;
@@ -886,6 +900,8 @@ bool  RADEV2Engine::isAvailable() { return false; }
 bool  RADEV2Engine::isActive() const { return false; }
 bool  RADEV2Engine::isSynced() const { return false; }
 float RADEV2Engine::snrDb() const    { return 0.0f; }
+int   RADEV2Engine::tuneHint() const { return 0; }
+void  RADEV2Engine::setTuneHint(int) {}
 RADEV2Engine::Stats RADEV2Engine::stats() const { return m_stats; }
 int   RADEV2Engine::queuedTxSamples() const { return 0; }
 QString RADEV2Engine::versionString() { return {}; }

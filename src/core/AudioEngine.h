@@ -15,7 +15,7 @@
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QUdpSocket>
+#include <QHostAddress>
 #include <QTimer>
 #include <QVector>
 #include "NnrControls.h"
@@ -38,7 +38,7 @@
 #include "TxMicChannelNormalizer.h"
 #include "TxCaptureHealthTracker.h"
 #include "SpectralNR.h"
-#include "OpusTxPacer.h"
+#include "core/backends/TxAudioOutput.h"
 
 class QMediaDevices;
 class QThread;
@@ -70,7 +70,11 @@ class ClientGate;
 class ClientTube;
 class ClientPudu;
 class ClientPuduMonitor;
+class ClientClarity;
+struct ClarityLive;
 class ClientReverb;
+class ClientCfc;
+class ClientMultiband;
 class ClientFinalLimiter;
 class ClientTxTestTone;
 class RxClientEffects;
@@ -89,8 +93,8 @@ class SpeakerFrameQueue;
 // RX: typed producer PCM reaches feedPcmFrame() at its declared 24/48 kHz rate
 // (legacy byte input and Kiwi routes are 24 kHz); per-source processing precedes
 // stereo-preserving conversion to the sink. See docs/audio-engine-rate-domains.md.
-// TX: captures via QAudioSource and sends VITA-49 ExtDataWithStream packets
-// (PCC 0x03E3, float32 stereo big-endian) over UDP.
+// TX: capture and DSP stay on the audio thread. The session's output owns
+// radio packetization and pacing. Host modulators consume processed PCM.
 
 class AudioEngine : public QObject {
     Q_OBJECT
@@ -136,7 +140,7 @@ public:
     Q_INVOKABLE bool startQuindarLocalSink();
     Q_INVOKABLE void stopQuindarLocalSink();
 
-    // TX (microphone) – capture audio and send VITA-49 packets to radio
+    // TX (microphone) – capture audio for the active backend
     Q_INVOKABLE bool startTxStream(const QHostAddress& radioAddress, quint16 radioPort);
 
     // Host-modulating backend (HL2): run the TX audio chain even though no Flex
@@ -154,16 +158,9 @@ public:
 
     Q_INVOKABLE void stopTxStream();
 
-    // Set the DAX TX stream ID (from radio's response to "stream create type=dax_tx")
-    void setTxStreamId(quint32 id) { m_txStreamId.store(id); }
+    void setTxAudioSession(const AetherSDR::TxAudioSession& session);
     void setDaxTxAudioRoute(quint32 streamId, const AetherSDR::DaxTxAudioPermit& permit);
     quint32 txStreamId() const { return m_txStreamId; }
-    // Set the remote audio TX stream ID (for voice TX and VOX monitoring)
-    void setRemoteTxStreamId(quint32 id) { m_remoteTxStreamId = id; }
-    quint32 remoteTxStreamId() const { return m_remoteTxStreamId; }
-    // True when either TX stream (dax_tx or remote_audio_tx) is assigned —
-    // mic capture should run if any TX route to the radio exists.
-    bool hasAnyTxStream() const { return m_txStreamId != 0 || m_remoteTxStreamId != 0; }
 
     float rxVolume() const  { return m_rxVolume.load(); }
     void  setRxVolume(float v);
@@ -321,15 +318,12 @@ public:
     void setPcMicGain(int level);
     int pcMicGain() const;
 
-    // Opus TX encoding for SmartLink compressed audio
-    void setOpusTxEnabled(bool on) { m_opusTxEnabled.store(on); }
-    bool isOpusTxEnabled() const { return m_opusTxEnabled.load(); }
 
     // RADE digital voice mode
     void setRadeMode(bool on);
     bool isRadeMode() const { return m_radeMode; }
 
-    // Sends RADE modem output (float32 PCM) as VITA-49 packets via m_txSocket
+    // Deliver RADE modem output (float32 PCM) to the active stream
     void sendModemTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
     // Queue behind the last modem block. The token crosses the radio seam so a
     // finite-stream backend can drain conversion state before PTT is released.
@@ -354,7 +348,9 @@ public:
     QJsonObject daxTxFeedDiagnostics() const;
     // TciServer hands over its worker's counters so one read covers both layers.
     void setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters> counters);
-    void setTransmitting(bool tx);
+    // `byVox`: the voice itself keyed the radio, so the words before the key-down
+    // belong to the over.
+    void setTransmitting(bool tx, bool byVox = false);
     // Silences the mic ahead of the TX chain while still keyed (TX off delay
     // past its audio window). Quindar is generated later, so it still airs.
     void setTxMicHeld(bool held) { m_txMicHeld.store(held, std::memory_order_release); }
@@ -520,6 +516,65 @@ public:
     // Client-side TX reverb — Freeverb-based room/hall effect, final
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
+    ClientCfc* clientCfcTx() { return m_clientCfcTx.get(); }
+    ClientMultiband* clientMultibandTx() { return m_clientMultibandTx.get(); }
+
+    // AetherTX's AetherVoice stage (ClientClarity), after the chain and ahead
+    // of Final Output. The UI goes through these, not the stage's own header.
+    ClientClarity* clientClarityTx() { return m_clientClarityTx.get(); }
+    // The operator's switch, kept while the stage cannot run. Setters save.
+    bool clientClarityTxEnabled() const;
+    void setClientClarityTxEnabled(bool on);
+    int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
+    void setClientClarityTxPercent(int percent);
+    // How far down it sends (ClientClarity::Mode). Each mode has its own percent.
+    enum class VoiceMode { Contest, Dx, RagChew };
+    VoiceMode clientClarityTxMode() const;
+    void setClientClarityTxMode(VoiceMode mode);
+    struct AudioBand {
+        int lowHz{0};
+        int highHz{0};
+        bool operator==(const AudioBand&) const = default;
+    };
+    // The band it sends; 0, 0 while it cannot run.
+    AudioBand clientClarityTxBand() const;
+    // The radio's transmit filter in audio Hz (0, 0: unknown), and whether the
+    // stage can send all of it. While it cannot, it stays out of the audio
+    // rather than narrow it. Any change emits clientClarityStateChanged().
+    void setTxAudioPassband(int lowHz, int highHz);
+    AudioBand txAudioPassband() const;
+    bool clientClarityTxCoversPassband() const;
+    // Its delay while it runs, in ms; 0 while it cannot.
+    double clientClarityTxDelayMs() const;
+    // What the CFC and AetherVoice still hold when the operator stops talking:
+    // the delays of those that run, summed, in whole 10 ms, while microphone
+    // audio is going through them; otherwise 0 (off, standing by, held by the
+    // radio, RADE, DAX, no voice mode, no capture).
+    int txVoiceTailMs() const;
+    // The hold that a delay of `frames48` at 48 kHz asks for.
+    static int voiceTailMsFor(int frames48);
+    // Whether the transmit slice is in a voice mode
+    // (TxVoiceProcessor::setVoiceMode). Any thread.
+    void setTxVoiceMode(bool voice);
+    bool txVoiceMode() const;
+    // Would it run on microphone audio, before any radio hold?
+    bool clientClarityTxRuns() const;
+    // Is it running, and so the one phase rotator? No while the radio holds one
+    // of its functions for the rest of an over: the Compressor's runs then.
+    bool clientClarityTxHoldsPhase() const;
+    // What the stage is doing right now, for its page. False when there was no
+    // whole reading to be had; ask again next frame.
+    bool clientClarityTxLive(ClarityLive& live) const;
+    // The SSB envelope's highest point since the last call, in dB against the
+    // stage's ceiling. One caller: its page.
+    float takeClientClarityTxEnvelopeDb();
+    enum class ClarityData { Ready, Missing, Unusable };
+    ClarityData clientClarityTxData() const { return m_clientClarityData; }
+    // Loads the stage's data file; not on the audio thread. A failure is
+    // logged, leaves the stage out of the audio and shows in
+    // clientClarityTxData().
+    ClarityData loadClientClarityData(const QString& path = QString::fromLatin1(kClientClarityData));
+    static constexpr const char* kClientClarityData = ":/clarity/tx-clarity.bin";
 
     // Final brickwall limiter — sits at the very tail of the TX audio
     // path, after every user-configurable chain stage AND after PC mic
@@ -579,6 +634,8 @@ public:
         Tube   = 5,
         Enh    = 6,   // PUDU slot
         Reverb = 7,
+        Cfc    = 8,   // WDSP CFC (RFC #4836)
+        Multiband = 9,  // four-band compressor (RFC #4836)
     };
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
@@ -676,6 +733,9 @@ public:
     TxChainOrder txChainOrder() const;
 
     void loadClientCompSettings();
+    // Settings from before the Compressor's switch covered its Drive, Phase and
+    // limiter keep their sound, once (ClientCompOffState.h).
+    void migrateClientCompOffState();
     void loadClientCompRxSettings();
     void saveClientCompRxSettings() const;
     void saveClientCompSettings() const;
@@ -709,6 +769,18 @@ public:
     // floating editor) can refresh from a single notification path
     // instead of polling on a timer.
     void saveClientReverbSettings();
+    // The AetherVoice stage, one nested-JSON key (ClientClarityJson). Save
+    // emits clientClarityStateChanged().
+    void loadClientClaritySettings();
+    void saveClientClaritySettings();
+    // Client-side TX CFC, one nested-JSON key (ClientCfcJson). Save emits
+    // clientCfcStateChanged().
+    void loadClientCfcSettings();
+    void saveClientCfcSettings();
+    // Client-side TX Multiband, one nested-JSON key (ClientMultibandJson);
+    // solo is never stored. Save emits clientMultibandStateChanged().
+    void loadClientMultibandSettings();
+    void saveClientMultibandSettings();
     void loadClientFinalLimiterSettings();
     void saveClientFinalLimiterSettings() const;
     // Aetherial Tube Pre-Amp TX state — nested-JSON shape under one key
@@ -924,8 +996,6 @@ signals:
     // recorder opens its TX gate for CW the same way moxChanged does for voice.
     // Ownership-correct: driven by our local keyer, not any-owner interlock.
     void cwRecordingActiveChanged(bool active);
-    void txPacketReady(const QByteArray& vitaPacket, const AetherSDR::TxCoordinator::Context& context,
-                       const AetherSDR::DaxTxAudioPermit& ownership = {});
     // Sidetone-tapped audio for the TX-side CW decoder (#2417).  Emitted
     // from the audio thread; receivers should connect via Qt::AutoConnection
     // (which becomes queued across threads) so feedAudio() lands on the
@@ -1001,6 +1071,12 @@ signals:
     // changes — UI surfaces (strip panel + docked applet) listen and
     // refresh from a single notification path instead of polling.
     void clientReverbStateChanged();
+    // The AetherVoice stage's settings, voice mode or data changed.
+    void clientClarityStateChanged();
+    // Fired by saveClientCfcSettings(): the CFC panel and applet refresh.
+    void clientCfcStateChanged();
+    // Fired by saveClientMultibandSettings(), likewise.
+    void clientMultibandStateChanged();
 
 private slots:
     void onTxAudioReady();
@@ -1082,9 +1158,9 @@ private:
     QAudioFormat makeFormat() const;
     float computeRMS(const QByteArray& pcm) const;
     QByteArray applyBoost(const QByteArray& pcm, float gain) const;
-    QByteArray buildVitaTxPacket(const float* samples, int numStereoSamples);
-    void emitDaxTxPacket(const QByteArray& packet, const TxCoordinator::Context& context);
-    void sendVoiceTxPacket(const QByteArray& pcmData, quint32 streamId, const TxCoordinator::Context& context);
+    void deliverDaxAudio(const QByteArray& pcm, TxAudioOutput::Format format, TxAudioSource source,
+                         const TxCoordinator::Context& context);
+    void deliverMicrophoneAudio(const QByteArray& pcm, const TxCoordinator::Context& context);
     void emitScopeFromFloat32Stereo(const QByteArray& pcm, int sampleRate, bool tx);
     void emitScopeFromInt16Stereo(const QByteArray& pcm, int sampleRate, bool tx);
     void emitTxPostChainScopeFromInt16Stereo(const QByteArray& pcm, int sampleRate);
@@ -1267,7 +1343,13 @@ private:
     std::unique_ptr<QuindarLocalSink>            m_quindarLocalSink;
 
     // TX
-    QUdpSocket    m_txSocket;
+    TxAudioSession m_txAudioSession;
+    // Audio thread only. The GUI observes the same routes on RadioModel.
+    bool hasAnyTxStream() const
+    {
+        return m_txStreamId != 0 || (m_txAudioSession.output && m_txAudioSession.microphone.current());
+    }
+    TxPacingStats m_retiredPacing;
     QAudioSource* m_audioSource{nullptr};
     QPointer<QIODevice> m_micDevice;
 #ifdef Q_OS_MACOS
@@ -1278,16 +1360,10 @@ private:
     quint16       m_txPort{0};
     std::atomic<quint32> m_txStreamId{0};  // confirmed DAX TX route
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};
-    quint32       m_remoteTxStreamId{0};  // remote_audio_tx (voice/VOX)
     // Host-modulating backend (HL2): no Flex stream id will ever be assigned,
     // so the TX gate keys off this instead. setHostModulation() is the single
     // write path.
     bool          m_hostModulation{false};
-    quint8        m_txPacketCount{0};    // 4-bit, mod 16
-    QByteArray    m_txAccumulator;       // accumulate PCM until 128 stereo pairs
-    QByteArray    m_voxAccumulator;     // accumulate PCM for VOX/met_in_rx stream
-    QByteArray    m_txFloatAccumulator;  // accumulate float32 PCM for RADE modem TX
-    QByteArray    m_daxPreTxBuffer;      // short rolling pre-TX buffer for low-latency DAX mode
     std::atomic<bool> m_radeMode{false}; // RADE digital voice mode active (atomic: cross-thread)
     std::atomic<quint64> m_daxTxModeWrites{0};
     std::atomic<bool>  m_daxTxMode{false};    // DAX TX mode: VirtualAudioBridge handles TX
@@ -1331,16 +1407,9 @@ private:
     std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX
     std::atomic<bool>  m_txMicHeld{false};
+    std::atomic<bool>  m_keyedByVox{false};
+    quint32 m_voiceTxEdgeSeen{0};  // audio thread: m_micCaptureTxEdge at the last voice block
     std::atomic<bool>  m_radioTransmitting{false}; // true when radio is in TX (any owner)
-    std::atomic<bool>  m_opusTxEnabled{false}; // Opus TX encoding for SmartLink
-    std::unique_ptr<class OpusCodec> m_opusTxCodec; // lazy-init on first TX with Opus
-    QByteArray    m_opusTxAccumulator;  // accumulate stereo samples for Opus frame
-    OpusTxPacer   m_opusTxPacer;
-    QTimer*       m_opusTxPaceTimer{nullptr};
-    QElapsedTimer m_opusTxPaceClock;
-    QElapsedTimer m_opusTxDropLogTimer;
-    quint64       m_opusTxDropsSinceLog{0};
-
     // Client-side PC mic metering (accumulated over ~50ms window)
     float         m_pcMicPeak{0.0f};
     double        m_pcMicSumSq{0.0};
@@ -1483,6 +1552,7 @@ private:
 
     friend class RadeMicTestAccess;
     friend class AudioEngineRatesTestAccess;
+    friend class FlexTxAudioTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
     friend class AudioEngineMicCapturePeakTestAccess;
     void captureLineOutAudio(const QByteArray& pcm, int sampleRate);
@@ -1608,6 +1678,12 @@ private:
     std::unique_ptr<ClientPudu> m_clientPuduRx;
     // Client-side TX reverb.
     std::unique_ptr<ClientReverb> m_clientReverbTx;
+    std::unique_ptr<ClientClarity> m_clientClarityTx;
+    ClarityData m_clientClarityData{ClarityData::Missing};
+    std::unique_ptr<ClientCfc> m_clientCfcTx;
+    std::unique_ptr<ClientMultiband> m_clientMultibandTx;
+    // Solo stays off the air (ClientMultiband::setOnAir).
+    void refreshMultibandOnAir();
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
@@ -1633,6 +1709,9 @@ private:
     // alongside the stages or RN2 keeps processing while every visible
     // stage is bypassed (#3054).
     bool m_txBypassSnapshotRn2{false};
+    // AetherVoice runs after the chain, outside TxChainStage, so BYPASS
+    // snapshots it beside RN2.
+    bool m_txBypassSnapshotClarity{false};
     bool m_txBypassActive{false};
     // RX chain — same packing convention.  RxChainStage::None terminates
     // the list.  Phase 0 dispatcher iterates this but every stage is a
@@ -1689,7 +1768,7 @@ private:
     // frame that passes the stream permit and that its over admits (a bridge
     // block dropped as tci_active never gets that far), so onTxAudioReady()
     // can step the local mic capture aside while TCI or DAX audio is feeding.
-    // Otherwise both paths emit txPacketReady concurrently and the higher-rate
+    // Otherwise both paths submit transmit audio concurrently and the higher-rate
     // mic stream drowns out the TCI tone
     // — most visible on macOS, where the default CoreAudio input is a real
     // webcam mic that produces continuous ambient packets.
@@ -1708,7 +1787,7 @@ private:
     // The source the pump is feeding; null when idle.
     GeneratedTxSource* m_generatedSource{nullptr};
     // DAX TX mode borrowed for the duration of a generated frame so the mic path
-    // cannot produce a second packet stream against the same m_txPacketCount.
+    // cannot produce a second packet stream against the same transport sequence.
     // m_generatedSavedDaxTxMode makes start/stop idempotent — stopGeneratedPump()
     // has several early-return callers.
     bool m_generatedPreviousDaxTxMode{false};
@@ -1790,16 +1869,6 @@ private:
     void resetRxChainStateForSourceSwitch();
     std::unique_ptr<Resampler> m_kiwiSdrRxResampler;
     std::unique_ptr<Resampler> m_kiwiSdrRxResamplerR;
-
-    // VITA-49 TX constants
-    static constexpr int    TX_SAMPLES_PER_PACKET = 128;  // audio frames per packet
-    static constexpr int    TX_PCM_BYTES_PER_PACKET = TX_SAMPLES_PER_PACKET * 2 * 2; // 128 frames × 2ch × int16
-    static constexpr int    VITA_HEADER_WORDS = 7;
-    static constexpr int    VITA_HEADER_BYTES = VITA_HEADER_WORDS * 4;  // 28 bytes
-    static constexpr quint32 FLEX_OUI = 0x001C2D;
-    static constexpr quint16 FLEX_INFO_CLASS = 0x534C;
-    static constexpr quint16 PCC_IF_NARROW = 0x03E3;
-    static constexpr quint16 PCC_DAX_REDUCED = 0x0123;  // reduced BW DAX (24kHz int16 mono)
 
 private:
     // Per-consumer replay cursors for the two typed PCM ingress slots. Data,

@@ -51,14 +51,34 @@ void ClientLevelMeter::setHeaderText(const QString& text)
 
 void ClientLevelMeter::setPeakDb(float peakDb)
 {
+    smoothPeak(peakDb);
+    update();
+}
+
+void ClientLevelMeter::smoothPeak(float peakDb)
+{
     const float alpha = (peakDb > m_smoothedPeak) ? kPeakAttack : kPeakRelease;
     m_smoothedPeak += alpha * (peakDb - m_smoothedPeak);
-    update();
 }
 
 void ClientLevelMeter::setPeakLinear(float peakLinear)
 {
     setPeakDb(linearToDb(std::max(peakLinear, 1e-6f)));
+}
+
+// Re-formatted at the project-canonical 10 Hz cadence so digits stay readable
+// while the bar animates every paint.
+QString ClientLevelMeter::readout()
+{
+    if (!m_readoutClock.isValid()
+        || m_readoutClock.elapsed() >= kMeterReadoutUpdateMs
+        || m_cachedReadout.isEmpty()) {
+        m_cachedReadout = (m_smoothedPeak <= kMeterMinDb + 0.5f)
+            ? QStringLiteral("-inf")
+            : QString::asprintf("%+.1f dB", m_smoothedPeak);
+        m_readoutClock.restart();
+    }
+    return m_cachedReadout;
 }
 
 void ClientLevelMeter::paintEvent(QPaintEvent*)
@@ -149,24 +169,14 @@ void ClientLevelMeter::paintEvent(QPaintEvent*)
         p.drawLine(textRight, y, barLeft - 1, y);
     }
 
-    // Numeric readout below the strip.  Re-formatted at the project-
-    // canonical 10 Hz cadence so digits stay readable while the bar
-    // animates every paint.
-    if (!m_readoutClock.isValid()
-        || m_readoutClock.elapsed() >= kMeterReadoutUpdateMs
-        || m_cachedReadout.isEmpty()) {
-        m_cachedReadout = (m_smoothedPeak <= kMeterMinDb + 0.5f)
-            ? QStringLiteral("-inf")
-            : QString::asprintf("%+.1f dB", m_smoothedPeak);
-        m_readoutClock.restart();
-    }
+    // Numeric readout below the strip.
     QFont vf = p.font();
     vf.setPixelSize(10);
     vf.setBold(true);
     p.setFont(vf);
     p.setPen(QColor("#d7e7f2"));
     p.drawText(QRect(0, height() - botLabelH, width(), botLabelH),
-               Qt::AlignCenter, m_cachedReadout);
+               Qt::AlignCenter, readout());
 }
 
 } // namespace AetherSDR

@@ -76,6 +76,11 @@ FlexBackend::FlexBackend(QObject* parent)
     m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
+    // The notice carries no cached grant. Readers always sample the current socket,
+    // including if another bind completed while this wake was queued.
+    connect(m_panStream, &PanadapterStream::receiveBufferApplied, this, [this] {
+        if (isConnected()) { emit receiveBufferChanged(); }
+    }, Qt::QueuedConnection);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
 
     m_connThread = new QThread(this);
@@ -104,6 +109,10 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::profileChanged, this, &IRadioBackend::profileChanged);
     connect(&m_statusIngress, &FlexStatusIngress::audioStreamChanged, this, &IRadioBackend::audioStreamChanged);
     connect(&m_statusIngress, &FlexStatusIngress::daxTxStreamChanged, this, &IRadioBackend::daxTxStreamChanged);
+    connect(&m_statusIngress, &FlexStatusIngress::clientHandleReceived, this, &FlexBackend::clientHandleReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::radioMessageReceived, this, &FlexBackend::radioMessageReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::tuneOutputAvailabilityChanged,
+            this, &FlexBackend::tuneOutputAvailabilityChanged);
     connect(&m_statusIngress, &FlexStatusIngress::fileUpdateReported, this, &FlexBackend::fileUpdateReported);
     connect(&m_statusIngress, &FlexStatusIngress::txBandChanged, this, &FlexBackend::txBandChanged);
     connect(&m_statusIngress, &FlexStatusIngress::streamStatusObserved, this, &FlexBackend::streamStatusObserved);
@@ -183,6 +192,11 @@ bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
 {
     m_panStream->setSpeakerPlayback(std::move(playback));
     return true;
+}
+
+DaxReceive* FlexBackend::daxReceive() const
+{
+    return m_panStream;
 }
 
 FlexBackend::~FlexBackend()
@@ -625,6 +639,11 @@ void FlexBackend::setRadioReportedCapacity(int maxSlices, int maxPanadapters)
 // operator without a verdict (PR #6177 review).
 void FlexBackend::onRadioSessionEstablished()
 {
+    // A replacement session can arrive without an intervening disconnect.
+    // Revoke the worker's display registrations along with their delivery leases.
+    if (m_receiveData->sessionLease()) {
+        retireReceiveData();
+    }
     m_receiveData->begin();
     refreshPublishedFirmwareVersion();
 }
@@ -946,6 +965,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // Tune power reaches a Flex as command-plane text, not setTunePower().
     caps.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Radio, /*tunePowerAppliesLive=*/false};
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     // A Flex transmits in every mode it demodulates, so there is nothing for the
     // receive-only mode guard to refuse. Stated rather than defaulted, per the
     // "adding a field" rule in RadioCapabilities.h.
@@ -956,6 +976,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.canReboot = true;   // SmartSDR "radio reboot" (#4448 F3)
     caps.hasRemoteOnControl = true;
     caps.canUpgradeFirmware = true;
+    caps.digitalVoiceControl = DigitalVoiceControl::DStar;
     caps.waveformControl = WaveformControl{{WaveformAction::Uninstall,
         WaveformAction::RemoveContainer, WaveformAction::Restart, WaveformAction::Unregister}};
     caps.fileTransferControl = FileTransferControl{{FileTransferPurpose::Firmware,
@@ -1008,6 +1029,9 @@ RadioCapabilities FlexBackend::capabilities() const
     // SmartSDR's compander command is the authoritative DEXP path used by
     // TransmitModel::setDexp/setDexpLevel.
     caps.hasDownwardExpander = true;
+    using Processing = RadioCapabilities::WsprProcessingControl;
+    caps.wsprProcessingControl = Processing{{Processing::Field::Processor,
+        Processing::Field::Expander, Processing::Field::Vox, Processing::Field::TxEq}};
     caps.hasAgcThreshold = true;
     const QString firmware = m_firmwareVersionProvider ? m_firmwareVersionProvider() : QString();
     qsizetype versionEnd = 0;
@@ -1025,6 +1049,7 @@ RadioCapabilities FlexBackend::capabilities() const
     }
     caps.hasAmCarrierLevel = true;
     caps.voxControl = RadioCapabilities::VoxControl{/*hasDelay*/ true};
+    caps.radioBandStack = RadioCapabilities::RadioBandStack{};
     caps.txMonitorControl = RadioCapabilities::TxMonitorControl{};
     caps.lineoutControl = RadioCapabilities::LineoutControl{};
     // The radio stores "Show TX in Waterfall" and echoes it in transmit status.
@@ -1621,16 +1646,6 @@ void FlexBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
     // the same intent its own way.
     sendSlice(QStringLiteral("display pan set %1 center=%2")
                   .arg(panId).arg(hz / 1.0e6, 0, 'f', 6));
-}
-
-void FlexBackend::sendSliceWaveformCommand(int sliceId, const QString& command)
-{
-    if (sliceId < 0 || command.trimmed().isEmpty()) {
-        return;
-    }
-    sendSlice(QStringLiteral("slice waveform_cmd %1 %2")
-                  .arg(sliceId)
-                  .arg(command));
 }
 
 void FlexBackend::sendTx(const QString& command, const TxCoordinator::Command& fence)

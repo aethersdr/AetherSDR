@@ -135,7 +135,7 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
     };
 }
 
-BandTuneAdmissibility evaluateBandTune(bool usesFlexCommandPlane,
+BandTuneAdmissibility evaluateBandTune(bool hasRadioBandStack,
                                        const QString& bandName,
                                        double targetMhz,
                                        double tuningMinHz,
@@ -143,7 +143,7 @@ BandTuneAdmissibility evaluateBandTune(bool usesFlexCommandPlane,
                                        const QVector<Transverter>& xvtrs,
                                        ModelCapabilities caps)
 {
-    if (!usesFlexCommandPlane) {
+    if (!hasRadioBandStack) {
         // No band stack to preselect, so the only honest question is whether
         // the receiver reaches the frequency at all — the same question the
         // band buttons already ask, and now through this same function (#5041).

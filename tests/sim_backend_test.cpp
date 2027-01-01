@@ -52,6 +52,15 @@ void report(const char* name, bool ok)
     }
 }
 
+// isRunning() reads the socket, which belongs to the stream's own thread.
+bool streamIsRunning(AetherSDR::PanadapterStream* stream)
+{
+    bool running = true;   // a failed invoke must not look like "not running"
+    QMetaObject::invokeMethod(stream, [stream, &running] { running = stream->isRunning(); },
+                              Qt::BlockingQueuedConnection);
+    return running;
+}
+
 void testConnectEmitsInitialState()
 {
     SimBackend sim;
@@ -448,7 +457,7 @@ void testQueuedSessionLifecycle()
             && snapshot->remoteAddress.isNull() && snapshot->localAddress.isNull()
             && !snapshot->localPort && receive.ready && !receive.localPort
             && receive.transport == AetherSDR::ReceiveTransportResult::Transport::Synthetic
-            && !sim.panStream()->isRunning();
+            && !streamIsRunning(sim.panStream());
         order << QStringLiteral("connected");
     });
     QObject::connect(&sim, &SimBackend::displayObserved, &sim, [&](const AetherSDR::DisplayObservation& display) {

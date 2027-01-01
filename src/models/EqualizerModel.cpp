@@ -1,5 +1,6 @@
 #include "EqualizerModel.h"
 #include "core/AppSettings.h"
+#include "core/HostVoiceChainPolicy.h"
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -64,6 +65,7 @@ void EqualizerModel::applyEqStatus(const GraphicEqStatus& status)
 void EqualizerModel::setTxEnabled(bool on)
 {
     if (QThread::currentThread() != thread()) { return; }
+    ++m_txEnableIntent;
     m_txEnabled = on;
     emit controlRequested({GraphicEqRequest::Path::Transmit, GraphicEqRequest::Field::Enabled, 0, int(on)});
     emit txStateChanged();
@@ -147,6 +149,24 @@ bool EqualizerModel::State::anyBandNonZero() const
     const auto nonZero = [](int dB) { return dB != 0; };
     return std::any_of(txBands.begin(), txBands.end(), nonZero)
         || std::any_of(rxBands.begin(), rxBands.end(), nonZero);
+}
+
+bool EqualizerModel::State::hasLayout(bool transmit) const
+{
+    const auto& bands = transmit ? txBands : rxBands;
+    const bool nonzero = std::any_of(bands.begin(), bands.end(), [](int gain) { return gain != 0; });
+    return restoredGraphicEqHoldsLayout(nonzero, transmit ? txEnabled : rxEnabled);
+}
+
+void EqualizerModel::State::copyPath(const State& source, bool transmit)
+{
+    if (transmit) {
+        txEnabled = source.txEnabled;
+        txBands = source.txBands;
+    } else {
+        rxEnabled = source.rxEnabled;
+        rxBands = source.rxBands;
+    }
 }
 
 EqualizerModel::State EqualizerModel::state() const

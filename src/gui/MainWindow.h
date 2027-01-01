@@ -104,6 +104,7 @@
 #include "core/Kpa500Connection.h"
 #include "models/Kat500Model.h"
 #include "models/Kxpa100Model.h"
+#include "models/PassiveAmpModel.h"
 #include "core/Kpa1500Connection.h"
 #include "core/RfkitConnection.h"
 #include "core/DxccColorProvider.h"
@@ -156,6 +157,7 @@ struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
+class PathForecastLayerModel;
 class AetherClockEngine;
 class AetherClockModel;
 class AntennaAnalyzerModel;
@@ -163,6 +165,7 @@ class AetherLabWidget;
 class AutomationServer;
 class ShortcutTooltips;
 class CanonWindow;
+class CanonStatusBar;
 class ConnectionPanel;
 class Ctr2ProxyModel;
 class FirmwareInstallDialog;
@@ -220,6 +223,8 @@ class DxClusterDialog;
 class CallsignLookupDialog;
 class LiveCwContactsDialog;
 class Ax25HfPacketDecodeDialog;
+class Ft8ReceiveModel;
+class Ft8Window;
 class PskReporterMapDialog;
 class GpsLocationDialog;
 class MultiFlexDialog;
@@ -262,6 +267,8 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamModel;
+class OnAirMonitor;
+class TxLinearityModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -744,8 +751,8 @@ private:
     void announceAntennaChoiceRefused(bool tx);
     // Constructor wiring blocks extracted per #3351 Phase 2 — each runs once
     // from the constructor, in original order, defined in its subject TU.
-    void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
+    void wireSatellitePosition();   // MainWindow_Wiring.cpp
     void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
     // RadioSession precursors (#3351 Phase 2c / #3445) — MainWindow_Session.cpp
@@ -760,24 +767,13 @@ private:
     // announcement would otherwise rebuild the strip.
     void scheduleRadioTabRefresh();      // MainWindow_Session.cpp
     void refreshRadioTabs();             // MainWindow_Session.cpp
-    // Re-establish the connections bound to the backend's PanadapterStream after
-    // RadioModel swapped backends for a different radio family.
-    void rewirePanStreamAfterBackendSwap();   // MainWindow_Session.cpp
-    // PanadapterStream-bound connect groups, each shared by its buildUI-time
-    // site and the post-backend-swap rebind so the two can never drift (#4448).
-    // Every stream-bound sink lives in one of these; a new one added here is
-    // automatically re-bound after a Flex->HL2->Flex swap.
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
     bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
-    void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    QMetaObject::Connection m_tciPcmConnection;
-    void wirePanStreamTciSinks();             // MainWindow_Session.cpp
-    void wirePanStreamDaxIqSink();            // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;
@@ -816,6 +812,8 @@ private:
     // Push the 8-band graphic EQ onto the shared ClientEq. transmit selects the
     // TX or RX instance.
     void applyGraphicEqToClientEq(bool transmit);
+    void saveHostGraphicEq();
+    void syncGraphicEqOwnership(const RadioCapabilities& caps);
     void wireExternalControllers(); // MainWindow_Controllers.cpp
     void setupCtr2Proxy();          // MainWindow_Controllers.cpp
     void showCtr2Window();          // MainWindow_Controllers.cpp
@@ -1189,7 +1187,7 @@ private:
 
     // Toggle helper for the AetherDSP Settings dialog: open it when hidden,
     // close it when visible.  Gives the per-slice DSP-tab ADSP button the same
-    // press-to-open / press-again-to-close semantics as its sibling AetherVoice
+    // press-to-open / press-again-to-close semantics as its sibling AetherTX
     // button (#3877).  close() deletes the WA_DeleteOnClose dialog and clears
     // the QPointer, so the next press re-creates and re-wires via
     // ensureAetherRxDialog()'s wasFresh path.  Only the DSP-tab button toggles;
@@ -1302,6 +1300,8 @@ private:
     void showHelpGuide(const QString& title, const QString& resourcePath);
     void showAgcCalibrationDialog(int sliceId);
     void showAx25HfPacketDecodeDialog();
+    void showFt8Window(); // Tools -> FT8/FT4
+    void tuneFt8Slice(double mhz, const QString& mode); // the FT8/FT4 window's band selector
     // Construct the AetherModem window hidden if it does not exist yet, and
     // return it. The window hosts the KISS TNC, the mailbox, and the terminal,
     // so the automation bridge has to be able to reach it on a headless box
@@ -1555,6 +1555,7 @@ private:
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
     Kxpa100Model      m_kxpa100Model;
+    PassiveAmpModel   m_passiveAmpModel;   // external amplifier with no data link
     class Kxpa100RadioAssociation* m_kxpa100Association = nullptr;
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
@@ -1574,6 +1575,7 @@ private:
     CwRxModel         m_cwDecoder;
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
+    std::unique_ptr<Ft8ReceiveModel> m_ft8Receive; // created on first Tools -> FT8/FT4
     QPointer<TuningIndicatorBar> m_tuningBarShown;
     QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
@@ -1613,6 +1615,7 @@ private:
     // The WSPR receiver on the radio (tools/wspr-agent): its spots for
     // SpotHub and the panadapter. Main thread; it only polls HTTP.
     WsprSpotFeed*        m_wsprFeed{nullptr};
+    PathForecastLayerModel* m_pathForecast{nullptr};
     Ft8SpotFeed*         m_ft8Feed{nullptr};
     // Reserves the WSPR receiver's slice in RadioModel when the receiver
     // at `radio` names one, then calls `done`. Waits at most
@@ -1838,6 +1841,9 @@ private:
     QElapsedTimer m_ampRelayTxStamp;
     void applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured = true);
     SharedTxMeterSelection sharedTxMeterSelection();
+    // Marks the shared TX meters as an estimated or measured passive-amplifier
+    // output, or clears the mark.
+    void updatePassiveAmpMeterQualifier();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX
     EvdevEncoderManager*       m_dialBackend{nullptr};
@@ -1884,6 +1890,7 @@ private:
 
     // GUI — main area
     TitleBar*         m_titleBar{nullptr};
+    CanonStatusBar*   m_canonStatusBar{nullptr};
     ::QSizeGrip*      m_sizeGrip{nullptr};
     QSplitter*        m_splitter{nullptr};
     PanadapterStack*  m_panStack{nullptr};
@@ -2022,6 +2029,7 @@ private:
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
+    QPointer<Ft8Window> m_ft8Window;
 #ifdef AETHER_ASR_ENABLED
     QPointer<CopyAssistController> m_copyAssistController;
     QPointer<PanadapterApplet> m_copyAssistApplet;
@@ -2482,18 +2490,15 @@ private:
     // host-modulating connect re-pushes it (procOnConnect). A connect to a
     // radio that runs PROC itself clears it.
     bool m_procMovedWhileAway{false};
-    // True once a Flex-shaped voice control has written into the shared
-    // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
-    // connect-time re-push and the family-swap unwind
-    // (core/HostVoiceChainPolicy.h), so neither touches an untouched strip.
-    bool m_hostVoiceChainOwned{false};
-    // True while a graphic EQ restored from settings waits for its first
-    // host-modulating connect. It licenses the re-push only; a Flex connect
-    // clears it, because the radio then writes the model.
-    bool m_restoredGraphicEqPending{false};
-    // True from a Flex connect until the saved graphic EQ is loaded back into
-    // the model on a host-modulating connect; nothing is saved meanwhile.
-    bool m_graphicEqFromRadio{false};
+    // Only the effect an applet has written may be bypassed on a backend swap.
+    bool m_hostCompressorOwned{false};
+    struct GraphicEqBinding {
+        bool owned{false};
+        bool pending{false};
+        bool fromRadio{false};
+    };
+    GraphicEqBinding m_txGraphicEq;
+    GraphicEqBinding m_rxGraphicEq;
     // Set while that reload runs, so it writes nothing into ClientEq itself.
     bool m_graphicEqReloading{false};
     bool m_minimalMode{false};            // true when spectrum is hidden (#208)
@@ -2531,7 +2536,7 @@ private:
 // AetherClock (MainWindow_AetherClock.cpp)
     AetherClockEngine* m_clockEngine{nullptr};
     AetherClockModel* m_clockModel{nullptr};
-    QMetaObject::Connection m_clockDaxConn;  // daxPcmReady feed — live only while the engine runs
+    QMetaObject::Connection m_clockDaxConn;  // DAX feed — live only while the engine runs
     QMetaObject::Connection m_clockSliceAudioConn;  // seam per-slice audio feed — same lifetime
     void setupAetherClock();
 
@@ -2719,6 +2724,12 @@ private:
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
 
+    std::unique_ptr<TxLinearityModel> m_txLinearity;
+    std::unique_ptr<OnAirMonitor> m_onAirMonitor;   // before the model it listens to
+    void refreshMonitorButtons();
+    QString m_onAirNotice;
+    void wireTxLinearity();
+    void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);
@@ -2726,6 +2737,7 @@ private:
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
+    QMetaObject::Connection m_daxBridgeAudio;
     QString m_savedMicSelection;  // restore on stopDax
     RadioControlSession m_daxMicOverrideSession{};
     quint64 m_daxMicOverrideRevision{0};

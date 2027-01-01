@@ -5,6 +5,7 @@
 #include "SpotRequest.h"
 #include "FileTransferRequest.h"
 #include "WaveformRequest.h"
+#include "DigitalVoiceControl.h"
 #include "PanControlRequest.h"
 #include "SlicePresetRequest.h"
 #include "CwTextRequest.h"
@@ -558,6 +559,12 @@ struct RadioCapabilities {
     // backend only ever sees its native IF.
     std::optional<ClientTransverterSupport> clientTransverters;
 
+    // The radio keeps its own band stack, keyed by band and transverter name, and preselects it on a band change
+    // (Flex: `display pan band=`). Absent: a tune is admitted on the declared tuning range alone
+    // (XvtrPolicy::evaluateBandTune). A record, not a family check.
+    struct RadioBandStack {};
+    std::optional<RadioBandStack> radioBandStack;
+
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
     int maxNotchFilters = 0;
@@ -601,6 +608,16 @@ struct RadioCapabilities {
         bool tunePowerAppliesLive = false;
     };
     std::optional<TransmitDriveControl> transmitDriveControl;
+    // IRadioBackend::setTransmitDriveCeiling() is honored: the backend turns
+    // watts into its own drive control and holds every drive it writes at or
+    // under the ceiling. Absent: no watts-to-drive mapping, nothing is held.
+    // The TUNE carrier is held under the same ceiling as RF power.
+    struct TransmitDriveCeilingControl {
+        // For display: output at full drive, and the lowest drive step. 0: unknown.
+        double fullDriveOutputWatts = 0.0;
+        double lowestStepWatts = 0.0;
+    };
+    std::optional<TransmitDriveCeilingControl> transmitDriveCeiling;
     std::optional<TuneOutputSuppressionControl> tuneOutputSuppression;
 
     // "Show TX in Waterfall" on a radio that neither stores nor echoes it.
@@ -769,6 +786,7 @@ struct RadioCapabilities {
     bool hasRemoteOnControl = false; // client can configure wake-on-network
     std::optional<FileTransferControl> fileTransferControl;
     std::optional<WaveformControl> waveformControl;
+    std::optional<DigitalVoiceControl> digitalVoiceControl;
     bool canUpgradeFirmware = false; // client can upload radio firmware
     bool hasSmartLink = false;       // client has the SmartLink/WAN service and pin store
     bool hasLicenseInfo = false;     // radio exposes SmartSDR entitlement details
@@ -1093,6 +1111,18 @@ struct RadioCapabilities {
     QList<int> daxIqSampleRates;
     std::optional<AudioStreamControl> audioStreamControl;
     std::optional<GraphicEqControl> radioGraphicEqControl;
+    bool ownsGraphicEq(GraphicEqRequest::Path path) const
+    {
+        return radioGraphicEqControl && radioGraphicEqControl->paths.contains(path);
+    }
+
+    // Station controls that remain in the digital audio path during a WSPR
+    // frame. Merely providing a voice control does not imply it needs bypass.
+    struct WsprProcessingControl {
+        enum class Field { Processor, Expander, Vox, TxEq };
+        QSet<Field> bypass;
+    };
+    std::optional<WsprProcessingControl> wsprProcessingControl;
 
     // Audio DSP runs inside the radio via command-plane verbs (Flex: NR/NB/ANF/NRL/
     // ANFL/ANFT, APD, wideband NB, 8-band hardware EQ `eq RXsc`/`eq TXsc`). False for

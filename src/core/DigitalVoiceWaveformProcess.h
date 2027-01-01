@@ -1,6 +1,8 @@
 #pragma once
 
 #include "DigitalVoiceModeRegistry.h"
+#include "backends/SessionCommandGuard.h"
+#include <QPointer>
 #include "DigitalVoiceWaveformTelemetry.h"
 
 #include <QHostAddress>
@@ -45,12 +47,13 @@ public:
     static QString defaultExecutablePath();
     static QString resolveExecutablePath(const QString& configuredPath);
 
-public slots:
-    bool startForRadio(const QHostAddress& radioAddress,
-                       const QString& radioCallsign = {},
-                       DigitalVoiceModeId mode = DigitalVoiceModeId::DStar);
-    void stop();
-    void stopAndWait();
+    bool ownedBy(const QObject* owner) const { return owner && m_owner == owner; }
+    bool currentFor(const QObject* owner) const { return ownedBy(owner) && m_ownerSession.current(); }
+    quint64 runId() const { return m_runId; }
+    bool startForRadio(QObject* owner, const SessionCommandGuard& session,
+                       const QHostAddress& radioAddress, const QString& radioCallsign);
+    void stop(QObject* owner);
+    void stopAndWait(QObject* owner);
 
 signals:
     void stateChanged(AetherSDR::DigitalVoiceWaveformProcess::State state);
@@ -59,7 +62,7 @@ signals:
     void healthChanged();
     void degradationStarted(const QString& message);
     void processOutput(const QString& line);
-    void sliceRestoreRequested(int sliceId, const QString& previousMode);
+    void sliceRestoreRequested(const AetherSDR::DigitalVoiceSliceClaim& claim, quint64 run);
 
 private:
     friend class DigitalVoiceWaveformProcessTestAccess;
@@ -79,6 +82,9 @@ private:
     void setHealth(DigitalVoiceWaveformHealth health);
     void updateRxStartupWatchdog();
 
+    QPointer<QObject> m_owner;
+    SessionCommandGuard m_ownerSession;
+    quint64 m_runId{0};
     QProcess m_process;
     QTimer m_rxStartupWatchdog;
     State m_state{State::Stopped};

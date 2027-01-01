@@ -19,6 +19,7 @@ namespace AetherSDR {
 // the model and AudioEngine are alive, and joins its TciIo worker. Model->UI
 // wiring stays in the GUI layer so models/ never depends on widgets.
 // MainWindow::m_radioModel aliases radioModel(); new code should use the session.
+class AudioEngine;
 class TciServer;
 class CatPort;
 
@@ -31,6 +32,10 @@ public:
 
     RadioModel& radioModel() { return m_radioModel; }
     const RadioModel& radioModel() const { return m_radioModel; }
+
+    // Attach the session's audio engine before connecting. The model and
+    // these connections survive backend replacement.
+    void bindTransmitAudio(AudioEngine& audio);
 
     // Session identity — stable across reconnects to the same radio.
     int sessionId() const { return m_sessionId; }

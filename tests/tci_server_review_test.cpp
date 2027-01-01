@@ -515,16 +515,23 @@ public:
 
         // Asked during the operator's own over: refused at once with the state of
         // the receiver, not kept until the over ends, and no DAX stream is made.
-        {
+        // audio_start can route a trx:0 key to receiver 1, but only the number
+        // announced on air will get a matching false at the end of the over.
+        for (const int txTrx : {0, 1}) {
             registry.activateMode(DigitalVoiceModeId::RadeV2);
             RadioModel model;
+            QStringList replies;
+            TciClient client;
             TciServer server(&model);
             QString error;
             if (!model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            if (txTrx == 1 && !model.automationApplySliceFixture(1, QStringLiteral("B"), &error)) {
+                return false;
+            }
             SliceDelta slice;
             slice.mode = QStringLiteral("RAD2");
             slice.txSlice = true;
-            model.slice(0)->applyChanges(slice);
+            model.slice(txTrx)->applyChanges(slice);
             InterlockStatusDelta keyed;
             keyed.state = QStringLiteral("TRANSMITTING");
             model.applyInterlockStatus(keyed);
@@ -532,8 +539,11 @@ public:
                 std::printf("      fixture: the radio is not on the air\n");
                 return false;
             }
-            TciClient client;
-            QStringList replies;
+            TciServer::ClientState registration;
+            registration.socket = &client;
+            registration.audioReceiver = txTrx;
+            registration.txProducer = model.registerTxProducer(&client);
+            server.m_clients.append(registration);
             client.textSink = [&replies](const QString& message) -> qint64 {
                 replies.append(message.trimmed());
                 return message.size();
@@ -541,10 +551,11 @@ public:
             int notices = 0;
             QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
             server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
-            if (replies != QStringList{QStringLiteral("trx:0,true;")} || notices != 1
+            const QString expected = txTrx == 0 ? QStringLiteral("trx:0,true;") : QStringLiteral("trx:0,false;");
+            if (replies != QStringList{expected} || notices != 1
                 || server.m_pendingTrxRequest || server.m_tciPttClient) {
-                std::printf("      during the operator's over: replies [%s], notices %d, kept %d\n",
-                            qPrintable(replies.join(QLatin1Char(' '))), notices,
+                std::printf("      operator on trx %d: replies [%s], notices %d, kept %d\n",
+                            txTrx, qPrintable(replies.join(QLatin1Char(' '))), notices,
                             int(server.m_pendingTrxRequest.has_value()));
                 ok = false;
             }
@@ -2892,6 +2903,15 @@ public:
                         qPrintable(trxLines().join(QLatin1Char(' '))));
             return false;
         }
+        // While waiting for confirmation, a press on another receiver cannot
+        // inherit the keyed state that was republished for receiver 0.
+        f.send(true);
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        if (f.replies != QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}) {
+            std::printf("      other receiver after settle timeout: [%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
         f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
@@ -3095,7 +3115,9 @@ public:
     {
         ReleaseFixture f;
         f.send(true);
-        return f.replies == QStringList{QStringLiteral("trx:0,true;")}
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        return f.replies == QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}
+            && f.server.m_tciPttClient == &f.client
             && !f.server.m_pendingTrxRequest;
     }
 
@@ -3468,9 +3490,7 @@ public:
             }
         }
 
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         for (int channel = 1; channel <= DaxIqModel::NUM_CHANNELS; ++channel) {
             server.onIqDataReady(channel, rawPayload, 96000);
         }
@@ -3573,9 +3593,7 @@ public:
 
         // One payload on that one channel feeds both receivers, each stamped
         // with its own receiver index.
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         server.onIqDataReady(1, rawPayload, 48000);
         for (int i = 0; i < 100 && h.frames.size() < 2; ++i) {
             spin(10);
@@ -3722,6 +3740,29 @@ public:
         if (!fixture.backend->commands().contains(
                 QStringLiteral("stream create type=dax_iq daxiq_channel=1"))) {
             std::printf("      receiver wedged: no create after restart\n");
+            return false;
+        }
+        if (!server.ownsIqChannel(1)) {
+            std::printf("      restarted TCI lost the replacement creation revision\n");
+            return false;
+        }
+        const RadioControlCompletion replacement = fixture.backend->writes.back().completion;
+        replacement({RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x20000101")});
+        server.stop();
+        if (model.daxIqModel().createPending(1) || !model.daxIqModel().createStream(1)) {
+            std::printf("      an accepted create without status blocked reuse after stop\n");
+            return false;
+        }
+        PanControlFixture competing;
+        publishIqSlices(competing, 1);
+        TciServer other(&competing.radio);
+        if (!competing.radio.daxIqModel().createStream(1)) {
+            std::printf("      competing owner did not queue its request\n");
+            return false;
+        }
+        competing.clear();
+        if (other.ensureIqStream(0) || !competing.backend->commands().isEmpty()) {
+            std::printf("      TCI borrowed another pending creation\n");
             return false;
         }
         return true;

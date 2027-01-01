@@ -21,6 +21,9 @@ class StripEqPanel;
 class StripCompPanel;
 class StripPuduPanel;
 class StripReverbPanel;
+class StripAetherVoicePanel;
+class StripCfcPanel;
+class StripMultibandPanel;
 class StripWaveformPanel;
 class StripFinalOutputPanel;
 
@@ -34,10 +37,14 @@ class AetherialAudioStrip : public CanonWindow {
 
 public:
     // The tabs, in the order they appear and in the order the signal meets
-    // them. Used as a stack index, so entries are appended, never inserted.
+    // them. Used as a stack index; the rows that are not in the chain come
+    // last, which keeps the chain rows above them in any order.
     // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
-    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Output,
+    enum Stage { Tube = 0, Eq, Multiband, Cfc, Comp, Enh, Reverb, AetherVoice, Output,
                  StageCount };
+    // A measurement, not a stage: outside the enum so that no chain, bypass or
+    // profile code can meet it.
+    static constexpr int kLinearityTab = StageCount;
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
     ~AetherialAudioStrip() override;
@@ -58,13 +65,23 @@ public:
     // calls this from its txFilterCutoffChanged subscription, the same
     // way it does for the floating ClientEqEditor.
     void setTxFilterCutoffs(int lowHz, int highHz);
+    // Voice stages that are on in the radio itself, after AetherTX, and the
+    // applet that switches them, for the AetherVoice page's warning; see
+    // StripAetherVoicePanel::setRadioVoiceStages(). Empty for none.
+    void setRadioVoiceStages(const QString& stages, const QString& applet,
+                             const QString& processor = {});
 
     // Mirrored from ClientChainApplet so the strip's own record / play
     // buttons share the PUDU monitor in MainWindow.
     void setMonitorRecording(bool on);
     void setMonitorPlaying(bool on);
     void setMonitorHasRecording(bool has);
-
+    // ON AIR: REC waits for the operator's transmission and records what the
+    // radio puts out; PLAY plays that version. `waiting` for it now, `ready`
+    // when they may key. `input` is what is listened to: the transmit antenna
+    // is the radio alone, a coupler behind the amplifier is both.
+    void setMonitorOnAir(bool available, bool on, bool waiting, bool ready,
+                         const QString& input = {});
 
     // MIC goes green when the PC mic is selected and DAX is off (i.e. this
     // chain is actually in the TX signal path).  TX lights while the user is
@@ -82,8 +99,13 @@ public:
     // this to TransmitModel::quindarActiveChanged so the QUIN chip
     // flashes via signal hop instead of a poll.
     StripFinalOutputPanel* finalOutputPanel() const { return m_finalOutput; }
+    // Adds the Linearity tab after Final Output. Call once.
+    void setLinearityPage(QWidget* page);
 
 signals:
+    // The AetherVoice page's "Turn PROC off" was pressed. MainWindow sends the
+    // command the Phone/CW applet's button sends.
+    void radioProcessorOffRequested();
     // Re-emitted from the embedded StripEqPanel when the user drags one
     // of the dashed cutoff lines.  MainWindow connects this to the same
     // handler as ClientEqEditor::cutoffsDragRequested so dragging in the
@@ -95,6 +117,8 @@ signals:
     // ClientChainApplet::monitorRecordClicked / monitorPlayClicked.
     void monitorRecordClicked();
     void monitorPlayClicked();
+    void monitorOnAirClicked(bool on);
+    void stripHidden();
 
 
     // Raised from setStageEnabled(), which the stage column's per-row
@@ -112,11 +136,12 @@ protected:
 private:
     void refreshIndicators();
 
-    // The REC / PLAY pair on one row at the foot of the stage column, above
+    // REC and PLAY on one row, ON AIR under them, at the foot of the stage column, above
     // BYPASS. Owned by the StageTabBar; lit by MainWindow through the
     // setMonitor* setters.
     QPushButton* m_monRecBtn{nullptr};
     QPushButton* m_monPlayBtn{nullptr};
+    QPushButton* m_monOnAirBtn{nullptr};
 
     QLabel* m_micDot{nullptr};
     QLabel* m_pcAudioNotice{nullptr};
@@ -124,6 +149,7 @@ private:
     QLabel* m_stageOwnerNotice{nullptr};
     QString m_radioReasons[StageCount];
     void refreshStageOwnerNotice();
+    void refreshAetherVoiceRow();
     QLabel* m_micLabel{nullptr};
     QLabel* m_txDot{nullptr};
     QLabel* m_txLabel{nullptr};
@@ -164,6 +190,9 @@ private:
     StripCompPanel*    m_comp{nullptr};
     StripPuduPanel*    m_pudu{nullptr};
     StripReverbPanel*  m_reverb{nullptr};
+    StripAetherVoicePanel* m_aetherVoice{nullptr};
+    StripCfcPanel*     m_cfc{nullptr};
+    StripMultibandPanel* m_multiband{nullptr};
     StripWaveformPanel*    m_waveform{nullptr};
     StripFinalOutputPanel* m_finalOutput{nullptr};
 };

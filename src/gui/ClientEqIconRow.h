@@ -1,7 +1,10 @@
 #pragma once
 
+#include "EqRowColors.h"
 #include "core/ClientEq.h"
 #include <QWidget>
+
+#include <optional>
 
 class QHBoxLayout;
 
@@ -26,6 +29,7 @@ public:
 
     void setEq(ClientEq* eq);
     void setAudioEngine(AudioEngine* engine);  // for persistence on edit
+    void setColors(const EqRowColors& colors);
 
 signals:
     void bandSelected(int idx);
@@ -46,6 +50,7 @@ private:
     AudioEngine* m_audio{nullptr};
     QHBoxLayout* m_layout{nullptr};
     int          m_selectedBand{-1};
+    std::optional<EqRowColors> m_colors;
 };
 
 } // namespace AetherSDR

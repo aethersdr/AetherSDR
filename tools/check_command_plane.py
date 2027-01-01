@@ -133,9 +133,15 @@ FOREIGN_RECEIVERS = (
 # here so the next addition is a judgement someone can check rather than repeat.
 WIRE_TEXT_HELPERS = ("sendSet", "sendSetBit", "sendRemove")
 
-# The plane's own signal. Always a site, wherever it appears above the seam.
-EMIT_RE = re.compile(r"(?:emit|Q_EMIT)\s+commandReady\s*\(")
-REPLY_EMIT_RE = re.compile(r"(?:emit|Q_EMIT)\s+replyCommandReady\s*\(")
+# Guard emissions and model signal references everywhere. In the radio
+# models themselves also catch declarations and direct calls, without
+# reserving an unrelated peripheral's identifier.
+_SIGNAL = r"(?:commandReady|replyCommandReady)\b"
+_MODEL = r"(?:SliceModel|TransmitModel|RadioModel)"
+_SIGNAL_REF = r"\b" + _MODEL + r"\s*::\s*" + _SIGNAL
+SIGNAL_USE_RE = re.compile(_SIGNAL_REF + r"|\b(?:emit|Q_EMIT)\s+" + _SIGNAL + r"\s*\(")
+MODEL_SIGNAL_RE = re.compile(_SIGNAL_REF + r"|\b" + _SIGNAL + r"\s*\(")
+RADIO_MODEL_FILE = re.compile(r"src/models/" + _MODEL + r"(?:_\w+)?\.(?:h|cpp)")
 # A qualified call on one of the RadioModel receivers. sendCmdPublic is included
 # explicitly: it forwards straight to sendCmd(), and an earlier matcher of
 # `\bsendCmd\s*\(` did not match it, hiding ~26 call sites.
@@ -207,11 +213,11 @@ def count_for(path: Path) -> int:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
     rel = path.relative_to(REPO).as_posix()
-    n = (len(EMIT_RE.findall(text))
+    signal_re = MODEL_SIGNAL_RE if RADIO_MODEL_FILE.fullmatch(rel) else SIGNAL_USE_RE
+    n = (len(signal_re.findall(text))
          + len(QUALIFIED_RE.findall(text))
          + len(ACCESSOR_RE.findall(text))
          + len(HELPER_RE.findall(text)))
-    n += len(REPLY_EMIT_RE.findall(text))
     if rel in PLANE_HELPER_FILES:
         n += len(UNQUALIFIED_RE.findall(text)) - len(DEF_RE.findall(text))
     return max(n, 0)

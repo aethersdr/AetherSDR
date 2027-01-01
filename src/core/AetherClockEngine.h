@@ -4,8 +4,8 @@
 // (acquire on start, follow reassignment, release on stop/slice loss), feeds the
 // WWV/WWVB decoders and emits decode + alignment signals. Never touches vendor
 // stream classes: the host injects a DAX-hold provider wrapping
-// PanadapterStream::acquireDaxChannel/releaseDaxChannel(ch, DaxConsumer::Clock)
-// and connects daxPcmReady to feedRxAudio(); native slice PCM uses
+// DaxReceive::acquireDaxChannel/releaseDaxChannel(ch, DaxConsumer::Clock)
+// and subscribes via DaxReceive::subscribePcm to feedRxAudio(); native slice PCM uses
 // feedRxSliceAudio(). Detectors run at a fixed 24 kHz. RX-only; only READS the
 // host clock (injectable hook). Thread-agnostic QObject; wiring is queued.
 
@@ -44,7 +44,7 @@ public:
     // DAX (a missing provider warns and skips hold acquisition, so non-DAX
     // sources can drive feedRxAudio directly). The callbacks wrap the
     // central DAX ownership registry
-    // (PanadapterStream::acquireDaxChannel/releaseDaxChannel with
+    // (DaxReceive::acquireDaxChannel/releaseDaxChannel with
     // DaxConsumer::Clock); the engine drives them with the bound slice's
     // channel and never registers a stream privately.
     void setDaxChannelProvider(std::function<void(int)> acquire,

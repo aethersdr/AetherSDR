@@ -10,13 +10,4 @@ inline constexpr bool dstarTabAvailable(bool connected, bool hasWaveforms,
     return helperAvailable && (!connected || hasWaveforms);
 }
 
-// Re-evaluate at timer delivery: a session can disconnect, switch backend,
-// or become WAN while an autostart request is pending. The helper needs a
-// directly reachable waveform-capable radio.
-inline constexpr bool dstarServiceCanStart(bool connected, bool wan,
-                                           bool hasWaveforms)
-{
-    return connected && !wan && hasWaveforms;
-}
-
 } // namespace AetherSDR

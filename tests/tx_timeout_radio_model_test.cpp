@@ -9,9 +9,11 @@
 #include "core/WsprBeacon.h"
 #include "core/backends/CwControlRequest.h"
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/InterlockStatusDelta.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/hl2/Hl2Backend.h"
+#include "models/DaxIqModel.h"
 #include "models/HostCwTextKeyer.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -27,6 +29,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,7 +51,15 @@ public:
     static void radioPttKeyed(RadioModel& radio, bool on) { radio.m_radioPttKeyed = on; }
     static void radioPttDown(RadioModel& radio, bool down) { radio.m_radioPttObservedDown = down; }
     static void txOwnedByUs(RadioModel& radio, bool ours) { radio.m_txOwnedByUs = ours; }
-    static bool flex(const RadioModel& radio) { return radio.m_flexBackend != nullptr; }
+    static void interlock(RadioModel& radio, std::optional<quint32> owner,
+                          const QString& state = {})
+    {
+        InterlockStatusDelta delta;
+        delta.txClientHandle = owner;
+        if (!state.isEmpty()) { delta.state = state; }
+        radio.applyInterlockStatus(delta);
+    }
+
     static bool admit(RadioModel& radio, const TxCoordinator::Request& request)
     {
         return radio.beginTxActivity(TxCoordinator::Activity::Mox, &request);
@@ -173,6 +184,7 @@ void runOver(RadioModel& radio, qint64& now, qint64 forMs)
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("tx-timeout-radio-model"));
+    DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
     QCoreApplication app(argc, argv);
     if (!profile.isValid()) {
         return 1;
@@ -231,10 +243,10 @@ int main(int argc, char** argv)
         runOver(radio, now, 181'000);
         Access::radioKeyed(radio, false);
         report("flex_other_stations_over_is_not_timed",
-               Access::flex(radio) && !rec.keys.contains(QStringLiteral("tx-timeout-expired"))
+               !rec.keys.contains(QStringLiteral("tx-timeout-expired"))
                    && !rec.keys.contains(QStringLiteral("tx-timeout-warning")) && rec.sources.isEmpty()
                    && !radio.txTimeoutLatched(),
-               "flex=" + std::to_string(Access::flex(radio)) + " keys=" + rec.keys.join(QLatin1Char(',')).toStdString());
+               "keys=" + rec.keys.join(QLatin1Char(',')).toStdString());
 
         RadioModel hl2;
         auto owned = std::make_unique<CwKeyingStub>();
@@ -249,7 +261,68 @@ int main(int argc, char** argv)
         Access::txOwnedByUs(hl2, false);
         runOver(hl2, hl2Now, 180'000);
         report("non_flex_unowned_over_still_expires",
-               !Access::flex(hl2) && hl2Rec.keys.contains(QStringLiteral("tx-timeout-expired")));
+               hl2Rec.keys.contains(QStringLiteral("tx-timeout-expired")));
+    }
+
+    for (bool repeat : {false, true}) {
+        RadioModel radio;
+        qint64 now = 0;
+        Access::setClock(radio, &now);
+        Recorder rec(radio);
+        int edges = 0;
+        QObject::connect(&radio, &RadioModel::radioTransmittingChanged, &radio, [&](bool) { ++edges; });
+        Access::interlock(radio, 0u, QStringLiteral("TRANSMITTING"));
+        const quint64 stops = radio.transmitStopCount();
+        now = 179'999;
+        Access::interlock(radio, 0x111u, repeat ? QStringLiteral("TRANSMITTING") : QString());
+        Access::interlock(radio, std::nullopt, QStringLiteral("TRANSMITTING"));
+        now += 2;
+        Access::tick(radio);
+        report("handoff_retires_deadline_without_stopping_other_station",
+               !Access::armed(radio) && !radio.txOwnedByUs() && rec.sources.isEmpty()
+                   && rec.warnings == 0 && radio.transmitStopCount() == stops && !radio.txTimeoutLatched());
+        const int before = edges;
+        Access::interlock(radio, 0u, QStringLiteral("RECEIVE"));
+        report("owner_and_rx_together_do_not_arm", !Access::armed(radio) && edges == before + 1);
+    }
+
+    {
+        RadioModel radio;
+        qint64 now = 0;
+        Access::setClock(radio, &now);
+        Recorder rec(radio);
+        Access::interlock(radio, 0u, QStringLiteral("TRANSMITTING"));
+        QObject::connect(&radio, &RadioModel::interlockNotificationRequested, &radio,
+                         [&](const QString&, const QString& key, const QString&) {
+            if (key == QLatin1String("tx-timeout-warning")) {
+                Access::interlock(radio, 0x111u);
+            }
+        });
+        now = 171'000;
+        Access::tick(radio);
+        report("handoff_during_notification_retires_the_warning",
+               rec.keys.contains(QStringLiteral("tx-timeout-warning"))
+                   && !Access::armed(radio) && rec.warnings == 0);
+    }
+
+    {
+        RadioModel radio;
+        qint64 now = 0;
+        Access::setClock(radio, &now);
+        Recorder rec(radio);
+        Access::interlock(radio, 0u, QStringLiteral("TRANSMITTING"));
+        QObject::connect(&radio, &RadioModel::interlockNotificationRequested, &radio,
+                         [&](const QString&, const QString& key, const QString&) {
+            if (key == QLatin1String("tx-timeout-expired")) {
+                radio.rebuildBackendForTest(QStringLiteral("sim"));
+                Access::radioKeyed(radio, true);
+            }
+        });
+        now = 181'000;
+        Access::tick(radio);
+        report("replacement_does_not_inherit_expiry_notification",
+               rec.keys.contains(QStringLiteral("tx-timeout-expired"))
+                   && rec.sources.isEmpty() && Access::armed(radio) && !radio.txTimeoutLatched());
     }
 
     // Repeated keyed status (Flex re-sends state=TRANSMITTING within an over)

@@ -285,6 +285,17 @@ public:
     }
 };
 
+// The value of a knob, fader or gain handle of our own: a control the keyboard
+// reaches. A gauge has a value too, but is not one.
+QAccessibleValueInterface* ownValueControl(const QWidget* w)
+{
+    if (w->focusPolicy() == Qt::NoFocus) {
+        return nullptr;
+    }
+    QAccessibleInterface* a = QAccessible::queryAccessibleInterface(const_cast<QWidget*>(w));
+    return a ? a->valueInterface() : nullptr;
+}
+
 QString widgetValue(const QWidget* w, bool* truncated = nullptr)
 {
     if (auto* s = qobject_cast<const QAbstractSlider*>(w))
@@ -333,6 +344,10 @@ QString widgetValue(const QWidget* w, bool* truncated = nullptr)
         return QString::number(pb->value());
     if (auto* lb = qobject_cast<const QLabel*>(w))
         return lb->text();
+    // The number a screen reader is told.
+    if (QAccessibleValueInterface* v = ownValueControl(w)) {
+        return QString::number(v->currentValue().toDouble());
+    }
     return QString();  // null -> omitted from snapshot
 }
 
@@ -4991,6 +5006,11 @@ QJsonObject AutomationServer::doInvoke(const QString& target, const QString& act
             bool okD = false; const double d = effValue.toDouble(&okD);
             if (!okD) return err(QStringLiteral("setValue needs a number"));
             ds->setValue(d); done = true;
+        } else if (QAccessibleValueInterface* v = ownValueControl(w)) {
+            // What a screen reader sets.
+            bool okD = false; const double d = effValue.toDouble(&okD);
+            if (!okD) return err(QStringLiteral("setValue needs a number"));
+            v->setCurrentValue(d); done = true;
         }
     } else if (action == QLatin1String("wheel")) {
         bool okNum = false;
@@ -5675,9 +5695,8 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         // log-grepping.
         if (!m_radioModel)
             return err(QStringLiteral("no radio model available"));
-        auto* ps = m_radioModel->panStream();
-        if (!ps)
-            return err(QStringLiteral("no panadapter stream available"));
+        auto* ps = m_radioModel->daxReceive();
+        if (!ps) { return err(QStringLiteral("no DAX receive source available")); }
         QJsonArray channels;
         for (const auto& c : ps->daxChannelSnapshot()) {
             channels.append(QJsonObject{
@@ -5686,6 +5705,20 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                      + QString::number(c.streamId, 16)},
                 {QStringLiteral("createPending"), c.createPending},
                 {QStringLiteral("holders"),       QJsonArray::fromStringList(c.holders)},
+            });
+        }
+        QJsonArray iqChannels;
+        const auto& iq = m_radioModel->daxIqModel();
+        for (int channel = 1; channel <= DaxIqModel::NUM_CHANNELS; ++channel) {
+            const auto& stream = iq.stream(channel);
+            if (!stream.exists && !iq.createPending(channel)) { continue; }
+            iqChannels.append(QJsonObject{
+                {QStringLiteral("channel"), channel},
+                {QStringLiteral("streamId"), QStringLiteral("0x") + QString::number(stream.streamId, 16)},
+                {QStringLiteral("sampleRate"), stream.sampleRate},
+                {QStringLiteral("panId"), stream.panId},
+                {QStringLiteral("active"), stream.active},
+                {QStringLiteral("createPending"), iq.createPending(channel)},
             });
         }
         QJsonArray sliceDax;
@@ -5699,6 +5732,10 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("model"), model},
                            {QStringLiteral("channels"), channels},
+                           {QStringLiteral("iqChannels"), iqChannels},
+                           {QStringLiteral("pcmBlocks"), static_cast<qint64>(ps->pcmBlocks())},
+                           {QStringLiteral("iqBlocks"), static_cast<qint64>(ps->iqBlocks())},
+                           {QStringLiteral("deliveryDrops"), static_cast<qint64>(ps->deliveryDrops())},
                            {QStringLiteral("slices"), sliceDax}};
     }
     if (model == QLatin1String("waveforms")) {
@@ -6926,19 +6963,25 @@ QJsonObject AutomationServer::doWaveform(const QString& action,
             return err(QStringLiteral("unsupported digital-voice mode '" )
                        + requestedMode + QStringLiteral("'"));
         }
-        const bool accepted = process.startForRadio(
-            m_radioModel->radioAddress(), m_radioModel->callsign());
+        QString reason;
+        const bool accepted = m_radioModel->startDigitalVoice(&reason);
         return QJsonObject{
             {QStringLiteral("ok"), accepted},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())},
             {QStringLiteral("status"), process.statusText()},
             {QStringLiteral("registration"), process.registrationName()},
-            {QStringLiteral("error"), process.lastError()}
+            {QStringLiteral("error"), reason}
         };
     }
 
     if (normalizedAction == QLatin1String("stop")) {
-        process.stop();
+        if (!m_radioModel) {
+            return err(QStringLiteral("no connected radio available"));
+        }
+        if (process.isActive() && !m_radioModel->dstarModel().serviceActive()) {
+            return err(QStringLiteral("digital voice belongs to another radio session"));
+        }
+        m_radioModel->stopDigitalVoice();
         return QJsonObject{
             {QStringLiteral("ok"), true},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())}
@@ -7198,7 +7241,7 @@ QJsonObject AutomationServer::doConnect(const QString& action,
     }
 
     if (a == QLatin1String("ip")) {
-        // connect ip <host-or-ip> [flex|hl2|icom]
+        // connect ip <host-or-ip> [radio type]
         // Without a family, discovery decides: an advertised address is probed with that
         // entry's family (#4912); an unadvertised one (e.g. off-subnet) falls back to the
         // connect dialog's radio-type selector. The reply's `familySource` says which
@@ -7213,15 +7256,14 @@ QJsonObject AutomationServer::doConnect(const QString& action,
         QString family;
         if (ipTokens.size() > 1) {
             family = ipTokens.at(1).toLower();
-            if (family != QLatin1String("flex") && family != QLatin1String("hl2")
-                && family != QLatin1String("icom")) {
-                return err(QStringLiteral(
-                               "connect ip radio type must be flex, hl2 or icom, got '%1'")
-                               .arg(ipTokens.at(1)));
+            const QStringList families = conn->automationConnectFamilies();
+            if (!families.contains(family)) {
+                return err(QStringLiteral("connect ip radio type must be one of %1, got '%2'")
+                               .arg(families.join(QStringLiteral(", ")), ipTokens.at(1)));
             }
         }
         if (ipTokens.size() > 2) {
-            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|icom]"));
+            return err(QStringLiteral("connect ip takes at most <host-or-ip> [radio type]"));
         }
 
         // Match on the textual address the list itself publishes, so a caller
@@ -13352,12 +13394,13 @@ QJsonObject AutomationServer::doStreams(const QString& action)
     }
 
     // Layer A — VITA-49 UDP-orphan detector (needs the stream receiver).
-    PanadapterStream* ps = m_radioModel->panStream();
-    if (!ps)
+    const auto snapshot = m_radioModel->receiveStreamDiagnostics();
+    if (!snapshot) {
         return err(QStringLiteral("no panadapter stream available"));
+    }
 
     if (action.compare(QLatin1String("reset"), Qt::CaseInsensitive) == 0) {
-        ps->resetOrphanStreams();
+        m_radioModel->resetReceiveOrphans();
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("streams"), QStringLiteral("reset")}};
     }
@@ -13367,12 +13410,12 @@ QJsonObject AutomationServer::doStreams(const QString& action)
                                     " 'resync' to force a re-dump, or 'reset')"));
 
     QJsonArray panReg;
-    for (quint32 id : ps->registeredPanStreams()) panReg.append(hex(id));
+    for (quint32 id : snapshot->registered.pans) panReg.append(hex(id));
     QJsonArray wfReg;
-    for (quint32 id : ps->registeredWfStreams()) wfReg.append(hex(id));
+    for (quint32 id : snapshot->registered.waterfalls) wfReg.append(hex(id));
 
     QJsonArray orphans;
-    for (const auto& o : ps->orphanStreams())
+    for (const auto& o : snapshot->orphans)
         orphans.append(QJsonObject{
             {QStringLiteral("streamId"), hex(o.streamId)},
             {QStringLiteral("kind"), o.waterfall ? QStringLiteral("waterfall")
@@ -13446,16 +13489,11 @@ QJsonObject AutomationServer::memorySnapshot() const
         {QStringLiteral("visiblePanCount"), visiblePanCount},
         {QStringLiteral("pans"), pans},
     };
-    if (m_radioModel && m_radioModel->panStream()) {
-        PanadapterStream* stream = m_radioModel->panStream();
-        panDetails[QStringLiteral("registeredPanStreams")] =
-            stream->registeredPanStreams().size();
-        panDetails[QStringLiteral("registeredWaterfallStreams")] =
-            stream->registeredWfStreams().size();
-        panDetails[QStringLiteral("orphanStreamCount")] =
-            stream->orphanStreams().size();
-        panDetails[QStringLiteral("kernelReceiveBufferBytes")] =
-            stream->grantedReceiveBufferBytes();
+    if (const auto snapshot = m_radioModel ? m_radioModel->receiveStreamDiagnostics() : std::nullopt) {
+        panDetails[QStringLiteral("registeredPanStreams")] = snapshot->registered.pans.size();
+        panDetails[QStringLiteral("registeredWaterfallStreams")] = snapshot->registered.waterfalls.size();
+        panDetails[QStringLiteral("orphanStreamCount")] = snapshot->orphans.size();
+        panDetails[QStringLiteral("kernelReceiveBufferBytes")] = snapshot->kernelReceiveBufferBytes;
     }
     subsystems[QStringLiteral("panadapter")] = QJsonObject{
         {QStringLiteral("trackedBytes"), static_cast<double>(panTrackedBytes)},

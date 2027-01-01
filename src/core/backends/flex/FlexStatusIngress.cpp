@@ -3,13 +3,19 @@
 #include "RadioConnection.h"
 #include "WanConnection.h"
 
-#include <QPointer>
-
 namespace AetherSDR {
 
 FlexStatusIngress::FlexStatusIngress(QObject* parent)
     : QObject(parent)
 {
+    qRegisterMetaType<ParsedMessage>();
+}
+
+void FlexStatusIngress::deliver(const ParsedMessage& line)
+{
+    const auto current = deliveryGuard();
+    decodeLine(line);
+    if (current()) { emit lineAccepted(line); }
 }
 
 template <typename Transport>
@@ -22,10 +28,7 @@ void FlexStatusIngress::route(Transport* transport)
     m_connection = connect(transport, &Transport::lineReceived, this,
         [this, token](const ParsedMessage& line, quint64 epoch) {
             if (token != m_route || epoch != m_epoch) { return; }
-            // A decoded delta can end the session or the backend that owns us.
-            const QPointer<FlexStatusIngress> alive(this);
-            decodeLine(line);
-            if (alive && token == m_route && epoch == m_epoch) { emit lineAccepted(line); }
+            deliver(line);
         }, Qt::QueuedConnection);
 }
 

@@ -480,6 +480,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
         c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
             SliceFrequencyControl::Authority::Radio, true};
     }
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
 
     for (const std::string_view mode : modeListFor(m))
         if (icom::modeIsReceiveOnly(m, mode))
@@ -627,20 +628,17 @@ RadioCapabilities IcomCivBackend::capabilities() const
                 c.sliceFilterControls.insert(receiver, control);
             }
             c.rxFilterControl = c.sliceFilterControls.value(m_dualFocus);
+            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
+            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         } else {
-            c.rxFilterControl = makeControl(currentLadderMode().toStdString(), m_filter,
-                                            passbandWidthIsCurrent() ? m_ifWidthHz : 0);
-        }
-        if (!hasDualReceivers()) {
-            auto widths = filterWidthsForMode(currentLadderMode().toStdString());
-            if (widths.size() == 3 && passbandWidthIsCurrent() && m_ifWidthHz > 0 && m_filter >= 1 && m_filter <= 3) {
-                widths[3 - m_filter] = m_ifWidthHz;
+            const FilterCapabilitiesKey key = filterCapabilitiesKey();
+            c.rxFilterControl = makeControl(key.ladder, key.preset, key.widthHz);
+            auto widths = filterWidthsForMode(key.ladder);
+            if (widths.size() == 3 && key.widthHz > 0 && key.preset >= 1 && key.preset <= 3) {
+                widths[3 - key.preset] = key.widthHz;
                 std::sort(widths.begin(), widths.end());
             }
             c.rxFilterWidthsHz = QList<int>(widths.begin(), widths.end());
-        } else {
-            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
-            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         }
     }
 
@@ -704,6 +702,7 @@ void IcomCivBackend::publishCapabilities()
         m_repeaterDtcsRxReverse.reset();
         m_repeaterTxFrequencyHz.reset();
     }
+    m_publishedFilterKey = filterCapabilitiesKey();
     emit capabilitiesChanged();
 }
 
@@ -756,6 +755,11 @@ QString IcomCivBackend::currentLadderMode() const
     return QString::fromStdString(filterMode(m_mode, m_dataMode));
 }
 
+IcomCivBackend::FilterCapabilitiesKey IcomCivBackend::filterCapabilitiesKey() const
+{
+    return {filterMode(m_mode, m_dataMode), m_filter, passbandWidthIsCurrent() ? m_ifWidthHz : 0};
+}
+
 void IcomCivBackend::publishModeState(ModeFilterReport report)
 {
     const QString neutral = currentNeutralMode();
@@ -771,7 +775,11 @@ void IcomCivBackend::publishModeState(ModeFilterReport report)
     s.filterLow  = low;
     s.filterHigh = high;
     emit sliceChanged(sliceId(), s);
-    publishCapabilities();
+    // Preserve every radio confirmation. Only a change to the filter controls
+    // warrants a capability refresh (and a new TCI permission announcement).
+    if (m_publishedFilterKey != filterCapabilitiesKey()) {
+        publishCapabilities();
+    }
 }
 
 bool IcomCivBackend::passbandWidthIsCurrent() const
@@ -2886,6 +2894,11 @@ bool IcomCivBackend::isTxPermittedRead(const CivFrame& parsed) noexcept
             || parsed.sub == control::kTuner
             || parsed.sub == control::kReadTxFreq;
     }
+    if (parsed.cmd == cmd::kLevel) {
+        // The RF power setting, read while keyed so a raise at the radio can
+        // end an over above a client transverter's Max Power (#6472).
+        return parsed.sub == level::kRfPower;
+    }
     if (parsed.cmd == cmd::kMeter) {
         return parsed.sub == meter::kPower
             || parsed.sub == meter::kSwr
@@ -3601,10 +3614,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kRfPower: {
             confirmState(QStringLiteral("civ.20.10"), pct);
             m_txPowerPercent = pct;
+            TransmitDelta t;
             if (m_tuning) {
+                // The level is the TUNE carrier's, not the RF power setting
+                // the radio returns to after TUNE: reported apart, so a raise
+                // at the radio during TUNE is seen and the pre-tune value
+                // stays as it was.
+                t.tuneCarrierPower = pct;
+                emit transmitChanged(t);
                 return;
             }
-            TransmitDelta t; t.rfPower = pct;
+            t.rfPower = pct;
             emit transmitChanged(t);
             return;
         }
@@ -9162,9 +9182,8 @@ void IcomCivBackend::onLinkTick()
                                            level::kNrLevel, level::kNbLevel}) {
                     queueControl(cmdReadLevel(addr, which));
                 }
-                if (!m_tuning) {
-                    queueControl(cmdReadLevel(addr, level::kRfPower));
-                }
+                // Read during TUNE too: the reply is the carrier's level.
+                queueControl(cmdReadLevel(addr, level::kRfPower));
             } else {
                 for (std::uint8_t fn : {func::kPreamp, func::kAgc}) {
                     queueControl(cmdReadFunction(addr, fn));
@@ -9208,6 +9227,16 @@ void IcomCivBackend::onLinkTick()
                 }
             }
         }
+    } else if ((m_keyed || m_tuning) && !m_civScheduler.isInteractiveQuiet(now)
+               && ++m_txPowerPollPhase % 3 == 0) {
+        // The control polls pause while keyed, but RF power is still read
+        // every third tick, as often as outside TX: during TUNE the reply is
+        // the carrier's level, during an over the setting. A client
+        // transverter's Max Power ends an over the radio raises above it
+        // (#6472).
+        const std::uint8_t addr = m_session->civAddress();
+        const auto frame = cmdReadLevel(addr, level::kRfPower);
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
     }
     pumpCiv(now);
     if (m_lastInboundCivAtMs <= 0) {

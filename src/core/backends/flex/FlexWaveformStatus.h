@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QMap>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
@@ -49,6 +50,32 @@ inline QMap<QString, QString> flexWaveformEnvironment(const QString& base64)
                                                            : it.value().toVariant().toString());
     }
     return environment;
+}
+
+// Firmware can send waveform_status as part of the object or as a field.
+// The slice in the object is authoritative in both forms.
+inline std::optional<WaveformStatusDelta> flexSliceWaveformStatus(
+    const QString& object, const QMap<QString, QString>& fields)
+{
+    if (object.size() > 64 || fields.size() > 256) { return {}; }
+    static const QRegularExpression pattern(QStringLiteral(R"(^slice\s+(\d+)(\s+waveform_status)?$)"));
+    const auto match = pattern.match(object);
+    if (!match.hasMatch() || (!match.hasCaptured(2) && !fields.contains(QStringLiteral("waveform_status")))) {
+        return {};
+    }
+    bool valid = false;
+    const int sliceId = match.capturedView(1).toInt(&valid);
+    if (!valid || sliceId < 0) { return {}; }
+    qsizetype size = 0;
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        size += it.key().size() + it.value().size();
+        if (size > 65536) { return {}; }
+    }
+    WaveformStatusDelta delta;
+    delta.kind = WaveformStatusDelta::Kind::Report;
+    delta.report = fields;
+    delta.report.insert(QStringLiteral("slice"), match.captured(1));
+    return delta;
 }
 
 // A Flex "waveform …" status → WaveformStatusDelta; nullopt for any other

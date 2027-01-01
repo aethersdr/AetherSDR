@@ -8,19 +8,25 @@
 #include "DvkPanel.h"
 #include "VoiceModeGate.h"
 #include "core/ThemeManager.h"
+#include "models/BandSettings.h"
+#include "models/XvtrPolicy.h"
 #include "models/VoiceKeyerController.h"
 
 #include <QActionGroup>
 #include <QDesktopServices>
 #include <QDir>
 #include <QMenu>
+#include <QPointer>
+#include <QStatusBar>
 #include <QUrl>
-#include "DStarAvailabilityGate.h"
 #include "core/AppActivity.h"
 
 #include "AppletPanel.h"
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
+#include "models/Ft8ReceiveModel.h"
 #include "PskReporterMapDialog.h"
+#include "models/PathForecastLayerModel.h"
 #include "DaxApplet.h"
 #include "DecoderInputHint.h"
 #include "PhoneCwApplet.h"
@@ -49,7 +55,6 @@
 #endif
 #include "core/AppSettings.h"
 #include "core/DigitalVoiceFeature.h"
-#include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
 #include "core/aprs/AprsSettings.h"
 #include "core/tnc/AgwpeService.h"
@@ -193,28 +198,17 @@ void MainWindow::scheduleDigitalVoiceAutoStart()
         return;
     }
 
-    QTimer::singleShot(3000, this, [this] {
-        // The helper must reach the radio directly; a SmartLink/WAN session's
-        // advertised LAN address is not a usable transport endpoint.
-        // hasWaveforms is the same gate as Tools ▸ Waveforms… and the
-        // AetherModem D-STAR tab: without a SmartSDR waveform API the
-        // helper cannot register and would run with no reachable Stop.
-        if (!dstarServiceCanStart(m_radioModel.isConnected(), m_radioModel.isWan(),
-                                  m_radioModel.backendCapabilities().hasWaveforms)) {
-            return;
+    const auto session = m_radioModel.controlSession();
+    QTimer::singleShot(3000, this, [this, session] {
+        if (m_radioModel.controlSessionCurrent(session) && DigitalVoiceWaveformSettings::autoStart()) {
+            m_radioModel.startDigitalVoice();
         }
-        m_radioModel.dstarModel().start(
-            m_radioModel.radioAddress(), m_radioModel.callsign());
     });
 }
 
 void MainWindow::stopDigitalVoiceService(bool waitForExit)
 {
-    if (waitForExit) {
-        DigitalVoiceWaveformProcess::instance().stopAndWait();
-    } else {
-        DigitalVoiceWaveformProcess::instance().stop();
-    }
+    m_radioModel.stopDigitalVoice(waitForExit);
 }
 
 void MainWindow::showAx25HfPacketDecodeDialog()
@@ -240,6 +234,85 @@ void MainWindow::showAx25HfPacketDecodeDialog()
     m_ax25HfPacketDecodeDialog->show();
     m_ax25HfPacketDecodeDialog->raise();
     m_ax25HfPacketDecodeDialog->activateWindow();
+}
+
+void MainWindow::showFt8Window()
+{
+    // The model is created on first use, so nothing runs (and no jt9
+    // is looked for) until the operator opens the tool: it starts decoding when it opens.
+    if (!m_ft8Receive) {
+        m_ft8Receive = std::make_unique<Ft8ReceiveModel>(m_radioModel);
+        m_ft8Receive->setSlice(activeSlice());
+    }
+    if (!m_ft8Window) {
+        m_ft8Window = new Ft8Window(m_ft8Receive.get(), &m_dxccProvider, this);
+        connect(m_ft8Window, &Ft8Window::tuneRequested, this, &MainWindow::tuneFt8Slice);
+    }
+    m_ft8Window->refreshSlice();
+    m_ft8Window->showAndActivate();
+    m_ft8Window->startMonitoringAtOpen();
+}
+
+// The FT8 tool's band selector: tune its slice to a dial frequency and set the
+// mode (DIGU). The same path as a net tune (tuneToNet): the lock and SWR-sweep
+// guards, the transverter refusal and applyTuneRequest(). Never transmits.
+void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
+{
+    if (!m_ft8Receive || mhz <= 0.0) return;
+    // A tune moves the dial under a transmission.
+    if (m_radioModel.transmitModel().isTransmitting()) {
+        statusBar()->showMessage(tr("Not tuning while transmitting"), 3000);
+        return;
+    }
+    SliceModel* slice = m_ft8Receive->slice();
+    if (!slice || m_radioModel.slice(slice->sliceId()) != slice) {
+        statusBar()->showMessage(tr("No slice to tune for FT8"), 3000);
+        return;
+    }
+    if (slice->isLocked()) {
+        slice->notifyTuneBlockedByLock();
+        statusBar()->showMessage(tr("Unlock the slice to tune it for FT8"), 3000);
+        return;
+    }
+
+    const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
+    const double hz = mhz * 1.0e6;
+    if ((!mode.isEmpty() && !slice->modeList().isEmpty() && !slice->modeList().contains(mode))
+        || (mhz <= 54.0 && ((backendCaps.tuningMinHz > 0 && hz < backendCaps.tuningMinHz)
+                            || (backendCaps.tuningMaxHz > 0 && hz > backendCaps.tuningMaxHz)))) {
+        if (m_ft8Window) { m_ft8Window->showWarning(tr("Frequency or mode unavailable on this slice")); }
+        return;
+    }
+
+    // As in tuneToNet(): a band above 54 MHz may be transverter-only, and an
+    // AbsoluteJump skips the band-stack check that would refuse it (#3930).
+    if (mhz > 54.0 || slice->frequency() > 54.0) {
+        const QString targetBand = BandSettings::bandForFrequency(mhz);
+        const QString currentBand = BandSettings::bandForFrequency(slice->frequency());
+        if (targetBand != currentBand) {
+            const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
+            const auto admissibility = XvtrPolicy::evaluateBandTune(
+                backendCaps.radioBandStack.has_value(), targetBand, mhz,
+                backendCaps.tuningMinHz, backendCaps.tuningMaxHz, xvtrs,
+                m_radioModel.capabilities());
+            if (!admissibility.supported) {
+                statusBar()->showMessage(
+                    tr("Can't tune %1 \u2014 %2").arg(targetBand, bandTuneRefusalText(admissibility, targetBand)),
+                    5000);
+                return;
+            }
+        }
+    }
+
+    const int sliceId = slice->sliceId();
+    const QPointer<MainWindow> alive(this);
+    const QPointer<SliceModel> original(slice);
+    const RadioControlSession session = m_radioModel.controlSession();
+    applyTuneRequest(slice, mhz, TuneIntent::AbsoluteJump, "ft8-band");
+    if (!alive || !original || !m_radioModel.controlSessionCurrent(session)
+        || m_radioModel.slice(sliceId) != original)
+        return;
+    if (!mode.isEmpty() && slice->mode() != mode) slice->setMode(mode);
 }
 
 void MainWindow::startKissTncOnStartupIfConfigured()
@@ -603,10 +676,13 @@ void MainWindow::showRadeV2OnVfo(VfoWidget* vfo)
 {
     vfo->setRadeActive(true, QStringLiteral("RAD2"));
     vfo->setRadeSynced(false);
+    vfo->setRadeTuneHint(m_radeV2->tuneHint());
     connect(m_radeV2.get(), &RadeV2Controller::syncChanged, vfo, &VfoWidget::setRadeSynced);
     connect(m_radeV2.get(), &RadeV2Controller::snrChanged, vfo, &VfoWidget::setRadeSnr);
     connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
             vfo, &VfoWidget::setRadeFreqOffset);
+    connect(m_radeV2.get(), &RadeV2Controller::tuneHintChanged,
+            vfo, &VfoWidget::setRadeTuneHint);
     // Received text goes to the applet only. The VFO flag is a glanceable
     // status beside the slice marker, and up to 32 characters of decoded
     // text there would compete with the frequency readout.
@@ -627,10 +703,13 @@ void MainWindow::onRadeV2Engaged(int sliceId)
         applet->setRadeActive(true, QStringLiteral("RAD2"));
         applet->setRadeTextCaption(tr("Received Text:"));
         applet->setRadeSynced(false);
+        applet->setRadeTuneHint(m_radeV2->tuneHint());
         connect(m_radeV2.get(), &RadeV2Controller::syncChanged, applet, &RadeApplet::setRadeSynced);
         connect(m_radeV2.get(), &RadeV2Controller::snrChanged, applet, &RadeApplet::setRadeSnr);
         connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
                 applet, &RadeApplet::setRadeFreqOffset);
+        connect(m_radeV2.get(), &RadeV2Controller::tuneHintChanged,
+                applet, &RadeApplet::setRadeTuneHint);
         // textDecoded(QString, float) into setRadeCallsign(QString): Qt drops the
         // confidence.
         connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
@@ -1038,7 +1117,7 @@ bool MainWindow::startDax()
 #ifdef HAVE_WEBSOCKETS
     nativeReceive = m_radioModel.backendCapabilities().receiveAudioExport.has_value() && tciServer();
 #endif
-    if (!nativeReceive && !m_radioModel.panStream()) {
+    if (!nativeReceive && !m_radioModel.daxReceive()) {
         qCDebug(lcDax) << "MainWindow: DAX unavailable for this backend/build";
         return false;
     }
@@ -1069,10 +1148,6 @@ bool MainWindow::startDax()
         return false;
     }
 
-    // Stream status registration now lives in ONE place —
-    // RadioModel::handleDaxRxStreamRegistry (#3305) — instead of per-consumer
-    // raw status hooks with divergent filtering.
-
     if (!nativeReceive) {
         // Acquire DAX channels only for slices with a channel assigned.
         // FlexLib creates streams on demand, not all 8 unconditionally.
@@ -1084,7 +1159,7 @@ bool MainWindow::startDax()
             m_daxSliceLastCh[s->sliceId()] = ch;
             if (ch >= 1 && ch <= 8) {
                 m_radioModel.acquireDaxChannel(
-                    ch, PanadapterStream::DaxConsumer::Bridge);
+                    ch, DaxConsumer::Bridge);
             }
         }
 
@@ -1125,11 +1200,10 @@ bool MainWindow::startDax()
                 if (s && s->daxChannel() == ch) return;  // channel hopped slices
             }
             m_radioModel.releaseDaxChannel(
-                ch, PanadapterStream::DaxConsumer::Bridge);
+                ch, DaxConsumer::Bridge);
         }));
 
-        // Wire DAX RX: PanadapterStream routes registered DAX streams here
-        connect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady,
+        m_daxBridgeAudio = m_radioModel.daxReceive()->subscribePcm(
                 m_daxBridge, [bridge = m_daxBridge](int channel, const PcmFrame& frame) {
             const QByteArray pcm = frame.legacyStereo24();
             if (!pcm.isEmpty()) {
@@ -1226,19 +1300,17 @@ void MainWindow::stopDax()
     m_daxSliceConns.clear();
     m_daxSliceLastCh.clear();
 
-    if (m_radioModel.panStream()) {
-        disconnect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady, m_daxBridge, nullptr);
-    }
+    disconnect(m_daxBridgeAudio);
     disconnect(m_daxBridge, &DaxBridge::txAudioReady,
                this, nullptr);
 
-    // Release every channel the bridge holds. PanadapterStream removes a
+    // Release every channel the bridge holds. The backend removes a
     // radio-side stream only when the LAST holder releases, so a channel TCI
     // or RADE still uses survives a bridge teardown — the #3363/#2886 failure
     // class, now enforced structurally instead of by cross-consumer peeking
     // (#3305).
     if (!receiveOnly) {
-        m_radioModel.releaseAllDaxChannels(PanadapterStream::DaxConsumer::Bridge);
+        m_radioModel.releaseAllDaxChannels(DaxConsumer::Bridge);
     }
 
     // Restore original mic selection
@@ -1272,17 +1344,12 @@ void MainWindow::wireDaxSlice(SliceModel* slice)
     }));
 }
 
-// Reconcile a slice's DAX channel change (fires on real changes from both the
-// UI setter and the radio echo) into refcounted acquire/release on
-// PanadapterStream, and NOTHING ELSE (#3305, #4009). The radio answers a
-// re-assert with a transient dax=0/dax=<ch> pair (state-machines.md §7.4), so
-// sending commands from this echo path loops. The #1439 re-assert in
-// RadioModel::handleDaxRxStreamRegistry is one-shot per stream via
-// m_nudgedDaxStreams (#4383).
+// Track demand only. Reasserting a slice binding from its echo would
+// loop on the radio's transient unbind/rebind pair (#4009).
 void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
 {
     if (!slice || !m_daxBridge) return;
-    auto* ps = m_radioModel.panStream();
+    auto* ps = m_radioModel.daxReceive();
     if (!ps) return;
 
     const int sliceId = slice->sliceId();
@@ -1293,7 +1360,7 @@ void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
     m_daxSliceLastCh[sliceId] = newCh;
 
     if (newCh >= 1 && newCh <= 8)
-        ps->acquireDaxChannel(newCh, PanadapterStream::DaxConsumer::Bridge);
+        ps->acquireDaxChannel(newCh, DaxConsumer::Bridge);
     if (oldCh >= 1 && oldCh <= 8) {
         // The Bridge's hold is per-channel, not per-slice: only release when
         // no slice references the old channel anymore (a channel can hop
@@ -1303,7 +1370,7 @@ void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
             if (s && s->daxChannel() == oldCh) { stillWanted = true; break; }
         }
         if (!stillWanted)
-            ps->releaseDaxChannel(oldCh, PanadapterStream::DaxConsumer::Bridge);
+            ps->releaseDaxChannel(oldCh, DaxConsumer::Bridge);
     }
 }
 
@@ -1496,7 +1563,7 @@ void MainWindow::showPskReporterMapDialog()
 {
     if (!m_pskReporterMapDialog) {
         auto* dlg = new PskReporterMapDialog(
-            m_audio, &m_radioModel, m_propForecast, m_wsprFeed, this);
+            m_audio, &m_radioModel, m_propForecast, m_wsprFeed, m_pathForecast, this);
         m_pskReporterMapDialog = dlg;
     }
     m_pskReporterMapDialog->show();

@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/control/ControlService.h"
 #include "core/control/LocalControlServer.h"
@@ -407,7 +408,7 @@ void delayedIdleCannotAuthorizeReceive()
                 TransmitDelta delta;
                 if (kind == 2) { delta.tune = active; } else { delta.mox = active; }
                 if (kind == 3) {
-                    f.radio.handleStatusForTest("interlock", {{"state", active ? "TRANSMITTING" : "READY"}});
+                    FlexStatusTestPeer::status(f.radio, "interlock", {{"state", active ? "TRANSMITTING" : "READY"}});
                 }
                 else { f.radio.transmitModel().applyChanges(delta); }
                 if (kind == 1) { f.radio.transmitModel().moxChanged(active); }

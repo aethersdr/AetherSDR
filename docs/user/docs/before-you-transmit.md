@@ -38,7 +38,7 @@ The checks are written so you can do them without putting a signal on the air. W
 - [ ] **The microphone path is the one you mean to use.** On a FlexRadio, **Mic source** in the **P/CW** applet chooses MIC, BAL, LINE, ACC or PC; for a microphone on this computer, choose **PC**. On a radio that takes its transmit audio over the network, such as a networked Icom, turn on **PC Audio** in the title bar. See [TX Controls](./tx-controls.md).
 - [ ] **The computer's Input device is your real microphone,** not a virtual device such as a DAX microphone. Check **Settings → Radio Setup... → Audio**. See [Audio Settings](./audio-settings.md).
 - [ ] **The Mic level gauge in the P/CW applet moves when you speak.**
-- [ ] **AetherTX is set up, if you use a computer microphone.** AetherTX shapes only a microphone on this computer. Open **Tools → AetherTX...**, check which stages are ticked, and set the **Gate** stage so it opens on your voice and closes between words. Use **REC / PLAY** to record and hear your processed audio **without keying the radio**. See [Aetherial Audio](./aetherial-audio.md).
+- [ ] **AetherTX is set up, if you use a computer microphone.** AetherTX shapes only a microphone on this computer. Open **Tools → AetherTX...**, check which stages are ticked, and switch on **RN2** on the **Tube** page if your room is noisy. Use **REC / PLAY** to record and hear your processed audio **without keying the radio**. See the [AetherTX Guide](./aethertx-guide.md).
 
 ### Power, tuner and antenna
 

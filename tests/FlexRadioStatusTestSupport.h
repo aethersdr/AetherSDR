@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlexStatusTestSupport.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexRadioStatus.h"
 #include "core/backends/flex/FlexStatusIngress.h"
@@ -20,21 +21,21 @@ public:
     static void apply(RadioModel& model, RadioStatusObservation observation)
     {
         // Without an ingress the session opens at connect, which a fixture skips.
-        if (!model.m_observationSessionOpen) { model.beginStatusSession(); }
+        if (!model.m_observationSessionOpen) { FlexStatusTestPeer::beginSession(model); }
         observation.statusEpoch = model.m_observationEpoch;
         model.applyRadioObservation(observation);
     }
-    static bool hasIngress(const RadioModel& model) { return bool(model.m_statusIngress); }
+    static bool hasIngress(const RadioModel& model) { return FlexStatusTestPeer::hasIngress(model); }
     // A connect's fresh status session, made the connected one.
     static quint64 beginConnect(RadioModel& model)
     {
-        const quint64 epoch = model.beginStatusSession();
+        const quint64 epoch = FlexStatusTestPeer::beginSession(model);
         model.m_connectedStatusEpoch = epoch;
         return epoch;
     }
     static void disconnected(RadioModel& model) { model.onDisconnected(); }
     // A connect that has begun while the previous session is still the connected one.
-    static quint64 beginLateConnect(RadioModel& model) { return model.beginStatusSession(); }
+    static quint64 beginLateConnect(RadioModel& model) { return FlexStatusTestPeer::beginSession(model); }
     static void closeSession(RadioModel& model) { model.retireObservationSession(); }
 };
 
@@ -56,7 +57,7 @@ inline void observeRadioStatus(FlexBackend& backend, const QMap<QString, QString
 inline void observeRadioStatus(RadioModel& model, const QString& object, const QMap<QString, QString>& fields)
 {
     if (FlexRadioStatusTestPeer::hasIngress(model)) {
-        model.handleStatusForTest(object, fields);
+        FlexStatusTestPeer::status(model, object, fields);
     } else if (const auto observation = decodeFlexRadioStatus(object, fields)) {
         FlexRadioStatusTestPeer::apply(model, *observation);
     }

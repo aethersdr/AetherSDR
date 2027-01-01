@@ -444,10 +444,7 @@ void restoreFlexPanadapterDisplayRange(RadioModel& radioModel,
     }
 
     if (PanadapterModel* pan = radioModel.panadapter(panId)) {
-        if (pan->panStreamId() && radioModel.panStream()) {
-            radioModel.panStream()->setDbmRange(
-                pan->panStreamId(), pan->minDbm(), pan->maxDbm());
-        }
+        radioModel.setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
         spectrum->setDbmRange(pan->minDbm(), pan->maxDbm());
     }
 
@@ -1452,7 +1449,8 @@ void MainWindow::syncKiwiSdrPanadapterUiState(const QString& panId)
             spectrum->fftLineWidth(), spectrum->wfAutoBlackRadioSide(),
             spectrum->spectrumRenderMode(), spectrum->dssFloorDepth(),
             spectrum->dssGain(), spectrum->fftLineColor(),
-            spectrum->dssRowSpan());
+            spectrum->dssRowSpan(), spectrum->dssTilt(),
+            spectrum->dssHistory());
     };
 
     // Capture the pre-sync display source: leaving kiwi display is the

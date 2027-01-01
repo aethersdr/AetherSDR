@@ -63,6 +63,9 @@ void ClientFinalLimiter::prepare(double sampleRate)
     m_cachedVersion = static_cast<uint64_t>(-1);
     recacheIfDirty();
     reset();
+    m_liveHop = {};
+    m_liveHopFrames = std::max(1, static_cast<int>(std::lround(
+        sampleRate * LimiterLive::kHopMs / 1000.0)));
 }
 
 void ClientFinalLimiter::setEnabled(bool on) noexcept
@@ -220,6 +223,18 @@ void ClientFinalLimiter::reset() noexcept
     resetGainPath(m_tap + 1, 1.0f);
 }
 
+void ClientFinalLimiter::finishLiveHop(bool enabled) noexcept
+{
+    LimiterLive::Hop& hop = m_liveScratch.recent[m_liveScratch.hops % LimiterLive::kHops];
+    hop.inputDb = linToDb(std::max(m_liveHop.input, 1e-6f));
+    hop.outputDb = linToDb(std::max(m_liveHop.output, 1e-6f));
+    hop.gainDb = linToDb(std::max(m_liveHop.gain, 1e-6f));
+    hop.ceilingDb = linToDb(std::max(m_cached.ceilingLin, 1e-6f));
+    m_liveScratch.limiting = enabled ? 1 : 0;
+    ++m_liveScratch.hops;
+    m_liveHop = {};
+}
+
 void ClientFinalLimiter::process(float* interleaved, int frames, int channels) noexcept
 {
     if (!interleaved || frames <= 0 || channels < 1 || channels > 2) return;
@@ -259,6 +274,7 @@ void ClientFinalLimiter::process(float* interleaved, int frames, int channels) n
     quint64 firedCount  = 0;
     quint64 clipCount   = 0;
     quint64 safetyCount = 0;
+    const std::uint32_t liveHopsBefore = m_liveScratch.hops;
 
     for (int f = 0; f < frames; ++f) {
         float l = interleaved[f * channels];
@@ -372,6 +388,16 @@ void ClientFinalLimiter::process(float* interleaved, int frames, int channels) n
         // RMS smoother over (max-of-channels) energy so stereo voice
         // images read as one number on the panel.
         m_msAcc += rmsCoeff * (maxOut * maxOut - m_msAcc);
+
+        m_liveHop.input = std::max(m_liveHop.input, maxIn);
+        m_liveHop.output = std::max(m_liveHop.output, maxOut);
+        m_liveHop.gain = std::min(m_liveHop.gain, gain);
+        if (++m_liveHop.frames >= m_liveHopFrames) {
+            finishLiveHop(enabled);
+        }
+    }
+    if (m_liveScratch.hops != liveHopsBefore) {
+        m_live.publish(m_liveScratch);
     }
 
     // Trailing-window limiter activity.  Per-block fired ratio is

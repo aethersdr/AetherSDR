@@ -5,6 +5,7 @@
 // TransmitModel and backends. Nothing here keys: what the waterfall draws is
 // not tested. The Radio Setup button is in radio_setup_show_tx_waterfall_test.
 
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
 #include "core/AutomationServer.h"
@@ -306,11 +307,11 @@ int main(int argc, char** argv)
         check(scope.featureExact(feature) == seeded, "Flex: the document is untouched");
         check(RadioSettingsScope(QStringLiteral("flex"), {}).featureExact(feature).isEmpty(),
               "Flex: nothing is stored");
-        radio.handleStatusForTest(QStringLiteral("transmit"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit"),
                                   {{QStringLiteral("show_tx_in_waterfall"), QStringLiteral("1")}});
         check(radio.transmitModel().showTxInWaterfall(),
               "Flex: the radio's status echo sets the model, unchanged");
-        radio.handleStatusForTest(QStringLiteral("transmit"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit"),
                                   {{QStringLiteral("show_tx_in_waterfall"), QStringLiteral("0")}});
         check(!radio.transmitModel().showTxInWaterfall(), "Flex: and clears it");
     }

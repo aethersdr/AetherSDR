@@ -82,6 +82,8 @@ public:
 
     // Getters
     int     sliceId()    const { return m_id; }
+    quint64 digitalVoiceInstance() const { return m_digitalVoiceInstance; }
+    void retireDigitalVoiceClaim();
     // Per-client display letter from the radio's `index_letter` status field.
     // In Multi-Flex sessions this is the letter as the radio assigns it to
     // *this* client (e.g. the second client's first slice is "A" even when
@@ -676,12 +678,10 @@ signals:
     void recordOnChanged(bool on);
     void playOnChanged(bool on);
     void playEnabledChanged(bool enabled);
-    // Legacy no-raw-command regression probe; no setter emits this signal.
-    void commandReady(const QString& cmd);
     // Mode dispatch precedes polarity normalization so synchronous backend
     // defaults win. RadioModel routes it through IRadioBackend::setSliceMode.
     void modeChangeRequested(const QString& mode);
-    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode);
+    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode, quint64 instance);
 
 public:
     // Filter polarity families (#3434): the single mode→family mapping every
@@ -782,6 +782,7 @@ private:
     QString m_mode{"USB"};
     QString m_chainMode;
     std::optional<int> m_hardwareDataMode;
+    quint64 m_digitalVoiceInstance;
     QString m_modeBeforeDigitalVoice;
     QStringList m_modeList;
     int     m_filterLow{-1500};

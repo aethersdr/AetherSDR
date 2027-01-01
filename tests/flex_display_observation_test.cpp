@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "PanControlTestFixture.h"
 #include "core/backends/flex/FlexStatusIngress.h"
@@ -18,7 +19,7 @@ public:
     static quint64 sessionGeneration(const RadioModel& radio) { return radio.m_sessionGeneration; }
     static void closeDisplays(RadioModel& radio) { radio.retireObservationSession(); }
     static void reopenDisplays(RadioModel& radio, quint64 epoch) { radio.openObservationSession(epoch); }
-    static quint64 beginSession(RadioModel& radio) { return radio.beginStatusSession(); }
+    static quint64 beginSession(RadioModel& radio) { return FlexStatusTestPeer::beginSession(radio); }
     static void endSession(RadioModel& radio)
     { QMetaObject::invokeMethod(&radio, "onDisconnected", Qt::DirectConnection); }
     static int deferred(const RadioModel& radio) { return radio.m_pendingDisplayObservations.size(); }
@@ -221,6 +222,48 @@ void reparentAndReentrantRetirement()
         "model deletion during notification stops application without touching freed state");
 }
 
+void receiveOwnership()
+{
+    PanControlFixture f;
+    f.backend->onRadioSessionEstablished();
+    const auto inventory = [&] {
+        const auto snapshot = f.radio.receiveStreamDiagnostics();
+        check(snapshot.has_value(), "headless model exposes receive diagnostics");
+        return snapshot ? snapshot->registered : ReceiveDisplays{};
+    };
+    constexpr quint32 pan = 0x40000000;
+    constexpr quint32 wf = 0x42000000;
+    f.status(wfObject, {{"client_handle", "0x71"}, {"panadapter", panId}});
+    check(inventory().waterfalls.isEmpty(), "unconfirmed parent admits no waterfall");
+    auto* owned = f.publish(panId, wfId);
+    if (!owned) { check(false, "owned pan created"); return; }
+    f.status(panObject, {{"y_pixels", "1024"}});
+    const auto scale = f.radio.setReceiveRange(owned, -140, -30, true);
+    check(inventory().pans.contains(pan) && inventory().waterfalls.contains(wf)
+          && owned->fftYPixels() == 1024 && scale.valid(), "both displays and calibration active");
+    f.status(wfObject, {{"client_handle", "0x72"}});
+    check(inventory().waterfalls.isEmpty() && inventory().pans.contains(pan)
+          && f.radio.setReceiveRange(owned, -100, -20).generation == scale.generation,
+          "foreign waterfall leaves parent decoder and pending range intact");
+    f.radio.cancelReceiveRange(owned);
+    check(f.radio.setReceiveRange(owned, -100, -20).generation > scale.generation,
+          "cancellation allows the next authoritative range");
+    f.status(panObject, {{"client_handle", "0x72"}});
+    check(inventory().pans.isEmpty() && !f.radio.setReceiveRange(owned, -130, -30).valid(),
+          "ownership loss revokes decoder access");
+    owned->setResized(true);
+    QSignalSpy dimensions(&f.radio, &RadioModel::panDimensionsNeeded);
+    f.status(panObject, {{"client_handle", "0x71"}, {"waterfall", "0x42000001"}});
+    f.status(panObject, {{"client_handle", "0x71"}});
+    check(dimensions.size() == 1 && dimensions.first().first().toString() == owned->panId(),
+          "reclaim without height requests dimensions once");
+    check(inventory().pans.contains(pan) && inventory().waterfalls == QSet<quint32>{wf + 1}
+          && owned->fftYPixels() < 0, "reclaimed display starts with fresh pixel calibration");
+    f.remove(panId);
+    check(inventory().pans.isEmpty() && inventory().waterfalls.isEmpty(),
+          "removing the last display revokes both registrations");
+}
+
 void reentrancyAndBounds()
 {
     PanControlFixture f;
@@ -267,6 +310,7 @@ int main(int argc, char** argv)
     adapterHoldsReclaimUntilInitialized();
     closedSessionRefusesInFlightLines();
     reparentAndReentrantRetirement();
+    receiveOwnership();
     reentrancyAndBounds();
     return failures == 0 ? 0 : 1;
 }

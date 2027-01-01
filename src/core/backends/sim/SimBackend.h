@@ -40,6 +40,19 @@ public:
     void disconnectRadio(const RadioDisconnectRequest& request) override;
     std::optional<ConnectionSession> connectionSession() const override;
     bool hasCommandPlane() const override { return true; }
+    ReceiverTopology receiverTopology() const override
+    {
+        ReceiverTopology topology;
+        // Display identities are published, but normalized slice deltas
+        // can still initialize or reclaim the single receiver.
+        topology.panIds = ReceiverTopology::PanIds::Published;
+        return topology;
+    }
+    int publishedPanFrameIndex(const QString& id) const override
+    {
+        const int index = wirePanIndexOf(id);
+        return index >= 0 && id == wirePanIdFor(index) && m_session.pans.value(index) ? index : -1;
+    }
     ReceiveTransportResult startReceiveTransport(bool rebind = false) override;
     bool isConnected() const override;
     void setSliceFrequency(int sliceId, double hz) override;
@@ -94,7 +107,10 @@ public:
     // what let the demo run on a FlexBackend.
     static QString familyName();
 
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+
     // Idle compatibility stream for existing DAX consumers.
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
     // The synthetic RX worker, so sim_backend_test can inject a spectrum row
     // into the forward on the owner thread (#6084).

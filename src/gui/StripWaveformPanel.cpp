@@ -23,7 +23,7 @@ constexpr const char* kWindowStyle =
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
 }
 
-StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
+StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
@@ -43,7 +43,8 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     // reads as a heavy header in this row.  Drop both so the panel
     // wears just the title text on the panel's own background.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
 
     // View-mode cycle button lives on the title-bar row.  Single press
     // advances Scope → Envelope → History → Scope.  Default starts on
@@ -87,6 +88,11 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_windowLbl, "QLabel { background: transparent; color: {{color.text.secondary}};"
         " font-size: 10px; font-weight: bold; }");
 
+    if (look == StageLook::Light) {
+        stagelight::styleChip(m_modeBtn);
+        stagelight::styleSlider(m_windowSlider);
+    }
+
     auto* titleRow = new QHBoxLayout;
     titleRow->setContentsMargins(0, 0, 0, 0);
     titleRow->setSpacing(4);
@@ -123,6 +129,11 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     // re-wires the source tap to the RX-side scope signal.
     m_waveform->setTransmitting(true);
     root->addWidget(m_waveform);
+
+    if (look == StageLook::Light) {
+        // The page's picture stands above; the scope gives way to it.
+        m_waveform->setMinimumHeight(94);
+    }
 
     applyViewMode();
 

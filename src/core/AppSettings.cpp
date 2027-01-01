@@ -418,6 +418,7 @@ void AppSettings::load()
         m_stationRenamedFrom.clear();
         m_loadNotice.clear();
     }
+    m_createdNewStore = false;
 
     // ── Open the database, with evidence-gated corruption recovery ─────────
     // An unavailable check is not a corruption report. In particular, a
@@ -1874,6 +1875,7 @@ void AppSettings::migrateFromQSettings()
         setValue("FavoriteMode1", "CW");
         setValue("FavoriteMode2", "AM");
         save();
+        m_createdNewStore = true;
         qDebug() << "AppSettings: created new settings store with defaults";
         return;
     }

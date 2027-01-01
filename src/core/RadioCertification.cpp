@@ -981,33 +981,33 @@ void RadioCertification::stageControlDomain(const Options& o)
     };
 
     // ---- speech processor level: written only while PROC is on (Icom 14 0E) ----
-    if (caps.speechProcessorControl || m_radio->usesFlexCommandPlane()) {
+    const RadioControlSession processorSession = m_radio->controlSession();
+    const auto sameSession = [this, radio = m_radio, processorSession] {
+        return radio && m_radio == radio && radio->controlSessionCurrent(processorSession);
+    };
+    if (caps.speechProcessorControl && sameSession()) {
         auto& tx = m_radio->transmitModel();
         const bool enableWas = tx.speechProcessorEnable();
         const int levelWas = tx.speechProcessorLevel();
-        // Restored on every exit: a run continues into keyed stages, which must
-        // not inherit a force-enabled processor at a probe level.
+        // Restore before keyed stages only while the original session is live.
+        // A dropped link may leave the radio at the probe level. Even on a
+        // reconnect to the same radio, the old sweep cannot overwrite new settings.
         const auto restore = qScopeGuard([&] {
-            if (!m_radio)
-                return;
-            auto& t = m_radio->transmitModel();
-            t.setSpeechProcessorLevel(levelWas);
+            if (!sameSession()) { return; }
+            m_radio->transmitModel().setSpeechProcessorLevel(levelWas);
             spin(400);
-            if (!enableWas && m_radio)
+            if (!enableWas && sameSession()) {
                 m_radio->transmitModel().setSpeechProcessorEnable(false);
+            }
         });
         if (!enableWas) {
             tx.setSpeechProcessorEnable(true);
             spin(400);
         }
-        const QPointer<RadioModel> radio(m_radio);
-        QJsonObject proc = sweep(caps.speechProcessorControl
-                                     ? caps.speechProcessorControl->label
-                                     : QStringLiteral("PROC"),
-                                 m_radio ? m_radio->transmitModel().speechProcessorLevelMaximum() : 2,
-                                 [radio] { return !radio.isNull(); },
-                                 [radio](int v) { radio->transmitModel().setSpeechProcessorLevel(v); },
-                                 [radio] { return radio->transmitModel().speechProcessorLevel(); });
+        QJsonObject proc = sweep(caps.speechProcessorControl->label,
+                                 caps.speechProcessorControl->levelMaximum, sameSession,
+                                 [this](int v) { m_radio->transmitModel().setSpeechProcessorLevel(v); },
+                                 [this] { return m_radio->transmitModel().speechProcessorLevel(); });
         proc[QStringLiteral("enabledForSweep")] = !enableWas;
         m[QStringLiteral("speechProcessorLevel")] = proc;
     } else {

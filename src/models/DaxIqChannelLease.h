@@ -42,6 +42,8 @@ public:
 signals:
     // Interleaved I,Q floats from the held channel only.
     void iqSamples(QVector<float> iqInterleaved, int sampleRate);
+    // Samples were lost before the next iqSamples().
+    void iqGap();
     // The radio refused the stream, or it was removed, replaced or moved to
     // another pan by another owner. The lease is already released (without touching the successor's stream or pan
     // binding); the owner should stop decoding and restore mono.

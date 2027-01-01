@@ -16,6 +16,7 @@
 #include <QSemaphore>
 #include <QThread>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -245,7 +246,7 @@ void RadeV2Controller::leaveForeignRad2()
     for (SliceModel* slice : slices) {
         if (slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { continue; }
         const bool claimed = claim && claim->sliceId == slice->sliceId()
-            && !claim->previousMode.isEmpty();
+            && claim->instance == slice->digitalVoiceInstance() && !claim->previousMode.isEmpty();
         slice->setMode(claimed ? claim->previousMode
                                : DigitalVoiceModeRegistry::descriptor(
                                      DigitalVoiceModeId::RadeV2).underlyingMode);
@@ -257,15 +258,19 @@ void RadeV2Controller::leaveWithoutCodec(int sliceId)
 {
     qCWarning(lcRade) << "RAD2 has no codec running; slice" << sliceId << "leaves the mode";
     // From inside the report that put the slice there, so not at once.
-    QMetaObject::invokeMethod(this, [this, sliceId] {
+    const SliceModel* original = m_radio.slice(sliceId);
+    if (!original) { return; }
+    QMetaObject::invokeMethod(this, [this, sliceId, instance = original->digitalVoiceInstance()] {
         if (m_engine && m_sliceId == sliceId) { return; }  // it has one by now
         SliceModel* slice = m_radio.slice(sliceId);
-        if (!slice || slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) {
+        if (!slice || slice->digitalVoiceInstance() != instance
+            || slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) {
             return;
         }
         const std::optional<DigitalVoiceSliceClaim> claim =
             DigitalVoiceModeRegistry::instance().activeClaim();
-        const bool claimed = claim && claim->sliceId == sliceId && !claim->previousMode.isEmpty();
+        const bool claimed = claim && claim->mode == DigitalVoiceModeId::RadeV2
+            && claim->sliceId == sliceId && claim->instance == instance && !claim->previousMode.isEmpty();
         slice->setMode(claimed ? claim->previousMode
                                : DigitalVoiceModeRegistry::descriptor(
                                      DigitalVoiceModeId::RadeV2).underlyingMode);
@@ -359,9 +364,15 @@ void RadeV2Controller::activate(int sliceId)
         }
     });
 
-    connect(m_engine, &RADEV2Engine::syncChanged, this, &RadeV2Controller::syncChanged);
+    connect(m_engine, &RADEV2Engine::syncChanged, this, [this](bool synced) {
+        if (synced) { setTuneHint(0); }
+        emit syncChanged(synced);
+    });
     connect(m_engine, &RADEV2Engine::snrChanged, this, &RadeV2Controller::snrChanged);
     connect(m_engine, &RADEV2Engine::freqOffsetChanged, this, &RadeV2Controller::freqOffsetChanged);
+    connect(m_engine, &RADEV2Engine::tuneHintChanged, this, [this](int direction) {
+        setTuneHint((m_txActive || m_radio.isRadioTransmitting()) ? 0 : direction);
+    });
     connect(m_engine, &RADEV2Engine::textDecoded, this, &RadeV2Controller::textDecoded);
 
     // §7.1b: sync alone checks nothing. A conjugation error acquires and stays
@@ -400,6 +411,7 @@ void RadeV2Controller::activate(int sliceId)
                         [this](bool tx) {
         if (!m_engine) { return; }
         if (tx) {
+            setTuneHint(0);
             // TUNE and the ATU key the radio's own carrier: there is no over to send.
             // PTT still starts one, through localTransmitEngaged. Nor for CW text or
             // another keyer, which must not open the microphone.
@@ -434,7 +446,10 @@ void RadeV2Controller::activate(int sliceId)
     m_noData = false;
     m_txInWindow = m_radio.isRadioTransmitting();
     m_radioTxConn = connect(&m_radio, &RadioModel::radioTransmittingChanged, this,
-                            [this](bool tx) { m_txInWindow = m_txInWindow || tx; });
+                            [this](bool tx) {
+        m_txInWindow = m_txInWindow || tx;
+        if (tx) { setTuneHint(0); }
+    });
     m_receiveWindow.start();
 
     qCInfo(lcRade) << "RADE V2 codec running on slice" << sliceId;
@@ -662,6 +677,7 @@ void RadeV2Controller::beginOver()
         watchTxClock();
     }
     m_txActive = true;
+    setTuneHint(0);
     m_unkeyPending = false;
     m_unkeyDeadline.stop();
     m_pttRelease = {};  // the previous over's, if this one cut its tail short
@@ -769,10 +785,19 @@ void RadeV2Controller::applyTxCallsign()
                               Qt::QueuedConnection);
 }
 
+void RadeV2Controller::setTuneHint(int direction)
+{
+    const int clamped = std::clamp(direction, -1, 1);
+    if (clamped == m_tuneHint) { return; }
+    m_tuneHint = clamped;
+    emit tuneHintChanged(clamped);
+}
+
 void RadeV2Controller::deactivate()
 {
     if (m_sliceId < 0 && !m_engine) { return; }
 
+    setTuneHint(0);
     m_receiveWindow.stop();
     m_noData = false;
     disconnect(m_radioTxConn);

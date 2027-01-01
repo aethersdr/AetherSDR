@@ -81,7 +81,7 @@ AetherSDR creates its DAX TX stream when something below asks for one. Until the
 - **The TX stream toggle.** Clicking **Not selected** creates the stream if there is none and selects it. This does not key the radio.
 - **A TCI key-up that carries audio.** The stream is created at the key-up, not when the program connects. The key-up waits for the radio to confirm the new stream, for up to three seconds.
 - **The DAX bridge on Linux and macOS.** The stream is created when **DAX** is switched on, in any mode. The **Enabled** setting is remembered, so if DAX was left on, that is about three seconds after connecting. On Windows there is no built-in bridge, so this route does not apply.
-- **A digital TX mode on Linux and macOS.** When the TX slice is in DIGU, DIGL, RTTY, DFM, NFM or NT, at connect or when it changes to one of them, the stream is created and `transmit dax` is turned on, whether or not DAX is enabled. That includes a mode change made by a TCI or CAT program.
+- **A digital TX mode on Linux and macOS.** When the TX slice is in DIGU, DIGL, RTTY, DFM or NT, at connect or when it changes to one of them, the stream is created and `transmit dax` is turned on, whether or not DAX is enabled. That includes a mode change made by a TCI or CAT program. FM and NFM are voice modes: audio played into the DAX TX device is not sent there, even with **DAX** on. Use DFM for audio from software.
 - **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE digital voice (RAD2) doesn't use DAX.
 
 Two things do not create it:
@@ -136,6 +136,10 @@ For FlexRadio, AetherSDR offers **up to eight RX channels plus one TX channel**.
 ### The DAX Audio applet
 
 Each RX row shows **DAX n:**, the slice currently assigned to that channel (or "—"), and a combined **level meter and gain slider**. The **TX:** row shows which slice holds transmit and the gain applied to audio coming from your program. Gains are saved per channel.
+
+Each **RX** slider attenuates the audio on that channel's DAX device: **0%** mutes it, and **100%** is unity gain, the source level with no amplification. By default each channel starts at 50%, which is about 6 dB below the source level. If your program shows too little level, raise the slider toward 100%.
+
+The RX meter shows the level after the slider on a logarithmic **-60 to 0 dBFS RMS** scale, the same scale as the [TCI Server applet's RX meters](./tci-server.md#receive-gain-and-level-metering). Half the bar is -30 dBFS RMS. The thumb shows gain, not audio level. The TX meter uses a different, linear scale, so do not compare it with the RX meters.
 
 The **DAX** button starts or stops local virtual audio routing and controls **Settings → Autostart DAX with AetherSDR**. The **TX stream** toggle separately selects or deselects AetherSDR's transmit-audio stream. Receive audio can remain enabled while that stream is deselected; TCI and built-in audio sources can use the stream with the local bridge disabled.
 

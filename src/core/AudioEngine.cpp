@@ -16,11 +16,19 @@
 #include "core/dsp/FftwPlannerLock.h"
 #include "ClientEq.h"
 #include "ClientComp.h"
+#include "ClientCompOffState.h"
 #include "ClientGate.h"
 #include "ClientTube.h"
 #include "ClientPudu.h"
 #include "ClientPuduMonitor.h"
 #include "ClientReverb.h"
+#include "ClientClarity.h"
+#include "ClientClarityJson.h"
+#include "core/dsp/ClarityLive.h"
+#include "ClientCfc.h"
+#include "ClientCfcJson.h"
+#include "ClientMultiband.h"
+#include "ClientMultibandJson.h"
 #include "ClientFinalLimiter.h"
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
@@ -34,7 +42,6 @@
 #include "CwSidetonePortAudioSink.h"
 #endif
 #include "LogManager.h"
-#include "OpusCodec.h"
 #include "ReceivePresentationSync.h"
 #include "SpectralNR.h"
 #include "models/Nr2SettingsModel.h"
@@ -76,7 +83,6 @@
 #include <QAudioDevice>
 #include <QDir>
 #include <QDateTime>
-#include <QtEndian>
 #include <QThread>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -111,6 +117,13 @@ static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Enh)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Enh));
 static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Reverb)
               == static_cast<uint8_t>(TxVoiceProcessor::Stage::Reverb));
+static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Cfc)
+              == static_cast<uint8_t>(TxVoiceProcessor::Stage::Cfc));
+static_assert(static_cast<uint8_t>(AudioEngine::TxChainStage::Multiband)
+              == static_cast<uint8_t>(TxVoiceProcessor::Stage::Multiband));
+static_assert(static_cast<unsigned>(AudioEngine::TxChainStage::Multiband)
+              <= TxChainLayout::kMaxStageValue,
+              "every TX chain stage value must fit one packed slot");
 static_assert(AudioEngine::kMaxTxChainStages == TxVoiceProcessor::kMaxStages);
 
 static QString wisdomDir();
@@ -132,6 +145,7 @@ static void copyDfnrSettings(const DeepFilterFilter& source,
 
 namespace {
 constexpr qint64 kTxAutoRestartMinRuntimeMs = 60000;
+constexpr auto kClientCompTxKey = "ClientCompTx";   // {"version": 2}
 constexpr qint64 kScopeEmitMinIntervalMs = 25;  // ~40 fps, per RX/TX source
 // The strip's "Waveform CE-SSB" panel renders at higher refresh than
 // the floating Waveform applet, so its dedicated post-chain emit
@@ -1884,6 +1898,9 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientPuduTx(std::make_unique<ClientPudu>())
     , m_clientPuduRx(std::make_unique<ClientPudu>())
     , m_clientReverbTx(std::make_unique<ClientReverb>())
+    , m_clientClarityTx(std::make_unique<ClientClarity>())
+    , m_clientCfcTx(std::make_unique<ClientCfc>())
+    , m_clientMultibandTx(std::make_unique<ClientMultiband>())
     , m_clientFinalLimiterTx(std::make_unique<ClientFinalLimiter>())
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
@@ -1970,6 +1987,9 @@ AudioEngine::AudioEngine(QObject* parent)
     txProcessors.tube = m_clientTubeTx.get();
     txProcessors.pudu = m_clientPuduTx.get();
     txProcessors.reverb = m_clientReverbTx.get();
+    txProcessors.clarity = m_clientClarityTx.get();
+    txProcessors.cfc = m_clientCfcTx.get();
+    txProcessors.multiband = m_clientMultibandTx.get();
     txProcessors.finalLimiter = m_clientFinalLimiterTx.get();
     txProcessors.testTone = m_clientTxTestTone.get();
     txProcessors.quindar = m_clientQuindarTone.get();
@@ -1994,6 +2014,10 @@ AudioEngine::AudioEngine(QObject* parent)
     loadClientTubeSettings();    // restore persisted tube params
     loadClientPuduSettings();    // restore persisted PUDU params
     loadClientReverbSettings();  // restore persisted reverb params
+    loadClientClarityData();
+    loadClientClaritySettings();
+    loadClientCfcSettings();
+    loadClientMultibandSettings();
     loadClientFinalLimiterSettings();  // restore persisted final-limiter params
     loadClientQuindarSettings();       // restore persisted Quindar tone params
     loadClientRxChainOrder();    // restore persisted RX chain order (Phase 0+)
@@ -2023,23 +2047,15 @@ AudioEngine::AudioEngine(QObject* parent)
         DeviceDiagnostics::buildAudioStartupSnapshot(this, QJsonObject{}));
     logNr2WisdomSummary(QStringLiteral("startup"));
 
-    // Opus TX pacing timer — follows a 10 ms wall-clock schedule. The mic
-    // callback and RN2 share this event loop, so late timer events drain a
-    // small bounded catch-up batch rather than permanently losing ground.
-    m_opusTxPaceTimer = new QTimer(this);
-    m_opusTxPaceTimer->setTimerType(Qt::PreciseTimer);
-    m_opusTxPaceTimer->setInterval(10);
-    m_opusTxPaceClock.start();
-    connect(m_opusTxPaceTimer, &QTimer::timeout, this, [this]() {
-        OpusTxPacer::DrainResult drain =
-            m_opusTxPacer.takeDue(m_opusTxPaceClock.elapsed(),
-                                  TxCoordinator::monotonicMs(),
-                                  m_txPacketCount);
-        for (const OpusTxPacer::Packet& packet : drain.packets) {
-            emit txPacketReady(packet.payload, packet.context);
-        }
+    // Keep the pacing clock on the audio event loop alongside capture and DSP.
+    auto* txTick = new QTimer(this);
+    txTick->setTimerType(Qt::PreciseTimer);
+    txTick->setInterval(10);
+    connect(txTick, &QTimer::timeout, this, [this, clock = QElapsedTimer{}]() mutable {
+        if (!clock.isValid()) { clock.start(); }
+        if (m_txAudioSession.output) { m_txAudioSession.output->tick(clock.elapsed()); }
     });
-    m_opusTxPaceTimer->start();
+    txTick->start();
 
     // RX pacing timer -- processes source queues through their RX DSP paths
     // and drains speaker-ready output into QAudioSink at regular intervals.
@@ -2257,6 +2273,11 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
     // the audio backend may have silently stopped (CoreAudio after
     // extended idle, or the radio stopped sending VITA-49 packets).
     // Restart the sink to re-acquire a fresh handle. (#1411)
+    // Not while transmitting: receive audio is then rightly silent, and the restart
+    // holds this thread, which also sends the microphone, for a few hundred ms.
+    if (m_lastAudioFeedTime.isValid() && m_radioTransmitting.load(std::memory_order_acquire)) {
+        m_lastAudioFeedTime.start();
+    }
     if (m_lastAudioFeedTime.isValid()
         && m_lastAudioFeedTime.elapsed() > kAudioLivenessTimeoutMs
         && m_rxBuffer.isEmpty()
@@ -6462,6 +6483,8 @@ QString stageName(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return "Tube";
         case AudioEngine::TxChainStage::Enh:    return "Enh";
         case AudioEngine::TxChainStage::Reverb: return "Reverb";
+        case AudioEngine::TxChainStage::Cfc:    return "Cfc";
+        case AudioEngine::TxChainStage::Multiband: return "Multiband";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -6476,6 +6499,8 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
     if (name == "Tube")   return AudioEngine::TxChainStage::Tube;
     if (name == "Enh")    return AudioEngine::TxChainStage::Enh;
     if (name == "Reverb") return AudioEngine::TxChainStage::Reverb;
+    if (name == "Cfc")    return AudioEngine::TxChainStage::Cfc;
+    if (name == "Multiband") return AudioEngine::TxChainStage::Multiband;
     return AudioEngine::TxChainStage::None;
 }
 
@@ -6488,6 +6513,8 @@ AudioEngine::TxChainStage stageFromName(const QString& name)
 constexpr AudioEngine::TxChainStage kCanonicalTxChain[] = {
     AudioEngine::TxChainStage::Tube,
     AudioEngine::TxChainStage::Eq,
+    AudioEngine::TxChainStage::Multiband,  // broad and slow, ahead of the CFC's fine detail
+    AudioEngine::TxChainStage::Cfc,   // ahead of Comp, as WDSP's xtxa() runs CFC before COMP
     AudioEngine::TxChainStage::Comp,
     AudioEngine::TxChainStage::Enh,
     AudioEngine::TxChainStage::Reverb,
@@ -6512,6 +6539,22 @@ QVector<AudioEngine::TxChainStage> withoutRetiredTxStages(
 QVector<AudioEngine::TxChainStage> defaultChain()
 {
     return {std::begin(kCanonicalTxChain), std::end(kCanonicalTxChain)};
+}
+
+// An order from settings or a preset, completed with the stages it lacks. The
+// first five follow the rest, as they always have; Multiband and the CFC go to
+// their place behind the EQ, wherever the operator has that.
+QVector<AudioEngine::TxChainStage> withEveryTxStage(
+    const QVector<AudioEngine::TxChainStage>& stages)
+{
+    using Stage = AudioEngine::TxChainStage;
+    static const QVector<Stage> kFirstFive{Stage::Tube, Stage::Eq, Stage::Comp, Stage::Enh,
+                                           Stage::Reverb};
+    const QVector<Stage> order = TxChainLayout::withMissingAppended(
+        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)), kFirstFive);
+    return TxChainLayout::withInsertedAfter(
+        TxChainLayout::withInsertedAfter(order, Stage::Multiband, Stage::Eq),
+        Stage::Cfc, Stage::Multiband);
 }
 
 bool isRetiredTxStageName(const QString& name)
@@ -6622,9 +6665,7 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
     // Every canonical stage stays in the chain, as on load: a preset saved
     // before a stage existed must not remove it. Persist what was packed, so
     // the settings file and the audio thread agree about the order.
-    const uint64_t packed = packChain(TxChainLayout::withMissingAppended(
-        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
-        defaultChain()));
+    const uint64_t packed = packChain(withEveryTxStage(stages));
     m_txVoiceProcessor->setStageOrder(packed);
     QStringList names;
     for (auto s : unpackChain(packed)) {
@@ -6690,6 +6731,18 @@ void AudioEngine::setTxBypassed(bool on)
                     saveClientReverbSettings();
                 }
                 break;
+            case TxChainStage::Cfc:
+                if (m_clientCfcTx) {
+                    m_clientCfcTx->setEnabled(enabled);
+                    saveClientCfcSettings();
+                }
+                break;
+            case TxChainStage::Multiband:
+                if (m_clientMultibandTx) {
+                    m_clientMultibandTx->setEnabled(enabled);
+                    saveClientMultibandSettings();
+                }
+                break;
             case TxChainStage::None:
                 break;
         }
@@ -6704,6 +6757,9 @@ void AudioEngine::setTxBypassed(bool on)
             case TxChainStage::Tube:   return m_clientTubeTx   && m_clientTubeTx->isEnabled();
             case TxChainStage::Enh:    return m_clientPuduTx   && m_clientPuduTx->isEnabled();
             case TxChainStage::Reverb: return m_clientReverbTx && m_clientReverbTx->isEnabled();
+            case TxChainStage::Cfc:    return m_clientCfcTx    && m_clientCfcTx->isEnabled();
+            case TxChainStage::Multiband:
+                return m_clientMultibandTx && m_clientMultibandTx->isEnabled();
             case TxChainStage::None:   return false;
         }
         return false;
@@ -6715,6 +6771,8 @@ void AudioEngine::setTxBypassed(bool on)
         TxChainStage::Tube,
         TxChainStage::Enh,
         TxChainStage::Reverb,
+        TxChainStage::Cfc,
+        TxChainStage::Multiband,
     };
 
     if (on) {
@@ -6734,11 +6792,15 @@ void AudioEngine::setTxBypassed(bool on)
         // is suppressed.  See #3054.
         m_txBypassSnapshotRn2 = rn2TxEnabled();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(false);
+        m_txBypassSnapshotClarity = clientClarityTxEnabled();
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(false);
     } else {
         for (auto s : m_txBypassSnapshot) setStageEnabled(s, true);
         m_txBypassSnapshot.clear();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(true);
         m_txBypassSnapshotRn2 = false;
+        if (m_txBypassSnapshotClarity) setClientClarityTxEnabled(true);
+        m_txBypassSnapshotClarity = false;
     }
 
     m_txBypassActive = on;
@@ -7078,9 +7140,39 @@ AudioEngine::TxChainOrder AudioEngine::txChainOrder() const
                                         : TxChainOrder::CompThenEq;
 }
 
+void AudioEngine::migrateClientCompOffState()
+{
+    auto& s = AppSettings::instance();
+    // The flat key: test builds of this change wrote it.
+    if (s.contains(kClientCompTxKey) || s.contains("ClientCompTxVersion")) return;
+    ClientCompOffState c;
+    c.enabled = s.value("ClientCompTxEnabled", "False").toString() == "True";
+    c.ratio = s.value("ClientCompTxRatio", c.ratio).toFloat();
+    c.makeupDb = s.value("ClientCompTxMakeupDb", c.makeupDb).toFloat();
+    c.driveDb = s.value("ClientCompTxDriveDb", c.driveDb).toFloat();
+    c.phaseRotatorStages = s.value("ClientCompTxPhaseRotatorStages", c.phaseRotatorStages).toInt();
+    c.limiterEnabled = s.value("ClientCompTxLimEnabled", "True").toString() == "True";
+    c.limiterCeilingDb = s.value("ClientCompTxLimCeilingDb", c.limiterCeilingDb).toFloat();
+    if (c.usedWhileOff()) {
+        qCInfo(lcAudioSummary) << "AetherTX Compressor: off now includes Drive, Phase and the limiter."
+                        << "This one was off with them in use, so it is on at 1:1 to sound the"
+                        << "same. Before: ratio" << c.ratio << "makeup" << c.makeupDb
+                        << "dB, drive" << c.driveDb << "dB (now the makeup)";
+        c.keepSound();
+        s.setValue("ClientCompTxEnabled", "True");
+        s.setValue("ClientCompTxRatio", QString::number(c.ratio));
+        s.setValue("ClientCompTxMakeupDb", QString::number(c.makeupDb));
+        s.setValue("ClientCompTxDriveDb", QString::number(c.driveDb));
+    }
+    s.setValue(kClientCompTxKey, QString::fromUtf8(
+        QJsonDocument(QJsonObject{{"version", 2}}).toJson(QJsonDocument::Compact)));
+    s.save();
+}
+
 void AudioEngine::loadClientCompSettings()
 {
     if (!m_clientCompTx) return;
+    migrateClientCompOffState();
     auto& s = AppSettings::instance();
     m_clientCompTx->setEnabled(
         s.value("ClientCompTxEnabled", "False").toString() == "True");
@@ -7130,9 +7222,7 @@ void AudioEngine::loadClientCompSettings()
     // upgrade appears in the chain widget without a second migration.
     // A saved order may still name the retired gate or de-esser; they are
     // dropped and the rest keep their order.
-    stages = TxChainLayout::withMissingAppended(
-        withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
-        defaultChain());
+    stages = withEveryTxStage(stages);
 
     m_txVoiceProcessor->setStageOrder(packChain(stages));
 }
@@ -7512,6 +7602,195 @@ void AudioEngine::loadClientReverbSettings()
         s.value("ClientReverbTxPreDelayMs", "20.0").toFloat());
     m_clientReverbTx->setMix(
         s.value("ClientReverbTxMix", "0.15").toFloat());
+}
+
+AudioEngine::ClarityData AudioEngine::loadClientClarityData(const QString& path)
+{
+    if (!QFile::exists(path)) {
+        qCWarning(lcAudio) << "TX AetherVoice is not available: no data file at" << path;
+        m_clientClarityData = ClarityData::Missing;
+    } else {
+        m_clientClarityData = m_clientClarityTx->loadWeights(path) ? ClarityData::Ready
+                                                                   : ClarityData::Unusable;
+    }
+    emit clientClarityStateChanged();
+    return m_clientClarityData;
+}
+
+void AudioEngine::loadClientCfcSettings()
+{
+    if (!m_clientCfcTx) return;
+    const QString raw = AppSettings::instance().value("ClientCfcTx", "{}").toString();
+    QJsonParseError err;
+    const auto doc = QJsonDocument::fromJson(raw.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return;  // absent or unreadable: the stage keeps its defaults
+    }
+    applyClientCfcJson(*m_clientCfcTx, doc.object());
+}
+
+void AudioEngine::saveClientCfcSettings()
+{
+    if (!m_clientCfcTx) return;
+    auto& s = AppSettings::instance();
+    s.setValue("ClientCfcTx", QString::fromUtf8(
+        QJsonDocument(clientCfcToJson(*m_clientCfcTx)).toJson(QJsonDocument::Compact)));
+    m_clientCfcTx->collectRetiredBlocks();
+    emit clientCfcStateChanged();
+}
+
+void AudioEngine::loadClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    const QString raw = AppSettings::instance().value("ClientMultibandTx", "{}").toString();
+    // Absent or unreadable is an empty object: the stage keeps its defaults.
+    applyClientMultibandJson(*m_clientMultibandTx,
+                             QJsonDocument::fromJson(raw.toUtf8()).object());
+}
+
+void AudioEngine::saveClientMultibandSettings()
+{
+    if (!m_clientMultibandTx) return;
+    AppSettings::instance().setValue("ClientMultibandTx", QString::fromUtf8(
+        QJsonDocument(clientMultibandToJson(*m_clientMultibandTx)).toJson(QJsonDocument::Compact)));
+    emit clientMultibandStateChanged();
+}
+
+void AudioEngine::refreshMultibandOnAir()
+{
+    if (m_clientMultibandTx) {
+        m_clientMultibandTx->setOnAir(
+            m_transmitting
+            || (m_radioTransmitting.load() && m_radioTxOwnedByUs.load(std::memory_order_acquire)));
+    }
+}
+
+void AudioEngine::loadClientClaritySettings()
+{
+    const QByteArray raw =
+        AppSettings::instance().value("ClientClarityTx", "{}").toString().toUtf8();
+    // Absent or unreadable: an empty object, so the stage keeps its defaults.
+    applyClientClarityJson(*m_clientClarityTx, QJsonDocument::fromJson(raw).object());
+}
+
+void AudioEngine::saveClientClaritySettings()
+{
+    AppSettings::instance().setValue("ClientClarityTx", QString::fromUtf8(
+        QJsonDocument(clientClarityToJson(*m_clientClarityTx)).toJson(QJsonDocument::Compact)));
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::clientClarityTxEnabled() const
+{
+    return m_clientClarityTx->isEnabled();
+}
+
+void AudioEngine::setClientClarityTxEnabled(bool on)
+{
+    m_clientClarityTx->setEnabled(on);
+    saveClientClaritySettings();
+}
+
+int AudioEngine::clientClarityTxPercent() const
+{
+    return qRound(m_clientClarityTx->amount() * 100.0f);
+}
+
+void AudioEngine::setClientClarityTxPercent(int percent)
+{
+    m_clientClarityTx->setAmount(static_cast<float>(qBound(0, percent, 100)) / 100.0f);
+    saveClientClaritySettings();
+}
+
+AudioEngine::VoiceMode AudioEngine::clientClarityTxMode() const
+{
+    return static_cast<VoiceMode>(m_clientClarityTx->mode());
+}
+
+void AudioEngine::setClientClarityTxMode(VoiceMode mode)
+{
+    m_clientClarityTx->setMode(static_cast<ClientClarity::Mode>(mode));
+    saveClientClaritySettings();
+}
+
+double AudioEngine::clientClarityTxDelayMs() const
+{
+    return 1000.0 * m_clientClarityTx->latencyFrames() / ClientClarity::kSampleRate;
+}
+
+int AudioEngine::txVoiceTailMs() const
+{
+    if (!voiceProcessorRunning()) {
+        return 0;
+    }
+    return voiceTailMsFor(m_txVoiceProcessor->voiceStageDelayFrames());
+}
+
+int AudioEngine::voiceTailMsFor(int frames48)
+{
+    const double ms = 1000.0 * frames48 / TxVoiceProcessor::kDspRate;
+    return 10 * static_cast<int>(std::ceil(ms / 10.0));
+}
+
+AudioEngine::AudioBand AudioEngine::clientClarityTxBand() const
+{
+    const auto band = m_clientClarityTx->outputBand();
+    return {band.lowHz, band.highHz};
+}
+
+void AudioEngine::setTxAudioPassband(int lowHz, int highHz)
+{
+    const AudioBand before = txAudioPassband();
+    m_clientClarityTx->setRadioFilter(lowHz, highHz);
+    if (txAudioPassband() != before) {
+        emit clientClarityStateChanged();
+    }
+}
+
+AudioEngine::AudioBand AudioEngine::txAudioPassband() const
+{
+    const auto band = m_clientClarityTx->radioFilter();
+    return {band.lowHz, band.highHz};
+}
+
+bool AudioEngine::clientClarityTxCoversPassband() const
+{
+    return m_clientClarityTx->coversRadioFilter();
+}
+
+bool AudioEngine::clientClarityTxLive(ClarityLive& live) const
+{
+    return m_clientClarityTx->readLive(live);
+}
+
+float AudioEngine::takeClientClarityTxEnvelopeDb()
+{
+    return m_clientClarityTx->takeEnvelopePeakDb() - m_clientClarityTx->outputDb();
+}
+
+bool AudioEngine::clientClarityTxRuns() const
+{
+    return m_clientClarityTx->isEnabled() && m_clientClarityTx->isReady() && txVoiceMode()
+        && m_clientClarityTx->coversRadioFilter();
+}
+
+bool AudioEngine::clientClarityTxHoldsPhase() const
+{
+    return m_txVoiceProcessor->clarityRuns();
+}
+
+void AudioEngine::setTxVoiceMode(bool voice)
+{
+    if (m_txVoiceProcessor->voiceMode() == voice) {
+        return;
+    }
+    m_txVoiceProcessor->setVoiceMode(voice);
+    emit clientClarityStateChanged();
+}
+
+bool AudioEngine::txVoiceMode() const
+{
+    return m_txVoiceProcessor->voiceMode();
 }
 
 void AudioEngine::saveClientReverbSettings()
@@ -8739,15 +9018,13 @@ void AudioEngine::setRn2TxEnabled(bool on)
 
 QJsonObject AudioEngine::opusTxPacingDiagnostics() const
 {
+    const TxPacingStats active = m_txAudioSession.output ? m_txAudioSession.output->pacing() : TxPacingStats{};
     return QJsonObject{
-        {QStringLiteral("queueDepth"), m_opusTxPacer.queueDepth()},
-        {QStringLiteral("maxQueueDepth"), m_opusTxPacer.maxQueueDepth()},
-        {QStringLiteral("packetsSent"),
-         static_cast<double>(m_opusTxPacer.packetsSent())},
-        {QStringLiteral("catchUpPackets"),
-         static_cast<double>(m_opusTxPacer.catchUpPackets())},
-        {QStringLiteral("droppedPackets"),
-         static_cast<double>(m_opusTxPacer.droppedPackets())},
+        {QStringLiteral("queueDepth"), active.depth},
+        {QStringLiteral("maxQueueDepth"), std::max(active.peak, m_retiredPacing.peak)},
+        {QStringLiteral("packetsSent"), double(active.sent + m_retiredPacing.sent)},
+        {QStringLiteral("catchUpPackets"), double(active.catchUp + m_retiredPacing.catchUp)},
+        {QStringLiteral("droppedPackets"), double(active.dropped + m_retiredPacing.dropped)},
     };
 }
 
@@ -9276,8 +9553,7 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
 
     m_txAddress = radioAddress;
     m_txPort    = radioPort;
-    m_txPacketCount = 0;
-    m_txAccumulator.clear();
+    if (m_txAudioSession.output) { m_txAudioSession.output->resetSequence(); }
     m_txMicChannelState.reset();
     m_lastTxMicChannelLog.invalidate();
 
@@ -9771,9 +10047,7 @@ void AudioEngine::stopTxStream()
         delete micBuffer;
     }
 #endif
-    m_txSocket.close();
-    m_txAccumulator.clear();
-    m_txFloatAccumulator.clear();
+    clearTxAccumulators();
     m_txResampler.reset();
     m_txInputChannels = 2;
     m_txInputMono = false;
@@ -9935,7 +10209,7 @@ void AudioEngine::onTxAudioReady()
 {
     // If a TCI client or the DAX bridge is actively feeding TX audio
     // (feedTciTxAudio / feedDaxTxAudio), step the local mic capture aside.
-    // Both producers emit txPacketReady; the higher-rate mic stream would
+    // Both producers submit audio; the higher-rate mic stream would
     // otherwise drown out the TCI tone — particularly visible on macOS,
     // where the default CoreAudio input is a real webcam mic that
     // produces continuous ambient packets. The 200 ms window comfortably
@@ -10001,7 +10275,7 @@ void AudioEngine::onTxAudioReady()
     if (!m_micBuffer->isOpen()) return;
     // A host-modulating backend has no Flex stream id and never will; the
     // audio's destination is the local modulator. See setHostModulation().
-    if (!m_hostModulation && m_txStreamId == 0 && m_remoteTxStreamId == 0) return;
+    if (!m_hostModulation && !hasAnyTxStream()) return;
     qint64 avail = m_micBuffer->pos();
     if (avail <= 0) return;
     QByteArray data = m_micBuffer->data();
@@ -10023,7 +10297,7 @@ void AudioEngine::onTxAudioReady()
     }
 #else
     if (!m_micDevice
-        || (!m_hostModulation && m_txStreamId == 0 && m_remoteTxStreamId == 0)) return;
+        || (!m_hostModulation && !hasAnyTxStream())) return;
     // Drop-to-latest: if a residue survived the drain above, transmit the
     // freshest block rather than walking a backlog of hours-old audio onto the
     // air 1.36 s at a time.
@@ -10184,6 +10458,14 @@ void AudioEngine::onTxAudioReady()
     // Radio-authoritative mode/passband filtering remains downstream.
     // Both routes return the same transport Int16 in `data`, so every tap,
     // monitor, meter and the Opus encoder below are untouched by this branch.
+    const quint32 txEdge = m_micCaptureTxEdge.load(std::memory_order_acquire);
+    const bool keyDown = txEdge != m_voiceTxEdgeSeen
+        && m_transmitting.load(std::memory_order_acquire)
+        && !m_keyedByVox.load(std::memory_order_relaxed);
+    m_voiceTxEdgeSeen = txEdge;
+    if (keyDown) {
+        m_txVoiceProcessor->noteKeyDown();
+    }
     const bool voiceProcessed = capturedFloat32
         ? m_txVoiceProcessor->processCapturedFloat32(data)
         : m_txVoiceProcessor->processCapturedInt16(data);
@@ -10235,6 +10517,12 @@ void AudioEngine::onTxAudioReady()
 
     emitScopeFromInt16Stereo(data, DEFAULT_SAMPLE_RATE, true);
 
+    // From here on it is for the radio, which gets nothing said before the key-down.
+    if (keyDown && m_txVoiceProcessor->holdsAudioFromBeforeKeyDown() && m_txAudioSession.output) {
+        m_txAudioSession.output->clearMicrophone();
+    }
+    m_txVoiceProcessor->muteBeforeKeyDown(data);
+
     // Local monitor/recorder/meter delivery above is independent of transport
     // authority. Retain the capture's context through buffering and pacing.
     const TxCoordinator::Context context = m_hostModulation
@@ -10247,199 +10535,55 @@ void AudioEngine::onTxAudioReady()
     if (!selectTxContext(context)) {
         return;
     }
-    emit txTransportPcmReady(data, TxAudioSource::Microphone, context,
-                             m_txVoiceProcessor->lastStripFacts());
+    deliverMicrophoneAudio(data, context);
+}
 
-    // ── Opus TX path: always active for remote_audio_tx ────────────────
-    // Sends Opus during both RX (VOX/met_in_rx metering) and TX (voice).
-    // The radio requires Opus on remote_audio_tx (enforces compression=OPUS).
-    // Data is int16 stereo — accumulate directly for Opus encoding.
-    if (m_opusTxEnabled) {
-        m_opusTxAccumulator.append(data);
-        // 240 stereo sample frames × 2 channels × 2 bytes = 960 bytes per 10ms frame
-        constexpr int OPUS_FRAME_BYTES = 240 * 2 * sizeof(int16_t);
+void AudioEngine::deliverMicrophoneAudio(const QByteArray& pcm, const TxCoordinator::Context& context)
+{
+    if (m_hostModulation) {
+        emit txTransportPcmReady(pcm, TxAudioSource::Microphone, context, m_txVoiceProcessor->lastStripFacts());
+    } else if (m_txAudioSession.output) {
+        m_txAudioSession.output->microphone(pcm, context, m_txAudioSession.microphone,
+                                            m_transmitting.load(std::memory_order_acquire));
+    }
+}
 
-        while (m_opusTxAccumulator.size() >= OPUS_FRAME_BYTES) {
-            if (!m_opusTxCodec) {
-                m_opusTxCodec = std::make_unique<OpusCodec>();
-                if (!m_opusTxCodec->isValid()) {
-                    qCWarning(lcAudio) << "AudioEngine: Opus TX codec init failed, falling back to uncompressed";
-                    m_opusTxEnabled = false;
-                    m_opusTxCodec.reset();
-                    break;
-                }
-            }
-
-            QByteArray frame = m_opusTxAccumulator.left(OPUS_FRAME_BYTES);
-            m_opusTxAccumulator.remove(0, OPUS_FRAME_BYTES);
-
-            QByteArray opus = m_opusTxCodec->encode(frame);
-            if (opus.isEmpty()) continue;
-
-            // Build VITA-49 Opus packet matching SmartSDR exactly:
-            // Header: 28 bytes + opus payload, NO trailer.
-            // FlexLib Opus packets are byte-centric — payload is NOT
-            // padded to 32-bit word alignment. Size field in header
-            // is still in 32-bit words (rounded up) per VITA-49 spec.
-            const int pktBytes = 28 + opus.size();  // exact, no padding
-            const int sizeWords = (pktBytes + 3) / 4;  // for header field only
-            QByteArray pkt(pktBytes, '\0');
-            auto* p = reinterpret_cast<quint32*>(pkt.data());
-
-            // Word 0: type=3 (ExtDataWithStream), C=1, T=0, TSI=3, TSF=1
-            p[0] = qToBigEndian<quint32>(
-                (3u << 28) | (1u << 27) | (3u << 22) | (1u << 20)
-                | sizeWords);
-            p[1] = qToBigEndian(m_remoteTxStreamId);    // remote_audio_tx stream
-            p[2] = qToBigEndian<quint32>(0x00001C2D);   // OUI (FlexRadio)
-            p[3] = qToBigEndian<quint32>(0x534C0000 | 0x8005);  // ICC=0x534C, PCC=0x8005
-            p[4] = 0; p[5] = 0; p[6] = 0;              // timestamps (all zero)
-
-            memcpy(pkt.data() + 28, opus.constData(), opus.size());
-
-            // Queue for paced delivery instead of sending immediately.
-            // The 10 ms pacer follows elapsed deadlines and drains a bounded
-            // catch-up batch after a late timer event. Cap the queue to
-            // ~200 ms if the producer still outruns that recovery.
-            if (m_opusTxPacer.enqueue({std::move(pkt), context})) {
-                ++m_opusTxDropsSinceLog;
-                if (!m_opusTxDropLogTimer.isValid()
-                    || m_opusTxDropLogTimer.hasExpired(1000)) {
-                    qCWarning(lcAudio)
-                        << "AudioEngine: Opus TX pacing queue overflow — dropped"
-                        << m_opusTxDropsSinceLog
-                        << "oldest 10 ms packet(s); queue depth"
-                        << m_opusTxPacer.queueDepth();
-                    m_opusTxDropsSinceLog = 0;
-                    m_opusTxDropLogTimer.restart();
-                }
-            }
+void AudioEngine::setTxAudioSession(const TxAudioSession& session)
+{
+    if (session.output != m_txAudioSession.output) {
+        if (m_txAudioSession.output) {
+            const TxPacingStats stats = m_txAudioSession.output->pacing();
+            m_retiredPacing.peak = std::max(m_retiredPacing.peak, stats.peak);
+            m_retiredPacing.sent += stats.sent;
+            m_retiredPacing.catchUp += stats.catchUp;
+            m_retiredPacing.dropped += stats.dropped;
         }
-        return;
+        clearTxAccumulators();
+    } else if (session.output && session.microphone.live != m_txAudioSession.microphone.live) {
+        session.output->clearMicrophone();
     }
-
-    // ── Uncompressed TX path (not used — radio forces Opus) ────────────
-    m_txAccumulator.append(data);
-
-    while (m_txAccumulator.size() >= TX_PCM_BYTES_PER_PACKET) {
-        const int16_t* pcm = reinterpret_cast<const int16_t*>(m_txAccumulator.constData());
-
-        // Convert int16 → float32 for VITA-49 packet (radio expects float32)
-        float floatBuf[TX_SAMPLES_PER_PACKET * 2];
-        for (int i = 0; i < TX_SAMPLES_PER_PACKET * 2; ++i)
-            floatBuf[i] = pcm[i] / 32768.0f;
-
-        QByteArray packet = buildVitaTxPacket(floatBuf, TX_SAMPLES_PER_PACKET);
-        emitDaxTxPacket(packet, context);
-
-        m_txAccumulator.remove(0, TX_PCM_BYTES_PER_PACKET);
-    }
+    m_txAudioSession = session;
 }
 
 void AudioEngine::setDaxTxAudioRoute(quint32 streamId, const DaxTxAudioPermit& permit)
 {
     const quint32 admittedId = permit.permitsStream(streamId) ? streamId : 0;
     if (!m_daxTxAudioPermit.sameGrant(permit) || m_txStreamId.load() != admittedId) {
-        m_txAccumulator.clear();
-        m_txFloatAccumulator.clear();
+        if (m_txAudioSession.output) { m_txAudioSession.output->clearDax(); }
+        m_daxRadioTxChannelState.reset();
     }
     m_daxTxAudioPermit = permit;
     m_txStreamId.store(admittedId);
 }
 
-void AudioEngine::emitDaxTxPacket(const QByteArray& packet, const TxCoordinator::Context& context)
+void AudioEngine::deliverDaxAudio(const QByteArray& pcm, TxAudioOutput::Format format,
+                                  TxAudioSource source, const TxCoordinator::Context& context)
 {
-    if (m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
-        m_daxTxFeed.notePacketSent();
-        emit txPacketReady(packet, context, m_daxTxAudioPermit);
-    } else {
-        noteDaxTxFeedDrop(DaxTxFeedDrop::PacketNotPermitted);
-    }
-}
-
-QByteArray AudioEngine::buildVitaTxPacket(const float* samples, int numStereoSamples)
-{
-    const int payloadBytes = numStereoSamples * 2 * 4;  // stereo × sizeof(float)
-    const int packetWords = (payloadBytes / 4) + VITA_HEADER_WORDS;
-    const int packetBytes = packetWords * 4;
-
-    QByteArray packet(packetBytes, '\0');
-    quint32* words = reinterpret_cast<quint32*>(packet.data());
-
-    // ── Word 0: Header (DAX TX format, matches FlexLib DAXTXAudioStream) ─
-    // Bits 31-28: packet type = 1 (IFDataWithStream)
-    // Bit  27:    C = 1 (class ID present)
-    // Bit  26:    T = 0 (no trailer)
-    // Bits 25-24: reserved = 0
-    // Bits 23-22: TSI = 3 (Other)
-    // Bits 21-20: TSF = 1 (SampleCount)
-    // Bits 19-16: packet count (4-bit)
-    // Bits 15-0:  packet size (in 32-bit words)
-    quint32 hdr = 0;
-    hdr |= (0x1u << 28);          // pkt_type = IFDataWithStream (DAX TX)
-    hdr |= (1u << 27);            // C = 1
-    // T = 0 (bit 26)
-    hdr |= (0x3u << 22);          // TSI = 3 (Other) — matches FlexLib/nDAX
-    hdr |= (0x1u << 20);          // TSF = SampleCount
-    hdr |= ((m_txPacketCount & 0xF) << 16);
-    hdr |= (packetWords & 0xFFFF);
-    words[0] = qToBigEndian(hdr);
-
-    // ── Word 1: Stream ID (dax_tx stream for DAX TX audio) ──────────────
-    words[1] = qToBigEndian(m_txStreamId.load());
-
-    // ── Word 2: Class ID OUI (24-bit, right-justified in 32-bit word) ────
-    words[2] = qToBigEndian(FLEX_OUI);
-
-    // ── Word 3: InformationClassCode (upper 16) | PacketClassCode (lower 16)
-    words[3] = qToBigEndian(
-        (static_cast<quint32>(FLEX_INFO_CLASS) << 16) | PCC_IF_NARROW);
-
-    // ── Words 4-6: Timestamps ─────────────────────────────────────────────
-    // ── Words 4-6: Timestamps ─────────────────────────────────────────────
-    words[4] = 0;  // integer timestamp
-    words[5] = 0;  // fractional timestamp high
-    words[6] = 0;  // fractional timestamp low
-
-    // ── Payload: float32 stereo, big-endian ───────────────────────────────
-    quint32* payload = words + VITA_HEADER_WORDS;
-    for (int i = 0; i < numStereoSamples * 2; ++i) {
-        quint32 raw;
-        std::memcpy(&raw, &samples[i], 4);
-        payload[i] = qToBigEndian(raw);
-    }
-
-    // Increment packet count (4-bit, mod 16)
-    m_txPacketCount = (m_txPacketCount + 1) & 0xF;
-
-    return packet;
-}
-
-void AudioEngine::sendVoiceTxPacket(const QByteArray& pcmData, quint32 streamId,
-                                    const TxCoordinator::Context& context)
-{
-    if (!selectTxContext(context)) {
-        return;
-    }
-    // Accumulate into a separate buffer for VOX/met_in_rx audio
-    m_voxAccumulator.append(pcmData);
-
-    while (m_voxAccumulator.size() >= TX_PCM_BYTES_PER_PACKET) {
-        const int16_t* pcm = reinterpret_cast<const int16_t*>(m_voxAccumulator.constData());
-
-        float floatBuf[TX_SAMPLES_PER_PACKET * 2];
-        for (int i = 0; i < TX_SAMPLES_PER_PACKET * 2; ++i)
-            floatBuf[i] = pcm[i] / 32768.0f;
-
-        // Build packet using the remote_audio_tx stream ID
-        quint32 savedId = m_txStreamId;
-        m_txStreamId = streamId;
-        QByteArray packet = buildVitaTxPacket(floatBuf, TX_SAMPLES_PER_PACKET);
-        m_txStreamId = savedId;
-
-        emit txPacketReady(packet, context);
-        m_voxAccumulator.remove(0, TX_PCM_BYTES_PER_PACKET);
-    }
+    const auto result = m_txAudioSession.output
+        ? m_txAudioSession.output->dax(pcm, format, source, context, m_txStreamId.load(), m_daxTxAudioPermit)
+        : TxAudioOutput::Result{0, TxAudioOutput::daxPacketCount(pcm.size(), format)};
+    for (int i = 0; i < result.queued; ++i) { m_daxTxFeed.notePacketSent(); }
+    for (int i = 0; i < result.refused; ++i) { noteDaxTxFeedDrop(DaxTxFeedDrop::PacketNotPermitted); }
 }
 
 void AudioEngine::setOutputDevice(const QAudioDevice& dev, AudioDeviceSelection selection)
@@ -10585,15 +10729,7 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
         emitScopeFromFloat32Stereo(float32pcm, DEFAULT_SAMPLE_RATE, true);
     }
 
-    m_txFloatAccumulator.append(float32pcm);
-
-    constexpr int FLOAT_BYTES_PER_PKT = TX_SAMPLES_PER_PACKET * 2 * sizeof(float); // 1024
-    while (m_txFloatAccumulator.size() >= FLOAT_BYTES_PER_PKT) {
-        auto* samples = reinterpret_cast<const float*>(m_txFloatAccumulator.constData());
-        QByteArray pkt = buildVitaTxPacket(samples, TX_SAMPLES_PER_PACKET);
-        emitDaxTxPacket(pkt, context);
-        m_txFloatAccumulator.remove(0, FLOAT_BYTES_PER_PKT);
-    }
+    deliverDaxAudio(float32pcm, TxAudioOutput::Format::FloatStereo, TxAudioSource::Microphone, context);
 }
 
 void AudioEngine::finishModemTxAudio(quint64 token, const TxCoordinator::Context& context)
@@ -10690,18 +10826,19 @@ void AudioEngine::clearTxAccumulators()
                                    Qt::QueuedConnection);
         return;
     }
-    m_txAccumulator.clear();
-    m_txFloatAccumulator.clear();
-    m_daxPreTxBuffer.clear();
-    m_opusTxPacer.clear();
-    m_opusTxAccumulator.clear();
+    if (m_txAudioSession.output) {
+        m_txAudioSession.output->clearDax();
+        m_txAudioSession.output->clearMicrophone();
+    }
     m_accumulatorContext = {};
 }
 
-void AudioEngine::setTransmitting(bool tx)
+void AudioEngine::setTransmitting(bool tx, bool byVox)
 {
     if (m_transmitting == tx) return;
+    m_keyedByVox.store(byVox, std::memory_order_relaxed);
     m_transmitting = tx;
+    refreshMultibandOnAir();
     m_micCaptureTxEdge.fetch_add(1, std::memory_order_acq_rel);
 
     // A new over always starts with a live mic, whatever ended the last one.
@@ -10718,6 +10855,7 @@ void AudioEngine::setRadioTransmitting(bool tx, bool ownedByUs)
     // the two arrive here as one consistent snapshot (#4281).
     m_radioTxOwnedByUs.store(ownedByUs, std::memory_order_release);
     const bool previous = m_radioTransmitting.exchange(tx);
+    refreshMultibandOnAir();
     if (previous == tx)
         return;
 
@@ -10989,27 +11127,16 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     }
     const bool useRadioDaxRoute = forceRadioDaxRoute || m_daxTxUseRadioRoute;
     if (!useRadioDaxRoute) {
-        // Low-latency route: keep radio on mic path (dax=0) and packetize
-        // exactly like voice TX (PCC 0x03E3 float32 stereo).
-        constexpr int FLOAT_BYTES_PER_PKT = TX_SAMPLES_PER_PACKET * 2 * sizeof(float);
-
         // Gate on raw radio TX state, not ownership. When an external app
         // (WSJT-X) triggers PTT, m_transmitting is false (we don't own TX)
         // but the radio IS transmitting and needs our DAX audio. (#752)
         if (!m_radioTransmitting) {
-            m_daxPreTxBuffer.clear();
-            m_txFloatAccumulator.clear();
+            if (m_txAudioSession.output) { m_txAudioSession.output->clearDax(); }
             noteDaxTxFeedDrop(DaxTxFeedDrop::RadioNotTransmitting);
             return;
         }
 
-        m_txFloatAccumulator.append(float32pcm);
-        while (m_txFloatAccumulator.size() >= FLOAT_BYTES_PER_PKT) {
-            auto* samples = reinterpret_cast<const float*>(m_txFloatAccumulator.constData());
-            QByteArray pkt = buildVitaTxPacket(samples, TX_SAMPLES_PER_PACKET);
-            emitDaxTxPacket(pkt, context);
-            m_txFloatAccumulator.remove(0, FLOAT_BYTES_PER_PKT);
-        }
+        deliverDaxAudio(float32pcm, TxAudioOutput::Format::FloatStereo, source, context);
         return;
     }
 
@@ -11018,7 +11145,6 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         noteDaxTxFeedDrop(DaxTxFeedDrop::MicVoiceActive);
         return;
     }
-    m_daxPreTxBuffer.clear();
 
     // Convert float32 stereo → int16 mono (reduced BW format, PCC 0x0123).
     // This route is still a digital/DAX bypass: no voice DSP, gain, Quindar, or
@@ -11044,43 +11170,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     }
     logTxInputChannelDiagnostics(daxDiagnostics, "DAX radio");
 
-    m_txFloatAccumulator.append(mono);
-
-    // Build and send VITA-49 packets: 128 mono int16 samples per packet
-    constexpr int MONO_BYTES_PER_PKT = TX_SAMPLES_PER_PACKET * sizeof(qint16);  // 256 bytes
-    while (m_txFloatAccumulator.size() >= MONO_BYTES_PER_PKT) {
-        const int payloadBytes = MONO_BYTES_PER_PKT;
-        const int packetWords = (payloadBytes / 4) + VITA_HEADER_WORDS;
-        const int packetBytes = packetWords * 4;
-
-        QByteArray pkt(packetBytes, '\0');
-        quint32* words = reinterpret_cast<quint32*>(pkt.data());
-
-        // Header: IFDataWithStream, C=1, TSI=3(Other), TSF=1(SampleCount)
-        quint32 hdr = 0;
-        hdr |= (0x1u << 28);          // pkt_type = IFDataWithStream
-        hdr |= (1u << 27);            // C = 1 (class ID present)
-        hdr |= (0x3u << 22);          // TSI = 3 (Other) — matches FlexLib/nDAX
-        hdr |= (0x1u << 20);          // TSF = 1 (SampleCount)
-        hdr |= ((m_txPacketCount & 0xF) << 16);
-        hdr |= (packetWords & 0xFFFF);
-        words[0] = qToBigEndian(hdr);
-        words[1] = qToBigEndian(m_txStreamId.load());
-        words[2] = qToBigEndian(FLEX_OUI);
-        words[3] = qToBigEndian(
-            (static_cast<quint32>(FLEX_INFO_CLASS) << 16) | PCC_DAX_REDUCED);
-        words[4] = 0;  // integer timestamp (zero)
-        words[5] = 0;  // fractional timestamp high (zero)
-        words[6] = 0;  // fractional timestamp low (zero)
-
-        // Copy pre-converted big-endian int16 mono payload
-        std::memcpy(pkt.data() + VITA_HEADER_BYTES,
-                    m_txFloatAccumulator.constData(), payloadBytes);
-
-        m_txPacketCount = (m_txPacketCount + 1) & 0xF;
-        emitDaxTxPacket(pkt, context);
-        m_txFloatAccumulator.remove(0, MONO_BYTES_PER_PKT);
-    }
+    deliverDaxAudio(mono, TxAudioOutput::Format::Int16MonoBigEndian, source, context);
 }
 
 void AudioEngine::startWsprPump(const TxCoordinator::Context& context)
@@ -11118,7 +11208,7 @@ void AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordina
     // only bails out on m_daxTxMode; the generated feed passes
     // markExternalSource=false (it is not TCI, and claiming so would corrupt
     // the TCI-active diagnostics), so without this the mic path keeps building
-    // TX packets that share and advance m_txPacketCount with the generated dax_tx
+    // TX packets that share a packet sequence with the generated dax_tx
     // packets — two producers interleaving on one UDP path to the radio, with a
     // scrambled packet-count sequence. The PipeWire DAX route happens to hold
     // the mic silent, which is why this only bites on Windows and on Linux
@@ -11147,11 +11237,7 @@ void AudioEngine::stopGeneratedPump()
     m_generatedPumpedFrames = 0;
     m_generatedContext = {};
     m_generatedSource = nullptr;
-    m_txFloatAccumulator.clear();
-    // The forced generated feed buffers in the radio-native int16 route, so drop that
-    // residue too — a stop mid-symbol otherwise leaves a partial packet to be
-    // prepended to whatever fills the DAX TX stream next.
-    m_daxPreTxBuffer.clear();
+    if (m_txAudioSession.output) { m_txAudioSession.output->clearDax(); }
     // Guarded so the early-return callers in pumpGeneratedSource() (and a queued
     // stop that lands after another one already ran) cannot clobber a genuine
     // DAX TX mode with a stale saved value.

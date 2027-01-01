@@ -478,7 +478,14 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ matrix.deploy_target }}"
           cmake --build driver-build -j$(sysctl -n hw.ncpu)
-          DESTDIR="$PWD/driver-root" cmake --install driver-build
+          DESTDIR="$PWD/driver-root" cmake --install driver-build --component dax_driver
+          # The PKG ships all of driver-root: libASPL's headers and archive
+          # must not reach /usr/local.
+          if [ -e driver-root/usr ]; then
+            echo "::error::Unexpected usr/ directory in the DAX package staging root."
+            find driver-root/usr
+            exit 1
+          fi
 
       - name: Verify binaries
         run: |

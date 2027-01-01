@@ -2,6 +2,7 @@
 #include "core/backends/flex/FlexReceiveData.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/LogManager.h"
+#include "core/NetworkSettings.h"
 #include "core/UdpRegistrationPolicy.h"
 #include <QPointer>
 #include <QScopeGuard>
@@ -28,6 +29,7 @@ void FlexBackend::retireReceiveData()
     if (!m_receiveData->sessionLease()) { return; }
     ++m_receiveBinding;
     m_receiveData->retire();
+    m_panStream->retireDisplaySession();
     resetReceiveObservations();
 }
 
@@ -41,6 +43,70 @@ void FlexBackend::resetReceiveObservations()
     m_receiveTelemetry.gapMs = 0;
     m_receiveTelemetry.gapMaxMs = 0;
     m_receiveTelemetry.jitterMs = 0;
+}
+
+void FlexBackend::syncReceiveDisplays(const ReceiveDisplays& desired)
+{
+    // Release first so replacements can use a slot even at the admission limit.
+    // Unchanged registrations retain their leases, in-flight rows and calibration.
+    const ReceiveDisplays active = m_panStream->registeredDisplays();
+    for (quint32 id : active.pans) {
+        if (!desired.pans.contains(id)) { m_panStream->unregisterPanStream(id); }
+    }
+    for (quint32 id : active.waterfalls) {
+        if (!desired.waterfalls.contains(id)) { m_panStream->unregisterWfStream(id); }
+    }
+    for (quint32 id : desired.pans) {
+        if (!active.pans.contains(id)) { m_panStream->registerPanStream(id); }
+    }
+    for (quint32 id : desired.waterfalls) {
+        if (!active.waterfalls.contains(id)) { m_panStream->registerWfStream(id); }
+    }
+}
+
+SpectrumDecodeScale FlexBackend::setReceiveRange(quint32 id, float low, float high, bool waitForEcho)
+{
+    return m_panStream->setDbmRange(id, low, high, waitForEcho);
+}
+
+void FlexBackend::cancelReceiveRange(quint32 id)
+{
+    m_panStream->cancelPendingDbmRange(id);
+}
+
+void FlexBackend::setReceiveHeight(quint32 id, int pixels)
+{
+    m_panStream->setYPixels(id, pixels);
+}
+
+std::optional<ReceiveStreamDiagnostics> FlexBackend::receiveStreamDiagnostics() const
+{
+    if (!m_receiveData->sessionLease()) { return ReceiveStreamDiagnostics{}; }
+    return m_panStream->streamDiagnostics();
+}
+
+void FlexBackend::resetReceiveOrphans()
+{
+    m_panStream->resetOrphanStreams();
+}
+
+void FlexBackend::setReceiveBufferBytes(int bytes)
+{
+    if (bytes < NetworkSettings::kMinRcvBufBytes || bytes > NetworkSettings::kMaxRcvBufBytes) { return; }
+    const ReceiveDataLease binding = m_receiveData->sessionLease();
+    if (!binding) { return; }
+    QMetaObject::invokeMethod(m_panStream, [stream = m_panStream, bytes, binding] {
+        if (binding->current()) { stream->setReceiveBufferSizeBytes(bytes); }
+    }, Qt::QueuedConnection);
+}
+
+void FlexBackend::setReceiveConcealment(bool enabled)
+{
+    const ReceiveDataLease binding = m_receiveData->sessionLease();
+    if (!binding) { return; }
+    QMetaObject::invokeMethod(m_panStream, [stream = m_panStream, enabled, binding] {
+        if (binding->current()) { stream->setPacketLossConcealment(enabled); }
+    }, Qt::QueuedConnection);
 }
 
 QVector<AudioStreamDiagnostics> FlexBackend::audioStreamDiagnostics() const
@@ -71,6 +137,7 @@ void FlexBackend::registerReceivePort(const SessionCommandGuard& guard, const Ra
     const QPointer<FlexBackend> owner(this);
     const ReceiveTransportResult transport = startReceiveTransport(retry);
     if (!owner || binding != m_receiveBinding || !guard.current() || !isConnected()) { return; }
+    if (retry) { resetReceiveObservations(); }
     if (transport.ready && !m_wanMode && !retry && transport.transport == ReceiveTransportResult::Transport::Synthetic) {
         done({Kind::Accepted, 0, {}});
         return;
@@ -84,7 +151,6 @@ void FlexBackend::registerReceivePort(const SessionCommandGuard& guard, const Ra
             : tr("UDP stream setup failed. If connecting over VPN, ensure UDP traffic from the radio is routable.")});
         return;
     }
-    if (retry) { resetReceiveObservations(); }
     qCInfo(lcProtocol) << "Flex: client udpport requested" << port;
     const auto answered = std::make_shared<bool>(false);
     const auto reply = [owner, binding, guard, done, retry, port, wan, answered](const SessionControlReply& reply) {

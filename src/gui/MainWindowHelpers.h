@@ -181,6 +181,7 @@ bool panPixelDimensionsReady(const SpectrumWidget* spectrum);
 // ─── Misc UI ─────────────────────────────────────────────────────────────────
 
 QPixmap buildBandStackIndicatorPixmap(bool active);
+QPixmap buildAddPanadapterPixmap(const QColor& stroke);
 
 // ─── Client connection parsing (discovery / multiFLEX) ──────────────────────
 

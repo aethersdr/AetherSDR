@@ -54,6 +54,7 @@ public:
     ~FlexBackend() override;
     bool ownsRxAudio() const override { return true; }
     void selectReceiveAudioStream(quint32 streamId) override;
+    std::shared_ptr<TxAudioOutput> createTxAudioOutput() override;
     bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback) override;
     ReceiveDispatch requestAudioStream(const AudioStreamRequest& request,
                                        const AudioStreamCompletion& completion = {}) override;
@@ -63,11 +64,12 @@ public:
     // valid for the backend's lifetime. RadioModel grabs these post-construction
     // and its connection()/panStream() getters delegate to them.
     RadioConnection*  connection() const { return m_connection; }
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
 
-    // Every Flex wire line reaches the model through this status ingress: one
-    // queued hop on the owner's thread, fenced by route and epoch, in wire
-    // order. It lives on this thread, not a worker's.
+    quint64 statusEpoch() const { return m_statusIngress.epoch(); }
+    void retireStatusSession(quint64 epoch) { m_statusIngress.retire(epoch); }
+    // Backend decoders and tests only. Model receivers use the typed signals.
     FlexStatusIngress* statusIngress() { return &m_statusIngress; }
     FlexCommandSession& commandSession();
     void setCommandSessionForTest(FlexCommandSession* session) { initializeCommands(); m_commandsForTest = session; }
@@ -158,6 +160,11 @@ public:
     void setAutoAgcThresholdLicenseProvider(std::function<bool()> provider);
     void setDspResetLicenseProvider(std::function<std::optional<bool>()> provider);
     void setIndependentTxSequenceProviderForTest(std::function<quint32()> sequence);
+    TxRoutingPolicy txRoutingPolicy() const override
+    {
+        return {TxRoutingPolicy::StateSource::Interlock, TxRoutingPolicy::TimeoutScope::LocalClient,
+                TxRoutingPolicy::DaxSelection::ClientStream};
+    }
     IndependentTxControl independentTxControl() const override;
     bool independentTxReady() const override;
     void stopIndependentTx(const TxCoordinator::Operation& operation,
@@ -173,6 +180,14 @@ public:
     // ---- IRadioBackend ----
     RadioCapabilities capabilities() const override;
     void onRadioSessionEstablished() override;
+    void syncReceiveDisplays(const ReceiveDisplays& desired) override;
+    SpectrumDecodeScale setReceiveRange(quint32 id, float low, float high, bool waitForEcho) override;
+    void cancelReceiveRange(quint32 id) override;
+    void setReceiveHeight(quint32 id, int pixels) override;
+    void setReceiveBufferBytes(int bytes) override;
+    void setReceiveConcealment(bool enabled) override;
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+    void resetReceiveOrphans() override;
     std::optional<ReceiveTelemetry> receiveTelemetry() const override { return m_receiveTelemetry; }
     void retireReceiveData() override;
     void connectRadio(const RadioConnectRequest& request) override;
@@ -182,6 +197,12 @@ public:
     bool connectionClosing() const override;
     void decideConnectionCertificate(quint64 attempt, bool accept) override;
     bool hasCommandPlane() const override { return true; }
+    ReceiverTopology receiverTopology() const override
+    {
+        return {ReceiverTopology::Capacity::RadioReports, ReceiverTopology::PanIds::Published,
+                ReceiverTopology::SliceCreation::Observation, ReceiverTopology::Identity::ChassisReport,
+                ReceiverTopology::Pacing::Radio};
+    }
     bool acceptsClosedRegistration(quint64 epoch) const override;
     void registerReceiveTransport(const SessionCommandGuard&, const RadioControlCompletion&) override;
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const override;
@@ -278,7 +299,8 @@ public:
     void setNotch(int notchId, const AetherSDR::NotchDelta& delta) override;
     void removeNotch(int notchId) override;
     void setNotchesEnabled(bool on) override;
-    void sendSliceWaveformCommand(int sliceId, const QString& command);
+    ReceiveDispatch requestDigitalVoice(const DigitalVoiceRequest&, const RadioControlFence&,
+                                        const RadioControlCompletion&) override;
     void setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
@@ -298,6 +320,9 @@ public:
     void clearExtensionHandles();
 
 signals:
+    void clientHandleReceived();
+    void radioMessageReceived(const QString& text, AetherSDR::MessageSeverity severity);
+    void tuneOutputAvailabilityChanged();
     // The radio's report on a firmware image (Flex-only; RadioModel relays it).
     void fileUpdateReported(const AetherSDR::FirmwareUpdateStatus& status);
     // A band's TX settings (Flex-only; RadioModel keeps the table).

@@ -57,6 +57,11 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     m_networkThread->start();
 }
 
+DaxReceive* SimBackend::daxReceive() const
+{
+    return m_panStream;
+}
+
 SimBackend::~SimBackend()
 {
     m_session.phase = Session::Phase::Closing;
@@ -150,6 +155,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // no DDC: a center request only moves the display
     caps.receivePanBandwidthControl = std::nullopt; // fixed synthetic span
@@ -559,22 +565,30 @@ void SimBackend::setSliceAgc(int sliceId, const QString& mode, int thresholdDb)
 
 void SimBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
 {
-    // All Demo displays share the same audio scene.
-    Q_UNUSED(panId);
-    if (!isConnected()) {
+    if (!isConnected() || publishedPanFrameIndex(panId) < 0 || !std::isfinite(hz) || hz <= 0.0) {
         return;
     }
-    m_centerMhz = hz / 1.0e6;
-    if (m_session.primaryReady) {
-        pushPanCenterToSource(m_centerMhz);
-        emit panCenterBandwidthChanged(wirePanIdFor(kPanId), m_centerMhz, kDemoPanBandwidthMhz);
+    const double center = hz / 1.0e6;
+    m_centerMhz = center;
+    if (!m_session.primaryReady) { return; }
+    pushPanCenterToSource(center);
+
+    // Every view displays the same RF scene. A geometry callback may retune
+    // it, replace a view, or end this session before the next report.
+    const QPointer<SimBackend> alive(this);
+    const quint64 epoch = m_session.epoch;
+    const auto views = m_session.pans;
+    for (auto it = views.cbegin(); it != views.cend(); ++it) {
+        if (!alive || !m_session.current(epoch) || m_centerMhz != center) { return; }
+        if (it.value() && m_session.pans.value(it.key()) == it.value()) {
+            emit panCenterBandwidthChanged(wirePanIdFor(it.key()), center, kDemoPanBandwidthMhz);
+        }
     }
 }
 
 void SimBackend::pushPanCenterToSource(double mhz)
 {
-    // The spectrum rows are drawn around pan 0's center, which does not
-    // follow the dial; RF-anchored signals are placed relative to it (#7420).
+    // RF-anchored signals follow the shared center, independently of the dial.
     QMetaObject::invokeMethod(m_signalSource, [src = m_signalSource, mhz] {
         src->setPanCenterMhz(mhz);
     }, Qt::QueuedConnection);
@@ -835,6 +849,18 @@ bool SimBackend::injectMalformedStatus()
     slice.values.frequency = std::numeric_limits<double>::quiet_NaN();
     emit sliceObserved(slice);
     return true;
+}
+
+std::optional<ReceiveStreamDiagnostics> SimBackend::receiveStreamDiagnostics() const
+{
+    // Preserve the automation inventory without registering synthetic displays on UDP.
+    ReceiveStreamDiagnostics result;
+    for (auto it = m_session.pans.cbegin(); it != m_session.pans.cend(); ++it) {
+        if (!it.value()) { continue; }
+        result.registered.pans.insert(wirePanIdFor(it.key()).toUInt(nullptr, 0));
+        result.registered.waterfalls.insert(wireWfIdFor(it.key()).toUInt(nullptr, 0));
+    }
+    return result;
 }
 
 QString SimBackend::wirePanIdFor(int index)

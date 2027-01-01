@@ -4,6 +4,8 @@
 #include "TxController.h"
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
+#include "core/backends/IRadioBackend.h"
+#include "core/backends/RadioControlTypes.h"
 
 #include <QScopeGuard>
 #include <QTimer>
@@ -137,16 +139,27 @@ void RadioModel::publishTxTimeoutLatch(bool before)
     }
 }
 
+bool RadioModel::txTimeoutApplies() const
+{
+    return m_txOwnedByUs || !m_backend
+        || m_backend->txRoutingPolicy().timeoutScope == IRadioBackend::TxRoutingPolicy::TimeoutScope::All;
+}
+
 void RadioModel::onTxTimeoutTransmitting(bool transmitting)
 {
-    // multiFLEX: the host time-out covers only this client's own transmit
-    // (ruling, ten9876); another station's over is not ours to time or stop.
-    if (transmitting && m_flexBackend && !m_txOwnedByUs) {
+    const bool before = m_txTimeout.latched();
+    if (transmitting && !txTimeoutApplies()) {
+        // Retire the old deadline without publishing idle, forgetting held
+        // inputs or releasing an expiry latch while the radio is still keyed.
+        if (!before) {
+            m_txTimeout.setTransmitting(false, {});
+            publishTxTimeoutLatch(before);
+        }
         return;
     }
-    const bool before = m_txTimeout.latched();
     if (transmitting) {
         if (!m_txTimeout.transmitting()) {
+            ++m_txTimeoutInterval;
             m_txTimeout.setSettings(txTimeoutSettings());
         }
         m_txTimeout.setTransmitting(true, txTimeoutKeyingSource());
@@ -166,13 +179,24 @@ void RadioModel::onTxTimeoutTransmitting(bool transmitting)
 
 void RadioModel::onTxTimeoutTick()
 {
+    if (m_txTimeout.armed() && !txTimeoutApplies()) {
+        return;
+    }
     const bool before = m_txTimeout.latched();
     switch (m_txTimeout.poll()) {
     case TxTimeoutGuard::Event::Warning: {
+        const QPointer<RadioModel> alive(this);
+        const RadioControlSession session = controlSession();
+        const quint64 interval = m_txTimeoutInterval;
         const int secondsLeft = static_cast<int>((m_txTimeout.remainingMs() + 999) / 1000);
         emitInterlockNotification(tr("Transmit time-out in %1 s.").arg(secondsLeft),
                                   QStringLiteral("tx-timeout-warning"));
+        if (!alive || session != controlSession() || interval != m_txTimeoutInterval
+            || !m_txTimeout.armed() || !txTimeoutApplies()) {
+            return;
+        }
         emit txTimeoutWarning(secondsLeft);
+        if (!alive || session != controlSession() || interval != m_txTimeoutInterval) { return; }
         break;
     }
     case TxTimeoutGuard::Event::Expired:
@@ -191,6 +215,12 @@ void RadioModel::expireTransmitTimeout()
     qCWarning(lcProtocol).noquote() << "RadioModel: transmit time-out: stopped after" << afterS
                                     << "s; keying source:" << source;
     const QPointer<RadioModel> alive(this);
+    const RadioControlSession session = controlSession();
+    const quint64 interval = m_txTimeoutInterval;
+    const auto current = [alive, session, interval] {
+        return alive && session == alive->controlSession() && interval == alive->m_txTimeoutInterval
+            && (!alive->m_radioTransmitting || alive->txTimeoutApplies());
+    };
     {
         m_txTimeoutStopping = true;
         const auto stopping = qScopeGuard([alive] {
@@ -200,7 +230,10 @@ void RadioModel::expireTransmitTimeout()
         });
         cancelLocalTransmit();
     }
-    if (!alive) {
+    if (!current()) {
+        // The transmitter changed hands during the stop. Nothing else would
+        // announce the latch that poll() set.
+        if (alive && session == controlSession()) { publishTxTimeoutLatch(false); }
         return;
     }
     QString message = tr("Transmit time-out: transmission stopped after %1 s.").arg(afterS);
@@ -208,14 +241,13 @@ void RadioModel::expireTransmitTimeout()
         ? tr("The radio's PTT input is still held: release it before keying again.")
         : tr("Release every PTT input before keying again."));
     emitInterlockNotification(message, QStringLiteral("tx-timeout-expired"));
+    if (!current()) { return; }
     emit txTimeoutExpired(afterS, source);
-    if (!alive) {
-        return;
-    }
+    if (!current()) { return; }
     // poll() set the latch; the stop may already have cleared it.
     m_txTimeout.refreshLatch();
     emit txTimeoutLatchChanged(m_txTimeout.latched());
-    publishTxTimeoutLatch(m_txTimeout.latched());
+    if (current()) { publishTxTimeoutLatch(m_txTimeout.latched()); }
 }
 
 bool RadioModel::txTimeoutExemptHolder(const TxCoordinator::Request& request) const

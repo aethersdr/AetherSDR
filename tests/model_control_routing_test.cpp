@@ -1,6 +1,8 @@
+#include "FlexSliceStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free production model/encoder and routing checks. No radio peer or TX.
 #include "TestSettingsProfile.h"
+#include "core/ClientEq.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -11,6 +13,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <limits>
 #include <vector>
@@ -76,7 +79,8 @@ void transmitEncoding()
     FlexCommandTestAccess::record(backend, [&](const QString& command, FlexCommandTestAccess::Reply) { commands.append(command); });
     for (const TxCase& test : cases) {
         TransmitModel model;
-        QSignalSpy raw(&model, &TransmitModel::commandReady);
+        check(model.metaObject()->indexOfSignal("commandReady(QString)") == -1,
+              "TX has no raw-command signal");
         QObject::connect(&model, &TransmitModel::controlRequested, &backend,
                          [&](const TransmitControlRequest& request) {
             check(backend.requestTransmitControl(request) == ReceiveDispatch::Dispatched,
@@ -85,7 +89,6 @@ void transmitEncoding()
         commands.clear();
         test.apply(model);
         check(commands == test.expected, test.name);
-        check(raw.isEmpty(), "model emits no raw TX wire text");
     }
     TransmitModel model;
     QObject::connect(&model, &TransmitModel::controlRequested, &backend,
@@ -154,7 +157,8 @@ void sliceEncoding()
     backend.setSliceCommandSinkForTest([&](const QString& command) { commands.append(command); });
     for (const SliceCase& test : cases) {
         SliceModel model(7);
-        QSignalSpy raw(&model, &SliceModel::commandReady);
+        check(model.metaObject()->indexOfSignal("commandReady(QString)") == -1,
+              "slice has no raw-command signal");
         QObject::connect(&model, &SliceModel::controlRequested, &backend,
                          [&](const SliceControlRequest& request) {
             check(backend.requestSliceControl(7, request) == ReceiveDispatch::Dispatched,
@@ -163,7 +167,6 @@ void sliceEncoding()
         commands.clear();
         test.apply(model);
         check(commands == test.expected, test.name);
-        check(raw.isEmpty(), "model emits no raw slice wire text");
     }
     commands.clear();
     backend.setCommandSinkForTest([&](const QString& command) { commands.append(command); });
@@ -189,8 +192,263 @@ void sliceEncoding()
 class ConnectedBackend final : public FlexBackend {
 public:
     bool connected{true};
+    bool refuseVox{false};
+    std::optional<RadioCapabilities> overrideCaps;
     bool isConnected() const override { return connected; }
+    RadioCapabilities capabilities() const override
+    {
+        if (overrideCaps) { return *overrideCaps; }
+        return FlexBackend::capabilities();
+    }
+    ReceiveDispatch requestTransmitControl(const TransmitControlRequest& request,
+                                            TunePowerContext context) override
+    {
+        if (refuseVox && request.field == TransmitControlRequest::Field::VoxEnabled) {
+            return ReceiveDispatch::Unsupported;
+        }
+        return FlexBackend::requestTransmitControl(request, context);
+    }
 };
+
+void refusedBeaconVox()
+{
+    QStringList commands;
+    RadioModel radio;
+    auto owned = std::make_unique<ConnectedBackend>();
+    auto* backend = owned.get();
+    backend->setCommandSinkForTest([&](const QString& command) { commands << command; });
+    backend->overrideCaps = backend->capabilities();
+    using Processing = RadioCapabilities::WsprProcessingControl;
+    backend->overrideCaps->wsprProcessingControl = Processing{{Processing::Field::Vox}};
+    radio.setBackendForTest(std::move(owned), QStringLiteral("beacon-vox"));
+    auto& tx = radio.transmitModel();
+    const RadioControlFence current = [] { return true; };
+    const auto refuse = [&] {
+        commands.clear();
+        backend->refuseVox = true;
+        RadioModel::WsprProcessing saved;
+        const quint64 before = tx.voxIntentMark();
+        check(!radio.suspendWsprProcessing(saved, current) && !saved.vox
+                  && tx.voxIntentMark() == before + 1,
+              "a refused VOX bypass aborts preparation without owing a restore");
+        radio.restoreWsprProcessing(saved, current);
+        check(commands.isEmpty(), "a refused bypass never sends a compensating VOX enable");
+    };
+    tx.setVoxEnable(true);
+    refuse();
+    check(tx.voxEnable() && !tx.voxStateConfirmed(), "rollback keeps an optimistic VOX value unconfirmed");
+    TransmitDelta status;
+    status.voxEnable = true;
+    radio.applyBackendTransmitDeltaForTest(status);
+    check(tx.voxStateConfirmed(), "radio status confirms VOX before preparation");
+    refuse();
+    check(tx.voxEnable() && tx.voxStateConfirmed(), "rollback preserves the confirmed VOX setting");
+
+    const auto observer = QObject::connect(&tx, &TransmitModel::phoneStateChanged, &radio, [&] {
+        if (!tx.voxEnable() && !tx.voxStateConfirmed()) {
+            status.voxEnable = false;
+            radio.applyBackendTransmitDeltaForTest(status);
+        }
+    });
+    refuse();
+    QObject::disconnect(observer);
+    check(!tx.voxEnable() && tx.voxStateConfirmed(), "a newer VOX status supersedes rollback");
+}
+
+void offlineGraphicEq()
+{
+    using Path = GraphicEqRequest::Path;
+    ClientEq rx;
+    ClientEq tx;
+    RadioModel radio;
+    auto owned = std::make_unique<ConnectedBackend>();
+    auto* backend = owned.get();
+    backend->overrideCaps = RadioCapabilities{};
+    auto& caps = *backend->overrideCaps;
+    caps.canTransmit = false;
+    caps.hostModulates = false;
+    radio.setBackendForTest(std::move(owned), QStringLiteral("client-eq"));
+    auto& eq = radio.equalizerModel();
+    QObject::connect(&eq, &EqualizerModel::rxStateChanged, &radio, [&] {
+        (void)radio.applyClientGraphicEq(Path::Receive, rx);
+    });
+    QObject::connect(&eq, &EqualizerModel::txStateChanged, &radio, [&] {
+        (void)radio.applyClientGraphicEq(Path::Transmit, tx);
+    });
+    eq.setRxEnabled(true);
+    check(rx.isEnabled(), "the local RX EQ is active before disconnect");
+    backend->connected = false;
+    eq.setRxEnabled(false);
+    eq.setRxBand(EqualizerModel::B1k, -4);
+    check(!radio.isConnected() && !rx.isEnabled() && rx.band(EqualizerModel::B1k).gainDb == -4.0f,
+          "offline RX edits reach ClientEq even on a receive-only backend");
+    backend->connected = true;
+    check(!rx.isEnabled(), "reconnect needs no TX-capable host or further edit to bypass RX EQ");
+
+    backend->connected = false;
+    caps.hostModulates = true;
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Transmit}};
+    eq.setTxEnabled(true);
+    eq.setRxEnabled(true);
+    check(rx.isEnabled() && !tx.isEnabled(), "an offline radio-owned TX EQ leaves local RX available");
+    caps.hostModulates = false;
+    caps.canTransmit = true;
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Receive}};
+    eq.setRxEnabled(false);
+    eq.setTxBand(EqualizerModel::B63, 6);
+    check(rx.isEnabled() && tx.isEnabled() && tx.band(0).gainDb == 6.0f,
+          "an offline radio-owned RX EQ leaves local TX available");
+    caps.radioGraphicEqControl = GraphicEqControl{{Path::Receive, Path::Transmit}};
+    eq.setTxEnabled(false);
+    eq.setRxBand(EqualizerModel::B1k, 3);
+    check(tx.isEnabled() && rx.band(EqualizerModel::B1k).gainDb == -4.0f,
+          "an idle radio with both hardware paths cannot overwrite either client EQ");
+}
+
+void processingAndSpeedOwnership()
+{
+    QStringList commands;
+    RadioModel radio;
+    auto owned = std::make_unique<ConnectedBackend>();
+    auto* backend = owned.get();
+    backend->setCommandSinkForTest([&](const QString& command) { commands << command; });
+    bool acceptEq = true;
+    backend->setAudioCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply,
+                                           const AudioControlGuard&) {
+        if (!acceptEq) { return false; }
+        commands << command;
+        return true;
+    });
+    radio.setBackendForTest(std::move(owned), QStringLiteral("capability-test"));
+    auto& tx = radio.transmitModel();
+    auto& eq = radio.equalizerModel();
+    const auto caps = backend->capabilities();
+    QSignalSpy controls(&tx, &TransmitModel::controlRequested);
+    QSignalSpy keys(&tx, &TransmitModel::moxCommandIssued);
+    check(caps.radioBandStack && caps.wsprProcessingControl && caps.speechProcessorControl,
+          "Flex declares the features used by the band, beacon and certification paths");
+    commands.clear();
+    radio.cwxModel().adoptSpeed(21);
+    TransmitDelta status;
+    status.cwSpeed = 26;
+    radio.applyBackendTransmitDeltaForTest(status);
+    check(tx.cwSpeed() == 26 && radio.cwxModel().speed() == 21 && commands.isEmpty(),
+          "an independent text speed survives a physical keyer report");
+    backend->overrideCaps = caps;
+    auto& features = *backend->overrideCaps;
+    features.cwTextControl.reset();
+    features.hasRadioSideCwKeyer = true;
+    radio.applyBackendTransmitDeltaForTest(status);
+    check(radio.cwxModel().speed() == 26 && commands.isEmpty(),
+          "a shared text keyer adopts even a repeated speed report without echo");
+
+    features.hasRadioSideCwKeyer = false;
+    status.cwSpeed = 29;
+    radio.applyBackendTransmitDeltaForTest(status);
+    check(radio.cwxModel().speed() == 29 && commands.isEmpty(), "host speed follows the shared keyer");
+    const RadioControlFence current = [] { return true; };
+    RadioModel::WsprProcessing saved;
+    tx.setSpeechProcessorEnable(true);
+    tx.setDexp(true);
+    tx.setVoxEnable(true);
+    eq.setTxEnabled(true);
+    check(!controls.isEmpty() && keys.isEmpty(), "typed control observer sees edits without any key intent");
+    commands.clear();
+    features.wsprProcessingControl.reset();
+    check(radio.suspendWsprProcessing(saved, current) && commands.isEmpty(),
+          "speech controls alone do not opt a backend into WSPR bypass");
+    features.wsprProcessingControl = caps.wsprProcessingControl;
+    features.radioGraphicEqControl.reset();
+    check(!radio.suspendWsprProcessing(saved, current) && commands.isEmpty(),
+          "incomplete bypass profile refuses before touching any control");
+    features = caps;
+    const QStringList bypass{"transmit set speech_processor_enable=0", "transmit set compander=0",
+                             "transmit set vox_enable=0", "eq TXsc mode=False"};
+    check(radio.suspendWsprProcessing(saved, current) && commands == bypass && keys.isEmpty(),
+          "the full station chain is suspended exactly once, without keying");
+    const QStringList restore{"transmit set speech_processor_enable=1", "transmit set compander=1",
+                              "transmit set vox_enable=1", "eq TXsc mode=True"};
+    radio.restoreWsprProcessing(saved, current);
+    for (qsizetype stop = 1; stop <= bypass.size(); ++stop) {
+        commands.clear();
+        saved = {};
+        check(!radio.suspendWsprProcessing(saved, [&] { return commands.size() < stop; })
+                  && commands == bypass.mid(0, stop),
+              "cancellation at each dispatch prevents further preparation");
+        commands.clear();
+        radio.restoreWsprProcessing(saved, current);
+        check(commands == restore.mid(0, stop) && keys.isEmpty(),
+              "only the successfully borrowed prefix is restored");
+    }
+    saved = {};
+    check(radio.suspendWsprProcessing(saved, current), "prepare before superseding operator edits");
+    tx.setVoxEnable(false);
+    eq.setTxEnabled(false);
+    commands.clear();
+    radio.restoreWsprProcessing(saved, current);
+    radio.restoreWsprProcessing(saved, current);
+    check(commands == QStringList{"transmit set speech_processor_enable=1", "transmit set compander=1"}
+              && !eq.txEnabled() && !tx.voxEnable(),
+          "a newer edit wins even if the value is unchanged, repeated cleanup is inert");
+
+    commands.clear();
+    saved = {};
+    bool live = true;
+    const auto cancel = QObject::connect(&tx, &TransmitModel::speechProcessorCommandIssued,
+                                        &radio, [&] { live = false; });
+    check(!radio.suspendWsprProcessing(saved, [&] { return live; }),
+          "synchronous cancellation stops preparation");
+    QObject::disconnect(cancel);
+    radio.restoreWsprProcessing(saved, current);
+    check(commands == QStringList{"transmit set speech_processor_enable=0",
+                                  "transmit set speech_processor_enable=1"},
+          "partial cleanup leaves later controls untouched");
+    saved = {};
+    eq.setTxEnabled(true);
+    acceptEq = false;
+    check(!radio.suspendWsprProcessing(saved, current), "refused TX EQ dispatch blocks the frame");
+    acceptEq = true;
+    commands.clear();
+    radio.restoreWsprProcessing(saved, current);
+    check(eq.txEnabled() && tx.speechProcessorEnable() && tx.dexpOn()
+              && commands == QStringList{"transmit set speech_processor_enable=1", "transmit set compander=1"},
+          "refused preparation recovers the borrowed state");
+    saved = {};
+    features.wsprProcessingControl->bypass = {RadioCapabilities::WsprProcessingControl::Field::Expander};
+    commands.clear();
+    check(radio.suspendWsprProcessing(saved, current) && commands == QStringList{"transmit set compander=0"},
+          "only the declared processing subset is borrowed");
+    radio.restoreWsprProcessing(saved, current);
+    features = caps;
+    saved = {};
+    check(radio.suspendWsprProcessing(saved, current), "prepare before session replacement");
+    const auto swapOnRestore = QObject::connect(&tx, &TransmitModel::controlRequested, &radio, [&] {
+        auto next = std::make_unique<ConnectedBackend>();
+        next->setCommandSinkForTest([&](const QString& command) { commands << command; });
+        radio.setBackendForTest(std::move(next), QStringLiteral("capability-test"));
+    });
+    commands.clear();
+    radio.restoreWsprProcessing(saved, current);
+    QObject::disconnect(swapOnRestore);
+    check(commands == QStringList{restore.first()} && !tx.dexpOn() && !eq.txEnabled(),
+          "a replacement in the first restore stops the remaining writes");
+    commands.clear();
+    radio.restoreWsprProcessing(saved, current);
+    check(commands.isEmpty(), "no processing changes cross a session replacement");
+
+    const int before = radio.cwxModel().speed();
+    const auto swap = QObject::connect(&tx, &TransmitModel::cwSpeedChanged, &radio, [&] {
+        auto replacement = std::make_unique<ConnectedBackend>();
+        replacement->overrideCaps = caps;
+        replacement->overrideCaps->cwTextControl.reset();
+        radio.setBackendForTest(std::move(replacement), QStringLiteral("shared-keyer"));
+    });
+    status.cwSpeed = 33;
+    radio.applyBackendTransmitDeltaForTest(status);
+    QObject::disconnect(swap);
+    check(radio.cwxModel().speed() == before, "a replaced session cannot adopt a stale CW speed");
+}
+
 void routingAndReentrancy()
 {
     RadioModel radio;
@@ -200,6 +458,7 @@ void routingAndReentrancy()
     backend->setCommandSinkForTest([&](const QString& cmd) { commands.append(cmd); });
     backend->setSliceCommandSinkForTest([&](const QString& cmd) { commands.append(cmd); });
     radio.setBackendForTest(std::move(owned), QStringLiteral("model-control-test"));
+    createOwnedFlexSlice(radio, 0);
     SliceDelta delta;
     delta.inUse = true; delta.frequency = 14.2; delta.mode = QStringLiteral("USB");
     delta.panId = QStringLiteral("receiver"); delta.filterLow = 100; delta.filterHigh = 2800;
@@ -372,6 +631,9 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     transmitEncoding();
     sliceEncoding();
+    offlineGraphicEq();
+    refusedBeaconVox();
+    processingAndSpeedOwnership();
     routingAndReentrancy();
     noOpReentrancy();
     heldDelayReentrancy();

@@ -202,6 +202,14 @@ private:
     QString currentNeutralMode() const;
     static std::string filterMode(CivMode mode, bool data);
     QString currentLadderMode() const;
+    struct FilterCapabilitiesKey {
+        std::string ladder;
+        int preset;
+        int widthHz;
+        bool operator==(const FilterCapabilitiesKey&) const = default;
+    };
+    FilterCapabilitiesKey filterCapabilitiesKey() const;
+    std::optional<FilterCapabilitiesKey> m_publishedFilterKey;
     void requestPassbandState();
 
     [[nodiscard]] std::pair<int, int> currentPassbandHz() const;
@@ -692,6 +700,8 @@ private:
     std::optional<bool> m_repeaterDtcsRxReverse;
     std::optional<std::uint64_t> m_repeaterTxFrequencyHz;
     int     m_controlPollPhase = 0;
+    // Ticks while keyed or tuning; RF power is read on every third.
+    int m_txPowerPollPhase{0};
     bool    m_rxAntennaExternal = false;
     std::optional<bool> m_radioDialLocked;
     int     m_gpsSource = -1;
