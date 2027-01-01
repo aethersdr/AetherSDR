@@ -381,7 +381,6 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     resetAudioStreamStats();
     m_isWanMode = false;
     m_hasReceivedPacket = false;
-    m_speakerFloat32.store(false, std::memory_order_relaxed);
 
     QHostAddress chosenAddress;
     QString chosenReason;
