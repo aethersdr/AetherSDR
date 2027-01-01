@@ -451,7 +451,7 @@ void DiversityModel::start(SliceModel* slice)
             QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, dbm] { worker->level(run, dbm); });
         }
     });
-    connect(m_radio.backend(), &IRadioBackend::antennaIqLost, m_links, [this] {
+    connect(&m_radio, &RadioModel::antennaIqLost, m_links, [this] {
         m_secondHeld = false;
         letGo(tr("The radio ended the second antenna's IQ."));
     });

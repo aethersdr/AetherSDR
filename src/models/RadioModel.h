@@ -1637,6 +1637,8 @@ signals:
     // A global profile, which keeps every panadapter, is about to be stored:
     // whoever has put one in the radio takes it out here.
     void globalProfileAboutToBeStored();
+    // IRadioBackend::antennaIqLost, for whoever asked for the IQ.
+    void antennaIqLost();
     // The desktop's own TUNE control asked to stop a tune that another
     // producer holds. It released nothing; the holder may end its own.
     void localTuneStopUnheld();
