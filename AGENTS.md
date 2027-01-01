@@ -400,7 +400,11 @@ checkout. `macos-gate` accepts its completed build and tests directly. A
 build or test failure blocks the PR. A missed pickup or a completed job
 without a verdict sends the build to `check-macos-hosted` on GitHub. A slow
 build or a lost API response after pickup cannot trigger a concurrent build.
-Other PRs and `main` use hosted Macs. Only hosted jobs cancelled with no
+Other PRs and `main` use hosted Macs. While a hosted job of a team PR or `main`
+waits for a Mac, or if it never got one, the controller also sends the build to
+the maintainers' other Macs. If a PR passes there first, the controller cancels
+the waiting run, `macos-farm` runs again and accepts that pass, and no hosted Mac
+is needed. Only hosted jobs cancelled with no
 runner and no steps qualify for the starvation exception and automatic
 retry (at most twice). Keep the dispatch title and acknowledgement step
 names in sync across the two workflows.

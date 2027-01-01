@@ -1,7 +1,8 @@
 name: macOS Backup
 
 # ac-mac-ci dispatches trusted PR merges to the farm. A routed build
-# participates in macos-gate. Standalone jobs only publish a commit status.
+# participates in macos-gate. Standalone jobs publish a commit status, and CI's
+# macos-farm job accepts their pass of a PR's head when it runs again.
 # The controller verifies author access and pins the merge before dispatch.
 #
 # Nothing listens for jobs. A controller outside this repository checks that

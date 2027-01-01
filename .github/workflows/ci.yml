@@ -775,6 +775,8 @@ jobs:
 
   # ac-mac-ci offers a slot only after checking the author, fork and merge
   # parents. This job can observe a dispatch, never dispatch PR code itself.
+  # While check-macos-hosted waits for a Mac, a maintainer's other Macs may
+  # build the same head. This job then runs again and accepts their pass.
   macos-farm:
     if: >-
       github.event_name == 'pull_request' &&
@@ -795,6 +797,19 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           api="repos/$GITHUB_REPOSITORY/actions"
+          # The newest finished build of this head, from the dispatch branch only.
+          passed=$(timeout 10 gh api "$api/workflows/macos-backup.yml/runs?branch=macos-backup&event=workflow_dispatch&per_page=100" \
+            | jq -r --arg head " $HEAD_SHA " '[.workflow_runs[] |
+              select((.display_title | contains($head)) and .path == ".github/workflows/macos-backup.yml"
+                and .head_branch == "macos-backup" and .event == "workflow_dispatch"
+                and (.conclusion == "success" or .conclusion == "failure"))][0] |
+              select(.conclusion == "success") | .html_url') || passed=
+          if [ -n "$passed" ]; then
+            echo "::notice title=Built and tested on a maintainer's Mac::$passed"
+            echo "route=passed" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SECONDS=0
           job=$(timeout 10 gh api "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
             --jq '.jobs[] | select(.name == "macos-farm") | .id') || job=
           title="macOS backup $job $HEAD_SHA $GITHUB_SHA aether-mac-farm"
@@ -1253,7 +1268,7 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
         run: |
           case "$FARM/$ROUTE/$RESULT" in
-            success/passed/skipped) echo "Built and tested on the Mac farm"; exit 0 ;;
+            success/passed/skipped) echo "Built and tested on a maintainer's Mac"; exit 0 ;;
             skipped//*|success/hosted/*) ;;
             *) echo "::error::No valid macOS route ($FARM/$ROUTE/$RESULT)"; exit 1 ;;
           esac
