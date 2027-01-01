@@ -422,6 +422,27 @@ private slots:
         QCOMPARE(notices.size(), ends ? 1 : 0);
     }
 
+    // A key can wait for the radio to finish unkeying. Its selection is already out.
+    void refusalEndsADeferredKey()
+    {
+        Fixture f;
+        f.ready();
+        auto* slice = f.add(0, "DSTR", true);
+        QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+        f.finish(f.writes[0]);
+        f.finish(f.writes[1]);
+        f.writes.clear();
+        f.radio.setTransmit(true);
+        f.radio.m_deferredKeyOn = RadioModel::DeferredKeyOn{slice, f.radio.txMonotonicMs() + 1000,
+            f.radio.m_txOperation, f.radio.m_txCommandEpoch, TransmitModel::PttSource::Mox};
+        QSignalSpy notices(&f.radio, &RadioModel::interlockNotificationRequested);
+        f.finish(f.writes[0], 1);
+        QVERIFY(!f.radio.m_deferredKeyOn);
+        QVERIFY(!f.radio.transmitModel().isTransmitting());
+        QVERIFY(!f.radio.m_txRequested);
+        QCOMPARE(notices.size(), 1);
+    }
+
     void releasedOverIgnoresLateRefusal()
     {
         Fixture f;

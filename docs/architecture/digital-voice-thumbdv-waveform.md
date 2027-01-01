@@ -33,6 +33,10 @@ AetherSDR ends the over as an operator Stop does. Both cases show a notice. An
 unknown outcome, such as a missing reply, leaves the over alone. A successful
 queue submission does not confirm helper receipt or RF state.
 
+A disconnect does not change the mode of a slice that is kept for the next
+session. If the radio still reports the digital voice mode after reconnecting
+and the helper is stopped, the slice asks for the mode it had before.
+
 The default helper executable name is `aether-dv-waveform` (or
 `aether-dv-waveform.exe` on Windows). AetherSDR builds this helper from the
 bundled `third_party/smartsdr-dsp` SmartSDR/ThumbDV transport and the independent
