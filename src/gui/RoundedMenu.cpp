@@ -9,13 +9,13 @@ namespace AetherSDR {
 
 namespace {
 
-constexpr const char* kRoundedMenuProperty = "aetherRoundedMenu";
-
 // Qt reserves a check-mark column only in a menu that has a checkable item,
 // so text would start further left in every other menu.  The stylesheet pads
 // those by the same width (`aetherHasChecks="false"`); the flag is refreshed
 // before each show because MainWindow edits some menus at runtime.
 constexpr const char* kHasChecksProperty = "aetherHasChecks";
+
+}  // namespace
 
 void syncMenuCheckColumn(QMenu* menu)
 {
@@ -31,8 +31,6 @@ void syncMenuCheckColumn(QMenu* menu)
     menu->style()->unpolish(menu);
     menu->style()->polish(menu);
 }
-
-}  // namespace
 
 void roundMenuTree(QMenu* menu)
 {

@@ -84,7 +84,7 @@ BandStackPanel::BandStackPanel(QWidget* parent)
         "Pair Auto-save (dwell) with Auto-expiry for a self-pruning rolling history.");
     connect(m_settingsButton, &QPushButton::clicked, this, [this]() {
         QMenu menu;
-        menu.setStyleSheet(kMenuStyle);
+        ThemeManager::instance().applyStyleSheet(&menu, kMenuStyle);
 
         auto* groupAction = menu.addAction("Group by band");
         groupAction->setCheckable(true);
@@ -198,7 +198,7 @@ QLabel* BandStackPanel::createBandHeader(const QString& bandName,
         connect(label, &QLabel::customContextMenuRequested, this,
                 [this, bandName, lowMhz, highMhz, label](const QPoint&) {
             QMenu menu;
-            menu.setStyleSheet(kMenuStyle);
+            ThemeManager::instance().applyStyleSheet(&menu, kMenuStyle);
             auto* clearAction = menu.addAction(
                 QString("Clear %1").arg(bandName));
             if (menu.exec(label->mapToGlobal(QPoint(label->width(), 0)))
@@ -264,7 +264,7 @@ void BandStackPanel::rebuildLayout()
         connect(btn, &QPushButton::customContextMenuRequested, this,
                 [this, btn, sIdx]() {
             QMenu menu;
-            menu.setStyleSheet(kMenuStyle);
+            ThemeManager::instance().applyStyleSheet(&menu, kMenuStyle);
             auto* removeAction = menu.addAction("Remove");
             if (menu.exec(btn->mapToGlobal(QPoint(btn->width(), 0)))
                     == removeAction) {

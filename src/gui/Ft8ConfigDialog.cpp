@@ -7,6 +7,7 @@
 #include "CanonScrollBarStyle.h"
 #include "Ft8ConfigStyle.h"
 #include "FramelessResizer.h"
+#include "GlassColorDialog.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
 #include "core/CtyDatParser.h"
@@ -982,7 +983,7 @@ void Ft8ConfigDialog::chooseRuleColor()
 {
     const int row = m_ruleTable->currentRow();
     if (row < 0 || row >= m_rules.size()) return;
-    const QColor c = QColorDialog::getColor(QColor(m_rules[row].color), this, tr("Rule color"));
+    const QColor c = QColorDialog::getColor(QColor(m_rules[row].color), this, tr("Rule color"), glassColorOptions());
     if (!c.isValid()) return;
     m_rules[row].color = c.name(QColor::HexRgb);
     refreshRuleTable(row);

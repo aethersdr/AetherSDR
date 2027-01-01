@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/ThemeManager.h"
+
 #include <QLatin1String>
 
 class QMenu;
@@ -26,5 +28,18 @@ inline constexpr QLatin1String kRoundedMenuRules{
 // set before its native window is first created. Applies to `menu` and every
 // submenu, including ones added later (re-checked on aboutToShow).
 void roundMenuTree(QMenu* menu);
+
+// Whether the theme has glass menus. Asked of the edge: value() is empty for a
+// gradient such as color.menu.glass.
+inline bool glassMenus()
+{
+    return !ThemeManager::instance().value(QStringLiteral("color.menu.edge")).isEmpty();
+}
+
+// Set on a menu that roundMenuTree() has prepared.
+inline constexpr const char* kRoundedMenuProperty = "aetherRoundedMenu";
+
+// Keeps item text at one x whether or not the menu has checkable items.
+void syncMenuCheckColumn(QMenu* menu);
 
 }  // namespace AetherSDR

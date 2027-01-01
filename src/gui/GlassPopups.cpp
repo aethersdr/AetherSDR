@@ -5,6 +5,8 @@
 #include "FramelessResizer.h"
 #include "FramelessWindowTitleBar.h"
 #include "GlassGround.h"
+#include "GlassMenus.h"
+#include "RoundedMenu.h"
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 
@@ -19,6 +21,7 @@
 #include <QLayout>
 #include <QList>
 #include <QMargins>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
 #include <QProgressDialog>
@@ -324,6 +327,8 @@ bool GlassPopups::eventFilter(QObject* watched, QEvent* event)
         && static_cast<QWidget*>(watched)->isWindow()) {
         if (auto* dialog = qobject_cast<QDialog*>(watched)) {
             dress(dialog);
+        } else if (auto* menu = qobject_cast<QMenu*>(watched)) {
+            glassmenu::dress(menu);
         }
     }
     return QObject::eventFilter(watched, event);
@@ -332,9 +337,21 @@ bool GlassPopups::eventFilter(QObject* watched, QEvent* event)
 void GlassPopups::dress(QDialog* dialog)
 {
     if (qobject_cast<CanonWindow*>(dialog) || qobject_cast<QFileDialog*>(dialog)
-        || qobject_cast<QColorDialog*>(dialog) || qobject_cast<QFontDialog*>(dialog)
+        || qobject_cast<QFontDialog*>(dialog)
+        || (qobject_cast<QColorDialog*>(dialog) && !glassMenus())
         || dialog->findChild<GlassGround*>(Qt::FindDirectChildrenOnly)) {
         return;
+    }
+    if (qobject_cast<QColorDialog*>(dialog)) {
+        // Qt names every field but its two mouse areas.
+        for (QWidget* part : dialog->findChildren<QWidget*>()) {
+            const QLatin1StringView type(part->metaObject()->className());
+            if (type == QLatin1StringView("QtPrivate::QColorPicker")) {
+                part->setAccessibleName(tr("Hue and saturation"));
+            } else if (type == QLatin1StringView("QtPrivate::QColorLuminancePicker")) {
+                part->setAccessibleName(tr("Brightness"));
+            }
+        }
     }
     new PopupDress(dialog);
 }

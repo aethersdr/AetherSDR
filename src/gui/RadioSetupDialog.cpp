@@ -1,4 +1,5 @@
 #include "core/DroopCalibration.h"
+#include "GlassColorDialog.h"
 // The ANAN Front End page's ONE ANAN dependency. Tagged ui-support precisely so
 // a setup page may include it; the family's protocol header is vendor(anan) and
 // must not be included above the radio seam (tools/check_engine_boundary.py's
@@ -10900,7 +10901,8 @@ QWidget* RadioSetupDialog::buildUiEnhancementsTab()
             QColor initial = pMgr->customColor(i);
             QColor chosen = QColorDialog::getColor(initial, page,
                                                    QStringLiteral("Slice %1 Color")
-                                                       .arg(QChar('A' + i)));
+                                                       .arg(QChar('A' + i)),
+                                                   glassColorOptions());
             if (!pageGuard || !mgr || !chosen.isValid()) {
                 return;
             }

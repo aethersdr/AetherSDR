@@ -15,7 +15,8 @@ namespace AetherSDR {
 // It dresses the widget in place. A QMessageBox stays one, so its result, its
 // default and Escape buttons, its modality and its screen-reader role are
 // whatever the caller set up. CanonWindow and PersistentDialog bring their own
-// glass and are left alone, as are the file, color and font choosers.
+// glass and are left alone, as are the file and font choosers. Menus that bring
+// no look of their own go to GlassMenus.h.
 //
 // An open pop-up changes colors and icons with the theme. It keeps its current
 // frame until it closes so a theme change cannot replace a live modal handle.

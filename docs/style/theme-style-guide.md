@@ -50,7 +50,9 @@ TX Band Settings, Callsign Lookup, Connect to Radio, AGC-T Calibration, Icom RC-
 there (see [`aethersdr-style-guide.md`](aethersdr-style-guide.md)). The
 applets are glass on AetherSDR 2027 through `color.tile.*` in the `applet` scope, and in
 `canon/applet` for the KPA500, KAT500, KXPA100 and Satellite applets, which are canon tiles on
-every theme. Painted parts use `TileGlass.h`. The
+every theme. Painted parts use `TileGlass.h`. Right-click menus and plain
+dialogs take the glass by themselves. A call to `QColorDialog::getColor` passes
+`glassColorOptions()` (`GlassColorDialog.h`), or 2027 opens the system's color window. The
 widget-aware accessors below resolve scope automatically — prefer them
 inside applets and anything painted inside a scoped window.
 
