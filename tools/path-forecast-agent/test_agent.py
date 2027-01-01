@@ -266,6 +266,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(a.refused('POST', '/v1/config', body, {'Content-Type': 'text/plain'}), 415)
         self.assertEqual(a.refused('POST', '/v1/config', body, {'Host': 'elsewhere.example'}), 403)
         self.assertFalse(a.get('/v1/config')['claimed'])
+        for path in ('/v1/status', '/v1/config', '/v1/activity'):  # another site's name, pointed at the radio
+            for host in ('elsewhere.example', 'elsewhere.example:48998', 'ts.net.elsewhere.example', 'xts.net'):
+                self.assertEqual(a.refused('GET', path, headers={'Host': host}), 403, host)
+        for host in ('192.168.1.5:48998', '[fe80::1]:48998', 'localhost', 'radio', 'Radio.Local:48998', 'radio.tail1.ts.net.'):
+            self.assertIn('config', a.call('GET', '/v1/config', headers={'Host': host}), host)
         for bad in ('', '[]', '{', '{"power_dbm":61}', '{"power_dbm":"30"}', '{"power_dbm":1.5}', '{"collect":1}',
                     '{"callsign":"A|B"}', '{"callsign":"QQQ"}', '{"grid":"ZZ00"}', '{"other":1}', '{"power_dbm":30}x',
                     '{"grid":{"a":1}}'):
@@ -279,6 +284,7 @@ class Tests(unittest.TestCase):
         a.stop()
         a.start()
         self.assertEqual(a.get('/v1/config'), dict(config=answer['config'], claimed=True))
+        self.assertEqual(a.set()['config'], answer['config'])  # nothing changed
         self.assertNotIn('admin_token', a.set(callsign='', grid=''))
         self.assertEqual(a.get('/v1/status')['grid'], 'JJ11aa')
 
@@ -402,6 +408,28 @@ class Tests(unittest.TestCase):
                       for i in range(60000))
         self.assertEqual(a.call('POST', '/v1/history', big, text)['reports'], 60001)
         self.assertGreater(len(a.rows()), 60000)
+
+    def test_full_history_is_not_rewritten_each_time(self):
+        a = self.agent
+        self.collect()
+        a.stop()
+        hour = int(time.time()) // 3600
+        file = a.state / 'history.tsv'
+        with open(file, 'w') as f:
+            f.writelines(line('R', hour - 1 - i // 1000, 20, 'Q0AAA', f'Q{i % 1000:05d}X', 'FT8', 1, -5, 'FN31')
+                         for i in range(400000))
+        a.start()
+        count = lambda: a.get('/v1/status')['history']['reports']
+        self.assertEqual(count(), 400000)
+        wait_for(lambda: a.get('/v1/status')['feed']['connected'], what='the feed')
+        before = file.stat().st_ino
+        self.feed.send(self.feed.spot())
+        wait_for(lambda: file.stat().st_ino != before, 20, 'the rewrite')
+        self.assertEqual(count(), 380001)
+        before = file.stat()
+        self.feed.send(self.feed.spot(rc='Q3DDD'))
+        wait_for(lambda: file.stat().st_size > before.st_size, 20, 'the save')
+        self.assertEqual(file.stat().st_ino, before.st_ino)  # added to, not written again
 
     def test_history_that_cannot_be_read(self):
         a = self.agent

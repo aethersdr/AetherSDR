@@ -9,6 +9,14 @@
 //   engine_test solar                     prints solarFrom() over its range
 //   engine_test time WEIGHTS HISTORY forecast|grid   time and peak memory
 //
+// From the root of the repository, with T=tools/path-forecast-agent:
+//
+//     zig c++ -std=c++23 -O2 -ffp-contract=off -I$T/qtlite -Isrc -Isrc/core $T/engine_test.cpp
+//         $T/forecast.cpp src/core/PathForecast.cpp src/core/PathForecastModel.cpp -o engine_test
+//     ./engine_test check tests/fixtures/path_forecast
+//
+// Without -ffp-contract=off the check fails: see CMakeLists.txt.
+//
 // An answer is one line: its kind, a tab, and the bits of the float in hex.
 #include "forecast.h"
 

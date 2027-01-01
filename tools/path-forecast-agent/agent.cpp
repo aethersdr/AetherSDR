@@ -35,7 +35,7 @@
 #include <unistd.h>
 #include <vector>
 
-#define AGENT_VERSION "0.2.0"
+#define AGENT_VERSION "0.2.1"
 
 extern const char kPage[];
 extern const std::size_t kPageSize;
@@ -776,6 +776,21 @@ bool host_is_address(const Request &r)
     return host == "localhost" || inet_pton(AF_INET, host.c_str(), &a) == 1;
 }
 
+// A site can point its own name at the radio, and its page could then read the
+// answers. Such a name is a public one, which these are not.
+bool host_is_local(const Request &r)
+{
+    string host = r.header("Host");
+    if (host.empty() || host_is_address(r)) return true;
+    host = host.substr(0, host.find(':'));
+    if (host.ends_with('.')) host.pop_back();
+    for (char &c : host) c = char(tolower((unsigned char)c));
+    if (host.find('.') == string::npos) return true;
+    for (string_view end : {".local", ".lan", ".internal", ".home.arpa", ".ts.net"})
+        if (host.ends_with(end)) return true;
+    return false;
+}
+
 long rss_kb()
 {
     long pages = 0;
@@ -1090,9 +1105,16 @@ void forecast_thread(bool offline)
     Inputs last;
     double began = mono();
     for (; !g_stop; nap(2)) {
+        {
+            std::lock_guard lock(S.mu);
+            if (!S.loaded) {  // the clock is not set, so nothing was fetched either
+                began = mono();
+                continue;
+            }
+        }
         SolarValues v = g_solar.values();
         // Right after a start the solar values are about to come.
-        if (!offline && !v.f107.known && v.problem.empty() && mono() - began < 60) continue;
+        if (!offline && !v.asked && mono() - began < 60) continue;
         forecast::Solar solar = forecast::solarFrom(v.f107.known ? int(std::lround(v.f107.value)) : -1, -1,
                                                     v.ap.known ? int(std::lround(v.ap.value)) : -1,
                                                     v.k.known ? v.k.value : -1.0);
@@ -1102,7 +1124,6 @@ void forecast_thread(bool offline)
         Inputs in;
         {
             std::lock_guard lock(S.mu);
-            if (!S.loaded) continue;
             in = {call_locked(), grid_locked(), S.cfg.power_dbm, now / 3600, S.history_edits, now % 3600 >= 420,
                   solar.f107, solar.dailyAp, solar.ap3h};
             if (in == last) continue;
@@ -1142,6 +1163,7 @@ void forecast_thread(bool offline)
 
 void handle(const Request &r)
 {
+    if (r.path.starts_with("/v1/") && !host_is_local(r)) return fail(r, 403, "open the page by the radio's IP address");
     if (r.method == "GET") {
         if (r.path == "/" || r.path == "/index.html") return reply(r, 200, {kPage, kPageSize}, "text/html; charset=utf-8");
         if (r.path == "/v1/status") return reply(r, 200, status_json());

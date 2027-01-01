@@ -215,6 +215,7 @@ void SolarClient::poll()
     }
     if (flux > 0) { store(m_f107, flux, flux <= kMaxFlux, nowMs, unixNow); }
     m_problem = problem;
+    m_asked = true;
     m_failures = haveWwv ? 0 : m_failures + 1;
     m_dueMs = nowMs + (haveWwv ? kIntervalMs
                                : std::min(kIntervalMs, kFirstRetryMs << std::min(m_failures - 1, 6)));
@@ -225,5 +226,5 @@ SolarValues SolarClient::values() const
     const std::lock_guard lock(m_mutex);
     const int64_t nowMs = m_monotonicMs();
     return {fresh(m_f107, kMaxAgeFlux, nowMs), fresh(m_ap, kMaxAgeA, nowMs),
-            fresh(m_k, kMaxAgeK, nowMs), m_problem};
+            fresh(m_k, kMaxAgeK, nowMs), m_problem, m_asked};
 }

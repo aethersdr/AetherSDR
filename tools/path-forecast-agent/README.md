@@ -36,13 +36,15 @@ An empty mode is `-`. Kinds: 0 the live feed was connected, 1 the radio
 transmitted (band 0: unknown), 2 the radio was being watched. Without 0 and 2, a
 missing report or transmission has no meaning. The columns are those of the
 tables in AetherSDR's `path-reports.db`, which has no kind 2. Kept 30 days, at
-most 400,000 reports. Damaged lines are skipped and counted.
+most 400,000 reports: above that the oldest 20,000 go. Damaged lines are skipped and counted.
 
 ## Web API: TCP 48998, LAN callers only
 
 JSON. Times are Unix seconds, or hours since the epoch where named `hour`.
 Every POST needs `Content-Type: application/json` and, once a token was issued,
-`Authorization: Bearer <token>`. A POST whose `Origin` is another site is refused.
+`Authorization: Bearer <token>`. A POST whose `Origin` is another site is refused,
+and so is any `/v1/` request to a public host name: use the radio's address, a
+name without a dot, or one under `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`.
 
 | Request | Answer |
 |---|---|
@@ -62,7 +64,7 @@ Settings: `callsign` and `grid` (empty: the radio's own), `power_dbm` (0-60),
 
 `/v1/status`:
 
-    {"agent":"AetherForecast","version":"0.1.0","uptime_s":1,"clock_synced":true,
+    {"agent":"AetherForecast","version":"0.2.1","uptime_s":1,"clock_synced":true,
      "callsign":"Q0AAA","grid":"AA00aa","collect":true,
      "radio":{"connected":true,"transmitting":false,"band":20,"mode":"DIGU"},
      "feed":{"connected":true,"since":1,"reports":10,"last_report":1},
@@ -90,7 +92,7 @@ decimal. `receivers` is 0 when nobody known is within 500 km. `distance_km` of
 A forecast that is not ready answers 503.
 
 Errors are `{"error":"…"}`: 400 for a wrong value, 401 without the token, 403 for
-another site, or for a first save by host name instead of IP address, 413 and 415.
+another site or a public host name, or for a first save by host name instead of IP address, 413 and 415.
 `first_hour` is `issue_hour` + 1, and a map can be asked for `issue_hour` to
 `issue_hour` + 48. `transmitted` is in minutes. A lost token cannot be recovered:
 remove the container and install it again, which also deletes the history.

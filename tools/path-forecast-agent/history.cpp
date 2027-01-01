@@ -162,8 +162,8 @@ bool History::add(const ReportKey &key, const ReportValue &value, long long now)
     // Only what is new: rows of the file are merged when it is read.
     auto [pending, fresh] = new_reports_.try_emplace(k, v);
     if (!fresh) merge(pending->second, v);
-    while (reports_.size() > kMaxReports) {
-        reports_.erase(reports_.begin());
+    if (reports_.size() > kMaxReports) {
+        reports_.erase(reports_.begin(), std::next(reports_.begin(), kDropReports));
         rewrite_ = true;
     }
     return true;

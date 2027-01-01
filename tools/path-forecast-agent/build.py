@@ -82,11 +82,12 @@ def main():
     ap.add_argument('--page', type=pathlib.Path, default=HERE / 'web' / 'index.html')
     ap.add_argument('--weights', type=pathlib.Path, help='trained weights; without them there is no forecast')
     a = ap.parse_args()
+    a.output = a.output.resolve()  # zig runs in another folder
     a.output.mkdir(parents=True, exist_ok=True)
     version = re.search(r'#define AGENT_VERSION "([^"]+)"', (HERE / 'agent.cpp').read_text()).group(1)
     with tempfile.TemporaryDirectory(prefix='aether-forecast-') as t:
         stage = pathlib.Path(t)
-        cache = pathlib.Path(os.environ.get('AETHER_ZIG_CACHE', stage / 'cache'))
+        cache = pathlib.Path(os.environ.get('AETHER_ZIG_CACHE', stage / 'cache')).resolve()
         if a.host:
             program(HOST, a.output / 'aether-forecast-host', stage, cache, a.page, a.weights)
         binary = stage / 'aether-forecast'

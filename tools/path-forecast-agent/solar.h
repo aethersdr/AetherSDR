@@ -39,6 +39,7 @@ struct SolarValues {
     SolarValue ap;        // A index of the day before
     SolarValue k;         // the last 3-hour K index
     std::string problem;  // why a value may be missing or old; empty when all is well
+    bool asked = false;   // a first fetch has ended, well or not
 };
 
 struct WwvBulletin {
@@ -86,6 +87,7 @@ private:
     Held m_ap;
     Held m_k;
     std::string m_problem;
+    bool m_asked = false;
     int64_t m_dueMs = 0;
     int m_failures = 0;
 };

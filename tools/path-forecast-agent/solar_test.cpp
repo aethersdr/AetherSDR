@@ -121,9 +121,10 @@ void testClient()
         [&] { return now; }, [&] { return 1798750000 + now / 1000; });
 
     CHECK(!client.values().f107.known && !client.values().ap.known && !client.values().k.known);
-    CHECK(!client.values().problem.empty());
+    CHECK(!client.values().problem.empty() && !client.values().asked);
     client.poll();
     SolarValues got = client.values();
+    CHECK(got.asked);
     CHECK(got.f107.known && got.f107.value == 111.0 && got.ap.value == 20.0 && got.k.value == 3.67);
     CHECK(got.k.fetched == 1798750001 && got.problem.empty() && asked.size() == 1);
     client.poll();

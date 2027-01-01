@@ -37,6 +37,8 @@ class History {
 public:
     static constexpr int kDays = 30;
     static constexpr std::size_t kMaxReports = 400'000;
+    // Dropped at once when there are more: each time costs a rewrite of the file.
+    static constexpr std::size_t kDropReports = 20'000;
 
     explicit History(std::string path) : path_(std::move(path)) {}
 
