@@ -16329,3 +16329,10 @@ target_include_directories(capped_download_retry_policy_test PRIVATE src)
 target_link_libraries(capped_download_retry_policy_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(capped_download_retry_policy_test PROPERTIES AUTOMOC ON)
 add_test(NAME capped_download_retry_policy_test COMMAND capped_download_retry_policy_test)
+
+# An I/Q recording's SigMF pair: samples, retunes, gaps, transmissions, why it
+# ended, and that no file is overwritten (#7707). Socket-free.
+add_executable(iq_recorder_test tests/iq_recorder_test.cpp)
+target_include_directories(iq_recorder_test PRIVATE src)
+target_link_libraries(iq_recorder_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME iq_recorder_test COMMAND iq_recorder_test)

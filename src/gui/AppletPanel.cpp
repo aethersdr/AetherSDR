@@ -51,6 +51,7 @@
 #include "DaxApplet.h"
 #include "TciApplet.h"
 #include "DaxIqApplet.h"
+#include "IqRecorderApplet.h"
 #include "AntennaGeniusApplet.h"
 #include "ShackSwitchApplet.h"
 #include "GreenHeronApplet.h"
@@ -176,7 +177,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "IQREC", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -1188,6 +1189,9 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_daxIqApplet = new DaxIqApplet;
     m_appletOrder.append(makeEntry("IQ", "DAX IQ", m_daxIqApplet, false, m_drawer, m_drawerLayout));
 
+    m_iqRecorderApplet = new IqRecorderApplet;
+    m_appletOrder.append(makeEntry("IQREC", "IQ Recorder", m_iqRecorderApplet, false, m_drawer, m_drawerLayout));
+
     m_meterApplet = new MeterApplet;
     m_appletOrder.append(makeEntry("MTR", "Radio Vitals", m_meterApplet, false, m_drawer, m_drawerLayout));
 
@@ -1502,6 +1506,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("CAT"),   QStringLiteral("Integration")},
         {QStringLiteral("DAX"),   QStringLiteral("Integration")},
         {QStringLiteral("IQ"),    QStringLiteral("Integration")},
+        {QStringLiteral("IQREC"), QStringLiteral("Integration")},
         {QStringLiteral("TCI"),   QStringLiteral("Integration")},
         {QStringLiteral("MQTT"),  QStringLiteral("Integration")},
         {QStringLiteral("RADE"),  QStringLiteral("Integration")},
@@ -1890,6 +1895,8 @@ void AppletPanel::setDaxStreamsVisible(bool visible, bool nativeReceive)
                               QStringLiteral("Applet_DAX"), visible || nativeReceive);
     applyCapabilityVisibility(QStringLiteral("IQ"),
                               QStringLiteral("Applet_IQ"), visible);
+    applyCapabilityVisibility(QStringLiteral("IQREC"),
+                              QStringLiteral("Applet_IQREC"), visible);
     // The AetherClock applet is NOT a DAX tile — it stays visible on every
     // radio — but its DAX chooser and no-DAX banner are the same capability.
     // Forwarded directly rather than through applyCapabilityVisibility, which

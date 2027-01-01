@@ -288,6 +288,27 @@ void daxIqDelivery()
     QCoreApplication::processEvents();
     check(received.size() == 4 && VitaSequenceLossLogTestAccess::socketFree(stream),
           "UDP retirement drops queued samples without requiring a real socket");
+
+    PanadapterStream radio;
+    QVector<DaxIqFrame> stamped;
+    static_cast<DaxReceive&>(radio).subscribeIq(&consumer,
+        [&](const DaxIqFrame& frame) { stamped.append(frame); });
+    static_cast<DaxReceive&>(radio).registerIqStream(kStream, 4, "0x40000000", 48000);
+    // MEASURED: word 0 and time of a FLEX-8400 DAX IQ packet at 48 kHz (tcpdump,
+    // 2026-12-26). CONSTRUCTED: the samples, and the second packet, whose
+    // timestamp type is not UTC picoseconds.
+    QByteArray first = packet(0, 0x02e4, pair + QByteArray(4, '\0'));
+    auto* raw = reinterpret_cast<uchar*>(first.data());
+    qToBigEndian<quint32>(0x1c610168u, raw);
+    qToBigEndian<quint32>(1798318136u, raw + 16);
+    qToBigEndian<quint64>(516202616293ULL, raw + 20);
+    VitaSequenceLossLogTestAccess::feed(radio, first, 0);
+    VitaSequenceLossLogTestAccess::feed(radio, packet(2, 0x02e4, pair), 1);
+    QCoreApplication::processEvents();
+    check(stamped.size() == 2 && stamped[0].packetCount == 1
+          && stamped[0].radioNs == 1798318136516202616LL
+          && stamped[1].packetCount == 2 && stamped[1].radioNs == -1,
+          "IQ hands on the packet's count and the radio's time, or says there is none");
 }
 
 // ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.

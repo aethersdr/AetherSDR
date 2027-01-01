@@ -1235,6 +1235,12 @@
   "split": "Slice routing, decoder ownership and mute policy = core-profile; DAX IQ and pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
   "confidence": "high"
 },
+"models/IqRecorderModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Records a DAX IQ channel that is already on to a SigMF pair: which channels can be recorded, start and stop, progress and why it ended, and the recording folder. The GUI's only IQ recorder touchpoint",
+  "split": "File writing, gap tracking and settings = core-profile; the DAX IQ stream and its pan = flex, read from DaxIqModel and DaxReceive. It sends the radio nothing.",
+  "confidence": "high"
+},
 "models/DaxIqChannelLease.h": {
   "tag": "mixed(flex)",
   "note": "Holds one Flex DAX IQ channel for a client-side decoder: stream create/remove with revision guard, typed pan binding, IQ forwarding; reaches DaxIqModel through RadioModel",

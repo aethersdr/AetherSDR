@@ -40,6 +40,11 @@ struct DaxIqFrame {
     std::shared_ptr<const std::atomic_bool> active;
     qint64 producedNs{};
     bool discontinuity{};
+    // The packet's place in the radio's stream: its 4-bit count, and the
+    // radio's UTC time of the first sample in ns since 1970 (-1: not sent).
+    // The two give the length of a gap, which discontinuity alone does not.
+    int packetCount{-1};
+    qint64 radioNs{-1};
 
     bool current() const { return active && active->load(std::memory_order_acquire); }
 };

@@ -13,6 +13,7 @@
 #include "core/RadeV2Controller.h"
 #endif
 #include "models/CquamModel.h"
+#include "models/IqRecorderModel.h"
 #include "models/OnAirMonitor.h"
 #include "models/TxLinearityModel.h"
 #include <utility>
@@ -2212,6 +2213,7 @@ MainWindow::MainWindow(QWidget* parent)
     // (independent of the audio bridge) → wireDaxIq() (MainWindow_Session.cpp;
     // extracted #3351 Phase 2d, de-gated #3522).
     wireDaxIq();
+    wireIqRecorder();
 
     // ── Status bar telemetry ──────────────────────────────────────────────────
     // Quality-level colors come from networkQualityColor() (MainWindowHelpers)
@@ -2719,6 +2721,7 @@ MainWindow::~MainWindow()
 
     m_onAirMonitor.reset();
     m_txLinearity.reset();
+    m_iqRecorder.reset();
     m_cquam->deactivate();
 #ifdef AETHER_ENABLE_RADE_V2
     if (m_radeV2) {

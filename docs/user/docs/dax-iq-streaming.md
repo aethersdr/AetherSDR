@@ -18,7 +18,7 @@ Typical uses:
 
 - **Second-opinion SDR software:** run SDR#, GQRX, SDR Console or similar alongside AetherSDR.
 - **Skimmers:** CW Skimmer and SDC take IQ through the [TCI Server](./tci-server.md), up to four streams at once.
-- **Recording and analysis:** record raw IQ, or feed GNU Radio or your own DSP.
+- **Recording and analysis:** record raw IQ with the [IQ Recorder](#recording-iq-to-a-file), or feed GNU Radio or your own DSP.
 - **Satellite data:** the built-in WFM demodulator (below).
 
 ## Setup
@@ -48,6 +48,41 @@ On **Linux**, each running channel appears as a virtual capture device named **A
 - **GNU Radio:** an Audio Source on `aethersdr-iq-1` at the matching rate gives interleaved I/Q.
 
 On other platforms, take IQ through the [TCI Server](./tci-server.md) instead, which is how CW Skimmer and SDC connect.
+
+### Recording IQ to a file
+
+The **IQ Recorder** applet (applet-tray button **IQREC**, closed by default) writes one running IQ channel to disk, exactly as the radio sends it.
+
+1. Turn the channel on: set **IQ Ch** for the panadapter and press **On** in the DAX IQ applet, as in [Setup](#setup). A channel that another program has turned on through AetherSDR works too.
+2. Choose the channel in the IQ Recorder.
+3. Press **Record**. The button changes to **Stop**, and the length and size of the recording run along below it.
+4. Press **Stop**.
+
+The recorder never turns a channel on or off. While no channel is running, **Record** is dimmed and the applet says why.
+
+Each recording is a pair of files in the [SigMF](https://sigmf.org) format, which other SDR tools can open:
+
+- `aethersdr-iq-<center in Hz>-<UTC date and time>Z.sigmf-data`: the samples.
+- The same name with `.sigmf-meta`: the sample rate, the radio's model and the time, plus every retune of the panadapter, every transmission and every gap.
+
+With a slice on the panadapter, the `.sigmf-meta` file also holds that slice's average S-meter level, so a player can show the recording at its real strength. Leave the slice's frequency and filter and the panadapter's RF gain alone while you record, or this level is left out.
+
+The samples run to about ±32768, not ±1, so a program that expects ±1 shows them about 90 dB too strong.
+
+Keep the two files together. They hold no callsign, serial number or station name. To change the folder, press **Settings** in the applet, then **Change...**.
+
+**Gaps.** If the network or a slow disk loses samples, the applet shows how many gaps there were and how much time they cover. The recording marks each one, so nothing after it shifts in time.
+
+**A recording ends by itself** when the channel is turned off, changes its rate or moves to another panadapter, when the radio disconnects, when no IQ arrives for 60 seconds, when the disk refuses the data, or when less than 512 MB is free on it. The applet says which. Everything recorded up to then is kept.
+
+Recordings grow quickly:
+
+| Rate | Per minute | Per hour |
+|---|---|---|
+| 24 kHz | 12 MB | 0.7 GB |
+| 48 kHz | 23 MB | 1.4 GB |
+| 96 kHz | 46 MB | 2.8 GB |
+| 192 kHz | 92 MB | 5.5 GB |
 
 ### WFM demodulator (satellite data)
 
@@ -124,6 +159,13 @@ created it without returning a usable reply.
 1. Check the connection and logs for the stream request's result.
 2. Reconnect to clear the previous session's unconfirmed requests.
 3. Enable the channel again once the radio is connected and identified.
+
+### Record is dimmed in the IQ Recorder
+
+The applet names the reason.
+
+1. **No DAX IQ channel is on:** press **On** for a channel in the **DAX IQ** applet.
+2. **DAX IQ channel *n* has no pan:** in the panadapter overlay **DAX** flyout, set **IQ Ch** to that channel.
 
 ## See also
 
