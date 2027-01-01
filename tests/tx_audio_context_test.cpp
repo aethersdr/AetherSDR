@@ -1,4 +1,5 @@
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/backends/TxAudioSource.h"
 #include "core/TxCoordinator.h"
 
@@ -21,8 +22,10 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     // No capture device, socket binding, radio peer or terminal writer. Exercise
-    // the real AudioEngine packetizer through injected PCM and collect signals.
+    // the production audio engine and Flex writer through injected PCM and collect signals.
     AudioEngine audio;
+    const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+    audio.setTxAudioSession({output, {}});
     TxCoordinator coordinator([](const auto&, auto) {});
     const auto actor = coordinator.registerActor({true, 0});
     const auto producer = coordinator.registerProducer();
@@ -30,7 +33,7 @@ int main(int argc, char** argv)
     const auto oldContext = coordinator.mediaContext(producer, first);
     QVector<QByteArray> packets;
     QVector<TxCoordinator::Context> contexts;
-    QObject::connect(&audio, &AudioEngine::txPacketReady,
+    QObject::connect(output.get(), &AetherSDR::FlexTxAudio::packetReady,
                      [&](const QByteArray& packet, const TxCoordinator::Context& context) {
         packets.append(packet);
         contexts.append(context);

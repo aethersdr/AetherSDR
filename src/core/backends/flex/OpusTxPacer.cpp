@@ -88,7 +88,7 @@ void OpusTxPacer::clear()
 void OpusTxPacer::stampPacketCount(QByteArray& packet, quint8 packetCount)
 {
     // The only producer builds a full 28-byte VITA-49 ExtDataWithStream
-    // header (AudioEngine::onTxAudioReady). Anything shorter is not a packet
+    // header (FlexTxAudio::microphone). Anything shorter is not a packet
     // this pacer knows how to stamp, so leave it untouched rather than
     // rewriting whatever happens to occupy the first word.
     if (packet.size() < kVitaHeaderBytes) {

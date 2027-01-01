@@ -16,6 +16,9 @@ namespace AetherSDR {
 
 void RadioModel::resetAudioControls()
 {
+    m_txAudioSession.microphone.revoke();
+    m_txAudioSession = {};
+    emit txAudioSessionChanged(m_txAudioSession);
     m_remoteRxCreateGuard.revoke();
     m_remoteRxAllocationPending = false;
     ++m_remoteRxRequestRevision;
@@ -109,8 +112,24 @@ void RadioModel::applyDaxStreamDelta(const AudioStreamDelta& delta)
     }
 }
 
+void RadioModel::reconcileMicrophoneRoute(const AudioStreamDelta& delta, quint32 localHandle)
+{
+    // Zero is unknown on either side. Only a known mismatch contradicts
+    // the allocation confirmed by the create reply.
+    const quint32 owner = delta.clientHandle.value_or(0);
+    if (m_txAudioSession.microphone.current() && delta.streamId == m_txAudioSession.microphone.streamId
+        && (delta.removed || delta.invalidOwner || delta.orphaned
+            || (delta.kind && *delta.kind != AudioStreamKind::RemoteTransmit)
+            || (owner && localHandle && owner != localHandle))) {
+        m_txAudioSession.microphone.revoke();
+        m_txAudioSession.microphone = {};
+        emit txAudioSessionChanged(m_txAudioSession);
+    }
+}
+
 void RadioModel::applyAudioStreamDelta(const AudioStreamDelta& delta)
 {
+    reconcileMicrophoneRoute(delta, clientHandle());
     if (delta.removed || delta.invalidOwner || delta.orphaned) {
         m_audioStreams.remove(delta.streamId);
         m_audioRetirements.insert(delta.streamId, ++m_audioRetirementSerial);

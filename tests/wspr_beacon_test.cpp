@@ -1,4 +1,5 @@
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/WsprBeacon.h"
 #include "models/TxTimeoutGuard.h"
 #include "TxTestAuthority.h"
@@ -284,6 +285,8 @@ void testOnePumpManySources()
     const WsprBeacon::EncodeResult encoded =
         WsprBeacon::encode(QStringLiteral("K1ABC"), QStringLiteral("FN42"), 37);
     AudioEngine engine;
+    const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+    engine.setTxAudioSession({output, {}});
     engine.setDaxTxAudioRoute(0x4a000001U, AetherSDR::DaxTxAudioPermit::confirmed(0x4a000001U));
     engine.setTransmitting(true);
     engine.setRadioTransmitting(true, /*ownedByUs=*/true);
@@ -331,13 +334,15 @@ void testIndependentDaxPump()
         WsprBeacon::encode(QStringLiteral("K1ABC"),
                            QStringLiteral("FN42"), 37);
     AudioEngine engine;
+    const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+    engine.setTxAudioSession({output, {}});
     engine.setDaxTxAudioRoute(0x4a000001U, AetherSDR::DaxTxAudioPermit::confirmed(0x4a000001U));
     engine.setTransmitting(true);
     engine.setRadioTransmitting(true, /*ownedByUs=*/true);
 
     int packetCount = 0;
     QByteArray firstPacket;
-    QObject::connect(&engine, &AudioEngine::txPacketReady,
+    QObject::connect(output.get(), &AetherSDR::FlexTxAudio::packetReady,
                      [&packetCount, &firstPacket](const QByteArray& packet) {
         ++packetCount;
         if (firstPacket.isEmpty()) {

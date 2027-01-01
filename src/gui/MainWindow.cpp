@@ -1631,7 +1631,7 @@ MainWindow::MainWindow(QWidget* parent)
     // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
     connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
             [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
-    wireModemAudioCompletion();
+    m_session->bindTransmitAudio(*m_audio);
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
             m_qsoRecorder, &QsoRecorder::onMoxChanged);
@@ -7455,15 +7455,6 @@ void MainWindow::onConnectionStateChanged(bool connected)
 #endif
         audioStopRx();
         audioStopTx();
-        // Clear the cached DAX-TX stream id on connection loss. RadioModel already
-        // resets its own dax_tx state on disconnect, but AudioEngine::m_txStreamId
-        // was left holding the OLD id — so after a reconnect the AX.25 modem's
-        // "create the stream only if txStreamId()==0" guard saw a stale non-zero
-        // id, skipped ensureDaxTxStream(), and pumped modem audio to a dead stream
-        // (bare carrier, no modulation). Resetting it here makes the next transmit
-        // re-create the DAX-TX stream on the new connection.
-        if (m_audio)
-            m_audio->setTxStreamId(0);
 
         for (auto it = m_panDisplayStatusConnections.cbegin();
              it != m_panDisplayStatusConnections.cend(); ++it) {

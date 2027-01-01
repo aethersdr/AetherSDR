@@ -103,7 +103,7 @@ TX AUDIO ROUTING SUMMARY:                  ◄── AUDIO THREAD
               │               │
               │               └─ PC mic handler returns;
               │                  DAX/TCI enters AudioEngine.feedDaxTxAudio()
-              │                  and bypasses client voice DSP
+              │                  and reaches FlexTxAudio.dax() without voice DSP
               │                       │
               │                       ├─→ low-latency VITA PCC 0x03E3
               │                       └─→ radio-native VITA PCC 0x0123
@@ -117,7 +117,7 @@ TX AUDIO ROUTING SUMMARY:                  ◄── AUDIO THREAD
               ├─→ backend TX seam (HL2/Icom, 24 kHz Int16)
               │       └─→ backend-native conversion/modulation
               │
-              └─→ Flex Opus PCC 0x8005 / uncompressed PCC 0x03E3
+              └─→ FlexTxAudio.microphone() → Opus PCC 0x8005
                               └─→ [queued to NETWORK]
                                   PanadapterStream.sendToRadio()
                                       └─→ Radio UDP 4991
@@ -280,7 +280,7 @@ it does not claim that every radio/control path survives a stalled GUI.
 - Main → Connection: writeCommand (via QMetaObject::invokeMethod), connectToRadio, disconnectFromRadio
 - Network → Main: spectrumReady, waterfallRowReady, meterDataReady, daxAudioReady
 - Network → Audio: audioDataReady
-- Audio → Network: txPacketReady (→ sendToRadio)
+- Audio → Network: FlexTxAudio::packetReady → guarded PanadapterStream::sendToRadio
 - Audio → Main: levelChanged, pcMicLevelChanged, nr2/rn2/bnrEnabledChanged
 - Audio → CwDecoder: feedAudio (lock-free ring buffer)
 - Main → Audio: setNr2/Rn2/BnrEnabled (via QMetaObject::invokeMethod)

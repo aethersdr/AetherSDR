@@ -394,9 +394,9 @@ flowchart TD
     Q --> R{"Backend consumes TX audio seam?"}
     R -->|yes| U["IRadioBackend::submitTxAudio()<br/>24 kHz stereo Int16"]
     U --> V["HL2 / Icom backend<br/>convert for backend-native processing"]
-    R -->|no| S{"Opus enabled?"}
+    R -->|Flex| S{"Current microphone route and Opus available?"}
     S -->|yes| T["10 ms Opus remote_audio_tx<br/>PCC 0x8005"]
-    S -->|no| W["Uncompressed VITA fallback<br/>PCC 0x03E3"]
+    S -->|no| W["No microphone delivery"]
 ```
 
 ### QAudioSource format negotiation
@@ -591,10 +591,10 @@ After capture channel canonicalization, `onTxAudioReady()` uses this ordering:
       its 48 kHz host-modulator domain, while Icom converts to its configured
       48 kHz radio-audio stream. These conversions mean the voice processor's
       quantization is final only for the Flex path today.
-    - For Flex, if Opus TX is enabled, the path encodes 10 ms Opus packets for
-      `remote_audio_tx`.
-    - Otherwise, the Flex fallback path packetizes 128 stereo frames as
-      float32 VITA PCC `0x03E3`.
+    - Flex uses the session's `TxAudioOutput` for continuous microphone
+      audio, including VOX and RX metering. A missing microphone route or
+      unavailable Opus codec stops voice delivery. A selected DAX stream
+      grants no microphone access.
 
 ### PC mic gain and final limiter
 
@@ -679,14 +679,23 @@ The normal remote voice path uses `OpusCodec`:
 - Encoder signal hint: `OPUS_SIGNAL_VOICE`
 - Encoded packet cadence: one Opus frame per VITA packet
 
-For TX, `AudioEngine::onTxAudioReady()` accumulates exactly 10 ms of 24 kHz
+After UDP registration the Flex backend creates a writer for that binding.
+`RadioSession::bindTransmitAudio()` connects its model to the audio engine
+once before connection. The audio thread calls the writer directly and the
+network worker handles one queued delivery per packet. At the write it checks
+the original coordinator context, UDP binding, media revision and either the
+microphone allocation or the exact radio-selected DAX grant. A new grant with
+the same numeric ID cannot authorize an earlier packet. The audio completion
+barrier remains separate from packet admission and does not prove radio idle.
+
+For TX, `FlexTxAudio::microphone()` accumulates exactly 10 ms of 24 kHz
 stereo Int16 audio before calling `OpusCodec::encode()`. The encoded Opus frame
 is wrapped in a VITA-49 packet using PCC `0x8005` for `remote_audio_tx` and the
 current remote TX stream id.
 
-Encoded packets are not written immediately. `OpusTxPacer` holds at most 20
+`OpusTxPacer` holds at most 20
 packets and follows 10 ms elapsed-time deadlines. A late timer event can drain a
-bounded catch-up batch; an empty queue re-anchors the schedule, and an overflow
+batch of up to three packets. An empty queue re-anchors the schedule, and an overflow
 drops the oldest queued packet.
 
 For RX Opus audio, `PanadapterStream::decodeOpusAudio()` decodes PCC `0x8005`
@@ -803,7 +812,8 @@ route:
   digital modes.
 - `feedDaxTxAudio()` converts float32 stereo to Int16 mono using the same safe
   Auto Left/Right/Average policy as PC mic canonicalization, clamps to the Int16
-  range, and packetizes 128 mono samples per VITA packet.
+  range and passes the result to `FlexTxAudio::dax()` in blocks. Each VITA packet
+  carries 128 mono samples.
 - The packet class code is PCC `0x0123`.
 
 This is still a DAX/TCI digital bypass. It does not apply voice DSP, PC mic
@@ -902,14 +912,13 @@ Radio-provided taps:
 | Voice egress SRC | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | float32 stereo | 48 kHz -> 24 kHz | 2 -> 1 -> 2 | One r8brain instance resamples the channel mean `(L+R)/2` and both channels carry its output; exact for the duplicated-mono mic path; a non-finite mean becomes silence; 12% transition profile; state persists across blocks; group delay is included by `latencyFrames()`. |
 | Voice transport quantization | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | Int16 stereo | 24 kHz | 2 | Linked unshaped TPDF (2 LSB peak-to-peak), round-to-nearest, and Int16 saturation; exact-zero frames remain digital zero while the PRNG advances |
 | Backend TX audio seam | `RadioModel::submitTxAudio()` / `IRadioBackend::submitTxAudio()` | Int16 stereo | backend-dependent | 24 kHz at seam | 2 | Used by host-modulating backends; HL2 and Icom currently convert the 24 kHz seam output to 48 kHz backend processing |
-| Opus TX packetization | `AudioEngine::onTxAudioReady()` | Int16 stereo | VITA PCC `0x8005` Opus | 24 kHz | 2 | 10 ms packets, paced queue |
-| Uncompressed voice fallback | `AudioEngine::onTxAudioReady()` | Int16 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
+| Opus TX packetization | `FlexTxAudio::microphone()` | Int16 stereo | VITA PCC `0x8005` Opus | 24 kHz | 2 | 10 ms packets, paced queue |
 | RADE TX branch | `AudioEngine::onTxAudioReady()` | Int16 stereo | float32 stereo | 24 kHz | 2 | Applies PC mic gain, canonical meter, emits `txRawPcmReady()` |
 | RADE V2 TX modem | `RADEV2Engine::feedTxAudio()` | float32 stereo | float32 mono modem waveform | 24 kHz -> 16 kHz -> 8 kHz -> 24 kHz | 2 -> 1 | Sent to the radio as waveform data, ending with the end-of-over frame |
 | RADE V2 RX decode | `RADEV2Engine` | complex float32 | float32 mono speech | 24 kHz -> 8 kHz -> 16 kHz -> 24 kHz | 1 | Sent back to the radio, which plays it as the slice's audio |
 | DAX/TCI TX entry | `AudioEngine::feedDaxTxAudio()` | float32 PCM, normally stereo | route-dependent VITA | 24 kHz | normally 2 | Bypasses client voice DSP |
-| DAX low-latency TX | `AudioEngine::feedDaxTxAudio()` | float32 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
-| DAX radio-native TX | `AudioEngine::feedDaxTxAudio()` | float32 stereo | VITA PCC `0x0123` Int16 mono | 24 kHz | 2 -> 1 | Safe stronger-channel/average mono collapse; radio `dax=1` route |
+| DAX low-latency TX | `AudioEngine::feedDaxTxAudio()` → `FlexTxAudio::dax()` | float32 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
+| DAX radio-native TX | `AudioEngine::feedDaxTxAudio()` → `FlexTxAudio::dax()` | float32 stereo | VITA PCC `0x0123` Int16 mono | 24 kHz | 2 -> 1 | Safe stronger-channel/average mono collapse; radio `dax=1` route |
 
 NR2 enable is gated by `MainWindow::enableNr2WithWisdom()`. If FFTW wisdom
 needs first-run generation, cancellation leaves the current audio path untouched:
@@ -937,10 +946,9 @@ warning before it is discarded and regenerated.
 | `TxVoiceProcessor`, transport boundary | Dither and quantize | float32 stereo 24 kHz | Int16 stereo 24 kHz | Single linked-channel TPDF-dithered conversion using round-to-nearest and Int16 saturation; exact-zero frames preserve digital silence |
 | `IRadioBackend::submitTxAudio()` | Backend TX handoff | Int16 stereo 24 kHz | backend-dependent | Flex does not use this seam for normal voice; HL2 and Icom currently convert the shared 24 kHz output for 48 kHz backend processing |
 | `AudioEngine::onTxAudioReady()`, RADE branch | Format conversion | Int16 stereo | float32 stereo | After PC mic gain and canonical meter |
-| `AudioEngine::onTxAudioReady()`, Opus TX | Encoding | Int16 stereo | Opus payload | 10 ms / 240 frame packets |
-| `AudioEngine::onTxAudioReady()`, VITA fallback | Format conversion | Int16 stereo | float32 stereo VITA | 128 stereo frames per packet |
-| `AudioEngine::feedDaxTxAudio()`, radio-native route | Safe mono collapse and format conversion | float32 stereo | Int16 mono VITA | Auto stronger-channel/average policy; no voice DSP or limiter |
-| `AudioEngine::feedDaxTxAudio()`, low-latency route | Packetization only | float32 stereo | float32 stereo VITA | No downmix in this route |
+| `FlexTxAudio::microphone()` | Opus encoding | Int16 stereo | Opus payload | 10 ms / 240 frame packets on the microphone stream only |
+| `AudioEngine::feedDaxTxAudio()` → `FlexTxAudio::dax()`, radio-native route | Safe mono collapse and packetization | float32 stereo | Int16 mono VITA | Auto stronger-channel/average policy, no voice DSP or limiter |
+| `FlexTxAudio::dax()`, low-latency route | Packetization only | float32 stereo | float32 stereo VITA | No downmix in this route |
 | `RADEV2Engine::feedTxAudio()` | Downmix and downsample | float32 stereo 24 kHz | mono 16 kHz | Speech into the codec |
 | `RADEV2Engine`, transmit | Upsample | mono 8 kHz modem | mono 24 kHz | Short transition band, so the end-of-over frame is not held in the filter |
 | `RADEV2Engine`, receive | Downsample | complex 24 kHz | complex 8 kHz | One `Resampler` each for I and Q |

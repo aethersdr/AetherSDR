@@ -954,11 +954,12 @@ chunks dispatched to Receive Presentation Sync analysis, while
 that were captured for automation but skipped because no KiwiSDR audio source
 was active.
 
-`opusTxPacing` reports the live remote-audio TX pacing queue:
-`queueDepth`, lifetime `maxQueueDepth`, `packetsSent`, `catchUpPackets`, and
-`droppedPackets`. A late audio-thread timer increments `catchUpPackets` when the
-pacer repays missed 10 ms deadlines; `droppedPackets` must remain zero during a
-healthy TX-mic run.
+`opusTxPacing` reports the active writer’s `queueDepth`. The peak
+`maxQueueDepth` and totals for `packetsSent`, `catchUpPackets` and
+`droppedPackets` span the audio engine’s lifetime, including retired writers.
+A late audio-thread timer increments `catchUpPackets` when the pacer repays
+missed 10 ms deadlines. In a healthy TX-mic run, `droppedPackets` stays at
+its starting value.
 
 The TX input endpoint also exposes in-memory capture-health evidence for TCI
 handoffs: `buffer_bytes_available`, `buffer_capacity_bytes`,

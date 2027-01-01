@@ -2237,6 +2237,8 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<CwTextReply>();
     qRegisterMetaType<DaxTxStreamDelta>();
     qRegisterMetaType<DaxTxAudioPermit>();
+    qRegisterMetaType<TxAudioSession>();
+    qRegisterMetaType<MicrophoneRoute>();
     m_daxTxGuardTimer.setSingleShot(true);
     connect(&m_daxTxGuardTimer, &QTimer::timeout, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadStarted, this, &RadioModel::refreshDaxTxOwnershipGuards);
@@ -9157,6 +9159,10 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                     }
                     return;
                 }
+                m_txAudioSession.microphone.revoke();
+                m_txAudioSession = {m_backend->createTxAudioOutput(), {}};
+                emit txAudioSessionChanged(m_txAudioSession);
+                if (!current()) { return; }
                 resetNetworkHealthSamples();
                 requestRadioInfo();
 
@@ -9245,7 +9251,11 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
                                     const quint32 id = reply.streamId;
                                     qCDebug(lcProtocol) << "RadioModel: remote_audio_tx stream created, id:"
                                              << Qt::hex << id;
-                                    emit remoteTxStreamReady(id);
+                                    if (!id) { return; }
+                                    m_txAudioSession.microphone.revoke();
+                                    m_txAudioSession.microphone = {id, std::make_shared<std::atomic_bool>(true)};
+                                    emit txAudioSessionChanged(m_txAudioSession);
+                                    if (current()) { emit remoteTxStreamReady(id); }
                                 } else {
                                     qCWarning(lcProtocol) << "RadioModel: stream create remote_audio_tx failed, code"
                                                << Qt::hex << reply.result.code << "body:" << reply.result.message;

@@ -27,6 +27,7 @@
 
 #include "TestSettingsProfile.h"
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/LogManager.h"
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/RestoredRadioState.h"
@@ -882,10 +883,12 @@ static void testHostModulatedTxAudio()
         f[2 * n + 1] = v;
     }
 
+    const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+    audio.setTxAudioSession({output, {}});
     // ---- Flex, no TX stream: nothing goes anywhere (unchanged behavior) ----
     {
         QSignalSpy monitor(&audio, &AudioEngine::txFinalMonitorPcmReady);
-        QSignalSpy packets(&audio, &AudioEngine::txPacketReady);
+        QSignalSpy packets(output.get(), &AetherSDR::FlexTxAudio::packetReady);
         audio.setHostModulation(false);
         audio.feedTciTxAudio(in, context);
         check(monitor.isEmpty() && packets.isEmpty(),
@@ -894,7 +897,7 @@ static void testHostModulatedTxAudio()
 
     // ---- Host-modulating backend: the local modulator gets it ----
     QSignalSpy monitor(&audio, &AudioEngine::txFinalMonitorPcmReady);
-    QSignalSpy packets(&audio, &AudioEngine::txPacketReady);
+    QSignalSpy packets(output.get(), &AetherSDR::FlexTxAudio::packetReady);
     audio.setHostModulation(true);
     audio.feedTciTxAudio(in, context);
 

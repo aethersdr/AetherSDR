@@ -32,6 +32,7 @@
 #include "core/SleepInhibitor.h"
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
+#include "core/backends/TxAudioOutput.h"
 #include "core/backends/DaxTxStream.h"
 #include "core/backends/DaxReceive.h"
 #include "core/NetworkMtuPolicy.h"  // networkMtuParam(); Radio Setup's MTU range
@@ -795,6 +796,10 @@ public:
     // Radio-confirmed, on this thread. AudioEngine::txStreamId() follows it through a
     // queued call, so a producer waiting for the stream asks this.
     bool daxTxStreamReady() const;
+    bool microphoneStreamReady() const
+    {
+        return m_txAudioSession.output && m_txAudioSession.microphone.current();
+    }
     quint32 daxTxStreamId() const { return daxTxStreamReady() ? m_daxTxStreamId : 0; }
     // A DAX-audio key-up refused because this client's dax_tx stream is
     // confirmed deselected tells the operator why, as an interlock notice and
@@ -1824,6 +1829,7 @@ signals:
     void txAudioFinished(quint64 token, int drainMs);
     // Emitted when the radio assigns a remote audio TX stream ID (voice/VOX).
     void remoteTxStreamReady(quint32 streamId);
+    void txAudioSessionChanged(const AetherSDR::TxAudioSession& session);
     // Audio TX gate for sample pipeline (separate from optimistic MOX UI state).
     void txAudioGateChanged(bool transmitting);
     // Raw interlock TX state (regardless of ownership — for DAX passthrough).
@@ -2054,6 +2060,7 @@ private:
 
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
+    void reconcileMicrophoneRoute(const AudioStreamDelta& delta, quint32 localHandle);
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
     DaxReceive* m_daxReceive{};
     void applyDaxStreamDelta(const AudioStreamDelta& delta);
@@ -2110,6 +2117,7 @@ private:
     friend class FlexSetupStatusTestPeer;
     friend class FlexSliceStatusTestPeer;
     friend class FlexReceiveDataTestAccess;
+    friend class FlexTxAudioTestAccess;
     void applySetupObservation(const SetupStatusObservation& observation);
     void retireSetupObservations();
     void resetSetupObservations();
@@ -3472,6 +3480,7 @@ private:
     std::optional<DaxTxOwnershipIntent> m_daxTxOwnershipIntent;
     std::vector<TxCoordinator::Request::Weak> m_daxTxInputs;
     QTimer m_daxTxGuardTimer;
+    TxAudioSession m_txAudioSession;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};
     bool m_daxTxUncertain{false};
     QString m_daxTxOutcome;

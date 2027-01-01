@@ -6517,7 +6517,7 @@ add_test(NAME rnnoise_filter_test COMMAND rnnoise_filter_test)
 
 add_executable(opus_tx_pacer_test
     tests/opus_tx_pacer_test.cpp
-    src/core/OpusTxPacer.cpp
+    src/core/backends/flex/OpusTxPacer.cpp
     $<TARGET_OBJECTS:aether_test_tx_coordinator>
 )
 target_include_directories(opus_tx_pacer_test PRIVATE src)
@@ -12042,7 +12042,12 @@ target_include_directories(voice_keyer_radio_test PRIVATE src tests)
 target_link_libraries(voice_keyer_radio_test PRIVATE aethercore Qt6::Core)
 add_test(NAME voice_keyer_radio_test COMMAND voice_keyer_radio_test)
 
-# Socket-free: inject PCM into AudioEngine, collect its output signals only.
+# Inject PCM through the backend and capture queued writes in memory.
+add_executable(flex_tx_audio_test tests/flex_tx_audio_test.cpp)
+target_include_directories(flex_tx_audio_test PRIVATE src tests)
+target_link_libraries(flex_tx_audio_test PRIVATE aethercore Qt6::Core)
+add_test(NAME flex_tx_audio_test COMMAND flex_tx_audio_test)
+
 add_executable(tx_audio_context_test tests/tx_audio_context_test.cpp)
 target_include_directories(tx_audio_context_test PRIVATE src)
 target_link_libraries(tx_audio_context_test PRIVATE aethercore Qt6::Core)
@@ -15274,6 +15279,7 @@ set(AETHER_SETTINGS_CONSUMERS
     rtty_tx_stream_test
     key_objection_gate_test
     tx_audio_context_test
+    flex_tx_audio_test
     backend_slice_lifecycle_test
     slice_lifecycle_routing_test
     waterfall_time_marker_settings_test
