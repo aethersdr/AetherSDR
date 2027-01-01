@@ -606,7 +606,9 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
-        "setProducerTransmit"
+        "requestTransmitStop",
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",
@@ -727,6 +729,20 @@
         "Rtty",
         "Tune",
         "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/TxLinearityModel.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Tune"
       ]
     },
     {

@@ -63,6 +63,7 @@ const sidebars = {
         "tx-controls",
         "meters",
         "aetherial-audio",
+        "tx-linearity-check",
         "multi-slice-operation",
         "split-operation",
         "diversity-and-esc",
@@ -72,6 +73,25 @@ const sidebars = {
         "xvtr-transverters",
         "workspace-canvas",
         "aetherlab"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "AetherTX Guide",
+      "items": [
+        "aethertx-guide",
+        "aethertx-record",
+        "aethertx-tube",
+        "aethertx-eq",
+        "aethertx-multiband",
+        "aethertx-cfc",
+        "aethertx-compressor",
+        "aethertx-exciter",
+        "aethertx-reverb",
+        "aethertx-aethervoice",
+        "aethertx-final-output",
+        "aethertx-linearity",
+        "aethertx-profiles"
       ]
     },
     {

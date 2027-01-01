@@ -539,13 +539,13 @@ void testControlCharactersAreNotLogged()
 
 int main(int argc, char** argv)
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestSettingsProfile profile(QStringLiteral("microham-trio-model"));
     if (!profile.isValid()) {
         return 1;
     }
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
     testSettings();
     testInertUntilConnect();

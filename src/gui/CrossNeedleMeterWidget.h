@@ -34,6 +34,7 @@ class CrossNeedleMeterWidget : public QWidget {
         ClassicWarm,
         DarkRoomUplight,
         GraphiteDark,
+        CanonLight,
     };
     Q_ENUM(FaceTheme)
 

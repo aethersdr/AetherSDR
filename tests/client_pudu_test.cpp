@@ -355,6 +355,52 @@ void testTransientSanity()
            "peak=" + std::to_string(peakAbsStereo(buf.data(), frames)));
 }
 
+// The display gets the voice and what is added to it, in both modes, and the
+// audio is the same with a reader and without.
+void testLiveIsWhatIsAdded(ClientPudu::Mode mode, const char* name)
+{
+    ClientPudu read;
+    ClientPudu unread;
+    for (ClientPudu* p : {&read, &unread}) {
+        p->prepare(kSampleRate);
+        p->setMode(mode);
+        p->setPooDriveDb(9.0f);
+        p->setPooMix(0.5f);
+        p->setDooTuneHz(2000.0f);
+        p->setDooHarmonicsDb(12.0f);
+        p->setDooMix(0.4f);
+        p->setEnabled(true);
+    }
+    AetherSDR::ExciterLive live;
+    const bool early = read.readLive(live);
+    constexpr int kFrames = 6000;
+    std::vector<float> in = makeTone(110.0, kFrames, 0.4f);
+    const std::vector<float> high = makeTone(3100.0, kFrames, 0.2f);
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        in[i] = (in[i] + high[i]) * (i % 2 == 0 ? 1.0f : 0.7f);
+    }
+    std::vector<float> out = in;
+    std::vector<float> plain = in;
+    for (int at = 0; at < kFrames; at += 125) {
+        read.process(out.data() + at * 2, 125, 2);
+        unread.process(plain.data() + at * 2, 125, 2);
+        read.readLive(live);
+    }
+    report((std::string("live: reading changes no sample, ") + name).c_str(), !early && out == plain);
+    float worst = 0.0f;
+    float most = 0.0f;
+    for (std::uint32_t f = live.frames - AetherSDR::ExciterLive::kSamples; f < live.frames; ++f) {
+        const std::size_t slot = f % AetherSDR::ExciterLive::kSamples;
+        const float dry = 0.5f * (in[f * 2] + in[f * 2 + 1]);
+        const float wet = 0.5f * (out[f * 2] + out[f * 2 + 1]);
+        worst = std::max({worst, std::fabs(live.dry[slot] - dry),
+                          std::fabs(live.dry[slot] + live.body[slot] + live.clarity[slot] - wet)});
+        most = std::max(most, std::min(std::fabs(live.body[slot]), std::fabs(live.clarity[slot])));
+    }
+    report((std::string("live: voice and additions make the output, ") + name).c_str(),
+           live.frames > 5000 && worst < 1e-6f && most > 0.01f, "worst=" + std::to_string(worst));
+}
+
 } // namespace
 
 int main()
@@ -371,6 +417,8 @@ int main()
     testWetRmsMeter();
     testReset();
     testTransientSanity();
+    testLiveIsWhatIsAdded(ClientPudu::Mode::Aphex, "Even");
+    testLiveIsWhatIsAdded(ClientPudu::Mode::Behringer, "Odd");
 
     std::printf("\n%s (%d failure%s)\n",
                 g_failed == 0 ? "ALL PASS" : "FAILED",

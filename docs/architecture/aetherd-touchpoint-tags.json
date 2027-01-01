@@ -341,6 +341,30 @@
   "split": "",
   "confidence": "high"
  },
+ "core/ClientCfc.h": {
+  "tag": "universal",
+  "note": "Client TX-chain CFC multiband compressor (WDSP cfcomp used standalone; curves, pre-comp, post-EQ, FFT size + live compression); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientCfcJson.h": {
+  "tag": "universal",
+  "note": "ClientCfc's one-object JSON shape shared by its settings key and TX profiles/presets; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientMultiband.h": {
+  "tag": "universal",
+  "note": "Client TX-chain four-band compressor (Linkwitz-Riley split, Amount, per-band curve, solo kept off the air + live snapshot); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientMultibandJson.h": {
+  "tag": "universal",
+  "note": "ClientMultiband's one-object JSON shape shared by its settings key and TX profiles/presets; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/ClientTube.h": {
   "tag": "universal",
   "note": "Client TX-chain tube saturator DSP (drive/tone/env follower); radio-agnostic engine DSP, no vendor ties.",
@@ -1187,6 +1211,24 @@
   "split": "",
   "confidence": "high"
  },
+ "models/OnAirMonitor.h": {
+  "tag": "universal",
+  "note": "REC and PLAY for both versions of a recording: what AetherTX sent, and what the radio put out as heard through TxLinearityModel's feedback. Waits for the operator's transmission; cannot key. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TxLinearityRun.h": {
+  "tag": "universal",
+  "note": "A finished linearity run as plain data: spectrum, products, power and the settings it was made with, for the A/B report. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TxLinearityModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Transmit linearity check: the live measurement of the operator's signal, the two-tone test through TxController, and the DAX IQ feedback both read. The GUI's one touchpoint for either view",
+  "split": "Analysis, interlocks and test state = core-profile; feedback through DAX IQ and the pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+ },
  "models/CquamModel.h": {
   "tag": "mixed(flex)",
   "note": "Runs C-QUAM AM stereo for one slice: picks the IQ source, owns the decoder and DAX IQ lease, and holds the radio muted only while decoded stereo replaces it. The GUI's only C-QUAM touchpoint",
@@ -1979,6 +2021,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/dsp/ClarityLive.h": {
+  "tag": "universal",
+  "note": "One reading of the AetherTX AetherVoice stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/dsp/SpectralEnvelope.h": {
   "tag": "ui-support",
   "note": "Cepstral true envelope of a dB trace for the panadapter's FFT De-comb display option; pure DSP on the drawn trace, no radio state.",
@@ -2201,6 +2249,24 @@
   "split": "",
   "confidence": "high"
  },
+ "core/txlinearity/LiveSnapshot.h": {
+  "tag": "universal",
+  "note": "One picture of the live transmit measurement as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/ReferenceLimits.h": {
+  "tag": "universal",
+  "note": "The published two-tone limits a result is compared with, as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/TxLinearityTypes.h": {
+  "tag": "universal",
+  "note": "Two-tone result types as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "core/control/AppControlHost.h": {
   "tag": "universal",
   "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
@@ -2224,6 +2290,12 @@
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
+ },
+ "core/TxVoiceModeGate.h": {
+  "tag": "universal",
+  "note": "Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX AetherVoice stage.",
+  "split": "",
+  "confidence": "high"
  },
  "core/MicInputLevel.h": {
   "tag": "universal",

@@ -1,13 +1,17 @@
 #pragma once
 
+#include "StageControls.h"
 #include <QWidget>
+#include <vector>
 
 class QPushButton;
+class QTimer;
 
 namespace AetherSDR {
 
 class AudioEngine;
 class ClientCompKnob;
+class ExciterView;
 class PooDooLogo;
 
 // Floating editor for the PUDU exciter.  Same six knobs + A/B toggle
@@ -20,7 +24,9 @@ class StripPuduPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    explicit StripPuduPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    // AetherRX keeps the Classic look; Light is AetherTX's.
+    explicit StripPuduPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                            StageLook look = StageLook::Classic);
     ~StripPuduPanel() override;
 
     void showForTx();
@@ -57,7 +63,12 @@ private:
     QWidget*        m_titleBar{nullptr};   // EditorFramelessTitleBar*
     class ClientPudu* pudu() const;
     void              savePuduSettings() const;
-    PooDooLogo*     m_logo{nullptr};
+    void              bindPicture();
+    void              refreshPicture();
+    PooDooLogo*     m_logo{nullptr};       // Classic
+    ExciterView*    m_view{nullptr};       // Light, with what follows
+    std::vector<LightKnob*> m_lightKnobs;
+    QTimer*         m_stateTimer{nullptr}; // notices the stage's switch
     QPushButton*    m_bypass{nullptr};
     QPushButton*    m_modeA{nullptr};
     QPushButton*    m_modeB{nullptr};

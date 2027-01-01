@@ -116,6 +116,7 @@ public:
         // mode follow it. This is a filter-admission interlock, not a TX lease
         // or a claim that the mode response confirms hardware completion.
         m_pendingModes.insert(slice, mode);
+        m_radio->finishVoiceTailBefore(m_radio->slice(id));
         m_radio->backend()->setSliceMode(id, mode);
         return {};
     }

@@ -295,6 +295,7 @@ void VirtualAudioBridge::feedSilenceToAllChannels()
 void VirtualAudioBridge::resetRxChannel(int channel)
 {
     if (channel < 1 || channel > NUM_CHANNELS) { return; }
+    m_rxMeter[channel-1] = {};
     DaxShmBlock* block = m_blocks[channel-1];
     if (block) {
         block->readPos.store(block->writePos.load(std::memory_order_acquire),std::memory_order_release);
@@ -374,13 +375,16 @@ void VirtualAudioBridge::feedDaxAudio(int channel, const QByteArray& pcm)
 
     logRxTimingSummary(channel, block, stats);
 
-    // RX level meter (every ~100ms)
-    static int meterCount[NUM_CHANNELS]{};
-    if (++meterCount[channel - 1] % 10 == 0) {
-        float sum = 0;
-        for (int i = 0; i < numSamples; i += 2)
-            sum += samples[i] * samples[i];
-        float rms = std::sqrt(sum / std::max(1, numSamples / 2));
+    // RX level meter: left channel, before the gain
+    RxMeter& meter = m_rxMeter[channel - 1];
+    for (int i = 0; i < numSamples; i += 2) {
+        const double sample = samples[i];
+        meter.sumSquares += sample * sample;
+        ++meter.samples;
+    }
+    if (++meter.blocks == 10) {
+        const float rms = static_cast<float>(std::sqrt(meter.sumSquares / std::max(1, meter.samples)));
+        meter = {};
         emit daxRxLevel(channel, rms);
     }
 }

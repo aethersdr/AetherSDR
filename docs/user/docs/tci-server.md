@@ -98,8 +98,8 @@ previous radio. Radios that expose monitor control keep their normal behavior.
 
 `rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
 filter for the slice. Anywhere else it leaves the slice unchanged and notifies
-other clients of the slice's current APF state. `rx_apf_enable` OFF is always
-accepted.
+every client, including the sender, of the slice's current APF state.
+`rx_apf_enable` OFF is always accepted.
 
 ### WSJT-X
 
@@ -315,6 +315,7 @@ Notes:
 - A new client receives the current `rx_filter_band` and `tx_enable` for each receiver. Repeated Icom mode polls leave both quiet while the filter and transmit permission stay unchanged.
 - Opening a slice announces `rx_enable:<trx>,true;` and its `tx_enable` permission. Closing a slice sends `tx_enable:<trx>,false;` and `rx_enable:<trx>,false;` after approximately 500 ms. A band-change recreation within that window keeps its receiver number and sends no close notifications; surviving receivers keep their numbers. TX permission still follows ownership, mode, and panadapter inhibits. `trx_count` is not re-sent.
 - Malformed arguments (for example to `volume:` or `modulation:`) are rejected, never applied to slice 0.
+- A command that changes a setting is announced to every client, including the one that sent it. For most settings this is sent before the radio has accepted the change, so read the setting back if you need to be sure.
 - A `vfo:` confirmation reports the frequency the radio actually reached.
 - `tx_enable:<trx>,true;` means that receiver may request PTT. It is not the
   current TX-slice assignment: AetherSDR routes a PTT request when it arrives,

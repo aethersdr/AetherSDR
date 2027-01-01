@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "models/MemoryAutomation.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
@@ -28,7 +29,7 @@ public:
     static void memory(RadioModel& model, const MemoryDelta& delta) { model.backend()->memoryChanged(delta); }
     static void gui(RadioModel& model, const MemoryDelta& delta) { model.applyMemoryChanges(delta); }
     static void profile(RadioModel& model, const ProfileDelta& delta) { model.applyProfileChanges(delta); }
-    static void line(RadioModel& model, const QString& text) { model.handleLineForTest(text); }
+    static void line(RadioModel& model, const QString& text) { FlexStatusTestPeer::line(model, text); }
     static void capabilitiesChanged(RadioModel& model) { model.refreshCwProfilesOnCapabilityChange(); }
     static bool flush(RadioModel& model) { return model.m_localMemories.flush(); }
     static bool profileHold(const RadioModel& model) { return model.profileLoadRadioStateWritesHeld(); }

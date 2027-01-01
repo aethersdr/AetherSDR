@@ -89,6 +89,78 @@ bool anyNaNorInf(const float* data, int frames)
 
 } // namespace
 
+// The display's levels are the audio's, its echo times the reverb's, and the
+// audio is the same with a reader and without.
+static void testLive()
+{
+    ClientReverb read;
+    ClientReverb unread;
+    for (ClientReverb* r : {&read, &unread}) {
+        r->prepare(48000.0);
+        r->setSize(0.6f);
+        r->setPreDelayMs(35.0f);
+        r->setMix(0.4f);
+        r->setEnabled(true);
+    }
+    AetherSDR::ReverbLive live;
+    const bool early = read.readLive(live);
+    constexpr int kFrames = 24000;
+    constexpr int kHop = 240;
+    std::vector<float> in(kFrames * 2, 0.0f);
+    for (int f = 480; f < 9600; ++f) {
+        in[f * 2] = 0.4f * std::sin(0.05f * static_cast<float>(f));
+        in[f * 2 + 1] = 0.5f * in[f * 2];
+    }
+    std::vector<float> out = in;
+    std::vector<float> plain = in;
+    for (int at = 0; at < kFrames; at += 125) {
+        read.process(out.data() + at * 2, 125, 2);
+        unread.process(plain.data() + at * 2, 125, 2);
+        read.readLive(live);
+    }
+    report("live: reading changes no sample", !early && out == plain);
+
+    const float dryGain = 1.0f - 0.5f * 0.4f;
+    float worst = 0.0f;
+    for (int h = static_cast<int>(live.hops) - AetherSDR::ReverbLive::kHops;
+         h < static_cast<int>(live.hops); ++h) {
+        double voice = 0.0;
+        double reverb = 0.0;
+        for (int i = h * kHop * 2; i < (h + 1) * kHop * 2; ++i) {
+            const double dry = static_cast<double>(in[i] * dryGain);
+            voice += dry * dry;
+            reverb += (static_cast<double>(out[i]) - dry) * (static_cast<double>(out[i]) - dry);
+        }
+        const auto db = [](double sum) {
+            return static_cast<float>(20.0 * std::log10(std::max(std::sqrt(sum / (2.0 * kHop)), 1e-6)));
+        };
+        const auto& got = live.recent[static_cast<std::size_t>(h % AetherSDR::ReverbLive::kHops)];
+        worst = std::max({worst, std::fabs(got.voiceDb - db(voice)), std::fabs(got.reverbDb - db(reverb))});
+    }
+    report("live: levels are the audio's", live.hops == kFrames / kHop && worst < 0.05f,
+           "worst=" + std::to_string(worst));
+
+    // A click: silence until the first echo.
+    ClientReverb click;
+    click.prepare(48000.0);
+    click.setSize(0.6f);
+    click.setPreDelayMs(35.0f);
+    click.setMix(1.0f);
+    click.setEnabled(true);
+    std::vector<float> buf(9600 * 2, 0.0f);
+    buf[0] = buf[1] = 1.0f;
+    click.process(buf.data(), 9600, 2);
+    int first = 1;
+    while (first < 9600 && buf[first * 2] == 0.0f) ++first;
+    const float ms = static_cast<float>(first) / 48.0f;
+    report("live: the first echo comes when it says", std::fabs(ms - click.firstEchoMs()) < 0.05f,
+           "heard=" + std::to_string(ms) + " said=" + std::to_string(click.firstEchoMs()));
+    // The eight combs stand between 81 and 117 % of their average.
+    const float shortest = click.firstEchoMs() - 35.0f;
+    report("live: echo spacing is the combs' average",
+           click.echoSpacingMs() > 1.2f * shortest && click.echoSpacingMs() < 1.25f * shortest);
+}
+
 int main()
 {
     // ── Test 1: default construction ──────────────────────────────────
@@ -242,6 +314,8 @@ int main()
         report("mono process does not crash / corrupt",
                !anyNaNorInf(buf.data(), frames / 2));
     }
+
+    testLive();
 
     if (g_failed == 0) {
         std::printf("\nAll tests passed.\n");

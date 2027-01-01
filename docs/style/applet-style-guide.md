@@ -161,7 +161,9 @@ QLabel {
 
 ### Combo Boxes
 
-All combo boxes **must** use the shared style from `src/gui/ComboStyle.h`:
+AetherTX's pages use `LightCombo` (`src/gui/LightCombo.h`), which draws its own field
+and list. All other combo boxes **must** use the shared style from
+`src/gui/ComboStyle.h`:
 
 ```cpp
 #include "ComboStyle.h"
@@ -242,6 +244,10 @@ Don't roll your own envelope follower or copy ad-hoc smoothing constants
 from another widget. If a meter genuinely needs different ballistics
 (e.g. a slower release for a specialised GR bar), opt into different
 constants via `MeterSmoother::Ballistics`.
+
+**Exception (#8331):** live pictures (`StageView`) and the transmit power bar
+(`TxPowerBar`) follow the audio with their own motion. See
+[Live pictures](aethersdr-style-guide.md#live-pictures).
 
 ### ClientCompKnob (Rotary Knob)
 

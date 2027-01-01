@@ -14,13 +14,14 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **Default Dark**: the standard look, and the default.
-- **Default Light**: a light theme for bright rooms.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, Canon light meter faces, glass VFO flags, and AetherTX in Clear Obsidian glass.
+- **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically.
+- **Default Light**: a light theme for bright rooms. AetherTX has light glass panes and keys here.
 - Any themes you have created or imported.
 
-The change applies immediately across the whole application.
+The change applies immediately across the whole application. The panadapter background isn't part of the theme: every theme uses the same default until you choose your own (see [Panadapter Controls](./panadapter-controls.md)).
 
-In both built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+In the built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
 
 ## Using the Theme Editor
 
@@ -36,7 +37,7 @@ Edits are saved as you make them.
 
 ### Built-in themes are protected
 
-Default Dark and Default Light can't be changed, renamed or deleted. When you edit a built-in theme, the editor asks you to **Save As** a copy (suggested name "My &lt;theme name>") and your changes go there. Deleting the theme you are using switches back to Default Dark.
+AetherSDR 2027, AetherSDR 2026 and Default Light can't be changed, renamed or deleted. When you edit a built-in theme, the editor asks you to **Save As** a copy (suggested name "My &lt;theme name>") and your changes go there. Deleting the theme you are using switches back to AetherSDR 2027.
 
 ### Sharing theme files
 
@@ -51,7 +52,7 @@ Themes cover the whole interface, including:
 - **Slice colors**: the default colors for slices A–H (see [Slice Colors](./slice-colors.md)).
 - **Waterfall color schemes**: the palettes chosen under the panadapter's **Display → Scheme** (see [Panadapter Controls](./panadapter-controls.md)). Switching theme or scheme recolors the waterfall already on screen, including scrollback.
 - **Windows with no title bar** (About, AetherRX, AetherTX and the other windows with rounded corners and a round close button) use the `color.canon.*` tokens. Inside AetherRX and AetherTX, the theme's `canon` scope points the usual background, text, border, accent, knob and slider tokens at them.
-- **Selected text in shared window fields and tables**, including editable drop-downs, number fields and time fields, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light and Default Dark. A few windows, such as Profile Manager, keep their own cyan selection.
+- **Selected text in shared window fields and tables**, including editable drop-downs, number fields and time fields, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light, AetherSDR 2026 and AetherSDR 2027. A few windows, such as Profile Manager, keep their own cyan selection.
 - The 7- and 14-segment display fonts used for frequency readouts (the DSEG fonts, under the SIL Open Font License).
 
 Analog meter faces have their own **Face theme** choice on each meter (see [Meters](./meters.md)).
@@ -79,12 +80,12 @@ Contributors writing new interface code take every color from theme tokens rathe
 
 ### Import says the theme matches a built-in theme name
 
-The theme file's `"name"` field is Default Dark or Default Light. Built-in names are reserved, and a user theme with one of them is ignored.
+The theme file's `"name"` field matches a built-in theme (`AetherSDR 2027`, `AetherSDR 2026`, `Default Dark` or `Default Light`). Built-in names are reserved, and a user theme with one of them is ignored.
 
 1. Open the theme file in a text editor and change its `"name"` field to a new name.
 2. Import it again with **Theme actions → Import from file…**.
 
-### Your edits to Default Dark or Default Light went into a new theme
+### Your edits to a built-in theme went into a new theme
 
 Built-in themes are protected, so the editor saved your changes to a copy named "My &lt;theme name>".
 

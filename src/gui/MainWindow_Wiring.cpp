@@ -2177,6 +2177,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
         const auto nowMs = QDateTime::currentMSecsSinceEpoch();
         if (m_connectSliceEnumeration.expiredUnused(nowMs)) {
             qCWarning(lcProtocol) << "MainWindow: connect slice enumeration window expired unused; falling back to TopologyFallback";
+        } else if (m_connectSliceEnumeration.cancelled()) {
+            qCDebug(lcProtocol) << "MainWindow: first slice arrived after connect slice enumeration closed";
         }
         const RadioSliceSelectionSource source =
             firstSliceSelectionSource(m_connectSliceEnumeration.isActive(nowMs));
@@ -5680,9 +5682,19 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     });
     connect(menu, &SpectrumOverlayMenu::backgroundImageCleared,
             this, [sw] {
-        sw->setBackgroundImage(":/bg-default.jpg");
+        const QString defaultBg = QString::fromLatin1(SpectrumWidget::kDefaultBackground);
+        sw->setBackgroundImage(defaultBg);
         auto& s = AppSettings::instance();
-        s.setValue(sw->settingsKey("BackgroundImage"), ":/bg-default.jpg");
+        s.setValue(sw->settingsKey("BackgroundImage"), defaultBg);
+        s.save();
+    });
+    connect(menu, &SpectrumOverlayMenu::silkWaveBackgroundRequested,
+            this, [sw] {
+        // An operator's pick, so it stays through theme changes.
+        const QString path = QStringLiteral(":/bg-silk-wave.jpg");
+        sw->setBackgroundImage(path);
+        auto& s = AppSettings::instance();
+        s.setValue(sw->settingsKey("BackgroundImage"), path);
         s.save();
     });
     // Right-click "Clear": turn the background off entirely (no image, just the
@@ -5749,7 +5761,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
         sw->setShowGrid(true);
-        sw->setBackgroundImage(":/bg-default.jpg");
+        const QString defaultBg = QString::fromLatin1(SpectrumWidget::kDefaultBackground);
+        sw->setBackgroundImage(defaultBg);
         sw->setBackgroundOpacity(80);
         sw->setBackgroundFillColor(QColor(0x0a, 0x0a, 0x14));
         sw->setNoiseFloorEnable(false);
@@ -5795,7 +5808,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         s.setValue(sw->settingsKey("WaterfallBlankingThreshold"), "1.15");
         s.setValue(sw->settingsKey("WaterfallBlankingMode"),      "0");
         s.setValue(sw->settingsKey("CursorFreqLabel"),            "False");
-        s.setValue(sw->settingsKey("BackgroundImage"),            ":/bg-default.jpg");
+        s.setValue(sw->settingsKey("BackgroundImage"),            defaultBg);
         s.setValue(sw->settingsKey("BackgroundOpacity"),          "80");
         s.setValue(sw->settingsKey("BackgroundFillColor"),        "#0a0a14");
         s.setValue(sw->settingsKey("DisplayFreqGridSpacing"),     "0");
@@ -6993,7 +7006,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // AetherDSP button on the per-slice DSP tab — toggles the modeless
     // m_rxDialog (press to open, press again to close) so it matches its
-    // sibling AetherVoice button instead of being a one-way launcher (#3877).
+    // sibling AetherTX button instead of being a one-way launcher (#3877).
     // The Settings menu action and the RX chain double-click keep pure open
     // semantics by calling ensureAetherRxDialog() directly.
     connect(w, &VfoWidget::aetherDspRequested, this, [this] {
@@ -7024,7 +7037,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         syncAetherDsp();  // apply current state to this freshly-wired slice
     }
 
-    // AetherVoice button on the per-slice DSP tab — toggles the Aetherial
+    // AetherTX button on the per-slice DSP tab — toggles the Aetherial
     // Audio Channel Strip, matching the existing menu / chain entry points.
     connect(w, &VfoWidget::aetherVoiceRequested,
             this, &MainWindow::toggleAetherialStrip);
@@ -8983,6 +8996,31 @@ void MainWindow::wireMeters()
     connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
             this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
+    // The amplifier's drive ceiling goes to every backend from construction;
+    // the applet shows what the connected radio holds.
+    const auto pushPassiveAmpCeiling = [this]() {
+        m_radioModel.setTransmitDriveCeiling(m_passiveAmpModel.driveCeiling());
+    };
+    pushPassiveAmpCeiling();
+    connect(&m_passiveAmpModel, &PassiveAmpModel::driveCeilingChanged, this, pushPassiveAmpCeiling);
+    const auto feedPassiveAmpHeldCeiling = [this]() {
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        PassiveAmpRadioDrive drive;
+        drive.supported = m_radioModel.isConnected() && caps.transmitDriveCeiling.has_value();
+        drive.heldPercent = m_radioModel.transmitModel().driveCeilingPercent();
+        drive.heldWatts = m_radioModel.transmitModel().driveCeilingWatts();
+        if (drive.supported) {
+            drive.fullDriveWatts = caps.txPowerMaxWattsAt(m_passiveAmpModel.txFrequencyMhz() * 1.0e6);
+            drive.fullDriveOutputWatts = caps.transmitDriveCeiling->fullDriveOutputWatts;
+            drive.lowestStepWatts = caps.transmitDriveCeiling->lowestStepWatts;
+        }
+        m_passiveAmpModel.setRadioDriveCeiling(drive);
+    };
+    feedPassiveAmpHeldCeiling();
+    connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,
+            this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, this, feedPassiveAmpHeldCeiling);
     connect(&m_radioModel.amplifier(), &AmpModel::presenceChanged, this, updatePowerScale);
     connect(&m_radioModel.amplifier(), &AmpModel::stateChanged, this, updatePowerScale);
     // Re-evaluate scale when KPA500 operate state changes or disconnects.

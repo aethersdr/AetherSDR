@@ -137,6 +137,10 @@ For FlexRadio, AetherSDR offers **up to eight RX channels plus one TX channel**.
 
 Each RX row shows **DAX n:**, the slice currently assigned to that channel (or "—"), and a combined **level meter and gain slider**. The **TX:** row shows which slice holds transmit and the gain applied to audio coming from your program. Gains are saved per channel.
 
+Each **RX** slider attenuates the audio on that channel's DAX device: **0%** mutes it, and **100%** is unity gain, the source level with no amplification. By default each channel starts at 50%, which is about 6 dB below the source level. If your program shows too little level, raise the slider toward 100%.
+
+The RX meter shows the level after the slider on a logarithmic **-60 to 0 dBFS RMS** scale, the same scale as the [TCI Server applet's RX meters](./tci-server.md#receive-gain-and-level-metering). Half the bar is -30 dBFS RMS. The thumb shows gain, not audio level. The TX meter uses a different, linear scale, so do not compare it with the RX meters.
+
 The **DAX** button starts or stops local virtual audio routing and controls **Settings → Autostart DAX with AetherSDR**. The **TX stream** toggle separately selects or deselects AetherSDR's transmit-audio stream. Receive audio can remain enabled while that stream is deselected; TCI and built-in audio sources can use the stream with the local bridge disabled.
 
 The stream-selection row is present on every platform, including Windows:

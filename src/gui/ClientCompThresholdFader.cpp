@@ -155,9 +155,14 @@ void ClientCompThresholdFader::setThresholdDb(float db)
 
 void ClientCompThresholdFader::setInputPeakDb(float db)
 {
+    smoothInputPeak(db);
+    update();
+}
+
+void ClientCompThresholdFader::smoothInputPeak(float db)
+{
     const float alpha = (db > m_smoothedPeakDb) ? kPeakAttack : kPeakRelease;
     m_smoothedPeakDb += alpha * (db - m_smoothedPeakDb);
-    update();
 }
 
 void ClientCompThresholdFader::refreshValueLabel()

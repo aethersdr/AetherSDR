@@ -10,6 +10,7 @@
 // accepted again after an over whose stop the radio never confirms, once fresh
 // RX is seen. Socket-free; the over keys only this test's backend.
 
+#include "FlexStatusTestSupport.h"
 #include "TciExtensionTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -682,7 +683,7 @@ void txSetAfterAnOver()
     a.send("aethersdr_ext_enable:true;");
     a.take();
     const auto interlock = [&model](const char* state) {
-        model.handleStatusForTest(QStringLiteral("interlock"),
+        FlexStatusTestPeer::status(model, QStringLiteral("interlock"),
                                   {{QStringLiteral("state"), QString::fromLatin1(state)}});
     };
     const auto setTo = [&a](const char* antenna) {

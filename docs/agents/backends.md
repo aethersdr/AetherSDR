@@ -536,9 +536,9 @@ lowers its EB3 baseline.
 
 ### The Flex status ingress
 
-Every Flex wire line (status and message) enters the model through
-`FlexStatusIngress` (`src/core/backends/flex/`), one per transport: the LAN
-`RadioConnection` and a SmartLink `WanConnection`.
+Each `FlexBackend` owns one `FlexStatusIngress` (`src/core/backends/flex/`).
+It binds to the active transport, either a LAN `RadioConnection` or a
+SmartLink `WanConnection`, and delivers typed events to the model.
 
 - **One entry.** A transport emits `lineReceived(line, epoch)` once per line,
   and only the ingress subscribes. No model, dialog or tool reads raw status:
@@ -553,8 +553,9 @@ Every Flex wire line (status and message) enters the model through
   queued hop, fenced per bind, so a reply never overtakes status read ahead
   of it (as on the LAN, where replies queue as `commandResponse`).
 - **Decoders live in the ingress** (`FlexStatusDecoders.cpp`, plus header-only
-  `Flex*Status.h` parses that lightweight tests share) and run before the line
-  is handed on. A decoder's state moves with it (DAX TX streams, TUNE output
+  `Flex*Status.h` parses that lightweight tests share) and emit typed results. A handler
+  can retire or replace the session synchronously, so each subsequent delta
+  must check the route, epoch and object lifetime again. A decoder's state moves with it (DAX TX streams, TUNE output
   bands, amp/tuner encode handles); `FlexBackend` reads it through accessors.
 - **Typed results travel an existing seam signal where one fits** (transmit,
   audio streams, amplifier/tuner, notches). Flex-only features (TX band tables,
@@ -567,18 +568,20 @@ Every Flex wire line (status and message) enters the model through
   backend": the alternative is growing `IRadioBackend` with Flex-only signals.
   It is a separate site from `setupBackend()` because `setBackendForTest()`
   skips that and must still wire the ingress.
-- **Tests feed lines through `RadioModel::handleLineForTest()` or
-  `handleStatusForTest()`**, never `onStatusReceived` directly: that skips the
-  decoders. A Flex fixture installs its backend with `setBackendForTest()`,
-  which wires the ingress; a Flex alias without one aborts the test rather
-  than pass with every decoder skipped. `tests/flex_ingress_characterization_test` (run with
-  `-vs -maxwarnings 0` and `tools/flex_ingress_trace.py`) traces a wire
-  corpus for before/after comparison of an ingress change.
-- **No Flex status is decoded in `RadioModel`.** Every domain is a decoder
-  in the ingress, the voice keyer and NAVTEX (`FlexTransmitServiceStatus.cpp`)
-  last; a new one joins them, with no transport decoder or lifetime token of
-  its own. One raw relay remains: `slice N waveform_status` reports reach
-  FlexWaveformModel as their fields from `RadioModel::onStatusReceived`.
+- **Tests inject lines through `FlexStatusTestPeer::line()` or `status()`**
+  in `tests/FlexStatusTestSupport.h`. A Flex fixture installs its backend with
+  `setBackendForTest()` or `rebuildBackendForTest()` so the real ingress runs.
+  A Flex alias without that backend aborts the test. For a before/after
+  comparison, run `flex_ingress_characterization_test` with the wire corpus,
+  `-vs -maxwarnings 0` and `tools/flex_ingress_trace.py`.
+- **No raw line is handed to `RadioModel`.** The handle notice arms startup
+  suppression before connection, and the model sees message text and severity.
+  Both forms of slice waveform status use `WaveformStatusDelta::Kind::Report`.
+  The decoder rejects reports with an object longer than 64 UTF-16 code units,
+  more than 256 incoming fields, or more than 65,536 UTF-16 code units across
+  field names and values. The slice ID comes from the object.
+  A band report refreshes TUNE once, even without a valid suppression value.
+  `lineAccepted` is a backend test probe only.
 
 Do not pre-emptively restructure code toward the RFC — no new engine/UI
 seams, backend interfaces, or speculative library targets ahead of a landed

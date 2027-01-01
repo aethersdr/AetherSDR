@@ -165,6 +165,7 @@ class AetherLabWidget;
 class AutomationServer;
 class ShortcutTooltips;
 class CanonWindow;
+class CanonStatusBar;
 class ConnectionPanel;
 class Ctr2ProxyModel;
 class FirmwareInstallDialog;
@@ -266,6 +267,8 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamModel;
+class OnAirMonitor;
+class TxLinearityModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -1192,7 +1195,7 @@ private:
 
     // Toggle helper for the AetherDSP Settings dialog: open it when hidden,
     // close it when visible.  Gives the per-slice DSP-tab ADSP button the same
-    // press-to-open / press-again-to-close semantics as its sibling AetherVoice
+    // press-to-open / press-again-to-close semantics as its sibling AetherTX
     // button (#3877).  close() deletes the WA_DeleteOnClose dialog and clears
     // the QPointer, so the next press re-creates and re-wires via
     // ensureAetherRxDialog()'s wasFresh path.  Only the DSP-tab button toggles;
@@ -1895,6 +1898,7 @@ private:
 
     // GUI — main area
     TitleBar*         m_titleBar{nullptr};
+    CanonStatusBar*   m_canonStatusBar{nullptr};
     ::QSizeGrip*      m_sizeGrip{nullptr};
     QSplitter*        m_splitter{nullptr};
     PanadapterStack*  m_panStack{nullptr};
@@ -2731,6 +2735,12 @@ private:
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
 
+    std::unique_ptr<TxLinearityModel> m_txLinearity;
+    std::unique_ptr<OnAirMonitor> m_onAirMonitor;   // before the model it listens to
+    void refreshMonitorButtons();
+    QString m_onAirNotice;
+    void wireTxLinearity();
+    void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

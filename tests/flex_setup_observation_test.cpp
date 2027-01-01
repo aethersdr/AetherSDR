@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexSetupStatusTestSupport.h"
@@ -26,11 +27,11 @@ public:
         FlexCommandTestAccess::wire(model)->m_state.store(ConnectionState::Connected);
         model.m_sessionCommands = SessionCommandGuard::create();
         FlexCommandTestAccess::establish(model);
-        model.m_connectedStatusEpoch = model.beginStatusSession();
+        model.m_connectedStatusEpoch = FlexStatusTestPeer::beginSession(model);
         FlexCommandTestAccess::wire(model)->setLineEpoch(model.m_statusEpoch);
     }
     static quint64 statusEpoch(const RadioModel& model) { return model.m_statusEpoch; }
-    static void beginConnect(RadioModel& model) { model.beginStatusSession(); }
+    static void beginConnect(RadioModel& model) { FlexStatusTestPeer::beginSession(model); }
     static void connectedNow(RadioModel& model) { model.m_connectedStatusEpoch = model.m_statusEpoch; }
     static void installWriter(RadioConnection& connection, std::function<void(quint32, const QString&)> writer)
     { connection.m_commandSinkForTest = std::move(writer); }
