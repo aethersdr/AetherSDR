@@ -3,6 +3,7 @@
 #include "DarkBasemapLayer.h"
 #include "MapProviderNetworkAccessManager.h"
 #include "CityLightsItem.h"
+#include "PathForecastPathItem.h"
 #include "MapMarkerBatchItem.h"
 #include "MapMarkerItem.h"
 #include "MapHoverPathSelection.h"
@@ -24,6 +25,7 @@
 #include <QGeoView/QGVProjection.h>
 #include <QGeoView/QGVWidgetScale.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QAbstractAnimation>
 #include <QDateTime>
@@ -211,6 +213,14 @@ MapView::MapView(QWidget* parent, ViewportMode viewportMode)
     lightsLayer->addItem(m_cityLightsItem);
     m_cityLightsItem->setVisible(false);
 
+    auto* forecastLayer = new QGVLayer();
+    forecastLayer->setName(QStringLiteral("Path forecast"));
+    forecastLayer->setZValue(-32040);
+    m_map->addItem(forecastLayer);
+    m_forecastHeatItem = new CityLightsItem();
+    forecastLayer->addItem(m_forecastHeatItem);
+    m_forecastHeatItem->setVisible(false);
+
     m_radarCoverageItem = new RadarCoverageItem();
     m_radarCoverageItem->setZValue(-31000);
     m_map->addItem(m_radarCoverageItem);
@@ -369,29 +379,13 @@ MapView::MapView(QWidget* parent, ViewportMode viewportMode)
     // has focus — it would otherwise consume the arrows for scrolling.
     m_map->geoView()->setFocusProxy(this);
 
-    connect(m_map, &QGVMap::mapMousePress, this, [this](QPointF projPos) {
-        if (m_markerBatch == nullptr) {
-            return;
-        }
-        const int index = m_markerBatch->markerAt(projPos);
-        if (index >= 0) {
-            emit markerClicked(m_markerBatch->marker(index));
-        }
-    });
-    // Double-click anywhere: zoom in anchored on the clicked point.
-    connect(m_map, &QGVMap::mapMouseDoubleClicked, this,
-            [this](QPointF projPos) {
-                m_map->cameraTo(QGVCameraActions(m_map)
-                                    .moveTo(projPos)
-                                    .scaleBy(kZoomStep),
-                                true);
-            });
-
     // Instant hover tooltip. QGeoView's built-in tooltip fires on the OS
     // QEvent::ToolTip (a multi-second wake-up delay), and its mapMouseMove
     // signal doesn't fire for plain hovering (the inner QGraphicsView
     // viewport consumes move events without forwarding). So disable the
-    // delayed tooltip and watch the viewport's mouse-move directly.
+    // delayed tooltip and watch the viewport's mouse events directly. Its
+    // press and double-click signals need mouse tracking on the QGVMap and
+    // don't say which button it was, so eventFilter() handles those too.
     m_map->setMouseAction(QGV::MouseAction::Tooltip, false);
     configureViewportInput(m_map->geoView()->viewport());
 
@@ -454,6 +448,10 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseMove) {
             auto* me = static_cast<QMouseEvent*>(event);
             if (me->buttons() != Qt::NoButton) {
+                if (m_clickStart
+                    && (me->pos() - *m_clickStart).manhattanLength() >= QApplication::startDragDistance()) {
+                    m_clickStart.reset();   // a drag, even one that comes back
+                }
                 m_hoverMarkerIndex = -1;
                 m_hoverCard->hide();
                 clearHoverPath();
@@ -465,6 +463,42 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             m_hoverMarkerIndex = -1;
             m_hoverCard->hide();
             clearHoverPath();
+        } else if (event->type() == QEvent::MouseButtonPress) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            m_clickStart.reset();
+            if (me->button() == Qt::LeftButton) {
+                m_clickStart = me->pos();
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            // A release far from its press is a drag even when no move event came between.
+            const bool click = me->button() == Qt::LeftButton && m_clickStart
+                && (me->pos() - *m_clickStart).manhattanLength() < QApplication::startDragDistance();
+            m_clickStart.reset();
+            const int index = click && m_markerBatch != nullptr
+                ? m_markerBatch->markerAt(m_map->geoView()->mapToScene(me->pos())) : -1;
+            if (index >= 0) {
+                // Once this release has been delivered: a tooltip shown before that closes on it.
+                QMetaObject::invokeMethod(this, [this, marker = m_markerBatch->marker(index)] {
+                    emit markerClicked(marker);
+                }, Qt::QueuedConnection);
+            } else if (click) {
+                const QGV::GeoPos place = m_map->getProjection()->projToGeo(
+                    m_map->geoView()->mapToScene(me->pos()));
+                if (std::abs(place.latitude()) <= 85.0) {
+                    emit mapClicked(place.latitude(), std::remainder(place.longitude(), 360.0));
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton) {
+                emit mapDoubleClicked();
+                // Zoom in, centered on the clicked point.
+                m_map->cameraTo(QGVCameraActions(m_map)
+                                    .moveTo(m_map->geoView()->mapToScene(me->pos()))
+                                    .scaleBy(kZoomStep),
+                                true);
+            }
         }
     }
     return QWidget::eventFilter(watched, event);
@@ -820,6 +854,26 @@ void MapView::setCityLightsVisible(bool visible)
 void MapView::setCityLightsImage(const QImage& image, const QRectF& bounds)
 {
     m_cityLightsItem->setImage(image, bounds);
+}
+
+void MapView::setForecastHeat(const QImage& image, const QRectF& bounds)
+{
+    m_forecastHeatItem->setVisible(!image.isNull());
+    m_forecastHeatItem->setImage(image, bounds);
+}
+
+void MapView::setForecastRoute(const PathForecastRoute& route)
+{
+    if (m_forecastRouteItem == nullptr) {
+        if (!route.destination) {
+            return;
+        }
+        m_forecastRouteItem = new PathForecastPathItem();
+        m_forecastRouteItem->setZValue(5);  // above the reports, below the station
+        m_markerLayer->addItem(m_forecastRouteItem);
+    }
+    m_forecastRouteItem->setRoute(route);
+    m_forecastRouteItem->setVisible(route.destination.has_value());
 }
 
 void MapView::setBasemapDarkEnabled(bool enabled)

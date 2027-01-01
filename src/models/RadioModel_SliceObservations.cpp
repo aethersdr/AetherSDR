@@ -1,6 +1,5 @@
 #include "RadioModel.h"
 #include "SliceModel.h"
-#include "core/DigitalVoiceModeRegistry.h"
 
 #include <QDateTime>
 #include <QPointer>
@@ -28,6 +27,8 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
     if (retired) {
         // The lifecycle binding records retirement on this edge exactly once.
         retired->deleteLater();
+        retired->retireDigitalVoiceClaim();
+        if (!alive || session != controlSession()) { return; }
         emit sliceRemoved(id);
     } else {
         noteSliceRetirement(id);
@@ -148,21 +149,8 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
             // construction site rather than only the backend-materialising one.
             initializeObservedSlice(s);
             connect(s, &SliceModel::digitalVoiceSliceDisplaced,
-                    this, [this](int sliceId, const QString& previousMode) {
-                SliceModel* displaced = slice(sliceId);
-                if (!displaced
-                    || !DigitalVoiceModeRegistry::modeForRadioMode(
-                            displaced->mode()).has_value()) {
-                    return;
-                }
-                QString restoreMode = previousMode.trimmed().toUpper();
-                if (restoreMode.isEmpty()
-                    || DigitalVoiceModeRegistry::modeForRadioMode(
-                        restoreMode).has_value()) {
-                    restoreMode = DigitalVoiceModeRegistry::descriptor(
-                        DigitalVoiceModeId::DStar).underlyingMode;
-                }
-                displaced->setMode(restoreMode);
+                    this, [this](int sliceId, const QString& previousMode, quint64 instance) {
+                restoreDigitalVoiceSlice(sliceId, instance, previousMode);
             });
             connect(s, &SliceModel::txSliceChanged, this, [this](bool) {
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());

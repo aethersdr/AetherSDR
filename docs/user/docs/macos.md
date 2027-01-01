@@ -15,6 +15,8 @@ AetherSDR runs natively on macOS, with separate signed and notarized DMGs for Ap
 | **Panadapter rendering** | GPU (Metal) | CPU renderer, deliberately, because the GPU path misbehaves on older Metal/OpenGL hardware |
 | **Copy Assist (speech-to-text)** | Included, with Metal GPU acceleration | **Not included** in the DMG. Building from source on an Intel Mac still works. |
 
+Both DMGs include OpenSSL so AetherSDR can use TLS 1.3 for HTTPS connections when the server supports it. You don’t need to install OpenSSL separately.
+
 ## Setup
 
 ### Installing the DMG
@@ -69,14 +71,6 @@ This applies to the [Ulanzi Dial](./ulanzi-dial.md), the Stream Deck+ ([StreamDe
 
 To use the settings command line, run the program inside the app bundle, for example `/Applications/AetherSDR.app/Contents/MacOS/AetherSDR --config path`. See [Settings and Backups](./settings-and-backups.md) and [Support and Logging](./support-and-logging.md).
 
-## Known issues
-
-- Selecting the **Audio** page in **Preferences** can push the Preferences window behind the main window ([#6277](https://github.com/aethersdr/AetherSDR/issues/6277)).
-- Without Input Monitoring permission, a Ulanzi Dial shows only "Disconnected", with no hint that a permission is missing ([#5247](https://github.com/aethersdr/AetherSDR/issues/5247)).
-- DAX transmit through the macOS DAX driver can send audio in bursts, and can stop sending until AetherSDR is restarted; TCI is not affected ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-- Receive audio can become distorted after several minutes on some external audio interfaces until **PC Audio** is toggled ([#6160](https://github.com/aethersdr/AetherSDR/issues/6160)).
-- An RTL-SDR Blog V4 dongle shows only noise, with no signals ([#6016](https://github.com/aethersdr/AetherSDR/issues/6016)).
-
 ## Troubleshooting
 
 ### The radio is reachable by IP but missing from the list
@@ -87,6 +81,21 @@ Automatic discovery needs incoming network broadcasts and Local Network permissi
 2. In **Connect to Radio**, click **Retry Discovery**.
 3. For a local source build, configure with `-DAETHER_MACOS_ADHOC_SIGN=ON`, then rebuild the complete **AetherSDR** target before launching its `.app`. This development-only option signs the finished bundle so macOS recognizes its permission identity; production signing and release CI leave it disabled. See [macOS development identity](./building-from-source.md#macos-development-identity).
 4. If broadcasts are blocked by a router or VPN, use **Connect by IP**. See [Manual Connection](./manual-connection.md).
+
+### `aetherd` refuses an EC key at startup
+
+If you build `aetherd` from source on a Mac and Qt uses SecureTransport, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
+
+To make an RSA key and certificate, run this in Terminal. The `chmod` keeps the key readable only by you:
+
+```
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=aetherd" -keyout key.pem -out cert.pem
+chmod 600 key.pem
+```
+
+1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
+2. Restart `aetherd` with `--remote-listen`.
+3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.
 
 ### Enabling DAX shows "DAX Audio Driver Missing"
 

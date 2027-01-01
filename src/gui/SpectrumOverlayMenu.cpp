@@ -11,6 +11,7 @@
 #include "SpectrumWidget.h"
 #include "SpectrumOverlayWheelGuard.h"
 #include "AutoBlackMode.h"
+#include "WaterfallScrollback.h"
 #include "GuardedSlider.h"
 #include "FftTraceDecomb.h"
 #include "FftTraceSmoothing.h"
@@ -98,6 +99,11 @@ SliceModel* antennaTargetSliceForPan(RadioModel* radioModel,
     }
 
     return currentSlice;
+}
+
+static QString scrollbackMinutesText(int minutes)
+{
+    return SpectrumOverlayMenu::tr("%1 min").arg(minutes);
 }
 
 // FFT Smooth / De-comb value label: 0 is "Off", anything else the number.
@@ -1548,6 +1554,7 @@ void SpectrumOverlayMenu::buildDaxPanel()
     iqLbl->setStyleSheet(kLabelStyle);
     iqRow->addWidget(iqLbl);
     m_daxIqCmb = new GuardedComboBox;
+    m_daxIqCmb->setObjectName(QStringLiteral("panDaxIqChannel"));
     m_daxIqCmb->addItems({"None", "1", "2", "3", "4"});
     AetherSDR::applyComboStyle(m_daxIqCmb);
     iqRow->addWidget(m_daxIqCmb, 1);
@@ -2242,6 +2249,37 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         emit wfBlankerThresholdChanged(t);
     });
 
+    // Scrollback + Off/On
+    makeRowWithBtn(tr("Scrollback:"), WaterfallScrollback::kMinMinutes,
+                   WaterfallScrollback::kMaxMinutes,
+                   WaterfallScrollback::kDefaultMinutes, m_wfScrollbackSlider,
+                   m_wfScrollbackLabel, m_wfScrollbackBtn, tr("On"));
+    m_wfScrollbackSlider->setObjectName("displayWfScrollbackSlider");
+    m_wfScrollbackSlider->setAccessibleName(tr("Waterfall scrollback length"));
+    m_wfScrollbackSlider->setPageStep(5);
+    static_cast<GuardedSlider*>(m_wfScrollbackSlider)->setDragValueFormatter(
+        scrollbackMinutesText);
+    m_wfScrollbackBtn->setObjectName("displayWfScrollbackBtn");
+    m_wfScrollbackBtn->setAccessibleName(tr("Waterfall scrollback"));
+    m_wfScrollbackBtn->setToolTip(
+        tr("On: keep waterfall history to scroll back through. Off: keep only "
+           "what is on screen, in 16-bit, so level and color changes apply to "
+           "every visible row."));
+    connect(m_wfScrollbackBtn, &QPushButton::toggled, this, [this](bool on) {
+        showWfScrollbackState(on);
+        emit wfScrollbackEnabledChanged(on);
+    });
+    connect(m_wfScrollbackSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_wfScrollbackLabel->setText(scrollbackMinutesText(v));
+        if (!m_wfScrollbackSlider->isSliderDown()) {
+            emit wfScrollbackMinutesChanged(v);
+        }
+    });
+    connect(m_wfScrollbackSlider, &QSlider::sliderReleased, this, [this] {
+        emit wfScrollbackMinutesChanged(m_wfScrollbackSlider->value());
+    });
+    syncWaterfallScrollback(true, WaterfallScrollback::kDefaultMinutes);
+
     // Black + Auto.  Single slider with two roles depending on AUTO state:
     //   AUTO off → manual black-level (0..100), value persists in
     //              m_blackManualValue and emits wfBlackLevelChanged.
@@ -2371,7 +2409,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         clearBtn->setObjectName("displayBgClearBtn");
         clearBtn->setFixedHeight(18);
         clearBtn->setStyleSheet(btnStyle);
-        clearBtn->setToolTip("Revert to the default logo background.");
+        clearBtn->setToolTip("Revert to the default background.");
         connect(clearBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageCleared();
         });
@@ -2386,6 +2424,16 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             emit backgroundImageDisabled();
         });
         grid->addWidget(offBtn, row, 3);
+        ++row;
+
+        auto* waveBtn = new QPushButton(tr("Silk Wave"));
+        waveBtn->setObjectName("displayBgSilkWaveBtn");
+        waveBtn->setFixedHeight(18);
+        waveBtn->setStyleSheet(btnStyle);
+        waveBtn->setToolTip(tr("Use the built-in Canon Light Silk Wave background."));
+        connect(waveBtn, &QPushButton::clicked,
+                this, &SpectrumOverlayMenu::silkWaveBackgroundRequested);
+        grid->addWidget(waveBtn, row, 1, 1, 3);
         ++row;
     }
 
@@ -2554,14 +2602,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     if (m_dssRowSpanSlider) {
         m_dssRowSpanSlider->setObjectName("dssRowSpanSlider");
         m_dssRowSpanSlider->setAccessibleName(tr("3D Span"));
-        m_dssRowSpanSlider->setAccessibleDescription(
-            tr("How far the nearest 3D traces overhang the plot edges, using "
-               "spectrum from outside the panadapter. 0 keeps the classic "
-               "narrowing trapezoid."));
-        // Tooltip text lives in setDssRowSpanSupported() so the enabled and
+        // Tooltip and description live in setDssRowSpanSupported() so the enabled and
         // unavailable wordings cannot drift apart.
-        m_dssRowSpanSupported = false;
-        setDssRowSpanSupported(true);
     }
     connect(m_dssRowSpanSlider, &QSlider::valueChanged, this, [this](int v) {
         if (m_dssRowSpanLabel) {
@@ -2569,6 +2611,40 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         }
         emit dssRowSpanChanged(v);
     });
+
+    // ── 3D tilt — how high the back edge sits ─────────────────────────────
+    makeRow("3D Tilt:", 10, 90, 58, m_dssTiltSlider, m_dssTiltLabel);
+    m_dssTiltSlider->setObjectName("dssTiltSlider");
+    m_dssTiltSlider->setAccessibleName(tr("3D Tilt"));
+    m_dssTiltSlider->setAccessibleDescription(
+        tr("Height of the back edge of the 3D view, as a percentage of the "
+           "plot. Lower is flatter; higher looks down on it from above."));
+    m_dssTiltSlider->setToolTip(
+        tr("Height of the back edge of the 3D view.\nLower = flatter; "
+           "higher = seen more from above."));
+    connect(m_dssTiltSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_dssTiltLabel->setText(QString::number(v));
+        emit dssTiltChanged(v);
+    });
+
+    // ── 3D history — how far back in time the surface reaches ─────────────
+    makeRow("3D History:", 100, 400, 100, m_dssHistorySlider, m_dssHistoryLabel,
+            &m_dssHistoryTitle);
+    m_dssHistorySlider->setObjectName("dssHistorySlider");
+    m_dssHistorySlider->setSingleStep(25);
+    m_dssHistorySlider->setPageStep(100);
+    m_dssHistorySlider->setAccessibleName(tr("3D History"));
+    connect(m_dssHistorySlider, &QSlider::valueChanged, this, [this](int v) {
+        const int step = (v + 12) / 25 * 25;
+        if (step != v) {
+            m_dssHistorySlider->setValue(step);  // arrives here again
+            return;
+        }
+        m_dssHistoryLabel->setText(QString::number(v));
+        emit dssHistoryChanged(v);
+    });
+    m_dssRowSpanSupported = false;
+    setDssRowSpanSupported(true);  // sets the tooltips and descriptions of both rows
 
     makeHeader("SYSTEM");
 
@@ -2824,7 +2900,9 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
                                                int dssFloorDepth,
                                                int dssGain,
                                                const QColor& lineColor,
-                                               int dssRowSpan)
+                                               int dssRowSpan,
+                                               int dssTilt,
+                                               int dssHistory)
 {
     if (!m_avgSlider) return;  // panel not built yet
 
@@ -2903,6 +2981,16 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
             m_dssRowSpanLabel->setText(QString::number(dssRowSpan));
         }
     }
+    if (m_dssTiltSlider) {
+        QSignalBlocker bt(m_dssTiltSlider);
+        m_dssTiltSlider->setValue(dssTilt);
+        m_dssTiltLabel->setText(QString::number(dssTilt));
+    }
+    if (m_dssHistorySlider) {
+        QSignalBlocker bh(m_dssHistorySlider);
+        m_dssHistorySlider->setValue(dssHistory);
+        m_dssHistoryLabel->setText(QString::number(dssHistory));
+    }
 }
 
 void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
@@ -2918,6 +3006,22 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
     if (m_dssRowSpanTitle) {
         m_dssRowSpanTitle->setEnabled(supported);
     }
+    if (m_dssHistorySlider) {
+        m_dssHistorySlider->setEnabled(supported);
+        m_dssHistoryLabel->setEnabled(supported);
+        m_dssHistoryTitle->setEnabled(supported);
+        m_dssHistorySlider->setToolTip(supported
+            ? tr("How far back in time the 3D view reaches.\n100 = the shortest "
+                 "view; 400 = four times as long.\nMore history uses more of "
+                 "the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which\nis too slow for more history."));
+        m_dssHistorySlider->setAccessibleDescription(supported
+            ? tr("How far back in time the 3D view reaches, in percent of the "
+                 "shortest view. More history uses more of the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which is too slow for more history."));
+    }
     m_dssRowSpanSlider->setToolTip(supported
         ? QStringLiteral(
               "3D surface width: how far the nearest traces overhang the plot "
@@ -2930,6 +3034,12 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
               "draws\nthe narrowing trapezoid. The GPU mesh path this control "
               "drives\nneeds float (RGBA16F) textures, which this system's "
               "graphics\ndriver does not report."));
+    m_dssRowSpanSlider->setAccessibleDescription(supported
+        ? tr("How far the nearest 3D traces overhang the plot edges, using "
+             "spectrum from outside the panadapter. 0 keeps the classic "
+             "narrowing trapezoid.")
+        : tr("Unavailable: the 3D view is drawn without the graphics card, "
+             "which always draws the narrowing trapezoid."));
 }
 
 void SpectrumOverlayMenu::setKiwiWaterfallControlMode(bool kiwiMode)
@@ -3135,6 +3245,30 @@ void SpectrumOverlayMenu::syncLinkPanDisplayRates(bool on)
     }
     const QSignalBlocker blocker(m_linkRatesBtn);
     m_linkRatesBtn->setChecked(on);
+}
+
+void SpectrumOverlayMenu::showWfScrollbackState(bool on)
+{
+    m_wfScrollbackBtn->setText(on ? tr("On") : tr("Off"));
+    m_wfScrollbackSlider->setEnabled(on);
+    const QString description = on
+        ? tr("Minutes of waterfall history to keep, 1 to 20.")
+        : tr("Unavailable while Scrollback is off. The length is kept.");
+    m_wfScrollbackSlider->setAccessibleDescription(description);
+    m_wfScrollbackSlider->setToolTip(description);
+}
+
+void SpectrumOverlayMenu::syncWaterfallScrollback(bool on, int minutes)
+{
+    if (!m_wfScrollbackBtn || !m_wfScrollbackSlider) {
+        return;
+    }
+    const QSignalBlocker blockButton(m_wfScrollbackBtn);
+    const QSignalBlocker blockSlider(m_wfScrollbackSlider);
+    m_wfScrollbackBtn->setChecked(on);
+    m_wfScrollbackSlider->setValue(minutes);
+    m_wfScrollbackLabel->setText(scrollbackMinutesText(minutes));
+    showWfScrollbackState(on);
 }
 
 void SpectrumOverlayMenu::syncExtraDisplaySettings(bool blankerOn, float blankerThresh,

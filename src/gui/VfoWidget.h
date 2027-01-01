@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QPixmap>
 
 #include <algorithm>
 #include <cmath>
@@ -341,12 +342,14 @@ public:
     // for non-split slices, both-sides for split pairs (#2761).
     bool onLeft() const { return m_lastOnLeft; }
 
-#ifdef HAVE_RADE
+// Display only. The label says whose status it is: RAD2, or the FreeDV waveform
+// running on the radio.
+#ifdef HAVE_RADE_V2
     void setRadeActive(bool on, const QString& label = QStringLiteral("RADE"));
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
-    void setRadeCallsign(const QString& callsign);
+    void setRadeTuneHint(int direction);
 #endif
 
 Q_SIGNALS:
@@ -357,13 +360,11 @@ Q_SIGNALS:
     void lockToggled(bool locked);
     // Client-side DSP signals deleted with the buttons — overlay menu
     // and AetherDSP applet handle those toggles directly now.
-#ifdef HAVE_RADE
-    void radeActivated(bool on, int sliceId);
-#endif
+    void cquamToggled(bool on, int sliceId);
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
-    void aetherVoiceRequested();   // user clicked the AetherVoice button on the DSP tab
+    void aetherVoiceRequested();   // user clicked the AetherTX button; ids keep its older name
     void splitToggled();
     void swapRequested();
     // Right-click on the SPLIT/SWAP badge. The menu itself is built by
@@ -501,6 +502,20 @@ private:
     int            m_lastRequestedMeterFill{-1};
     bool           m_lastRequestedMeterRelative{false};
     float          m_signalMeterFraction{0.0f};
+
+    // The glass flag (VfoFlagGlass.h): what only the size, the theme, the slice
+    // or its side changes is drawn once, below and above the moving light.
+    void applyGlass();
+    // Styles a control of the flag, flat or as glass, and again when that changes.
+    void skin(QWidget* control, const QString& sheet);
+    void applyGlassMeter();
+    void paintGlassGround(QPainter& p);
+    bool usesChromePrism() const;
+    bool    m_glass{false};
+    int     m_glassLight{0};
+    quint64 m_obsidianCacheKey{0};
+    QPixmap m_glassBelow;
+    QPixmap m_glassAbove;
     float          m_targetSignalMeterFraction{0.0f};
     bool           m_collapsed{false};
     bool           m_collapseToggled{false};  // guard: absorb release after toggle
@@ -635,6 +650,10 @@ private:
     void syncTabStackHeightToCurrentPage();
     void relayoutToCurrentContent();
     QPushButton* m_sqlBtn{nullptr};
+    QPushButton* m_cquamBtn{nullptr};
+    QLabel*      m_cquamStatusLabel{nullptr};
+    void updateCquamBadge();
+    void refreshCquamAvailability();
     QPointer<RxApplet> m_rxApplet;       // mirrored only while this VFO's slice is active
     QLabel*      m_sqlValueLbl{nullptr}; // captured during buildUI() for syncSqlVisuals
     // Apply the current SqlMode from m_rxApplet to the VfoWidget's SQL
@@ -696,17 +715,22 @@ public:
     int  markerWidth() const { return m_markerWidth; }
     bool filterEdgesHidden() const { return m_filterEdgesHidden; }
     static int defaultMarkerWidth();
+    static VfoDisplayDefaults::FrequencySize defaultFrequencySize();
     static bool defaultFilterEdgesHidden();
     static void setDefaultMarkerWidth(int widthPx);
     static void setDefaultFilterEdgesHidden(bool hide);
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
     void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
+    void setFlagStyle(VfoDisplayDefaults::FlagStyle style);
+    VfoDisplayDefaults::FlagStyle flagStyle() const { return m_flagStyle; }
 private:
     void applyFrequencySize();
     void updateFrequencyGeometry();
     VfoDisplayDefaults::FrequencySize m_frequencySize{
         VfoDisplayDefaults::FrequencySize::Small};
+    VfoDisplayDefaults::FlagStyle m_flagStyle{
+        VfoDisplayDefaults::FlagStyle::ChromePrism};
     int m_freqStackBaseWidth{0};
     int m_freqMhzDigits{2};
     int m_expandedWidth{WIDGET_W};
@@ -806,6 +830,9 @@ private:
     // (NRS/RNN/NRF) — one place so setSlice/syncFromSlice/setHasExtendedDsp
     // can't drift on the mode gate. Caller must hold a valid m_slice. (#2177)
     void updateExtendedDspVisibility();
+    QList<std::pair<QPushButton*, RadioCapabilities::RadioNoiseFilterControl::Filter>>
+        noiseFilterButtons() const;
+    bool noiseFilterOn(RadioCapabilities::RadioNoiseFilterControl::Filter filter) const;
     bool usesTransmitFrequencyCheck() const;
     void configureRepeaterReverseControl();
     void configureFmToneControls();
@@ -910,13 +937,14 @@ private:
     // DAX tab
     QComboBox* m_daxCmb{nullptr};
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
-    QWidget* m_radeInfoRow{nullptr};        // info row: callsign + SNR + offset
-    QLabel*  m_radeCallsignLabel{nullptr};  // hidden until EOO received
+    QLabel*  m_radeTuneHintLabel{nullptr}; // freq row: ← / → mistune arrow (RAD2 only)
+    QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};
+    int      m_radeTuneHint{0};
     QString  m_radeLabel{"RADE"};          // badge prefix: "RADE" or "FreeDV"
 #endif
 

@@ -74,7 +74,7 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
                                        const QVector<Transverter>& xvtrs,
                                        ModelCapabilities caps = {});
 
-BandTuneAdmissibility evaluateBandTune(bool usesFlexCommandPlane,
+BandTuneAdmissibility evaluateBandTune(bool hasRadioBandStack,
                                        const QString& bandName,
                                        double targetMhz,
                                        double tuningMinHz,

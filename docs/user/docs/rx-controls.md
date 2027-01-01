@@ -35,7 +35,7 @@ with a notice; see [Using the controls on other radios](#using-the-controls-on-o
   the radio's state, including changes made at the radio or by another client.
   Use **Breakin** in the P/CW applet to request a change.
 - **TX badge** — shows whether this slice transmits
-- **Frequency** — double-click to enter directly
+- **Frequency** — double-click to enter directly. Until you start editing, the box follows the slice if something else retunes it
 
 ### Step size
 
@@ -50,6 +50,7 @@ Mode-dependent filter width buttons (FlexRadio):
 - **CW**: 50, 100, 250, 400, 500, 600, 800, 1K
 - **AM/SAM**: 5.6K, 6K, 8K, 10K, 12K, 14K, 16K, 20K
 - **DIGU/DIGL**: 100, 300, 600, 1K, 1.5K, 2K, 3K, 6K
+- **RAD2**: 1.4K, 1.6K, 1.8K, 2K, 2.4K, 3K, 4K, 6K
 - **RTTY**: 270, 300, 350, 400, 500, 1K, 1.5K, 3K at the standard 170 Hz shift. The lowest button is the narrowest width the radio accepts, the shift plus 100 Hz.
 - **DFM**: 6K to 20K in 2K steps
 - **FM/NFM**: fixed by the radio
@@ -83,7 +84,7 @@ protects the stored width while you listen.
 ### AF gain, pan and mute
 
 - **AF slider** (0–100) — slice audio volume
-- **Pan slider** (L/R) — stereo balance with a center marker
+- **Pan slider** (L/R) — stereo balance with a center marker. On an Icom with a single mono receive feed, the slider is dimmed. The tooltip and screen reader description explain why.
 - **Mute** (speaker icon):
   - **single-click** mutes or unmutes this slice;
   - **double-click** mutes or unmutes **all** your slices.
@@ -120,8 +121,8 @@ The **SQL** button cycles through three states:
   (applet, VFO flag, MIDI or other controllers, the radio or another client).
   Auto tracking never overwrites it, so switching back from AUTO returns to
   your manual level.
-- On FlexRadio, SQL and AUTO are unavailable in **DIGU, DIGL, RTTY, NT,
-  DFM and CW**. **RADE** follows its underlying DIGU/DIGL slice. Both panadapter
+- On FlexRadio, SQL and AUTO are unavailable in **DIGU, DIGL, RAD2, RTTY, NT,
+  DFM and CW**. Both panadapter
   squelch lines disappear and Auto tracking stops in these modes, including
   after incoming radio status. Data modes request SQL Off without overriding
   another mode's radio-stored squelch state when you leave; firmware may reject
@@ -131,7 +132,7 @@ The **SQL** button cycles through three states:
   mode cancels AUTO; returning to a supported mode honors SQL Off if the radio
   reports it for that mode, or restores the slice's remembered manual threshold
   when the returning mode reports SQL on. Selecting another slice does not
-  transfer or discard the pending recovery. DFM and RADE use digital-voice
+  transfer or discard the pending recovery. DFM and RAD2 use digital-voice
   synchronization, so an analog squelch threshold does not control their decoder.
 - On Hermes-Lite 2 and Icom profiles without mode-independent squelch, the
   existing CW, RTTY and data-mode restrictions also apply. When a receiver
@@ -270,13 +271,6 @@ notice** (once per session) before anything is sent. Examples that refuse when
 the radio cannot do them: antenna choices the radio has no port for, WFM,
 CWL, and NR/ANF in a mode where the radio does not offer them. There the **NR cycle** keyboard/controller action goes straight to
 the client NR2 method. See [Supported Radios](./supported-radios.md).
-
-## Known issues
-
-- Programmatic/manual SQL admission across CAT, TCI, controllers, automation
-  and memory recall remains under review
-  ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
-- Switching a slice from DIGU to USB can turn squelch on, silencing the audio until you switch it off ([#3505](https://github.com/aethersdr/AetherSDR/issues/3505)).
 
 ## Troubleshooting
 

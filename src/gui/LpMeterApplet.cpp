@@ -4,9 +4,7 @@
 
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
-#include <QMenu>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -32,8 +30,9 @@ constexpr const char* kInfoDimStyle =
 constexpr const char* kCallsignStyle =
     "QLabel { color: {{color.text.label}}; font-size: 10px; font-weight: bold; }";
 
-// The LIVE / SHARED and NO DATA pills carry 9 px text, so they draw the toggle
-// tokens, which hold 4.5:1 text contrast in both bundled themes (#7939).
+// The pills carry 9 px text, so each needs 4.5:1 in both bundled themes. LIVE /
+// SHARED and NO DATA draw the toggle tokens (#7939). OFFLINE is the link state,
+// not a disabled control, so it draws the primary text colour (#7955).
 constexpr const char* kPillFlowing =
     "QLabel { background: {{color.toggle.success.background.checked}}; "
     "color: {{color.toggle.success.foreground.checked}}; "
@@ -45,7 +44,7 @@ constexpr const char* kPillStalled =
     "border: 1px solid {{color.toggle.warning.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillOffline =
-    "QLabel { background: {{color.background.2}}; color: {{color.text.disabled}}; "
+    "QLabel { background: {{color.background.2}}; color: {{color.text.primary}}; "
     "border: 1px solid {{color.border.subtle}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 
@@ -174,11 +173,8 @@ LpMeterApplet::LpMeterApplet(QWidget* parent)
     vbox->addLayout(grid);
 
     // Power-range ceilings are a DISPLAY preference, not connection state, so
-    // they live in the applet's own context menu rather than the Peripherals
+    // they live in the applet's settings window rather than the Peripherals
     // tab — the split CrossNeedleMeterApplet already follows.
-    setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(this, &QWidget::customContextMenuRequested,
-            this, &LpMeterApplet::showContextMenu);
 
     m_labelTimer = new QTimer(this);
     m_labelTimer->setInterval(100);  // 10 Hz, matching the meter's own rate
@@ -304,8 +300,8 @@ QString LpMeterApplet::diagnosticTooltip() const
                           ? tr(" (widened automatically — a reading exceeded "
                                "the configured ceiling)")
                           : QString());
-    lines << tr("Set the per-range full scale from this tile's right-click "
-                "menu; it must match the ranges configured on the meter.");
+    lines << tr("Set the per-range full scale in LP-100A Settings, from the gear "
+                "in the title bar; it must match the ranges configured on the meter.");
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -389,46 +385,10 @@ void LpMeterApplet::refreshLabels()
     applyDimming();
 }
 
-void LpMeterApplet::showContextMenu(const QPoint& pos)
+void LpMeterApplet::chooseCeilings(const LpMeter::RangeCeilings& ceilings, int editedRange)
 {
-    QMenu menu(this);
-    auto* header = menu.addAction(tr("Power range full scale"));
-    header->setEnabled(false);
-    for (int i = 0; i < 3; ++i) {
-        QAction* a = menu.addAction(
-            tr("%1: %2 W…").arg(LpMeter::powerRangeName(i))
-                           .arg(m_ceilings.forRange(i), 0, 'f', 0));
-        connect(a, &QAction::triggered, this, [this, i]() { editCeiling(i); });
-    }
-    menu.addSeparator();
-    QAction* reset = menu.addAction(tr("Reset to defaults"));
-    connect(reset, &QAction::triggered, this, [this]() {
-        m_ceilings = LpMeter::RangeCeilings{};
-        emit ceilingsChanged(m_ceilings, -1);
-    });
-    menu.exec(mapToGlobal(pos));
-}
-
-void LpMeterApplet::editCeiling(int rangeIndex)
-{
-    bool ok = false;
-    const double current = m_ceilings.forRange(rangeIndex);
-    const double value = QInputDialog::getDouble(
-        this, tr("Power range full scale"),
-        tr("Full scale for the meter's %1 range, in watts.\n\n"
-           "The LP-100A reports which range it is using but never how many "
-           "watts that range covers, so this must match the value configured "
-           "on the meter itself.")
-            .arg(LpMeter::powerRangeName(rangeIndex)),
-        current, 1.0, 10000.0, 0, &ok);
-    if (!ok) { return; }
-    switch (rangeIndex) {
-        case 0: m_ceilings.highW = value; break;
-        case 1: m_ceilings.midW = value; break;
-        case 2: m_ceilings.lowW = value; break;
-        default: return;
-    }
-    emit ceilingsChanged(m_ceilings, rangeIndex);
+    m_ceilings = ceilings;
+    emit ceilingsChanged(m_ceilings, editedRange);
 }
 
 }  // namespace AetherSDR

@@ -1,14 +1,18 @@
 <RCC>
     <qresource prefix="/">
         <file alias="icon.png">../docs/assets/logo-circle.png</file>
-        <file alias="bg-default.jpg">../docs/assets/logo.jpg</file>
+        <file alias="bg-2027.jpg">images/bg-canon-light-minimal.jpg</file>
+        <file alias="bg-silk-wave.jpg">images/bg-canon-light-wave.jpg</file>
         <file alias="cty.dat">cty.dat</file>
+        <!-- AetherTX AetherVoice: format in docs/architecture/tx-clarity.md -->
+        <file alias="clarity/tx-clarity.bin">clarity/tx-clarity.bin</file>
         <!-- Demo-mode voice clip: public-domain Harvard sentences (the standard
              speech-intelligibility test set), TTS-generated, 24 kHz mono 16-bit.
              The demo radio's Voice channel loops this so NR/notch have real speech
              to preserve and ASR (Copy Assist) has real words. No copyright. ~457 KB. -->
         <file alias="demo_voice.wav">demo_voice.wav</file>
         <file alias="dist.dx_community.json">dist.dx_community.json</file>
+        <file>satellites.json</file>
     </qresource>
     <!-- The radio agents installed from the Waveforms window: radio health
          (tools/radio-health, ~63 KB, pinned by RadioHealthPackage) and the
@@ -48,8 +52,14 @@
         <file alias="logo-96.png">images/logo-96.png</file>
     </qresource>
     <qresource prefix="/themes">
+        <file alias="aethersdr-2027.json">themes/aethersdr-2027.json</file>
         <file alias="default-dark.json">themes/default-dark.json</file>
         <file alias="default-light.json">themes/default-light.json</file>
+    </qresource>
+    <!-- Passive amplifier presets: one entry per amplifier model, with the
+         provenance of its numbers (docs/user/docs/amplifiers.md). -->
+    <qresource prefix="/passiveamp">
+        <file alias="presets.json">passiveamp/presets.json</file>
     </qresource>
     <qresource prefix="/meterfaces">
         <file alias="analog-meter-themes-v1.json">meterfaces/analog-meter-themes-v1.json</file>

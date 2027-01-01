@@ -71,7 +71,9 @@ The helper begins processing D-STAR audio after the radio accepts the waveform s
 | **Advanced route details** | The raw **URCALL**, **RPT1** and **RPT2** fields, plus the helper executable. |
 
 **Voice Service** shows the vocoder (**ThumbDV / DV3000**), the **ThumbDV device** with **Refresh**, and **Autostart at launch**.
-Use **Stop** to end the local service while it is starting or running.
+**Start** requires a direct connection to a FlexRadio with waveform support and an available helper. If you connect over SmartLink, **Start** stays disabled.
+
+Use **Stop** to end the local service while it is starting or running. You can stop it even if you have unfinished edits in the form. Disconnecting from the radio also stops its local service.
 
 **D-STAR Traffic** logs D-STAR activity (station, destination, URCALL / RPT1 / RPT2 and slice). Use the search box to filter it, or clear it. Below the log, type a **TX MESSAGE** of up to 20 characters and click **Set TX Message**; the **ACTIVE** line shows the message currently being sent.
 
@@ -89,11 +91,6 @@ their order.
 ### Controllers and shortcuts
 
 DSTR is available as a mode shortcut and as a MIDI mode action. While the D-STAR helper is not running, **Mode Up / Mode Down** on MIDI controllers skip over DSTR instead of stopping on it.
-
-## Known issues
-
-- Received D-STAR audio is silent or stops after a short time, and transmissions are not recognized as D-STAR by the far station ([#4277](https://github.com/aethersdr/AetherSDR/issues/4277)).
-- A DV3000U ThumbDV is not detected on macOS ([#5780](https://github.com/aethersdr/AetherSDR/issues/5780)).
 
 ## Troubleshooting
 

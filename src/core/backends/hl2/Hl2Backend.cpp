@@ -28,6 +28,7 @@
 #include "core/HostTransmitPolicy.h"
 #include "core/LogManager.h"
 #include "core/AppSettings.h"
+#include "core/MemoryFieldValues.h"
 #include "core/RadioSettingsScope.h"
 #include "core/backends/hl2/Hl2FreqCal.h"
 #include "core/backends/hl2/Hl2LevelCal.h"
@@ -142,7 +143,8 @@ WdspChannel::Mode modeFromString(const QString& mode) noexcept
         return WdspChannel::Mode::Fm;
     if (u == QLatin1String("AM"))   return WdspChannel::Mode::Am;
     if (u == QLatin1String("DIGU")) return WdspChannel::Mode::Digu;
-    if (u == QLatin1String("DIGL")) return WdspChannel::Mode::Digl;
+    if (u == QLatin1String("DIGL") || u == QLatin1String("RTTY"))
+        return WdspChannel::Mode::Digl;
     if (u == QLatin1String("SAM"))  return WdspChannel::Mode::Sam;
     if (u == QLatin1String("DRM"))  return WdspChannel::Mode::Drm;
     if (u == QLatin1String("WBFM") || u == QLatin1String("WFM")) return WdspChannel::Mode::Wbfm;
@@ -154,6 +156,22 @@ bool isDigitalDataMode(const QString& mode) noexcept
     return mode.compare(QLatin1String("DIGU"), Qt::CaseInsensitive) == 0
            || mode.compare(QLatin1String("DIGL"), Qt::CaseInsensitive) == 0;
 }
+
+bool isRttyMode(const QString& mode) noexcept
+{
+    return mode.compare(QLatin1String("RTTY"), Qt::CaseInsensitive) == 0;
+}
+
+// RTTY cuts are measured from the dial, which is the mark; space is `shiftHz`
+// below it. 115 Hz outside each tone, as a FLEX-8400 reports for 170 Hz.
+std::pair<int, int> rttyPassbandHz(int shiftHz) noexcept
+{
+    return {-shiftHz - 115, 115};
+}
+
+// The passband covers both tones with this much to spare (capabilities()).
+constexpr int kRttyToneMarginHz = 50;
+constexpr int kDefaultRttyShiftHz = 170;
 
 bool isKnownAgcModeString(const QString& mode) noexcept
 {
@@ -169,6 +187,7 @@ std::pair<int, int> defaultPassbandForMode(const QString& mode) noexcept
     if (u == QLatin1String("LSB"))  return {-2900, -100};
     if (u == QLatin1String("DIGU")) return {150, 3000};
     if (u == QLatin1String("DIGL")) return {-3000, -150};
+    if (u == QLatin1String("RTTY")) return rttyPassbandHz(kDefaultRttyShiftHz);
     if (u == QLatin1String("CWU") || u == QLatin1String("CW")
         || u == QLatin1String("CWL")) return {-250, 250};
     if (u == QLatin1String("AM") || u == QLatin1String("SAM")) return {-4000, 4000};
@@ -181,6 +200,13 @@ std::pair<int, int> defaultPassbandForMode(const QString& mode) noexcept
 
 constexpr double kTuningMinHz = 100'000.0;
 constexpr double kTuningMaxHz = 38'400'000.0;
+
+// The transmit power table capabilities() declares; the drive ceiling reads the
+// same one to turn watts into drive percent (percent of this figure).
+QVector<TxPowerBand> hl2TxPowerBands()
+{
+    return {TxPowerBand{kTuningMinHz, kTuningMaxHz, static_cast<double>(kHl2RatedOutputWatts)}};
+}
 
 [[nodiscard]] bool restorableRfHz(double hz) noexcept
 {
@@ -206,6 +232,12 @@ double cwBfoOffsetHz(const QString& mode, int pitchHz) noexcept
     if (u == QLatin1String("CWL"))
         return -static_cast<double>(pitchHz);
     return 0.0;
+}
+
+// CW and RTTY cuts are measured from a marker inside the passband.
+bool passbandSpansDial(const QString& mode, int pitchHz) noexcept
+{
+    return cwBfoOffsetHz(mode, pitchHz) != 0.0 || isRttyMode(mode);
 }
 
 std::pair<int, int> defaultTxPassbandForMode(const QString& mode) noexcept
@@ -785,19 +817,24 @@ void Hl2Backend::announceReceiverCeilingRevision()
         emit capabilitiesChanged();
 }
 
+Hl2Backend::Receiver Hl2Backend::panadapterSeed(const Receiver& first)
+{
+    Receiver seed;
+    seed.sliceFreqHz = first.sliceFreqHz;
+    seed.ncoHz = first.ncoHz;
+    seed.mode = first.mode;
+    seed.filterLowHz = first.filterLowHz;
+    seed.filterHighHz = first.filterHighHz;
+    // The RTTY passband is measured from these, so they travel with it.
+    seed.rttyMarkHz = first.rttyMarkHz;
+    seed.rttyShiftHz = first.rttyShiftHz;
+    return seed;
+}
+
 bool Hl2Backend::createPanadapter()
 {
     m_replayUnreopened.clear();
-    Receiver seed;
-    if (!m_rx.empty()) {
-        const Receiver& first = m_rx.front();
-        seed.sliceFreqHz = first.sliceFreqHz;
-        seed.ncoHz = first.ncoHz;
-        seed.mode = first.mode;
-        seed.filterLowHz = first.filterLowHz;
-        seed.filterHighHz = first.filterHighHz;
-    }
-    return addReceiver(seed);
+    return addReceiver(m_rx.empty() ? Receiver{} : panadapterSeed(m_rx.front()));
 }
 
 bool Hl2Backend::addReceiver(const Receiver& requested)
@@ -1243,6 +1280,7 @@ void Hl2Backend::onRadioPttChanged(bool keyed, bool keyRequest)
     }
     if (!keyed) {
         releaseRxAudioMuteAfterHold();
+        applyOwedDriveCeiling();
         return;
     }
     if (m_txMonitor) {
@@ -1955,7 +1993,7 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("DSB"),
          QStringLiteral("DIGU"), QStringLiteral("DIGL"), QStringLiteral("AM"),
          QStringLiteral("SAM"), QStringLiteral("CW"), QStringLiteral("CWL"),
-         QStringLiteral("FM")}};
+         QStringLiteral("FM"), QStringLiteral("RTTY")}};
     c.receiveFilterControl = ReceiveFilterControl{SliceFrequencyControl::Authority::Engine, {
         {QStringLiteral("USB"), 0, 11990, 10, 12000, 10, 12000},
         {QStringLiteral("DIGU"), 0, 11990, 10, 12000, 10, 12000},
@@ -1966,8 +2004,10 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("FM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("CW"), -6000, -10, 10, 6000, 20, 12000},
-        {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000}}};
+        {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000},
+        {QStringLiteral("RTTY"), -6000, -10, 10, 6000, 20, 12000}}, kRttyToneMarginHz};
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
+    c.sliceAudioControl = std::nullopt;
     {
         using Feature = ReceiveDspControl::Feature;
         ReceiveDspControl dsp;
@@ -2004,8 +2044,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.receivePanCenterControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
         static_cast<qint64>(kTuningMinHz), static_cast<qint64>(kTuningMaxHz)};
     c.receivePanBandwidthControl = std::nullopt;
-    c.txPowerBands = {TxPowerBand{c.tuningMinHz, c.tuningMaxHz,
-                                  static_cast<double>(kHl2RatedOutputWatts)}};
+    c.txPowerBands = hl2TxPowerBands();
     c.independentTxAntenna = IndependentTxAntenna{{txRouteRf1Token()}};
     c.canTransmit = m_txAllowed;
     c.receiveOnlyModes = txReceiveOnlyModeStrings();
@@ -2020,6 +2059,9 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.forwardPowerRequiresSmoothing = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, true};
+    // Full drive makes about 5.6 W against the 5 W rating (one unit, measured);
+    // the lowest drive step is about 0.2 W.
+    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{5.6, 0.2};
     c.hasRadioDialLock = false;
     c.hasTuner = false;
     c.hasTunerMemories = false;
@@ -2810,7 +2852,8 @@ void Hl2Backend::setSliceMode(int sliceId, const QString& requested)
     const WdspChannel::Mode wdsp = modeFromString(mode);
 
     if (!previous.isEmpty() && previous.compare(mode, Qt::CaseInsensitive) != 0) {
-        const auto [lo, hi] = defaultPassbandForMode(mode);
+        const auto [lo, hi] = isRttyMode(mode) ? rttyPassbandHz(r->rttyShiftHz)
+                                               : defaultPassbandForMode(mode);
         r->filterLowHz  = lo;
         r->filterHighHz = hi;
     }
@@ -2955,8 +2998,10 @@ ReceiveDispatch Hl2Backend::requestSliceControl(int sliceId, const SliceControlR
         QMetaObject::invokeMethod(this, [this] { emitAllSliceState(); }, Qt::QueuedConnection);
         return result;
     }
-    case Field::DaxChannel: case Field::RttyMark:
-    case Field::RttyShift: case Field::DiglOffset: case Field::DiguOffset:
+    case Field::RttyMark: case Field::RttyShift:
+        return setRttyTone(sliceId, request.field == Field::RttyMark,
+                           std::get<int>(request.value));
+    case Field::DaxChannel: case Field::DiglOffset: case Field::DiguOffset:
     case Field::Record: case Field::Play: case Field::FmToneMode:
     case Field::FmToneValue: case Field::FmRxToneValue: case Field::FmDtcs:
     case Field::RepeaterDirection: case Field::RepeaterOffset: case Field::TxOffset:
@@ -4183,7 +4228,7 @@ void Hl2Backend::keyCwEdge(bool down, bool breakIn, int breakInDelayMs,
 
 void Hl2Backend::setTxFrequency(double hz)
 {
-    if (!m_metis || hz <= 0.0)
+    if (hz <= 0.0)
         return;
     const Receiver* txRx = rx(m_txDdc);
     const int xitHz = (txRx && txRx->xitOn) ? txRx->xitHz : 0;
@@ -4194,8 +4239,98 @@ void Hl2Backend::setTxFrequency(double hz)
                          << "Hz; TX register holds the dial, XIT not applied";
         txHz = hz;
     }
+    m_txRfHz = txHz;
+    refreshDriveCeiling();
+    if (!m_metis)
+        return;
     QMetaObject::invokeMethod(m_metis, "setTxFrequencyHz", Qt::QueuedConnection,
         Q_ARG(std::uint32_t, ncoCommandHz(txHz)));
+}
+
+void Hl2Backend::setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling)
+{
+    m_driveCeiling = ceiling;
+    refreshDriveCeiling();
+}
+
+std::optional<double> Hl2Backend::driveCeilingWattsNow() const
+{
+    return m_driveCeiling.wattsAt(m_txRfHz);
+}
+
+void Hl2Backend::reportDriveCeiling()
+{
+    // Nothing after disconnected() (IRadioBackend.h rule 6); pushInitialState()
+    // reports the held ceiling when the link comes up.
+    if (!m_connected) {
+        return;
+    }
+    TransmitDelta delta;
+    delta.driveCeilingPercent = m_heldCeilingPercent.value_or(-1);
+    delta.driveCeilingWatts = m_heldCeilingWatts;
+    emit transmitChanged(delta);
+}
+
+void Hl2Backend::refreshDriveCeiling()
+{
+    std::optional<int> percent;
+    const std::optional<double> watts = driveCeilingWattsNow();
+    if (watts) {
+        double fullWatts = 0.0;
+        for (const TxPowerBand& band : hl2TxPowerBands()) {
+            if (m_txRfHz >= band.lowHz && m_txRfHz <= band.highHz) {
+                fullWatts = band.maxWatts;
+            }
+        }
+        // Before the first TX frequency: the lowest rating in the table.
+        if (fullWatts <= 0.0) {
+            for (const TxPowerBand& band : hl2TxPowerBands()) {
+                fullWatts = fullWatts <= 0.0 ? band.maxWatts : std::min(fullWatts, band.maxWatts);
+            }
+        }
+        percent = driveCeilingPercent(*watts, fullWatts);
+        // A ceiling that cannot be converted holds drive at 0 rather than lift.
+        if (!percent) {
+            percent = 0;
+        }
+    }
+    if (percent == m_heldCeilingPercent
+        && (!percent || watts.value_or(0.0) == m_heldCeilingWatts)) {
+        m_driveCeilingRaiseOwed = false;
+        return;
+    }
+    // A lower ceiling applies at once; a raise or a lift waits for the end of
+    // the over, so a carrier on air never steps up into the amplifier.
+    const bool raises = m_heldCeilingPercent && (!percent || *percent > *m_heldCeilingPercent);
+    if (raises && transmittingForDriveCeiling()) {
+        if (!m_driveCeilingRaiseOwed) {
+            qCInfo(lcHl2) << "HL2: drive ceiling raise deferred to the end of the over";
+        }
+        m_driveCeilingRaiseOwed = true;
+        return;
+    }
+    m_driveCeilingRaiseOwed = false;
+    m_heldCeilingPercent = percent;
+    m_heldCeilingWatts = percent ? watts.value_or(0.0) : 0.0;
+    if (m_driveRequestPercent >= 0) {
+        setTxDriveLevel(driveLevelFor(m_driveRequestPercent));
+    }
+    reportDriveCeiling();
+    qCInfo(lcHl2) << "HL2: drive ceiling"
+                  << (percent ? QString::number(*percent) + QStringLiteral(" %") : QStringLiteral("none"))
+                  << "at" << m_txRfHz << "Hz";
+}
+
+bool Hl2Backend::transmittingForDriveCeiling() const noexcept
+{
+    return m_keyed || m_radioPtt || m_tuning || m_txTailPending;
+}
+
+void Hl2Backend::applyOwedDriveCeiling()
+{
+    if (m_driveCeilingRaiseOwed && !transmittingForDriveCeiling()) {
+        refreshDriveCeiling();
+    }
 }
 
 std::uint32_t Hl2Backend::ncoCommandHz(double trueHz) const noexcept
@@ -4214,16 +4349,59 @@ double Hl2Backend::cwBfoHz(const QString& mode) const noexcept
     return cwBfoOffsetHz(mode, m_cwPitchHz);
 }
 
+// RTTY demodulates lower sideband with the detector's zero a mark above the
+// dial, so the dial (mark) plays at the mark and space at mark + shift.
+double Hl2Backend::rxBfoHz(const Receiver& r) const noexcept
+{
+    return isRttyMode(r.mode) ? -static_cast<double>(r.rttyMarkHz) : cwBfoHz(r.mode);
+}
+
 std::pair<double, double> Hl2Backend::dspFilterHz(const Receiver& r) const noexcept
 {
-    const double bfo = cwBfoHz(r.mode);
+    const double bfo = rxBfoHz(r);
     return {static_cast<double>(r.filterLowHz) + bfo,
             static_cast<double>(r.filterHighHz) + bfo};
 }
 
 double Hl2Backend::rxShiftHz(const Receiver& r) const noexcept
 {
-    return dspShiftHz(rxTunedHz(r), r.ncoHz) - cwBfoHz(r.mode);
+    return dspShiftHz(rxTunedHz(r), r.ncoHz) - rxBfoHz(r);
+}
+
+ReceiveDispatch Hl2Backend::setRttyTone(int sliceId, bool mark, int hz)
+{
+    const int ddc = ddcForSlice(sliceId);
+    Receiver* r = rx(ddc);
+    if (!r) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (mark) {
+        r->rttyMarkHz = std::clamp(hz, MemoryFields::kRttyMarkMinHz, MemoryFields::kRttyMarkMaxHz);
+    } else {
+        const std::pair<int, int> oldDefault = rttyPassbandHz(r->rttyShiftHz);
+        r->rttyShiftHz = std::clamp(hz, MemoryFields::kRttyShiftMinHz,
+                                    MemoryFields::kRttyShiftMaxHz);
+        // The old shift's default follows the shift both ways. Any other
+        // passband is kept only while it still holds both tones.
+        const bool wasDefault = std::pair{r->filterLowHz, r->filterHighHz} == oldDefault;
+        if (isRttyMode(r->mode)
+            && (wasDefault
+                || !(r->filterLowHz <= -r->rttyShiftHz - kRttyToneMarginHz
+                     && r->filterHighHz >= kRttyToneMarginHz))) {
+            std::tie(r->filterLowHz, r->filterHighHz) = rttyPassbandHz(r->rttyShiftHz);
+        }
+    }
+    if (r->dsp && isRttyMode(r->mode)) {
+        const auto [lo, hi] = dspFilterHz(*r);
+        QMetaObject::invokeMethod(r->dsp, "setShift", Qt::QueuedConnection,
+            Q_ARG(double, rxShiftHz(*r)));
+        QMetaObject::invokeMethod(r->dsp, "setFilter", Qt::QueuedConnection,
+            Q_ARG(double, lo), Q_ARG(double, hi));
+        requestDspChainsPublish();
+    }
+    emitSliceState(ddc);
+    notifyOperatingStateChanged();
+    return ReceiveDispatch::Dispatched;
 }
 
 double Hl2Backend::rxTunedHz(const Receiver& r) const noexcept
@@ -4984,10 +5162,12 @@ void Hl2Backend::finishTxTail()
         m_rfDriveOwed = false;
         applyDrive(operatorDrivePercent());
     }
+    applyOwedDriveCeiling();
 }
 
 void Hl2Backend::applyDrive(int percent)
 {
+    m_driveRequestPercent = percent;
     setTxDriveLevel(driveLevelFor(percent));
 }
 
@@ -4996,7 +5176,11 @@ int Hl2Backend::driveLevelFor(int percent) const noexcept
     if (!m_txAllowed) {
         return 0;
     }
-    const int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    // Every drive path ends here, so the ceiling holds on all of them.
+    if (m_heldCeilingPercent) {
+        clamped = std::min(clamped, *m_heldCeilingPercent);
+    }
     return clamped * kTxDriveMax / 100;
 }
 
@@ -5049,6 +5233,7 @@ void Hl2Backend::applyTxRoute(hl2::TxRoute next)
         m_rf1DrivePercent = kRf1StartDrivePercent;
     }
     const int percent = operatorDrivePercent();
+    m_driveRequestPercent = percent;
     const int level = driveLevelFor(percent);
     if (m_metis) {
         m_txDriveRegister = level;
@@ -5880,6 +6065,8 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
     put("txDriveRegister", QStringLiteral("Drive written (raw 0-255)"),
         m_txDriveRegister >= 0 ? QVariant(m_txDriveRegister) : QVariant());
     put("txDriveGated", QStringLiteral("Drive held at 0 by the TX gate"), !m_txAllowed);
+    put("driveCeilingPercent", QStringLiteral("Drive ceiling (0-100, amplifier input)"),
+        m_heldCeilingPercent ? QVariant(*m_heldCeilingPercent) : QVariant());
     put("txRoute", QStringLiteral("TX output (RF1: PA off, forward power not measured)"),
         txRouteToken(m_txRoute));
     put("rf1DrivePercent", QStringLiteral("Drive requested on RF1 (0-100)"),
@@ -6201,11 +6388,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
         valid.filterLowHz = state.filterLowHz;
         valid.filterHighHz = state.filterHighHz;
     }
-    if (cwBfoOffsetHz(valid.mode, m_cwPitchHz) != 0.0
+    if (passbandSpansDial(valid.mode, m_cwPitchHz)
         && !(valid.filterLowHz < 0.0 && valid.filterHighHz > 0.0))
     {
         const auto [lo, hi] = defaultPassbandForMode(valid.mode);
-        qCInfo(lcHl2) << "HL2: dropping pre-#4914 CW passband"
+        qCInfo(lcHl2) << "HL2: dropping a passband that misses the marker"
                       << valid.filterLowHz << ".." << valid.filterHighHz
                       << "for" << valid.mode << "-> mode default" << lo << ".." << hi;
         valid.filterLowHz  = static_cast<double>(lo);
@@ -6434,6 +6621,8 @@ QJsonObject Hl2Backend::receiverMemoryJson(const Receiver& r)
         {QStringLiteral("xitHz"), r.xitHz},
         {QStringLiteral("audioGain"), qRound(r.audioGain * 100.0f)},
         {QStringLiteral("audioPan"), r.audioPanPercent},
+        {QStringLiteral("rttyMarkHz"), r.rttyMarkHz},
+        {QStringLiteral("rttyShiftHz"), r.rttyShiftHz},
     };
 }
 
@@ -6453,7 +6642,7 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.filterHighHz = defaultHi;
     const int lo = o.value(QStringLiteral("filterLowHz")).toInt(defaultLo);
     const int hi = o.value(QStringLiteral("filterHighHz")).toInt(defaultHi);
-    if (restorablePassband(lo, hi, cwBfoOffsetHz(r.mode, m_cwPitchHz) != 0.0)) {
+    if (restorablePassband(lo, hi, passbandSpansDial(r.mode, m_cwPitchHz))) {
         r.filterLowHz = lo;
         r.filterHighHz = hi;
     }
@@ -6496,6 +6685,14 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.xitHz = offset("xitHz");
     r.audioGain = static_cast<float>(percent("audioGain", 100)) / 100.0f;
     r.audioPanPercent = percent("audioPan", r.audioPanPercent);
+    const auto bounded = [&o](const char* key, int lo, int hi, int fallback) {
+        const int v = o.value(QLatin1String(key)).toInt(-1);
+        return (v >= lo && v <= hi) ? v : fallback;
+    };
+    r.rttyMarkHz = bounded("rttyMarkHz", MemoryFields::kRttyMarkMinHz,
+                           MemoryFields::kRttyMarkMaxHz, r.rttyMarkHz);
+    r.rttyShiftHz = bounded("rttyShiftHz", MemoryFields::kRttyShiftMinHz,
+                            MemoryFields::kRttyShiftMaxHz, r.rttyShiftHz);
     r.nbEchoPending = true;
     r.dspEchoPending = true;
     return r;
@@ -6538,6 +6735,8 @@ void Hl2Backend::seedReceiverExtras(Receiver& r, const Receiver& memory) const
     r.xitHz = memory.xitHz;
     r.audioGain = memory.audioGain;
     r.audioPanPercent = memory.audioPanPercent;
+    r.rttyMarkHz = memory.rttyMarkHz;
+    r.rttyShiftHz = memory.rttyShiftHz;
     r.nbEchoPending = true;
     r.dspEchoPending = true;
     r.ncoHz = panCentreKeptOrRecentred(r, memory.ncoHz);
@@ -7016,6 +7215,8 @@ void Hl2Backend::notifyOperatingStateChanged()
 
 void Hl2Backend::pushInitialState()
 {
+    // The ceiling may have been held since construction, before RadioModel listened.
+    reportDriveCeiling();
     if (const Receiver* txRx = rx(m_txDdc))
         setTxFrequency(txRx->sliceFreqHz);
 
@@ -7157,6 +7358,7 @@ void Hl2Backend::pushInitialState()
     m_tuneOperation = {};
     cancelTxTail();
     m_rfDriveOwed = false;
+    applyOwedDriveCeiling();
     applyAtuTuneRequest(false);
     if (m_lastTxOperation.permitsCleanup()) {
         setKeying(false, m_lastTxOperation);
@@ -7537,6 +7739,8 @@ void Hl2Backend::emitSliceState(int ddc, bool forceAntennas)
     d.mode = r->mode;
     d.filterLow = r->filterLowHz;
     d.filterHigh = r->filterHighHz;
+    d.rttyMark = r->rttyMarkHz;
+    d.rttyShift = r->rttyShiftHz;
     d.audioGain = qRound(r->audioGain * 100.0f);
     d.audioMute = r->audioMuted;
     d.audioPan = r->audioPanPercent;

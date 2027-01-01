@@ -184,7 +184,9 @@ void CtyDatParser::parse(const QStringList& lines)
                     current.hasLatLon = true;
                 }
             }
-            current.primaryPrefix = m.captured(7).trimmed().toUpper();
+            const QString primary = m.captured(7).trimmed();
+            current.primaryPrefix = primary.toUpper();
+            current.displayPrefix = primary.startsWith('*') ? primary.mid(1) : primary;
             current.dxccPrefix = dxccParent(current.primaryPrefix);
             // Remove trailing slash variants like "3D2/c" -> use as-is (sub-entities get own primary prefix)
             inEntity = true;

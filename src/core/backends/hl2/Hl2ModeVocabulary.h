@@ -13,6 +13,7 @@ inline const QStringList& knownModeStrings() noexcept
         QStringLiteral("FM"),  QStringLiteral("NFM"), QStringLiteral("AM"),
         QStringLiteral("DIGU"), QStringLiteral("DIGL"), QStringLiteral("SAM"),
         QStringLiteral("DRM"), QStringLiteral("WBFM"), QStringLiteral("WFM"),
+        QStringLiteral("RTTY"),
     };
     return kKnown;
 }
@@ -28,15 +29,17 @@ inline const QStringList& publishedModeStrings() noexcept
         QStringLiteral("LSB"), QStringLiteral("USB"), QStringLiteral("DSB"),
         QStringLiteral("CWL"), QStringLiteral("CW"),  QStringLiteral("FM"),
         QStringLiteral("AM"),  QStringLiteral("SAM"),
-        QStringLiteral("DIGU"), QStringLiteral("DIGL"),
+        QStringLiteral("DIGU"), QStringLiteral("DIGL"), QStringLiteral("RTTY"),
     };
     return kPublished;
 }
 
+// RTTY is receive-only: the transmit chain has no mark offset (#8169).
 inline const QStringList& txReceiveOnlyModeStrings()
 {
     static const QStringList kReceiveOnly = {QStringLiteral("SAM"), QStringLiteral("WBFM"),
-                                             QStringLiteral("WFM"), QStringLiteral("DRM")};
+                                             QStringLiteral("WFM"), QStringLiteral("DRM"),
+                                             QStringLiteral("RTTY")};
     return kReceiveOnly;
 }
 

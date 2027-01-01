@@ -95,6 +95,10 @@ void DaxApplet::buildUI()
 
         m_daxRxMeter[i] = new MeterSlider;
         m_daxRxMeter[i]->setAccessibleName(tr("DAX RX %1 gain").arg(i + 1));
+        // Same scale and wording as the TCI applet's RX meters (#8346).
+        m_daxRxMeter[i]->setAccessibleDescription(tr("Receive attenuation from 0 to 100 percent; meter shows output from -60 to 0 dBFS RMS"));
+        m_daxRxMeter[i]->setToolTip(tr("RX gain: 0-100% (100% is unity)\nMeter: -60 to 0 dBFS RMS"));
+        m_daxRxMeter[i]->setLogarithmicLevelEnabled(true);
         {
             auto key = QStringLiteral("DaxRxGain%1").arg(i + 1);
             float saved = settings.value(key, "0.5").toString().toFloat();
@@ -494,12 +498,7 @@ void DaxApplet::setDaxRxLevel(int channel, float rms)
     if (channel < 1 || channel > kChannels || !m_daxRxMeter[channel - 1]) {
         return;  // no hosted-device controls on Windows
     }
-    // Exponential smoothing: fast attack (α=0.4), slow decay (α=0.08)
-    static float smoothed[kChannels]{};
-    float& s = smoothed[channel - 1];
-    float alpha = (rms > s) ? 0.4f : 0.08f;
-    s = alpha * rms + (1.0f - alpha) * s;
-    m_daxRxMeter[channel - 1]->setLevel(std::clamp(s * 2.0f, 0.0f, 1.0f));
+    m_daxRxMeter[channel - 1]->setLevel(rms);
 }
 
 void DaxApplet::setDaxTxLevel(float rms)

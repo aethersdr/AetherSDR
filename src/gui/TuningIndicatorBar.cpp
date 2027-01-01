@@ -34,14 +34,14 @@ public:
     {
         QAccessible::State s = QAccessibleWidget::state();
         const auto* bar = qobject_cast<const TuningIndicatorBar*>(widget());
-        s.invisible = s.invisible || !bar || bar->reading().state == TuningIndicatorModel::State::Hidden;
+        s.invisible = s.invisible || !bar || !bar->isShown();
         return s;
     }
 
     QString text(QAccessible::Text textType) const override
     {
         const auto* bar = qobject_cast<const TuningIndicatorBar*>(widget());
-        if (bar && textType == QAccessible::Value) {
+        if (bar && bar->isShown() && textType == QAccessible::Value) {
             return bar->accessibleValueText();
         }
         return QAccessibleWidget::text(textType);
@@ -83,25 +83,17 @@ void TuningIndicatorBar::setReading(const TuningIndicatorModel::Reading& reading
     if (reading == m_reading) {
         return;
     }
-    using State = TuningIndicatorModel::State;
-    const bool visibilityChanged = (m_reading.state == State::Hidden) != (reading.state == State::Hidden);
+    const bool wasShown = isShown();
     const bool routeChanged = m_reading.routeStatus != reading.routeStatus;
     const bool paintingChanged = m_reading.state != reading.state || m_reading.segment != reading.segment
         || m_reading.segmentsPerSide != reading.segmentsPerSide || m_reading.rtty != reading.rtty
         || m_reading.lower != reading.lower || m_reading.upper != reading.upper;
     m_reading = reading;
+    const bool visibilityChanged = wasShown != isShown();
     if (visibilityChanged) {
         updateGeometry();
     }
-    QString text = accessibleValueText();
-    if (reading.state != State::Hidden) {
-        using Status = DecoderAudioModel::RouteStatus;
-        const DecoderInputHint hint = decoderInputHint(reading.routeStatus == Status::SharedRxAudio,
-                                                       reading.routeStatus == Status::DaxTransportUnavailable);
-        if (!hint.text.isEmpty()) {
-            text = tr("%1. %2. %3").arg(text, hint.text, hint.reason);
-        }
-    }
+    const QString text = describedText();
     setToolTip(text);
     if (visibilityChanged || routeChanged) {
         m_descriptionUpdate.stop();
@@ -112,6 +104,36 @@ void TuningIndicatorBar::setReading(const TuningIndicatorModel::Reading& reading
     if (paintingChanged) {
         update();
     }
+}
+
+void TuningIndicatorBar::setSuppressed(bool suppressed)
+{
+    if (suppressed == m_suppressed) {
+        return;
+    }
+    const bool wasShown = isShown();
+    m_suppressed = suppressed;
+    if (wasShown == isShown()) {
+        return;
+    }
+    updateGeometry();
+    const QString text = describedText();
+    setToolTip(text);
+    m_descriptionUpdate.stop();
+    setAccessibleDescription(text);
+    update();
+}
+
+QString TuningIndicatorBar::describedText() const
+{
+    if (!isShown()) {
+        return {};
+    }
+    using Status = DecoderAudioModel::RouteStatus;
+    const QString text = accessibleValueText();
+    const DecoderInputHint hint = decoderInputHint(m_reading.routeStatus == Status::SharedRxAudio,
+                                                   m_reading.routeStatus == Status::DaxTransportUnavailable);
+    return hint.text.isEmpty() ? text : tr("%1. %2. %3").arg(text, hint.text, hint.reason);
 }
 
 QString TuningIndicatorBar::stateText(TuningIndicatorModel::State state, int offsetHz) const
@@ -149,7 +171,7 @@ QString TuningIndicatorBar::accessibleValueText() const
 QSize TuningIndicatorBar::sizeHint() const
 {
     const int height = kPointerHeight + 1 + kSegmentHeight;
-    if (m_reading.state == TuningIndicatorModel::State::Hidden) {
+    if (!isShown()) {
         return {0, height};
     }
     const int segments = 2 * kMaxSegmentsPerSide + 1;
@@ -159,7 +181,7 @@ QSize TuningIndicatorBar::sizeHint() const
 void TuningIndicatorBar::paintEvent(QPaintEvent*)
 {
     using State = TuningIndicatorModel::State;
-    if (m_reading.state == State::Hidden) {
+    if (!isShown()) {
         return;
     }
     const ThemeManager& theme = ThemeManager::instance();

@@ -1,9 +1,9 @@
-// Socket-free regression test for the two RADE V1 receive phase accumulators
+// Socket-free regression test for the two RADE V2 receive phase accumulators
 // (#6398). Each is advanced by repeated complex multiplication, so float32
 // rounding shrinks its magnitude without bound unless it is renormalized:
 //
-//   rade_bpf.c  rade_bpf_process()  mixer phase, once per sample
-//   rade_rx.c   rade_rx_process()   frequency-offset phase, once per frame
+//   rade_bpf.c    rade_bpf_process()    mixer phase, once per sample
+//   rade_rx_v2.c  rade_rx_v2_process()  frequency-offset phase, once per sample
 //
 // The BPF mixes down and back up with the same phase, so a phase of magnitude
 // p scales its output by p^2. Real drift takes hours to matter, so the test
@@ -11,12 +11,12 @@
 // asserts that one call brings it back. Remove either renormalization and the
 // matching case below fails.
 //
-// The RX case injects RADE_STATE_SYNC and an off-unit phase directly into the
+// The RX case injects RADE_RX_V2_SYNC and an off-unit phase directly into the
 // receiver state. It proves the normalization, not acquisition or SNR
 // convergence. No radio, socket, device or peer process is involved.
 #include "rade_bpf.h"
 #include "rade_dsp.h"
-#include "rade_rx.h"
+#include "rade_rx_v2.h"
 
 #include <cmath>
 #include <cstdio>
@@ -38,12 +38,12 @@ void check(bool passed, const char* name)
     }
 }
 
-// Same shape as the production receive filter (rade_rx_init): centred on the
-// carrier group, 8 kHz, one modem frame per call.
+// Same shape as the production receive filter (rade_rx_v2_init): centred on the
+// 14 carriers (1062.5 to 1875 Hz), 1.2 times as wide, 8 kHz, one symbol per call.
 constexpr float kFs = 8000.0f;
-constexpr float kCentreHz = 1475.0f;
-constexpr float kBandwidthHz = 1740.0f;
-constexpr int kBlock = RADE_NMF;
+constexpr float kCentreHz = 1468.75f;
+constexpr float kBandwidthHz = 975.0f;
+constexpr int kBlock = RADE_V2_SYM_LEN;
 constexpr float kUnitTolerance = 1e-5f;
 
 // A tone on the filter centre, phase-continuous across blocks.
@@ -109,7 +109,7 @@ void bpfRenormalizesMixerPhase()
         rade_bpf_process(&bpf, filtered.data(), block.data(), kBlock);
     }
     check(std::fabs(rade_cabs(bpf.phase) - 1.0f) < kUnitTolerance,
-          "BPF mixer phase stays unit magnitude over 50 modem frames");
+          "BPF mixer phase stays unit magnitude over 50 symbols");
 
     // Zero-length calls leave a unit phase unit.
     rade_bpf_process(&bpf, filtered.data(), block.data(), 0);
@@ -147,33 +147,30 @@ void fillNoise(std::vector<RADE_COMP>& block)
     }
 }
 
-float rxPhaseMagnitudeAfterOneFrame(float seedMagnitude, bool* finite)
+float rxPhaseMagnitudeAfterOneSymbol(float seedMagnitude, bool* finite)
 {
     // The receiver state is large; keep it off the stack.
-    auto* rx = static_cast<rade_rx_state*>(std::calloc(1, sizeof(rade_rx_state)));
-    // Production configuration (RADEEngine): bottleneck 3, auxdata on. The
-    // BPF is off here so the only phase this call can move is rx_phase.
-    if (rade_rx_init(rx, nullptr, 3, 1, 0) != 0) {
+    auto* rx = static_cast<rade_rx_v2_state*>(std::calloc(1, sizeof(rade_rx_v2_state)));
+    // The BPF is off here so the only phase this call can move is rx_phase.
+    if (rade_rx_v2_init(rx, 0) != 0) {
         std::free(rx);
         *finite = false;
         return 0.0f;
     }
 
-    rx->verbose = 0;
-    rx->state = RADE_STATE_SYNC;
-    rx->nin = RADE_NMF;
-    rx->tmax = RADE_NMF / 2;   // inside [M, Nmf - M): no timing-slip branch
-    rx->fmax = 0.0f;
+    rx->state = RADE_RX_V2_SYNC;
+    rx->delta_hat = RADE_V2_SYM_LEN / 2.0f;   // mid-symbol: no timing shift
+    rx->freq_offset = 5.0f;                   // so the phase really turns
     rx->rx_phase = {seedMagnitude, 0.0f};
 
-    std::vector<RADE_COMP> in(RADE_NMF + RADE_M);
+    std::vector<RADE_COMP> in(static_cast<std::size_t>(rade_rx_v2_nin_max()));
     fillNoise(in);
-    std::vector<float> features(static_cast<std::size_t>(rade_rx_n_features_out(rx)));
-    std::vector<float> eoo(static_cast<std::size_t>(rade_rx_n_eoo_bits(rx)));
-    rade_rx_process(rx, features.data(), eoo.data(), in.data());
+    std::vector<float> features(static_cast<std::size_t>(rade_rx_v2_n_features_out()));
+    rade_rx_v2_process(rx, features.data(), in.data());
 
     const float magnitude = rade_cabs(rx->rx_phase);
-    *finite = std::isfinite(magnitude);
+    // An untouched phase would still have no imaginary part.
+    *finite = std::isfinite(magnitude) && rx->rx_phase.imag != 0.0f;
     std::free(rx);
     return magnitude;
 }
@@ -181,12 +178,12 @@ float rxPhaseMagnitudeAfterOneFrame(float seedMagnitude, bool* finite)
 void rxRenormalizesFrequencyOffsetPhase()
 {
     bool finite = false;
-    const float drifted = rxPhaseMagnitudeAfterOneFrame(0.5f, &finite);
-    check(finite, "RX processing a drifted phase yields a finite magnitude");
+    const float drifted = rxPhaseMagnitudeAfterOneSymbol(0.5f, &finite);
+    check(finite, "RX turns a drifted phase and keeps it finite");
     check(std::fabs(drifted - 1.0f) < kUnitTolerance,
-          "RX saves a unit-magnitude frequency-offset phase after a frame that started at 0.5");
+          "RX saves a unit-magnitude frequency-offset phase after a symbol that started at 0.5");
 
-    const float healthy = rxPhaseMagnitudeAfterOneFrame(1.0f, &finite);
+    const float healthy = rxPhaseMagnitudeAfterOneSymbol(1.0f, &finite);
     check(finite && std::fabs(healthy - 1.0f) < kUnitTolerance,
           "RX leaves a unit-magnitude frequency-offset phase unit magnitude");
 }

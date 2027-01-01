@@ -300,10 +300,9 @@ time:
   shipped outright — through the gate, since "finished" is the maintainer's
   word.
 - **ROADMAP "Queued (next cycle)"** — delete anything that shipped.
-- **ROADMAP "Open RFCs"** — diff against `gh issue list --label rfc --state
-  open --json number,title,labels`: an issue carrying `RFC Approved` leaves
-  the list (it moves up into the cycle), a closed one leaves, a new open one
-  joins under the right heading.
+- **ROADMAP "Open RFCs and feature requests"** — links to live GitHub label
+  queries, not a list of issues. Never add issue numbers to it; check only
+  that the links still resolve.
 - **ROADMAP "Recently shipped"** — prepend one entry per headline feature with
   a `(vX.Y.Z)` marker; markers run newest-first with no gap; the intro sentence
   names the current CalVer cycle (`v26.9.x`) and the list is trimmed to that

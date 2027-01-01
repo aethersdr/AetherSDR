@@ -7,6 +7,7 @@
     "Cwx",
     "Mox",
     "Navtex",
+    "Rtty",
     "Tune",
     "VoiceKeyer"
   ],
@@ -84,6 +85,16 @@
       "activities": []
     },
     {
+      "path": "src/core/RadeV2Controller.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/core/RadioCertification.cpp",
       "creates": [
         "capture"
@@ -110,6 +121,23 @@
         "setVoxEnable"
       ],
       "activities": []
+    },
+    {
+      "path": "src/core/RttyTxRoute.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "noteTxInputReleased",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": [
+        "Rtty"
+      ]
     },
     {
       "path": "src/core/SerialPortController.cpp",
@@ -179,7 +207,7 @@
         "CwKey",
         "CwPtt",
         "Mox",
-        "Navtex"
+        "Rtty"
       ]
     },
     {
@@ -198,6 +226,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",
@@ -345,7 +374,8 @@
       ],
       "activities": [
         "Atu",
-        "Cwx"
+        "Cwx",
+        "Rtty"
       ]
     },
     {
@@ -412,6 +442,16 @@
       ]
     },
     {
+      "path": "src/gui/MainWindow_Wiring.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Tune"
+      ]
+    },
+    {
       "path": "src/gui/MidiTxDispatch.h",
       "creates": [
         "capture"
@@ -425,6 +465,7 @@
         "Atu",
         "Cwx",
         "Mox",
+        "Rtty",
         "Tune"
       ]
     },
@@ -436,6 +477,16 @@
       "calls": [],
       "activities": [
         "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/PanadapterApplet.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [],
+      "activities": [
+        "Rtty"
       ]
     },
     {
@@ -459,8 +510,7 @@
         "prepareWsprTransmit",
         "releaseWsprTransmit",
         "requestProducerPttOff",
-        "requestProducerPttOn",
-        "setVoxEnable"
+        "requestProducerPttOn"
       ],
       "activities": [
         "Mox"
@@ -555,7 +605,9 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
-        "setProducerTransmit"
+        "requestTransmitStop",
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",
@@ -563,8 +615,17 @@
         "CwPtt",
         "Cwx",
         "Mox",
+        "Rtty",
         "Tune"
       ]
+    },
+    {
+      "path": "src/models/RadioModel_AudioControls.cpp",
+      "creates": [],
+      "calls": [
+        "setVoxEnable"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/RadioModel_DaxTx.cpp",
@@ -620,9 +681,19 @@
         "Cwx",
         "Mox",
         "Navtex",
+        "Rtty",
         "Tune",
         "VoiceKeyer"
       ]
+    },
+    {
+      "path": "src/models/TgxlTxController.cpp",
+      "creates": [],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/TxController.cpp",
@@ -662,8 +733,23 @@
         "Cwx",
         "Mox",
         "Navtex",
+        "Rtty",
         "Tune",
         "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/TxLinearityModel.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Tune"
       ]
     },
     {

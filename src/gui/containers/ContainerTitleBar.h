@@ -1,23 +1,67 @@
 #pragma once
 
+#include "gui/PeripheralConnectionSource.h"
+
+#include <QElapsedTimer>
+#include <QLabel>
 #include <QPoint>
 #include <QString>
+#include <QTimer>
 #include <QWidget>
 
-class QLabel;
+class QEnterEvent;
+class QEvent;
+class QPaintEvent;
 class QPushButton;
 
 namespace AetherSDR {
 
+// Connection light for an applet's title bar, animated like the active radio
+// tab's dot: green for a direct link, yellow through the radio, red for none.
+// The tooltip and accessible text say it in words. A QLabel, so screen readers
+// read it as text and presses reach the title bar's drag.
+class ContainerStatusLight : public QLabel {
+    Q_OBJECT
+
+public:
+    explicit ContainerStatusLight(QWidget* parent = nullptr);
+
+    // `lost`: blink, if the source is Offline.
+    void setSource(PeripheralConnectionSource::Source source,
+                   const PeripheralConnectionSource::Text& text, bool lost = true);
+    // The device answered. Shown at most once a second, however often it does.
+    void pulse();
+    // Off: the light keeps its colour but holds still.
+    void setBlinkEnabled(bool on);
+
+protected:
+    void paintEvent(QPaintEvent* ev) override;
+    void showEvent(QShowEvent* ev) override;
+    void hideEvent(QHideEvent* ev) override;
+
+private:
+    void updateAlarmTimer();
+
+    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
+    QElapsedTimer m_sincePulse;
+    QTimer  m_pulseTimer;
+    QTimer  m_alarmTimer;
+    qreal   m_pulseLevel{0.0};
+    bool    m_alarm{false};
+    bool    m_alarmLit{true};
+    bool    m_blinkEnabled{true};
+    bool    m_shown{false};  // unlike isVisible(), false while minimized
+};
+
 // Header strip that sits at the top of every ContainerWidget.  Owns
 // the title text, float/dock toggle button, close (hide) button,
-// and acts as a drag handle for reorder-by-drag.  18 px tall, dark
-// gradient, 10 px bold title.
+// and acts as a drag handle for reorder-by-drag.  20 px tall, Canon Glass
+// Rail dark surface with subtle top caustic hairline and hover-reactive controls.
 class ContainerTitleBar : public QWidget {
     Q_OBJECT
 
 public:
-    static constexpr int kHeight = 18;
+    static constexpr int kHeight = 20;
 
     explicit ContainerTitleBar(const QString& title, QWidget* parent = nullptr);
 
@@ -33,6 +77,13 @@ public:
     // don't want a close button (hiding the whole sidebar is done
     // through the menu bar instead).
     void setCloseButtonVisible(bool visible);
+
+    // Add a gear directly left of the float button, for an applet that has a
+    // settings window. The caller connects clicked() and owns its enabled state.
+    QPushButton* addSettingsButton(const QString& accessibleName);
+
+    // Add a connection light directly right of the title.
+    ContainerStatusLight* addStatusLight();
 
     // Sync the pin button's pressed state.  The pin button is only
     // visible while the container is in floating mode (mirrors the
@@ -66,17 +117,26 @@ signals:
     void canvasDragEnded(const QPoint& globalPos);
 
 protected:
+    void paintEvent(QPaintEvent* ev) override;
+    void enterEvent(QEnterEvent* ev) override;
+    void leaveEvent(QEvent* ev) override;
     void mousePressEvent(QMouseEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
     void mouseReleaseEvent(QMouseEvent* ev) override;
 
 private:
+    void refreshTheme();
+    void refreshActionIcons();
+
     QLabel*      m_titleLabel{nullptr};
     QPushButton* m_pinBtn{nullptr};
     QPushButton* m_floatBtn{nullptr};
+    QPushButton* m_settingsBtn{nullptr};
+    ContainerStatusLight* m_statusLight{nullptr};
     QPushButton* m_closeBtn{nullptr};
     QPoint       m_pressPos;
     bool         m_pressed{false};
+    bool         m_hovered{false};
     bool         m_closeAllowed{true};   // false = explicitly disabled (sidebar)
     bool         m_isFloating{false};
     bool         m_onCanvas{false};

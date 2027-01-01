@@ -33,6 +33,8 @@ public:
     struct Options {
         SessionCommandGuard guard;
         bool guarded{false};
+        // Cancel before the next queued command can use a failed prerequisite.
+        bool cancelGuardOnFailure{false};
         std::function<bool()> permitsWrite;
         TxCoordinator::Operation operation;
         bool tx{false};

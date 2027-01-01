@@ -416,8 +416,7 @@ int main(int argc, char** argv)
         // visible even when the entry content would be identical.
         const QJsonObject afterFirstSave = bankDocument();
 
-        // Re-asserting the same values (what the dialog does via
-        // handleMemoryStatus after every successful write) must not dirty it.
+        // Replaying an unchanged memory entry must leave the bank clean.
         bank.record(0, entry);
         bank.flush();
         ok &= expect(bankDocument() == afterFirstSave,

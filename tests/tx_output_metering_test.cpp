@@ -27,6 +27,8 @@
 #include "models/TransmitModel.h"
 
 #include <QApplication>
+#include <QPair>
+#include <QVector>
 
 #include <cstdio>
 #include <memory>
@@ -168,9 +170,18 @@ static void appletCases()
         check(f.applet.txOutputMetered() && f.gaugesAsBuilt(),
               "applet HL2 ANT: both gauges unchanged (enabled, own label, name, description)");
 
+        QVector<QPair<bool, QString>> meteringSignals;
+        QObject::connect(&f.applet, &TxApplet::txOutputMeteringChanged, &f.applet,
+                         [&meteringSignals](bool metered, const QString& output) {
+                             meteringSignals.append({metered, output});
+                         });
         f.setTxAntenna(QStringLiteral("RF1"));
         check(!f.applet.txOutputMetered() && f.gaugesNotMeasuredOn(QStringLiteral("RF1")),
               "applet HL2 RF1: both gauges dimmed, labeled not measured, reason announced");
+        check(meteringSignals.size() == 1 && !meteringSignals.first().first
+                  && meteringSignals.first().second == QStringLiteral("RF1")
+                  && f.applet.unmeteredTxOutput() == QStringLiteral("RF1"),
+              "applet HL2 RF1: the change is signalled once, naming RF1");
 
         // Still draws what the meter sends: a reading on RF1 is not hidden.
         f.applet.setTransmitting(true);
@@ -182,6 +193,9 @@ static void appletCases()
         f.setTxAntenna(QStringLiteral("ANT"));
         check(f.applet.txOutputMetered() && f.gaugesAsBuilt(),
               "applet HL2 back to ANT: every text restored, gauges enabled");
+        check(meteringSignals.size() == 2 && meteringSignals.last().first
+                  && meteringSignals.last().second.isEmpty() && f.applet.unmeteredTxOutput().isEmpty(),
+              "applet HL2 back to ANT: metered again is signalled");
 
         f.setTxAntenna(QStringLiteral("RF1"));
         SliceDelta notTx;

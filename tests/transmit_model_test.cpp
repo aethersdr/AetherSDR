@@ -4,6 +4,7 @@
 #include "core/ClientQuindarTone.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QStringList>
 
@@ -172,6 +173,25 @@ int main(int argc, char** argv)
                      "intent:tune:on",
                  }),
                  "two-tone tune toggle starts two-tone when not tuning");
+
+    // The radio answers the tone mode with its whole state, tune=0 included.
+    const auto report = [&](bool on) { tx.applyChanges(td([on](TransmitDelta& d){ d.tune = on; })); };
+    report(false);
+    ok &= expect(tx.isTuning(), "a tune=0 sent before the radio answered TUNE does not end it");
+    report(true);
+    report(false);
+    ok &= expect(!tx.isTuning(), "once TUNE was answered, tune=0 ends it at once");
+    tx.startTwoToneTune();
+    report(false);
+    QElapsedTimer waited;
+    waited.start();
+    while (tx.isTuning() && waited.elapsed() < 5000) { QCoreApplication::processEvents(QEventLoop::AllEvents, 50); }
+    ok &= expect(!tx.isTuning() && waited.elapsed() >= 900, "a TUNE the radio never takes goes out after a second");
+    tx.startTwoToneTune();
+    tx.stopTune();
+    tx.startTune();
+    report(false);
+    ok &= expect(!tx.isTuning(), "a plain TUNE follows the radio at once, as before");
 
     commands.clear();
     tx.startTune();

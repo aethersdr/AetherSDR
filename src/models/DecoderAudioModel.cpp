@@ -51,6 +51,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Ax25: return "AX.25";
         case Consumer::NativeAsr: return "ASR";
         case Consumer::TuningIndicator: return "Tuning indicator";
+        case Consumer::Ft8: return "FT8";
         }
         return "Decoder";
     }
@@ -81,13 +82,14 @@ struct DecoderAudioModel::Impl {
         }
     }
 
-    PanadapterStream::DaxConsumer daxConsumer() const
+    DaxConsumer daxConsumer() const
     {
         switch (consumer) {
-        case Consumer::Cw: return PanadapterStream::DaxConsumer::CwDecoder;
-        case Consumer::Rtty: return PanadapterStream::DaxConsumer::RttyDecoder;
-        case Consumer::Ax25: return PanadapterStream::DaxConsumer::Ax25Decoder;
-        case Consumer::TuningIndicator: return PanadapterStream::DaxConsumer::TuningIndicator;
+        case Consumer::Cw: return DaxConsumer::CwDecoder;
+        case Consumer::Rtty: return DaxConsumer::RttyDecoder;
+        case Consumer::Ax25: return DaxConsumer::Ax25Decoder;
+        case Consumer::TuningIndicator: return DaxConsumer::TuningIndicator;
+        case Consumer::Ft8: return DaxConsumer::Ft8Decoder;
         case Consumer::NativeAsr: break; // Native-only consumers never acquire DAX.
         }
         Q_UNREACHABLE();
@@ -107,7 +109,7 @@ struct DecoderAudioModel::Impl {
     void releaseHold(int channel)
     {
         if (std::exchange(heldChannels[static_cast<std::size_t>(channel - 1)], false) && radio) {
-            radio->releaseDaxChannel(channel, daxConsumer());
+            radio->releaseDaxChannel(channel, daxConsumer(), owner);
         }
     }
 
@@ -238,7 +240,7 @@ struct DecoderAudioModel::Impl {
             // a nested rebind or destructor owns both channels and can release
             // either. Acquire first, then retire old holds below.
             heldChannels[static_cast<std::size_t>(wantedHold - 1)] = true;
-            acquired = radio->acquireDaxChannel(wantedHold, daxConsumer());
+            acquired = radio->acquireDaxChannel(wantedHold, daxConsumer(), owner);
             if (!guard || revision != bindingRevision) {
                 return;
             }
@@ -284,14 +286,13 @@ struct DecoderAudioModel::Impl {
                 }, Qt::DirectConnection);
         } else if (dax) {
             adapter.selectRoute(DecoderPcmAdapter::RouteLane::Dax, channel);
-            if (auto* stream = radio->panStream()) {
-                audioConnection = QObject::connect(stream, &PanadapterStream::daxPcmReady,
-                    owner, [box, channel](int incomingChannel, const PcmFrame& frame) {
-                        if (incomingChannel == channel
-                            && frame.stream().purpose == PcmPurpose::Auxiliary) {
+            if (auto* source = radio->daxReceive()) {
+                audioConnection = source->bindPcmQueue(owner,
+                    [box, channel](int incomingChannel, const PcmFrame& frame) {
+                        if (incomingChannel == channel && frame.stream().purpose == PcmPurpose::Auxiliary) {
                             enqueue(box, frame);
                         }
-                    }, Qt::DirectConnection);
+                    });
             }
         } else {
             const int id = slice->sliceId();

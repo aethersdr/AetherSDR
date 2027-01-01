@@ -4,6 +4,7 @@
 #include <QSet>
 
 #include <cmath>
+#include <optional>
 
 namespace AetherSDR::aetherd {
 
@@ -148,6 +149,7 @@ RadioCapabilities capabilitiesFrom(const QJsonObject& radioSession, const QStrin
     c.txPowerMaxWatts = 0.0;
     c.txSliceControl = std::nullopt;
     c.predistortionControl = std::nullopt;
+    c.transmitDriveCeiling = std::nullopt;
     c.hasFmRepeaterOffset = false;
     c.vfoWideRepeaterDuplex = std::nullopt;
     c.hasCwTune = false;
@@ -196,6 +198,7 @@ RadioCapabilities capabilitiesFrom(const QJsonObject& radioSession, const QStrin
     if (const QJsonObject audio = caps.value(QStringLiteral("receiveAudioControl")).toObject(); !audio.isEmpty()) {
         c.receiveAudioControl = ReceiveAudioControl{authorityFrom(audio.value(QStringLiteral("authority")))};
     }
+    c.sliceAudioControl = std::nullopt;
     const auto range = [&caps](const char* name) -> std::optional<ReceivePanRangeControl> {
         const QJsonObject record = caps.value(QLatin1String(name)).toObject();
         if (record.isEmpty()) { return std::nullopt; }

@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free: the Flex status ingress fence and its wire order, with real
@@ -48,7 +49,7 @@ public:
 };
 class SessionControlTestAccess {
 public:
-    static quint64 beginConnect(RadioModel& model) { return model.beginStatusSession(); }
+    static quint64 beginConnect(RadioModel& model) { return FlexStatusTestPeer::beginSession(model); }
     static void connectedAt(RadioModel& model, quint64 epoch) { model.m_connectedStatusEpoch = epoch; }
 };
 } // namespace AetherSDR
@@ -134,6 +135,88 @@ private slots:
         QCOMPARE(accepted.size(), 1);
     }
 
+    void replacingSessionStopsRemainingDeltas()
+    {
+        FlexBackend backend;
+        FlexStatusIngress* ingress = backend.statusIngress();
+        QSignalSpy suppression(ingress, &FlexStatusIngress::tuneOutputSuppressionObserved);
+        QSignalSpy accepted(ingress, &FlexStatusIngress::lineAccepted);
+        const quint64 epoch = ingress->beginSession();
+        connect(ingress, &FlexStatusIngress::txBandChanged, ingress, [ingress] {
+            ingress->beginSession();
+        });
+        ingress->deliverForTest(line("S0|interlock band 9 tx1_enabled=1 tune_tx_suppress=1"));
+        QVERIFY(ingress->epoch() != epoch);
+        QCOMPARE(suppression.size(), 0);
+        QVERIFY(!ingress->tuneOutputBandKnown(9));
+        QCOMPARE(accepted.size(), 0);
+    }
+
+    void replacingRouteStopsStreamOwnership()
+    {
+        RadioConnection lan;
+        FlexBackend backend;
+        FlexStatusIngress* ingress = backend.statusIngress();
+        QSignalSpy audio(ingress, &FlexStatusIngress::audioStreamChanged);
+        QSignalSpy dax(ingress, &FlexStatusIngress::daxTxStreamChanged);
+        QSignalSpy stream(ingress, &FlexStatusIngress::streamStatusObserved);
+        connect(ingress, &FlexStatusIngress::audioStreamChanged, ingress, [ingress, &lan] {
+            ingress->bind(&lan);
+        });
+        ingress->deliverForTest(line("S0|stream 0x84000001 type=dax_tx client_handle=0x00000071 tx=1"));
+        QCOMPARE(audio.size(), 1);
+        QCOMPARE(dax.size(), 0);
+        QCOMPARE(stream.size(), 0);
+        QVERIFY(!ingress->daxTxStream(0x84000001));
+    }
+
+    void startupSuppressesOnlyRoutineInfo()
+    {
+        TestSettingsProfile profile(QStringLiteral("flex-status-startup"));
+        QVERIFY(profile.isValid());
+        RadioModel model;
+        QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
+        QSignalSpy messages(&model, &RadioModel::radioMessageReceived);
+        FlexStatusTestPeer::line(model, QStringLiteral("H00000071"));
+        FlexStatusTestPeer::line(model, QStringLiteral("M10000001|Client connected from IP 192.0.2.1"));
+        QCOMPARE(messages.size(), 0);
+        FlexStatusTestPeer::line(model, QStringLiteral("M10000002|Ready"));
+        FlexStatusTestPeer::line(model, QStringLiteral("M11000003|Client disconnected from IP 192.0.2.2"));
+        FlexStatusTestPeer::line(model, QStringLiteral("M12000004|Radio error"));
+        FlexStatusTestPeer::line(model, QStringLiteral("M13000005|Radio fault"));
+        QCOMPARE(messages.size(), 4);
+        QCOMPARE(messages.at(0).at(0).toString(), QStringLiteral("Ready"));
+        QCOMPARE(messages.at(1).at(0).toString(), QStringLiteral("Client disconnected from IP 192.0.2.2"));
+        QCOMPARE(messages.at(0).at(1).value<MessageSeverity>(), MessageSeverity::Info);
+        QCOMPARE(messages.at(1).at(1).value<MessageSeverity>(), MessageSeverity::Warning);
+        QCOMPARE(messages.at(2).at(1).value<MessageSeverity>(), MessageSeverity::Error);
+        QCOMPARE(messages.at(3).at(1).value<MessageSeverity>(), MessageSeverity::Fatal);
+    }
+
+    void sliceWaveformReportsAreExclusive()
+    {
+        TestSettingsProfile profile(QStringLiteral("flex-status-waveform"));
+        QVERIFY(profile.isValid());
+        RadioModel model;
+        QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
+        QSignalSpy reports(&model.flexWaveformModel(), &FlexWaveformModel::genericStatusReceived);
+        QSignalSpy slices(model.backend(), &IRadioBackend::sliceObserved);
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|slice 0 waveform_status snr=6.5 slice=99"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|slice 2 waveform_status=active snr=7.0"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|slice -1 waveform_status snr=2"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|slice 99999999999 waveform_status=bad"));
+        QCOMPARE(reports.size(), 2);
+        QCOMPARE(slices.size(), 0);
+        using Fields = QMap<QString, QString>;
+        const Fields first = reports.at(0).at(0).value<Fields>();
+        const Fields second = reports.at(1).at(0).value<Fields>();
+        QCOMPARE(first.value(QStringLiteral("slice")), QStringLiteral("0"));
+        QCOMPARE(first.value(QStringLiteral("snr")), QStringLiteral("6.5"));
+        QCOMPARE(second.value(QStringLiteral("slice")), QStringLiteral("2"));
+        QCOMPARE(second.value(QStringLiteral("waveform_status")), QStringLiteral("active"));
+        QCOMPARE(second.value(QStringLiteral("snr")), QStringLiteral("7.0"));
+    }
+
     // A typed profile line is decoded once, flags included; an untyped one
     // carries only flags.
     void oneProfileDeltaPerLine()
@@ -197,12 +280,12 @@ private slots:
         QCOMPARE(ntp.size(), 1);
     }
 
-    // With value decoding off (SimBackend) a line reaches only lineAccepted:
+    // With value decoding off for replay a line reaches only lineAccepted:
     // no deltas, no DAX TX state.
     void valueDecodingCanBeOff()
     {
         FlexStatusIngress ingress;
-        ingress.setDecodeValues(false);
+        ingress.setDecodeValuesForTest(false);
         QSignalSpy transmit(&ingress, &FlexStatusIngress::transmitChanged);
         QSignalSpy dax(&ingress, &FlexStatusIngress::daxTxStreamChanged);
         QSignalSpy accepted(&ingress, &FlexStatusIngress::lineAccepted);
@@ -221,7 +304,7 @@ private slots:
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("sim")));
-        model.handleLineForTest(QStringLiteral("S0|memory 3 name=Repeater freq=146.940000"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|memory 3 name=Repeater freq=146.940000"));
         QVERIFY(model.memories().contains(3));
         QCOMPARE(model.memories().value(3).name, QStringLiteral("Repeater"));
     }
@@ -235,40 +318,68 @@ private slots:
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
-        model.enableDaxIqRegistry();
-        model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|stream 0x20000001 type=dax_iq daxiq_channel=1 daxiq_rate=96000 pan=0x40000000 client_handle=0x00000000 ip=10.0.0.5"));
         QVERIFY(model.daxIqModel().stream(1).exists);
         QCOMPARE(model.daxIqModel().stream(1).streamId, quint32(0x20000001));
         QCOMPARE(model.daxIqModel().stream(1).sampleRate, 96000);
         QCOMPARE(model.daxIqModel().stream(1).panId, QStringLiteral("0x40000000"));
-        model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|stream 0x20000002 type=dax_iq daxiq_channel=2 client_handle=0x0000AB12"));
         QVERIFY(!model.daxIqModel().stream(2).exists);
-        model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|stream 0x20000003 type=dax_iq daxiq_channel=3 client_handle=0x00000000 ip=0.0.0.0"));
         QVERIFY(!model.daxIqModel().stream(3).exists);
-        // An owner that does not parse counts as no owner, as before.
-        model.handleLineForTest(QStringLiteral(
+        // Malformed ownership cannot be treated as a legacy omission.
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|stream 0x20000004 type=dax_iq daxiq_channel=4 client_handle=0xZZ ip=10.0.0.5"));
+        QVERIFY(!model.daxIqModel().stream(4).exists);
+        FlexStatusTestPeer::line(model, QStringLiteral(
+            "S0|stream 0x20000004 type=dax_iq daxiq_channel=4 client_handle=0x0"));
         QVERIFY(model.daxIqModel().stream(4).exists);
-        model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 removed"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x20000001 removed"));
         QVERIFY(!model.daxIqModel().stream(1).exists);
         // FlexLib reads in_use=0 as removal (Radio.cs:3643).
-        model.handleLineForTest(QStringLiteral("S0|stream 0x20000004 in_use=0"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x20000004 in_use=0"));
         QVERIFY(!model.daxIqModel().stream(4).exists);
     }
 
-    // Until the desktop enables it, an IQ stream reaches neither DaxIqModel
-    // nor PipeWire (headless, tests).
-    void iqRegistryIsOffByDefault()
+    void refusedIqDoesNotAdoptTheNextStream()
+    {
+        DaxIqModel iq;
+        iq.setSampleRateProvider([] { return QList<int>{48000, 96000}; });
+        iq.setSampleRate(1, 96000);
+        QVERIFY(!iq.createStream(1));
+        QVERIFY(!iq.createPending(1));
+        QSignalSpy commands(&iq, &DaxIqModel::controlRequested);
+        AudioStreamDelta status;
+        status.kind = AudioStreamKind::Iq;
+        status.streamId = 0x20000001;
+        status.channel = 1;
+        status.iqRate = 48000;
+        iq.applyStreamDelta(status);
+        QVERIFY(iq.stream(1).exists);
+        QVERIFY(!iq.stream(1).rateSettling);
+        QVERIFY(commands.isEmpty());
+    }
+
+    void passiveIqDoesNotRequestRateOrOutputs()
     {
         TestSettingsProfile profile(QStringLiteral("flex-status-ingress-iq-off"));
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
-        model.handleLineForTest(QStringLiteral("S0|stream 0x20000001 type=dax_iq daxiq_channel=1"));
+        QSignalSpy commands(&model.daxIqModel(), &DaxIqModel::controlRequested);
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x20000001 type=dax_iq daxiq_channel=1 daxiq_rate=96000"));
+        QVERIFY(model.daxIqModel().stream(1).exists);
+        QCOMPARE(model.daxIqModel().stream(1).sampleRate, 96000);
+        QVERIFY(!model.daxIqModel().stream(1).rateSettling);
+        QVERIFY(!model.daxIqModel().outputsEnabled());
+        QVERIFY(commands.isEmpty());
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x20000001 client_handle=0x1234"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x20000001 type=dax_iq daxiq_channel=1"));
         QVERIFY(!model.daxIqModel().stream(1).exists);
+        QVERIFY(commands.isEmpty());
     }
 
     // A radio status line's pll_done reaches the setup dialog typed, read as
@@ -281,11 +392,11 @@ private slots:
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
         QSignalSpy calibration(&model, &RadioModel::frequencyCalibrationReported);
-        model.handleLineForTest(QStringLiteral("S0|radio pll_done=0"));
-        model.handleLineForTest(QStringLiteral("S0|radio pll_done=x"));
-        model.handleLineForTest(QStringLiteral("S0|radio pll_done=256"));
-        model.handleLineForTest(QStringLiteral("S0|radio pll_done=1 freq_error_ppb=-23"));
-        model.handleLineForTest(QStringLiteral("S0|radio pll_done=2"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|radio pll_done=0"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|radio pll_done=x"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|radio pll_done=256"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|radio pll_done=1 freq_error_ppb=-23"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|radio pll_done=2"));
         QCOMPARE(calibration.size(), 3);
         QCOMPARE(calibration.at(0), QList<QVariant>({false, QString()}));
         QCOMPARE(calibration.at(1), QList<QVariant>({true, QStringLiteral("-23")}));
@@ -301,9 +412,9 @@ private slots:
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
         QSignalSpy updates(&model, &RadioModel::firmwareUpdateReported);
-        model.handleLineForTest(QStringLiteral("S0|file update transfer=0.42"));
-        model.handleLineForTest(QStringLiteral("S0|file update failed=2 transfer=1.5"));
-        model.handleLineForTest(QStringLiteral("S0|file update failed=1 reason=bad_image"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|file update transfer=0.42"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|file update failed=2 transfer=1.5"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|file update failed=1 reason=bad_image"));
         QCOMPARE(updates.size(), 3);
         const auto at = [&updates](int i) { return updates.at(i).at(0).value<FirmwareUpdateStatus>(); };
         QVERIFY(!at(0).failed && at(0).transfer && qFuzzyCompare(*at(0).transfer, 0.42));
@@ -321,14 +432,19 @@ private slots:
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
         QSignalSpy bands(&model, &RadioModel::txBandSettingsChanged);
-        model.handleLineForTest(QStringLiteral("S0|transmit band 9 band_name=20 rfpower=80"));
+        QSignalSpy tune(&model, &RadioModel::tuneOutputControlChanged);
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|transmit band 9 band_name=20 rfpower=80"));
         QCOMPARE(bands.size(), 1);
         QCOMPARE(model.txBandSettings().value(9).rfPower, 80);
-        model.handleLineForTest(QStringLiteral("S0|interlock band 9 tx1_enabled=1"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|interlock band 9 tx1_enabled=1"));
         QCOMPARE(bands.size(), 2);
-        model.handleLineForTest(QStringLiteral("S0|transmit rfpower=50"));
-        model.handleLineForTest(QStringLiteral("S0|transmit band x rfpower=1"));
-        QCOMPARE(bands.size(), 2);
+        QCOMPARE(tune.size(), 1);
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|interlock band 9 tune_tx_suppress=1"));
+        QCOMPARE(tune.size(), 2);
+        QVERIFY(!model.tuneOutputControl(9).haveValue);
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|transmit rfpower=50"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|transmit band x rfpower=1"));
+        QCOMPARE(bands.size(), 3);
     }
 
     // Stream status reaches the model's stream rules typed through the
@@ -343,10 +459,10 @@ private slots:
             return model.troubleshootingSnapshot()[QStringLiteral("radio")].toObject()
                 [QStringLiteral("remote_audio_rx")].toObject();
         };
-        model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|stream 0x04000010 type=remote_audio_rx client_handle=0x00000000 compression=none"));
         QVERIFY(remoteAudio()[QStringLiteral("stream_id_known")].toBool());
-        model.handleLineForTest(QStringLiteral("S0|stream 0x04000010 removed"));
+        FlexStatusTestPeer::line(model, QStringLiteral("S0|stream 0x04000010 removed"));
         QVERIFY(!remoteAudio()[QStringLiteral("stream_id_known")].toBool());
     }
 
@@ -360,7 +476,7 @@ private slots:
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
         QSignalSpy owner(&model, &RadioModel::txOwnerChanged);
         QSignalSpy transmitting(&model, &RadioModel::radioTransmittingChanged);
-        model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(model, QStringLiteral(
             "S0|interlock tx_client_handle=0x0000AB12 state=TRANSMITTING source=MIC tx1_delay=25"));
         QCOMPARE(owner.size(), 1);
         QCOMPARE(owner.at(0).at(0).toBool(), true);
@@ -377,9 +493,10 @@ private slots:
         RadioConnection* connection = backend.connection();
         RadioConnectionSessionTestAccess::installNoDialSocket(*connection);
         QStringList order;
-        connect(backend.statusIngress(), &FlexStatusIngress::lineAccepted, this, [&order](const ParsedMessage& m) {
-            order << (m.type == MessageType::Handle ? QStringLiteral("H") : m.object);
-        });
+        connect(&backend, &FlexBackend::clientHandleReceived, this, [&order] { order << QStringLiteral("H"); });
+        connect(&backend, &FlexBackend::radioMessageReceived, this,
+                [&order](const QString& text, MessageSeverity) { order << text; });
+        connect(&backend, &IRadioBackend::radioStatusObserved, this, [&order] { order << QStringLiteral("radio"); });
         connect(&backend, &IRadioBackend::connected, this, [&order] { order << QStringLiteral("connected"); });
         RadioConnectRequest request;
         request.host = QStringLiteral("192.0.2.1");
@@ -387,11 +504,45 @@ private slots:
         backend.connectRadio(request); // admits the session; NoDialSocket never opens a transport
         QMetaObject::invokeMethod(connection, [connection] {
             emit connection->lineReceived(line("H00000071"), connection->lineEpoch());
+            emit connection->lineReceived(line("M10000001|Notice"), connection->lineEpoch());
             emit connection->connected();
             emit connection->lineReceived(line("S0|radio callsign=KK7GWY"), connection->lineEpoch());
         }, Qt::BlockingQueuedConnection);
-        QTRY_COMPARE(order.size(), 3);
-        QCOMPARE(order, QStringList({QStringLiteral("H"), QStringLiteral("connected"), QStringLiteral("radio")}));
+        QTRY_COMPARE(order.size(), 4);
+        QCOMPARE(order, QStringList({QStringLiteral("H"), QStringLiteral("Notice"),
+                                     QStringLiteral("connected"), QStringLiteral("radio")}));
+    }
+
+    void smartLinkTypedReportsRefuseRetiredNotices()
+    {
+        WanConnection wan;
+        FlexBackend backend;
+        FlexStatusIngress* ingress = backend.statusIngress();
+        QStringList order;
+        connect(&backend, &FlexBackend::clientHandleReceived, this, [&order] { order << QStringLiteral("H"); });
+        connect(&backend, &FlexBackend::radioMessageReceived, this,
+                [&order](const QString& text, MessageSeverity) { order << text; });
+        connect(&backend, &FlexBackend::waveformStatusObserved, this, [&order](const WaveformStatusDelta& report) {
+            order << report.report.value(QStringLiteral("slice"));
+        });
+        connect(&backend, &FlexBackend::tuneOutputAvailabilityChanged, this,
+                [&order] { order << QStringLiteral("partial"); });
+        connect(&backend, &IRadioBackend::tuneOutputSuppressionObserved, this, [&order](int id, bool suppressed) {
+            if (suppressed) { order << QString::number(id); }
+        });
+        const quint64 first = ingress->bindLive(&wan);
+        emit wan.lineReceived(line("H00000011"), first);
+        emit wan.lineReceived(line("M10000001|Retired"), first);
+        ingress->retire(first);
+        const quint64 live = ingress->bindLive(&wan);
+        emit wan.lineReceived(line("H00000012"), live);
+        emit wan.lineReceived(line("M10000001|New session"), live);
+        emit wan.lineReceived(line("S0|slice 3 waveform_status snr=4"), live);
+        emit wan.lineReceived(line("S0|interlock band 9 tx1_enabled=1"), live);
+        emit wan.lineReceived(line("S0|interlock band 9 tune_tx_suppress=1"), live);
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(order, QStringList({QStringLiteral("H"), QStringLiteral("New session"), QStringLiteral("3"),
+                                     QStringLiteral("partial"), QStringLiteral("9")}));
     }
 
     // On SmartLink the lifecycle takes the same queued hop as the lines, so a
@@ -420,10 +571,11 @@ private slots:
         FlexStatusIngress ingress;
         ingress.bindLive(&wan);
         QStringList order;
-        connect(&ingress, &FlexStatusIngress::lineAccepted, &ingress,
-                [&order](const ParsedMessage& msg) {
-                    order << (msg.type == MessageType::Response ? QStringLiteral("reply line") : msg.object);
-                });
+        connect(&ingress, &FlexStatusIngress::transmitChanged, &ingress,
+                [&order] { order << QStringLiteral("transmit"); });
+        connect(&ingress, &FlexStatusIngress::lineAccepted, &ingress, [&order](const ParsedMessage& msg) {
+            if (msg.type == MessageType::Response) { order << QStringLiteral("reply line"); }
+        });
         WanConnectionTestAccess::expect(wan, 3, [&order] { order << QStringLiteral("reply"); });
         WanConnectionTestAccess::feed(wan, QStringLiteral("S0|transmit rfpower=5"));
         WanConnectionTestAccess::feed(wan, QStringLiteral("R3|0|"));

@@ -1,5 +1,5 @@
 #include "FlexWanSessionTestSupport.h"
-// Production lifecycle with the built-in synthetic transport. No OS socket is
+// Production lifecycle with injected in-memory transport events. No OS socket is
 // connected or bound, no discovery runs, and no radio/firmware peer is emulated.
 #include "TestSettingsProfile.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -89,6 +89,38 @@ public:
     private:
         std::atomic<int>& m_attempts;
     };
+    static void installHandshake(FlexBackend& backend)
+    {
+        RadioConnection* wire = backend.connection();
+        QMetaObject::invokeMethod(wire, [wire] {
+            wire->m_connectForTest = [wire](const RadioInfo& info) {
+                wire->m_testTransport = info.bindSettings.mode != RadioBindMode::Explicit;
+                // The explicit-source failure cases exercise production validation
+                // with NoDialSocket installed. All other attempts stay in memory.
+                if (info.bindSettings.mode == RadioBindMode::Explicit) { return false; }
+                wire->resetSessionState();
+                wire->m_socket->disconnect(wire);
+                wire->m_socket->deleteLater();
+                wire->m_socket = new CleanupMemorySocket(wire);
+                QObject::connect(wire->m_socket, &QTcpSocket::disconnected,
+                                 wire, &RadioConnection::onSocketDisconnected);
+                wire->m_commandSinkForTest = [wire](quint32 seq, const QString&) {
+                    const quint64 generation = wire->commandSessionGeneration();
+                    QMetaObject::invokeMethod(wire, [wire, generation, seq] {
+                        if (wire->commandSessionGeneration() == generation) {
+                            emit wire->commandResponse(seq, 0, {});
+                        }
+                    }, Qt::QueuedConnection);
+                };
+                wire->setState(ConnectionState::Connecting);
+                emit wire->versionReceived(QStringLiteral("1.4.0.0"));
+                wire->m_handle = 0xDE300001u;
+                wire->setState(ConnectionState::Connected);
+                emit wire->connected();
+                return true;
+            };
+        }, Qt::BlockingQueuedConnection);
+    }
     static void installNoDialSocket(RadioConnection& wire, std::atomic<int>& attempts)
     {
         QMetaObject::invokeMethod(&wire, [&wire, &attempts] {
@@ -101,9 +133,11 @@ public:
                                   std::function<void(quint32)> reply = {},
                                   std::shared_ptr<CleanupGate> gate = {})
     {
-        wire.m_socket->deleteLater(); // unbound wrapper, on its owner thread
+        // The previous in-memory socket may still be connected. A late
+        // disconnect from its destructor must not retire the new transport.
+        wire.m_socket->disconnect(&wire);
+        wire.m_socket->deleteLater();
         wire.m_socket = new CleanupMemorySocket(&wire, std::move(gate));
-        wire.m_syntheticDemo = false;
         QObject::connect(wire.m_socket, &QTcpSocket::disconnected,
                          &wire, &RadioConnection::onSocketDisconnected);
         wire.m_commandSinkForTest = [&wire, &commands, &sequences, reply](quint32 sequence, const QString& command) {
@@ -131,10 +165,10 @@ public:
 
 
 namespace {
-RadioConnectRequest demoRequest()
+RadioConnectRequest memoryRequest()
 {
     RadioConnectRequest request;
-    request.serial = SimBackend::demoSerial();
+    request.serial = QStringLiteral("TEST-LAN");
     request.host = QStringLiteral("127.0.0.1");
     request.port = 4992;
     return request;
@@ -152,6 +186,18 @@ RadioInfo demoInfo()
     info.serial = SimBackend::demoSerial();
     info.family = SimBackend::familyName();
     info.model = SimBackend::demoModelName();
+    info.address = QHostAddress::LocalHost;
+    info.port = 4992;
+    return info;
+}
+
+RadioInfo memoryInfo(RadioModel& model)
+{
+    RadioConnectionSessionTestAccess::installHandshake(*static_cast<FlexBackend*>(model.backend()));
+    RadioInfo info;
+    info.family = QStringLiteral("flex");
+    info.serial = memoryRequest().serial;
+    info.model = QStringLiteral("FLEX-6700");
     info.address = QHostAddress::LocalHost;
     info.port = 4992;
     return info;
@@ -214,8 +260,7 @@ private slots:
         QList<quint32> sequences;
         const auto gate = std::make_shared<CleanupGate>();
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex");
+        RadioInfo selected = memoryInfo(model);
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         RadioConnection* wire = static_cast<FlexBackend*>(model.backend())->connection();
@@ -239,6 +284,7 @@ private slots:
     void handshakeAndIdempotence()
     {
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         QSignalSpy starting(&backend, &IRadioBackend::connectionSessionStarting);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
@@ -251,14 +297,14 @@ private slots:
             QVERIFY(backend.connectionSession());
             QVERIFY(backend.connectionSession()->clientHandle != 0);
         });
-        backend.connectRadio(demoRequest());
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
+        backend.connectRadio(memoryRequest());
         QCOMPARE(starting.size(), 1);
         QTRY_COMPARE(connected.size(), 1);
         QCOMPARE(order, QStringList({"starting", "version", "connected"}));
         const ConnectionSession first = *backend.connectionSession();
         QCOMPARE(first.epoch, starting.first().first().toULongLong());
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QCOMPARE(starting.size(), 1);
         QVERIFY(backend.startReceiveTransport().ready); // synthetic UDP stays idle
         backend.disconnectRadio();
@@ -269,10 +315,31 @@ private slots:
         backend.disconnectRadio();
         drain(backend.connection());
         QCOMPARE(ended.size(), 1);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 2);
         QVERIFY(backend.connectionSession()->epoch != first.epoch);
         QCOMPARE(first.epoch, starting.first().first().toULongLong()); // immutable copy
+    }
+
+    void speakerPlayoutFollowsSession()
+    {
+        RadioModel model;
+        model.connectToRadio(memoryInfo(model));
+        QTRY_VERIFY(model.backend()->connectionSession().has_value());
+        const auto lan = model.backend()->capabilities().receiveAudioPlayout;
+        QVERIFY(lan.has_value());
+        QCOMPARE(lan->prefillMs, 90);
+        QCOMPARE(lan->bufferCapMs, 0);
+        FlexWanSessionTestAccess::connect(model);
+        QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
+        FlexWanSessionTestAccess::connected(model, true);
+        const auto wan = model.backend()->capabilities().receiveAudioPlayout;
+        QVERIFY(wan.has_value());
+        QCOMPARE(wan->prefillMs, 90);
+        QCOMPARE(wan->bufferCapMs, 0);
+        FlexWanSessionTestAccess::connected(model, false);
+        QVERIFY(!model.backend()->capabilities().receiveAudioPlayout);
+        FlexWanSessionTestAccess::finish(model);
     }
 
     void reconnectWaitsForEntireCleanup_data()
@@ -289,9 +356,10 @@ private slots:
         QList<quint32> sequences;
         const auto gate = std::make_shared<CleanupGate>();
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 1);
         const quint64 firstEpoch = backend.connectionSession()->epoch;
         RadioConnection* wire = backend.connection();
@@ -301,10 +369,10 @@ private slots:
         const RadioDisconnectRequest deferred{0, RadioDisconnectRequest::Completion::Deferred};
         backend.disconnectRadio(deferred);
         QTRY_VERIFY(gate->entered);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         if (cancelPending) {
             backend.disconnectRadio(deferred);
-            backend.connectRadio(demoRequest());
+            backend.connectRadio(memoryRequest());
         }
         // This executes INSIDE the old close's nested event loop. A plain
         // worker-queue ordering fence would already have admitted the new dial.
@@ -338,8 +406,9 @@ private slots:
         QList<quint32> sequences;
         const auto gate = std::make_shared<CleanupGate>();
         auto backend = std::make_unique<FlexBackend>();
+        RadioConnectionSessionTestAccess::installHandshake(*backend);
         QSignalSpy connected(backend.get(), &IRadioBackend::connected);
-        backend->connectRadio(demoRequest());
+        backend->connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 1);
         RadioConnection* wire = backend->connection();
         QMetaObject::invokeMethod(wire, [&] {
@@ -347,7 +416,7 @@ private slots:
         }, Qt::BlockingQueuedConnection);
         backend->disconnectRadio({0, RadioDisconnectRequest::Completion::Deferred});
         QTRY_VERIFY(gate->entered);
-        if (path == 1) { backend->connectRadio(demoRequest()); }
+        if (path == 1) { backend->connectRadio(memoryRequest()); }
         QMetaObject::invokeMethod(wire, [wire, gate] {
             QTimer::singleShot(25, wire, [gate] { gate->released = true; });
         }, Qt::BlockingQueuedConnection);
@@ -359,7 +428,7 @@ private slots:
             drain(wire);
             QVERIFY(!backend->isConnected());
             QVERIFY(!backend->connectionSession());
-            backend->connectRadio(demoRequest());
+            backend->connectRadio(memoryRequest());
             QTRY_COMPARE(connected.size(), 2);
         }
     }
@@ -369,9 +438,10 @@ private slots:
         QStringList commands;
         QList<quint32> sequences;
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         quint32 nextSequence = 700;
         backend.setIndependentTxSequenceProviderForTest([&] { return nextSequence++; });
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_VERIFY(backend.connectionSession().has_value());
         RadioConnection* wire = backend.connection();
         QMetaObject::invokeMethod(wire, [&] {
@@ -399,7 +469,8 @@ private slots:
         std::atomic<bool> acknowledged{false};
         std::atomic<bool> closedBeforeReply{false};
         auto backend = std::make_unique<FlexBackend>();
-        backend->connectRadio(demoRequest());
+        RadioConnectionSessionTestAccess::installHandshake(*backend);
+        backend->connectRadio(memoryRequest());
         QTRY_VERIFY(backend->connectionSession().has_value());
         RadioConnection* wire = backend->connection();
         QMetaObject::invokeMethod(wire, [&] {
@@ -464,11 +535,12 @@ private slots:
     void endpointSnapshotDoesNotBorrowMutableWorkerState()
     {
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         RadioConnection* wire = backend.connection();
         QMetaObject::invokeMethod(wire, [&] {
             RadioConnectionSessionTestAccess::endpoints(*wire, QHostAddress(QStringLiteral("192.0.2.2")));
         }, Qt::BlockingQueuedConnection);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_VERIFY(backend.connectionSession().has_value());
         const ConnectionSession state = *backend.connectionSession();
         QCOMPARE(state.localAddress, QHostAddress(QStringLiteral("192.0.2.2")));
@@ -485,12 +557,13 @@ private slots:
     void abandonedEventsCannotEndReplacement()
     {
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         QSignalSpy pings(&backend, &IRadioBackend::connectionPingMeasured);
         QSignalSpy starting(&backend, &IRadioBackend::connectionSessionStarting);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy errors(&backend, &IRadioBackend::connectionError);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 1);
         RadioConnection* wire = backend.connection();
         // Producer-side emissions are definitely queued before cancellation;
@@ -503,7 +576,7 @@ private slots:
             emit wire->versionReceived(QStringLiteral("retired version"));
         }, Qt::BlockingQueuedConnection);
         backend.disconnectRadio();
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 2);
         drain(wire);
         QVERIFY(backend.isConnected());
@@ -535,14 +608,14 @@ private slots:
     // channel ownership table before disconnected() reaches any consumer.
     void sessionEndForgetsDaxChannels()
     {
-        const auto check = [](IRadioBackend& backend, PanadapterStream* stream) {
+        const auto check = [](IRadioBackend& backend, PanadapterStream* stream, RadioConnectRequest request) {
             QSignalSpy connected(&backend, &IRadioBackend::connected);
             bool emptyAtDisconnect = false;
             QObject::connect(&backend, &IRadioBackend::disconnected, &backend,
                              [stream, &emptyAtDisconnect] {
                 emptyAtDisconnect = stream->daxChannelSnapshot().isEmpty();
             });
-            backend.connectRadio(demoRequest());
+            backend.connectRadio(request);
             QTRY_COMPARE(connected.size(), 1);
             stream->acquireDaxChannel(1, PanadapterStream::DaxConsumer::Tci);
             QCOMPARE(stream->daxChannelSnapshot().size(), 1);
@@ -553,28 +626,32 @@ private slots:
         };
         {
             FlexBackend backend;
-            check(backend, backend.panStream());
+            RadioConnectionSessionTestAccess::installHandshake(backend);
+            check(backend, backend.panStream(), memoryRequest());
         }
         {
             SimBackend backend;
-            check(backend, backend.panStream());
+            RadioConnectRequest request;
+            request.serial = SimBackend::demoSerial();
+            check(backend, backend.panStream(), request);
         }
     }
 
     void cancelBeforeHandshake()
     {
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
         for (int i = 0; i < 8; ++i) {
-            backend.connectRadio(demoRequest());
+            backend.connectRadio(memoryRequest());
             backend.disconnectRadio();
             drain(backend.connection());
             QVERIFY(!backend.isConnected());
         }
         QCOMPARE(connected.size(), 0);
         QCOMPARE(ended.size(), 8);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_COMPARE(connected.size(), 1);
     }
 
@@ -582,6 +659,7 @@ private slots:
     {
         std::atomic<int> dialAttempts{0};
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         RadioConnectionSessionTestAccess::installNoDialSocket(*backend.connection(), dialAttempts);
         QSignalSpy errors(&backend, &IRadioBackend::connectionError);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
@@ -597,7 +675,7 @@ private slots:
         QVERIFY(!backend.connectionSession());
         backend.disconnectRadio();
         QCOMPARE(ended.size(), 1);
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         QTRY_VERIFY(backend.connectionSession().has_value());
     }
 
@@ -612,8 +690,7 @@ private slots:
     {
         QFETCH(bool, replaceEndpoint);
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex");
+        RadioInfo selected = memoryInfo(model);
         QSignalSpy starting(model.backend(), &IRadioBackend::connectionSessionStarting);
         QSignalSpy ended(model.backend(), &IRadioBackend::disconnected);
         model.connectToRadio(selected);
@@ -653,8 +730,7 @@ private slots:
     {
         QFETCH(bool, transportEnded);
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex"); // exercise the LAN owner with its synthetic wire
+        RadioInfo selected = memoryInfo(model); // exercise the LAN owner with its synthetic wire
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         RadioConnection* wire = static_cast<FlexBackend*>(model.backend())->connection();
@@ -673,6 +749,26 @@ private slots:
         model.disconnectFromRadio();
     }
 
+    void reservedDemoIdentityFailsWithoutDialing()
+    {
+        std::atomic<int> attempts{0};
+        RadioModel model;
+        auto* backend = dynamic_cast<FlexBackend*>(model.backend());
+        QVERIFY(backend);
+        RadioConnectionSessionTestAccess::installNoDialSocket(*backend->connection(), attempts);
+        QSignalSpy errors(&model, &RadioModel::connectionError);
+        RadioInfo selected = demoInfo();
+        selected.family = QStringLiteral("flex");
+        model.connectToRadio(selected);
+        QTRY_COMPARE(errors.size(), 1);
+        QCOMPARE(attempts.load(), 0);
+        QVERIFY(!model.isConnected());
+        QVERIFY(!model.backend()->connectionSession());
+        model.connectToRadio(demoInfo());
+        QTRY_VERIFY(model.isConnected());
+        model.disconnectFromRadio();
+    }
+
     void errorObserverCanReplaceThePendingAttempt()
     {
         std::atomic<int> dialAttempts{0};
@@ -684,8 +780,7 @@ private slots:
         connect(&model, &RadioModel::connectionError, this, [&](const QString&) {
             if (replaced) { return; }
             replaced = true;
-            RadioInfo selected = demoInfo();
-            selected.family = QStringLiteral("flex");
+            RadioInfo selected = memoryInfo(model);
             model.connectToRadio(selected);
         });
         RadioInfo invalid;
@@ -706,8 +801,7 @@ private slots:
     void disconnectObserverCanSelectWan()
     {
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex");
+        RadioInfo selected = memoryInfo(model);
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         bool selectedWan = false;
@@ -726,11 +820,12 @@ private slots:
     void cancellationFromStartingSignal()
     {
         FlexBackend backend;
+        RadioConnectionSessionTestAccess::installHandshake(backend);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy ended(&backend, &IRadioBackend::disconnected);
         connect(&backend, &IRadioBackend::connectionSessionStarting, this,
                 [&] { backend.disconnectRadio(); });
-        backend.connectRadio(demoRequest());
+        backend.connectRadio(memoryRequest());
         drain(backend.connection());
         QCOMPARE(ended.size(), 1);
         QCOMPARE(connected.size(), 0);
@@ -778,7 +873,7 @@ private slots:
         QTRY_VERIFY(model.slice(0) != nullptr);
         QCOMPARE(changes.size(), 1);
         model.connectToRadio(info);
-        drain(static_cast<SimBackend*>(model.backend())->connection());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         QCOMPARE(changes.size(), 1);
         model.disconnectFromRadio();
         QVERIFY(!model.isConnected());
@@ -793,8 +888,7 @@ private slots:
     void replacementAtSameAddressRefreshesDeclaredCapacity()
     {
         RadioModel model;
-        RadioInfo selected = demoInfo();
-        selected.family = QStringLiteral("flex");
+        RadioInfo selected = memoryInfo(model);
         selected.maxSlices = 8;
         selected.maxPanadapters = 8;
         model.connectToRadio(selected);

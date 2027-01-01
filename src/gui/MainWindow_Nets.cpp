@@ -143,7 +143,7 @@ void MainWindow::tuneToNet(const NetEntry& entry)
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
             const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
             const auto admissibility = XvtrPolicy::evaluateBandTune(
-                m_radioModel.usesFlexCommandPlane(), targetBand, freqMhz,
+                backendCaps.radioBandStack.has_value(), targetBand, freqMhz,
                 backendCaps.tuningMinHz, backendCaps.tuningMaxHz, xvtrs,
                 m_radioModel.capabilities());
             if (!admissibility.supported) {

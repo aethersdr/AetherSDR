@@ -7,7 +7,9 @@
 #include "models/FlexWaveformModel.h"
 
 #include <QCoreApplication>
+#include <QMap>
 #include <QSignalSpy>
+#include <QString>
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,11 +45,37 @@ QMap<QString, QString> makeKvs(std::initializer_list<std::pair<QString, QString>
     return kvs;
 }
 
+void testSliceReportLimits()
+{
+    using AetherSDR::flexSliceWaveformStatus;
+    const QString object = QStringLiteral("slice 0 waveform_status");
+    const QString padded = QStringLiteral("slice") + QString(58, u' ') + u'0';
+    const QMap<QString, QString> marker{{QStringLiteral("waveform_status"), QStringLiteral("active")}};
+    report("slice report object accepts 64 characters and rejects 65",
+           flexSliceWaveformStatus(padded, marker)
+               && !flexSliceWaveformStatus(padded + u'0', marker));
+
+    QMap<QString, QString> fields;
+    for (int i = 0; i < 256; ++i) {
+        fields.insert(QString::number(i), QStringLiteral("x"));
+    }
+    report("slice report accepts 256 fields", flexSliceWaveformStatus(object, fields).has_value());
+    fields.insert(QStringLiteral("extra"), QStringLiteral("x"));
+    report("slice report rejects 257 fields", !flexSliceWaveformStatus(object, fields));
+
+    fields = {{QStringLiteral("a"), QString(65535, u'x')}};
+    report("slice report accepts 65536 key and value characters",
+           flexSliceWaveformStatus(object, fields).has_value());
+    fields.first().append(u'x');
+    report("slice report counts the key as well as its value", !flexSliceWaveformStatus(object, fields));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    testSliceReportLimits();
 
     // ── installed_list — two entries with DEL separator ────────────────────
     {

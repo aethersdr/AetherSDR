@@ -98,6 +98,9 @@ public:
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     QString sendCwText(const QString& text, const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
+    ReceiveDispatch requestCwTextControl(const CwTextRequest& request,
+        const TxCoordinator::Command& command, const RadioControlFence& current,
+        const CwTextCompletion& completion = {}) override;
     void abortCwText(const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setCwSpeed(int wpm) override;
     void setCwPitch(int hz) override;
@@ -199,6 +202,14 @@ private:
     QString currentNeutralMode() const;
     static std::string filterMode(CivMode mode, bool data);
     QString currentLadderMode() const;
+    struct FilterCapabilitiesKey {
+        std::string ladder;
+        int preset;
+        int widthHz;
+        bool operator==(const FilterCapabilitiesKey&) const = default;
+    };
+    FilterCapabilitiesKey filterCapabilitiesKey() const;
+    std::optional<FilterCapabilitiesKey> m_publishedFilterKey;
     void requestPassbandState();
 
     [[nodiscard]] std::pair<int, int> currentPassbandHz() const;
@@ -265,6 +276,7 @@ private:
     void terminateScheduler(IcomCivScheduler::TerminalOutcome requestOutcome,
                             SchedulerWaiterOutcome waiterOutcome);
     void applyScopeStartup();
+    void handleKeyerMemoryFrame(const CivFrame& frame);
     void sendConnectReadBurst();
     int queueMemorySnapshot(const MemoryProfile& profile, int selectedGroup);
     void processMemoryRefreshRetries();
@@ -305,6 +317,13 @@ private:
     void initialiseDualScopeMode(int receiver, ScopeMode reported);
     void sendDualConnectReadBurst();
     void pollDualReceivers();
+    void handleDualTransceiveFrame(const CivFrame& frame);
+    void queueDualTransceiveReads(bool frequency, bool mode, bool bothReceivers, qint64 now);
+    void scheduleDualTransceiveTrailingRead(bool frequency, bool mode);
+    void flushDualTransceiveTrailingRead();
+    void applyDualReceiverFrequency(int receiver, std::uint64_t reported,
+                                    bool fromAddressedReadback);
+    void resetDualTransceiveState();
     void publishDualReceiverControls(int receiver);
     void warnScopeRejection(const ScopeDecoder& decoder);
     bool handleDualReceiverFrame(const CivFrame& frame);
@@ -345,6 +364,9 @@ private:
     struct ReceiverState {
         std::uint64_t frequencyHz = 0;
         std::optional<std::uint64_t> commandedFrequencyHz;
+        std::uint64_t freqReadDispatchedGen = 0;
+        std::uint64_t lastTransceiveAppliedGen = 0;
+        std::uint64_t lastProbeChangedEpoch = 0;
         CivMode mode = CivMode::Usb;
         std::uint8_t data = 0;
         int filter = 1;
@@ -499,6 +521,7 @@ private:
     qint64 m_connectHydrateUntilMs = 0;
     static constexpr qint64 kConnectHydrateMaxMs = 4000;
     QTimer* m_civPaceTimer = nullptr;
+    QTimer* m_dualTransceiveTrailingTimer = nullptr;
     QTimer* m_civDetectTimer = nullptr;
     static constexpr int kCivDetectIntervalMs = 1000;
     // Covers slow CI-V serial-pipe readiness on fast WAN reconnects (~6 s on
@@ -512,6 +535,7 @@ private:
     MeterPoller m_meters;
     IcomCivScheduler m_civScheduler;
     QElapsedTimer m_clock;
+    std::optional<qint64> m_nowMsForTest;
 
     std::unique_ptr<Resampler> m_rxResampler;
     std::unique_ptr<Resampler> m_txResampler;
@@ -589,11 +613,32 @@ private:
     static constexpr qint64 kTxMoniTailMs = 400;
     static constexpr qint64 kTransceiveActiveWindowMs = 30'000;
     static constexpr int kTransceiveBackoffSeconds = 12;
-    static constexpr qint64 kDualTransceiveMinIntervalMs = 100;
+    static constexpr qint64 kDualTransceiveMinIntervalMs = 50;
+    static constexpr qint64 kDualTransceiveConfirmIntervalMs = 250;
+    static constexpr qint64 kDualTransceiveTrailingMs = 80;
+    static constexpr qint64 kDualTransceiveLockExpiryMs = 1500;
+    static constexpr qint64 kDualTransceiveQuietMs = 250;
+    static constexpr qint64 kDualTrackingHoldMs = 2000;
+    static constexpr std::uint64_t kDualTransceiveMaxStepHz = 200'000;
+    static constexpr std::size_t kDualRecentTransceiveMax = 64;
     qint64 m_txSpeakerMuteUntilMs = 0;
     bool m_monitorConfirmedOff = false;
     qint64 m_lastTransceiveAtMs = -1;
-    qint64 m_lastDualTransceivePollMs = 0;
+    std::optional<qint64> m_lastDualTransceiveFreqPollMs;
+    std::optional<qint64> m_lastDualTransceiveModePollMs;
+    std::optional<int> m_dualSelectedReceiver;
+    std::optional<int> m_dualTransceiveReceiver;
+    std::optional<qint64> m_dualTransceiveLastFreqAtMs;
+    std::uint64_t m_dualTransceiveFreqGen = 0;
+    std::uint64_t m_dualTransceiveProbeEpoch = 0;
+    std::optional<qint64> m_dualTrackingDetectedUntilMs;
+    bool m_dualTransceiveTrailingFreq = false;
+    bool m_dualTransceiveTrailingMode = false;
+    struct DualTransceiveSample {
+        std::uint64_t gen = 0;
+        std::uint64_t frequencyHz = 0;
+    };
+    std::deque<DualTransceiveSample> m_dualRecentTransceiveFreqs;
     std::optional<CivMode> m_pendingMode;
     int m_dualControlPollPhase = 0;
     int m_nrEnableSent = -1;
@@ -654,6 +699,8 @@ private:
     std::optional<bool> m_repeaterDtcsRxReverse;
     std::optional<std::uint64_t> m_repeaterTxFrequencyHz;
     int     m_controlPollPhase = 0;
+    // Ticks while keyed or tuning; RF power is read on every third.
+    int m_txPowerPollPhase{0};
     bool    m_rxAntennaExternal = false;
     std::optional<bool> m_radioDialLocked;
     enum class DpdSupportState : std::uint8_t {

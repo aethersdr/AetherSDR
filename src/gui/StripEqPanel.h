@@ -1,9 +1,11 @@
 #pragma once
 
 #include "ClientEqApplet.h"  // for Path enum
+#include "StageControls.h"
 #include <QVector>
 #include <QWidget>
 #include <memory>
+#include <vector>
 
 class QComboBox;
 class QHBoxLayout;
@@ -19,6 +21,7 @@ class ClientEqFftAnalyzer;
 class ClientEqIconRow;
 class ClientEqOutputFader;
 class ClientEqParamRow;
+class EqView;
 
 // Floating editor window for the client-side parametric EQ. One single
 // instance lives on MainWindow; calling showForPath() swaps its bound
@@ -33,7 +36,9 @@ class StripEqPanel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit StripEqPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    // AetherRX keeps the Classic look; Light is AetherTX's.
+    explicit StripEqPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                          StageLook look = StageLook::Classic);
     ~StripEqPanel() override;
 
     // Switch the editor to the given path and show / raise the window.
@@ -103,6 +108,8 @@ private:
 
     // Pull latest post-EQ samples from AudioEngine, run the FFT, push
     // the smoothed bins into the curve widget. Called by m_fftTimer.
+    void tickLight();
+    void applyLightColors();
     void tickFftAnalyzer();
 
     AudioEngine*               m_audio{nullptr};
@@ -122,6 +129,11 @@ private:
     QPushButton*               m_bypass{nullptr};
     ClientEqIconRow*           m_iconRow{nullptr};
     ClientEqEditorCanvas*      m_canvas{nullptr};
+    // The Light look's picture, which holds the canvas and feeds it; without
+    // one, m_fftTimer does.
+    EqView*                    m_view{nullptr};
+    std::vector<float>         m_lastTap;
+    int                        m_sameTaps{0};
     ClientEqParamRow*          m_paramRow{nullptr};
 
     // Receive filter width row: the ladder for the slice's current mode, the

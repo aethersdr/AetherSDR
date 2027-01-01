@@ -835,7 +835,7 @@ int main(int argc, char** argv)
     if (!slice) { backend.disconnectRadio(); return 1; }
     check(slice->squelchOn() && slice->squelchLevel() == 33 && slice->squelchStateKnown(),
           "accepted sparse receiver restores squelch enabled and threshold");
-    int observed = 0, commands = 0;
+    int observed = 0, squelchRequests = 0;
     QVector<double> frequencies;
     QObject::connect(slice, &SliceModel::frequencyChanged, &model, [&](double mhz) { ++observed; frequencies.append(mhz); });
     QObject::connect(slice, &SliceModel::modeChanged, &model, [&] { ++observed; });
@@ -844,7 +844,7 @@ int main(int argc, char** argv)
     QObject::connect(slice, &SliceModel::audioMuteChanged, &model, [&] { ++observed; });
     QObject::connect(slice, &SliceModel::audioPanChanged, &model, [&] { ++observed; });
     QObject::connect(slice, &SliceModel::squelchChanged, &model, [&] { ++observed; });
-    QObject::connect(slice, &SliceModel::commandReady, &model, [&] { ++commands; });
+    QObject::connect(slice, &SliceModel::receiveSquelchRequested, &model, [&] { ++squelchRequests; });
     RadioModelSliceLifecycleTestAccess::flush(model);
     const auto initial = scope.featureExact("RtlSlices");
     const int before = observed;
@@ -869,7 +869,7 @@ int main(int argc, char** argv)
         && slice->audioGain() == 22 && slice->audioPan() == 11 && !slice->audioMute()
         && slice->squelchOn() && slice->squelchLevel() == 33,
         "pending sparse receiver edits do not change observed getters");
-    check(observed == before && commands == 0, "pending edits emit neither observations nor Flex wire text");
+    check(observed == before && squelchRequests == 1, "one typed squelch edit, no premature observations");
     RadioModelSliceLifecycleTestAccess::flush(model);
     check(scope.featureExact("RtlSlices") == initial, "forced pending flush preserves accepted document");
     check(waitFor([&] {

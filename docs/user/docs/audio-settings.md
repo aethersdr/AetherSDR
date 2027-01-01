@@ -34,7 +34,7 @@ AetherSDR handles sample-rate conversion itself. The microphone is captured at w
 On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
 
 - **Open sound settings** opens the system's sound settings.
-- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set. If another microphone comes into use while the question is open, the question closes and nothing is set.
 
 ### When a device is plugged in or removed
 
@@ -54,7 +54,9 @@ If the output device stops taking audio, for example a Bluetooth headset whose l
 
 ### Audio Buffer
 
-**Audio Buffer** limits the backlog of received audio waiting for PC playback. It does not make playback wait for the buffer to fill. The default is **100 ms**, adjustable from 50 to 1000 ms. Increase it if audio stutters over a VPN or SmartLink link with a lot of jitter; lower values reduce latency on a clean LAN. The **Audio Health** page in **Tools → Network Diagnostics...** shows the buffer level live. See [Runtime Monitor](./runtime-monitor.md).
+**Audio Buffer** limits the backlog of received audio waiting for PC playback. The default is **100 ms**, adjustable from 50 to 1000 ms. The **Audio Health** page in **Tools → Network Diagnostics...** shows the buffer level live. See [Runtime Monitor](./runtime-monitor.md).
+
+On Flex, PC Audio builds a cushion before starting or resuming after an interruption on LAN or SmartLink. This helps bridge uneven arrivals and adds listening delay. With the default setting, playback waits for 90 ms of audio. For lower latency on a clean connection, set **Audio Buffer** to **50 ms** to reduce the target to **40 ms**. The target stays 10 ms below the setting up to a maximum of 90 ms. Larger settings allow a bigger backlog without raising the target.
 
 When the main RX or KiwiSDR backlog exceeds its limit, AetherSDR drops the oldest speaker-ready audio while keeping that source’s client DSP history continuous. Lowering the backlog limit also releases old queued audio when neural noise reduction is enabled. A long interruption can still cause an audible gap; raising the buffer allows more jitter at the cost of additional queued audio.
 
@@ -136,6 +138,7 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 | **Save to** | Folder for client-side recordings |
 | **Auto-record on TX** | Start recording automatically when you transmit |
 | **Idle timeout** | Stop recording after this many seconds of inactivity (10–3600 s, default 120 s) |
+| **Record audio after noise reduction and AetherRX** | On (default): client-side recordings include AetherSDR's noise reduction and AetherRX processing. Off, or while Receive Sync is delaying the radio's audio: they are unprocessed. Applies to the next recording |
 
 ### Mic sources
 
@@ -146,11 +149,6 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 | **LINE** | Rear line input |
 | **ACC** | Accessory connector |
 | **PC** | The computer microphone selected above, streamed to the radio |
-
-## Known issues
-
-- On remote links that deliver packets out of order, received audio has short dropouts because late packets are treated as lost ([#6051](https://github.com/aethersdr/AetherSDR/issues/6051)).
-- Client-side recordings can sound noisier than the audio you hear when client-side noise reduction is on ([#6246](https://github.com/aethersdr/AetherSDR/issues/6246)).
 
 ## Troubleshooting
 
@@ -174,7 +172,7 @@ More causes are listed in [Troubleshooting](./troubleshooting.md).
 
 ### A notice says your microphone is very quiet
 
-The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. Choosing another microphone starts the three seconds again and removes a notice about the previous one. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
+The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. When another microphone comes into use, for example because you chose it or because the previous one is gone, the three seconds start again and a notice about the previous one is removed. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
 
 1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.

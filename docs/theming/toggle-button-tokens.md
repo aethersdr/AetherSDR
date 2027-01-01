@@ -45,8 +45,8 @@ color.toggle.success.foreground.checked   ← color.accent.success (Default Ligh
 color.toggle.success.border.checked       ← color.accent.success
 
 color.toggle.warning.background.checked   ← color.background.warning
-color.toggle.warning.foreground.checked   ← color.accent.warning
-color.toggle.warning.border.checked       ← color.accent.warning
+color.toggle.warning.foreground.checked   ← color.accent.warning (Default Light: literal #8a5200, #7939)
+color.toggle.warning.border.checked       ← color.accent.warning (Default Light: literal #8a5200, #7941)
 ```
 
 The arrows show each token's origin. Two Success tokens are bundled as
@@ -56,9 +56,10 @@ deeper green than `color.background.success`, and Default Light's
 `success.foreground.checked` is `#146634`, darker than
 `color.accent.success`. Default Light's `warning.foreground.checked` is
 `#8a5200`, the light warning amber ruled in #6765, instead of
-`color.amber.500` (#7939). The LP meter's
-status pill draws these pairs too. `tests/theme_manager_test.cpp` guards
-the ratios.
+`color.amber.500` (#7939), and `warning.border.checked` is the same value so
+the border holds 3:1 against its fill (#7941). The LP meter's
+status pill draws these pairs too. `tests/theme_manager_test.cpp` and
+`tests/lp_meter_pill_contrast_test.cpp` guard the ratios.
 
 The `color.background.warning` primitive is **new in this PR** —
 introduced for tribe symmetry with the existing

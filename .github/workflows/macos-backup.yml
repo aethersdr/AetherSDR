@@ -11,6 +11,12 @@ name: macOS Backup
 # label, and only then dispatches this workflow with that label. The VM cannot
 # reach the network it is hosted on and is deleted afterwards.
 #
+# The label `aether-mac-farm` is the exception: it names permanent runners on
+# one maintainer's Mac, which share a user account, its Qt and its compiler
+# cache. Only the same commits may be sent there. Their account can't use sudo,
+# so that Mac's owner installs the tools; the first step checks them.
+# AETHER_BUILD_JOBS in a runner's .env limits its compile jobs.
+#
 # The controller dispatches on the `macos-backup` branch, which it resets to
 # main whenever this file differs there. Actions caches are scoped by ref: running PR code on main's
 # ref would let it write caches that main and the release DMG restore. On its
@@ -30,7 +36,7 @@ on:
         description: Commit to build (a PR's merge commit, or the same commit on main)
         required: true
       runner_label:
-        description: One-use runner label created by the controller
+        description: One-use runner label created by the controller, or aether-mac-farm
         required: true
 
 permissions: {}
@@ -47,6 +53,21 @@ jobs:
     env:
       MACOS_DEPLOYMENT_TARGET: '14.4'
     steps:
+      # Before the build, so a missing tool never counts as a failure of the code.
+      - name: Check the tools on the Mac farm
+        if: inputs.runner_label == 'aether-mac-farm'
+        run: |
+          have=$(brew list --formula -1)
+          for f in ninja ccache fftw portaudio hidapi librtlsdr autoconf automake libtool; do
+            grep -qx "$f" <<<"$have" || { echo "::error::Homebrew formula missing: $f"; bad=1; }
+          done
+          command -v pkg-config || { echo "::error::pkg-config missing"; bad=1; }
+          if grep -qE '^(qt|qt@[0-9]+|qtbase)$' <<<"$have"; then
+            echo "::error::Homebrew's Qt is installed; only the pinned Qt may be found"; bad=1
+          fi
+          xcrun -sdk macosx metal --version || { echo "::error::Metal toolchain missing"; bad=1; }
+          [ -z "${bad:-}" ]
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.build_sha }}
@@ -56,13 +77,15 @@ jobs:
       # the version, package revision, modules and aqt, so a pin bump installs
       # the new kit here and a republished Qt fails instead of being reused.
       # Copied into the workspace because check-macos's compiler cache is keyed
-      # to that path.
+      # to that path. On the farm the kit stays in the runner account's own cache
+      # (empty means the script's default). One install at a time per account: a
+      # job that waited for the lock finds the kit already there.
       - name: Provide Qt
         env:
-          AETHER_QT_CACHE: /opt/aether-ci/qt
+          AETHER_QT_CACHE: ${{ inputs.runner_label != 'aether-mac-farm' && '/opt/aether-ci/qt' || '' }}
         run: |
           set -eo pipefail
-          bash scripts/setup/setup-qt.sh --no-keychain
+          lockf -k "$HOME/.aether-qt-setup.lock" bash scripts/setup/setup-qt.sh --no-keychain
           KIT=$(bash scripts/setup/setup-qt.sh --print-prefix)
           cp -cR "${KIT%/*/*}" Qt
           QT_ROOT="$PWD/Qt/$(basename "${KIT%/*}")/macos"
@@ -76,12 +99,26 @@ jobs:
       - name: Setup qtkeychain
         run: bash scripts/setup/setup-qtkeychain.sh
 
+      # The farm keeps a compiler cache of its own. This action would point the
+      # ccache settings that its runners share at one job's workspace.
       - name: Restore ccache
+        if: inputs.runner_label != 'aether-mac-farm'
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-ci
           max-size: 500M
           save: false
+
+      - name: Identify the compiler for ccache
+        # The build compiles through /usr/bin/c++, a macOS stub that starts the real
+        # compiler. ccache-action's default (compiler_check=content) hashes the
+        # stub, which changes with macOS and not with the compiler. Use the
+        # compiler's own version, so Macs on different macOS releases share
+        # objects. Keep in step with check-macos in ci.yml.
+        run: |
+          v="$(xcrun clang --version | sed -n 1p)"
+          case "$v" in *"(clang-"*) ;; *) echo "::error::unexpected compiler version: $v"; exit 1 ;; esac
+          echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
 
       - name: Configure
         id: configure
@@ -98,10 +135,10 @@ jobs:
           grep "GPU spectrum rendering enabled" configure.log
 
       - name: Build Opus (RADE dependency)
-        run: cmake --build build --target build_opus -j"$(sysctl -n hw.ncpu)"
+        run: cmake --build build --target build_opus -j"${AETHER_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
 
       - name: Build
-        run: cmake --build build -j"$(sysctl -n hw.ncpu)" --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
+        run: cmake --build build -j"${AETHER_BUILD_JOBS:-$(sysctl -n hw.ncpu)}" --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
 
       - name: Run macOS MNR regression test
         run: ctest --test-dir build -R '^mac_nr_filter_test$' --no-tests=error --output-on-failure

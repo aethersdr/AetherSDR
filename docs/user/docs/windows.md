@@ -50,7 +50,7 @@ There is no built-in DAX audio driver on Windows. The DAX applet says so: "No bu
 - **Radio Setup** is **Settings → Radio Setup...**.
 - **Window frame:** a Qt-drawn frame with the system shadow and resize borders, with AetherSDR's own minimize, maximize and close buttons.
 - **Changed monitors:** if Windows can no longer restore the saved window layout after a monitor or scaling change, AetherSDR opens on the primary display at its previous window size (as space permits).
-- **Snap:** drag the title bar to a screen edge to snap the window to that half or corner, the same as any other window; Windows then offers Snap Assist to fill the rest of the screen. **Win+Left**, **Win+Right** and **Win+Up** snap it from the keyboard. Dragging works on the title bar's empty background — over the **☰** button, the radio tabs, the audio buttons and volume sliders, and the caption buttons a drag does what that control does instead. The logo and the labels that have their own hover text still move the window, but do not start a snap; drag from the empty background to snap. Hovering over the maximize button does not show the Snap Layouts flyout ([#6224](https://github.com/aethersdr/AetherSDR/issues/6224)).
+- **Snap:** drag the title bar to a screen edge to snap the window to that half or corner, the same as any other window; Windows then offers Snap Assist to fill the rest of the screen. **Win+Left**, **Win+Right** and **Win+Up** snap it from the keyboard. Dragging works on the title bar's empty background — over the **☰** button, the radio tabs, the audio buttons and volume sliders, and the caption buttons a drag does what that control does instead. The logo and the labels that have their own hover text still move the window, but do not start a snap; drag from the empty background to snap. Hovering over the maximize button does not show the Snap Layouts flyout.
 - **GPU choice on hybrid laptops:** the discrete GPU is used by default. The integrated GPU is listed in **Display → SYSTEM → GPU:** but grayed out ("disabled (#1921)"), because it crashes when a panadapter is popped out or docked. See [GPU Rendering](./gpu-rendering.md).
 - **Noise reduction:** **BNR** (NVIDIA Maxine, on an NVIDIA RTX/GeForce GPU) is available on Windows; its runtime comes as a single self-contained download. **MNR** is macOS only and is grayed out. See [BNR GPU Noise Removal](./bnr-gpu-noise-removal.md) and [DSP Noise Mitigation](./dsp-noise-mitigation.md).
 - **Copy Assist** can use a **Vulkan** GPU (NVIDIA, AMD or Intel). See [Copy Assist](./copy-assist.md).
@@ -86,13 +86,6 @@ Set these in **System Properties → Environment Variables**, or in a Command Pr
 | `AETHER_NO_GPU=1` or `QT_OPENGL=software` | Software OpenGL for every panadapter, instead of Direct3D 11 |
 | `AETHER_SETTINGS_DIR=<folder>` | Use a different configuration folder |
 
-## Known issues
-
-- Hovering over the maximize button does not show Snap Layouts ([#6224](https://github.com/aethersdr/AetherSDR/issues/6224)).
-- The BNR runtime download can stall with an empty `.staging` folder under `nvidia-afx` and leave BNR unavailable ([#4132](https://github.com/aethersdr/AetherSDR/issues/4132)).
-- A Ulanzi D100H paired over Bluetooth can stay "Disconnected" in the mapper ([#3485](https://github.com/aethersdr/AetherSDR/issues/3485)).
-- Popping out a panadapter has crashed AetherSDR with an older AMD Radeon HD 7000 series graphics card ([#5990](https://github.com/aethersdr/AetherSDR/issues/5990)).
-
 ## Troubleshooting
 
 ### Windows SmartScreen warns about AetherSDR
@@ -101,6 +94,20 @@ The Windows builds are Authenticode-signed (publisher: Jeremy Fielder), but Smar
 
 1. Check the publisher: right-click the setup `.exe` or `AetherSDR.exe`, choose **Properties → Digital Signatures**, and confirm the signer is Jeremy Fielder. You can also verify the download's GPG signature, following [docs/VERIFYING-RELEASES.md](https://github.com/aethersdr/AetherSDR/blob/main/docs/VERIFYING-RELEASES.md).
 2. If the signature is good, run AetherSDR anyway from the SmartScreen prompt.
+
+### `aetherd` refuses an EC key at startup
+
+If you build `aetherd` from source on Windows and Qt uses Schannel, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
+
+If OpenSSL's command-line tool is installed, this makes an RSA key and certificate:
+
+```
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=aetherd" -keyout key.pem -out cert.pem
+```
+
+1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
+2. Restart `aetherd` with `--remote-listen`.
+3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.
 
 ### Discovery, QRZ, maps or the update check stop working after an update
 

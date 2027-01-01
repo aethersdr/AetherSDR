@@ -104,7 +104,7 @@ private:
     TxCoordinator::Producer m_producer;
     TxCoordinator::Request m_connection;
     TransmitModel::PttSource m_source;
-    std::array<Input, 6> m_inputs;
+    std::array<Input, 7> m_inputs;
     bool m_invalidating{false}; // owner-thread cleanup reentrancy guard
     bool m_nativeDevice{false};
     std::shared_ptr<TxController> m_scopeOwner;

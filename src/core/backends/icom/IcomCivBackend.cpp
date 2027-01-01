@@ -310,6 +310,12 @@ IcomCivBackend::IcomCivBackend(QObject* parent)
     m_civPaceTimer->setTimerType(Qt::PreciseTimer);
     connect(m_civPaceTimer, &QTimer::timeout, this, [this]() { pumpCiv(nowMs()); });
 
+    m_dualTransceiveTrailingTimer = new QTimer(this);
+    m_dualTransceiveTrailingTimer->setSingleShot(true);
+    m_dualTransceiveTrailingTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_dualTransceiveTrailingTimer, &QTimer::timeout,
+            this, &IcomCivBackend::flushDualTransceiveTrailingRead);
+
     m_tuneTimer = new QTimer(this);
     m_tuneTimer->setTimerType(Qt::PreciseTimer);
     m_tuneTimer->setInterval(kTuneToneFrameMs);
@@ -323,6 +329,7 @@ IcomCivBackend::IcomCivBackend(QObject* parent)
 
 qint64 IcomCivBackend::nowMs() const
 {
+    if (m_nowMsForTest) { return *m_nowMsForTest; }
     return m_clock.elapsed();
 }
 
@@ -332,6 +339,9 @@ IcomCivBackend::~IcomCivBackend()
     resetReceiveMeterLeases(false);
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
+    }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
     }
     cancelPendingHostLookup();
     stopAndDestroySession();
@@ -374,6 +384,12 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveModeControl = std::nullopt;
     c.receiveFilterControl = std::nullopt;
     c.receiveAudioControl = std::nullopt;
+    using AudioField = SliceAudioRequest::Field;
+    // Only the dual-receiver monitor implements per-slice mute and pan.
+    // The single-receiver path accepts gain alone.
+    c.sliceAudioControl = hasDualReceivers()
+        ? SliceAudioControl{{AudioField::Gain, AudioField::Mute, AudioField::Pan}}
+        : SliceAudioControl{{AudioField::Gain}};
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;
@@ -427,7 +443,20 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.cwTextAllowedCharacters =
         QStringLiteral("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/'()?=+.\"-@^, :");
     c.cwTextHasProgress = false;
-    c.cwTextHasStoredMacros = false;
+    c.cwTextHasStoredMacros = c.hasRadioSideCwKeyer
+        && profile.cwTextKeyer->memoryKeyerSlots > 0;
+    if (c.cwTextHasStoredMacros) {
+        c.cwStoredMacrosControl = CwStoredMacrosControl{
+            profile.cwTextKeyer->memoryKeyerSlots,
+            c.cwTextMaxMessageChars,
+            true,
+            false,
+            false,
+            false,
+            QStringLiteral("M"),
+            QString::fromLatin1(kKeyerMemoryCharacters.data(),
+                                static_cast<qsizetype>(kKeyerMemoryCharacters.size()))};
+    }
     c.cwTextSupportsLive = false;
     c.cwTextSupportsSpeedModifiers = false;
 
@@ -451,6 +480,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
         c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
             SliceFrequencyControl::Authority::Radio, true};
     }
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
 
     for (const std::string_view mode : modeListFor(m))
         if (icom::modeIsReceiveOnly(m, mode))
@@ -609,20 +639,17 @@ RadioCapabilities IcomCivBackend::capabilities() const
                 c.sliceFilterControls.insert(receiver, control);
             }
             c.rxFilterControl = c.sliceFilterControls.value(m_dualFocus);
+            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
+            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         } else {
-            c.rxFilterControl = makeControl(currentLadderMode().toStdString(), m_filter,
-                                            passbandWidthIsCurrent() ? m_ifWidthHz : 0);
-        }
-        if (!hasDualReceivers()) {
-            auto widths = filterWidthsForMode(currentLadderMode().toStdString());
-            if (widths.size() == 3 && passbandWidthIsCurrent() && m_ifWidthHz > 0 && m_filter >= 1 && m_filter <= 3) {
-                widths[3 - m_filter] = m_ifWidthHz;
+            const FilterCapabilitiesKey key = filterCapabilitiesKey();
+            c.rxFilterControl = makeControl(key.ladder, key.preset, key.widthHz);
+            auto widths = filterWidthsForMode(key.ladder);
+            if (widths.size() == 3 && key.widthHz > 0 && key.preset >= 1 && key.preset <= 3) {
+                widths[3 - key.preset] = key.widthHz;
                 std::sort(widths.begin(), widths.end());
             }
             c.rxFilterWidthsHz = QList<int>(widths.begin(), widths.end());
-        } else {
-            for (const auto& preset : c.rxFilterControl.presets) { c.rxFilterWidthsHz.append(preset.widthHz); }
-            std::sort(c.rxFilterWidthsHz.begin(), c.rxFilterWidthsHz.end());
         }
     }
 
@@ -686,6 +713,7 @@ void IcomCivBackend::publishCapabilities()
         m_repeaterDtcsRxReverse.reset();
         m_repeaterTxFrequencyHz.reset();
     }
+    m_publishedFilterKey = filterCapabilitiesKey();
     emit capabilitiesChanged();
 }
 
@@ -717,7 +745,8 @@ void IcomCivBackend::publishScopeDbmRange()
         return;
     }
     const double floorDbm = m_scopeCal.floorDbm - m_scopeCal.referenceDb;
-    emit panRangeChanged(panId(), floorDbm, floorDbm + m_scopeCal.spanDb);
+    const double marginDb = profileFor(*m_model).scopeFloorMarginDb;
+    emit panRangeChanged(panId(), floorDbm - marginDb, floorDbm + m_scopeCal.spanDb);
 }
 
 QString IcomCivBackend::currentNeutralMode() const
@@ -737,6 +766,11 @@ QString IcomCivBackend::currentLadderMode() const
     return QString::fromStdString(filterMode(m_mode, m_dataMode));
 }
 
+IcomCivBackend::FilterCapabilitiesKey IcomCivBackend::filterCapabilitiesKey() const
+{
+    return {filterMode(m_mode, m_dataMode), m_filter, passbandWidthIsCurrent() ? m_ifWidthHz : 0};
+}
+
 void IcomCivBackend::publishModeState()
 {
     const QString neutral = currentNeutralMode();
@@ -748,7 +782,11 @@ void IcomCivBackend::publishModeState()
     s.filterLow  = low;
     s.filterHigh = high;
     emit sliceChanged(sliceId(), s);
-    publishCapabilities();
+    // Preserve every radio confirmation. Only a change to the filter controls
+    // warrants a capability refresh (and a new TCI permission announcement).
+    if (m_publishedFilterKey != filterCapabilitiesKey()) {
+        publishCapabilities();
+    }
 }
 
 bool IcomCivBackend::passbandWidthIsCurrent() const
@@ -1256,6 +1294,9 @@ void IcomCivBackend::disconnectRadio()
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
     }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
+    }
     m_connectHydrating = false;
     m_connectHydrateUntilMs = 0;
     m_memoryPendingSlots.clear();
@@ -1272,7 +1313,7 @@ void IcomCivBackend::disconnectRadio()
     m_txSpeakerMuteUntilMs = 0;
     m_monitorConfirmedOff = false;
     m_lastTransceiveAtMs = -1;
-    m_lastDualTransceivePollMs = 0;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     m_dualControlPollPhase = 0;
     m_transmitFrequencyCheck = false;
@@ -1818,7 +1859,7 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_txSpeakerMuteUntilMs = 0;
     m_monitorConfirmedOff = false;
     m_lastTransceiveAtMs = -1;
-    m_lastDualTransceivePollMs = 0;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     m_repeaterTsqlOn.reset();
     m_basicTsqlRequestedMode.clear();
@@ -1970,12 +2011,17 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     if (m_civPaceTimer) {
         m_civPaceTimer->stop();
     }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
+    }
     m_connectHydrating = false;
     m_connectHydrateUntilMs = 0;
     finishMemoryRefresh(false);
     m_civScheduler.setTxActive(false);
     updateReadPipelineWidth();
     m_txSpeakerMuteUntilMs = 0;
+    m_lastTransceiveAtMs = -1;
+    resetDualTransceiveState();
     m_pendingMode.reset();
     ++m_sessionGeneration;
     refreshAntennaReplayPermits(nowMs());
@@ -2866,6 +2912,11 @@ bool IcomCivBackend::isTxPermittedRead(const CivFrame& parsed) noexcept
             || parsed.sub == control::kTuner
             || parsed.sub == control::kReadTxFreq;
     }
+    if (parsed.cmd == cmd::kLevel) {
+        // The RF power setting, read while keyed so a raise at the radio can
+        // end an over above a client transverter's Max Power (#6472).
+        return parsed.sub == level::kRfPower;
+    }
     if (parsed.cmd == cmd::kMeter) {
         return parsed.sub == meter::kPower
             || parsed.sub == meter::kSwr
@@ -3015,23 +3066,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         && m_session && frame.from == m_session->civAddress();
     if (hasDualReceivers() && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx
         || frame.cmd == cmd::kReadFreq || frame.cmd == cmd::kReadMode)) {
-        const qint64 now = nowMs();
-        if (frame.to == kBroadcastAddress
-            && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx)) {
-            m_lastTransceiveAtMs = now;
-        }
-        if (m_session && (m_lastDualTransceivePollMs == 0
-                          || now - m_lastDualTransceivePollMs >= kDualTransceiveMinIntervalMs)) {
-            m_lastDualTransceivePollMs = now;
-            const std::uint8_t address = m_session->civAddress();
-            for (std::uint8_t receiver : {0, 1}) {
-                const auto fRead = buildFrameSub(address, 0x25, receiver);
-                const auto mRead = buildFrameSub(address, 0x26, receiver);
-                queueRead(fRead, semanticKey(fRead), IcomCivScheduler::Priority::Control);
-                queueRead(mRead, semanticKey(mRead), IcomCivScheduler::Priority::Control);
-            }
-            pumpCiv(now);
-        }
+        handleDualTransceiveFrame(frame);
         return;
     }
     const auto sweep = m_scope.feed(frame);
@@ -3615,10 +3650,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kRfPower: {
             confirmState(QStringLiteral("civ.20.10"), pct);
             m_txPowerPercent = pct;
+            TransmitDelta t;
             if (m_tuning) {
+                // The level is the TUNE carrier's, not the RF power setting
+                // the radio returns to after TUNE: reported apart, so a raise
+                // at the radio during TUNE is seen and the pre-tune value
+                // stays as it was.
+                t.tuneCarrierPower = pct;
+                emit transmitChanged(t);
                 return;
             }
-            TransmitDelta t; t.rfPower = pct;
+            t.rfPower = pct;
             emit transmitChanged(t);
             return;
         }
@@ -4164,6 +4206,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 break;
             }
             publishMemory(delta);
+            return;
+        }
+        if (frame.sub == settingSub::kKeyerMemory) {
+            handleKeyerMemoryFrame(frame);
             return;
         }
         if (frame.sub == settingSub::kFilterWidth) {
@@ -4906,6 +4952,10 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
     default:
         break;
     }
+    if (parsed->cmd == cmd::kSetting && parsed->hasSub
+        && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
+        return "cw.keyerMemory." + std::to_string(parsed->data[0]);
+    }
     if (parsed->cmd == cmd::kControl && parsed->hasSub) {
         if (parsed->sub == control::kPtt) {
             return "ptt";
@@ -4999,6 +5049,9 @@ IcomCivBackend::confirmationFor(std::span<const std::uint8_t> frame) const
         }
         break;
     case cmd::kSetting:
+        if (parsed->hasSub && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
+            return cmdReadKeyerMemory(addr, static_cast<int>(parsed->data[0]));
+        }
         if (parsed->hasSub && parsed->sub == settingSub::kNtpAccess) {
             return cmdReadNtpAccessResult(addr);
         }
@@ -5190,6 +5243,10 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
             };
         }
         m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
+        if (hasDualReceivers() && dispatch->frame.size() == 7
+            && dispatch->frame[4] == 0x25 && dispatch->frame[5] <= 1) {
+            m_receivers[dispatch->frame[5]].freqReadDispatchedGen = m_dualTransceiveFreqGen;
+        }
         noteScopeEdgeDispatched(*dispatch, nowMs);
         if (dispatch->key == "scope.edgewin") {
             m_scopeEdgeHoldUntilMs = nowMs + kScopeEdgeHoldMs;
@@ -5570,6 +5627,7 @@ void IcomCivBackend::setSliceFrequency(int receiver, double hz)
         if (receiver == m_dualTxReceiver) {
             m_dualCwRoute.reset();
         }
+        m_dualTransceiveReceiver.reset();
         m_receivers[receiver].commandedFrequencyHz = static_cast<std::uint64_t>(std::llround(hz));
         sendUserCommand(buildFrameSub(m_session->civAddress(), 0x25,
             static_cast<std::uint8_t>(receiver), encodeFreq(*m_receivers[receiver].commandedFrequencyHz)));
@@ -7417,6 +7475,84 @@ QString IcomCivBackend::sendCwText(const QString& text, const TxCoordinator::Ope
     return {};
 }
 
+ReceiveDispatch IcomCivBackend::requestCwTextControl(const CwTextRequest& request,
+    const TxCoordinator::Command& command, const RadioControlFence& current,
+    const CwTextCompletion& completion)
+{
+    Q_UNUSED(completion);
+    if (QThread::currentThread() != thread() || !request.valid() || command.keying
+        || (current && !current())) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (!m_session || !m_connected || !m_model || !m_model->hasTransmit
+        || m_standbyPhase != StandbyPhase::Idle) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const auto& cwProfile = profileFor(*m_model).cwTextKeyer;
+    if (!cwProfile || cwProfile->memoryKeyerSlots <= 0) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const std::uint8_t addr = m_session->civAddress();
+    if (request.field == CwTextRequest::Field::RefreshMacros) {
+        for (int slot = kKeyerMemoryMinSlot; slot <= cwProfile->memoryKeyerSlots; ++slot) {
+            queueRead(cmdReadKeyerMemory(addr, slot),
+                      "cw.keyerMemory." + std::to_string(slot),
+                      IcomCivScheduler::Priority::Operator,
+                      0,
+                      {static_cast<std::uint8_t>(slot)},
+                      true);
+        }
+        pumpCiv(nowMs());
+        return ReceiveDispatch::Dispatched;
+    }
+    if (request.field == CwTextRequest::Field::SaveMacro) {
+        const int slot = request.value + 1;
+        if (m_dualRestoring || slot < kKeyerMemoryMinSlot || slot > cwProfile->memoryKeyerSlots) {
+            return ReceiveDispatch::Unsupported;
+        }
+        if (cwProfile->maxMessageChars > 0 && request.text.size() > cwProfile->maxMessageChars) {
+            return ReceiveDispatch::Unsupported;
+        }
+        for (const QChar ch : request.text) {
+            if (ch.unicode() > 0x7e) {
+                return ReceiveDispatch::Unsupported;
+            }
+        }
+        const QByteArray latin1 = request.text.toLatin1();
+        const auto wire = cmdWriteKeyerMemory(
+            addr, slot, std::string_view(latin1.constData(), static_cast<std::size_t>(latin1.size())));
+        if (!wire) {
+            return ReceiveDispatch::Unsupported;
+        }
+        sendUserCommand(*wire);
+        return ReceiveDispatch::Dispatched;
+    }
+    return ReceiveDispatch::Unsupported;
+}
+
+void IcomCivBackend::handleKeyerMemoryFrame(const CivFrame& frame)
+{
+    if (!m_model) {
+        return;
+    }
+    const auto& cwProfile = profileFor(*m_model).cwTextKeyer;
+    if (!cwProfile || cwProfile->memoryKeyerSlots <= 0) {
+        return;
+    }
+    const std::optional<KeyerMemoryContent> decoded = decodeKeyerMemory(frame.data);
+    if (!decoded || decoded->slot > cwProfile->memoryKeyerSlots) {
+        return;
+    }
+    // Storage can exceed a single CW message. The client must see the entire
+    // memory to distinguish a long, read-only slot from an editable one.
+    const QString text = QString::fromLatin1(decoded->text.data(),
+                                             static_cast<qsizetype>(decoded->text.size()));
+    CwxStatusDelta delta;
+    delta.macros.insert(QStringLiteral("macro%1").arg(decoded->slot),
+                        {decoded->slot - 1, text});
+    emit cwxStatusObserved(delta);
+}
+
 void IcomCivBackend::abortCwText(const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
 {
     if (!m_session || !m_connected) {
@@ -9140,9 +9276,8 @@ void IcomCivBackend::onLinkTick()
                                            level::kNrLevel, level::kNbLevel}) {
                     queueControl(cmdReadLevel(addr, which));
                 }
-                if (!m_tuning) {
-                    queueControl(cmdReadLevel(addr, level::kRfPower));
-                }
+                // Read during TUNE too: the reply is the carrier's level.
+                queueControl(cmdReadLevel(addr, level::kRfPower));
             } else {
                 for (std::uint8_t fn : {func::kPreamp, func::kAgc}) {
                     queueControl(cmdReadFunction(addr, fn));
@@ -9186,6 +9321,16 @@ void IcomCivBackend::onLinkTick()
                 }
             }
         }
+    } else if ((m_keyed || m_tuning) && !m_civScheduler.isInteractiveQuiet(now)
+               && ++m_txPowerPollPhase % 3 == 0) {
+        // The control polls pause while keyed, but RF power is still read
+        // every third tick, as often as outside TX: during TUNE the reply is
+        // the carrier's level, during an over the setting. A client
+        // transverter's Max Power ends an over the radio raises above it
+        // (#6472).
+        const std::uint8_t addr = m_session->civAddress();
+        const auto frame = cmdReadLevel(addr, level::kRfPower);
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
     }
     pumpCiv(now);
     if (m_lastInboundCivAtMs <= 0) {

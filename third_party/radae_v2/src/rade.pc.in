@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+
+Name: rade
+Description: Radio Autoencoder (RADE) modem, with the vocoders it carries speech with
+URL: https://github.com/freedv/rade_c
+Version: @RADE_VERSION@
+Libs: -L${libdir} -lrade
+Cflags: -I${includedir}/rade

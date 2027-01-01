@@ -90,7 +90,7 @@ public:
     QString generateInitBurst();
 
     // After handleCommand(), if the command changed radio state,
-    // this returns a notification to broadcast to other clients.
+    // this returns a notification to broadcast to every client.
     // Returns empty if no broadcast needed.
     QString pendingNotification();
     std::optional<VfoRequest> takeVfoRequest();
@@ -110,6 +110,22 @@ public:
     void setCenterLockQuery(std::function<bool(int sliceId)> query)
     {
         m_centerLockQuery = std::move(query);
+    }
+
+    // Whether trx 0 is in split. TciServer owns the answer, so the init burst
+    // and `split_enable:0` GETs match its broadcasts (#8213). Unset (tests) =
+    // only a split requested over TCI counts.
+    void setMainSplitQuery(std::function<bool()> query)
+    {
+        m_mainSplitQuery = std::move(query);
+    }
+
+    // The trx number on the air, -1 in receive. TciServer owns the answer, so
+    // `trx:<n>;` GETs and the init burst name the number its broadcasts do
+    // (#8234). Unset (tests) = GETs answer whether the radio is transmitting.
+    void setOnAirTrxQuery(std::function<int()> query)
+    {
+        m_onAirTrxQuery = std::move(query);
     }
     std::optional<KeyerRequest> takeKeyerRequest();
 
@@ -264,11 +280,6 @@ public:
     // shared means a future change to slice iteration can't drift one path.
     static int txSliceTrxOrNone(RadioModel* model);
 
-    // Split made in the GUI: receiver `rx` listens while another slice holds
-    // TX. TCI reports it as split_enable on trx 0, the way a two-VFO radio
-    // reports VFO B transmitting.
-    static bool txOnOtherSlice(const RadioModel* model, const SliceModel* rx);
-
     // Resolve a contiguous TCI receiver index, then the legacy raw Flex slice
     // id, then the first slice for compatibility. Shared by parser and server
     // command paths so GET and SET never target different receivers.
@@ -367,6 +378,10 @@ public:
 
 private:
 
+    // split_enable state for `trx`: mainSplitQuery for trx 0, otherwise the
+    // shared TCI split request.
+    bool splitActive(int trx) const;
+
     RadioModel* m_model;
     TciRoutingState* m_routingState;
     // #4567: stable receiver numbering; nullptr falls back to the positional
@@ -381,6 +396,8 @@ private:
     bool m_cwMacrosStop{false};
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
+    std::function<bool()> m_mainSplitQuery;
+    std::function<int()> m_onAirTrxQuery;
     std::optional<KeyerRequest> m_keyerRequest;
     // Set by this client's first keyer: release carrying a duration (TCI 2.1).
     bool        m_keyerReleasesCarryDuration{false};

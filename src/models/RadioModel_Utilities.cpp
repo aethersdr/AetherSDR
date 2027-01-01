@@ -30,8 +30,18 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         });
     if (!modeToken || (!MemoryFields::isStorableMode(entry.mode)
         && !target->modeList().contains(entry.mode))) { return; }
+    // When the mode waits for RTTY to end (it leaves RTTY on the transmit slice,
+    // or another change already waits), all of the recall waits with it: AGC
+    // follows the mode's own defaults, and the refresh at the end must not report
+    // the slice as it was. A recall that stays in RTTY goes out at once, as tuning
+    // during a transmission does in any mode.
+    if (modeWaitsForRtty(target, entry.mode, [this, slice = QPointer<SliceModel>(target), entry, tune] {
+            recallBandStack(slice, entry, tune);
+        })) { return; }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> original(target);
+    finishVoiceTailBefore(target);
+    if (!owner || !original) { return; }
     const QString panId = target->panId();
     const QPointer<PanadapterModel> pan(panadapter(panId));
     const bool hadPan = !pan.isNull();
@@ -254,6 +264,10 @@ ReceiveDispatch RadioModel::requestSlicePreset(SliceModel* target, const SlicePr
     const RadioControlSession session = controlSession();
     const QPointer<RadioModel> alive(this);
     const QPointer<SliceModel> original(target);
+    if (request.direction && original) {
+        finishVoiceTailBefore(original);
+        if (!alive) { return ReceiveDispatch::Unsupported; }
+    }
     if (!m_backend || !controlSessionCurrent(session) || !request.valid() || m_stagingReceiveModels
         || !original || slice(original->sliceId()) != original
         || isSlotForeign(original->sliceId())) { return ReceiveDispatch::Unsupported; }

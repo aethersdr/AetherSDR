@@ -286,6 +286,7 @@ RigctlProtocol::RigctlProtocol(RadioModel* model)
 RigctlProtocol::~RigctlProtocol()
 {
     m_txProducer.invalidate(); // fences queued key-on before any teardown callback
+    if (m_model) { m_model->clearClientSplit(this); }
     // Host CW text stops HERE on the model's thread (CatPort's case):
     // ~RadioSession deletes the CatPorts and the model destructs with no
     // event-loop turn between, so a queued stop would be discarded with the
@@ -310,6 +311,22 @@ RigctlProtocol::~RigctlProtocol()
     // remove the TX slice we created on demand so it isn't orphaned. Safe if it's
     // already gone or never existed.
     removeCreatedTxSlice();
+}
+
+void RigctlProtocol::recordClientSplit(SliceModel* rx, SliceModel* tx)
+{
+    m_model->setClientSplit(this, rx, tx, [this] {
+        // The operator ended the split and its TX slice is going. Forget it, so
+        // a later set_split_vfo 0 is not a transition that takes TX back.
+        m_lastSplitEnable = 0;
+        m_pendingSplitEnable = false;
+        m_pendingTxSliceChange = false;
+        m_pendingTxSlice = nullptr;
+        m_pendingSplitFreqMHz = 0.0;
+        m_pendingSplitMode.clear();
+        m_splitCreation.reset();
+        m_createdTxSlice = {};
+    });
 }
 
 // Cleanup requires our create receipt, not merely a matching numeric ID.
@@ -349,12 +366,14 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
         {"DFM",  "FM"},   {"FDM",  "FM"},
         {"DIGU", "PKTUSB"}, {"DIGL", "PKTLSB"},
         {"FDV",  "PKTUSB"}, {"FDVU", "PKTUSB"}, {"FDVL", "PKTLSB"},
+        {"RAD2", "PKTUSB"},
         {"RTTY", "RTTY"},
     };
     return map.value(mode.toUpper(), "USB");
 }
 
-std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband)
+std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband,
+                                                  int rttyShift)
 {
     if (m == "CW" || m == "CWL"
         || m == "AM" || m == "SAM" || m == "DSB"
@@ -369,7 +388,21 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         // wide-fallback geometry from VfoWidget::applyFilterPreset.
         return {-passband, -95};
     }
-    // USB, DIGU, RTTY, FDV, FDVU, etc. — high-side from 95 Hz
+    if (m == "RAD2") {
+        // The RADE V2 modem fills about 1000-1940 Hz. Edges placed from 95 Hz
+        // would cut it, so the width is centred on its 1500 Hz, and is never
+        // less than the mode's own 800-2200 Hz filter.
+        const int width = std::max(passband, 1400);
+        const int low = std::max(0, 1500 - width / 2);
+        return {low, low + width};
+    }
+    if (m == "RTTY") {
+        // Mark at 0, space at -shift: centre on the midpoint, as the GUI
+        // presets do (ModeFilterPresets.cpp), so both tones are inside.
+        const int mid = -rttyShift / 2;
+        return {mid - passband / 2, mid + passband / 2};
+    }
+    // USB, DIGU, FDV, FDVU, etc. — high-side from 95 Hz
     return {95, passband};
 }
 
@@ -937,9 +970,9 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
     if (!slice) return rprt(-8);
 
     QString sdrMode = hamlibToSmartSDR(hamlibMode);
-    // A FreeDV slice reports as PKTUSB/PKTLSB; the same mode coming back must
-    // not switch the slice out of FreeDV.
-    if (slice->mode().startsWith(QLatin1String("FDV"))
+    // A FreeDV slice (RAD2 included) reports as PKTUSB/PKTLSB; the same mode
+    // coming back must not switch the slice out of FreeDV.
+    if ((slice->mode().startsWith(QLatin1String("FDV")) || slice->mode() == QLatin1String("RAD2"))
         && smartsdrToHamlib(slice->mode()) == hamlibMode)
         sdrMode = slice->mode();
 
@@ -956,7 +989,8 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
         int passband = parts[1].toInt(&ok);
         if (ok && passband > 0) {
             QMetaObject::invokeMethod(slice, [slice, passband]() {
-                const auto [lo, hi] = passbandEdges(slice->mode(), passband);
+                const auto [lo, hi] = passbandEdges(slice->mode(), passband,
+                                                    slice->rttyShift());
                 slice->setFilterWidth(lo, hi);
             }, Qt::QueuedConnection);
         }
@@ -1126,6 +1160,7 @@ void RigctlProtocol::tryPromoteTxSlice()
             m_pendingSplitEnable = false;
             m_pendingTxSlice = s;
             m_createdTxSlice = m_splitCreation->created;
+            recordClientSplit(rxSlice, s);
             const QPointer<RadioModel> model(m_model);
             const auto pending = m_splitCreation;
             const double mhz = std::exchange(m_pendingSplitFreqMHz, 0.0);
@@ -1196,6 +1231,7 @@ QString RigctlProtocol::cmdSetSplitVfo(const QString& args)
 
     if (!enable) {
         m_lastSplitEnable = 0;
+        if (m_model) { m_model->clearClientSplit(this); }
         m_pendingSplitEnable = false;
         m_pendingTxSlice = nullptr;
         m_pendingSplitFreqMHz = 0.0;
@@ -1256,8 +1292,10 @@ void RigctlProtocol::ensureSplitTxSlice(bool recordExistingAsEnabled)
         // Record the enable only for enable-intent callers; a passive
         // set_split_freq/set_split_mode (recordExistingAsEnabled=false) must not
         // claim a split this client never enabled (see the header note).
-        if (recordExistingAsEnabled)
+        if (recordExistingAsEnabled) {
             m_lastSplitEnable = 1;   // split already engaged on an existing slice
+            recordClientSplit(rxSlice, tx);
+        }
         return;                  // a distinct TX slice already exists
     }
     for (auto* s : m_model->slices()) {
@@ -1270,6 +1308,7 @@ void RigctlProtocol::ensureSplitTxSlice(bool recordExistingAsEnabled)
                                           Qt::QueuedConnection);
             }
             m_lastSplitEnable = 1;   // engaged by promoting an existing slice
+            recordClientSplit(rxSlice, s);
             return;
         }
     }

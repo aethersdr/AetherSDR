@@ -4,6 +4,7 @@
 #include "LogManager.h"
 #include "TciRoutingState.h"
 #include "TciTrxMap.h"
+#include "core/backends/ModelControlRequest.h"
 #include "core/backends/RadioCapabilities.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
@@ -35,6 +36,21 @@ int activeOutputVolumePercent(const RadioModel* model)
                        .value(QStringLiteral("MasterVolume"), QStringLiteral("100")).toInt();
 }
 
+// The RIT/XIT offset the slice will hold. Limiting happens inside
+// setRit()/setXit(), so a repeated out-of-range offset gives the slice relay
+// nothing new to announce: the confirmation has to carry the limited value.
+int limitedTuningOffsetHz(const RadioModel* model, int hz)
+{
+    int limit = kIncrementalTuningMaxHz;
+    if (model) {
+        const auto dsp = model->backendCapabilities().receiveDspControl;
+        if (dsp && dsp->maximumRitOffsetHz > 0) {
+            limit = std::min(limit, dsp->maximumRitOffsetHz);
+        }
+    }
+    return std::clamp(hz, -limit, limit);
+}
+
 }  // namespace
 
 int TciProtocol::tciTrxForSlice(RadioModel* model, const SliceModel* slice)
@@ -51,9 +67,11 @@ bool TciProtocol::transmitPermitted(const RadioModel* model, const SliceModel* s
     return model && slice && model->isConnected() && model->backendCanTransmit()
         && model->sliceOwnedByUs(slice->sliceId())
         && !modeIsReceiveOnly(model->backendCapabilities(), slice->mode())
-        // A client transverter is receive-only (#6472). It is one model-wide
-        // state on a single-receiver radio, so it covers every receiver.
-        && !model->activeClientTransverter()
+        // A client transverter transmits only with a Max Power (#6472). It is
+        // one model-wide state on a single-receiver radio, so it covers every
+        // receiver. The power check itself is made when the key is asked for.
+        && (!model->activeClientTransverter()
+            || model->activeClientTransverter()->canTransmit())
         && model->panTransmitInhibitReason(slice->panId()).isEmpty();
 }
 
@@ -124,6 +142,7 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
         {"DIGU", "digu"},  {"DIGL", "digl"},
         {"RTTY", "rtty"},  {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
+        {"RAD2", "digu"},
     };
     return map.value(mode.toUpper(), "usb");
 }
@@ -344,10 +363,12 @@ int TciProtocol::txSliceTrxOrNone(RadioModel* model)
     return -1;
 }
 
-bool TciProtocol::txOnOtherSlice(const RadioModel* model, const SliceModel* rx)
+bool TciProtocol::splitActive(int trx) const
 {
-    const SliceModel* tx = model ? model->txSlice() : nullptr;
-    return rx && tx && tx != rx;
+    if (trx == 0 && m_mainSplitQuery) {
+        return m_mainSplitQuery();
+    }
+    return m_routingState && m_routingState->splitRequested();
 }
 
 int TciProtocol::txTrx() const
@@ -432,9 +453,11 @@ QString TciProtocol::generateInitBurst()
             const long long hz = mhzToHz(s->frequency());
             burst += QStringLiteral("vfo:%1,0,%2;").arg(trx).arg(hz);
             SliceModel* txVfo = sliceForVfo(trx, 1);
-            // GUI split: the TX slice is trx 0's VFO B (see TciServer::publishMainSplit).
-            if (trx == 0 && (!txVfo || txVfo == s) && txOnOtherSlice(m_model, s)) {
-                txVfo = m_model->txSlice();
+            // GUI split: the TX slice is trx 0's VFO B (see TciServer::mainVfoB).
+            if (trx == 0 && (!txVfo || txVfo == s) && splitActive(0)) {
+                if (SliceModel* tx = m_model->txSlice()) {
+                    txVfo = tx;
+                }
             }
             const long long txHz = mhzToHz(txVfo ? txVfo->frequency() : s->frequency());
             burst += QStringLiteral("vfo:%1,1,%2;").arg(trx).arg(txHz);
@@ -470,10 +493,8 @@ QString TciProtocol::generateInitBurst()
             // tciSupport.py, SplitThreadSafeValue.get() + extract_current_vfo.)
             burst += QStringLiteral("split_enable:%1,%2;")
                          .arg(trx)
-                         .arg((m_routingState && m_routingState->splitRequested())
-                                      || (trx == 0 && txOnOtherSlice(m_model, s))
-                                 ? QStringLiteral("true")
-                                 : QStringLiteral("false"));
+                         .arg(splitActive(trx) ? QStringLiteral("true")
+                                               : QStringLiteral("false"));
 
             // Lock
             burst += QStringLiteral("lock:%1,%2;")
@@ -525,7 +546,11 @@ QString TciProtocol::generateInitBurst()
         burst += QStringLiteral("drive:%1,%2;").arg(txTrxIndex).arg(tx.rfPower());
         burst += QStringLiteral("tune_drive:%1,%2;").arg(txTrxIndex).arg(tx.tunePower());
         burst += QStringLiteral("mic_level:%1;").arg(tx.micLevel());
-        burst += QStringLiteral("trx:%1,%2;").arg(txTrxIndex).arg(isTx ? "true" : "false");
+        // Mid-over, the number that over was announced with: its end names that one.
+        const int onAirTrx = isTx && m_onAirTrxQuery ? m_onAirTrxQuery() : -1;
+        burst += QStringLiteral("trx:%1,%2;")
+                     .arg(onAirTrx >= 0 ? onAirTrx : txTrxIndex)
+                     .arg(isTx ? "true" : "false");
         burst += QStringLiteral("tune:%1,%2;").arg(txTrxIndex).arg(tx.isTuning() ? "true" : "false");
 
         // Master AF volume — whole-radio (no trx prefix), same saved value
@@ -822,6 +847,13 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // already takes for unrecognised commands.
         return {};
     }
+    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
+    const QString mode = s->mode();
+    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
+        && smartsdrToTci(mode) == args[1].toLower()) {
+        sdrMode = mode;
+    }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
     }, Qt::QueuedConnection);
@@ -841,7 +873,8 @@ QString TciProtocol::cmdTrx(const QStringList& args, bool isSet)
         return {};
 
     if (!isSet) {
-        const bool tx = m_model && m_model->isRadioTransmitting();
+        const bool tx = m_onAirTrxQuery ? m_onAirTrxQuery() == trx
+                                        : m_model && m_model->isRadioTransmitting();
         return QStringLiteral("trx:%1,%2;").arg(trx).arg(tx ? "true" : "false");
     }
 
@@ -975,6 +1008,7 @@ QString TciProtocol::cmdMicLevel(const QStringList& args, bool /*isSet*/)
     if (!m_model) return {};
     int lvl = 0;
     if (!argToInt(args, args.size() == 1 ? 0 : 1, lvl)) return {};
+    lvl = qBound(0, lvl, 100);  // echo what setMicLevel() will accept
     QMetaObject::invokeMethod(m_model, [model = m_model, lvl]() {
         model->transmitModel().setMicLevel(lvl);
     }, Qt::QueuedConnection);
@@ -1061,6 +1095,7 @@ QString TciProtocol::cmdRitOffset(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     int offset = 0;
     if (!argToInt(args, 1, offset)) return {};
+    offset = limitedTuningOffsetHz(m_model, offset);
     bool on = s->ritOn();
     QMetaObject::invokeMethod(s, [s, on, offset]() {
         s->setRit(on, offset);
@@ -1114,6 +1149,7 @@ QString TciProtocol::cmdXitOffset(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     int offset = 0;
     if (!argToInt(args, 1, offset)) return {};
+    offset = limitedTuningOffsetHz(m_model, offset);
     bool on = s->xitOn();
     QMetaObject::invokeMethod(s, [s, on, offset]() {
         s->setXit(on, offset);
@@ -1132,16 +1168,9 @@ QString TciProtocol::cmdSplitEnable(const QStringList& args, bool isSet)
     int trx = 0;
     if (!argToInt(args, 0, trx) || trx < 0)
         return {};
-    auto* s = sliceForTrx(trx);
     if (!isSet) {
-        bool split = m_routingState && m_routingState->splitRequested();
-
-        // A split made in the GUI is just as real; without a routing state
-        // every receiver reports it, as before.
-        if ((trx == 0 || !m_routingState) && txOnOtherSlice(m_model, s)) {
-            split = true;
-        }
-        return QStringLiteral("split_enable:%1,%2;").arg(trx).arg(split ? "true" : "false");
+        return QStringLiteral("split_enable:%1,%2;")
+                   .arg(trx).arg(splitActive(trx) ? "true" : "false");
     }
 
     if (args.size() < 2)
@@ -1480,10 +1509,7 @@ QString TciProtocol::cmdVolume(const QStringList& args, bool /*isSet*/)
         : volumePercentFromDb(val);                          // spec dB
     m_pendingMasterVolume = pct;
 
-    // Echo in dB (round-tripped through the percent store so the echo
-    // matches what a subsequent GET would return).
-    m_pendingNotification =
-        QStringLiteral("volume:%1;").arg(volumeDbFromPercent(pct));
+    // No notification here: applying the level broadcasts `volume:N;`.
     return {};
 }
 
@@ -1505,10 +1531,9 @@ QString TciProtocol::cmdMute(const QStringList& args, bool isSet)
     bool mute = false;
     if (!argToBool(args, 1, mute)) return {};
     auto* s = sliceForTrx(trx);
-    if (s) {
-        QMetaObject::invokeMethod(s, [s, mute]() { s->setAudioMute(mute); },
-                                  Qt::QueuedConnection);
-    }
+    if (!s) return {};
+    QMetaObject::invokeMethod(s, [s, mute]() { s->setAudioMute(mute); },
+                              Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("mute:%1,%2;")
                                 .arg(trx).arg(mute ? "true" : "false");
@@ -2114,7 +2139,7 @@ QString TciProtocol::cmdRxBalance(const QStringList& args, bool isSet)
     QMetaObject::invokeMethod(s, [s, flexPan]() { s->setAudioPan(flexPan); },
                               Qt::QueuedConnection);
     m_pendingNotification = QStringLiteral("rx_balance:%1,%2;")
-                                .arg(trx).arg(tciBalance);
+                                .arg(trx).arg(flexPan - 50);
     return {};
 }
 
@@ -2161,6 +2186,7 @@ QString TciProtocol::cmdMonVolume(const QStringList& args, bool /*isSet*/)
     }
     int vol = 0;
     if (!argToInt(args, args.size() == 1 ? 0 : 1, vol)) return {};
+    vol = qBound(0, vol, 100);  // echo what setMonGainSb() will accept
     if (!m_model->transmitMonitorAvailable()) {
         m_pendingNotification = QStringLiteral("mon_volume:%1;")
             .arg(m_model->transmitModel().monGainSb());
@@ -2192,6 +2218,7 @@ QString TciProtocol::cmdRxNbParam(const QStringList& args, bool isSet)
     if (args.size() < 3) return {};
     int level = 0;
     if (!argToInt(args, 2, level)) return {};
+    level = qBound(0, level, 100);  // echo what setNbLevel() will accept
     QMetaObject::invokeMethod(s, [s, level]() { s->setNbLevel(level); },
                               Qt::QueuedConnection);
     m_pendingNotification = QStringLiteral("rx_nb_param:%1,0,%2;")

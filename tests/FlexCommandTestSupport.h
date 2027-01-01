@@ -7,6 +7,7 @@
 #include "core/backends/flex/WanConnection.h"
 #include "models/RadioModel.h"
 
+#include <QHash>
 #include <QPointer>
 #include <algorithm>
 
@@ -130,6 +131,17 @@ public:
                 return FlexCommandSession::WriteResult::Written;
             });
             if (target) { target->writeFinished(write.epoch, write.sequence, result); }
+            return true;
+        });
+    }
+    // Production encoding and options, with each command's reply timeout recorded.
+    static void recordTimeouts(FlexBackend& backend, QHash<QString, qint64>& timeouts)
+    {
+        FlexCommandSession& commands = backend.commandSession();
+        commands.begin(1);
+        backend.setCommandSessionForTest(&commands);
+        commands.setWriter([&timeouts](const FlexCommandSession::Write& write) {
+            timeouts.insert(write.command, write.options.timeoutMs);
             return true;
         });
     }

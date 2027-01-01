@@ -3,6 +3,8 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "SharedTxMeterSelection.h"
+#include "VuMeterSettings.h"
 
 #include <QWidget>
 #include <QMap>
@@ -29,6 +31,7 @@ namespace AetherSDR {
 class SliceModel;
 class RxApplet;
 class BandApplet;
+class SMeterSettingsDialog;
 class SMeterWidget;
 class CrossNeedleMeterApplet;
 class CrossNeedleMeterWidget;
@@ -38,6 +41,7 @@ class DemoApplet;
 class AcomApplet;
 class SpeApplet;
 class VkampApplet;
+class PassiveAmpApplet;
 class Kpa500Applet;
 class Kat500Applet;
 class Kxpa100Applet;
@@ -54,6 +58,7 @@ class WaveApplet;
 class AetherClockApplet;
 class WfmApplet;
 class PureSignalApplet;
+class TxLinearityPanel;
 class TxProcApplet;
 class MiniPanApplet;
 class ClientEqApplet;
@@ -62,6 +67,8 @@ class ClientGateApplet;
 class ClientTubeApplet;
 class ClientPuduApplet;
 class ClientReverbApplet;
+class ClientCfcApplet;
+class ClientMultibandApplet;
 class ClientRxDspApplet;
 class ClientChainApplet;
 class CatControlApplet;
@@ -69,15 +76,17 @@ class DaxApplet;
 class TciApplet;
 class DaxIqApplet;
 class AntennaGeniusApplet;
+class ContainerStatusLight;
 class ShackSwitchApplet;
 class GreenHeronApplet;
 class MeterApplet;
 class ProfileSwitcherApplet;
 class HealthApplet;
+class SatelliteApplet;
 class MqttApplet;
 class KiwiSdrApplet;
 class FavoritesPickerDialog;
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 class RadeApplet;
 #endif
 
@@ -105,17 +114,23 @@ public:
     BandApplet*   bandApplet()    { return m_bandApplet; }
     SMeterWidget* sMeterWidget()  { return m_sMeter; }
     CrossNeedleMeterWidget* crossNeedleMeterWidget() const;
-    void setMeterTxValues(float forwardWatts, float swr);
-    void setStandardMeterTxValues(float forwardWatts, float swr);
+    // swrMeasured false: swr is a stand-in for one the source did not report.
+    void setMeterTxValues(float forwardWatts, float swr, bool swrMeasured = true);
+    void setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured);
     void setStandardRadioMeterTxValues(float forwardWatts,
                                        float forwardWattsInstant,
-                                       float swr);
+                                       float swr, bool swrMeasured);
     void setCrossNeedleDirectionalValues(float forwardWatts,
                                          float reflectedWatts,
                                          float swr,
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
-    void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // fittedRedStartWatts above 0: a passive amplifier's fitted S-Meter arc
+    // (SharedTxMeterSelection::fittedRedStartWatts).
+    void setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts = 0);
+    // The shared TX power is an estimated or measured output of an amplifier
+    // with no data link (None: the source reports its own power).
+    void setMeterTxPowerQualifier(TxPowerQualifier qualifier);
     // The shared TX meter source changed; call before setMeterPowerScale().
     void meterSourceChanged();
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
@@ -126,6 +141,7 @@ public:
     VkampApplet*  vkampApplet()   { return m_vkampApplet; }
     Kat500Applet* kat500Applet() { return m_kat500Applet; }
     Kxpa100Applet* kxpa100Applet() { return m_kxpa100Applet; }
+    PassiveAmpApplet* passiveAmpApplet() { return m_passiveAmpApplet; }
     Kpa500Applet* kpa500Applet()  { return m_kpa500Applet; }
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
@@ -140,6 +156,7 @@ public:
     WfmApplet* wfmApplet() const { return m_wfmApplet; }
     PureSignalApplet* pureSignalApplet() const { return m_pureSignalApplet; }
     TxProcApplet* txProcApplet() const { return m_txProcApplet; }
+    TxLinearityPanel* txLinearityApplet() const { return m_txLinearityApplet; }
     MiniPanApplet*  miniPanApplet() const { return m_miniPanApplet; }
     // Phase 7.1: each side has its own CEQ applet — clientEqTxApplet()
     // is the original "ceq" tile bound to TX, clientEqRxApplet() is
@@ -168,6 +185,8 @@ public:
     ClientPuduApplet* clientPuduTxApplet() { return m_clientPuduApplet; }
     ClientPuduApplet* clientPuduRxApplet() { return m_clientPuduRxApplet; }
     ClientReverbApplet* clientReverbApplet() { return m_clientReverbApplet; }
+    ClientCfcApplet* clientCfcApplet() { return m_clientCfcApplet; }
+    ClientMultibandApplet* clientMultibandApplet() { return m_clientMultibandApplet; }
     ClientRxDspApplet*  clientRxDspApplet() { return m_clientRxDspApplet; }
     ClientChainApplet* clientChainApplet() { return m_clientChainApplet; }
     CatControlApplet* catControlApplet() { return m_catControlApplet; }
@@ -175,6 +194,13 @@ public:
     TciApplet*      tciApplet()      { return m_tciApplet; }
     DaxIqApplet*    daxIqApplet()    { return m_daxIqApplet; }
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
+    QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
+    ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
+    QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
+    ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
+    QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    QPushButton* lpMeterSettingsButton() { return m_lpMeterSettingsBtn; }
+    ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
     // why this one is not handed a model by MainWindow.
@@ -182,8 +208,9 @@ public:
     MeterApplet*  meterApplet()  { return m_meterApplet; }
     ProfileSwitcherApplet* profileSwitcherApplet() { return m_profApplet; }
     HealthApplet* healthApplet() { return m_healthApplet; }
+    SatelliteApplet* satelliteApplet() { return m_satelliteApplet; }
     KiwiSdrApplet* kiwiSdrApplet() { return m_kiwiSdrApplet; }
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     RadeApplet*   radeApplet()   { return m_radeApplet; }
 #endif
 #ifdef HAVE_MQTT
@@ -227,6 +254,10 @@ public:
     // amplifier connection. Independent of every other amplifier applet for
     // the same reason setKpa1500Visible is.
     void setRfkitVisible(bool visible);
+
+    // Show/hide the PAMP button and applet: a passive amplifier (no data link)
+    // is listed under Peripherals. There is no connection to gate on.
+    void setPassiveAmpVisible(bool visible);
 
     // Show/hide the LP100 button and applet from the direct LP-100A connection,
     // independent of any amplifier applet. Gated on the connection like
@@ -424,7 +455,7 @@ private:
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
     void persistVuMeterSettings() const;
-    void showStandardMeterContextMenu(QWidget* source, const QPoint& position);
+    void openSMeterSettings();
     static const int kFavoriteCount = 5;
 
     ContainerManager* m_containerMgr{nullptr};
@@ -437,14 +468,13 @@ private:
     QPushButton*     m_vuBtn{nullptr};
     SMeterWidget*    m_sMeter{nullptr};
     CrossNeedleMeterApplet* m_crossNeedleApplet{nullptr};
-    int              m_vuTxSelect{0};
-    int              m_vuRxSelect{0};
-    bool             m_vuPeakHoldEnabled{false};
-    QString          m_vuPeakDecayRate{QStringLiteral("Medium")};
-    QString          m_vuFaceTheme{QStringLiteral("aether-default")};
+    VuMeterSettingsCodec::Snapshot m_vuSettings;
+    QPointer<SMeterSettingsDialog> m_sMeterSettings;
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
+    QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_tgxlStatusLight{nullptr};
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};
@@ -458,10 +488,12 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    QPushButton* m_lpMeterSettingsBtn{nullptr};   // gear in the applet's title bar
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
     Kxpa100Applet* m_kxpa100Applet{nullptr};
+    PassiveAmpApplet* m_passiveAmpApplet{nullptr};
     Kpa500Applet* m_kpa500Applet{nullptr};
     QPushButton*  m_kpa500Btn{nullptr};
     TxApplet*      m_txApplet{nullptr};
@@ -473,6 +505,7 @@ private:
     WfmApplet* m_wfmApplet{nullptr};
     PureSignalApplet* m_pureSignalApplet{nullptr};
     TxProcApplet* m_txProcApplet{nullptr};
+    TxLinearityPanel* m_txLinearityApplet{nullptr};
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};
@@ -484,6 +517,8 @@ private:
     ClientPuduApplet* m_clientPuduApplet{nullptr};
     ClientPuduApplet* m_clientPuduRxApplet{nullptr};
     ClientReverbApplet* m_clientReverbApplet{nullptr};
+    ClientCfcApplet*    m_clientCfcApplet{nullptr};
+    ClientMultibandApplet* m_clientMultibandApplet{nullptr};
     ClientRxDspApplet*  m_clientRxDspApplet{nullptr};
     ClientChainApplet* m_clientChainApplet{nullptr};
     bool m_txAudioPathBlocked{false};
@@ -492,13 +527,18 @@ private:
     TciApplet*     m_tciApplet{nullptr};
     DaxIqApplet*   m_daxIqApplet{nullptr};
     AntennaGeniusApplet* m_agApplet{nullptr};
+    QPushButton* m_agSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_agStatusLight{nullptr};
+    QPushButton* m_ampSettingsBtn{nullptr};
+    ContainerStatusLight* m_ampStatusLight{nullptr};
     ShackSwitchApplet*   m_ssApplet{nullptr};
     GreenHeronApplet*    m_greenHeronApplet{nullptr};
     MeterApplet* m_meterApplet{nullptr};
     ProfileSwitcherApplet* m_profApplet{nullptr};
     HealthApplet* m_healthApplet{nullptr};
+    SatelliteApplet* m_satelliteApplet{nullptr};
     KiwiSdrApplet* m_kiwiSdrApplet{nullptr};
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     RadeApplet*  m_radeApplet{nullptr};
 #endif
 #ifdef HAVE_MQTT

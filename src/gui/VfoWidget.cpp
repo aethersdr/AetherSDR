@@ -18,6 +18,7 @@
 #include "AgcGainText.h"
 #include "FmTonePresentation.h"
 #include "gui/CtcssToneLabel.h"
+#include "ModeFamily.h"
 #include "PhaseKnob.h"
 #include "TuningIndicatorBar.h"
 #include "ModeFilterPresets.h"
@@ -93,6 +94,7 @@
 #include <vector>
 #include "core/ThemeManager.h"
 #include "FreqLineEdit.h"
+#include "VfoFlagGlass.h"
 
 // QSlider that always accepts wheel events, preventing propagation to parent
 // (e.g. SpectrumWidget frequency scroll) at min/max boundaries. (#547 BUG-002)
@@ -210,6 +212,17 @@ public:
         setGeometry(flagGeometry.adjusted(
             -kHorizontalMargin, -kTopMargin,
             kHorizontalMargin, kBottomMargin));
+    }
+
+    // Light spilling from under the flag; an invalid color casts plain shadow.
+    void setSpill(const QColor& spill)
+    {
+        if (m_spill == spill) {
+            return;
+        }
+        m_spill = spill;
+        m_shadowImage = {};
+        update();
     }
 
 protected:
@@ -330,7 +343,11 @@ private:
             for (int x = 0; x < pixelSize.width(); ++x) {
                 const quint8 a =
                     alpha[static_cast<size_t>(y * pixelSize.width() + x)];
-                row[x] = qRgba(0, 0, 0, a);
+                row[x] = m_spill.isValid()
+                    ? qPremultiply(qRgba(m_spill.red() * m_spill.alpha() / 255,
+                                         m_spill.green() * m_spill.alpha() / 255,
+                                         m_spill.blue() * m_spill.alpha() / 255, a))
+                    : qRgba(0, 0, 0, a);
             }
         }
         m_shadowImage.setDevicePixelRatio(dpr);
@@ -343,12 +360,96 @@ private:
     static constexpr qreal kOffsetY = 10.0;
     static constexpr int kShadowAlpha = 150;
 
+    QColor m_spill;
     QImage m_shadowImage;
     std::vector<quint8> m_alpha;    // reused blur scratch (see rebuildShadow)
     std::vector<quint8> m_scratch;
 };
 
 namespace AetherSDR {
+
+// The frequency. On the glass flag it is drawn as light, kept in a pixmap
+// because the meters under it repaint far more often than it changes.
+class FlagReadout : public QLabel {
+public:
+    using QLabel::QLabel;
+    void setGlass(bool on)
+    {
+        m_glass = on;
+        m_lit = {};
+        update();
+    }
+    void setOnAir(bool on)
+    {
+        if (m_onAir != on) {
+            m_onAir = on;
+            m_lit = {};
+            update();
+        }
+    }
+
+protected:
+    void changeEvent(QEvent* event) override
+    {
+        QLabel::changeEvent(event);
+        m_lit = {};
+    }
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!m_glass) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        const qreal dpr = devicePixelRatioF();
+        const QSize pixels = (QSizeF(size()) * dpr).toSize();
+        if (m_lit.size() != pixels || m_litText != text()) {
+            m_litText = text();
+            m_lit = QPixmap(pixels);
+            m_lit.setDevicePixelRatio(dpr);
+            m_lit.fill(Qt::transparent);
+            QPainter p(&m_lit);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            const bool segments = QFontInfo(font()).family().startsWith(QLatin1String("DSEG"));
+            vfoglass::paintDigits(p, QRectF(contentsRect()).adjusted(0, 0, -3, 0), m_litText,
+                                  font(), vfoglass::paletteFor(this), m_onAir, segments);
+        }
+        QPainter(this).drawPixmap(0, 0, m_lit);
+    }
+
+private:
+    bool m_glass{false};
+    bool m_onAir{false};
+    QString m_litText;
+    QPixmap m_lit;
+};
+
+// A round button beside the flag: a glass bead on the glass flag.
+class FlagBead : public QPushButton {
+public:
+    FlagBead(const QString& text, vfoglass::Glyph glyph, QWidget* parent)
+        : QPushButton(text, parent), m_glyph(glyph)
+    {
+        setAttribute(Qt::WA_Hover);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!vfoglass::isEnabled(this)) {
+            QPushButton::paintEvent(event);
+            return;
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const auto glyph = m_glyph == vfoglass::Glyph::Unlocked && isChecked()
+            ? vfoglass::Glyph::Locked : m_glyph;
+        vfoglass::paintBead(p, rect(), vfoglass::paletteFor(this), glyph,
+                            isEnabled() && (underMouse() || hasFocus()), isChecked(), isEnabled());
+    }
+
+private:
+    vfoglass::Glyph m_glyph;
+};
 
 static bool isFmRfMode(const QString& mode)
 {
@@ -394,30 +495,99 @@ static const QString kTabLblDspActive =
     "color: #20a040; font-size: 13px; font-weight: bold; padding: 3px 0; }"
     "QPushButton:focus { outline: none; }";
 
+// The flag's controls name their colors by role, `$role$`; each role has a flat
+// look and a glass one. Either side may itself be a theme token.
+static QString flagSheet(QString sheet, bool glass)
+{
+    struct Role {
+        const char* name;
+        const char* flat;
+        const char* glass;
+    };
+    static constexpr Role kRoles[] = {
+        {"radius2", "2px", "5px"},
+        {"radius3", "3px", "5px"},
+        // resting
+        {"key", "#1a2a3a", "{{color.vfoFlag.key}}"},
+        {"line", "#304050", "{{color.vfoFlag.line}}"},
+        {"ink", "#c8d8e8", "{{color.vfoFlag.ink}}"},
+        {"hoverLine", "#0090e0", "{{color.vfoFlag.lightHot}}"},
+        {"hoverKey", "#203040", "{{color.vfoFlag.keyHover}}"},
+        {"muteKey", "{{color.background.1}}", "{{color.vfoFlag.key}}"},
+        {"muteLine", "{{color.background.2}}", "{{color.vfoFlag.line}}"},
+        // on
+        {"greenKey", "#1a6030", "{{color.vfoFlag.keyGreen}}"},
+        {"greenLine", "#20a040", "{{color.vfoFlag.keyGreenEdge}}"},
+        {"squelchKey", "#006040", "{{color.vfoFlag.keyGreen}}"},
+        {"squelchHoverKey", "#007050", "{{color.vfoFlag.keyGreen}}"},
+        {"squelchLine", "#00a060", "{{color.vfoFlag.keyGreenEdge}}"},
+        {"squelchInk", "#00ff88", "{{color.vfoFlag.inkHot}}"},
+        {"blueKey", "#0070c0", "{{color.vfoFlag.keyBlue}}"},
+        {"amberKey", "#604000", "{{color.vfoFlag.keyAmber}}"},
+        {"amberHoverKey", "#705000", "{{color.vfoFlag.keyAmber}}"},
+        {"amberLine", "#906000", "{{color.vfoFlag.keyAmberEdge}}"},
+        {"amberInk", "#ffb800", "{{color.vfoFlag.keyAmberInk}}"},
+        {"redKey", "#6a2020", "{{color.vfoFlag.keyRed}}"},
+        {"redLine", "#a04040", "{{color.vfoFlag.keyRedEdge}}"},
+        {"redInk", "{{color.accent.danger}}", "{{color.vfoFlag.inkHot}}"},
+        // unavailable
+        {"offKey", "#1a1a2a", "{{color.vfoFlag.keyOff}}"},
+        {"offLine", "#2a3040", "{{color.vfoFlag.lineDim}}"},
+        // readouts
+        {"well", "#0a0a18", "{{color.vfoFlag.wellTop}}"},
+        {"wellLine", "#1e2e3e", "{{color.vfoFlag.line}}"},
+    };
+    for (const Role& role : kRoles) {
+        sheet.replace(QLatin1Char('$') + QLatin1String(role.name) + QLatin1Char('$'),
+                      QLatin1String(glass ? role.glass : role.flat));
+    }
+    return sheet;
+}
+
+enum class TabLook { Normal, Active, DspActive };
+
+static QString tabSheet(TabLook look, bool glass)
+{
+    if (!glass) {
+        return look == TabLook::Active ? kTabLblActive
+            : look == TabLook::DspActive ? kTabLblDspActive : kTabLblNormal;
+    }
+    const char* ink = look == TabLook::Active ? "lightHot" : look == TabLook::DspActive ? "tabOnInk" : "inkDim";
+    const QString line = look == TabLook::Active ? QStringLiteral("{{color.vfoFlag.tabLine}}")
+        : look == TabLook::DspActive ? QStringLiteral("{{color.vfoFlag.tabOnLine}}")
+                                     : QStringLiteral("transparent");
+    return ThemeManager::instance().resolve(QStringLiteral(
+        "QPushButton { background: transparent; border: none; border-bottom: 2px solid %1;"
+        " color: {{color.vfoFlag.%2}}; font-size: 12px; font-weight: 600; padding: 3px 0; }"
+        "QPushButton:hover { color: {{color.vfoFlag.inkHot}}; }"
+        "QPushButton:focus { outline: none; border-bottom: 2px solid {{color.vfoFlag.lightHot}}; }")
+        .arg(line, QLatin1String(ink)));
+}
+
 static const QString kDisabledBtn =
-    "QPushButton:disabled { background-color: #1a1a2a; color: #556070; "
-    "border: 1px solid #2a3040; }";
+    "QPushButton:disabled { background: $offKey$; color: #556070; "
+    "border: 1px solid $offLine$; }";
 
 static const QString kDspToggle =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:checked { background: #1a6030; color: #ffffff; border: 1px solid #20a040; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
+    "QPushButton:checked { background: $greenKey$; color: #ffffff; border: 1px solid $greenLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 // Active-accent variant for the non-checkable ADSP launcher: mirrors the
 // green "active" look the radio-side toggles get via :checked, so a client-side
 // NR module being on (NR2 / NR4 / MNR / BNR / DFNR / RN2) is visible on the VFO
 // grid without opening the AetherDSP applet. (#3800)
 static const QString kDspToggleActive =
-    "QPushButton { background: #1a6030; border: 1px solid #20a040; border-radius: 2px; "
+    "QPushButton { background: $greenKey$; border: 1px solid $greenLine$; border-radius: $radius2$; "
     "color: #ffffff; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 static const QString kModeBtn =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 3px; }"
-    "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 3px; }"
+    "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
 // Shared :disabled rule: a stylesheet colour beats the disabled palette, so
 // a label in a disabled row stays bright unless the sheet says otherwise.
@@ -437,10 +607,28 @@ static const QString kLabelStyle =
 // toggles exactly (kDspToggle base + hover); the selected/checked look matches
 // an enabled filter preset exactly (kModeBtn's blue checked rule).
 static const QString kMeterOptBtn =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px; "
-    "color: #c8d8e8; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
-    "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-    "QPushButton:hover { border: 1px solid #0090e0; }";
+    "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$; "
+    "color: $ink$; font-size: 13px; font-weight: bold; padding: 2px 4px; }"
+    "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+    "QPushButton:hover { border: 1px solid $hoverLine$; }";
+
+using NoiseFilter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+
+static QString noiseFilterAvailability(NoiseFilter filter)
+{
+    switch (filter) {
+    case NoiseFilter::Nrl:
+    case NoiseFilter::Anfl:
+        return VfoWidget::tr("Available on all Flex Radios.");
+    case NoiseFilter::Anft:
+        return VfoWidget::tr("Available on all Flex Radios with SmartSDR+.");
+    case NoiseFilter::Nrs:
+    case NoiseFilter::Rnn:
+    case NoiseFilter::Nrf:
+        return VfoWidget::tr("Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.");
+    }
+    return {};
+}
 
 static bool likelyTxAntennaFallbackToken(const QString& token)
 {
@@ -550,8 +738,13 @@ VfoWidget::VfoWidget(QWidget* parent)
         QAccessible::updateAccessibility(&event);
     });
 
+    m_flagStyle = VfoDisplayDefaults::flagStyle();
+    m_glass = vfoglass::isEnabled(this);
     buildUI();
-    m_frequencySize = VfoDisplayDefaults::frequencySize();
+    applyGlass();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &VfoWidget::applyGlass);
+    m_frequencySize = defaultFrequencySize();
     applyFrequencySize();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &VfoWidget::applyFrequencySize);
@@ -921,6 +1114,9 @@ void VfoWidget::buildUI()
     m_duplexBadge->setFixedHeight(20);
     m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    // A filled badge with light text needs the darker warning color that the
+    // rest of the flag, text on a dark ground, must not use (#6765).
+    AetherSDR::theme::setContainer(m_duplexBadge, QStringLiteral("spectrum/vfo/duplexBadge"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
         "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
         "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
@@ -998,7 +1194,7 @@ void VfoWidget::buildUI()
         "border-radius: 10px; font-size: 11px; padding: 0; }"
         "QPushButton:hover { background: rgba(255,255,255,60); }";
 
-    m_closeSliceBtn = new QPushButton("\xE2\x9C\x95", btnParent);  // ✕
+    m_closeSliceBtn = new FlagBead("\xE2\x9C\x95", vfoglass::Glyph::Close, btnParent);  // ✕
     m_closeSliceBtn->setFixedSize(20, 20);
     m_closeSliceBtn->setStyleSheet(sliceBtnStyle +
         "QPushButton { color: #c8d8e8; }"
@@ -1008,7 +1204,7 @@ void VfoWidget::buildUI()
         emit closeSliceRequested();
     });
 
-    m_lockVfoBtn = new QPushButton("\xF0\x9F\x94\x93", btnParent);  // 🔓
+    m_lockVfoBtn = new FlagBead("\xF0\x9F\x94\x93", vfoglass::Glyph::Unlocked, btnParent);  // 🔓
     m_lockVfoBtn->setFixedSize(20, 20);
     m_lockVfoBtn->setCheckable(true);
     m_lockVfoBtn->setStyleSheet(sliceBtnStyle +
@@ -1021,7 +1217,7 @@ void VfoWidget::buildUI()
 
     // Record button
 
-    m_recordBtn = new QPushButton(QString::fromUtf8("\xe2\x8f\xba"), btnParent);  // ⏺
+    m_recordBtn = new FlagBead(QString::fromUtf8("\xe2\x8f\xba"), vfoglass::Glyph::Record, btnParent);  // ⏺
     m_recordBtn->setFixedSize(20, 20);
     m_recordBtn->setCheckable(true);
     m_recordBtn->setToolTip("Record slice audio");
@@ -1049,7 +1245,7 @@ void VfoWidget::buildUI()
     });
 
     // Play button
-    m_playBtn = new QPushButton(QString::fromUtf8("\xe2\x96\xb6"), btnParent);  // ▶
+    m_playBtn = new FlagBead(QString::fromUtf8("\xe2\x96\xb6"), vfoglass::Glyph::Play, btnParent);  // ▶
     m_playBtn->setFixedSize(20, 20);
     m_playBtn->setCheckable(true);
     m_playBtn->setEnabled(false);
@@ -1075,7 +1271,7 @@ void VfoWidget::buildUI()
     // ── Frequency row (right-aligned, double-click to edit) ────────────────
     m_freqStack = new QStackedWidget;
 
-    m_freqLabel = new QLabel("14.225.000");
+    m_freqLabel = new FlagReadout("14.225.000");
     // font-family resolves via the user-pickable font.family.freq token —
     // RxApplet's frequency label reads the same token so both surfaces
     // re-theme in lockstep when the operator picks a new family in the
@@ -1091,7 +1287,11 @@ void VfoWidget::buildUI()
     QFont labelFont;
     labelFont.setPixelSize(26);
     labelFont.setBold(true);
-    m_freqStackBaseWidth = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
+    // Capped at what the row leaves beside the tuning bar (47 px) or the duplex
+    // badge, so a wide default font cannot push the readout off the flag.
+    constexpr int kMaxBaseWidth = WIDGET_W - 63;
+    m_freqStackBaseWidth = std::min(
+        QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8, kMaxBaseWidth);
     freqEdit->setHintText("MHz (e.g. 14.225)");
     m_freqEdit->installEventFilter(this);
     m_freqStack->addWidget(m_freqEdit);
@@ -1149,23 +1349,47 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [DUP badge] [ST badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
         freqRow->setSpacing(4);
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
+        auto* radeBadgeRow = new QHBoxLayout;
+        radeBadgeRow->setContentsMargins(0, 0, 0, 0);
+        radeBadgeRow->setSpacing(1);
+
         m_radeStatusLabel = new QLabel;
         m_radeStatusLabel->setFixedHeight(16);
         m_radeStatusLabel->setTextFormat(Qt::RichText);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeStatusLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeStatusLabel->hide();
-        freqRow->addWidget(m_radeStatusLabel);
+        radeBadgeRow->addWidget(m_radeStatusLabel);
+
+        m_radeTuneHintLabel = new QLabel;
+        m_radeTuneHintLabel->setObjectName(QStringLiteral("radeTuneHint"));
+        // Fixed width keeps the frequency row from shifting as the hint appears and clears.
+        m_radeTuneHintLabel->setFixedSize(12, 16);
+        m_radeTuneHintLabel->setAlignment(Qt::AlignCenter);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeTuneHintLabel,
+            "QLabel { color: {{color.accent.warning}}; font-size: 11px; font-weight: bold;"
+            " background: transparent; border: none; padding: 0; margin: 0; }");
+        m_radeTuneHintLabel->hide();
+        radeBadgeRow->addWidget(m_radeTuneHintLabel);
+
+        freqRow->addLayout(radeBadgeRow);
 #endif
         // Left of the readout it describes, in space the row leaves empty;
         // in the header it squeezed the antenna and filter labels (#7702).
         freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
+        // C-QUAM stereo badge: shown while Stereo is on, lit on pilot lock.
+        m_cquamStatusLabel = new QLabel(QStringLiteral("ST"));
+        m_cquamStatusLabel->setFixedHeight(16);
+        m_cquamStatusLabel->setAccessibleName(QStringLiteral("AM stereo pilot"));
+        m_cquamStatusLabel->hide();
+        freqRow->addWidget(m_cquamStatusLabel);
+        updateCquamBadge();
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
@@ -1186,8 +1410,8 @@ void VfoWidget::buildUI()
     m_captureStatusLabel->hide();
     root->addWidget(m_captureStatusLabel);
 
-#ifdef HAVE_RADE
-    // ── RADE info row: [callsign] [SNR] [offset] [stretch] ──────────────
+#ifdef HAVE_RADE_V2
+    // ── RADE info row: [SNR] [offset] [stretch] ──────────────
     // Hidden when RADE inactive; appears below frequency, above S-meter.
     {
         m_radeInfoRow = new QWidget;
@@ -1202,12 +1426,6 @@ void VfoWidget::buildUI()
         const QString infoStyle =
             "QLabel { color: #8090a0; font-size: 10px;"
             " background: transparent; border: none; padding: 0; margin: 0; }";
-
-        m_radeCallsignLabel = new QLabel;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeCallsignLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
-            " background: transparent; border: none; padding: 0; margin: 0; }");
-        m_radeCallsignLabel->hide();
-        infoLayout->addWidget(m_radeCallsignLabel);
 
         m_radeSnrLabel = new QLabel("---");
         m_radeSnrLabel->setStyleSheet(infoStyle);
@@ -1320,7 +1538,7 @@ void VfoWidget::buildUI()
     m_sMeterOptBtn = new QPushButton(tr("S-Meter"));
     m_sMeterOptBtn->setCheckable(true);
     m_sMeterOptBtn->setFixedHeight(26);
-    m_sMeterOptBtn->setStyleSheet(kMeterOptBtn);
+    skin(m_sMeterOptBtn, kMeterOptBtn);
     m_sMeterOptBtn->setAccessibleName(tr("Standard S-Meter view"));
     m_sMeterOptBtn->setCursor(Qt::PointingHandCursor);
     meterMenuLayout->addWidget(m_sMeterOptBtn, 1);
@@ -1328,7 +1546,7 @@ void VfoWidget::buildUI()
     m_smartMtrOptBtn = new QPushButton(tr("SmartMTR"));
     m_smartMtrOptBtn->setCheckable(true);
     m_smartMtrOptBtn->setFixedHeight(26);
-    m_smartMtrOptBtn->setStyleSheet(kMeterOptBtn);
+    skin(m_smartMtrOptBtn, kMeterOptBtn);
     m_smartMtrOptBtn->setAccessibleName(tr("SmartMTR view"));
     m_smartMtrOptBtn->setCursor(Qt::PointingHandCursor);
     meterMenuLayout->addWidget(m_smartMtrOptBtn, 1);
@@ -1526,7 +1744,7 @@ void VfoWidget::buildUI()
         auto* btn = new QPushButton(tabLabels[i]);
         btn->setFlat(true);
         btn->setCheckable(true);
-        btn->setStyleSheet(kTabLblNormal);
+        btn->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
         btn->setFixedHeight(24);
         btn->setCursor(Qt::PointingHandCursor);
         btn->setFocusPolicy(Qt::TabFocus);
@@ -1653,11 +1871,11 @@ void VfoWidget::buildTabContent()
         m_muteBtn->setCheckable(true);
         m_muteBtn->setFixedHeight(20);
         m_muteBtn->setFixedWidth(60);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_muteBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}};"
-            " border-radius: 2px; color: {{color.text.primary}}; font-size: 13px;"
+        skin(m_muteBtn, "QPushButton { background: $muteKey$; border: 1px solid $muteLine$;"
+            " border-radius: $radius2$; color: {{color.text.primary}}; font-size: 13px;"
             " font-weight: bold; padding: 1px 4px; }"
-            "QPushButton:checked { background: #6a2020; color: {{color.accent.danger}};"
-            " border: 1px solid #a04040; }");
+            "QPushButton:checked { background: $redKey$; color: $redInk$;"
+            " border: 1px solid $redLine$; }");
         gainRow->addWidget(m_muteBtn);
         m_afGainSlider = new GuardedSlider(Qt::Horizontal);
         m_afGainSlider->setAccessibleName("AF gain");
@@ -1679,7 +1897,7 @@ void VfoWidget::buildTabContent()
         m_sqlBtn->setAccessibleName("Squelch");
         m_sqlBtn->setCheckable(true);
         m_sqlBtn->setFixedHeight(20);
-        m_sqlBtn->setStyleSheet(kDspToggle + kDisabledBtn);
+        skin(m_sqlBtn, kDspToggle + kDisabledBtn);
         sqlRow->addWidget(m_sqlBtn);
         m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setAccessibleName("Squelch threshold");
@@ -1691,6 +1909,26 @@ void VfoWidget::buildTabContent()
         m_sqlValueLbl->setFixedWidth(20);
         m_sqlValueLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         sqlRow->addWidget(m_sqlValueLbl);
+        m_cquamBtn = new QPushButton(QStringLiteral("Stereo"));
+        m_cquamBtn->setAccessibleName(QStringLiteral("C-QUAM AM stereo"));
+        m_cquamBtn->setToolTip(tr("Decode C-QUAM AM stereo (AM and SAM modes)"));
+        m_cquamBtn->setCheckable(true);
+        m_cquamBtn->setFixedHeight(20);
+        skin(m_cquamBtn, kDspToggle + kDisabledBtn);
+        m_cquamBtn->hide();
+        connect(m_cquamBtn, &QPushButton::toggled, this, [this](bool on) {
+            if (!m_slice) {
+                return;
+            }
+            emit cquamToggled(on, m_slice->sliceId());
+            // A refused start leaves the slice state unchanged (no signal), so
+            // reflect the real state rather than leaving the button lit.
+            if (m_slice && m_cquamBtn->isChecked() != m_slice->cquamEnabled()) {
+                QSignalBlocker sb(m_cquamBtn);
+                m_cquamBtn->setChecked(m_slice->cquamEnabled());
+            }
+        });
+        sqlRow->addWidget(m_cquamBtn);
         vb->addLayout(sqlRow);
 
         // AGC-T row: mode combo + threshold slider
@@ -1749,7 +1987,7 @@ void VfoWidget::buildTabContent()
         m_divBtn->setCheckable(true);
         m_divBtn->setFixedHeight(20);
         m_divBtn->setFixedWidth(60);
-        m_divBtn->setStyleSheet(kDspToggle);
+        skin(m_divBtn, kDspToggle);
         m_divBtn->setVisible(false);  // shown only on dual-SCU radios
         panRow->addWidget(m_divBtn);
         auto* panL = new QLabel("L");
@@ -1796,7 +2034,7 @@ void VfoWidget::buildTabContent()
         m_escBtn->setCheckable(true);
         m_escBtn->setFixedHeight(20);
         m_escBtn->setFixedWidth(60);
-        m_escBtn->setStyleSheet(kDspToggle);
+        skin(m_escBtn, kDspToggle);
         escTopRow->addWidget(m_escBtn);
         auto* phaseLbl = new QLabel("P");
         phaseLbl->setStyleSheet(kLabelStyle);
@@ -1817,7 +2055,7 @@ void VfoWidget::buildTabContent()
         m_escPlus180Btn->setToolTip("Shift ESC phase by 180\u00B0 to check the out-of-phase null. Click again to return.");
         m_escPlus180Btn->setFixedHeight(20);
         m_escPlus180Btn->setFixedWidth(40);
-        m_escPlus180Btn->setStyleSheet(kDspToggle);
+        skin(m_escPlus180Btn, kDspToggle);
         escTopRow->addWidget(m_escPlus180Btn);
         escVbox->addLayout(escTopRow);
 
@@ -2037,7 +2275,7 @@ void VfoWidget::buildTabContent()
             auto* b = new QPushButton(text);
             b->setCheckable(true);
             b->setFixedHeight(26);
-            b->setStyleSheet(kDspToggle);
+            skin(b, kDspToggle);
             // A STABLE id, not just an accessible name. These already carry
             // accessible names, which is what a screen reader needs — but the
             // automation bridge addresses controls by objectName first, and a
@@ -2082,7 +2320,7 @@ void VfoWidget::buildTabContent()
         m_aetherDspBtn->setObjectName("aetherDspBtn");
         m_aetherDspBtn->setCheckable(false);
         m_aetherDspBtn->setFixedHeight(26);
-        m_aetherDspBtn->setStyleSheet(kDspToggle);
+        skin(m_aetherDspBtn, kDspToggle);
         m_aetherDspBtn->setAccessibleName("AetherRX");
         m_aetherDspBtn->setToolTip("Open AetherRX — the receive chain: noise reduction, gate, EQ, compressor, tube, voice processor, output");
         connect(m_aetherDspBtn, &QPushButton::clicked, this,
@@ -2094,9 +2332,9 @@ void VfoWidget::buildTabContent()
         m_aetherVoiceBtn->setObjectName("aetherVoiceBtn");
         m_aetherVoiceBtn->setCheckable(false);
         m_aetherVoiceBtn->setFixedHeight(26);
-        m_aetherVoiceBtn->setStyleSheet(kDspToggle);
+        skin(m_aetherVoiceBtn, kDspToggle);
         m_aetherVoiceBtn->setAccessibleName("AetherTX");
-        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
+        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, multiband, CFC, compressor, exciter, reverb, output");
         connect(m_aetherVoiceBtn, &QPushButton::clicked, this,
                 &VfoWidget::aetherVoiceRequested);
 
@@ -2276,6 +2514,9 @@ void VfoWidget::buildTabContent()
         m_nrfBtn->setToolTip("Spectral subtraction filter \u2014 computes speech/noise probability per frequency bin to remove steady noise.");
         m_anflBtn->setToolTip("Leaky LMS notch filter \u2014 removes steady tones such as power-line hum or carriers.");
         m_anftBtn->setToolTip("FFT-based notch filter \u2014 removes up to five persistent tones from transformers or power supplies.");
+        for (const auto& [button, filter] : noiseFilterButtons()) {
+            button->setToolTip(button->toolTip() + QLatin1Char('\n') + noiseFilterAvailability(filter));
+        }
         m_mnBtn->setToolTip("Manual notch \u2014 the radio's own single notch. The level slider moves it "
                             "across the passband; it is a POSITION, not a depth.");
 
@@ -2381,8 +2622,8 @@ void VfoWidget::buildTabContent()
         // RTTY Mark/Shift controls (hidden unless RTTY mode)
         {
             static const QString kStepLabelStyle =
-                "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-                "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+                "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+                "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
             static const QString kDimLabel =
                 "QLabel { background: transparent; border: none; "
                 "color: #6888a0; font-size: 10px; font-weight: bold; }";
@@ -2428,7 +2669,7 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(markMinus);
                 m_markLabel = new ScrollableLabel("2125");
                 m_markLabel->setAlignment(Qt::AlignCenter);
-                m_markLabel->setStyleSheet(kStepLabelStyle);
+                skin(m_markLabel, kStepLabelStyle);
                 selRow->addWidget(m_markLabel, 1);
                 auto* markPlus = new TriBtn(TriBtn::Right);
                 selRow->addWidget(markPlus);
@@ -2453,7 +2694,7 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(shiftMinus);
                 m_shiftLabel = new ScrollableLabel("170");
                 m_shiftLabel->setAlignment(Qt::AlignCenter);
-                m_shiftLabel->setStyleSheet(kStepLabelStyle);
+                skin(m_shiftLabel, kStepLabelStyle);
                 selRow->addWidget(m_shiftLabel, 1);
                 auto* shiftPlus = new TriBtn(TriBtn::Right);
                 selRow->addWidget(shiftPlus);
@@ -2484,8 +2725,8 @@ void VfoWidget::buildTabContent()
         // scroll wheel also steps. (fw v1.4.0.0)
         {
             static const QString kStepLabelStyle2 =
-                "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-                "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+                "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+                "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
             static const QString kDimLabel2 =
                 "QLabel { background: transparent; border: none; "
                 "color: #6888a0; font-size: 10px; font-weight: bold; }";
@@ -2513,7 +2754,7 @@ void VfoWidget::buildTabContent()
 
             m_digOffsetLabel = new ScrollableLabel("2210");
             m_digOffsetLabel->setAlignment(Qt::AlignCenter);
-            m_digOffsetLabel->setStyleSheet(kStepLabelStyle2);
+            skin(m_digOffsetLabel, kStepLabelStyle2);
             m_digOffsetLabel->setCursor(Qt::PointingHandCursor);
             m_digOffsetLabel->setToolTip("Double-click to enter offset directly");
             m_digOffsetStack->addWidget(m_digOffsetLabel);  // index 0
@@ -2597,15 +2838,15 @@ void VfoWidget::buildTabContent()
         // shares the duplex-offset controls, but it does not use CTCSS.
         {
             static const QString kDirBtn =
-                "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px;"
-                " color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
-                "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
-                "QPushButton:hover { border: 1px solid #0090e0; }";
+                "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$;"
+                " color: $ink$; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
+                "QPushButton:checked { background: $blueKey$; color: #ffffff; border: 1px solid $hoverLine$; }"
+                "QPushButton:hover { border: 1px solid $hoverLine$; }";
             static const QString kRevBtn =
-                "QPushButton { background: #1a2a3a; border: 1px solid #304050; border-radius: 2px;"
-                " color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
-                "QPushButton:checked { background-color: #604000; color: #ffb800; border: 1px solid #906000; }"
-                "QPushButton:hover { border: 1px solid #0090e0; }";
+                "QPushButton { background: $key$; border: 1px solid $line$; border-radius: $radius2$;"
+                " color: $ink$; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
+                "QPushButton:checked { background: $amberKey$; color: $amberInk$; border: 1px solid $amberLine$; }"
+                "QPushButton:hover { border: 1px solid $hoverLine$; }";
 
             m_fmContainer = new QWidget;
             m_fmContainer->setObjectName("vfoFmDuplexContainer");
@@ -2761,8 +3002,7 @@ void VfoWidget::buildTabContent()
             m_fmOffsetDown = new QPushButton(QString::fromUtf8("\xe2\x88\x92"));
             m_fmOffsetDown->setAccessibleName("Repeater offset down");
             m_fmOffsetDown->setCheckable(true);
-            m_fmOffsetDown->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmOffsetDown, m_fmOffsetDown->styleSheet()
+                        skin(m_fmOffsetDown, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmOffsetDown, &QPushButton::clicked, this, [applyDir] { applyDir("down"); });
@@ -2772,8 +3012,7 @@ void VfoWidget::buildTabContent()
             m_fmSimplexBtn->setAccessibleName("Repeater simplex");
             m_fmSimplexBtn->setCheckable(true);
             m_fmSimplexBtn->setChecked(true);
-            m_fmSimplexBtn->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmSimplexBtn, m_fmSimplexBtn->styleSheet()
+                        skin(m_fmSimplexBtn, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmSimplexBtn, &QPushButton::clicked, this, [applyDir] { applyDir("simplex"); });
@@ -2782,8 +3021,7 @@ void VfoWidget::buildTabContent()
             m_fmOffsetUp = new QPushButton("+");
             m_fmOffsetUp->setAccessibleName("Repeater offset up");
             m_fmOffsetUp->setCheckable(true);
-            m_fmOffsetUp->setStyleSheet(kDirBtn);
-            ThemeManager::instance().applyStyleSheet(m_fmOffsetUp, m_fmOffsetUp->styleSheet()
+                        skin(m_fmOffsetUp, kDirBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmOffsetUp, &QPushButton::clicked, this, [applyDir] { applyDir("up"); });
@@ -2793,11 +3031,10 @@ void VfoWidget::buildTabContent()
             m_fmRevBtn->setObjectName("vfoFmReverseButton");
             m_fmRevBtn->setAccessibleName("Reverse repeater offset");
             m_fmRevBtn->setCheckable(true);
-            m_fmRevBtn->setStyleSheet(kRevBtn);
-            // The same :disabled rule its three neighbours carry. Without it a
+                        // The same :disabled rule its three neighbours carry. Without it a
             // gated-off REV is indistinguishable from a live one, which is the
             // "dead control that looks live" failure the gate exists to remove.
-            ThemeManager::instance().applyStyleSheet(m_fmRevBtn, m_fmRevBtn->styleSheet()
+            skin(m_fmRevBtn, kRevBtn
                 + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
                                  "background: {{color.background.2}}; }"));
             connect(m_fmRevBtn, &QPushButton::toggled, this, [this](bool on) {
@@ -2945,38 +3182,30 @@ void VfoWidget::buildTabContent()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int) {
             if (m_modeCombo->signalsBlocked()) return;
             QString mode = m_modeCombo->currentText();
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // Only deactivate RADE if it was active on THIS slice's widget —
-            // same guard used by the quick-mode buttons below (line ~1514).
-            // Without this, any slice switching away from a non-RADE mode
-            // would fire radeActivated(false) and kill RADE on a different pan.
-            if (m_radeActive)
-                emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
-            if (!m_updatingFromModel && m_slice)
+            if (!m_updatingFromModel && m_slice) {
                 m_slice->setMode(mode);
+                // Refused (RAD2 while another program provides it): show what it is in.
+                const int actual = m_modeCombo->findText(m_slice->mode());
+                if (m_slice->mode() != mode && actual >= 0) {
+                    QSignalBlocker sb(m_modeCombo);
+                    m_modeCombo->setCurrentIndex(actual);
+                }
+            }
         });
 
         // Top row: dropdown + 3 configurable quick-mode buttons
         // Right-click any button to reassign its mode.
         // SSB toggles USB↔LSB; DIG toggles DIGU↔DIGL.
         auto& settings = AppSettings::instance();
-        m_quickModeAssign[0] = settings.value("ModeButton0", "USB").toString();
-        m_quickModeAssign[1] = settings.value("ModeButton1", "CW").toString();
-        m_quickModeAssign[2] = settings.value("ModeButton2", "AM").toString();
+        m_quickModeAssign[0] = quickModeAssignment(settings.value("ModeButton0", "USB").toString());
+        m_quickModeAssign[1] = quickModeAssignment(settings.value("ModeButton1", "CW").toString());
+        m_quickModeAssign[2] = quickModeAssignment(settings.value("ModeButton2", "AM").toString());
 
         auto* modeRow = new QHBoxLayout;
         modeRow->setSpacing(2);
@@ -2985,7 +3214,7 @@ void VfoWidget::buildTabContent()
             auto* btn = new QPushButton(m_quickModeAssign[i]);
             btn->setCheckable(true);
             btn->setFixedHeight(26);
-            btn->setStyleSheet(kModeBtn);
+            skin(btn, kModeBtn);
             m_quickModeBtns[i] = btn;
 
             connect(btn, &QPushButton::clicked, this, [this, i](bool checked) {
@@ -2997,19 +3226,17 @@ void VfoWidget::buildTabContent()
                 }
                 if (!m_slice) return;
                 const QString& assign = m_quickModeAssign[i];
-#ifdef HAVE_RADE
-                if (assign == "RADE") {
-                    emit radeActivated(true, m_slice->sliceId());
-                    return;
-                }
-                // Deactivate RADE if switching away from it
-                if (m_radeActive)
-                    emit radeActivated(false, m_slice->sliceId());
-#endif
                 if (assign == "SSB") {
                     m_slice->setMode(m_slice->mode() == "USB" ? "LSB" : "USB");
                 } else if (assign == "DIG") {
                     m_slice->setMode(m_slice->mode() == "DIGU" ? "DIGL" : "DIGU");
+                } else if (!digitalVoiceModeSelectable(assign)) {
+                    // The slice refuses it; do not leave the button lit. Asked all the
+                    // same for a mode of our own, because the refusal says why.
+                    if (DigitalVoiceModeRegistry::modeForRadioMode(assign)) {
+                        m_slice->setMode(assign);
+                    }
+                    updateQuickModeButtons();
                 } else {
                     m_slice->setMode(assign);
                 }
@@ -3019,9 +3246,7 @@ void VfoWidget::buildTabContent()
             btn->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(btn, &QPushButton::customContextMenuRequested, this, [this, i, btn](const QPoint& pos) {
                 QMenu menu;
-                const QStringList modes = filterUnavailableDigitalVoiceModes(
-                    {"USB", "LSB", "SSB", "CW", "AM", "SAM",
-                     "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+                const QStringList modes = quickModeChoices();
                 for (const QString& m : modes) {
                     menu.addAction(m, [this, i, m] {
                         m_quickModeAssign[i] = m;
@@ -3031,15 +3256,6 @@ void VfoWidget::buildTabContent()
                         updateQuickModeButtons();
                     });
                 }
-#ifdef HAVE_RADE
-                menu.addAction("RADE", [this, i] {
-                    m_quickModeAssign[i] = "RADE";
-                    AppSettings::instance().setValue(
-                        QString("ModeButton%1").arg(i), "RADE");
-                    AppSettings::instance().save();
-                    updateQuickModeButtons();
-                });
-#endif
                 menu.exec(btn->mapToGlobal(pos));
             });
 
@@ -3069,20 +3285,20 @@ void VfoWidget::buildTabContent()
         static constexpr int RIT_STEP_HZ = 10;
 
         static const QString kAmberActive =
-            "QPushButton:checked { background-color: #604000; color: #ffb800; "
-            "border: 1px solid #906000; }";
+            "QPushButton:checked { background: $amberKey$; color: $amberInk$; "
+            "border: 1px solid $amberLine$; }";
         static const QString kRitBtnStyle =
-            "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-            "border-radius: 2px; color: #c8d8e8; font-size: 11px; font-weight: bold; "
+            "QPushButton { background: $key$; border: 1px solid $line$; "
+            "border-radius: $radius2$; color: $ink$; font-size: 11px; font-weight: bold; "
             "padding: 1px 4px; }" + kAmberActive;
         static const QString kZeroBtnStyle =
-            "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-            "border-radius: 2px; color: #c8d8e8; font-size: 11px; font-weight: bold; "
+            "QPushButton { background: $key$; border: 1px solid $line$; "
+            "border-radius: $radius2$; color: $ink$; font-size: 11px; font-weight: bold; "
             "padding: 1px 4px; }"
-            "QPushButton:hover { background: #203040; }";
+            "QPushButton:hover { background: $hoverKey$; }";
         static const QString kHzLabelStyle =
-            "QLabel { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-            "border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+            "QLabel { font-size: 10px; background: $well$; border: 1px solid $wellLine$; "
+            "border-radius: $radius3$; padding: 0px 2px; color: $ink$; }";
 
         auto* ritTab = new QWidget;
         auto* vb = new QVBoxLayout(ritTab);
@@ -3098,13 +3314,13 @@ void VfoWidget::buildTabContent()
             m_ritBtn = new QPushButton("RIT");
             m_ritBtn->setCheckable(true);
             m_ritBtn->setFixedHeight(22);
-            m_ritBtn->setStyleSheet(kRitBtnStyle);
+            skin(m_ritBtn, kRitBtnStyle);
             m_ritBtn->setToolTip("Receive Incremental Tuning \u2014 offsets the receive frequency without moving transmit.");
             row->addWidget(m_ritBtn);
 
             auto* zero = new QPushButton("0");
             zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
+            skin(zero, kZeroBtnStyle);
             connect(zero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setRit(m_ritBtn->isChecked(), 0);
             });
@@ -3117,7 +3333,7 @@ void VfoWidget::buildTabContent()
 
             m_ritLabel = new ScrollableLabel("+0 Hz");
             m_ritLabel->setAlignment(Qt::AlignCenter);
-            m_ritLabel->setStyleSheet(kHzLabelStyle);
+            skin(m_ritLabel, kHzLabelStyle);
             row->addWidget(m_ritLabel, 1);
 
             auto* plus = new TriBtn(TriBtn::Right);
@@ -3156,13 +3372,13 @@ void VfoWidget::buildTabContent()
             m_xitBtn = new QPushButton("XIT");
             m_xitBtn->setCheckable(true);
             m_xitBtn->setFixedHeight(22);
-            m_xitBtn->setStyleSheet(kRitBtnStyle);
+            skin(m_xitBtn, kRitBtnStyle);
             m_xitBtn->setToolTip("Transmit Incremental Tuning \u2014 offsets the transmit frequency without moving receive.");
             row->addWidget(m_xitBtn);
 
             auto* zero = new QPushButton("0");
             zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
+            skin(zero, kZeroBtnStyle);
             connect(zero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setXit(m_xitBtn->isChecked(), 0);
             });
@@ -3175,7 +3391,7 @@ void VfoWidget::buildTabContent()
 
             m_xitLabel = new ScrollableLabel("+0 Hz");
             m_xitLabel->setAlignment(Qt::AlignCenter);
-            m_xitLabel->setStyleSheet(kHzLabelStyle);
+            skin(m_xitLabel, kHzLabelStyle);
             row->addWidget(m_xitLabel, 1);
 
             auto* plus = new TriBtn(TriBtn::Right);
@@ -3295,7 +3511,7 @@ void VfoWidget::showTab(int index)
             deactivateTabButton(closedTab);
         }
         m_activeTab = index;
-        m_tabBtns[index]->setStyleSheet(kTabLblActive);
+        m_tabBtns[index]->setStyleSheet(tabSheet(TabLook::Active, m_glass));
         m_tabBtns[index]->setChecked(true);
         m_tabStack->setCurrentIndex(index);
         m_tabStack->show();
@@ -3360,7 +3576,7 @@ void VfoWidget::updateDspTabAccent()
         // status packet re-runs this up to 9x (SliceModel::applyChanges emits
         // the DSP signals unconditionally), and setStyleSheet() forces a full
         // style recompute even when the accent is unchanged.
-        const QString& target = dspActive ? kTabLblDspActive : kTabLblNormal;
+        const QString target = tabSheet(dspActive ? TabLook::DspActive : TabLook::Normal, m_glass);
         if (dspTabButton->styleSheet() != target) {
             dspTabButton->setStyleSheet(target);
         }
@@ -3380,7 +3596,7 @@ void VfoWidget::deactivateTabButton(int closedTab)
     if (closedTab == 1) {
         updateDspTabAccent();
     } else {
-        m_tabBtns[closedTab]->setStyleSheet(kTabLblNormal);
+        m_tabBtns[closedTab]->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
     }
 }
 
@@ -3466,7 +3682,7 @@ void VfoWidget::setCollapsed(bool collapsed)
             m_tabStack->hide();
             m_activeTab = -1;
             for (QPushButton* btn : m_tabBtns) {
-                btn->setStyleSheet(kTabLblNormal);
+                btn->setStyleSheet(tabSheet(TabLook::Normal, m_glass));
                 btn->setChecked(false);
             }
             updateDspTabAccent();
@@ -3687,8 +3903,33 @@ void VfoWidget::setCwAutotuneLicensed(bool licensed)
     if (m_slice) rebuildFilterButtons();
 }
 
+QList<std::pair<QPushButton*, NoiseFilter>> VfoWidget::noiseFilterButtons() const
+{
+    return {{m_nrlBtn, NoiseFilter::Nrl}, {m_nrsBtn, NoiseFilter::Nrs}, {m_rnnBtn, NoiseFilter::Rnn},
+            {m_nrfBtn, NoiseFilter::Nrf}, {m_anflBtn, NoiseFilter::Anfl}, {m_anftBtn, NoiseFilter::Anft}};
+}
+
+bool VfoWidget::noiseFilterOn(NoiseFilter filter) const
+{
+    if (!m_slice) {
+        return false;
+    }
+    switch (filter) {
+    case NoiseFilter::Nrl:  return m_slice->nrlOn();
+    case NoiseFilter::Nrs:  return m_slice->nrsOn();
+    case NoiseFilter::Rnn:  return m_slice->rnnOn();
+    case NoiseFilter::Nrf:  return m_slice->nrfOn();
+    case NoiseFilter::Anfl: return m_slice->anflOn();
+    case NoiseFilter::Anft: return m_slice->anftOn();
+    }
+    return false;
+}
+
 // Single source of truth for the extended firmware DSP filters' visibility
-// (NRS/RNN/NRF, 8000-series). Hidden on FM-family RF modes
+// (NRS/RNN/NRF, 8000-series). A Flex without them (6000-series) keeps the
+// buttons, dimmed by the availability registry with the reason; without a
+// connected radio that declares its noise filters they are hidden. Hidden on
+// FM-family RF modes
 // (FM/NFM/DFM/DSTR); RNN is
 // additionally hidden on CW/CWL. Called from setSlice(), syncFromSlice(), and
 // setHasExtendedDsp() so those three paths can no longer drift (they had
@@ -3699,9 +3940,11 @@ void VfoWidget::updateExtendedDspVisibility()
     const QString mode = m_slice->mode();
     const bool isFm = isFmRfMode(mode);
     const bool isCw = isCwMode(mode);
-    m_nrsBtn->setVisible(!isFm && m_hasExtendedDsp);
-    m_rnnBtn->setVisible(!isCw && !isFm && m_hasExtendedDsp);
-    m_nrfBtn->setVisible(!isFm && m_hasExtendedDsp);
+    const bool shown = m_hasExtendedDsp || (m_radioModel && m_radioModel->isConnected()
+        && m_radioModel->backendCapabilities().radioNoiseFilterControl);
+    m_nrsBtn->setVisible(!isFm && shown);
+    m_rnnBtn->setVisible(!isCw && !isFm && shown);
+    m_nrfBtn->setVisible(!isFm && shown);
 }
 
 // The one owner of the radio-side DSP buttons' visibility. Each button is its
@@ -3902,7 +4145,7 @@ void VfoWidget::setAetherDspActive(bool active)
     m_aetherDspActive = active;
     if (!m_aetherDspBtn)
         return;
-    m_aetherDspBtn->setStyleSheet(active ? kDspToggleActive : kDspToggle);
+    skin(m_aetherDspBtn, active ? kDspToggleActive : kDspToggle);
     m_aetherDspBtn->setAccessibleName(active ? QStringLiteral("AetherRX (NR active)")
                                              : QStringLiteral("AetherRX"));
     updateDspTabAccent();
@@ -3991,21 +4234,27 @@ void VfoWidget::applyFrequencySize()
 
     theme.applyStyleSheet(m_freqLabel, QStringLiteral(
         "QLabel { background: transparent;"
-        " border: 1px solid rgba(255,255,255,80);"
+        " border: 1px solid %2;"
         " border-radius: 3px;"
         " color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
         " font-family: {{font.family.freq}};"
-        " padding: 0 0 0 2px; }").arg(labelPx));
+        " padding: 0 0 0 2px; }").arg(labelPx, m_glass ? QStringLiteral("transparent")
+                                                    : QStringLiteral("rgba(255,255,255,80)")));
     theme.applyStyleSheet(m_freqEdit, QStringLiteral(
         "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
         " border-radius: 3px; color: #00e5ff; font-size: %1px;"
         " font-family: {{font.family.freq}};"
         " font-weight: bold; padding: 0 2px 0 0; }").arg(qRound(22 * scale)));
     if (m_collapsedFreqLabel) {
-        theme.applyStyleSheet(m_collapsedFreqLabel, QStringLiteral(
-            "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
-            " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
-            " padding: 1px 4px; }").arg(qRound(14 * scale)));
+        theme.applyStyleSheet(m_collapsedFreqLabel, (m_glass
+            ? QStringLiteral(
+                "QLabel { background: {{color.vfoFlag.pill}}; border: 1px solid {{color.vfoFlag.chromeMid}};"
+                " border-radius: 6px; color: {{color.vfoFlag.digitTop}}; font-size: %1px; font-weight: bold;"
+                " padding: 1px 6px; }")
+            : QStringLiteral(
+                "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
+                " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+                " padding: 1px 4px; }")).arg(qRound(14 * scale)));
     }
 
     updateFrequencyGeometry();
@@ -4025,15 +4274,27 @@ void VfoWidget::updateFrequencyGeometry()
     const int editWidth =
         m_freqEdit->fontMetrics().horizontalAdvance(mhz + QStringLiteral(".000000")) + 8;
     const int digitsWidth = std::max(labelWidth, editWidth);
+    int baseWidth = m_freqStackBaseWidth;
+#ifdef HAVE_RADE_V2
+    if (m_radeActive && m_radeLabel == QLatin1String("RAD2")
+        && m_radeStatusLabel && m_radeTuneHintLabel) {
+        // Leave room for the RAD2 badge and reserved tune-hint slot without
+        // pushing the frequency readout off the flag on wide desktop fonts.
+        const int leftNeed = m_radeStatusLabel->sizeHint().width() + 1
+                           + m_radeTuneHintLabel->width() + 16;
+        baseWidth = std::min(baseWidth, std::max(1, WIDGET_W - leftNeed));
+    }
+#endif
     const QSize readout(
-        digitsWidth > m_freqStackBaseWidth ? digitsWidth + 2 : m_freqStackBaseWidth,
+        digitsWidth > baseWidth ? digitsWidth + 2 : baseWidth,
         std::max({qRound(30 * scale), m_freqLabel->sizeHint().height(),
                   m_freqEdit->minimumSizeHint().height()}));
-    if (m_freqStack->minimumSize() == readout) {
+    const int expandedWidth = WIDGET_W + std::max(0, readout.width() - baseWidth);
+    if (m_freqStack->minimumSize() == readout && m_expandedWidth == expandedWidth) {
         return;
     }
     m_freqStack->setFixedSize(readout);
-    m_expandedWidth = WIDGET_W + readout.width() - m_freqStackBaseWidth;
+    m_expandedWidth = expandedWidth;
     if (!m_collapsed) {
         setMinimumWidth(m_expandedWidth);
         setMaximumWidth(m_expandedWidth);
@@ -4123,6 +4384,10 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
     const QPoint newPos = placement.rect.topLeft();
     if (pos() == newPos && m_lastOnLeft == onLeft && m_positionedWidth == w)
         return;
+    if (m_glass && m_lastOnLeft != onLeft) {
+        m_glassBelow = {};  // the slice's color changes edges
+        update();
+    }
     m_lastOnLeft = onLeft;
     m_positionedWidth = w;
 
@@ -4183,6 +4448,17 @@ void VfoWidget::syncShadowGeometry()
         shadow->setParent(flagParent);
     }
 
+    if (m_glass) {
+        const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+        const auto c = vfoglass::paletteFor(this);
+        if (usesChromePrism()) {
+            shadow->setSpill(vfoglass::withAlpha(onAir ? c.tx : c.light, onAir ? 0.55 : 0.30));
+        } else {
+            shadow->setSpill(onAir ? vfoglass::withAlpha(c.tx, 0.36) : QColor());
+        }
+    } else {
+        shadow->setSpill({});
+    }
     shadow->setFlagGeometry(geometry());
     shadow->stackUnder(this);
     shadow->setVisible(isVisible());
@@ -4209,6 +4485,188 @@ void VfoWidget::hideEvent(QHideEvent* event)
     QWidget::hideEvent(event);
 }
 
+// ── The glass flag ──────────────────────────────────────────────────────────
+
+VfoDisplayDefaults::FrequencySize VfoWidget::defaultFrequencySize()
+{
+    // The frequency is the glass flag's centerpiece, so it starts one size up.
+    using Size = VfoDisplayDefaults::FrequencySize;
+    return VfoDisplayDefaults::frequencySize(vfoglass::isEnabled(nullptr) ? Size::Medium : Size::Small);
+}
+
+void VfoWidget::skin(QWidget* control, const QString& sheet)
+{
+    control->setProperty("flagSheet", sheet);
+    ThemeManager::instance().applyStyleSheet(control, flagSheet(sheet, m_glass));
+}
+
+bool VfoWidget::usesChromePrism() const
+{
+    return m_glass && m_flagStyle == VfoDisplayDefaults::FlagStyle::ChromePrism;
+}
+
+void VfoWidget::setFlagStyle(VfoDisplayDefaults::FlagStyle style)
+{
+    if (m_flagStyle == style) {
+        return;
+    }
+    m_flagStyle = style;
+    applyGlass();
+    if (QWidget* p = parentWidget()) {
+        p->update();
+    }
+}
+
+void VfoWidget::applyGlass()
+{
+    const bool wasGlass = std::exchange(m_glass, vfoglass::isEnabled(this));
+    if (wasGlass != m_glass) {
+        for (QWidget* control : findChildren<QWidget*>()) {
+            const QVariant sheet = control->property("flagSheet");
+            if (sheet.isValid()) {
+                skin(control, sheet.toString());
+            }
+        }
+        m_frequencySize = defaultFrequencySize();
+    }
+    m_glassBelow = {};
+    m_obsidianCacheKey = 0;
+    static_cast<FlagReadout*>(m_freqLabel)->setGlass(usesChromePrism());
+    // The main window's sheet gives every widget an opaque ground; the digits
+    // stand on the glass well (Chrome Prism) or translucent obsidian card.
+    m_freqStack->setStyleSheet(m_glass
+        ? QStringLiteral("QStackedWidget { background: transparent; border: none; }") : QString());
+
+    // Through ThemeManager, so an unavailable antenna stays dimmed.
+    const auto flat = [](const char* color) {
+        return kFlatBtn + QStringLiteral("QPushButton { color: %1; }").arg(QLatin1String(color));
+    };
+    ThemeManager::instance().applyStyleSheet(m_rxAntBtn, flat(m_glass ? "{{color.vfoFlag.rxAntenna}}" : "#4488ff"));
+    ThemeManager::instance().applyStyleSheet(m_txAntBtn, flat(m_glass ? "{{color.vfoFlag.txAntenna}}" : "#ff4444"));
+    ThemeManager::instance().applyStyleSheet(m_dbmLabel, QStringLiteral(
+        "QLabel { background: transparent; border: none; color: %1; font-size: 11px; }")
+        .arg(m_glass ? QStringLiteral("{{color.vfoFlag.lightHot}}") : QStringLiteral("#6888a0")));
+    for (QLabel* separator : std::as_const(m_tabSeparators)) {
+        ThemeManager::instance().applyStyleSheet(separator, QStringLiteral(
+            "QLabel { background: transparent; border: none; color: %1; font-size: %2px; padding: 0; }")
+            .arg(m_glass ? QStringLiteral("{{color.vfoFlag.line}}")
+                         : QStringLiteral("rgba(255, 255, 255, 192)"))
+            .arg(m_glass ? 11 : 13));
+    }
+    for (int i = 0; i < m_tabBtns.size(); ++i) {
+        m_tabBtns[i]->setStyleSheet(
+            tabSheet(i == m_activeTab ? TabLook::Active : TabLook::Normal, m_glass));
+    }
+
+    ThemeManager::instance().applyStyleSheet(m_filterWidthLbl, QStringLiteral(
+        "QLabel { background: transparent; border: none; color: {{%1}}; font-size: 13px; "
+        "font-weight: bold; margin: 0; padding: 0; }")
+        .arg(m_glass ? QStringLiteral("color.vfoFlag.lightHot") : QStringLiteral("color.accent.bright")));
+    applyGlassMeter();
+    if (m_slice) {
+        syncFromSlice();
+    } else {
+        updateTxBadgeStyle(false);
+    }
+    syncShadowGeometry();
+    update();
+}
+
+void VfoWidget::applyGlassMeter()
+{
+    std::optional<SmartMtrWidget::Glass> meter;
+    if (m_glass) {
+        const auto c = vfoglass::paletteFor(this);
+        const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+        meter = SmartMtrWidget::Glass{c.wellTop, c.wellBottom, vfoglass::withAlpha(c.chromeMid, 0.7),
+                                      onAir ? c.tx : c.light, onAir ? c.txHot : c.lightHot,
+                                      c.over, onAir ? c.txHot : c.lightHot, c.glint, c.shade};
+    }
+    m_smartMtrWidget->setGlass(meter);
+}
+
+void VfoWidget::paintGlassGround(QPainter& p)
+{
+    const auto c = vfoglass::paletteFor(this);
+    const bool onAir = m_transmitting && m_slice && m_slice->isTxSlice();
+    static_cast<FlagReadout*>(m_freqLabel)->setOnAir(onAir);
+    const QColor slice = SliceColorManager::instance().activeColor(
+        m_slice ? SliceLabel::displayColorIndex(m_slice->sliceId(), m_slice->letter()) : 0);
+
+    const qreal dpr = devicePixelRatioF();
+    const QSize pixels = (QSizeF(size()) * dpr).toSize();
+
+    if (!usesChromePrism()) {
+        const bool expanded = (m_activeTab >= 0 || m_meterMenuOpen);
+        vfoglass::ObsidianVariant variant = vfoglass::ObsidianVariant::Clear;
+        switch (m_flagStyle) {
+        case VfoDisplayDefaults::FlagStyle::ClearObsidian:
+            variant = vfoglass::ObsidianVariant::Clear;
+            break;
+        case VfoDisplayDefaults::FlagStyle::FrostedObsidian:
+            variant = vfoglass::ObsidianVariant::Frosted;
+            break;
+        case VfoDisplayDefaults::FlagStyle::AnchoredEdgeGlass:
+            variant = vfoglass::ObsidianVariant::AnchoredEdge;
+            break;
+        case VfoDisplayDefaults::FlagStyle::AdaptiveFrost:
+            variant = expanded ? vfoglass::ObsidianVariant::Frosted
+                               : vfoglass::ObsidianVariant::Clear;
+            break;
+        case VfoDisplayDefaults::FlagStyle::ChromePrism:
+            break;
+        }
+        const quint64 key = (static_cast<quint64>(variant) << 40)
+            | (static_cast<quint64>(m_lastOnLeft ? 1 : 0) << 36)
+            | (static_cast<quint64>(onAir ? 1 : 0) << 35)
+            | (static_cast<quint64>(m_collapsed ? 1 : 0) << 34)
+            | (static_cast<quint64>(slice.rgba()) & 0xffffffffULL);
+        if (m_glassBelow.size() != pixels || m_obsidianCacheKey != key) {
+            m_glassBelow = QPixmap(pixels);
+            m_glassBelow.setDevicePixelRatio(dpr);
+            m_glassBelow.fill(Qt::transparent);
+            QPainter painter(&m_glassBelow);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const auto edge = m_lastOnLeft ? vfoglass::Edge::Right : vfoglass::Edge::Left;
+            vfoglass::paintObsidianCard(painter, rect(), c, variant, slice, edge,
+                                        onAir, m_collapsed);
+            m_obsidianCacheKey = key;
+        }
+        p.drawPixmap(0, 0, m_glassBelow);
+        return;
+    }
+
+    if (m_glassBelow.size() != pixels) {
+        const auto layer = [&](QPixmap& pixmap, auto paint) {
+            pixmap = QPixmap(pixels);
+            pixmap.setDevicePixelRatio(dpr);
+            pixmap.fill(Qt::transparent);
+            QPainter painter(&pixmap);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            paint(painter);
+        };
+        layer(m_glassBelow, [&](QPainter& q) { vfoglass::paintGlass(q, rect(), c); });
+        layer(m_glassAbove, [&](QPainter& q) {
+            const auto edge = m_lastOnLeft ? vfoglass::Edge::Right : vfoglass::Edge::Left;
+            vfoglass::paintRim(q, rect(), c, slice, edge);
+        });
+    }
+    p.drawPixmap(0, 0, m_glassBelow);
+    vfoglass::paintLight(p, rect(), c, m_glassLight / 20.0, onAir);
+    p.drawPixmap(0, 0, m_glassAbove);
+    if (m_collapsed) {
+        return;
+    }
+    const QRect readout(m_freqStack->mapTo(this, QPoint(0, 0)), m_freqStack->size());
+    vfoglass::paintWell(p, QRectF(6.0, readout.top(), width() - 12.0, readout.height()), c, onAir);
+    vfoglass::paintGem(p, c, QRectF(m_sliceBadge->geometry()).adjusted(0, 1, 0, -1), slice, 0.45, 5.0);
+    if (m_slice && m_slice->isTxSlice()) {
+        vfoglass::paintGem(p, c, QRectF(m_txBadge->geometry()).adjusted(0, 1, 0, -1), onAir ? c.txGemHot
+                                                          : c.txGem,
+                           onAir ? 1.0 : 0.45, 5.0);
+    }
+}
+
 // ── S-Meter bar (custom paint) ────────────────────────────────────────────────
 
 void VfoWidget::paintEvent(QPaintEvent* event)
@@ -4218,21 +4676,50 @@ void VfoWidget::paintEvent(QPaintEvent* event)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Opaque dark background so passband shading doesn't bleed through
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x0a, 0x0a, 0x14));
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+    if (m_glass) {
+        paintGlassGround(p);
+    } else {
+        // Opaque dark background so passband shading doesn't bleed through
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x0a, 0x0a, 0x14));
+        p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
 
-    // Subtle white overlay for depth
-    p.setPen(QColor(255, 255, 255, 13));
-    p.setBrush(QColor(255, 255, 255, 13));
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+        // Subtle white overlay for depth
+        p.setPen(QColor(255, 255, 255, 13));
+        p.setBrush(QColor(255, 255, 255, 13));
+        p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
+    }
 
     if (m_collapsed) {
         // ── Collapsed mode: draw slice badge and TX badge via painter ──────
         const int badgeSize = 20;
         const int margin = (width() - badgeSize) / 2;
         int yPos = 4;
+
+        if (usesChromePrism()) {
+            const QRectF letter(margin, yPos + 1, badgeSize, badgeSize);
+            const QRectF tx(margin, yPos + badgeSize + 3, badgeSize, 16);
+            const auto c = vfoglass::paletteFor(this);
+            const bool isTx = m_slice && m_slice->isTxSlice();
+            const int id = m_slice ? m_slice->sliceId() : 0;
+            const QString name = m_slice ? m_slice->letter() : QString();
+            vfoglass::paintGem(p, c, letter, SliceColorManager::instance().activeColor(
+                SliceLabel::displayColorIndex(id, name)), 0.45, 5.0);
+            if (isTx) {
+                vfoglass::paintGem(p, c, tx, c.txGem, 0.45, 4.0);
+            }
+            QFont badge = p.font();
+            badge.setPixelSize(11);
+            badge.setBold(true);
+            p.setFont(badge);
+            p.setPen(Qt::black);
+            SliceLabel::drawSliceBadge(p, letter.toRect(), id, name);
+            badge.setPixelSize(10);
+            p.setFont(badge);
+            p.setPen(isTx ? c.inkHot : c.chromeMid);
+            p.drawText(tx, Qt::AlignCenter, QStringLiteral("TX"));
+            return;
+        }
 
         // Slice letter badge
         int sliceId = m_slice ? m_slice->sliceId() : 0;
@@ -4333,15 +4820,23 @@ void VfoWidget::paintEvent(QPaintEvent* event)
     const int barY = bar.y();
     const int barH = bar.height();
 
-    // Background
-    p.fillRect(barX, barY, barW, barH, QColor(0x10, 0x18, 0x20));
+    if (usesChromePrism()) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        vfoglass::paintTube(p, QRectF(barX, barY - 1, barW, barH + 1),
+                            vfoglass::paletteFor(this), m_signalMeterFraction,
+                            m_relativeSignal ? 1.0 : 0.6);
+        p.setRenderHint(QPainter::Antialiasing, false);
+    } else {
+        // Background
+        p.fillRect(barX, barY, barW, barH, QColor(0x10, 0x18, 0x20));
+    }
 
     const int s9X = barX + barW * 60 / 100;  // S9 boundary pixel
 
     // Signal fill.
     const int fillW = static_cast<int>(m_signalMeterFraction * barW);
 
-    if (fillW > 0) {
+    if (fillW > 0 && !usesChromePrism()) {
         QLinearGradient grad(barX, 0, barX + barW, 0);
         grad.setColorAt(0.00, QColor(0x00, 0x90, 0x30));  // dark green
         grad.setColorAt(0.30, QColor(0x00, 0xc0, 0x40));  // green
@@ -4980,6 +5475,12 @@ void VfoWidget::setTransmitting(bool tx)
         return;
     m_transmitting = tx;
     pushSmartMtrInput(); // switch the SmartMTR kind (signal <-> mic)
+    if (m_glass) {
+        m_glassBelow = {};
+        applyGlassMeter();
+        syncShadowGeometry();
+        update();
+    }
 }
 
 void VfoWidget::setReceiveMeterReading(
@@ -5057,6 +5558,13 @@ void VfoWidget::updateSignalMeterTarget()
         m_targetSignalMeterFraction = 0.0f;
     } else {
         m_targetSignalMeterFraction = signalDbmToMeterFraction(m_signalDbm);
+    }
+    // The light in the glass moves in steps, so a steady signal costs nothing.
+    constexpr float kLightSteps = 20.0f;
+    const int light = qRound(m_targetSignalMeterFraction * kLightSteps);
+    if (m_glass && light != m_glassLight) {
+        m_glassLight = light;
+        update();
     }
 
     // Only the selected meter needs animation. Keep the standard bar seeded
@@ -5232,10 +5740,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -5245,10 +5749,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(m_slice->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
@@ -5259,6 +5759,26 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, [this](bool) {
         syncSqlVisuals();
     });
+    // A KiwiSDR coming or going changes whether Stereo can run.
+    connect(m_slice, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
+        refreshCquamAvailability();
+    });
+    connect(m_slice, &SliceModel::cquamEnabledChanged, this, [this](bool on) {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(on);
+        updateCquamBadge();
+    });
+    connect(m_slice, &SliceModel::cquamPilotLockedChanged, this, [this](bool) {
+        updateCquamBadge();
+    });
+    {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(m_slice->cquamEnabled());
+        m_cquamBtn->setVisible(m_slice->mode() == QStringLiteral("AM")
+                               || m_slice->mode() == QStringLiteral("SAM"));
+    }
+    updateCquamBadge();
+    refreshCquamAvailability();
     // Mode
     connect(m_slice, &SliceModel::modeChanged, this, [this](const QString& mode) {
         updateAgcSliderFromSlice();
@@ -5269,7 +5789,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         // Categorize by mode family (supports future/unknown modes)
         bool isRtty = (mode == "RTTY");
         bool isCw   = isCwMode(mode);
-        bool isDig  = (mode == "DIGL" || mode == "DIGU" || mode == "NT");
+        bool isDig  = ModeFamily::isDigital(mode);
         bool isFm   = isFmRfMode(mode);
         bool hasToneControls = hasFmToneControls(mode);
         bool isFdv  = mode.startsWith("FDV");  // FDVU, FDVM, etc.
@@ -5303,6 +5823,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_slice && m_slice->externalReceiveReplacementActive());
         m_sqlBtn->setEnabled(!sqlDisabled);
         m_sqlSlider->setEnabled(!sqlDisabled);
+        m_cquamBtn->setVisible(mode == QStringLiteral("AM") || mode == QStringLiteral("SAM"));
         if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
         if (sqlDisabled && m_slice) {
             m_slice->setSquelchEchoIsManual(false);
@@ -5459,6 +5980,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             QSignalBlocker sb(btn);
             btn->setChecked(on);
             m_updatingFromModel = false;
+            if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
             updateDspTabAccent();
         });
     };
@@ -5475,6 +5997,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_updatingFromModel = false;
             if (on) pushDspLevelTarget(tag);
             else    popDspLevelTarget(tag);
+            if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
             updateDspTabAccent();
         });
     };
@@ -5654,7 +6177,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_digOffsetLabel->setText(QString::number(hz));
     });
     connect(m_slice, &SliceModel::diguOffsetChanged, this, [this](int hz) {
-        if (m_slice && m_slice->mode() == "DIGU")
+        if (m_slice && ModeFamily::usesDiguOffsetPresets(m_slice->mode()))
             m_digOffsetLabel->setText(QString::number(hz));
     });
     // RTTY Mark/Shift
@@ -5703,6 +6226,31 @@ void VfoWidget::setSlice(SliceModel* slice)
 
 void VfoWidget::updateTxBadgeStyle(bool isTx)
 {
+    if (m_glass) {
+        if (usesChromePrism()) {
+            // The gem behind it is painted with the flag.
+            ThemeManager::instance().applyStyleSheet(m_txBadge, isTx
+                ? QStringLiteral("QPushButton { background: transparent; color: {{color.vfoFlag.inkHot}}; border: none;"
+                                 " font-size: 12px; font-weight: 800; padding: 0; }")
+                : QStringLiteral("QPushButton { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
+                                 " border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px; margin: 1px 0;"
+                                 " font-size: 11px; font-weight: 700; padding: 0; }"
+                                 "QPushButton:hover { color: {{color.vfoFlag.inkHot}}; border-color: {{color.vfoFlag.lightHot}}; }"));
+        } else {
+            ThemeManager::instance().applyStyleSheet(m_txBadge, isTx
+                ? QStringLiteral("QPushButton { background: {{color.vfoFlag.txGem}}; color: {{color.vfoFlag.inkHot}};"
+                                 " border: 1px solid {{color.vfoFlag.txGemHot}}; border-radius: 4px; margin: 1px 0;"
+                                 " font-size: 11px; font-weight: 800; padding: 0; }"
+                                 "QPushButton:hover { background: {{color.vfoFlag.txGemHot}}; }")
+                : QStringLiteral("QPushButton { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
+                                 " border: 1px solid {{color.vfoFlag.line}}; border-radius: 4px; margin: 1px 0;"
+                                 " font-size: 11px; font-weight: 700; padding: 0; }"
+                                 "QPushButton:hover { color: {{color.vfoFlag.inkHot}}; border-color: {{color.vfoFlag.lightHot}}; }"));
+        }
+        m_glassBelow = {};
+        update();
+        return;
+    }
     if (isTx) {
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: #cc0000; color: {{color.text.primary}}; border: none; "
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
@@ -5725,6 +6273,11 @@ void VfoWidget::updateDuplexBadge()
         && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
         && !isFmRfMode(m_slice->mode())
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    // The frequency row holds the badge or the tuning bar, not both: together
+    // they push the readout off the flag. The badge is the transmit warning.
+    if (m_tuningBar) {
+        m_tuningBar->setSuppressed(show);
+    }
     if (!show) {
         m_duplexBadge->hide();
         return;
@@ -5866,7 +6419,9 @@ void VfoWidget::syncFromSlice()
     m_sliceBadge->setStyleSheet(
         QString("QLabel { background: %1; color: #000000; "
                 "border-radius: 3px; font-weight: bold; font-size: 11px; }")
-            .arg(SliceColorManager::instance().hexActive(colourIdx)));
+            .arg(usesChromePrism() ? QStringLiteral("transparent")
+                                   : SliceColorManager::instance().hexActive(colourIdx)));
+    m_glassBelow = {};
     updateFreqLabel();
     updateCaptureStatus();
     updateFilterLabel();
@@ -5953,7 +6508,7 @@ void VfoWidget::syncFromSlice()
     m_shiftLabel->setText(QString::number(m_slice->rttyShift()));
     m_rttyContainer->setVisible(isRtty);
     bool isCw = isCwMode(m_slice->mode());
-    bool isDig = (m_slice->mode() == "DIGL" || m_slice->mode() == "DIGU" || m_slice->mode() == "NT");
+    bool isDig = ModeFamily::isDigital(m_slice->mode());
     bool isFm = isFmRfMode(m_slice->mode());
     bool hasToneControls = hasFmToneControls(m_slice->mode());
     m_tabBtns[1]->setText(isFm ? "OPT" : "DSP");
@@ -6066,6 +6621,14 @@ void VfoWidget::updateFreqLabel()
             updateCollapsedFrequencyLabel();
         }
         return;
+    }
+
+    // An open entry box follows the slice until the operator starts editing,
+    // so Enter on an untouched box cannot tune back to the old frequency.
+    if (m_freqStack->currentIndex() == 1 && !m_freqEdit->isModified()
+        && m_freqEdit->selectedText() == m_freqEdit->text()) {
+        m_freqEdit->setText(QString::number(m_slice->frequency(), 'f', 6));
+        m_freqEdit->selectAll();
     }
 
     long long hz = static_cast<long long>(std::round(m_slice->frequency() * 1e6));
@@ -6304,7 +6867,8 @@ void VfoWidget::refreshDspLevelTarget()
 //
 // The ladders and the width -> edges rule live in ModeFilterPresets now: the EQ
 // offers the same widths, and two copies of a rule this fiddly would have
-// drifted the first time one of them was corrected.
+// drifted the first time one of them was corrected. widthsForMode() there
+// already covers RAD2 via ModeFamily::isDigital().
 
 void VfoWidget::updateModeTab()
 {
@@ -6471,7 +7035,7 @@ void VfoWidget::rebuildFilterButtons()
     const auto createFilterButton = [this](const QString& label) {
         auto* button = new QPushButton(label, this);
         button->setFixedHeight(26);
-        button->setStyleSheet(kModeBtn);
+        skin(button, kModeBtn);
         return button;
     };
     for (auto* btn : m_filterBtns) delete btn;
@@ -6645,7 +7209,7 @@ void VfoWidget::rebuildFilterButtons()
             : QStringLiteral("Marker: %1px").arg(m_markerWidth);
         m_markerThicknessBtn = new QPushButton(markerLabel);
         m_markerThicknessBtn->setFixedHeight(26);
-        m_markerThicknessBtn->setStyleSheet(kModeBtn);
+        skin(m_markerThicknessBtn, kModeBtn);
         m_markerThicknessBtn->setToolTip("Cycle VFO marker: Off → 1 px → 3 px");
         connect(m_markerThicknessBtn, &QPushButton::clicked, this, [this]() {
             int next = (m_markerWidth == 0) ? 1 : (m_markerWidth == 1) ? 3 : 0;
@@ -6658,7 +7222,7 @@ void VfoWidget::rebuildFilterButtons()
         m_edgesBtn->setCheckable(true);
         m_edgesBtn->setChecked(!m_filterEdgesHidden);
         m_edgesBtn->setFixedHeight(26);
-        m_edgesBtn->setStyleSheet(kModeBtn);
+        skin(m_edgesBtn, kModeBtn);
         m_edgesBtn->setToolTip("Show filter edge lines");
         connect(m_edgesBtn, &QPushButton::toggled, this, [this](bool on) {
             setFilterEdgesHidden(!on);
@@ -7084,16 +7648,16 @@ void VfoWidget::syncSqlVisuals()
             switch (standaloneSqlMode()) {
             case LocalSqlMode::Off:
                 m_sqlBtn->setText("SQL");
-                m_sqlBtn->setStyleSheet(QString(kDspToggle) + kDisabledBtn);
+                skin(m_sqlBtn, QString(kDspToggle) + kDisabledBtn);
                 m_sqlSlider->setEnabled(false);
                 break;
             case LocalSqlMode::Manual:
                 m_sqlBtn->setText("SQL");
-                m_sqlBtn->setStyleSheet(
-                    "QPushButton { background: #006040; color: #00ff88; "
-                    "border: 1px solid #00a060; border-radius: 3px; "
+                skin(m_sqlBtn,
+                    "QPushButton { background: $squelchKey$; color: $squelchInk$; "
+                    "border: 1px solid $squelchLine$; border-radius: $radius3$; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                    "QPushButton:hover { background: #007050; }"
+                    "QPushButton:hover { background: $squelchHoverKey$; }"
                     + kDisabledBtn);
                 m_sqlSlider->setRange(0, manualSqlMaximum());
                 m_sqlSlider->setValue(clampManualSqlLevel(
@@ -7102,11 +7666,11 @@ void VfoWidget::syncSqlVisuals()
                 break;
             case LocalSqlMode::Auto:
                 m_sqlBtn->setText("AUTO");
-                m_sqlBtn->setStyleSheet(
-                    "QPushButton { background: #604000; color: #ffb800; "
-                    "border: 1px solid #906000; border-radius: 3px; "
+                skin(m_sqlBtn,
+                    "QPushButton { background: $amberKey$; color: $amberInk$; "
+                    "border: 1px solid $amberLine$; border-radius: $radius3$; "
                     "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                    "QPushButton:hover { background: #705000; }"
+                    "QPushButton:hover { background: $amberHoverKey$; }"
                     + kDisabledBtn);
                 m_sqlSlider->setRange(5, 20);
                 m_sqlSlider->setValue(autoSqlMarginDb());
@@ -7138,11 +7702,11 @@ void VfoWidget::syncSqlVisuals()
         const int level = m_slice ? m_slice->receiveSquelchLevel() : 0;
         m_sqlBtn->setText("SQL");
         m_sqlBtn->setChecked(on);
-        m_sqlBtn->setStyleSheet(on
-            ? QStringLiteral("QPushButton { background: #006040; color: #00ff88; "
-                             "border: 1px solid #00a060; border-radius: 3px; "
+        skin(m_sqlBtn, on
+            ? QStringLiteral("QPushButton { background: $squelchKey$; color: $squelchInk$; "
+                             "border: 1px solid $squelchLine$; border-radius: $radius3$; "
                              "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-                             "QPushButton:hover { background: #007050; }")
+                             "QPushButton:hover { background: $squelchHoverKey$; }")
                 + kDisabledBtn
             : QString(kDspToggle) + kDisabledBtn);
         m_sqlSlider->setRange(0, manualSqlMaximum());
@@ -7182,24 +7746,24 @@ void VfoWidget::syncSqlVisuals()
     switch (mode) {
     case RxApplet::SqlMode::Off:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(QString(kDspToggle) + kDisabledBtn);
+        skin(m_sqlBtn, QString(kDspToggle) + kDisabledBtn);
         break;
     case RxApplet::SqlMode::Manual:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(
-            "QPushButton { background: #006040; color: #00ff88; "
-            "border: 1px solid #00a060; border-radius: 3px; "
+        skin(m_sqlBtn,
+            "QPushButton { background: $squelchKey$; color: $squelchInk$; "
+            "border: 1px solid $squelchLine$; border-radius: $radius3$; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #007050; }"
+            "QPushButton:hover { background: $squelchHoverKey$; }"
             + kDisabledBtn);
         break;
     case RxApplet::SqlMode::Auto:
         m_sqlBtn->setText("AUTO");
-        m_sqlBtn->setStyleSheet(
-            "QPushButton { background: #604000; color: #ffb800; "
-            "border: 1px solid #906000; border-radius: 3px; "
+        skin(m_sqlBtn,
+            "QPushButton { background: $amberKey$; color: $amberInk$; "
+            "border: 1px solid $amberLine$; border-radius: $radius3$; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #705000; }"
+            "QPushButton:hover { background: $amberHoverKey$; }"
             + kDisabledBtn);
         break;
     }
@@ -7403,6 +7967,12 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+        m_filterAvailability->registerRestriction(m_panSlider,
+            tr("Left/right balance is unavailable because this receiver supplies mono audio."),
+            [this](bool, const RadioCapabilities& caps) {
+                return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
             txAntennaFieldAvailable);
@@ -7413,6 +7983,13 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                     && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        // C-QUAM decodes DAX IQ, or the IQ of a KiwiSDR serving the slice.
+        m_filterAvailability->registerRestriction(m_cquamBtn,
+            tr("AM stereo needs DAX IQ, which this radio does not provide, or a KiwiSDR receive antenna"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.hasDaxStreams
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
             });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
@@ -7430,6 +8007,34 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
+        const auto noiseFilterReason = [this](NoiseFilter filter, const QString& name,
+                                               const RadioCapabilities& caps) {
+            const QString reason = m_radioModel
+                ? m_radioModel->radioNoiseFilterUnavailableReason(filter, &caps) : QString();
+            return reason.isEmpty() ? QString()
+                : QStringLiteral("%1 — %2.\n%3").arg(name, reason, noiseFilterAvailability(filter));
+        };
+        for (const auto& [button, filter] : noiseFilterButtons()) {
+            const QString name = button->text();
+            m_filterAvailability->registerRestriction(button,
+                tr("This filter is unavailable for the current radio"),
+                [this, noiseFilterReason, filter, name](bool, const RadioCapabilities& caps) {
+                    // One that is already on can still be turned off.
+                    return noiseFilterOn(filter) || noiseFilterReason(filter, name, caps).isEmpty();
+                },
+                [noiseFilterReason, filter, name](const RadioCapabilities& caps) {
+                    return noiseFilterReason(filter, name, caps);
+                });
+        }
+        const auto noiseLevelReason = [this, noiseFilterReason](const RadioCapabilities& caps) {
+            switch (m_dspLevelTarget) {
+            case LvlNrl: return noiseFilterReason(NoiseFilter::Nrl, m_nrlBtn->text(), caps);
+            case LvlNrs: return noiseFilterReason(NoiseFilter::Nrs, m_nrsBtn->text(), caps);
+            case LvlNrf: return noiseFilterReason(NoiseFilter::Nrf, m_nrfBtn->text(), caps);
+            case LvlAnfl: return noiseFilterReason(NoiseFilter::Anfl, m_anflBtn->text(), caps);
+            default: return QString();
+            }
+        };
         // APF follows the control actions' rule: the radio's peaking filter and
         // a CW slice, then any declared record.
         const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
@@ -7442,8 +8047,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
-            [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+            [this, signalAvailable, noiseLevelReason](bool connected, const RadioCapabilities& caps) {
                 if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
+                if (!noiseLevelReason(caps).isEmpty()) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7452,9 +8058,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
-            }, [this](const RadioCapabilities& caps) {
+            }, [this, noiseLevelReason](const RadioCapabilities& caps) {
                 if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
-                    return QString();
+                    return noiseLevelReason(caps);
                 }
                 // Point to the editor only while its launcher is enabled;
                 // otherwise give the launcher's reason.
@@ -7956,16 +8562,23 @@ bool VfoWidget::eventFilter(QObject* obj, QEvent* event)
 
 // ── RADE status indicator ─────────────────────────────────────────────────
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 void VfoWidget::setRadeActive(bool on, const QString& label)
 {
     m_radeLabel = label;
     m_radeActive = on;
+    setRadeTuneHint(0);
     if (m_radeStatusLabel) {
         m_radeStatusLabel->setVisible(on);
         if (!on) {
             m_radeStatusLabel->setText("");
+        } else {
+            setRadeSynced(false);
         }
+    }
+    if (m_radeTuneHintLabel) {
+        // Reserve arrow width only for RAD2; FreeDV (FDVU/FDVL) never emits a hint.
+        m_radeTuneHintLabel->setVisible(on && m_radeLabel == QLatin1String("RAD2"));
     }
     if (m_radeInfoRow) {
         m_radeInfoRow->setVisible(on);
@@ -7974,15 +8587,18 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeSnrLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px;"
                 " background: transparent; border: none; padding: 0; margin: 0; }");
             m_radeOffsetLabel->hide();
-            m_radeCallsignLabel->hide();
         }
     }
+    updateFrequencyGeometry();
     relayoutToCurrentContent();
 }
 
 void VfoWidget::setRadeSynced(bool synced)
 {
     if (!m_radeActive) return;
+    if (synced) {
+        setRadeTuneHint(0);
+    }
     const QString led = synced ? "<font color='#00ff88'>\u25CF</font>"
                                : "<font color='#505050'>\u25CB</font>";
     m_radeStatusLabel->setText(m_radeLabel + " " + led);
@@ -7991,10 +8607,6 @@ void VfoWidget::setRadeSynced(bool synced)
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeSnrLabel->setText("---");
         m_radeOffsetLabel->hide();
-    } else {
-        // New sync acquired \u2014 clear callsign from previous transmission
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
     }
 }
 
@@ -8017,15 +8629,33 @@ void VfoWidget::setRadeFreqOffset(float hz)
     m_radeOffsetLabel->show();
 }
 
-void VfoWidget::setRadeCallsign(const QString& callsign)
+void VfoWidget::setRadeTuneHint(int direction)
 {
-    if (!m_radeCallsignLabel) return;
-    if (callsign.isEmpty()) {
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
+    if (!m_radeTuneHintLabel) {
+        return;
+    }
+    const bool allowed = m_radeActive && m_radeLabel == QLatin1String("RAD2");
+    const int clamped = allowed ? std::clamp(direction, -1, 1) : 0;
+    if (clamped == m_radeTuneHint) {
+        return;
+    }
+    m_radeTuneHint = clamped;
+    if (clamped > 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2192"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune up — received signal is slightly high"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune up"));
+    } else if (clamped < 0) {
+        m_radeTuneHintLabel->setText(QStringLiteral("\u2190"));
+        m_radeTuneHintLabel->setToolTip(tr("Tune down — received signal is slightly low"));
+        m_radeTuneHintLabel->setAccessibleName(tr("Tune down"));
     } else {
-        m_radeCallsignLabel->setText(callsign);
-        m_radeCallsignLabel->show();
+        m_radeTuneHintLabel->clear();
+        m_radeTuneHintLabel->setToolTip(QString());
+        m_radeTuneHintLabel->setAccessibleName(QString());
+    }
+    if (QAccessible::isActive()) {
+        QAccessibleEvent event(m_radeTuneHintLabel, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
     }
 }
 #endif
@@ -8053,6 +8683,32 @@ void VfoWidget::reparentFlagSatellites(QWidget* newParent)
         sat->raise();
     }
     syncShadowGeometry();
+}
+
+void VfoWidget::refreshCquamAvailability()
+{
+    if (m_filterAvailability && m_radioModel && m_radioModel->isConnected()) {
+        m_filterAvailability->refreshWithCapabilities(m_radioModel->backendCapabilities());
+    }
+}
+
+void VfoWidget::updateCquamBadge()
+{
+    if (!m_cquamStatusLabel) {
+        return;
+    }
+    const bool on = m_slice && m_slice->cquamEnabled();
+    const bool locked = on && m_slice->cquamPilotLocked();
+    m_cquamStatusLabel->setVisible(on);
+    const QString status = locked ? tr("AM stereo: pilot locked")
+                                  : tr("AM stereo: no pilot, playing mono");
+    m_cquamStatusLabel->setToolTip(status);
+    m_cquamStatusLabel->setAccessibleDescription(status);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamStatusLabel,
+        locked ? "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }"
+               : "QLabel { color: {{color.text.disabled}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }");
 }
 
 } // namespace AetherSDR

@@ -45,9 +45,10 @@ enum class Scale { Dialog, Compact };
 // surfaces and ink, nested selection with ink, cyan focus, and the painted
 // canon check boxes and radio buttons (CanonIndicators.h). A Canon sheet embeds
 // theme-dependent indicator images, so apply it through applyCanonSheet().
+// Their colors come from `scope`'s theme container.
 enum class Look { Modem, Canon };
 
-QString styleSheet(Scale scale, Look look = Look::Modem);
+QString styleSheet(Scale scale, Look look = Look::Modem, const QWidget* scope = nullptr);
 
 // Resolve one of the Colour placeholders to a real colour, for painting code.
 // The constants are {{token}} strings so a stylesheet can carry them through

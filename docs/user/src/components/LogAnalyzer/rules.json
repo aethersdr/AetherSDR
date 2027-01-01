@@ -57,7 +57,7 @@
       "source": [
         {
           "file": "src/core/RadioDiscovery.cpp",
-          "line": 90,
+          "line": 101,
           "text": "RadioDiscovery: bind failed on UDP port"
         }
       ]
@@ -77,7 +77,7 @@
       "source": [
         {
           "file": "src/core/RadioDiscovery.cpp",
-          "line": 67,
+          "line": 78,
           "text": "RadioDiscovery: giving up re-bind after"
         }
       ]
@@ -94,7 +94,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8474,
+          "line": 8964,
           "text": "\"RadioModel: terminal GUI client registration failure\""
         }
       ]
@@ -111,12 +111,12 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8409,
+          "line": 8899,
           "text": "RadioModel: this GUI client was force-disconnected by another client"
         },
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8446,
+          "line": 8936,
           "text": "RadioModel: radio disconnected this session because another GUI client used the same ID"
         }
       ]
@@ -133,7 +133,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8318,
+          "line": 8808,
           "text": "RadioModel: multiFLEX disabled, other clients present"
         }
       ]
@@ -150,7 +150,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/RadioConnection.cpp",
-          "line": 690,
+          "line": 447,
           "text": "RadioConnection: socket error:"
         }
       ]
@@ -167,7 +167,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 9522,
+          "line": 10049,
           "text": "consecutive pings unanswered — forcing disconnect"
         }
       ]
@@ -188,7 +188,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/RadioConnection.cpp",
-          "line": 762,
+          "line": 519,
           "text": "qCDebug(lcConnection) << \"RX:\" << line;"
         },
         {
@@ -210,7 +210,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 1376,
+          "line": 1298,
           "text": "RadioModel: no VITA-49 UDP data received after 10s"
         }
       ]
@@ -227,17 +227,17 @@
       "source": [
         {
           "file": "src/core/backends/flex/FlexBackend_ReceiveData.cpp",
-          "line": 80,
+          "line": 148,
           "text": "Flex: UDP stream setup failed"
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 275,
+          "line": 279,
           "text": "PanadapterStream: failed to bind UDP socket:"
         },
         {
           "file": "src/core/backends/flex/FlexBackend_ReceiveData.cpp",
-          "line": 97,
+          "line": 164,
           "text": "Flex: client udpport collision"
         }
       ]
@@ -254,7 +254,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 195,
+          "line": 200,
           "text": "capped by net.core.rmem_max"
         }
       ]
@@ -354,12 +354,12 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4295,
+          "line": 4395,
           "text": "AudioEngine: failed to open RX audio sink on any negotiated format"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4331,
+          "line": 4433,
           "text": "AudioEngine: QAudioSink stopped with error, not auto-restarting RX"
         }
       ]
@@ -376,17 +376,17 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9167,
+          "line": 9604,
           "text": "AudioEngine: no audio input device available"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9399,
+          "line": 9836,
           "text": "AudioEngine: failed to open audio source at"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9451,
+          "line": 9888,
           "text": "AudioEngine: all TX source formats failed"
         }
       ]
@@ -425,12 +425,12 @@
         },
         {
           "file": "src/core/PipeWireAudioBridge.cpp",
-          "line": 236,
+          "line": 237,
           "text": "PipeWireAudioBridge: pactl failed:"
         },
         {
           "file": "src/core/PipeWireAudioBridge.cpp",
-          "line": 147,
+          "line": 148,
           "text": "PipeWireAudioBridge: failed to create RX pipe"
         },
         {
@@ -452,12 +452,12 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 1310,
+          "line": 1240,
           "text": "RadioModel: dax_rx stream create for channel"
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 2269,
+          "line": 2410,
           "text": "stream create failed/dropped"
         }
       ]
@@ -474,7 +474,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 13205,
+          "line": 13608,
           "text": "RadioModel: DAX TX create failed"
         }
       ]
@@ -491,12 +491,12 @@
       "source": [
         {
           "file": "src/models/DaxIqModel.cpp",
-          "line": 518,
+          "line": 567,
           "text": "DaxIqWorker: pactl load-module failed for IQ ch"
         },
         {
           "file": "src/models/DaxIqModel.cpp",
-          "line": 527,
+          "line": 576,
           "text": "DaxIqWorker: cannot open IQ pipe"
         }
       ]
@@ -547,17 +547,17 @@
       "source": [
         {
           "file": "src/gui/SpectrumWidget.cpp",
-          "line": 14222,
+          "line": 14997,
           "text": "\"SpectrumWidget: QRhi failure:\""
         },
         {
           "file": "src/gui/WaveformWidget.cpp",
-          "line": 163,
+          "line": 181,
           "text": "WaveformWidget: QRhi failure:"
         },
         {
           "file": "src/gui/WaveformWidget.cpp",
-          "line": 1424,
+          "line": 1442,
           "text": "WaveformWidget: QRhi initialization failed"
         }
       ]
@@ -574,7 +574,7 @@
       "source": [
         {
           "file": "src/gui/SpectrumWidget.cpp",
-          "line": 2298,
+          "line": 2343,
           "text": "SpectrumWidget: AETHER_NO_GPU/QT_OPENGL=software"
         }
       ]
@@ -608,7 +608,7 @@
       "source": [
         {
           "file": "src/main.cpp",
-          "line": 89,
+          "line": 90,
           "text": "Non-fatal X11 error suppressed (error_code="
         }
       ]
@@ -625,7 +625,7 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 474,
+          "line": 475,
           "text": "AppSettings: settings database is locked by another"
         }
       ]
@@ -642,22 +642,22 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 515,
+          "line": 516,
           "text": "AppSettings: cannot create settings database at"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 500,
+          "line": 501,
           "text": "AppSettings: could not establish a usable settings database"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 1199,
+          "line": 1200,
           "text": "AppSettings: save failed:"
         },
         {
           "file": "src/core/SettingsDatabase.cpp",
-          "line": 181,
+          "line": 273,
           "text": "SettingsDatabase: cannot open"
         }
       ]
@@ -674,7 +674,7 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 570,
+          "line": 571,
           "text": "AppSettings: newer-schema database — read-only session"
         }
       ]
@@ -691,12 +691,12 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 1022,
+          "line": 1023,
           "text": "AppSettings: quarantined corrupt settings database to"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 1055,
+          "line": 1056,
           "text": "AppSettings: restored settings from backup"
         }
       ]
@@ -713,7 +713,7 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 7903,
+          "line": 8312,
           "text": "AudioEngine: NR2 FFTW wisdom unavailable on enable;"
         }
       ]
@@ -973,7 +973,7 @@
       "source": [
         {
           "file": "src/core/backends/hl2/Hl2Backend.cpp",
-          "line": 2633,
+          "line": 2675,
           "text": "HL2: could not open the UDP socket"
         }
       ]

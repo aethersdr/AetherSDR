@@ -337,8 +337,8 @@ void LocalMemoryBank::record(int index, const MemoryEntry& entry)
     MemoryEntry stored = entry;
     stored.index = index;
 
-    // The dialog re-asserts the kv-set it just sent (handleMemoryStatus), so an
-    // unconditional insert would mark the bank dirty twice per edit.
+    // A repeated memory report with the same values must not mark the
+    // bank dirty a second time.
     const auto existing = m_entries.constFind(index);
     if (existing != m_entries.constEnd() && existing.value() == stored)
         return;

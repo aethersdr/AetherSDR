@@ -1,7 +1,10 @@
 #pragma once
 
+#include "EqRowColors.h"
 #include "core/ClientEq.h"
 #include <QWidget>
+
+#include <optional>
 
 class QHBoxLayout;
 
@@ -19,6 +22,7 @@ public:
     explicit ClientEqParamRow(QWidget* parent = nullptr);
 
     void setEq(ClientEq* eq);
+    void setColors(const EqRowColors& colors);
 
 signals:
     void bandSelected(int idx);
@@ -32,14 +36,22 @@ public slots:
     void refreshValues();     // update text without re-laying-out (drag path)
     void setSelectedBand(int idx);
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     class Column;  // implemented in the .cpp
 
     void rebuild();
+    void updateNarrow();
 
     ClientEq*    m_eq{nullptr};
     QHBoxLayout* m_layout{nullptr};
     int          m_selectedBand{-1};
+    std::optional<EqRowColors> m_colors;
+    // With m_colors: too many bands for the width, so the values go without
+    // their units.
+    bool         m_narrow{false};
 };
 
 } // namespace AetherSDR

@@ -76,14 +76,17 @@ RELEASE_TAG="dfnr-libs"
 TARBALL="libdeepfilter-${PLATFORM}.tar.gz"
 DOWNLOAD_URL="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/${TARBALL}"
 
+# One directory per run: two runs on the same machine must not share a file.
+TMPDIR=$(mktemp -d)
+trap "rm -rf '$TMPDIR'" EXIT
+
 echo "Trying pre-built binary from $DOWNLOAD_URL ..."
-if curl -fsSL --retry 2 --connect-timeout 10 -o "/tmp/$TARBALL" "$DOWNLOAD_URL" 2>/dev/null; then
+if curl -fsSL --retry 2 --connect-timeout 10 -o "$TMPDIR/$TARBALL" "$DOWNLOAD_URL" 2>/dev/null; then
     # A successful download with a bad hash means tampering, not a transient
     # failure — hard-fail rather than silently falling back to a source build.
-    verify_sha256 "/tmp/$TARBALL" "$(dfnr_tarball_sha256 "$PLATFORM")" || exit 1
+    verify_sha256 "$TMPDIR/$TARBALL" "$(dfnr_tarball_sha256 "$PLATFORM")" || exit 1
     mkdir -p "$OUT_DIR"
-    tar xzf "/tmp/$TARBALL" -C "$OUT_DIR"
-    rm -f "/tmp/$TARBALL"
+    tar xzf "$TMPDIR/$TARBALL" -C "$OUT_DIR"
     if [ -f "$LIB_DIR/$LIB_NAME" ]; then
         echo "DeepFilterNet3 ready (pre-built) in $LIB_DIR"
         exit 0
@@ -106,9 +109,6 @@ if ! command -v cargo-cbuild &>/dev/null; then
 fi
 
 # ── Clone and build ──────────────────────────────────────────────────────
-TMPDIR=$(mktemp -d)
-trap "rm -rf '$TMPDIR'" EXIT
-
 echo "Cloning DeepFilterNet at $DFNR_COMMIT..."
 git clone --depth 50 "$DFNR_REPO" "$TMPDIR/DeepFilterNet"
 (cd "$TMPDIR/DeepFilterNet" && git checkout "$DFNR_COMMIT")

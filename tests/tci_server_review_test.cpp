@@ -3,6 +3,7 @@
 #include "PanControlTestFixture.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/DigitalVoiceModeRegistry.h"
 #include "core/QsoRecorder.h"
 #include "core/RadioDiscovery.h"
 #include "core/TciProtocol.h"
@@ -296,6 +297,7 @@ public:
             {"FDVU", "digu"}, {"fdvu", "digu"}, {"FdVu", "digu"},
             {"FDVL", "digl"}, {"fdvl", "digl"}, {"FdVl", "digl"},
             {"FDV", "digu"}, {"fdv", "digu"}, {"FdV", "digu"},
+            {"RAD2", "digu"}, {"rad2", "digu"},
         };
         for (const ModeEntry& entry : modes) {
             if (TciProtocol::smartsdrToTci(QString::fromLatin1(entry.radioMode))
@@ -402,6 +404,197 @@ public:
         return !server.m_pendingTrxRequest
             && replies == QStringList{QStringLiteral("trx:0,false;")};
     }
+
+#ifdef AETHER_ENABLE_RADE_V2
+    // RAD2 sends the PC microphone. A client that keys with its own audio is
+    // refused and the operator told; every neighbouring case is left alone.
+    static bool clientAudioKeyIsRefusedInRad2()
+    {
+        struct Case {
+            const char* what;
+            const char* mode;
+            const char* source;
+            bool provided;
+            bool daxRadio;   // a radio whose DAX stream would have to be created
+            bool refused;
+        };
+        const Case cases[] = {
+            {"own audio (tci) in RAD2", "RAD2", "tci", true, false, true},
+            {"own audio (dax) in RAD2", "RAD2", "dax", true, false, true},
+            {"own audio in RAD2, no DAX stream yet", "RAD2", "tci", true, true, true},
+            {"a plain key in RAD2", "RAD2", "", true, false, false},
+            {"own audio in DIGU", "DIGU", "tci", true, false, false},
+            {"own audio in another program's RAD2", "RAD2", "tci", false, false, false},
+        };
+        bool ok = true;
+        auto& registry = DigitalVoiceModeRegistry::instance();
+        const auto restore = qScopeGuard([&registry] { registry.deactivateMode(DigitalVoiceModeId::RadeV2); });
+        for (const Case& c : cases) {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            RadioModel model;
+            TciServer server(&model);
+            if (!c.daxRadio) {
+                model.setBackendForTest(std::make_unique<TxCapableBackend>(), QStringLiteral("test"));
+            }
+            SliceDelta slice;
+            slice.inUse = true;
+            slice.active = true;
+            slice.mode = QString::fromLatin1(c.mode);
+            slice.frequency = 14.236;
+            slice.panId = QStringLiteral("0x40000000");
+            slice.txSlice = true;
+            QString error;
+            if (!c.daxRadio) {
+                model.emitBackendSliceChangedForTest(0, slice);
+            } else if (model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) {
+                model.slice(0)->applyChanges(slice);
+            }
+            if (!model.slice(0) || model.slice(0)->mode() != QLatin1String(c.mode)
+                || model.backendCapabilities().hasDaxStreams != c.daxRadio) {
+                std::printf("      fixture: no slice in %s for: %s\n", c.mode, c.what);
+                ok = false;
+                continue;
+            }
+            if (!c.provided) {
+                registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+            }
+            TciClient client;
+            QStringList replies;
+            client.textSink = [&replies](const QString& message) -> qint64 {
+                replies.append(message.trimmed());
+                return message.size();
+            };
+            QStringList notices;
+            QObject::connect(&server, &TciServer::clientAudioRefusedForMode,
+                             [&notices](const QString&, const QString& mode) { notices.append(mode); });
+            const quint64 acceptedBefore = server.m_tciPttAcceptedOnCount;
+            server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QString::fromLatin1(c.source)});
+            const bool noticed = notices == QStringList{QStringLiteral("RAD2")};
+            if (c.refused) {
+                if (!noticed || replies != QStringList{QStringLiteral("trx:0,false;")}
+                    || server.m_pendingTrxRequest || server.m_tciPttClient
+                    || server.m_tciPttAcceptedOnCount != acceptedBefore) {
+                    std::printf("      %s: not refused cleanly (replies [%s], notices %d)\n",
+                                c.what, qPrintable(replies.join(QLatin1Char(' '))), int(notices.size()));
+                    ok = false;
+                }
+            } else if (!notices.isEmpty()) {
+                std::printf("      %s: refused as RAD2 client audio\n", c.what);
+                ok = false;
+            }
+        }
+
+        // A client that keyed plainly and repeats the key asking for its own audio keeps
+        // its over: what a key asked for is fixed when it goes down.
+        {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            ReleaseFixture f;
+            QString error;
+            if (!f.model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            SliceDelta slice;
+            slice.mode = QStringLiteral("RAD2");
+            slice.txSlice = true;
+            f.model.slice(0)->applyChanges(slice);
+            TciServer::ClientState registration;
+            registration.socket = &f.client;
+            registration.txProducer = f.model.registerTxProducer(&f.client);
+            f.server.m_clients.append(registration);
+            int notices = 0;
+            QObject::connect(&f.server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+            f.send(true);
+            f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
+            const TciServer::ClientState* state = f.server.clientStateFor(&f.client);
+            if (f.replies != QStringList(2, QStringLiteral("trx:0,true;")) || notices != 0
+                || f.server.m_tciPttClient != &f.client || !state || !state->pttRequest.valid()) {
+                std::printf("      a plain key repeated with tci: replies [%s], notices %d, held %d\n",
+                            qPrintable(f.replies.join(QLatin1Char(' '))), notices,
+                            int(f.server.m_tciPttClient == &f.client));
+                ok = false;
+            }
+        }
+
+        // Asked during the operator's own over: refused at once with the state of
+        // the receiver, not kept until the over ends, and no DAX stream is made.
+        // audio_start can route a trx:0 key to receiver 1, but only the number
+        // announced on air will get a matching false at the end of the over.
+        for (const int txTrx : {0, 1}) {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            RadioModel model;
+            QStringList replies;
+            TciClient client;
+            TciServer server(&model);
+            QString error;
+            if (!model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            if (txTrx == 1 && !model.automationApplySliceFixture(1, QStringLiteral("B"), &error)) {
+                return false;
+            }
+            SliceDelta slice;
+            slice.mode = QStringLiteral("RAD2");
+            slice.txSlice = true;
+            model.slice(txTrx)->applyChanges(slice);
+            InterlockStatusDelta keyed;
+            keyed.state = QStringLiteral("TRANSMITTING");
+            model.applyInterlockStatus(keyed);
+            if (!model.isRadioTransmitting()) {
+                std::printf("      fixture: the radio is not on the air\n");
+                return false;
+            }
+            TciServer::ClientState registration;
+            registration.socket = &client;
+            registration.audioReceiver = txTrx;
+            registration.txProducer = model.registerTxProducer(&client);
+            server.m_clients.append(registration);
+            client.textSink = [&replies](const QString& message) -> qint64 {
+                replies.append(message.trimmed());
+                return message.size();
+            };
+            int notices = 0;
+            QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+            server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
+            const QString expected = txTrx == 0 ? QStringLiteral("trx:0,true;") : QStringLiteral("trx:0,false;");
+            if (replies != QStringList{expected} || notices != 1
+                || server.m_pendingTrxRequest || server.m_tciPttClient) {
+                std::printf("      operator on trx %d: replies [%s], notices %d, kept %d\n",
+                            txTrx, qPrintable(replies.join(QLatin1Char(' '))), notices,
+                            int(server.m_pendingTrxRequest.has_value()));
+                ok = false;
+            }
+        }
+
+        // A key-up queued in DIGU is judged by the mode it would transmit in.
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
+        RadioModel model;
+        model.setBackendForTest(std::make_unique<TxCapableBackend>(), QStringLiteral("test"));
+        TciServer server(&model);
+        SliceDelta slice;
+        slice.inUse = true;
+        slice.active = true;
+        slice.mode = QStringLiteral("DIGU");
+        slice.frequency = 14.236;
+        slice.panId = QStringLiteral("0x40000000");
+        slice.txSlice = true;
+        model.emitBackendSliceChangedForTest(0, slice);
+        TciClient client;
+        int notices = 0;
+        QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+        server.m_routeTransitionInFlight = true;
+        server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QString()});
+        if (!server.m_pendingTrxRequest || !server.m_pendingTrxRequest->wantsAudio || notices != 0) {
+            std::printf("      fixture: the DIGU key-up did not wait with its audio\n");
+            return false;
+        }
+        SliceDelta toRad2;
+        toRad2.mode = QStringLiteral("RAD2");
+        model.slice(0)->applyChanges(toRad2);
+        server.m_routeTransitionInFlight = false;
+        server.drainDeferredRoutingAndPtt();
+        if (notices != 1 || server.m_pendingTrxRequest || server.m_tciPttClient) {
+            std::printf("      a key-up queued in DIGU was carried into RAD2\n");
+            ok = false;
+        }
+        return ok;
+    }
+#endif
 
     // #4547: two WSJT-X instances both address trx 0, so the wire request
     // cannot tell them apart. The receiver each declared in audio_start does.
@@ -2710,6 +2903,15 @@ public:
                         qPrintable(trxLines().join(QLatin1Char(' '))));
             return false;
         }
+        // While waiting for confirmation, a press on another receiver cannot
+        // inherit the keyed state that was republished for receiver 0.
+        f.send(true);
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        if (f.replies != QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}) {
+            std::printf("      other receiver after settle timeout: [%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
         f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
@@ -2913,7 +3115,9 @@ public:
     {
         ReleaseFixture f;
         f.send(true);
-        return f.replies == QStringList{QStringLiteral("trx:0,true;")}
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        return f.replies == QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}
+            && f.server.m_tciPttClient == &f.client
             && !f.server.m_pendingTrxRequest;
     }
 
@@ -3286,9 +3490,7 @@ public:
             }
         }
 
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         for (int channel = 1; channel <= DaxIqModel::NUM_CHANNELS; ++channel) {
             server.onIqDataReady(channel, rawPayload, 96000);
         }
@@ -3391,9 +3593,7 @@ public:
 
         // One payload on that one channel feeds both receivers, each stamped
         // with its own receiver index.
-        float iqPair[2]{0.25f, -0.5f};
-        QByteArray rawPayload(reinterpret_cast<const char*>(iqPair),
-                              static_cast<int>(sizeof(iqPair)));
+        const QVector<float> rawPayload{0.25f, -0.5f};
         server.onIqDataReady(1, rawPayload, 48000);
         for (int i = 0; i < 100 && h.frames.size() < 2; ++i) {
             spin(10);
@@ -3540,6 +3740,29 @@ public:
         if (!fixture.backend->commands().contains(
                 QStringLiteral("stream create type=dax_iq daxiq_channel=1"))) {
             std::printf("      receiver wedged: no create after restart\n");
+            return false;
+        }
+        if (!server.ownsIqChannel(1)) {
+            std::printf("      restarted TCI lost the replacement creation revision\n");
+            return false;
+        }
+        const RadioControlCompletion replacement = fixture.backend->writes.back().completion;
+        replacement({RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x20000101")});
+        server.stop();
+        if (model.daxIqModel().createPending(1) || !model.daxIqModel().createStream(1)) {
+            std::printf("      an accepted create without status blocked reuse after stop\n");
+            return false;
+        }
+        PanControlFixture competing;
+        publishIqSlices(competing, 1);
+        TciServer other(&competing.radio);
+        if (!competing.radio.daxIqModel().createStream(1)) {
+            std::printf("      competing owner did not queue its request\n");
+            return false;
+        }
+        competing.clear();
+        if (other.ensureIqStream(0) || !competing.backend->commands().isEmpty()) {
+            std::printf("      TCI borrowed another pending creation\n");
             return false;
         }
         return true;
@@ -4155,7 +4378,326 @@ public:
         return ok;
     }
 
-    // Split made in the GUI (another slice holds TX) is reported as
+    // A Flex has one TX slice for the whole radio, so TX on another slice is
+    // trx 0's split only when the GUI pairs them or a client asked for it.
+    // An independent receiver transmitting must reach trx 0 clients as neither
+    // split_enable:0,true nor vfo:0,1 (#8213, crashed JTDX).
+    static bool independentTxIsNotMainSplit()
+    {
+        bool ok = true;
+        const auto expect = [&ok](bool cond, const char* what) {
+            if (!cond) {
+                std::printf("      %s\n", what);
+                ok = false;
+            }
+        };
+
+        // Two slices with TX on slice 0, and one connected client per receiver.
+        struct Rig {
+            RadioModel model;
+            TciClient sock0;
+            TciClient sock1;
+            TciServer server{&model};
+            TciProtocol protocol{&model, &server.m_routingState, &server.m_trxMap};
+            QStringList sent;
+            SliceModel* s0{nullptr};
+            SliceModel* s1{nullptr};
+
+            Rig(const QString& pan0, const QString& pan1)
+            {
+                for (TciClient* sock : {&sock0, &sock1}) {
+                    TciServer::ClientState cs;
+                    cs.socket = sock;
+                    server.m_clients.append(cs);
+                }
+                QString err;
+                model.automationApplySliceFixture(0, QStringLiteral("A"), &err);
+                model.automationApplySliceFixture(1, QStringLiteral("B"), &err);
+                s0 = model.slice(0);
+                s1 = model.slice(1);
+                if (!s0 || !s1) {
+                    return;
+                }
+                protocol.setMainSplitQuery([this] { return server.mainSplitActive(); });
+                SliceDelta d;
+                d.panId = pan0;
+                d.frequency = 7.074;
+                d.txSlice = true;
+                s0->applyChanges(d);
+                d.panId = pan1;
+                d.frequency = 3.573;
+                d.txSlice = false;
+                s1->applyChanges(d);
+                server.wireSlice(0, s0);
+                server.wireSlice(1, s1);
+                server.publishMainSplit();
+                QObject::connect(&server, &TciServer::tciMessage, &server,
+                    [this](const QString& dir, const QString& msg) {
+                        if (dir == QLatin1String("tx")) {
+                            sent << msg.trimmed();
+                        }
+                    });
+            }
+            bool valid() const { return s0 && s1; }
+            // Move TX, settle, then retune the TX slice while it holds TX.
+            void transmitOn(SliceModel* to)
+            {
+                sent.clear();
+                SliceDelta off;
+                off.txSlice = false;
+                (to == s0 ? s1 : s0)->applyChanges(off);
+                SliceDelta on;
+                on.txSlice = true;
+                to->applyChanges(on);
+                server.publishMainSplit();
+                SliceDelta tune;
+                tune.frequency = to->frequency() + 0.001;
+                to->applyChanges(tune);
+            }
+            bool sentVfoB() const
+            {
+                for (const QString& m : sent) {
+                    if (m.startsWith(QLatin1String("vfo:0,1,"))) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            bool sentSplit() const
+            {
+                return sent.contains(QStringLiteral("split_enable:0,true;"));
+            }
+            // GET and the init burst both report `expected`; a missing frame fails.
+            bool reportsSplit(bool expected = true)
+            {
+                const QString frame = expected ? QStringLiteral("split_enable:0,true;")
+                                               : QStringLiteral("split_enable:0,false;");
+                return protocol.handleCommand(QStringLiteral("split_enable:0")) == frame
+                    && protocol.generateInitBurst().contains(frame);
+            }
+            void retune(SliceModel* s)
+            {
+                sent.clear();
+                SliceDelta tune;
+                tune.frequency = s->frequency() + 0.001;
+                s->applyChanges(tune);
+            }
+            // A third slice, e.g. a VFO B TCI created for one receiver.
+            SliceModel* addSlice(const QString& pan, double mhz)
+            {
+                QString err;
+                model.automationApplySliceFixture(2, QStringLiteral("C"), &err);
+                SliceModel* s = model.slice(2);
+                if (s) {
+                    SliceDelta d;
+                    d.panId = pan;
+                    d.frequency = mhz;
+                    s->applyChanges(d);
+                    server.wireSlice(2, s);
+                }
+                return s;
+            }
+            // TX to `to` from whichever slice holds it now.
+            void moveTx(SliceModel* to)
+            {
+                sent.clear();
+                for (SliceModel* s : model.slices()) {
+                    if (s && s != to && s->isTxSlice()) {
+                        SliceDelta off;
+                        off.txSlice = false;
+                        s->applyChanges(off);
+                    }
+                }
+                SliceDelta on;
+                on.txSlice = true;
+                to->applyChanges(on);
+                server.publishMainSplit();
+            }
+        };
+        const QString panA = QStringLiteral("0x40000000");
+        const QString panB = QStringLiteral("0x40000001");
+
+        // The reported setup, with and without the receivers declared.
+        for (const bool declared : {true, false}) {
+            Rig rig(panA, panB);
+            if (!rig.valid()) {
+                std::printf("      slice fixture failed\n");
+                return false;
+            }
+            if (declared) {
+                rig.server.m_clients[0].audioReceiver = 0;
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB(),
+                   "TX on another pan's receiver announced as trx 0 split");
+            expect(rig.sent.contains(QStringLiteral("vfo:1,0,3574000;")),
+                   "the other receiver's own VFO A was not broadcast");
+            expect(rig.reportsSplit(false), "TX on another pan reported as trx 0 split");
+        }
+
+        {   // Two clients on one pan: the TX slice is the other one's receiver.
+            Rig rig(panA, panA);
+            rig.server.m_clients[1].audioReceiver = 1;
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB() && rig.reportsSplit(false),
+                   "another client's receiver on the same pan taken as VFO B");
+        }
+
+        {   // Same pan, nobody operates the TX slice: a real split.
+            Rig rig(panA, panA);
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "same-pan split not reported");
+            rig.transmitOn(rig.s0);
+            expect(rig.sent.contains(QStringLiteral("split_enable:0,false;"))
+                       && rig.reportsSplit(false),
+                   "end of same-pan split not reported");
+        }
+
+        {   // SPLIT opened the TX slice on its own pan (#7669): the GUI knows.
+            Rig rig(panA, panB);
+            rig.server.setGuiSplitPairQuery([](int rx, int tx) { return rx == 0 && tx == 1; });
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "split on a pan of its own not reported");
+        }
+
+        {   // The GUI's answer wins over the same-pan guess.
+            Rig rig(panA, panA);
+            rig.server.setGuiSplitPairQuery([](int, int) { return false; });
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB() && rig.reportsSplit(false),
+                   "split reported although the GUI shows no pair");
+        }
+
+        {   // Split requested for trx 0: reported, wherever its TX slice is.
+            Rig rig(panA, panB);
+            rig.server.m_routingState.setSplitRequested(true, 0);
+            rig.server.m_routingState.bindCreatedRoute(0, 1);
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "split requested on trx 0 not reported");
+
+            // The second client's request replaces it in the shared state:
+            // trx 0 hears neither true nor a false it did not ask for.
+            rig.server.m_routingState.setSplitRequested(true, 1);
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s0);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty(),
+                   "a displaced trx 0 split request was announced as ended");
+        }
+
+        {   // Split requested for trx 1 only.
+            Rig rig(panA, panB);
+            rig.server.m_routingState.setSplitRequested(true, 1);
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s1);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
+                       && !rig.sentVfoB() && rig.reportsSplit(false),
+                   "split requested on trx 1 announced on trx 0");
+        }
+
+        {   // The same 1 -> 0 request with both slices on one pan: TX back on
+            // slice 1 looks like a same-pan pair, but trx 0 stays silent while
+            // trx 1's request is held, on retune too.
+            Rig rig(panA, panA);
+            rig.server.m_routingState.setSplitRequested(true, 1);
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s1);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
+                       && !rig.sentVfoB(),
+                   "trx 0 VFO B announced while trx 1's split request is held");
+        }
+
+        // A route cached from trx 0's vfo:0,1 while TX sat on an unclaimed
+        // slice, then that slice declared by the other client, in both orders.
+        // Split stays off throughout.
+        for (const bool claimFirst : {false, true}) {
+            Rig rig(panA, panB);
+            rig.transmitOn(rig.s1);
+            if (claimFirst) {
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            const TciProtocol::VfoRequest vfoB{0, 1,
+                TciProtocol::mhzToHz(rig.s1->frequency())};
+            rig.server.handleVfoRequest(&rig.sock0, vfoB);
+            if (!claimFirst) {
+                // Unclaimed, the route is a real VFO B (TX parked on a spare
+                // slice, #1807) and keeps reaching trx 0.
+                rig.retune(rig.s1);
+                expect(rig.sentVfoB(), "unclaimed cached VFO B route stopped broadcasting");
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            rig.server.publishMainSplit();
+            rig.retune(rig.s1);
+            expect(!rig.sentVfoB(),
+                   claimFirst ? "claimed slice adopted as trx 0 VFO B on retune"
+                              : "cached route kept broadcasting a claimed receiver as trx 0 VFO B");
+            expect(rig.sent.contains(QStringLiteral("vfo:1,0,%1;")
+                                         .arg(TciProtocol::mhzToHz(rig.s1->frequency()))),
+                   "the claimed receiver's own VFO A was not broadcast");
+            expect(rig.reportsSplit(false), "claimed receiver reported as trx 0 split");
+        }
+
+        {   // Trx 1 asked for split and got VFO B slice 2. Trx 0, in Split None,
+            // then sends its usual vfo:0,1: it uses the route, but did not ask.
+            Rig rig(panA, panB);
+            rig.server.m_clients[1].audioReceiver = 1;
+            SliceModel* vfoB = rig.addSlice(panB, 3.575);
+            if (!vfoB) {
+                std::printf("      third slice fixture failed\n");
+                return false;
+            }
+            rig.moveTx(vfoB);
+            rig.server.handleSplitRequest(&rig.sock1, TciProtocol::SplitRequest{1, true});
+            expect(rig.server.m_routingState.splitRequested()
+                       && rig.server.m_routingState.splitRequesterRxSliceId() == 1
+                       && rig.server.m_splitRequestClient == &rig.sock1,
+                   "split_enable:1,true did not record its requester");
+            const TciProtocol::VfoRequest vfo0{0, 1, TciProtocol::mhzToHz(rig.s0->frequency())};
+            rig.server.handleVfoRequest(&rig.sock0, vfo0);
+            rig.sent.clear();
+            rig.server.publishMainSplit();
+            expect(!rig.sentSplit() && rig.reportsSplit(false),
+                   "trx 1's split request reported on trx 0 after trx 0 used the route");
+        }
+
+        {   // Trx 1's requester leaves while trx 0's client stays. Its request
+            // must not keep trx 0 silent: a later GUI split on trx 0 is announced.
+            Rig rig(panA, panB);
+            rig.server.m_clients[1].audioReceiver = 1;
+            SliceModel* vfoB = rig.addSlice(panB, 3.575);
+            if (!vfoB) {
+                std::printf("      third slice fixture failed\n");
+                return false;
+            }
+            rig.moveTx(vfoB);
+            rig.server.handleSplitRequest(&rig.sock1, TciProtocol::SplitRequest{1, true});
+            expect(rig.server.m_routingState.splitRequested()
+                       && rig.server.m_routingState.splitRequesterRxSliceId() == 1
+                       && rig.server.m_splitRequestClient == &rig.sock1,
+                   "split_enable:1,true did not record its requester");
+            // onClientDisconnected()'s split step, then its re-check.
+            expect(rig.server.releaseSplitRequestOf(&rig.sock1)
+                       && !rig.server.m_routingState.splitRequested(),
+                   "the departing requester's split request was not released");
+            expect(!rig.server.releaseSplitRequestOf(&rig.sock0),
+                   "a client that made no request released one");
+            rig.server.m_clients.removeAt(1);
+            rig.server.publishMainSplit();
+            SliceDelta toPanA;
+            toPanA.panId = panA;
+            vfoB->applyChanges(toPanA);
+            rig.moveTx(rig.s0);
+            rig.moveTx(vfoB);
+            expect(rig.sentSplit() && rig.reportsSplit(),
+                   "a departed client's trx 1 request kept trx 0's GUI split silent");
+        }
+        return ok;
+    }
+
+    // Split made in the GUI (trx 0 paired with the TX slice) is reported as
     // split_enable on trx 0, and GUI RIT/XIT offset changes reach clients.
     static bool guiSplitAndRitOffsetReachClients()
     {
@@ -4177,7 +4719,12 @@ public:
         }
         server.wireSlice(s0->sliceId(), s0);
         server.wireSlice(s1->sliceId(), s1);
+        SliceDelta onPan;
+        onPan.panId = QStringLiteral("0x40000000");
+        s0->applyChanges(onPan);
+        s1->applyChanges(onPan);
         TciProtocol protocol(&model, &server.m_routingState, &server.m_trxMap);
+        protocol.setMainSplitQuery([&server] { return server.mainSplitActive(); });
 
         QStringList sent;
         QObject::connect(&server, &TciServer::tciMessage,
@@ -4491,6 +5038,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::rxCtunExDrivesCenterLockInverted();
     const bool guiSplit
         = AetherSDR::TciServerReviewTest::guiSplitAndRitOffsetReachClients();
+    const bool independentTx
+        = AetherSDR::TciServerReviewTest::independentTxIsNotMainSplit();
     const bool valueSeed
         = AetherSDR::TciServerReviewTest::valueRelaySeedsAfterRewire();
     const bool txSensorsNow
@@ -4506,6 +5055,13 @@ int main(int argc, char** argv)
                 deferredAbort ? "PASS" : "FAIL");
     std::printf("%s  unowned DAX audio PTT is refused before deferred routing\n",
                 unownedAudioRefused ? "PASS" : "FAIL");
+#ifdef AETHER_ENABLE_RADE_V2
+    const bool rad2ClientAudio = AetherSDR::TciServerReviewTest::clientAudioKeyIsRefusedInRad2();
+    std::printf("%s  a key with the client's own audio is refused in RAD2\n",
+                rad2ClientAudio ? "PASS" : "FAIL");
+#else
+    constexpr bool rad2ClientAudio = true;
+#endif
     std::printf("%s  VFO-B route failure is observable\n",
                 observableFailure ? "PASS" : "FAIL");
     std::printf("%s  disconnect snapshot omits peer text and uses unset error\n",
@@ -4606,6 +5162,8 @@ int main(int argc, char** argv)
                 rxCtunEx ? "PASS" : "FAIL");
     std::printf("%s  GUI split, RIT/XIT offsets and AGC reach clients\n",
                 guiSplit ? "PASS" : "FAIL");
+    std::printf("%s  an independent receiver's TX is not trx 0's split (#8213)\n",
+                independentTx ? "PASS" : "FAIL");
     std::printf("%s  RIT/XIT offset and AGC relays seed once after a re-wire (#2824)\n",
                 valueSeed ? "PASS" : "FAIL");
     std::printf("%s  tx_sensors follows tune\n",
@@ -4701,7 +5259,7 @@ int main(int argc, char** argv)
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
-        && deferredAbort && unownedAudioRefused && observableFailure
+        && deferredAbort && unownedAudioRefused && rad2ClientAudio && observableFailure
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin
         && powerRateLimits && trxCacheHolds && cacheResets && flagSeedsDeDups
@@ -4715,6 +5273,6 @@ int main(int argc, char** argv)
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
         && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && engineDaxNewerKept && initProtocol
-        && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
+        && dsbMode && rxCtunEx && guiSplit && independentTx && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

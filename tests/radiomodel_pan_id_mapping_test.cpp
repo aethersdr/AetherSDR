@@ -2,13 +2,18 @@
 #include "core/backends/IRadioBackend.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
+#include "models/SliceModel.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QSignalSpy>
+#include <QString>
 #include <QtTest>
 
 #include <array>
 #include <cstddef>
+#include <thread>
 
 using namespace AetherSDR;
 
@@ -19,6 +24,11 @@ class RadioModelPanIdMappingTest : public QObject
 private slots:
     void flexIdsPassThrough();
     void opaqueIdsRoundTripAndReuseRetiredSlot();
+    void removalCannotReserveAnIndex();
+    void emptyRemovalCannotCloseTheFirstNamedDisplay();
+    void unnamedSlicePanUsesTheFirstDisplay();
+    void removalDuringSpectrumDelivery();
+    void queuedMetadataCannotReachReplacement();
     void replacingBackendClearsBothDirections();
 };
 
@@ -37,8 +47,9 @@ void RadioModelPanIdMappingTest::opaqueIdsRoundTripAndReuseRetiredSlot()
     IRadioBackend& backend = *model.backend();
     QVERIFY(!backend.isConnected());
 
+    // A remote resource may look like another slot's neutral model ID.
     const std::array backendIds{QStringLiteral("hl2-3"), QStringLiteral("receiver/B"),
-                                QStringLiteral("hl2-0"), QStringLiteral("receiver/A")};
+                                QStringLiteral("hl2-0"), QStringLiteral("0xe1000000")};
     const std::array neutralIds{QStringLiteral("0xe1000000"), QStringLiteral("0xe1000001"),
                                 QStringLiteral("0xe1000002"), QStringLiteral("0xe1000003")};
     for (std::size_t i = 0; i < backendIds.size(); ++i) {
@@ -86,6 +97,111 @@ void RadioModelPanIdMappingTest::opaqueIdsRoundTripAndReuseRetiredSlot()
         QCOMPARE(model.backendPanIdForTest(unknown), unknown);
         QVERIFY(!model.receiveControlPanId(unknown));
     }
+}
+
+void RadioModelPanIdMappingTest::removalCannotReserveAnIndex()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    const QString first = QStringLiteral("rx-A");
+    const QString extra = QStringLiteral("rx-B");
+    const QString next = QStringLiteral("rx-C");
+    const QString slot = RadioModel::neutralPanIdStringForTest(1);
+    backend.panCenterBandwidthChanged(first, 14.0, 0.048);
+    backend.panWideChanged(QStringLiteral("not-announced"), true);
+    backend.panRemoved(QStringLiteral("never-published"));
+    backend.panCenterBandwidthChanged(extra, 7.0, 0.096);
+    QCOMPARE(model.backendPanIdForTest(slot), extra);
+    backend.panRemoved(extra);
+    backend.panRemoved(extra);
+    backend.panCenterBandwidthChanged(next, 10.0, 0.048);
+    QCOMPARE(model.backendPanIdForTest(slot), next);
+    QCOMPARE(model.panadapters().size(), 2);
+}
+
+void RadioModelPanIdMappingTest::emptyRemovalCannotCloseTheFirstNamedDisplay()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    const QString first = RadioModel::neutralPanIdStringForTest(0);
+    backend.panCenterBandwidthChanged(QStringLiteral("named"), 14.0, 0.048);
+    backend.panRemoved(QString());
+    QVERIFY(model.panadapter(first));
+    QCOMPARE(model.backendPanIdForTest(first), QStringLiteral("named"));
+}
+
+void RadioModelPanIdMappingTest::unnamedSlicePanUsesTheFirstDisplay()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    backend.panCenterBandwidthChanged(QStringLiteral("named"), 14.0, 0.048);
+    SliceDelta delta;
+    delta.inUse = true;
+    delta.frequency = 14.01;
+    delta.panId = QString();
+    backend.sliceChanged(0, delta);
+    QVERIFY(model.slice(0));
+    QCOMPARE(model.slice(0)->panId(), RadioModel::neutralPanIdStringForTest(0));
+    // The unnamed report reserved no slot, so the next display is the second one.
+    backend.panCenterBandwidthChanged(QStringLiteral("next"), 7.0, 0.048);
+    QCOMPARE(model.backendPanIdForTest(RadioModel::neutralPanIdStringForTest(1)), QStringLiteral("next"));
+}
+
+void RadioModelPanIdMappingTest::removalDuringSpectrumDelivery()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    const QString id = QStringLiteral("rx-A");
+    backend.panCenterBandwidthChanged(id, 14.0, 0.048);
+    QSignalSpy rows(&model, &RadioModel::panFeedWaterfallRowReady);
+    connect(&model, &RadioModel::panFeedSpectrumReady, &model, [&] {
+        backend.panRemoved(id);
+        backend.panCenterBandwidthChanged(id, 7.0, 0.096);
+    }, Qt::SingleShotConnection);
+    const float sample = -96.0f;
+    const QByteArray bins(reinterpret_cast<const char*>(&sample), sizeof(sample));
+    backend.spectrumFrameReady(0, bins);
+    QCOMPARE(rows.size(), 0);
+    backend.spectrumFrameReady(0, bins);
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().at(2).toDouble(), 7.0 - 0.048);
+
+    model.panadapters().first()->setDisplayRates(0, 100);
+    connect(&model, &RadioModel::panFeedSpectrumReady, &model, [&] {
+        backend.panCenterBandwidthChanged(id, 10.0, 0.048);
+    }, Qt::SingleShotConnection);
+    backend.spectrumFrameReady(0, bins);
+    QCOMPARE(rows.size(), 1);
+    backend.spectrumFrameReady(0, bins);
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows.last().at(2).toDouble(), 10.0 - 0.024);
+}
+
+void RadioModelPanIdMappingTest::queuedMetadataCannotReachReplacement()
+{
+    RadioModel model;
+    const QString id = QStringLiteral("receiver");
+    const QString slot = RadioModel::neutralPanIdStringForTest(0);
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend* old = model.backend();
+    old->panCenterBandwidthChanged(id, 14.0, 0.048);
+    // Deliver the queued signals only after the replacement reuses both IDs.
+    std::thread worker([old, id] {
+        emit old->panWideChanged(id, true);
+        emit old->panRemoved(id);
+    });
+    worker.join();
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    model.backend()->panCenterBandwidthChanged(id, 7.0, 0.048);
+    QVERIFY(model.panadapter(slot));
+    QVERIFY(!model.panadapter(slot)->wideActive());
+    QCoreApplication::sendPostedEvents(&model, QEvent::MetaCall);
+    QVERIFY(model.panadapter(slot));
+    QVERIFY(!model.panadapter(slot)->wideActive());
 }
 
 void RadioModelPanIdMappingTest::replacingBackendClearsBothDirections()

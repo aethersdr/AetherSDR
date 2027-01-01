@@ -206,6 +206,8 @@ void PgxlConnection::beginAttempt()
     m_gotVersion = false;
     m_version.clear();
     m_readBuf.clear();
+    ++m_configLink;
+    failConfigRequests();
 }
 
 void PgxlConnection::disconnect()
@@ -229,6 +231,7 @@ void PgxlConnection::disconnect()
     m_pollInFlight = false;
     m_connected = false;
     m_socket.disconnectFromHost();
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -262,6 +265,7 @@ void PgxlConnection::onDisconnected()
     const bool wasConnected = m_connected;
     const bool lostConnection = wasConnected && !m_deliberateDisconnect;
     m_connected = false;
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -394,6 +398,18 @@ void PgxlConnection::processLine(const QString& line)
     if (line.startsWith('R')) {
         int pipe1 = line.indexOf('|');
         int pipe2 = (pipe1 >= 0) ? line.indexOf('|', pipe1 + 1) : -1;
+        const quint32 configSeq = pipe1 > 0 ? line.mid(1, pipe1 - 1).toUInt() : 0;
+        if (m_lateConfigReplies.remove(configSeq)) {
+            return; // already reported as unanswered
+        }
+        if (m_configRequests.contains(configSeq)) {
+            bool ok = false;
+            const uint result = pipe2 > 0
+                ? line.mid(pipe1 + 1, pipe2 - pipe1 - 1).trimmed().toUInt(&ok, 16) : 0;
+            finishConfigRequest(configSeq, ok ? qint64(result) : kConfigBadReply,
+                                pipe2 > 0 ? line.mid(pipe2 + 1).trimmed() : QString());
+            return;
+        }
         if (pipe2 >= 0) {
             const quint32 seq = line.mid(1, pipe1 - 1).toUInt();
             const QString code = line.mid(pipe1 + 1, pipe2 - pipe1 - 1).trimmed();
@@ -569,6 +585,76 @@ quint32 PgxlConnection::sendCommand(const QString& cmd)
                              ? QStringLiteral("<setup command redacted>")
                              : line.trimmed());
     return seq;
+}
+
+QMap<QString, QString> PgxlConnection::parseFields(const QString& body)
+{
+    QMap<QString, QString> fields;
+    const QStringList parts = body.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const QString& part : parts) {
+        const qsizetype eq = part.indexOf(QLatin1Char('='));
+        if (eq > 0) {
+            fields.insert(part.left(eq), part.mid(eq + 1));
+        }
+    }
+    return fields;
+}
+
+void PgxlConnection::requestConfig(const QString& command, QObject* context, ConfigReply reply)
+{
+    // One command per line: a line break in a value would start another.
+    const bool valid = m_connected && !command.contains(QLatin1Char('\n'))
+        && !command.contains(QLatin1Char('\r'));
+    if (!valid) {
+        const QPointer<QObject> guard(context);
+        QTimer::singleShot(0, this, [guard, reply = std::move(reply)]() {
+            if (guard) {
+                reply(kConfigNoReply, {});
+            }
+        });
+        return;
+    }
+    const quint32 seq = sendCommand(command);
+    m_configRequests.insert(seq, ConfigRequest{context, std::move(reply),
+                                               command == QLatin1String("setup read")});
+    constexpr int kConfigReplyTimeoutMs = 4000;
+    QTimer::singleShot(kConfigReplyTimeoutMs, this, [this, seq, link = m_configLink]() {
+        if (link == m_configLink && m_configRequests.contains(seq)) {
+            qCWarning(lcTuner) << "PgxlConnection: no reply to a configuration request";
+            m_lateConfigReplies.insert(seq);
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    });
+}
+
+void PgxlConnection::finishConfigRequest(quint32 seq, qint64 code, const QString& body)
+{
+    const ConfigRequest request = m_configRequests.take(seq);
+    if (code > 0) {
+        qCWarning(lcTuner) << "PgxlConnection: configuration request" << seq
+                           << "refused, code" << QString::number(code, 16);
+    }
+    if (code == 0 && request.setupRead) {
+        // The applet's MEffA and fan writes resend this group; keep its copy current.
+        emit setupRead(parseFields(body));
+    }
+    if (code == 0) {
+        applyPollRateFor(parseFields(body)); // a `status` reply names the transmit state
+    }
+    if (request.context && request.reply) {
+        request.reply(code, body);
+    }
+}
+
+void PgxlConnection::failConfigRequests()
+{
+    m_lateConfigReplies.clear();
+    const QList<quint32> pending = m_configRequests.keys();
+    for (const quint32 seq : pending) {
+        if (m_configRequests.contains(seq)) {
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    }
 }
 
 void PgxlConnection::pollStatus()

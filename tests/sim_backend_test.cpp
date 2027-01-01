@@ -6,7 +6,9 @@
 
 #include "core/backends/sim/SimBackend.h"
 #include "core/backends/sim/DemoRadioConstants.h"
-#include "core/backends/flex/RadioConnection.h"
+#include "core/backends/flex/PanadapterStream.h"
+#include <QEvent>
+#include <memory>
 #include "core/backends/sim/SimSignalSource.h"
 
 #include <QCoreApplication>
@@ -15,6 +17,7 @@
 #include <QTimer>
 
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -49,12 +52,21 @@ void report(const char* name, bool ok)
     }
 }
 
+// isRunning() reads the socket, which belongs to the stream's own thread.
+bool streamIsRunning(AetherSDR::PanadapterStream* stream)
+{
+    bool running = true;   // a failed invoke must not look like "not running"
+    QMetaObject::invokeMethod(stream, [stream, &running] { running = stream->isRunning(); },
+                              Qt::BlockingQueuedConnection);
+    return running;
+}
+
 void testConnectEmitsInitialState()
 {
     SimBackend sim;
     QSignalSpy connectedSpy(&sim, &SimBackend::connected);
     QSignalSpy radioSpy(&sim, &SimBackend::radioChanged);
-    QSignalSpy sliceSpy(&sim, &SimBackend::sliceChanged);
+    QSignalSpy sliceSpy(&sim, &SimBackend::sliceObserved);
     QSignalSpy waterfallSpy(&sim, &SimBackend::panWaterfallLineDurationChanged);
 
     report("starts disconnected", !sim.isConnected());
@@ -88,8 +100,12 @@ void testConnectEmitsInitialState()
                    && delta.model.value() == SimBackend::demoModelName());
     }
     if (sliceSpy.count() == 1) {
-        const int sliceId = sliceSpy.first().at(0).toInt();
-        const auto delta = sliceSpy.first().at(1).value<SliceDelta>();
+        const auto observed = sliceSpy.first().at(0).value<AetherSDR::SliceObservation>();
+        const int sliceId = observed.sliceId;
+        const SliceDelta& delta = observed.values;
+        report("initial slice has live session ownership", sim.connectionSession()
+               && observed.statusEpoch == sim.connectionSession()->epoch
+               && observed.ownerHandle == 0xDE300001u && delta.panId == QStringLiteral("0x40000000"));
         report("initial slice is slice 0", sliceId == 0);
         report("initial slice is active with a frequency + mode",
                delta.active.value_or(false) && delta.frequency.has_value()
@@ -124,7 +140,7 @@ void testSecondConnectIsIdempotent()
     SimBackend sim;
     sim.connectRadio(RadioConnectRequest{});
     QSignalSpy connectedSpy(&sim, &SimBackend::connected);
-    QSignalSpy sliceSpy(&sim, &SimBackend::sliceChanged);
+    QSignalSpy sliceSpy(&sim, &SimBackend::sliceObserved);
 
     sim.connectRadio(RadioConnectRequest{});   // already connected
 
@@ -197,11 +213,12 @@ void testDisconnectAndReconnect()
     sim.setSliceFrequency(0, 10'000'000.0);
     report("slice intent while disconnected is ignored", sliceSpy.count() == 0);
 
+    QSignalSpy observed(&sim, &SimBackend::sliceObserved);
     // Reconnect brings the radio back to life.
     QSignalSpy connectedSpy(&sim, &SimBackend::connected);
     sim.connectRadio(RadioConnectRequest{});
     report("reconnect works", sim.isConnected() && connectedSpy.count() == 1);
-    report("reconnect re-emits the initial slice", sliceSpy.count() == 1);
+    report("reconnect re-emits the initial slice", observed.count() == 1 && sliceSpy.isEmpty());
 }
 
 void testKeyingIsAlwaysInert()
@@ -309,7 +326,7 @@ void testNoSpectrumForwardedOnceDisconnectedIsAnnounced()
     bool connectedDuringAnnouncement = true;
     QObject::connect(&sim, &SimBackend::disconnected, &sim, [&sim, &connectedDuringAnnouncement] {
         connectedDuringAnnouncement = sim.isConnected();
-        emit sim.signalSourceForTest()->spectrumFrameReady(0, sim.pcmSession(), oneSpectrumRow());
+        emit sim.signalSourceForTest()->spectrumFrameReady(0, sim.pcmSession(), oneSpectrumRow(), sim.panRevisionForTest());
     }, Qt::DirectConnection);
 
     sim.disconnectRadio();
@@ -339,9 +356,9 @@ void testStaleSessionSpectrumIsDropped()
                               Qt::BlockingQueuedConnection);
     QCoreApplication::processEvents();
     QSignalSpy spectrumSpy(&sim, &SimBackend::spectrumFrameReady);
-    emit sim.signalSourceForTest()->spectrumFrameReady(0, firstSession, oneSpectrumRow());
+    emit sim.signalSourceForTest()->spectrumFrameReady(0, firstSession, oneSpectrumRow(), sim.panRevisionForTest());
     report("a previous session's spectrum row is dropped", spectrumSpy.count() == 0);
-    emit sim.signalSourceForTest()->spectrumFrameReady(0, liveSession, oneSpectrumRow());
+    emit sim.signalSourceForTest()->spectrumFrameReady(0, liveSession, oneSpectrumRow(), sim.panRevisionForTest());
     report("the live session's spectrum row is forwarded", spectrumSpy.count() == 1);
 }
 
@@ -369,6 +386,10 @@ void testPanCreatedInsideConnectedSurvives()
 {
     SimBackend sim;
     bool created = false;
+    QStringList order;
+    QObject::connect(&sim, &SimBackend::displayObserved, &sim, [&](const AetherSDR::DisplayObservation& observation) {
+        order << observation.id;
+    });
     QObject::connect(&sim, &SimBackend::connected, &sim, [&sim, &created] {
         created = sim.createPanadapter();
     }, Qt::DirectConnection);
@@ -376,6 +397,8 @@ void testPanCreatedInsideConnectedSurvives()
     connectDemoSession(sim);
 
     report("a connected() slot can create a pan", created);
+    report("primary pair precedes observer-created pair",
+           order == QStringList{"0x40000000", "0x42000000", "0x40000001", "0x42000001"});
     report("the pan a connected() slot created keeps its id",
            sim.removePanadapter(QStringLiteral("0x40000001")));
     sim.disconnectRadio();
@@ -384,7 +407,7 @@ void testPanCreatedInsideConnectedSurvives()
 
 // The worker must be started with the session connected() just opened; a
 // stale stamp would drop every spectrum row of the session with no error.
-void testFirstSpectrumRowAfterWireConnectIsForwarded()
+void testFirstSpectrumRowAfterQueuedConnectIsForwarded()
 {
     SimBackend sim;
     QSignalSpy spectrumSpy(&sim, &SimBackend::spectrumFrameReady);
@@ -399,13 +422,154 @@ void testFirstSpectrumRowAfterWireConnectIsForwarded()
     poll.start(5);
     loop.exec();
 
-    report("a spectrum row after a wire connect is forwarded", spectrumSpy.count() > 0);
+    report("a spectrum row after a queued connect is forwarded", spectrumSpy.count() > 0);
     sim.disconnectRadio();
     QCoreApplication::processEvents();
 }
 
-// Rule 6 on the bare path (#6095): the `sim disconnect` fault's reply must
-// precede disconnected(), as it already does on the RadioModel path.
+void testQueuedSessionLifecycle()
+{
+    SimBackend sim;
+    RadioConnectRequest request;
+    request.serial = SimBackend::demoSerial();
+    QStringList order;
+    quint64 previous = 0;
+    bool valid = true;
+    QObject::connect(&sim, &SimBackend::connectionSessionStarting, &sim, [&](quint64 epoch) {
+        valid &= epoch > previous && !sim.isConnected() && !sim.connectionSession()
+            && !sim.startReceiveTransport().ready;
+        previous = epoch;
+        order << QStringLiteral("starting");
+    });
+    QObject::connect(&sim, &SimBackend::connectionVersionReceived, &sim, [&](const QString& version) {
+        valid &= version == QStringLiteral("1.4.0.0");
+        order << QStringLiteral("version");
+    });
+    QObject::connect(&sim, &SimBackend::radioChanged, &sim, [&](const RadioDelta& radio) {
+        valid &= radio.model == SimBackend::demoModelName();
+        order << QStringLiteral("identity");
+    });
+    QObject::connect(&sim, &SimBackend::connected, &sim, [&] {
+        const auto snapshot = sim.connectionSession();
+        const auto receive = sim.startReceiveTransport(true);
+        valid &= snapshot && snapshot->clientHandle == 0xDE300001u && snapshot->epoch == previous
+            && snapshot->transport == AetherSDR::ConnectionSession::Transport::Synthetic
+            && snapshot->remoteAddress.isNull() && snapshot->localAddress.isNull()
+            && !snapshot->localPort && receive.ready && !receive.localPort
+            && receive.transport == AetherSDR::ReceiveTransportResult::Transport::Synthetic
+            && !streamIsRunning(sim.panStream());
+        order << QStringLiteral("connected");
+    });
+    QObject::connect(&sim, &SimBackend::displayObserved, &sim, [&](const AetherSDR::DisplayObservation& display) {
+        const bool pan = display.kind == AetherSDR::DisplayObservation::Kind::Panadapter;
+        valid &= display.ownerHandle == 0xDE300001u && display.statusEpoch == previous
+            && display.id == (pan ? QStringLiteral("0x40000000") : QStringLiteral("0x42000000"))
+            && display.pairedId == (pan ? QStringLiteral("0x42000000") : QStringLiteral("0x40000000"));
+        order << (pan ? QStringLiteral("pan") : QStringLiteral("waterfall"));
+    });
+    QObject::connect(&sim, &SimBackend::panCenterBandwidthChanged, &sim,
+                     [&](const QString& id, double, double span) {
+        valid &= id == QStringLiteral("0x40000000") && span == 0.008;
+        order << QStringLiteral("geometry");
+    });
+    QObject::connect(&sim, &SimBackend::sliceObserved, &sim, [&](const AetherSDR::SliceObservation& slice) {
+        valid &= slice.values.inUse.value_or(false) && slice.sliceId == 0 && slice.statusEpoch == previous;
+        order << QStringLiteral("slice");
+    });
+    QObject::connect(&sim, &SimBackend::disconnected, &sim, [&] {
+        valid &= !sim.connectionSession() && !sim.startReceiveTransport().ready;
+        order << QStringLiteral("ended");
+    });
+
+    const QStringList expected{"starting", "ended", "starting", "version", "identity", "connected",
+                               "pan", "waterfall", "geometry", "slice", "ended"};
+    for (int n = 0; n < 100; ++n) {
+        order.clear();
+        sim.connectRadio(request);
+        sim.connectRadio(request);
+        valid &= !sim.isConnected();
+        sim.disconnectRadio();
+        sim.connectRadio(request);
+        QCoreApplication::sendPostedEvents(&sim, QEvent::MetaCall);
+        valid &= sim.isConnected();
+        sim.connectRadio(request);
+        sim.disconnectRadio();
+        sim.disconnectRadio();
+        valid &= order == expected;
+    }
+    report("100 cancelled, replaced and duplicate starts have ordered, single deliveries", valid);
+}
+
+void testReentrantSessionChanges()
+{
+    RadioConnectRequest request;
+    request.serial = SimBackend::demoSerial();
+    SimBackend sim;
+    QSignalSpy initial(&sim, &SimBackend::sliceObserved);
+    QObject::connect(&sim, &SimBackend::connected, &sim, [&] {
+        sim.disconnectRadio();
+        sim.connectRadio(request);
+    }, Qt::SingleShotConnection);
+    sim.connectRadio({});
+    report("a cancelled announcement publishes no slice", initial.isEmpty());
+    QCoreApplication::sendPostedEvents(&sim, QEvent::MetaCall);
+    report("only the replacement publishes a slice", sim.isConnected() && initial.size() == 1);
+    sim.invokeExtension("sim", "disconnect", 1);
+    sim.disconnectRadio();
+    sim.connectRadio({});
+    QCoreApplication::sendPostedEvents(&sim, QEvent::MetaCall);
+    report("a queued fault cannot close a replacement", sim.isConnected() && initial.size() == 2);
+
+    auto doomed = std::make_unique<SimBackend>();
+    QObject::connect(doomed.get(), &SimBackend::displayObserved, &sim, [&] { doomed.reset(); });
+    doomed->connectRadio({});
+    report("a display callback may destroy the session", !doomed);
+}
+
+void testPanReuseAndFaults()
+{
+    SessionPeekSim sim;
+    sim.connectRadio({});
+    QMetaObject::invokeMethod(sim.signalSourceForTest(), &AetherSDR::SimSignalSource::stop,
+                              Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents();
+    QSignalSpy rows(&sim, &SimBackend::spectrumFrameReady);
+    QSignalSpy displays(&sim, &SimBackend::displayObserved);
+    report("primary pan is protected", !sim.removePanadapter(QStringLiteral("0x40000000")));
+    report("secondary pan created", sim.createPanadapter());
+    const quint64 retired = sim.panRevisionForTest();
+    report("secondary slot can be reused", sim.removePanadapter(QStringLiteral("0x40000001"))
+           && sim.createPanadapter() && displays.size() == 6);
+    emit sim.signalSourceForTest()->spectrumFrameReady(1, sim.pcmSession(), oneSpectrumRow(), retired);
+    report("old row cannot render in a reused pan", rows.isEmpty());
+    emit sim.signalSourceForTest()->spectrumFrameReady(1, sim.pcmSession(), oneSpectrumRow(), sim.panRevisionForTest());
+    report("a fresh row reaches the reused pan", rows.size() == 1);
+    for (int i = 2; i < sim.capabilities().maxPanadapters; ++i) {
+        report("available slot accepted", sim.createPanadapter());
+    }
+    report("display limit enforced", !sim.createPanadapter());
+
+    QSignalSpy reports(&sim, &SimBackend::sliceObserved);
+    QSignalSpy changes(&sim, &SimBackend::sliceChanged);
+    QSignalSpy results(&sim, &SimBackend::extensionResult);
+    sim.invokeExtension("sim", "malformed", 1);
+    report("malformed sends one invalid observation", results.size() == 1
+           && reports.size() == 1 && changes.isEmpty()
+           && std::isnan(reports.first().first().value<AetherSDR::SliceObservation>()
+                             .values.frequency.value_or(0.0)));
+    reports.clear();
+    sim.invokeExtension("sim", "dropslice", 2);
+    sim.invokeExtension("sim", "clear", 3);
+    sim.setSliceFrequency(0, 7'100'000);
+    report("clear and tuning cannot resurrect a dropped slice", reports.size() == 1
+           && reports.first().first().value<AetherSDR::SliceObservation>().values.inUse == false
+           && changes.isEmpty());
+    sim.disconnectRadio();
+    sim.connectRadio({});
+    report("reconnect restores the unmodified receiver", reports.size() == 2
+           && reports.last().first().value<AetherSDR::SliceObservation>().values.frequency == 14.1);
+}
+
 void testDisconnectFaultRepliesBeforeDisconnected()
 {
     SimBackend sim;
@@ -470,7 +634,10 @@ int main(int argc, char** argv)
     testStaleSessionSpectrumIsDropped();
     testConnectedIsAnnouncedWithTheGateOpen();
     testPanCreatedInsideConnectedSurvives();
-    testFirstSpectrumRowAfterWireConnectIsForwarded();
+    testFirstSpectrumRowAfterQueuedConnectIsForwarded();
+    testQueuedSessionLifecycle();
+    testReentrantSessionChanges();
+    testPanReuseAndFaults();
     testDisconnectFaultRepliesBeforeDisconnected();
     testDisconnectFaultWithoutReplyStillDisconnects();
 

@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 // Production parsing, ingress dispatch and owner-thread lifecycle, with
@@ -33,7 +34,7 @@ public:
     static bool owns(const RadioModel& radio, int id) { return radio.m_ownedSliceIds.contains(id); }
     static quint64 retirement(const RadioModel& radio, int id) { return radio.m_sliceRetirements.value(id); }
     static void newSession(RadioModel& radio) { ++radio.m_sessionGeneration; }
-    static quint64 beginConnect(RadioModel& radio) { return radio.beginStatusSession(); }
+    static quint64 beginConnect(RadioModel& radio) { return FlexStatusTestPeer::beginSession(radio); }
     static void connected(RadioModel& radio) { radio.m_connectedStatusEpoch = radio.m_statusEpoch; }
     static quint64 epoch(const RadioModel& radio) { return radio.m_statusEpoch; }
     static void disconnected(RadioModel& radio) { radio.onDisconnected(); }
@@ -66,6 +67,44 @@ struct Fixture {
 class FlexSliceObservationTest final : public QObject {
     Q_OBJECT
 private slots:
+    void decodedAudioReplacementSeparatesOperatorMuteFromRadioMute()
+    {
+        Fixture f;
+        f.report(0, kPresent);
+        SliceModel* s = f.radio.slice(0);
+        QVERIFY(s);
+        QSignalSpy visible(s, &SliceModel::audioMuteChanged);
+
+        s->setDecodedAudioReplacement(true);
+        QVERIFY(s->flexAudioMute());
+        QVERIFY(!s->audioMute());
+        s->setAudioMute(true);
+        QVERIFY(s->audioMute());
+        s->setAudioMute(false);
+        QVERIFY(!s->audioMute());
+        QVERIFY(s->flexAudioMute());
+        QCOMPARE(visible.count(), 2);
+
+        // A radio-side unmute is put back and never shows.
+        f.report(0, {{"audio_mute", "0"}});
+        QVERIFY(s->flexAudioMute());
+        QVERIFY(!s->audioMute());
+        QCOMPARE(visible.count(), 2);
+
+        s->setAudioMute(true);
+        s->setDecodedAudioReplacement(false);
+        QVERIFY(s->audioMute());
+        QVERIFY(s->flexAudioMute());
+
+        // Ending with the operator unmuted gives the radio its audio back.
+        s->setAudioMute(false);
+        s->setDecodedAudioReplacement(true);
+        QVERIFY(s->flexAudioMute());
+        s->setDecodedAudioReplacement(false);
+        QVERIFY(!s->audioMute());
+        QVERIFY(!s->flexAudioMute());
+    }
+
     void parserRejectsMalformedIdentityAndPreservesAbsence()
     {
         for (const QString& object : {QStringLiteral("slice -1"), QStringLiteral("slice 2147483648"),
@@ -87,13 +126,11 @@ private slots:
         QVERIFY(!FlexSliceStatus::decode(QStringLiteral("slice 3"), {{"mode_list", QString(65537, 'x')}}));
     }
 
-    // The ingress decodes each slice report once; a waveform_status report is
-    // left to the model's waveform relay.
-    void ingressDecodesSliceOnceAndLeavesWaveformToModel()
+    void ingressDecodesSliceAndWaveformSeparately()
     {
         FlexBackend backend;
         QSignalSpy typed(&backend, &IRadioBackend::sliceObserved);
-        QSignalSpy accepted(backend.statusIngress(), &FlexStatusIngress::lineAccepted);
+        QSignalSpy waveforms(&backend, &FlexBackend::waveformStatusObserved);
         backend.statusIngress()->deliverForTest(CommandParser::parseLine(
             QStringLiteral("S1|slice 3 in_use=1 client_handle=0x1 RF_frequency=14.2 active=0")));
         QCOMPARE(typed.size(), 1);
@@ -103,7 +140,7 @@ private slots:
         QCOMPARE(report.statusEpoch, backend.statusIngress()->epoch());
         backend.statusIngress()->deliverForTest(CommandParser::parseLine(QStringLiteral("S1|slice 3 waveform_status=ready")));
         QCOMPARE(typed.size(), 1);
-        QCOMPARE(accepted.size(), 2);
+        QCOMPARE(waveforms.size(), 1);
     }
 
     // The model applies a slice report only from the session being run, and
@@ -282,7 +319,7 @@ private slots:
                 f.report(1, {{"client_handle", "88"}});
             }
         });
-        f.radio.handleStatusForTest(QStringLiteral("client 0x99 disconnected"), {});
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("client 0x99 disconnected"), {});
         QVERIFY(allReleased);
         QVERIFY(f.radio.isSlotForeign(1));
         QVERIFY(!f.radio.isSlotForeign(2));

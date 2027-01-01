@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <algorithm>
 
@@ -465,14 +466,17 @@ void PipeWireAudioBridge::feedDaxAudio(int channel, const QByteArray& pcm)
         [[maybe_unused]] const ssize_t written = ::write(rx.fd, out.constData(), out.size());
     }
 
-    // Calculate RMS for meter display (every ~100ms = ~10 packets at 24kHz)
-    static int meterCount[NUM_CHANNELS]{};
-    if (++meterCount[channel - 1] % 10 == 0) {
-        float sum = 0;
-        for (int i = 0; i < outSamples; ++i) {
-            sum += dst[i] * dst[i];
-        }
-        const float rms = std::sqrt(sum / std::max(1, outSamples));
+    // Meter the input, not dst: MeterSlider applies the gain itself, so a
+    // post-gain level would count it twice (#8346).
+    RxMeter& meter = m_rxMeter[channel - 1];
+    for (int i = 0; i < monoSamplesIn; ++i) {
+        const double mono = (src[i * 2] + src[i * 2 + 1]) * 0.5f;
+        meter.sumSquares += mono * mono;
+    }
+    meter.samples += monoSamplesIn;
+    if (++meter.blocks == 10) {
+        const float rms = static_cast<float>(std::sqrt(meter.sumSquares / meter.samples));
+        meter = {};
         emit daxRxLevel(channel, rms);
     }
 }
@@ -481,6 +485,7 @@ void PipeWireAudioBridge::resetRxChannel(int channel)
 {
     if (channel < 1 || channel > NUM_CHANNELS) { return; }
     m_rxLastSample[channel-1] = 0;
+    m_rxMeter[channel-1] = {};
 #ifdef HAVE_PIPEWIRE_NATIVE
     if (m_nativeRx[channel-1]) { m_nativeRx[channel-1]->reset(); }
 #endif

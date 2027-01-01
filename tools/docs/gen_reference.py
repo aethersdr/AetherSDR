@@ -454,7 +454,14 @@ def page(title: str, description: str, sources: list, intro: list, body: list,
 
 
 def join_conditions(conds) -> str:
-    return " and ".join(f"`{c}`" for c in conds)
+    """Prose for a list of #if conditions. A bare || would also end a table cell."""
+    def one(cond: str) -> str:
+        names = [re.fullmatch(r"defined\((\w+)\)", part.strip())
+                 for part in cond.split("||")]
+        if len(names) > 1 and all(names):
+            return " or ".join(f"`{m[1]}`" for m in names)
+        return f"`{cond}`"
+    return " and ".join(one(c) for c in conds)
 
 
 # ---------------------------------------------------------------------------
@@ -558,10 +565,13 @@ def digital_voice_gate(dv: Source):
     rows, pos = array_initializer_braced(reg, "kSupportedModes")
     modes = []
     for row in rows:
-        if not isinstance(row, list) or len(row) < 4:
+        if (not isinstance(row, list) or len(row) != 7
+                or row[6] not in ("true", "false")):
             raise ParseError(f"{reg.where(pos)}: a kSupportedModes entry changed "
-                             "shape (radioMode is the 4th field)")
-        modes.append(need_literal(row[3], reg.where(pos)))
+                             "shape (radioMode is the 4th field, "
+                             "requiresLocalHelper the 7th)")
+        if row[6] == "true":
+            modes.append(need_literal(row[3], reg.where(pos)))
     return set(modes), conds
 
 
@@ -575,6 +585,8 @@ def array_initializer_braced(src: Source, name: str):
     close = match_close(src.code, open_pos)
     rows = []
     for part in split_top(src.code[open_pos + 1:close]):
+        # An entry may sit inside an #if; the directives are not part of it.
+        part = re.sub(r"^[ \t]*#.*$", "", part, flags=re.M).strip()
         if part.startswith("{"):
             rows.append(split_top(part[1:match_close(part, 0)]))
         elif part:

@@ -123,7 +123,12 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Audio Summary** | `aether.audio.summary` | Audio routing and device summaries for support logs |
 | **VITA-49** | `aether.vita49` | UDP packet routing: FFT, waterfall, meters, DAX. Missing audio, FFT, waterfall and meter packets are logged as `VITA-49 sequence errors` after the short reorder wait; DAX logs arrival-order breaks. Each stream logs at most once every 10 seconds. |
 | **DSP** | `aether.dsp` | Client noise reduction and CW decoder processing |
-| **RADE** | `aether.rade` | FreeDV RADE digital voice |
+| **RADE** | `aether.rade` | FreeDV RADE digital voice: registration, sync and SNR |
+| **RADE V2 codec** | `aether.radev2.codec` | RAD2 codec start-up and the end of each over |
+| **RADE V2 text** | `aether.radev2.text` | Every RAD2 callsign text sent and received, repeats included |
+| **Flex waveform** | `aether.flex.waveform` | Registering RAD2 with the radio |
+| **Flex waveform RX** | `aether.flex.waveform.rx` | RAD2 receive stream, including missing packets |
+| **Flex waveform TX** | `aether.flex.waveform.tx` | RAD2 transmit: keying, the end of each over and unkeying |
 | **SmartLink** | `aether.smartlink` | SmartLink sign-in, TLS tunnel, WAN streaming |
 | **TCI / CAT / rigctld** | `aether.cat` | TCI server (slice and DAX arming, TX audio summary), rigctld TCP servers, PTY virtual serial ports |
 | **DAX** | `aether.dax` | Virtual audio bridge (PipeWire / CoreAudio) |
@@ -148,6 +153,7 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Automation Bridge** | `aether.automation` | The agent automation bridge |
 | **External Services** | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar, KiwiSDR list), once per service, host, error and HTTP status, with any TLS errors. Addresses are logged as `scheme://host` only. |
 | **QRZ Lookup** | `aether.qrz` | QRZ.com lookups and cache |
+| **FT8/FT4** | `aether.ft8ft4` | The FT8/FT4 tool: decoder start/stop and errors always; every decode and stage timing when ticked |
 | **AetherClock** | `aether.clock` | WWV/WWVB time-signal decoder |
 | **Hermes-Lite 2** / **Hermes-Lite 2 TX** | `aether.hl2`, `aether.hl2.tx` | HL2 backend; the TX category is high-rate transmit telemetry |
 | **ANAN Protocol 2** | `aether.anan.p2` | ANAN-G2 Protocol 2 session |
@@ -200,10 +206,6 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `audio-devices.json` | TX audio route (including the name of the selected audio input device) and DAX TX chain verdict from Slice Troubleshooting. Addresses, serials and credentials are redacted; device names are kept |
 | `settings.txt` | The same sanitized dump as **Export Sanitized...**: every password and token removed, your home directory shown as `~` in folder and file paths, and radio serials kept only to their last group. It also includes any settings-store notice, scrubbed the same way. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
-
-## Known issues
-
-None currently documented.
 
 ## Troubleshooting
 

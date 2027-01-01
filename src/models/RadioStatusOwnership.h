@@ -1,11 +1,9 @@
 #pragma once
 
-#include "core/backends/flex/CommandParser.h"
 #include "core/StreamStatus.h"
 
 #include <QMap>
 #include <QString>
-#include <QStringList>
 #include <QStringView>
 
 #include <algorithm>
@@ -27,91 +25,19 @@ inline QString streamCommandId(quint32 value)
         : QString::number(value, 16).rightJustified(8, QLatin1Char('0'));
 }
 
-inline QString normalizedFlexId(QString text)
-{
-    text = text.trimmed();
-    if (text.isEmpty()) {
-        return QString();
-    }
-
-    if (text.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)) {
-        text = text.mid(2);
-    }
-
-    bool ok = false;
-    const quint32 id = text.toUInt(&ok, 16);
-    return ok ? hexId(id) : QString();
-}
-
 inline quint32 parseFlexId(QString text)
 {
     return parseStatusHandle(std::move(text));
 }
 
-inline QString parsePanafallCreatePanId(const QString& body)
+// Whether a switch wired to the radio (mic jack, ACC or RCA PTT) is among the
+// sources holding transmit. FlexLib 4.3.16 Radio.cs ParsePTTSource describes
+// comma-separated latched sources.
+inline bool interlockHasHardwarePtt(const QString& interlockSource)
 {
-    const QMap<QString, QString> kvs = CommandParser::parseKVs(body);
-    if (kvs.contains(QStringLiteral("pan"))) {
-        return normalizedFlexId(kvs.value(QStringLiteral("pan")));
-    }
-    if (kvs.contains(QStringLiteral("id"))) {
-        return normalizedFlexId(kvs.value(QStringLiteral("id")));
-    }
-
-    const QStringList parts = body.trimmed().split(QLatin1Char(','));
-    return parts.isEmpty() ? QString() : normalizedFlexId(parts.constFirst());
-}
-
-struct StreamObjectParts {
-    bool valid{false};
-    quint32 streamId{0};
-    QString action;
-};
-
-inline StreamObjectParts parseStreamObject(const QString& object,
-                                           const QString& prefix = QStringLiteral("stream"))
-{
-    if (!object.startsWith(prefix + QLatin1Char(' ')))
-        return {};
-
-    const QString rest = object.mid(prefix.size() + 1).trimmed();
-    const int firstSpace = rest.indexOf(QLatin1Char(' '));
-    const QString idText = firstSpace >= 0 ? rest.left(firstSpace) : rest;
-
-    StreamObjectParts parts;
-    parts.streamId = parseFlexId(idText);
-    parts.valid = parts.streamId != 0;
-    if (firstSpace >= 0)
-        parts.action = rest.mid(firstSpace + 1).trimmed();
-    return parts;
-}
-
-inline bool statusRemoved(const StreamObjectParts& stream,
-                          const QMap<QString, QString>& kvs)
-{
-    return stream.action == QStringLiteral("removed")
-        || kvs.contains(QStringLiteral("removed"))
-        || kvs.value(QStringLiteral("in_use")) == QStringLiteral("0");
-}
-
-// Reconcile local TX audio/meters only after the radio reports TX. FlexLib
-// 4.3.16 Radio.cs ParsePTTSource describes comma-separated latched sources.
-// VOX still requires its enable flag: older firmware reports it as SW.
-// Neither a source token nor this predicate grants an intent or keys TX.
-inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
-                                    bool cwKeyActive, bool cwxActive, bool tuning,
-                                    const QString& lastInterlockSource,
-                                    bool voxEnabled)
-{
-    if (!txOwnedByUs) {
-        return false;
-    }
-    if (txRequested || cwKeyActive || cwxActive || tuning || voxEnabled) {
-        return true;
-    }
     // Status retains this remote field across deltas. Scan views so repeated
     // comma-dense input cannot amplify allocations into one string per token.
-    const QStringView sources(lastInterlockSource);
+    const QStringView sources(interlockSource);
     qsizetype from = 0;
     for (;;) {
         const qsizetype comma = sources.indexOf(QLatin1Char(','), from);
@@ -126,6 +52,21 @@ inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
         }
         from = comma + 1;
     }
+}
+
+// Reconcile local TX audio/meters only after the radio reports TX.
+// VOX still requires its enable flag: older firmware reports it as SW.
+// Neither a source token nor this predicate grants an intent or keys TX.
+inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
+                                    bool cwKeyActive, bool cwxActive, bool tuning,
+                                    const QString& lastInterlockSource,
+                                    bool voxEnabled)
+{
+    if (!txOwnedByUs) {
+        return false;
+    }
+    return txRequested || cwKeyActive || cwxActive || tuning || voxEnabled
+        || interlockHasHardwarePtt(lastInterlockSource);
 }
 
 // Whether the *local operator* is the one keying the transmitter — mic/PTT,
@@ -258,26 +199,6 @@ enum class RemoteAudioRxAction {
     Updated,
     Removed
 };
-
-inline quint32 parseCreateResponseStreamId(const QString& body)
-{
-    const auto parseStreamId = [](QString text) -> quint32 {
-        text = text.trimmed();
-        if (text.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive))
-            text = text.mid(2);
-
-        bool ok = false;
-        const quint32 value = text.toUInt(&ok, 16);
-        return ok ? value : 0;
-    };
-
-    const QMap<QString, QString> kvs = CommandParser::parseKVs(body);
-    if (kvs.contains(QStringLiteral("stream")))
-        return parseStreamId(kvs.value(QStringLiteral("stream")));
-    if (kvs.contains(QStringLiteral("id")))
-        return parseStreamId(kvs.value(QStringLiteral("id")));
-    return parseStreamId(body);
-}
 
 inline int boundedSliceCapacity(int modelLimit,
                                 int currentMax,

@@ -143,6 +143,7 @@ public:
     void setHostMicrophoneHeld(bool held) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
+    void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) override;
     void setTxFilter(int lowHz, int highHz) override;
     void setMicGain(int level) override;
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
@@ -251,6 +252,8 @@ private:
     friend struct Hl2PersistTestAccess;
     friend struct Hl2HardwarePttTestAccess;
     friend struct Hl2TxRouteTestAccess;
+    friend struct Hl2DriveCeilingTestAccess;
+    friend struct Hl2RttyReceiveTestAccess;
     friend struct Hl2TxKeyedChangeTestAccess;
     friend struct Hl2RxGainDuringTxTestAccess;
     friend struct Hl2HwSetTailTestAccess;
@@ -430,6 +433,8 @@ private:
         QString agcMode = QStringLiteral("med");
         int agcThresholdDb = 65;
         QString agcModeBeforeDigital;
+        int rttyMarkHz = 2125;
+        int rttyShiftHz = 170;
 
         AetherSDR::NoiseBlankerKind nbKind = AetherSDR::NoiseBlankerKind::Off;
         int  nbLevel = 50;
@@ -467,6 +472,8 @@ private:
     };
 
     [[nodiscard]] double cwBfoHz(const QString& mode) const noexcept;
+    [[nodiscard]] double rxBfoHz(const Receiver& r) const noexcept;
+    ReceiveDispatch setRttyTone(int sliceId, bool mark, int hz);
     [[nodiscard]] std::pair<double, double> dspFilterHz(const Receiver& r) const noexcept;
     static bool followModeAgc(Receiver& r, const QString& previousMode);
     [[nodiscard]] double rxShiftHz(const Receiver& r) const noexcept;
@@ -509,6 +516,9 @@ private:
     void seedOpenReceiversFromMemory();
     void seedReceiverExtras(Receiver& r, const Receiver& memory) const;
     [[nodiscard]] double panCentreKeptOrRecentred(const Receiver& r, double ncoHz) const;
+    // What a new panadapter's receiver starts from: the first receiver's
+    // tuning, mode, passband and RTTY tones.
+    [[nodiscard]] static Receiver panadapterSeed(const Receiver& first);
     [[nodiscard]] static QJsonObject receiverMemoryJson(const Receiver& r);
     [[nodiscard]] std::optional<Receiver> receiverFromMemory(const QJsonObject& o) const;
     bool addReceiver(const Receiver& seed);
@@ -691,6 +701,20 @@ private:
     bool m_toneFromTune = false;
     int m_rfPowerPercent = 100;
     int m_txDriveRegister = -1;
+    // The percent the last drive write was asked for, before the ceiling; -1: none.
+    int m_driveRequestPercent = -1;
+    TransmitDriveCeiling m_driveCeiling;
+    double m_txRfHz = 0.0;  // TX RF after XIT, as last commanded
+    std::optional<int> m_heldCeilingPercent;
+    double m_heldCeilingWatts = 0.0;
+    [[nodiscard]] std::optional<double> driveCeilingWattsNow() const;
+    void refreshDriveCeiling();
+    void reportDriveCeiling();
+    // Keyed, TUNE, the radio's own PTT, or the transmit tail still running.
+    [[nodiscard]] bool transmittingForDriveCeiling() const noexcept;
+    // Applies a raise or lift refreshDriveCeiling() deferred while transmitting.
+    void applyOwedDriveCeiling();
+    bool m_driveCeilingRaiseOwed = false;
     hl2::TxRoute m_txRoute = hl2::TxRoute::Ant;
     static constexpr int kRf1StartDrivePercent = 0;
     int m_rf1DrivePercent = kRf1StartDrivePercent;

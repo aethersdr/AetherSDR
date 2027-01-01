@@ -1,4 +1,5 @@
 #pragma once
+#include "PathForecastRoute.h"
 #include "RadarCoverage.h"
 
 #include "WeatherRadarSource.h"
@@ -6,10 +7,13 @@
 #include <QWidget>
 #include <QTimer>
 #include <QColor>
+#include <QPoint>
 #include <QPointer>
 #include <QVector>
 
 #include <QGeoView/QGVGlobal.h>
+
+#include <optional>
 
 class QGVMap;
 class QGVItem;
@@ -29,6 +33,7 @@ class MapMarkerBatchItem;
 class MapPathBatchItem;
 class MapTerminatorItem;
 class CityLightsItem;
+class PathForecastPathItem;
 class WeatherRadarPlaybackItem;
 class WeatherRadarTileLayer;
 
@@ -97,6 +102,10 @@ public:
     void setBasemapDarkEnabled(bool enabled);
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
+    // The path forecast: heat above the city lights and below the weather, and
+    // the route among the markers. A null image removes the heat.
+    void setForecastHeat(const QImage& image, const QRectF& bounds);
+    void setForecastRoute(const PathForecastRoute& route);
     void setRadarSites(const QVector<RadarSite>& sites, bool visible);
     void setDetailedAttributionVisible(bool visible);
     void setWeatherRadarVisible(bool visible);
@@ -127,6 +136,10 @@ public:
 signals:
     void imageOverlayViewChanged();
     void markerClicked(const MapView::Marker& marker);
+    // A left click away from every marker. The first click of a double-click
+    // counts too; mapDoubleClicked() follows it.
+    void mapClicked(double lat, double lon);
+    void mapDoubleClicked();
     void weatherRadarProvidersChanged(int providers);
     void weatherRadarFrameLoaded(const QDateTime& frameTime);
     void weatherRadarPlaybackPresented(quint64 presentationSequence);
@@ -142,8 +155,8 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
-    // Watches the inner QGraphicsView viewport for mouse-move so the hover
-    // card can appear instantly (QGeoView's own tooltip path is delayed and
+    // Watches the inner QGraphicsView viewport: clicks and double-clicks, and
+    // mouse-move so the hover card can appear instantly (QGeoView's own tooltip path is delayed and
     // its mapMouseMove signal doesn't fire reliably for plain hovering).
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -188,6 +201,8 @@ private:
     QGVLayer* m_markerLayer{nullptr};
     QGVLayer* m_terminatorLayer{nullptr};
     CityLightsItem* m_cityLightsItem{nullptr};
+    CityLightsItem* m_forecastHeatItem{nullptr};
+    PathForecastPathItem* m_forecastRouteItem{nullptr};
     bool m_cityLightsVisible{false};
     QGVLayer* m_weatherRadarPlaybackLayer{nullptr};
     WeatherRadarTileLayer* m_weatherRadarLayer{nullptr};
@@ -203,6 +218,7 @@ private:
     MapTerminatorItem* m_terminatorItem{nullptr};
     QTimer* m_terminatorTimer{nullptr};
     QVector<MapMarkerItem*> m_homeMarkers;
+    std::optional<QPoint> m_clickStart;   // left button down on the map, not dragged yet
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};

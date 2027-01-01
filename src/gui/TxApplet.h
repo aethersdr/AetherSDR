@@ -60,6 +60,12 @@ public:
     // (IndependentTxAntenna::unmeteredOutputs, the HL2's RF1): both gauges are
     // then dimmed and say "not measured" with the reason (#4954).
     [[nodiscard]] bool txOutputMetered() const { return m_txOutputMetered; }
+    // The TX output that is not metered; empty while txOutputMetered().
+    [[nodiscard]] QString unmeteredTxOutput() const { return m_unmeteredTxOutput; }
+
+signals:
+    // txOutputMetered() or the unmetered output changed.
+    void txOutputMeteringChanged(bool metered, const QString& unmeteredOutput);
 
 public slots:
     void updateMeters(float fwdPower, float swr, bool swrValid);
@@ -78,6 +84,11 @@ private:
     void requestMox(bool on, const TxController::Input& input);
     void requestAtu(const TxController::Input& input);
     void syncFromModel();
+    // The RF and tune power readouts while the radio holds a drive ceiling:
+    // "≤N%" when it is under the setting, and the reason in tooltip and
+    // accessible description (TransmitModel::driveCeilingPercent()).
+    void refreshDriveCeiling();
+    QString powerReadout(int setting) const;
     // Re-derive txOutputMetered() from the TX slice's output and apply it to
     // the power and SWR gauges. Takes what capabilitiesChanged carried.
     void refreshTxOutputMetering(bool connected, const RadioCapabilities& caps);

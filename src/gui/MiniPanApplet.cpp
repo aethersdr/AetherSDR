@@ -21,7 +21,7 @@ MiniPanApplet::MiniPanApplet(QWidget* parent)
     setAccessibleName(tr("Mini-pan"));
     setAccessibleDescription(
         tr("Narrow-span scope centred on the active VFO's receive passband. "
-           "Right-click to choose ±5 or ±10 kHz."));
+           "Right-click to choose ±3, ±5 or ±10 kHz."));
 
     // The scope fills the tile. The frequency readout is drawn INSIDE it, on
     // the same row as the ±span labels — it used to be a QLabel above the
@@ -36,9 +36,76 @@ MiniPanApplet::MiniPanApplet(QWidget* parent)
     layout->addWidget(m_scope, 1);
 
     // MiniPanSettings owns the validation, so a hand-edited value can only ever
-    // be one of the two spans the menu offers.
+    // be one of the spans the menu offers.
     m_spanKHz = MiniPanSettings::spanKHz();
     m_scope->setSpanKHz(m_spanKHz);
+
+    m_displaySaved = MiniPanSettings::hasDisplay();
+    m_display = MiniPanSettings::display();
+    applyDisplay();
+    m_frameClock.start();
+}
+
+void MiniPanApplet::applyDisplay()
+{
+    m_trace.setSettings(m_display);
+    m_scope->setTraceAppearance(m_display.lineColor, m_display.fillColor,
+                                m_display.fillPercent / 100.0f, m_display.lineWidth);
+    m_scope->setHeatMap(m_display.heatMap);
+    m_scope->setShowGrid(m_display.grid);
+    m_scope->setPeakColor(m_display.peakColor);
+    if (!m_display.peakHold) {
+        m_scope->clearPeaks();   // now, not on the next frame
+    }
+}
+
+void MiniPanApplet::setDisplaySettings(const MiniPanSettings::Display& d)
+{
+    if (d == m_display && m_displaySaved) {
+        return;
+    }
+    m_display = d;
+    m_displaySaved = true;
+    MiniPanSettings::setDisplay(d);
+    applyDisplay();
+    emit displaySettingsChanged();
+}
+
+void MiniPanApplet::adoptAppearance(const MiniPanSettings::Display& source)
+{
+    if (m_displaySaved) {
+        return;
+    }
+    MiniPanSettings::Display d = m_display;
+    d.heatMap = source.heatMap;
+    d.grid = source.grid;
+    d.lineWidth = source.lineWidth;
+    d.lineColor = source.lineColor;
+    d.fillPercent = source.fillPercent;
+    d.fillColor = source.fillColor;
+    setDisplaySettings(d);
+}
+
+void MiniPanApplet::feedFrame(const MiniPanTrace::Frame& frame, double viewCenterMhz)
+{
+    const auto view = m_trace.process(frame, viewCenterMhz, spanMhz(), m_scope->width(),
+                                      m_frameClock.nsecsElapsed() / 1.0e9);
+    if (!view) {
+        return;
+    }
+    m_scope->setDbmRange(view->minDbm, view->maxDbm);
+    m_scope->updateSpectrum(view->bins, view->peaks);
+}
+
+void MiniPanApplet::clearTrace()
+{
+    m_trace.reset();
+    m_scope->updateSpectrum({});
+}
+
+void MiniPanApplet::chooseSpanKHz(double kHz)
+{
+    applySpanKHz(kHz, /*persistAndEmit=*/true);
 }
 
 QSize MiniPanApplet::sizeHint() const
@@ -77,7 +144,7 @@ void MiniPanApplet::applySpanKHz(double kHz, bool persistAndEmit)
 
 void MiniPanApplet::contextMenuEvent(QContextMenuEvent* e)
 {
-    // Span only. Float / dock / always-on-top / close all live on the standard
+    // Span only; the title bar's gear opens every setting. Float / dock / always-on-top / close all live on the standard
     // ContainerTitleBar this applet is wrapped in — duplicating them here would
     // be a second, drifting copy of framework behaviour.
     QMenu menu(this);
@@ -89,9 +156,10 @@ void MiniPanApplet::contextMenuEvent(QContextMenuEvent* e)
         a->setChecked(qFuzzyCompare(m_spanKHz, kHz));
         a->setActionGroup(spanGroup);
         connect(a, &QAction::triggered, this, [this, kHz]() {
-            applySpanKHz(kHz, /*persistAndEmit=*/true);
+            chooseSpanKHz(kHz);
         });
     };
+    addSpan(tr("±3 kHz"),  MiniPanSettings::kSpanCloseKHz);    // 6 kHz span
     addSpan(tr("±5 kHz"),  MiniPanSettings::kSpanNarrowKHz);   // 10 kHz span
     addSpan(tr("±10 kHz"), MiniPanSettings::kSpanWideKHz);      // 20 kHz span
     menu.exec(e->globalPos());

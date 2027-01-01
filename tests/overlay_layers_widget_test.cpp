@@ -50,6 +50,18 @@ struct SpectrumOffscreenTestAccess {
         w.m_wfFrameTexReady = false;
         return available && w.m_frequencyPreviewOverlayBaseCenterMhz == expected;
     }
+    static void flagAt(SpectrumWidget& w, const QRect& area) { w.m_vfoFlagAreas = {area}; }
+    static bool passbandAt(SpectrumWidget& w, const QPoint& at, bool preview)
+    {
+        QImage pixels(w.size(), QImage::Format_ARGB32_Premultiplied);
+        pixels.fill(Qt::transparent);
+        QPainter painter(&pixels);
+        w.m_frequencyPreviewActive = preview;
+        w.drawSliceMarkers(painter, QRect(0, 0, w.width(), 300), QRect());
+        w.m_frequencyPreviewActive = false;
+        painter.end();
+        return pixels.pixelColor(at).alpha() > 0;
+    }
     static QImage picture(SpectrumWidget& w, const QSize& size) { return w.scaledBackground(size); }
     static bool dragReusesPhoto(SpectrumWidget& w)
     {
@@ -163,6 +175,25 @@ void layers()
     check(Access::markers(w), "adaptive markers follow the dBm range");
     check(Access::tape(w, true) == Access::tape(w, false),
           "label weights match between a full rebuild and a dBm strip update");
+}
+
+void passbandBehindFlag()
+{
+    SpectrumWidget w;
+    prepare(w);
+    const int middle = (Access::x(w, 14.1001) + Access::x(w, 14.1029)) / 2;
+    const QPoint covered(middle, 100);
+    const QPoint below(middle, 250);
+    check(Access::passbandAt(w, covered, false), "a passband without a flag is whole");
+    Access::clean(w);
+    check(Access::previewUses(w, 14.1), "a whole passband needs no redraw for a drag");
+
+    Access::flagAt(w, QRect(middle - 60, 20, 120, 160));
+    check(!Access::passbandAt(w, covered, false), "the passband stops at a flag");
+    check(Access::passbandAt(w, below, false), "the passband continues below the flag");
+    Access::clean(w);
+    check(Access::previewUses(w, 14.12), "a cut passband is redrawn when a drag starts");
+    check(Access::passbandAt(w, covered, true), "the passband is whole during a drag");
 }
 
 void floorAndHover()
@@ -331,6 +362,7 @@ int main(int argc, char** argv)
     qputenv("AETHER_WF_GPU_PREVIEW", "1");
     QApplication app(argc, argv);
     layers();
+    passbandBehindFlag();
     floorAndHover();
     sql();
     spots();
