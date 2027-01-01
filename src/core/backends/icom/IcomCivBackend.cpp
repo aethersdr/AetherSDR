@@ -4170,6 +4170,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             confirmState(QStringLiteral("mode"), QStringLiteral("%1/%2/%3")
                 .arg(static_cast<int>(m_mode)).arg(0).arg(m_filter));
             publishModeState();
+            if (!passbandWidthIsCurrent()) {
+                requestPassbandState();
+            }
         }
         return;
     }
@@ -6469,9 +6472,11 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
 
 void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& request)
 {
-    // The width command edits the saved FIL slot on both single and dual receivers.
-    if (request.origin == SliceFilterRequest::Origin::Adaptive
-        || (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization)) {
+    // The width and Twin PBT commands edit the radio's saved FIL slot, and the
+    // radio keeps its own width and PBT for each mode. Only an operator edit may
+    // write them, on single and dual receivers alike. The confirmed mode change
+    // reads the new mode's width and PBT back, so the display still follows.
+    if (request.origin != SliceFilterRequest::Origin::Operator) {
         return;
     }
     setSliceFilter(receiver, request.lowHz, request.highHz);
