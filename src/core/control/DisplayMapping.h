@@ -22,6 +22,10 @@ public:
     char* data() const { return m_data; }
 
 private:
+#ifdef Q_OS_WIN
+    // A mapped view keeps the pages alive, but only a handle preserves the name.
+    void* m_creator = nullptr;
+#endif
     char* m_data = nullptr;
     quint64 m_size = 0;
     QString m_name;

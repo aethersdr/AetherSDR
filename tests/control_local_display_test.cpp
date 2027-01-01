@@ -4,6 +4,8 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -11,6 +13,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdlib>
 #include <cstdio>
 #include <limits>
 #include <vector>
@@ -116,6 +120,61 @@ bool boundaries(const QString& endpoint)
         && !Limits{{0, 1}, {}}.valid() && !Limits{{2, 61}, {}}.valid();
 }
 
+bool layout(const QString& endpoint)
+{
+    const Limits limits{{2, 60}, {}};
+    Writer writer;
+    if (!writer.create(endpoint, limits)) { return false; }
+    const auto d = writer.descriptor();
+    const QString suffix = d.value("binding").toString().left(24);
+    Mapping payload;
+    Mapping cursor;
+    const quint64 bytes = limits.bytes() - Mapping::rounded(256);
+    if (!payload.map("add" + suffix, bytes, false)
+        || !cursor.map("adc" + suffix, Mapping::rounded(256), true)) { return false; }
+    const auto bytesAt = [&](int offset, int count) {
+        return QByteArray(payload.data() + offset, count).toHex();
+    };
+    if (bytesAt(0, 8) != "4144535001000000" || bytesAt(40, 16) != "02000000000000003c00000000000000") {
+        return false;
+    }
+    Reader reader;
+    cursor.data()[4] = 2;
+    if (reader.attach(d)) { return false; }
+    cursor.data()[4] = 1;
+    if (!reader.attach(d) || !writer.activate()) { return false; }
+    const float samples[] = {-1.0f, .5f};
+    Frame frame;
+    frame.samples = samples;
+    frame.level = Level::Relative;
+    frame.black = 0;
+    if (!writer.publish(Plane::Spectrum, frame, 0)
+        || bytesAt(128, 16) != "01000000000000000100000000000000"
+        || bytesAt(208, 12) != "020000000200000004000000"
+        || bytesAt(256, 8) != "000080bf0000003f") { return false; }
+    auto view = reader.read(Plane::Spectrum);
+    if (!view || reader.stale(Plane::Spectrum, 6000) || !reader.stale(Plane::Waterfall, 6000)) {
+        return false;
+    }
+    view.reset();
+    auto pin = std::atomic_ref<quint64>(*reinterpret_cast<quint64*>(cursor.data() + 136));
+    pin.store(4);
+    return !writer.publish(Plane::Spectrum, frame, kSecond) && reader.state() == State::Retired;
+}
+
+bool pendingCrash(const QString& endpoint)
+{
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(), {"--abandon", endpoint});
+    if (!child.waitForFinished(10000) || child.exitCode() != 0) { return false; }
+    const auto d = QJsonDocument::fromJson(child.readAllStandardOutput()).object();
+    if (d.isEmpty()) { return false; }
+    Mapping::recover(endpoint);
+    Reader reader;
+    return !reader.attach(d) && QDir(QFileInfo(endpoint).absolutePath())
+        .entryList({"fixture.pending-*"}, QDir::Files).isEmpty();
+}
+
 bool consume()
 {
     QFile input;
@@ -190,12 +249,21 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--reader")) { return consume() ? 0 : 1; }
+    if (app.arguments().size() == 3 && app.arguments()[1] == "--abandon") {
+        Writer pending;
+        if (!pending.create(app.arguments()[2], {{1, 1}, {}})) { return 1; }
+        std::puts(QJsonDocument(pending.descriptor()).toJson(QJsonDocument::Compact).constData());
+        std::fflush(stdout);
+        std::_Exit(0); // simulate loss before ready, skipping the writer destructor
+    }
     QTemporaryDir temp;
     if (!temp.isValid()) { return 1; }
     if (!Mapping::supported()) { return 77; }
     const QString endpoint = temp.filePath("fixture");
     const bool soak = app.arguments().contains("--soak");
     return check(timing(), "fractional pacing and no replay after a stall")
+        && check(layout(endpoint), "golden slot layout, cursor validation and freshness")
+        && check(pendingCrash(endpoint), "recover only this endpoint's abandoned pending mappings")
         && check(boundaries(endpoint), "exclusive mapping, pinning, geometry and sample bounds")
         && check(crossProcess(endpoint, soak ? 1800 : 2), "native writer and independent reader")
         ? 0 : 1;

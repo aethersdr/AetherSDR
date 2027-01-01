@@ -125,7 +125,11 @@ bool Mapping::map(const QString& name, quint64 bytes, bool writable, const QStri
                            : OpenFileMappingW(access, FALSE, key.toStdWString().c_str());
     if (!handle) { return false; }
     m_data = static_cast<char*>(MapViewOfFile(handle, access, 0, 0, static_cast<SIZE_T>(bytes)));
-    CloseHandle(handle);
+    if (m_data && create) {
+        m_creator = handle;
+    } else {
+        CloseHandle(handle);
+    }
 #elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
     const QByteArray key = "/" + name.toLatin1();
     if (create) {
@@ -160,7 +164,12 @@ bool Mapping::map(const QString& name, quint64 bytes, bool writable, const QStri
 
 bool Mapping::unlinkName()
 {
-#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+#ifdef Q_OS_WIN
+    if (m_creator) {
+        CloseHandle(m_creator);
+        m_creator = nullptr;
+    }
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
     if (!m_name.isEmpty()) {
         if (shm_unlink(("/" + m_name.toLatin1()).constData()) && errno != ENOENT) { return false; }
         m_name.clear();
