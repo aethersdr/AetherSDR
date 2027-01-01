@@ -68,7 +68,7 @@ Use a dummy load, or a clear frequency, and identify.
 3. Press your PTT and talk. **REC** never keys the radio for you.
 4. Release PTT. The recording plays by itself.
 
-Now turn **ON AIR** off and on while it plays. You switch between the voice AetherTX sent and the same words as they went out, at the same loudness. A small difference is normal: the transmit filter takes the edges off. Roughness that is only in the **ON AIR** version comes from the radio or the amplifier. The [Linearity](./aethertx-linearity.md) tab shows how much.
+Now turn **ON AIR** off and on while it plays. You switch between the voice AetherTX sent and the same words as they went out, at the same loudness. A small difference is normal: the transmit filter takes the edges off. Roughness that is only in the **ON AIR** version comes from the radio or the amplifier. The [Linearity](./aethertx-linearity.md) window shows how much.
 
 ## Troubleshooting
 

@@ -392,7 +392,7 @@ bool TxLinearityPanel::event(QEvent* event)
 {
     const bool handled = QWidget::event(event);
     if (!m_compact && event->type() == QEvent::Resize) {
-        // Six buttons in AetherTX's smallest window.
+        // Keep the six buttons on one row in a narrow Linearity window.
         m_run->setText(width() < 460 ? tr("Two-tone") : tr("Two-tone test"));
     }
     return handled;
