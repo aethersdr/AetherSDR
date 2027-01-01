@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <array>
 
 namespace AetherSDR {
 
@@ -154,8 +155,9 @@ public:
         if (!m_eq) return;
         const auto bp = m_eq->band(m_bandIdx);
         // Don't fight an active edit — leave the focused field alone.
-        auto safeSet = [](QLineEdit* le, const QString& text) {
+        auto safeSet = [this](QLineEdit* le, const QString& text) {
             if (le->hasFocus()) return;
+            m_shown[static_cast<std::size_t>(fieldOf(le))] = text;
             QSignalBlocker b(le);
             le->setText(text);
         };
@@ -214,16 +216,18 @@ protected:
             }
             le->selectAll();
         } else if (ev->type() == QEvent::FocusOut) {
-            // Restore the formatted display.  commit() may have already
-            // fired via editingFinished — refreshValues() is a no-op for
-            // the still-focused field, so we call it here for both the
-            // commit and the cancel paths.
+            // This runs before editingFinished, so a typed value is taken
+            // here, before the formatted display replaces it.
+            if (le->isModified()
+                && static_cast<QFocusEvent*>(ev)->reason() != Qt::PopupFocusReason) {
+                commit(fieldOf(le));
+            }
             refreshValues();
         } else if (ev->type() == QEvent::KeyPress) {
             auto* ke = static_cast<QKeyEvent*>(ev);
             if (ke->key() == Qt::Key_Escape) {
                 QSignalBlocker b(le);   // suppress editingFinished commit
-                refreshValues();
+                le->setModified(false);   // and the one on focus-out
                 le->clearFocus();
                 return true;
             }
@@ -259,6 +263,11 @@ protected:
 private:
     enum class Field { Freq, Gain, Q };
 
+    Field fieldOf(const QLineEdit* le) const
+    {
+        return le == m_freqEdit ? Field::Freq : le == m_gainEdit ? Field::Gain : Field::Q;
+    }
+
     void commit(Field field)
     {
         if (!m_eq) return;
@@ -269,6 +278,11 @@ private:
         QLineEdit* le = (field == Field::Freq) ? m_freqEdit
                        : (field == Field::Gain) ? m_gainEdit
                                                 : m_qEdit;
+        // The display is rounded: taking it back would change the band.
+        if (le->text() == m_shown[static_cast<std::size_t>(field)]) {
+            s_committing = false;
+            return;
+        }
         const auto bp = m_eq->band(m_bandIdx);
         const bool isSlope = (bp.type == ClientEq::FilterType::LowPass
                            || bp.type == ClientEq::FilterType::HighPass);
@@ -387,6 +401,7 @@ private:
     QLineEdit* m_freqEdit{nullptr};
     QLineEdit* m_gainEdit{nullptr};
     QLineEdit* m_qEdit{nullptr};
+    std::array<QString, 3> m_shown;   // what each field displays, by Field
 };
 
 ClientEqParamRow::ClientEqParamRow(QWidget* parent) : QWidget(parent)
