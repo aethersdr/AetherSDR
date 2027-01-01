@@ -1066,6 +1066,16 @@ int main(int argc, char** argv)
     expect(accessible
                && accessible->text(QAccessible::Value).contains(QStringLiteral("S0")),
            "accessible S-meter value describes the calibrated reading");
+    {
+        AetherSDR::SMeterWidget signal;
+        signal.setLevel(-60);
+        signal.clearLevel();
+        expect(signal.accessibleValueText().contains("unavailable") && std::isnan(signal.levelDbm()),
+               "withdrawal clears the calibrated value and accessible reading");
+        signal.setLevel(-92);
+        expect(signal.levelDbm() == -92 && signal.accessibleValueText().contains("-92"),
+               "a fresh calibrated reading replaces the unavailable state");
+    }
     testAccessibilityAnnouncements();
     testRadioSwrValidityFilter();
     testRadioSwrValidityFilterAdaptsToSustainedLowerPower();

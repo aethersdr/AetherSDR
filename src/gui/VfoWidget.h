@@ -79,6 +79,7 @@ public:
     // 2-state on/off mode against the slice's squelchLevel only.
     void setRxApplet(RxApplet* rx);
     void setSignalLevel(float dbm);
+    void clearSignalLevel();
     void setRelativeSignalLevel(std::optional<float> dbfs, const QString& unavailableReason = {});
     bool relativeSignalLevel() const { return m_relativeSignal; }
     void setReceiveMeterReading(

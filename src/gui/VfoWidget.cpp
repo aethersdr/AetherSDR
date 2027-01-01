@@ -5094,6 +5094,19 @@ void VfoWidget::setSignalLevel(float dbm)
     pushSmartMtrInput();
 }
 
+void VfoWidget::clearSignalLevel()
+{
+    if (m_receiveMeterReadingActive || m_relativeSignal || !m_signalHasDbm) { return; }
+    m_signalHasDbm = false;
+    m_dbmLabel->setText(tr("—"));
+    m_dbmLabel->setAccessibleName(tr("Signal level unavailable"));
+    m_signalMeterAnimation.stop();
+    m_signalMeterFraction = 0;
+    updateSignalMeterTarget();
+    updateMeterIfPixelsChanged();
+    pushSmartMtrInput();
+}
+
 void VfoWidget::setRelativeSignalLevel(std::optional<float> dbfs, const QString& unavailableReason)
 {
     const bool valid = unavailableReason.isEmpty() && dbfs && std::isfinite(*dbfs);
@@ -5588,6 +5601,7 @@ void VfoWidget::updateSignalMeterTarget()
 
 bool VfoWidget::usesUnavailableSignalMeter() const
 {
+    if (!m_receiveMeterReadingActive && !m_relativeSignal) { return !m_signalHasDbm; }
     return m_receiveMeterReadingActive
         && !(m_receiveMeterReading.valid
             && (m_receiveMeterReading.capability

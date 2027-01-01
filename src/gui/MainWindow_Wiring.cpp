@@ -1892,6 +1892,14 @@ void MainWindow::wireVfoTelemetry(VfoWidget* vfo, SliceModel* s)
     // Feed S-meter per-slice — only this VFO's slice level
     const int sid = s->sliceId();
     const QPointer<VfoWidget> vfoPtr(vfo);
+    const auto clearMissingLevel = [this, vfo, sid] {
+        if (!m_radioModel.meterModel().sLevelForSlice(sid)
+            && (!m_kiwiSdrManager || m_kiwiSdrManager->assignedProfileForSlice(sid).isEmpty())) {
+            vfo->clearSignalLevel();
+        }
+    };
+    connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved, vfo, clearMissingLevel);
+    connect(&m_radioModel.meterModel(), &MeterModel::metersCleared, vfo, clearMissingLevel);
     connect(&m_radioModel.meterModel(), &MeterModel::sLevelChanged,
             vfo, [this, vfoPtr, sid](int sliceIndex, float dbm) {
         if (sliceIndex == sid
@@ -1907,7 +1915,9 @@ void MainWindow::wireVfoTelemetry(VfoWidget* vfo, SliceModel* s)
                                     ->assignedProfileForSlice(sid).isEmpty())) {
                         return;
                     }
-                    vfoPtr->setSignalLevel(dbm);
+                    if (m_radioModel.meterModel().sLevelForSlice(sid) == dbm) {
+                        vfoPtr->setSignalLevel(dbm);
+                    }
                 },
                 QString::number(sid));
         }
@@ -7261,6 +7271,23 @@ void MainWindow::wireMeters()
 {
     auto* relativeTimer = new QTimer(this);
     relativeTimer->setInterval(100);
+    // Withdrawal emits no replacement sample. Clear each surface independently.
+    const auto clearMissingReadings = [this] {
+        const auto& meters = m_radioModel.meterModel();
+        if (!meters.hasPaTemp() && m_hasPaTempTelemetry) {
+            m_hasPaTempTelemetry = false;
+            updatePaTempLabel();
+        }
+        if (!meters.hasSupplyVoltage() && m_supplyVoltLabel) {
+            m_supplyVoltLabel->setText(QStringLiteral("—"));
+        }
+        if (m_appletPanel && !meters.sLevelForSlice(m_activeSliceId)
+            && (!m_kiwiSdrManager || m_kiwiSdrManager->assignedProfileForSlice(m_activeSliceId).isEmpty())) {
+            m_appletPanel->sMeterWidget()->clearLevel();
+        }
+    };
+    connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved, this, clearMissingReadings);
+    connect(&m_radioModel.meterModel(), &MeterModel::metersCleared, this, clearMissingReadings);
     const auto updateKpa500Drive = [this] {
         if (m_appletPanel && m_appletPanel->kpa500Applet()) {
             m_appletPanel->kpa500Applet()->updateRadioDrive(
@@ -7301,6 +7328,7 @@ void MainWindow::wireMeters()
                                     .isEmpty())) {
                         return;
                     }
+                    if (m_radioModel.meterModel().sLevelForSlice(sliceIndex) != dbm) { return; }
                     m_appletPanel->sMeterWidget()->setLevel(dbm);
 #ifdef HAVE_HIDAPI
                     m_tmate2SmeterDbm = dbm;

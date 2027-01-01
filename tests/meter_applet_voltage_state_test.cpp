@@ -98,7 +98,14 @@ int main(int argc, char** argv)
               && supplyGauge->property("gaugeRedStart").toFloat() == 15.0f,
           "redefining the supply restores the 13.8 V scale and redline");
 
+    model.updateValues({2}, {3456});
+    check(supplyGauge->property("gaugeLabel").toString() == QStringLiteral("+13.50V"),
+          "the hidden applet holds the current rail before withdrawal");
     model.removeMeter(2);
+    model.updateValues({1}, {static_cast<qint16>(54 * 64)});
+    check(supplyGauge->property("gaugeLabel").toString() == QStringLiteral("Supply Voltage")
+              && supplyGauge->value() == 0.0f,
+          "a withdrawn voltage clears even in a hidden applet without a capability change");
     applet.setSupplyVoltageTelemetryState(true, true);
     check(supplyGauge->property("gaugeLabel").toString()
               == QStringLiteral("Supply Voltage"),

@@ -187,6 +187,12 @@ void MeterApplet::setMeterModel(MeterModel* model)
     connect(model, &MeterModel::meterDefinitionChanged, this, updateSupplyScale);
     updateSupplyScale(model->findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")));
 
+    const auto clearWithdrawn = [this] {
+        if (!m_model->hasSupplyVoltage()) { resetSupplyVoltageDisplay(); }
+        if (m_hasPaTemp && !m_model->hasPaTemp()) { updatePaInstrumentState(); }
+    };
+    connect(model, &MeterModel::meterRemoved, this, clearWithdrawn);
+    connect(model, &MeterModel::metersCleared, this, clearWithdrawn);
     connect(model, &MeterModel::hwTelemetryChanged,
             this, [this](float paTemp, float supplyV) {
         if (m_paTemperatureAvailable && m_model->hasPaTemp()) {
