@@ -873,6 +873,7 @@ void RxShowcaseUiTest::diversityPageSaysWhatIsMissing()
     QVERIFY(!automatic->isEnabled() && !automatic->isChecked());
     QCOMPARE(automatic->toolTip(), model.reasonAgainst());
     QCOMPARE(words("aetherDiversityStatus"), QStringLiteral("Off"));
+    QVERIFY(!button("aetherDiversityCompare")->isEnabled());
     QCOMPARE(words("aetherDiversityDetail"), model.reasonAgainst());
     QVERIFY(button("aetherDiversityDiv")->isEnabled() && !button("aetherDiversityDiv")->isChecked());
     auto* phase = knobNamed(page, QStringLiteral("Phase"));
@@ -910,7 +911,7 @@ void RxShowcaseUiTest::diversityPictureShowsWhatWasMeasured()
 
     // Good at 90 degrees, bad opposite.
     DiversityView::Sample now;
-    now.picture = {8.0, 12.0, 10.5, std::vector<float>(72 * 21)};
+    now.picture = {8.0, 12.0, 10.5, 10.5, std::vector<float>(72 * 21)};
     for (int i = 0; i < 72; ++i) {
         for (int k = 0; k < 21; ++k) {
             now.picture.map[static_cast<std::size_t>(i * 21 + k)] =

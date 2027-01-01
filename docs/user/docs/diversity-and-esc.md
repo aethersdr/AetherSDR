@@ -108,6 +108,7 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
 - **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
 - **While you transmit** nothing changes
+- **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
 Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what.
 

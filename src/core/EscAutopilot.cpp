@@ -33,6 +33,7 @@ void EscAutopilot::begin(const Spot& spot, const Setting& current)
     m_spot = spot;
     // Interrupted while measuring, ESC still has a test setting.
     if (m_state == State::Measuring) { set(m_before); } else { m_current = current; m_next.reset(); }
+    m_compare.reset();
     m_state = State::Settling;
     m_since = m_now;
     m_untilStep = 0;
@@ -64,6 +65,7 @@ void EscAutopilot::setHeld(bool held)
     for (DiversitySteering& engine : m_engines) { engine.setHeld(held); }
     if (m_meter) { m_meter->setHeld(held); }
     if (held) { return; }
+    setComparing(false);
     resetEngines();
     m_steeredAt = m_now;
     if (m_state == State::Measuring) {
@@ -71,6 +73,25 @@ void EscAutopilot::setHeld(bool held)
         m_state = State::Settling;
         m_since = m_now;
     }
+}
+
+void EscAutopilot::setComparing(bool on)
+{
+    if (on == isComparing()) { return; }
+    if (on) {
+        if (m_held || (m_state != State::Steering && m_state != State::NoSignal)) { return; }
+        const auto each = m_engines[m_side].replayed();
+        if (!each) { return; }
+        m_compare = m_secondAllowed && each->secondDb > 0.0 ? Setting{m_current.phaseRad, m_current.gain, true}
+                                                            : Setting{m_current.phaseRad, 0.0, false};
+        m_next = m_compare;
+        return;
+    }
+    m_compare.reset();
+    m_readings.clear();  // the meter heard something else
+    m_checkedFrom = m_now;
+    m_setAt = m_now;
+    m_next = m_current;
 }
 
 void EscAutopilot::setComparable(bool comparable)
@@ -123,7 +144,7 @@ void EscAutopilot::set(const Setting& setting)
         m_checkedFrom = m_now;
     }
     m_current = setting;
-    m_next = setting;
+    if (!m_compare) { m_next = setting; }
 }
 
 std::optional<EscAutopilot::Setting> EscAutopilot::takeSetting()
@@ -134,7 +155,7 @@ std::optional<EscAutopilot::Setting> EscAutopilot::takeSetting()
 void EscAutopilot::level(double db)
 {
     // Between two settings a reading holds some of both.
-    if (m_held || m_engines.empty() || m_current.second || m_now - m_setAt < kHeardAfter) { return; }
+    if (m_held || m_engines.empty() || m_current.second || m_compare || m_now - m_setAt < kHeardAfter) { return; }
     m_readings.push_back({m_now, m_current, db});
     std::erase_if(m_readings, [this](const Reading& r) { return m_now - r.at > kStages * kStageSeconds + kLastLag; });
 }
@@ -186,7 +207,7 @@ void EscAutopilot::step()
     switch (m_state) {
     case State::Settling:
     case State::NoSignal:
-        if (passed >= (m_state == State::Settling ? kStillSeconds : m_retry)) {
+        if (!m_compare && passed >= (m_state == State::Settling ? kStillSeconds : m_retry)) {
             if (!m_comparable) {
                 m_state = State::NoSignal;
                 m_since = m_now;
@@ -235,7 +256,7 @@ DiversitySteering* EscAutopilot::engine()
 void EscAutopilot::steer()
 {
     m_steeredAt = m_now;
-    if (m_fit && !m_current.second && m_now - m_checkedFrom >= kCheckSeconds) {
+    if (m_fit && !m_current.second && !m_compare && m_now - m_checkedFrom >= kCheckSeconds) {
         if (m_meter->escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
             m_before = m_current;
             m_readings.clear();
@@ -268,7 +289,9 @@ std::optional<EscAutopilot::Picture> EscAutopilot::picture() const
     if (!gained) { return std::nullopt; }
     const DiversitySteering& engine = m_engines[m_side];
     const DiversitySteering::Replayed each = *engine.replayed();
-    return Picture{each.firstDb, each.firstDb + each.secondDb, each.firstDb + *gained,
+    const double chosen = each.firstDb + *gained;
+    const double second = each.firstDb + each.secondDb;
+    return Picture{each.firstDb, second, !m_compare ? chosen : m_compare->second ? second : each.firstDb, chosen,
                    m_fit ? engine.map(m_fit->offsetRad) : std::vector<float>{}};
 }
 

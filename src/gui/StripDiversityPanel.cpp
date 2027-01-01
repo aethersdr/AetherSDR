@@ -41,7 +41,11 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     m_auto = new QPushButton(tr("Auto ESC"));
     m_auto->setObjectName(QStringLiteral("aetherDiversityAutoEsc"));
     m_auto->setAccessibleName(tr("Auto ESC"));
-    for (QPushButton* button : {m_div, m_auto}) {
+    m_compare = new QPushButton(tr("Compare"));
+    m_compare->setObjectName(QStringLiteral("aetherDiversityCompare"));
+    m_compare->setAccessibleName(tr("Compare with one antenna"));
+    m_compare->setToolTip(tr("Plays the better antenna alone. Click again for Auto ESC."));
+    for (QPushButton* button : {m_div, m_auto, m_compare}) {
         button->setCheckable(true);
         stagelight::styleToggle(button);
         toolbar->addWidget(button);
@@ -57,6 +61,12 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
             m_model->setOn(on);
         }
         refresh();  // the model decides what is lit, not the click
+    });
+    connect(m_compare, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setComparing(on);
+        }
+        refresh();
     });
     toolbar->addStretch(1);
     root->addLayout(toolbar);
@@ -164,10 +174,12 @@ void StripDiversityPanel::refresh()
     {
         const QSignalBlocker div(m_div);
         const QSignalBlocker automatic(m_auto);
+        const QSignalBlocker compare(m_compare);
         const QSignalBlocker phase(m_phase);
         const QSignalBlocker gain(m_gain);
         m_div->setChecked(pair);
         m_auto->setChecked(on);
+        m_compare->setChecked(on && m_model->isComparing());
         if (slice) {
             m_phase->setValue(slice->escPhaseShift() * kDegrees);
             m_gain->setValue(slice->escGain());
@@ -175,6 +187,7 @@ void StripDiversityPanel::refresh()
     }
     m_div->setEnabled(m_model && m_model->canPair());
     m_auto->setEnabled(on || against.isEmpty());
+    m_compare->setEnabled(on && (m_model->isComparing() || m_model->canCompare()));
     m_auto->setToolTip(against.isEmpty()
         ? tr("Finds the best phase and gain and keeps them there. Each time you retune it measures "
              "for about 3 seconds, and you can hear that.")
@@ -227,6 +240,14 @@ void StripDiversityPanel::refresh()
         title = tr("Too far off center");
         detail = tr("Move the slice closer to the middle of the panadapter.");
         break;
+    }
+    if (on && m_model->isComparing() && m_model->canCompare()) {
+        const EscAutopilot::Picture& picture = m_model->latest()->picture;
+        const double gained = picture.chosenDb - picture.heardDb;
+        title = tr("%1 alone, to compare").arg(alone.isEmpty() ? first : alone);
+        detail = std::abs(gained) < 0.5 ? tr("Auto ESC would be about the same.")
+            : gained > 0.0 ? tr("Auto ESC would be about %1 dB better.").arg(gained, 0, 'f', 1)
+                           : tr("Auto ESC would be about %1 dB worse.").arg(-gained, 0, 'f', 1);
     }
     if (m_title->text() != title) { m_title->setText(title); }
     if (m_detail->text() != detail) { m_detail->setText(detail); }

@@ -62,6 +62,12 @@ public:
     // Whether the second antenna can be played alone. Off unless set.
     void setSecondAllowed(bool allowed);
 
+    // Plays the better antenna alone, to compare with. What ESC would do is
+    // still worked out, and played again when it ends. Only once it has
+    // chosen something; a new frequency or transmitting ends it.
+    void setComparing(bool on);
+    [[nodiscard]] bool isComparing() const { return m_compare.has_value(); }
+
     // What ESC is to be set to now, once.
     std::optional<Setting> takeSetting();
 
@@ -74,6 +80,7 @@ public:
         double firstDb{0.0};   // wanted signal over splatter and noise
         double secondDb{0.0};
         double heardDb{0.0};   // with the setting in use
+        double chosenDb{0.0};  // with its own choice; not heard while comparing
         std::vector<float> map;  // DiversitySteering::map(); empty without a phase
     };
     [[nodiscard]] std::optional<Picture> picture() const;
@@ -104,6 +111,7 @@ private:
     Setting m_current;
     Setting m_before;  // the measurement
     std::optional<Setting> m_next;
+    std::optional<Setting> m_compare;  // played instead of m_current
     std::optional<DiversitySteering::EscFit> m_fit;
     std::vector<Reading> m_readings;
     double m_now{0.0};

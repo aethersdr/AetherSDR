@@ -259,6 +259,45 @@ private slots:
         QVERIFY(r.gaveBack());
     }
 
+    void comparingPlaysOneAntennaAndGoesBack_data()
+    {
+        QTest::addColumn<QString>("end");
+        for (const char* end : {"click", "retune", "off"}) { QTest::newRow(end) << QString::fromLatin1(end); }
+    }
+    void comparingPlaysOneAntennaAndGoesBack()
+    {
+        QFETCH(QString, end);
+        Radio r;
+        r.lend();
+        r.model.setComparing(true);
+        QVERIFY(!r.model.canCompare());  // nothing chosen yet
+        QVERIFY(r.until(Activity::Measuring, 5));
+        QVERIFY(r.until(Activity::Steering, 5));
+        r.play(2.0);
+        QTest::qWait(DiversityModel::kSampleMs + 100);
+        QVERIFY(r.model.canCompare() && !r.model.isComparing());
+        QVERIFY(r.parent()->escGain() > 0.0f);
+        r.model.setComparing(true);
+        r.play(1.0);
+        QTRY_VERIFY(r.model.isComparing());
+        QVERIFY(r.model.isOn());
+        QVERIFY(r.model.isSecondAlone() || r.parent()->escGain() == 0.0f);
+        if (end == QStringLiteral("click")) {
+            r.model.setComparing(false);
+            r.play(1.0);
+            QTRY_VERIFY(!r.model.isComparing());
+            QCOMPARE(r.model.activity(), Activity::Steering);  // no new measurement
+        } else if (end == QStringLiteral("retune")) {
+            r.parent()->setFilterWidth(300, 2400);
+            QTRY_VERIFY(!r.model.isComparing());
+        } else {
+            r.model.setOn(false);
+            QVERIFY(!r.model.isComparing() && r.gaveBack());
+        }
+        QVERIFY(!r.model.isSecondAlone());
+        QVERIFY(r.parent()->escEnabled() && r.parent()->escGain() > 0.0f);
+    }
+
     void unmutingTheMainSliceEndsIt()
     {
         Radio r;

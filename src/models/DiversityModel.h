@@ -43,6 +43,10 @@ public:
     [[nodiscard]] bool isOn() const { return m_on; }
     [[nodiscard]] bool isSecondAlone() const { return m_secondAlone; }
     void setOn(bool on);
+    // The better antenna alone instead of its own choice, to compare.
+    [[nodiscard]] bool canCompare() const;
+    [[nodiscard]] bool isComparing() const { return m_comparing; }
+    void setComparing(bool on);
     // Why it went off by itself, until it is used again.
     [[nodiscard]] QString lastNote() const { return m_note; }
 
@@ -123,6 +127,7 @@ private:
     bool m_stale{false};   // ESC may not be what the worker thinks
     bool m_tooFar{false};
     bool m_testing{false};
+    bool m_comparing{false};
     bool m_writing{false};
     bool m_secondAlone{false};
     int m_soundPan{50};       // of the main slice, before

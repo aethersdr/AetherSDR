@@ -62,6 +62,12 @@ public:
     {
         if (run == m_run && m_pilot) { m_pilot->setHeld(held); }
     }
+    void compare(int run, bool on)
+    {
+        if (run != m_run || !m_pilot) { return; }
+        m_pilot->setComparing(on);
+        report();
+    }
     void level(int run, double db)
     {
         if (run == m_run && m_pilot) { m_pilot->level(db); }
@@ -85,7 +91,7 @@ public:
         m_pilot->process(block.a.data(), block.b.data(), block.a.size());
         if (const auto next = m_pilot->takeSetting()) {
             emit setting(m_run, next->phaseRad, next->gain, next->second,
-                         m_pilot->state() == EscAutopilot::State::Measuring);
+                         m_pilot->state() == EscAutopilot::State::Measuring || m_pilot->isComparing());
         }
         m_samples += static_cast<qint64>(block.a.size());
         m_untilPicture += static_cast<qint64>(block.a.size());
@@ -98,7 +104,7 @@ public:
 
 signals:
     void setting(int run, double phaseRad, double gain, bool second, bool test);
-    void state(int run, int state, double gainDb);  // NaN: none
+    void state(int run, int state, double gainDb, bool comparing);  // NaN: none
     void restarted(int run);
     void picture(int run, const AetherSDR::EscAutopilot::Picture& picture);
 
@@ -107,7 +113,8 @@ private:
     {
         m_samples = 0;
         m_said = m_pilot->state();
-        emit state(m_run, static_cast<int>(*m_said), m_pilot->gainDb().value_or(std::nan("")));
+        emit state(m_run, static_cast<int>(*m_said), m_pilot->gainDb().value_or(std::nan("")),
+                   m_pilot->isComparing());
     }
 
     int m_run{0};
@@ -132,11 +139,12 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     connect(m_worker, &EscWorker::setting, this, [this](int run, double phase, double gain, bool second, bool test) {
         if (run == m_run && m_on) { apply({phase, gain, second}, test); }
     });
-    connect(m_worker, &EscWorker::state, this, [this](int run, int state, double gainDb) {
+    connect(m_worker, &EscWorker::state, this, [this](int run, int state, double gainDb, bool comparing) {
         if (run != m_run || !m_on) { return; }
         const auto now = static_cast<EscAutopilot::State>(state);
         const std::optional<double> gain = std::isnan(gainDb) ? std::nullopt : std::optional<double>(gainDb);
-        if (m_state == now && m_gainDb == gain) { return; }
+        if (m_state == now && m_gainDb == gain && m_comparing == comparing) { return; }
+        m_comparing = comparing;
         m_state = now;
         m_gainDb = gain;
         emit changed();
@@ -192,7 +200,8 @@ void DiversityModel::sample()
     std::optional<Sample> entry;
     if (m_fresh && m_slice) {
         m_latest = Sample{std::move(*m_fresh), m_slice->escPhaseShift(), m_slice->escGain()};
-        entry = Sample{{m_latest->picture.firstDb, m_latest->picture.secondDb, m_latest->picture.heardDb, {}},
+        entry = Sample{{m_latest->picture.firstDb, m_latest->picture.secondDb, m_latest->picture.heardDb,
+                        m_latest->picture.chosenDb, {}},
                        m_latest->phaseRad, m_latest->gain};
     } else if (m_state != EscAutopilot::State::Steering && m_state != EscAutopilot::State::NoSignal) {
         m_latest.reset();  // what it knew is about another frequency
@@ -500,6 +509,7 @@ void DiversityModel::beginSpot()
     ++m_run;  // what the worker still says is about the old spot
     m_fresh.reset();
     m_state = EscAutopilot::State::Settling;
+    m_comparing = false;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, spot, current, held = m_held || m_tooFar] {
         worker->start(run);
         worker->begin(run, spot, current, held);
@@ -570,6 +580,18 @@ void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
     if (slice) { slice->setEscGain(static_cast<float>(gain)); }
     m_writing = false;
     playSecond(second);
+}
+
+bool DiversityModel::canCompare() const
+{
+    const Activity now = activity();
+    return m_latest && (now == Activity::Steering || now == Activity::NoSignal);
+}
+
+void DiversityModel::setComparing(bool on)
+{
+    if (on && !canCompare()) { return; }
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, on] { worker->compare(run, on); });
 }
 
 void DiversityModel::playSecond(bool on)
@@ -684,6 +706,7 @@ void DiversityModel::stop()
     m_soundUntilMs = 0;
     m_secondHeld = false;
     m_testing = false;
+    m_comparing = false;
     m_held = false;
     m_tooFar = false;
     m_state.reset();

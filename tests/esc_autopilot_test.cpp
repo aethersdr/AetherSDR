@@ -193,6 +193,33 @@ int main()
         report("and takes the first antenna alone", r.esc.gain == 0.0 && !r.esc.second);
     }
     {
+        Radio r;
+        r.run(8.0);
+        const auto own = r.esc;
+        r.pilot.setComparing(true);
+        r.run(1.0);
+        report("comparing plays one antenna alone", r.pilot.isComparing() && (r.esc.second || r.esc.gain == 0.0));
+        const auto picture = r.pilot.picture();
+        report("and says what its own choice would do", picture && picture->chosenDb > picture->heardDb + 3.0
+            && picture->heardDb == std::max(picture->firstDb, picture->secondDb));
+        const int changes = r.changes;
+        r.run(40.0);
+        report("nothing else is played meanwhile", r.changes == changes && r.pilot.state() == State::Steering);
+        r.pilot.setComparing(false);
+        r.run(0.5);
+        report("then its own choice again", own.gain > 0.0 && r.esc.gain > 0.0 && !r.esc.second);
+        r.forget();
+        r.run(12.0);
+        report("without measuring again", r.pilot.state() == State::Steering && r.betterDb() > 6.0);
+        r.pilot.setComparing(true);
+        r.pilot.setHeld(true);
+        r.pilot.setHeld(false);
+        report("transmitting ends it", !r.pilot.isComparing());
+        r.begin();
+        r.pilot.setComparing(true);
+        report("before it has chosen there is nothing to compare", !r.pilot.isComparing());
+    }
+    {
         Radio r;  // streams that could not be lined up
         r.pilot.setComparable(false);
         r.wantedOnB = 20.0;
