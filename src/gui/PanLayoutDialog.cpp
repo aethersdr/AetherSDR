@@ -180,8 +180,10 @@ void PanLayoutDialog::buildUI(int maxPans, const QString& currentLayout)
             .arg(layout.panCount)
             .arg(layout.panCount > 1 ? "s" : ""));
         label->setAlignment(Qt::AlignCenter);
-        label->setStyleSheet(QString("QLabel { color: %1; font-size: 10px; }")
-            .arg(enabled ? "#8aa8c0" : "#404050"));
+        const bool glass = AetherSDR::GlassGround::active(this);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(label, QString("QLabel { color: %1; font-size: 10px; }")
+            .arg(glass ? (enabled ? "{{color.canon.muted}}" : "{{color.control.unavailable}}")
+                       : (enabled ? "#8aa8c0" : "#404050")));
         btnLayout->addWidget(label);
 
         btn->setEnabled(enabled);
