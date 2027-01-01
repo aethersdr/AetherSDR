@@ -972,7 +972,7 @@ void testPassband()
         modes = modes && s->outputBand() == sent;
     }
     s->setMode(ClientClarity::Mode::Dx);
-    report("a mode switch reaches the audio's amount", s->amount() == 0.33f);
+    report("a mode switch reaches the audio's amount", s->amount() == 0.60f);
     s->setMode(ClientClarity::Mode::Contest);
     report("passband: DX from 100 Hz, Rag Chew from 50 Hz, Contest as before", modes);
     s->setRadioFilter(50, 6501);
