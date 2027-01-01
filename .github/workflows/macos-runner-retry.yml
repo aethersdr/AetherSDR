@@ -12,7 +12,7 @@ name: macOS Runner Retry
 # leaves queued jobs cancelled with no runner, and re-running it would spend
 # scarce macOS capacity on a commit nobody is waiting for. A job that ran and
 # failed is never re-run here. ci.yml's macos-gate job lets a PR merge when
-# check-macos starves; this is what gives it another chance at a real run.
+# the hosted Mac starves. A hosted fallback retries directly on GitHub.
 #
 # No checkout and no code from the triggering run is executed. The only
 # input taken from the run is its ids; the branch name, which a fork
@@ -61,9 +61,8 @@ jobs:
           fi
           echo "Starved jobs: $(echo "$starved" | paste -sd, -)"
           echo "::notice::Re-running run $RUN_ID (attempt $ATTEMPT) for jobs that never got a runner: $(echo "$starved" | paste -sd, -)"
-          # check-macos alone: re-run the job that chooses its runner, and check-macos
-          # with it. If a maintainer's Mac has passed the commit by now, check-macos
-          # then ends on Linux instead of waiting for a hosted Mac again.
+          # Only pre-farm-first CI runs have a macos-runner chooser. Don't
+          # reopen an expired farm offer when check-macos-hosted starves.
           choose=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
             --jq '.jobs[] | select(.name == "macos-runner") | .id')
           if [ "$starved" = check-macos ] && [ -n "$choose" ]; then
