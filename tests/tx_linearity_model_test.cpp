@@ -1153,7 +1153,7 @@ void geniusPower()
     meters.setAmpHandle(0x42000001u);
     relay(77, 0x43000001u);
     relay(78, 0x42000001u);
-    const auto relayed = [&](int index) { meters.updateValues({index}, {qint16(50 * 128)}); };   // 100 W
+    const auto relayed = [&](int index) { meters.updateValues({quint16(index)}, {qint16(50 * 128)}); };   // 100 W
 
     TgxlConnection tunerLink;
     TunerModel& tuner = r.radio.tunerModel();
