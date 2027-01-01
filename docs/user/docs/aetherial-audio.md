@@ -326,7 +326,8 @@ page.
 ratio and floor; every other knob stays where you put it.
 
 The picture shows the received level of the last 4 seconds (thin) and what the
-gate let through (bold). The solid gold line is **Thresh**; drag it to move it.
+gate let through (bold); gold is what it held back. The solid line is **Thresh**;
+drag it to move it.
 The gate closes again below the dashed line. On the right is how loud each input
 level comes out.
 

@@ -5965,7 +5965,9 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         auxiliaryEffects->syncParametersFrom(*m_clientEqRx, *m_clientGateRx,
             *m_clientCompRx, *m_clientTubeRx, *m_clientPuduRx);
     }
-    const bool ownsDisplay = !auxiliaryEffects || auxiliaryOwnsDisplay(auxiliaryEffects);
+    // One that is not heard while transmitting leaves the place to one that is.
+    const bool ownsDisplay = !auxiliaryEffects
+        || (!txPresentationGated && auxiliaryOwnsDisplay(auxiliaryEffects));
     auto writeAudio = [this, source, externalSource, sourcePan, auxiliaryEffects, ownsDisplay,
                        txPresentationGated, bypassRxChainForTx, &feedRecording](
                           const QByteArray& data,

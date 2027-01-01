@@ -389,6 +389,8 @@ The tokens exist in that scope alone. A style sheet names them with a fallback,
 | `color.canon.keyEdge` | the edge of an AetherVoice mode button |
 | `color.canon.wave`, `.waveRms` | the waveform, until the operator picks a spectrum color, and its average |
 
+AetherRX has the same glass in Default Light, in the scope `canon/aetherRx`.
+
 ### Slice indicators
 
 | Token | Canonical | Notes |

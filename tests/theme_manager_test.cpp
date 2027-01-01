@@ -766,7 +766,7 @@ int main(int argc, char** argv)
         EXPECT_EQ(ThemeManager::extractReferencedTokens(sheet),
                   QStringList({"color.canon.key", "color.canon.nested"}));
         QWidget outside;
-        AetherSDR::theme::setContainer(&outside, QStringLiteral("canon/aetherRx"));
+        AetherSDR::theme::setContainer(&outside, QStringLiteral("applet/rx"));
         QWidget window;
         AetherSDR::theme::setContainer(&window, QStringLiteral("canon/aetherTx"));
         const auto contrast = [](const QColor& a, const QColor& b) {

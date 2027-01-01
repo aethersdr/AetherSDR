@@ -183,7 +183,7 @@ void GateView::paintStill(QPainter& p, const Palette& c)
     drawKeys(p, c, {left.left(), 0.0, left.width(), kTopInset - 3.0},
              {{tr("Received"), tr("In"), c.accent, 1.4},
               {tr("Let through"), tr("Out"), c.bright, 2.4},
-              {tr("Held back"), tr("Held"), mixed(c.ground, c.accent, 0.42), 7.0}});
+              {tr("Held back"), tr("Held"), c.peak, 8.0}});
     p.setFont(small);
     p.setPen(lit ? c.soft : c.muted);
     p.drawText(QRectF(right.left(), 0.0, right.width(), kTopInset - 3.0), Qt::AlignCenter,
@@ -232,16 +232,17 @@ void GateView::paintLive(QPainter& p, const Palette& c)
             p.setBrush(fill);
             p.drawPolygon(line);
         };
-        body(in, withAlpha(c.accent, 0.55), withAlpha(c.accent, 0.22));
+        // Gold, and the rest opaque over it: what shows is what was held back.
+        body(in, withAlpha(c.peak, 0.55), withAlpha(c.peak, 0.30));
         body(out, mixed(c.ground, c.bright, 0.55), mixed(c.ground, c.bright, 0.10));
         drawTrace(p, in, c.accent, 1.2);
         drawTrace(p, out, c.bright, 1.8);
     }
     const double opens = yOf(m_set.threshold);
     const double closes = yOf(std::max(m_set.threshold - m_set.hysteresis, kMinDb));
-    p.setPen(QPen(lit ? c.peak : c.muted, 1.4));
+    p.setPen(QPen(lit ? c.ink : c.muted, 1.4));
     p.drawLine(QPointF(r.left(), opens), QPointF(r.right(), opens));
-    p.setPen(QPen(lit ? withAlpha(c.peak, 0.6) : c.muted, 1.0, Qt::DashLine));
+    p.setPen(QPen(lit ? withAlpha(c.ink, 0.6) : c.muted, 1.0, Qt::DashLine));
     p.drawLine(QPointF(r.left(), closes), QPointF(r.right(), closes));
     p.restore();
 

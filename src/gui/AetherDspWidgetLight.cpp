@@ -28,16 +28,18 @@ namespace AetherSDR {
 
 namespace {
 
-// A choice as a chip: the text lights up, no dot beside it.
+// A choice as a chip, no dot beside it: the chosen one is filled, with dark
+// text on light or the reverse, so it is told apart without its color.
 QString chipStyle()
 {
     return QStringLiteral(
         "QRadioButton, QCheckBox { spacing: 0; padding: 3px 7px; font-size: 11px;"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px;"
         " background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; }"
-        "QRadioButton:hover, QCheckBox:hover { color: {{color.canon.ink}}; }"
-        "QRadioButton:checked, QCheckBox:checked { color: {{color.canon.cyan}};"
-        " border-color: {{color.canon.cyan}}; }"
+        "QRadioButton:hover:!checked, QCheckBox:hover:!checked { color: {{color.canon.ink}}; }"
+        "QRadioButton:checked, QCheckBox:checked { color: {{color.background.0}};"
+        " background: {{color.canon.keyLit|color.canon.cyan}}; border-color: {{color.canon.cyan}};"
+        " font-weight: 600; }"
         "QRadioButton:focus, QCheckBox:focus { border: 1px solid {{color.canon.ink}}; }"
         "QRadioButton::indicator, QCheckBox::indicator { width: 0; height: 0; border: none; }");
 }
@@ -148,7 +150,9 @@ void AetherDspWidget::layOutLight()
             ThemeManager::instance().applyStyleSheet(button, chipStyle());
             // A radio button does not count its sheet's padding.
             button->ensurePolished();
-            button->setMinimumWidth(button->fontMetrics().horizontalAdvance(button->text()) + 16);
+            QFont chosen = button->font();
+            chosen.setWeight(QFont::DemiBold);
+            button->setMinimumWidth(QFontMetrics(chosen).horizontalAdvance(button->text()) + 16);
             button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
             row->addWidget(button);
         }
