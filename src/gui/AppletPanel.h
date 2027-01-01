@@ -198,6 +198,7 @@ public:
     ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
+    QPushButton* txLinearitySettingsButton() { return m_txLinearitySettingsBtn; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
     QPushButton* lpMeterSettingsButton() { return m_lpMeterSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
@@ -506,6 +507,7 @@ private:
     PureSignalApplet* m_pureSignalApplet{nullptr};
     TxProcApplet* m_txProcApplet{nullptr};
     TxLinearityPanel* m_txLinearityApplet{nullptr};
+    QPushButton* m_txLinearitySettingsBtn{nullptr};   // gear in the applet's title bar
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};

@@ -2725,10 +2725,12 @@ private:
     void reflectWfmButtons(bool on, int sliceId);
 
     std::unique_ptr<TxLinearityModel> m_txLinearity;
+    CanonWindow* m_txLinearityWindow{nullptr};   // created on first use
     std::unique_ptr<OnAirMonitor> m_onAirMonitor;   // before the model it listens to
     void refreshMonitorButtons();
     QString m_onAirNotice;
     void wireTxLinearity();
+    void showTxLinearityWindow();   // Tools menu, and the LIN applet's gear
     void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
     void wireCquam();

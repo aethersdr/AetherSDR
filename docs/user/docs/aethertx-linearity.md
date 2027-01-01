@@ -1,7 +1,7 @@
 ---
-title: "AetherTX: Linearity"
+title: "Linearity"
 slug: "/aethertx-linearity"
-description: "See how clean your signal is on the air, compare two settings, and run a two-tone test in AetherTX."
+description: "See how clean your signal is on the air, compare two settings, and run a two-tone test."
 status: "Experimental"
 applies_to: ["FlexRadio"]
 ---
@@ -12,7 +12,7 @@ applies_to: ["FlexRadio"]
 
 :::
 
-Linearity shows how clean your signal is **after** the radio and the amplifier. It is a measuring tool. It never changes your audio.
+Linearity shows how clean your signal is **after** the radio and the amplifier. It is a measuring tool with a window of its own, and it works with any microphone, also one plugged into the radio. It never changes your audio.
 
 ## What it is for
 
@@ -30,7 +30,7 @@ The pictures on this page were made with test signals, not with a real transmitt
 
 *Linearity → Sampler input → RX_A.*
 
-1. Click **Linearity**, the last name in the column.
+1. Open **Tools → Linearity...**.
 2. **TX output** is the antenna you transmit on.
 3. **Sampler input** is where the sample of your signal comes back:
    - **RX_A**, or another receive port, is the choice for most stations. It shows the signal **after your amplifier**. You need the amplifier's sample output, or a coupler or RF sampler, connected to that port.
@@ -111,9 +111,9 @@ The radio makes the tones itself. They don't pass through AetherTX, so this test
 
 *The arrow at the end of the applet buttons → LIN.*
 
-The **Linearity** applet shows the same measurement in the main window, so that you can keep an eye on it while you operate.
+The **Linearity** applet shows the same picture and the power meter in the main window, so that you can keep an eye on them while you operate. Everything else is in the Linearity window: click the gear in the applet's title bar to open it. The power meter follows the source you chose there under **Power**.
 
-With a separate sampler port, such as **RX_A**, your receiver is muted and listens to that port for as long as the tab or the applet is open. Close both to hear the band again, and before you change bands.
+With a separate sampler port, such as **RX_A**, your receiver is muted and listens to that port for as long as the window or the applet is open. Close both to hear the band again, and before you change bands.
 
 ## See also
 

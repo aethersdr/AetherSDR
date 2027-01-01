@@ -14,14 +14,14 @@ applies_to: ["FlexRadio"]
 
 A transmitter or amplifier that is driven too hard spreads your signal onto the channels beside it. The linearity check shows that while you transmit: how wide your signal is, and how much of it lands outside your transmit filter.
 
-It is the last tab in AetherTX, **Linearity**, and there is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same measurement. It is not a processing stage. It has no on/off switch and never changes your audio.
+Open it from **Tools → Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
 
 The picture has two views:
 
 - **Live**, the one that opens, measures your own signal while you talk. It never keys the radio.
 - **Two-tone test** is a diagnostic. **One press of the button transmits** two steady tones and measures the distortion between them. **Back to live** returns to your own signal.
 
-The other controls on the tab:
+The other controls in the window:
 
 - **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
 - **Run A** and **Run B** record what you transmit, so that you can compare two settings. See [Compare two runs](#compare-two-runs).
@@ -29,7 +29,7 @@ The other controls on the tab:
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
-For a first look with moving pictures, see [AetherTX: Linearity](./aethertx-linearity.md).
+For a first look with moving pictures, see [Linearity](./aethertx-linearity.md).
 
 ## Requirements
 
@@ -44,7 +44,7 @@ The check looks at the band around your transmission, through a receiver in the 
 
 ### Set up feedback from the radio
 
-Two lists at the bottom of the **Linearity** tab say how your signal travels:
+Two lists at the bottom of the **Linearity** window say how your signal travels:
 
 - **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing.
 - **Sampler input** is the port the sample of your signal comes back on.
@@ -57,11 +57,11 @@ For an amplifier with its sample connected to the radio, that is for example **A
 | Your transmit antenna, such as **ANT1** | The radio's own output, with no cable. Works only on some radios |
 | **None** | Nothing is measured, and your receiver is left alone |
 
-On a FlexRadio on your own network, opening the tab starts with your transmit antenna by itself. Over SmartLink, choose an input first.
+On a FlexRadio on your own network, opening the window starts with your transmit antenna by itself. Over SmartLink, choose an input first.
 
-When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. A receiver you unmute or add in the meantime is muted too. Audio that goes to other programs over DAX or TCI is not muted. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, leave the tab or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
+When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. A receiver you unmute or add in the meantime is muted too. Audio that goes to other programs over DAX or TCI is not muted. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, close the window and the applet, or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
 
-The check uses one free DAX IQ channel while the tab or the applet is visible, and gives it back when both are closed. If the panadapter is still set to the check's own channel but nothing streams from it, for example after an earlier session, the check clears that setting by itself.
+The check uses one free DAX IQ channel while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to the check's own channel but nothing streams from it, for example after an earlier session, the check clears that setting by itself.
 
 While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
 
@@ -95,7 +95,7 @@ The spill **relative to your signal** should stay the same. If it improves, the 
 
 ## Using the live view
 
-Open the tab and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay.
+Open the window and talk. The figures appear after about 1.5 seconds of speech, and describe roughly the last three seconds of it. Pauses don't count. When you stop, the last figures stay.
 
 A line above the picture says why when nothing can be measured. The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
@@ -195,7 +195,7 @@ The time limit and the other checks run in AetherSDR. If the app hangs during a 
 
 If a test is cut off by a lost connection, AetherSDR sets **TUNE** back to a single carrier the next time it connects to that radio.
 
-While it transmits, a large red **Stop** button lies across the top of the tab and of the applet, and the picture shows the time that is left.
+While it transmits, a large red **Stop** button lies across the top of the window, and the picture shows the time that is left.
 
 ### Read the result
 
@@ -209,7 +209,7 @@ In the picture the two tall light blue bars are the tones. The white bars beside
 
 ### Compare predistortion off and on
 
-On a FlexRadio with SmartSignal, record a two-tone test as **Run A** with **APD** off, and another as **Run B** with it on, at the same frequency and power. In the report, a negative difference for a product is an improvement. In the picture on the tab, the wider gray bars behind the white ones are the last test with APD off.
+On a FlexRadio with SmartSignal, record a two-tone test as **Run A** with **APD** off, and another as **Run B** with it on, at the same frequency and power. In the report, a negative difference for a product is an improvement. In the picture, the wider gray bars behind the white ones are the last test with APD off.
 
 ## Troubleshooting
 

@@ -9,7 +9,11 @@
 #include "AetherDspWidget.h"
 #include "AppletPanel.h"
 #include "AetherialAudioStrip.h"
+#include "StagePage.h"
 #include "TxLinearityPanel.h"
+#include "core/ThemeManager.h"
+#include "FramelessResizer.h"
+#include "CanonWindow.h"
 #include "models/OnAirMonitor.h"
 #include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
@@ -66,6 +70,7 @@
 #include <QScopedValueRollback>
 #include <QStatusBar>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <array>
 #include <memory>
@@ -224,7 +229,6 @@ void MainWindow::refreshTxMicReadyIndicators()
     }
 }
 
-// Runs whenever a view may have appeared; each call wires what is new.
 void MainWindow::wireTxLinearity()
 {
     if (!m_txLinearity) {
@@ -266,11 +270,31 @@ void MainWindow::wireTxLinearity()
     if (m_appletPanel) {
         m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());
     }
-    if (m_aetherialStrip && !m_aetherialStrip->findChild<TxLinearityPanel*>()) {
+}
+
+// A tool of its own, not part of AetherTX: it measures what the radio
+// transmits, so it works with any microphone and any audio path. Closing it
+// hides it, which ends a test and pauses the measurement.
+void MainWindow::showTxLinearityWindow()
+{
+    if (!m_txLinearityWindow) {
+        m_txLinearityWindow = new CanonWindow(tr("Linearity"), this, CanonWindow::Kind::Workspace);
+        theme::setContainer(m_txLinearityWindow, QStringLiteral("canon/aetherTx"));
+        FramelessResizer::install(m_txLinearityWindow);
+        ThemeManager::instance().applyStyleSheet(m_txLinearityWindow->bodyWidget(), canonBodyStyleSheet());
+        m_txLinearityWindow->setObjectName(QStringLiteral("txLinearityWindow"));
+        m_txLinearityWindow->setGeometryKey(QStringLiteral("TxLinearityWindowGeometry"));
+        auto* col = new QVBoxLayout(m_txLinearityWindow->bodyWidget());
+        col->setContentsMargins(14, 12, 14, 14);
+        col->setSpacing(10);
+        col->addWidget(makeCanonHeader(tr("Linearity")));
         auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
         page->setModel(m_txLinearity.get());
-        m_aetherialStrip->setLinearityPage(page);
+        col->addWidget(page, 1);
+        m_txLinearityWindow->setMinimumSize(460, 400);
+        m_txLinearityWindow->resize(620, 480);
     }
+    m_txLinearityWindow->showAndActivate();
 }
 
 // REC, PLAY and ON AIR show what is so, in both windows.

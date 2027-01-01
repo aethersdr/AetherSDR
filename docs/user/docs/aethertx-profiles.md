@@ -10,7 +10,7 @@ A profile stores your whole AetherTX setup under a name.
 
 No single setting suits everything. What cuts through a pile-up is tiring on the local net, and a second operator or a second microphone needs different values altogether. Turning a dozen knobs back and forth never brings you quite to the same place.
 
-A profile remembers every stage's settings, which stages are on, and their order. It leaves your receive audio alone, and it does not include the Linearity tab.
+A profile remembers every stage's settings, which stages are on, and their order. It leaves your receive audio alone.
 
 Three are enough for most stations: one for **contests**, one for **DX** and one for **rag chews**.
 
