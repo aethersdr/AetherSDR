@@ -447,7 +447,7 @@ SliceTroubleshootingDialog::SliceTroubleshootingDialog(RadioModel* model,
     m_summaryView->setLineWrapMode(QPlainTextEdit::NoWrap);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_summaryView, "QPlainTextEdit {"
         "  background: {{color.background.0}};"
-        "  color: #d6e4f2;"
+        "  color: {{color.text.primary}};"
         "  font-family: monospace;"
         "  font-size: 11px;"
         "  border: 1px solid {{color.background.1}};"
@@ -459,7 +459,7 @@ SliceTroubleshootingDialog::SliceTroubleshootingDialog(RadioModel* model,
     m_jsonView->setLineWrapMode(QPlainTextEdit::NoWrap);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_jsonView, "QPlainTextEdit {"
         "  background: {{color.background.0}};"
-        "  color: #9ed4ff;"
+        "  color: {{color.text.primary}};"
         "  font-family: monospace;"
         "  font-size: 11px;"
         "  border: 1px solid {{color.background.1}};"
