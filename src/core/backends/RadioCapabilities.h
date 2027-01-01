@@ -1001,7 +1001,6 @@ struct RadioCapabilities {
     struct DiversityControl {
         // The combining needs it; without a name, no license is asked for.
         QString requiredLicenseFeature;
-        double maximumGain = 2.0;
     };
     std::optional<DiversityControl> diversityControl;
     // The gain the AGC-T knob (0..100) sets: offsetDb + dbPerStep * knob, both

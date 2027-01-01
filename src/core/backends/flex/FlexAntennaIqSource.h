@@ -102,6 +102,7 @@ private:
     QString m_shownWaterfall;
     QTimer m_swapTimer;
     int m_otherCreations{0};
+    int m_unanswered{0};  // of what it can't do without
     QList<std::function<void()>> m_queued;
 };
 

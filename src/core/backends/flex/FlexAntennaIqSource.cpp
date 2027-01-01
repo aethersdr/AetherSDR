@@ -3,6 +3,7 @@
 
 #include "core/LogManager.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace AetherSDR {
@@ -102,20 +103,21 @@ void FlexAntennaIqSource::setUp()
         QStringLiteral("rfgain=%1").arg(m_request.rfGain),
         QStringLiteral("fps=1"),
         QStringLiteral("daxiq_channel=%1").arg(m_request.iqChannel)};
-    for (qsizetype i = 0; i < commands.size(); ++i) {
-        const bool last = i == commands.size() - 1;
-        const bool needed = !commands[i].startsWith(QLatin1String("fps"));
-        const auto answered = [this, run, last, needed](const RadioControlReply& result) {
-            if (run != m_run || m_state != State::SettingUp) { return; }
-            if (needed && result.kind != RadioControlReply::Kind::Accepted) {
+    // In whatever order the answers come.
+    const auto isNeeded = [](const QString& command) { return !command.startsWith(QLatin1String("fps")); };
+    m_unanswered = static_cast<int>(std::count_if(commands.cbegin(), commands.cend(), isNeeded));
+    for (const QString& command : commands) {
+        const auto answered = [this, run, needed = isNeeded(command)](const RadioControlReply& result) {
+            if (!needed || run != m_run || m_state != State::SettingUp) { return; }
+            if (result.kind != RadioControlReply::Kind::Accepted) {
                 remove();
                 finish(result);
-            } else if (last) {
+            } else if (--m_unanswered == 0) {
                 m_state = State::On;
                 finish(result);
             }
         };
-        if (!send(QStringLiteral("display pan set %1 %2").arg(m_panId, commands[i]), answered)) {
+        if (!send(QStringLiteral("display pan set %1 %2").arg(m_panId, command), answered)) {
             answered({RadioControlReply::Kind::Failed, -1, QStringLiteral("not sent")});
         }
         if (run != m_run || m_state == State::Stopping || m_state == State::Off) { return; }

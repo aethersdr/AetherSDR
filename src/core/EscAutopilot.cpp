@@ -12,6 +12,7 @@ constexpr double kStageSeconds = 1.1;
 constexpr double kHeardAfter = 0.35;   // a setting, by the meter, its averaging included
 constexpr double kLastLag = 0.2;       // for the last readings of a measurement
 constexpr double kSteerSeconds = 0.2;
+constexpr double kBetweenSeconds = 0.5;  // at least, from one change to the next: each is two commands
 constexpr double kCheckSeconds = 2.5;  // of readings, within the engine's history
 constexpr double kNeighborGapHz = 600.0;
 constexpr double kNeighborWidthHz = 2400.0;
@@ -297,7 +298,7 @@ void EscAutopilot::steer()
         return;
     }
     const Setting next{advice->phaseRad, advice->gain, advice->second};
-    if (settled(next)) { set(next); }
+    if (m_now - m_setAt >= kBetweenSeconds && settled(next)) { set(next); }
 }
 
 std::optional<double> EscAutopilot::gainDb() const

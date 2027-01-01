@@ -5,6 +5,7 @@
 #include "models/EscMemory.h"
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -45,6 +46,7 @@ public:
     void setHeadingSource(std::function<std::optional<double>(const QString& band)> source) { m_heading = std::move(source); }
 
     [[nodiscard]] bool canPair() const;  // whether DIV can be switched here
+    [[nodiscard]] QString reasonAgainstPairing() const;
     [[nodiscard]] QString reasonAgainst() const;  // empty if it can be turned on
     [[nodiscard]] bool isOn() const { return m_on; }
     [[nodiscard]] bool isSecondAlone() const { return m_secondAlone; }
@@ -67,6 +69,8 @@ public:
 
     enum class Activity { Off, Starting, Settling, Measuring, Steering, NoSignal, Held, TooFar };
     [[nodiscard]] Activity activity() const;
+    // Held, and not because of a transmission.
+    [[nodiscard]] bool isProfileLoading() const;
     // Estimated, over the first antenna alone; only while steering.
     [[nodiscard]] std::optional<double> gainDb() const { return m_gainDb; }
     // The slice it works on, or would: of a diversity pair the main one.
@@ -112,8 +116,11 @@ private:
     // What is borrowed stands in the radio's settings meanwhile. If the program
     // ends before giving it back, the radio brings it along at the next
     // connection, as a panadapter on screen: then it is given back there.
-    void noteBorrowed();
-    void forgetBorrowed();
+    // What to give back after a crash, and where. False if it can't be stored.
+    [[nodiscard]] QJsonObject borrowed() const;
+    bool noteBorrowed();
+    bool forgetBorrowed();
+    void keepNoteCurrent();
     // What ESC was set to last, for the next time here.
     std::optional<EscAutopilot::Setting> recall();
     void learn();
@@ -168,6 +175,8 @@ private:
     double m_centerMhz{0.0};
     double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
+    QJsonObject m_noted;
+    QJsonObject m_seenNote;
     QString m_place;
     bool m_recalled{false};
     std::optional<double> m_beam;  // the direction the setting belongs to
@@ -194,7 +203,8 @@ private:
     QTimer m_tick;
     QTimer m_leftovers;
     QElapsedTimer m_clock;
-    qint64 m_heardMs[2]{0, 0};
+    qint64 m_heardMs[2]{0, 0};  // what it can use
+    QString m_unusable;         // why what came last was not
     qint64 m_feedFromMs{0};
 };
 

@@ -109,7 +109,7 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
 - **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change. The automatic squelch and the adaptive RX filter wait meanwhile
 - **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction, and uses it again once the beam has turned there. A station controller can send the heading over MQTT instead: switch on **Beam heading** in **Settings → MQTT...** (see [MQTT Station Automation](./mqtt-station-automation.md#built-in-topics)).
-- **While you transmit** nothing changes
+- **While you transmit**, or a profile loads, nothing changes
 - **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
@@ -150,7 +150,7 @@ Even without a specific interference source, diversity + ESC can reduce overall 
 - **Phase settings are frequency-dependent** — what works on 20m may not be optimal on 40m
 - **Client noise reduction keeps the two antennas apart.** Every AetherSDR noise-reduction method processes left and right separately, so if you pan the two diversity slices to opposite ears, each ear keeps its own antenna (see [DSP Noise Mitigation](./dsp-noise-mitigation.md))
 - **A diversity child is not a split partner** — the SPLIT/SWAP badges ignore it (see [Split Operation](./split-operation.md))
-- **ESC state is not saved** — after band changes or reconnects, re-adjust it or let Auto ESC measure again
+- **Settings you make by hand are not saved** — after band changes or reconnects, re-adjust them. [Auto ESC](#auto-esc) remembers what worked on each band
 
 ## Reference
 
@@ -192,9 +192,9 @@ ESC appears only on the **parent** slice, and only while DIV is on.
 
 ### My ESC settings were lost
 
-ESC state is not saved, so it resets after band changes and reconnects.
+Settings you make by hand are not saved, so they reset after band changes and reconnects.
 
-1. Turn on [Auto ESC](#auto-esc), or re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
+1. Turn on [Auto ESC](#auto-esc), which remembers what worked on each band with the same two antennas, or re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
 
 ## See also
 

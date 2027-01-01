@@ -1,11 +1,26 @@
 #include "MqttRotorHeading.h"
 
+#include "models/BandDefs.h"
+
 #include <QJsonDocument>
 #include <QJsonObject>
 
 #include <cmath>
 
 namespace AetherSDR {
+
+namespace {
+// As the program calls it; empty if it is none.
+QString known(const QString& name)
+{
+    const QString band = name.trimmed().toLower();
+    if (band == QLatin1String("70cm")) { return QStringLiteral("440"); }
+    for (const BandDef& def : kBands) {
+        if (band == QLatin1String(def.name)) { return band; }
+    }
+    return {};
+}
+} // namespace
 
 bool MqttRotorHeading::receive(const QByteArray& payload)
 {
@@ -18,7 +33,10 @@ bool MqttRotorHeading::receive(const QByteArray& payload)
         const QJsonValue value = message[QStringLiteral("heading")];
         ok = value.isDouble();
         degrees = ok ? value.toDouble() : value.toString().toDouble(&ok);
-        band = message[QStringLiteral("band")].toString().trimmed().toLower();
+        if (message.contains(QStringLiteral("band"))) {
+            band = known(message[QStringLiteral("band")].toString());
+            ok = ok && !band.isEmpty();
+        }
     }
     // A rotator with overlap reports past a full turn, or below zero.
     if (!ok || !std::isfinite(degrees) || degrees < -360.0 || degrees > 720.0) { return false; }

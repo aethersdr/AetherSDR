@@ -330,8 +330,14 @@ static QString topicEnabledKey(const QString& topic)
     return QStringLiteral("mqtt_internal_") + key;
 }
 
+// Newer topics are kept in the MQTT document, not in a key each.
+static const QString kBeamHeading = QStringLiteral("beamHeading");
+
 bool isMqttTopicEnabled(const QString& topic)
 {
+    if (topic == kRotorHeadingTopic) {
+        return mqttSettingsObject().value(kBeamHeading).toBool(false);
+    }
     for (const auto& def : internalMqttSubscribeTopicDefs()) {
         if (def.topic == topic)
             return !def.gateable || AppSettings::instance()
@@ -347,6 +353,12 @@ bool isMqttTopicEnabled(const QString& topic)
 
 void setMqttTopicEnabled(const QString& topic, bool enabled)
 {
+    if (topic == kRotorHeadingTopic) {
+        QJsonObject obj = mqttSettingsObject();
+        obj.insert(kBeamHeading, enabled);
+        saveMqttSettingsObject(obj);
+        return;
+    }
     AppSettings::instance().setValue(topicEnabledKey(topic), enabled);
 }
 

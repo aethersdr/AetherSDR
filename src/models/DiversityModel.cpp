@@ -230,6 +230,7 @@ void DiversityModel::sample()
     if (now - m_sampledMs < kSampleMs) { return; }
     m_sampledMs = now;
     learn();
+    keepNoteCurrent();
     std::optional<Sample> entry;
     if (m_fresh && m_slice) {
         m_latest = Sample{std::move(*m_fresh), m_slice->escPhaseShift(), m_slice->escGain()};
@@ -314,7 +315,18 @@ QString DiversityModel::reasonForRadio() const
 
 bool DiversityModel::canPair() const
 {
-    return slice() && reasonForRadio().isEmpty();
+    return reasonAgainstPairing().isEmpty();
+}
+
+QString DiversityModel::reasonAgainstPairing() const
+{
+    const QString why = reasonForRadio();
+    return why.isEmpty() && !slice() ? tr("Choose a slice first.") : why;
+}
+
+bool DiversityModel::isProfileLoading() const
+{
+    return m_held && !m_radio.isRadioTransmitting();
 }
 
 QString DiversityModel::reasonFor(const SliceModel* slice) const
@@ -392,6 +404,7 @@ void DiversityModel::start(SliceModel* slice)
     m_history.clear();
     m_latest.reset();
     m_fresh.reset();
+    m_unusable.clear();
     m_rate = rateFor(widestHz());
     if (m_rate == 0) {
         m_tooFar = true;
@@ -410,11 +423,15 @@ void DiversityModel::start(SliceModel* slice)
     }
 
     m_wasShown = false;
-    noteBorrowed();  // first: a crash may follow
     m_scope = m_radio.settingsScope();
     m_place.clear();
     m_learned.reset();
     m_recalled = false;
+    m_seenNote = {};
+    if (!noteBorrowed()) {  // first: a crash may follow
+        letGo(tr("The settings can't be written, so a crash could leave the radio changed."));
+        return;
+    }
 
     m_links = new QObject(this);
     connect(slice, &SliceModel::escPhaseShiftChanged, m_links, [this](float value) { escSeen(value, m_phaseWrites); });
@@ -427,7 +444,13 @@ void DiversityModel::start(SliceModel* slice)
         if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); }
     });
     // An antenna or its gain changes the phase between the two.
-    connect(m_pan, &PanadapterModel::rxAntennaChanged, m_links, [this] { beginSpot(); });
+    connect(m_pan, &PanadapterModel::rxAntennaChanged, m_links, [this] {
+        if (m_pan && m_second && m_pan->rxAntenna() == m_second->rxAntenna()) {
+            letGo(tr("Both receivers are on %1.").arg(m_pan->rxAntenna()));
+        } else {
+            beginSpot();
+        }
+    });
     connect(m_pan, &PanadapterModel::rfGainChanged, m_links, [this] { beginSpot(); });
     const auto again = [this] {
         // Its IQ would still come from the old one, or with the old gain.
@@ -470,6 +493,11 @@ void DiversityModel::start(SliceModel* slice)
         m_leases[i] = std::make_unique<DaxIqChannelLease>(m_radio, m_channels[i]);
         connect(m_leases[i].get(), &DaxIqChannelLease::iqSamples, m_links,
                 [this, i](const QVector<float>& iq, int rate, qint64 timeNs) {
+            if (timeNs <= 0 || rate != m_rate) {  // tick() lets go if it stays so
+                m_unusable = timeNs <= 0 ? tr("The radio's IQ has no time stamps.")
+                                         : tr("The sample rate of a DAX IQ channel was changed.");
+                return;
+            }
             m_heardMs[i] = m_clock.elapsed();
             if (m_held || m_heardMs[i] < m_feedFromMs) { return; }
             QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, sentMs = steadyMs(), i, timeNs, rate, iq] {
@@ -541,6 +569,7 @@ void DiversityModel::spotChanged()
     }
     if (rate != 0 && rate != m_rate) {
         m_rate = rate;
+        m_heardMs[0] = m_heardMs[1] = m_clock.elapsed();
         for (const int channel : m_channels) { m_radio.daxIqModel().setSampleRate(channel, rate); }
     }
     beginSpot();
@@ -609,9 +638,10 @@ void DiversityModel::tick()
     }
     const qint64 now = m_clock.elapsed();
     if (hold || !m_secondHeld) { m_heardMs[0] = m_heardMs[1] = now; }
+    if (now - std::min(m_heardMs[0], m_heardMs[1]) < kTickMs) { m_unusable.clear(); }
     for (const qint64 heard : m_heardMs) {
         if (now - heard > kSilentMs) {
-            letGo(tr("No IQ came from the radio."));
+            letGo(m_unusable.isEmpty() ? tr("No IQ came from the radio.") : m_unusable);
             return;
         }
     }
@@ -694,7 +724,12 @@ void DiversityModel::playSecond(bool on)
         m_soundPan = main->audioPan();
         m_soundMuted = main->audioMute();  // by the operator: then nothing plays
         m_secondAlone = true;
-        noteBorrowed();  // a crash would leave the main slice muted
+        if (!noteBorrowed()) {  // a crash would leave the main slice muted
+            m_secondAlone = false;
+            m_writing = false;
+            letGo(tr("The settings can't be written, so a crash could leave the radio changed."));
+            return;
+        }
         main->setAudioMute(true);
         if (main) { setEsc(*main, false); }
     } else {
@@ -779,7 +814,8 @@ void DiversityModel::escSeen(double value, QList<Write>& writes)
     while (writes.size() > 1 && now - writes.first().atMs >= kEchoMs) { writes.removeFirst(); }
     if (ours) { return; }
     m_testing = false;  // theirs stays
-    letGo(tr("ESC was changed by hand."));
+    letGo(m_radio.profileLoadRadioStateWritesHeld() ? tr("A profile changed ESC.")
+                                                    : tr("ESC was changed by hand."));
 }
 
 void DiversityModel::stop()
@@ -916,32 +952,59 @@ void DiversityModel::storeLearned()
     int schema = 0;
     EscMemory memory(m_scope.featureExact(EscMemory::kFeature, &schema));
     if (schema > EscMemory::kSchema || !memory.remember(learned->place, learned->heading, learned->entry)) { return; }
-    m_scope.setFeature(EscMemory::kFeature, EscMemory::kSchema, memory.document());
+    if (!m_scope.setFeature(EscMemory::kFeature, EscMemory::kSchema, memory.document())) {
+        qCWarning(lcProtocol) << "Auto ESC: could not store the setting that worked";
+        return;
+    }
     AppSettings::instance().save();
 }
 
-void DiversityModel::noteBorrowed()
+QJsonObject DiversityModel::borrowed() const
+{
+    return {{QStringLiteral("antenna"), m_second->rxAntenna()}, {QStringLiteral("centerMhz"), m_centerMhz},
+            {QStringLiteral("iqChannel"), m_channels[1]}, {QStringLiteral("mainIqChannel"), m_channels[0]},
+            {QStringLiteral("mainPanAntenna"), m_pan->rxAntenna()},
+            {QStringLiteral("mainAntenna"), m_slice->rxAntenna()},
+            {QStringLiteral("mainMhz"), m_slice->frequency()},
+            {QStringLiteral("mainMuted"), m_secondAlone && !m_soundMuted},
+            {QStringLiteral("anyWidth"), m_wasShown}};
+}
+
+bool DiversityModel::noteBorrowed()
 {
     const RadioSettingsScope scope = m_radio.settingsScope();
-    if (!scope.hasRadioIdentity() || !m_second) { return; }
+    if (!scope.hasRadioIdentity() || !m_second || !m_slice || !m_pan) { return true; }
     int schema = 0;
     scope.featureExact(kFeature, &schema);
-    if (schema > kSchema) { return; }  // a newer version's
-    scope.setFeature(kFeature, kSchema, QJsonObject{
-        {QStringLiteral("antenna"), m_second->rxAntenna()}, {QStringLiteral("centerMhz"), m_centerMhz},
-        {QStringLiteral("iqChannel"), m_channels[1]}, {QStringLiteral("mainIqChannel"), m_channels[0]},
-        {QStringLiteral("mainMuted"), m_secondAlone && !m_soundMuted},
-        {QStringLiteral("anyWidth"), m_wasShown}});
+    m_noted = borrowed();
+    if (schema > kSchema || !scope.setFeature(kFeature, kSchema, m_noted)) {  // a newer version's, or read-only
+        qCWarning(lcProtocol) << "Auto ESC: could not store what it borrows from the radio";
+        return false;
+    }
     AppSettings::instance().save();
+    return true;
 }
 
-void DiversityModel::forgetBorrowed()
+bool DiversityModel::forgetBorrowed()
 {
     const RadioSettingsScope scope = m_radio.settingsScope();
     int schema = 0;
-    if (!scope.hasRadioIdentity() || scope.featureExact(kFeature, &schema).isEmpty() || schema > kSchema) { return; }
-    scope.setFeature(kFeature, kSchema, {});
+    if (!scope.hasRadioIdentity() || scope.featureExact(kFeature, &schema).isEmpty()) { return true; }
+    if (schema > kSchema || !scope.setFeature(kFeature, kSchema, {})) {
+        qCWarning(lcProtocol) << "Auto ESC: could not clear the note of what it borrowed";
+        return false;
+    }
     AppSettings::instance().save();
+    return true;
+}
+
+void DiversityModel::keepNoteCurrent()
+{
+    if (!m_second || !m_slice || !m_pan) { return; }
+    const QJsonObject now = borrowed();
+    // Not at every step of the tuning knob. An old note matches nothing.
+    if (now == m_seenNote && now != m_noted) { noteBorrowed(); }
+    m_seenNote = now;
 }
 
 void DiversityModel::giveBackLeftovers()
@@ -950,36 +1013,47 @@ void DiversityModel::giveBackLeftovers()
     const RadioSettingsScope scope = m_radio.settingsScope();
     int schema = 0;
     const QJsonObject note = scope.hasRadioIdentity() ? scope.featureExact(kFeature, &schema) : QJsonObject{};
-    if (note.isEmpty() || schema > kSchema) { return; }
+    // Once, whatever it finds: otherwise it would come again at each connection.
+    if (note.isEmpty() || schema > kSchema || !forgetBorrowed()) { return; }
+    const auto text = [&note](const char* key) { return note[QLatin1String(key)].toString(); };
+    const auto at = [&note](const char* key, double mhz) {
+        return std::abs(mhz - note[QLatin1String(key)].toDouble()) < 1.0e-6;
+    };
+    // Only what is as it was left in every way, and only if nothing else is.
+    const auto only = [](const auto& all, const auto& is) {
+        const auto first = std::find_if(all.cbegin(), all.cend(), is);
+        return first != all.cend() && std::find_if(std::next(first), all.cend(), is) == all.cend()
+            ? *first : nullptr;
+    };
     const QList<PanadapterModel*> pans = m_radio.panadapters();
-    const int main = note[QStringLiteral("mainIqChannel")].toInt();
-    for (PanadapterModel* pan : pans) {
-        if (main > 0 && pan->daxiqChannel() == main && !m_radio.daxIqModel().stream(main).exists) {
-            m_radio.requestPanIqBinding(pan, 0);
-        }
-    }
-    for (PanadapterModel* pan : pans) {
-        // Only what looks like it in every way, and nobody listens on.
-        const int channel = pan->daxiqChannel();
-        bool used = false;
-        for (const SliceModel* slice : m_radio.slices()) { used = used || slice->panId() == pan->panId(); }
-        if (!used && pans.size() > 1 && pan->rxAntenna() == note[QStringLiteral("antenna")].toString()
-            && std::abs(pan->centerMhz() - note[QStringLiteral("centerMhz")].toDouble()) < 1.0e-6
+    const QList<SliceModel*> slices = m_radio.slices();
+    const int channel = note[QStringLiteral("mainIqChannel")].toInt();
+    PanadapterModel* const main = only(pans, [&](const PanadapterModel* pan) {
+        return channel > 0 && pan->daxiqChannel() == channel && at("centerMhz", pan->centerMhz())
+            && pan->rxAntenna() == text("mainPanAntenna");
+    });
+    if (main && !m_radio.daxIqModel().stream(channel).exists) { m_radio.requestPanIqBinding(main, 0); }
+    PanadapterModel* const second = only(pans, [&](const PanadapterModel* pan) {
+        return std::none_of(slices.cbegin(), slices.cend(),
+                            [pan](const SliceModel* slice) { return slice->panId() == pan->panId(); })
+            && pans.size() > 1 && pan->rxAntenna() == text("antenna") && at("centerMhz", pan->centerMhz())
             && (note[QStringLiteral("anyWidth")].toBool() || std::abs(pan->bandwidthMhz() - kSecondWidthMhz) < 1.0e-6)
-            && (channel == 0 || channel == note[QStringLiteral("iqChannel")].toInt())) {
-            qCInfo(lcProtocol) << "Auto ESC: removing the panadapter left from last time" << pan->panId();
-            m_radio.removePanadapter(pan->panId());
-            break;
-        }
+            && (pan->daxiqChannel() == 0 || pan->daxiqChannel() == note[QStringLiteral("iqChannel")].toInt());
+    });
+    if (second) {
+        qCInfo(lcProtocol) << "Auto ESC: removing the panadapter left from last time" << second->panId();
+        m_radio.removePanadapter(second->panId());
     }
-    if (note[QStringLiteral("mainMuted")].toBool()) {
-        for (SliceModel* slice : m_radio.slices()) {
-            if (!slice->isDiversityParent() || !slice->audioMute()) { continue; }
-            if (SliceModel* second = partner(*slice)) { second->setAudioMute(true); }
-            slice->setAudioMute(false);
-        }
+    if (!note[QStringLiteral("mainMuted")].toBool()) { return; }
+    SliceModel* const muted = only(slices, [&](SliceModel* slice) {
+        const SliceModel* linked = slice->isDiversityParent() && slice->audioMute() ? partner(*slice) : nullptr;
+        return linked && at("mainMhz", slice->frequency()) && slice->rxAntenna() == text("mainAntenna")
+            && linked->rxAntenna() == text("antenna");
+    });
+    if (muted) {
+        partner(*muted)->setAudioMute(true);
+        muted->setAudioMute(false);
     }
-    forgetBorrowed();  // once, whatever it found
 }
 
 void DiversityModel::letGo(const QString& why)

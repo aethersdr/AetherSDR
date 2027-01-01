@@ -196,16 +196,25 @@ void StripDiversityPanel::refresh()
             m_gain->setValue(slice->escGain());
         }
     }
-    m_div->setEnabled(m_model && m_model->canPair());
+    const QString againstPair = m_model ? m_model->reasonAgainstPairing() : tr("Connect a radio first.");
+    // A dimmed control says why.
+    const auto offer = [](QWidget* control, const QString& why, const QString& what) {
+        control->setEnabled(why.isEmpty());
+        control->setToolTip(why.isEmpty() ? what : why);
+        control->setAccessibleDescription(why);
+    };
+    offer(m_div, againstPair, tr("Receive this slice on both antennas."));
     m_auto->setEnabled(on || against.isEmpty());
-    m_compare->setEnabled(on && (m_model->isComparing() || m_model->canCompare()));
+    offer(m_compare, !on ? tr("Turn on Auto ESC first.")
+              : m_model->isComparing() || m_model->canCompare() ? QString() : tr("Nothing measured here yet."),
+          tr("Plays the better antenna alone. Click again for Auto ESC."));
     m_auto->setToolTip(against.isEmpty()
         ? tr("Finds the best phase and gain and keeps them there. Each time you retune it measures "
              "for about 3 seconds, and you can hear that.")
         : against);
     m_auto->setAccessibleDescription(against);
     for (LightKnob* knob : {m_phase, m_gain}) {
-        knob->setEnabled(pair);
+        offer(knob, pair ? QString() : againstPair.isEmpty() ? tr("Turn on DIV first.") : againstPair, {});
         knob->setLit(esc);
     }
     const QString first = m_model ? m_model->antenna(false) : QString();
@@ -216,10 +225,9 @@ void StripDiversityPanel::refresh()
         m_show->setText(show);
         m_show->setAccessibleName(tr("%1 in the panadapter").arg(show));
     }
-    m_show->setEnabled(on && m_model->canShowSecond());
-    m_show->setToolTip(on ? tr("The panadapter shows this antenna. What you hear doesn't change.")
-                          : tr("Turn on Auto ESC first."));
-    m_show->setAccessibleDescription(m_show->toolTip());
+    offer(m_show, !on ? tr("Turn on Auto ESC first.")
+              : m_model->canShowSecond() ? QString() : tr("The second antenna isn't ready yet."),
+          tr("The panadapter shows this antenna. What you hear doesn't change."));
     m_view->setSetting(slice ? slice->escPhaseShift() : 0.0, slice ? slice->escGain() : 0.0, esc);
 
     const QString alone = on && m_model->isSecondAlone() ? second
@@ -255,7 +263,8 @@ void StripDiversityPanel::refresh()
         break;
     case Activity::Held:
         title = tr("Paused");
-        detail = tr("Goes on when you stop transmitting.");
+        detail = m_model->isProfileLoading() ? tr("Goes on when the profile is loaded.")
+                                             : tr("Goes on when you stop transmitting.");
         break;
     case Activity::TooFar:
         title = tr("Too far off center");

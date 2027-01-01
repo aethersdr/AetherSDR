@@ -111,6 +111,10 @@ void DiversityIqPair::feed(int antenna, std::int64_t timeNs, int sampleRate,
         || frames == 0) {
         return;
     }
+    // It would stay in the averages for good. Without the packet it is a gap.
+    if (!std::all_of(interleaved, interleaved + 2 * frames, [](float v) { return std::isfinite(v); })) {
+        return;
+    }
     if (sampleRate != m_rate) {
         // Also while only one of the two streams has changed over: its
         // neighbor's old packets start it over once more.

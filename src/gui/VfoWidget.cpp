@@ -2323,7 +2323,7 @@ void VfoWidget::buildTabContent()
         m_aetherDspBtn->setFixedHeight(26);
         skin(m_aetherDspBtn, kDspToggle);
         m_aetherDspBtn->setAccessibleName("AetherRX");
-        m_aetherDspBtn->setToolTip("Open AetherRX — the receive chain: AGC, noise reduction, gate, EQ, compressor, tube, voice processor, output");
+        m_aetherDspBtn->setToolTip("Open AetherRX — the receive chain: diversity, AGC, noise reduction, gate, EQ, compressor, tube, voice processor, output");
         connect(m_aetherDspBtn, &QPushButton::clicked, this,
                 &VfoWidget::aetherDspRequested);
 

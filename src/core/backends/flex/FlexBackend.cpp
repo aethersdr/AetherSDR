@@ -896,7 +896,7 @@ RadioCapabilities FlexBackend::capabilities() const
     if (mc.isDiversityAllowed) {
         // FlexLib v4.3.16 FeatureLicense.cs:191; the gain as measured (#8354).
         caps.diversityControl = RadioCapabilities::DiversityControl{
-            QStringLiteral("div_esc"), 2.0};
+            QStringLiteral("div_esc")};
     }
     caps.hasExtendedDsp = mc.hasExtendedDsp();
     caps.daxIqSampleRates = mc.daxIqSampleRates();

@@ -13,7 +13,8 @@ namespace AetherSDR {
 // that serves one band.
 class MqttRotorHeading {
 public:
-    // False if the payload holds no heading; what was known stays.
+    // False if the payload holds no heading, or a band there isn't; what was
+    // known stays.
     bool receive(const QByteArray& payload);
     // The heading for that band; failing that, the one sent without a band.
     [[nodiscard]] std::optional<double> heading(const QString& band) const;

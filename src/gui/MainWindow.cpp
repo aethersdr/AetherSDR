@@ -12297,7 +12297,8 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
         std::optional<float> noiseFloor;
-        if (sw && sw->noiseFloorDbm() > -500.0f) {
+        // Not the other antenna's, while that one is shown.
+        if (sw && sw->shownAntenna().isEmpty() && sw->noiseFloorDbm() > -500.0f) {
             noiseFloor = sw->noiseFloorDbm();
         }
 

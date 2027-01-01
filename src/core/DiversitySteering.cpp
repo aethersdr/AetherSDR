@@ -25,6 +25,9 @@ constexpr double kMovedErrorDb = 2.5;
 
 double quantile(std::vector<double> values, double q)
 {
+    if (values.empty()) {
+        return 0.0;
+    }
     const auto at = values.begin() + static_cast<std::ptrdiff_t>(q * (values.size() - 1));
     std::nth_element(values.begin(), at, values.end());
     return *at;

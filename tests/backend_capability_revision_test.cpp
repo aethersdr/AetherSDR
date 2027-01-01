@@ -248,9 +248,8 @@ int main(int argc, char** argv)
             model = QString::fromLatin1(name);
             const auto diversity = backend.capabilities().diversityControl;
             check(diversity.has_value() == two, "diversity is declared by the two-receiver models only");
-            check(!diversity || (diversity->requiredLicenseFeature == QLatin1String("div_esc")
-                                 && diversity->maximumGain == 2.0),
-                  "diversity names its license and its gain range");
+            check(!diversity || diversity->requiredLicenseFeature == QLatin1String("div_esc"),
+                  "diversity names its license");
         }
         model = before;
         check(backend.capabilities().maxSlices == 4

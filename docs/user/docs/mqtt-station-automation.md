@@ -149,7 +149,7 @@ Subscribed by AetherSDR:
 |-------|---------|--------|
 | `aethersdr/cw/transmit` | Off | **Transmits CW** through the CWX keyer. Payload: `{"text":"de N0CALL","speed_wpm":28,"pitch_hz":600}`; speed and pitch are optional. Needs a radio with a radio-side CW keyer. |
 | `aethersdr/ax25/tx` | Off | **Transmits** an AX.25 packet |
-| `aethersdr/rotor/heading` | Off | **Beam heading** in the dialog. **Auto ESC** on AetherRX's Diversity page keeps its settings by it. Payload: `135`, or `{"heading":135,"band":"2m"}` for a rotator that serves one band. It comes before a Green Heron rotator. |
+| `aethersdr/rotor/heading` | Off | **Beam heading** in the dialog. **Auto ESC** on AetherRX's Diversity page keeps its settings by it. Payload: `135`, or `{"heading":135,"band":"2m"}` for a rotator that serves one band, named as in AetherSDR (`20m`, `2m`, `70cm`). It comes before a Green Heron rotator. |
 | `aethersdr/antenna/name/+` and `aethersdr/antenna/names` | Always on | Antenna display names (per port, or all at once) |
 
 ### Technical notes
