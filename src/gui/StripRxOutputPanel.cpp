@@ -166,7 +166,8 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
     auto* titleBar = new EditorFramelessTitleBar;
     titleBar->setTitleText(title);
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    AetherSDR::ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
     m_titleBar = titleBar;
     root->addWidget(titleBar);
     // 10 px breathing room between the title and the controls row —

@@ -423,6 +423,18 @@ void LightCombo::paintEvent(QPaintEvent*)
     const QColor base = mixed(c.ground, c.ink, on ? 0.10 : 0.04);
     fill.setColorAt(0.0, near ? mixed(base, c.accent, 0.12) : base);
     fill.setColorAt(1.0, mixed(c.ground, c.ink, 0.03));
+    if (c.glint.isValid()) {
+        // The same glass as the keys beside it.
+        const ThemeGradient key = ThemeManager::instance().gradient(
+            this, near ? QStringLiteral("color.canon.keyOn") : QStringLiteral("color.canon.key"));
+        QGradientStops stops;
+        for (const auto& stop : key.stops) {
+            stops << QGradientStop(stop.at, withAlpha(stop.color, on ? 1.0 : 0.4));
+        }
+        if (!stops.isEmpty()) {
+            fill.setStops(stops);
+        }
+    }
     p.setBrush(fill);
     p.setPen(QPen(!on ? c.line : near ? c.accent : c.lineHi, 1.0));
     p.drawRoundedRect(box, kRadius, kRadius);

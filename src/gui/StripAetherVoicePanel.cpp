@@ -27,7 +27,7 @@ constexpr const char* kWarningStyle =
     "font-size: 11px; }";
 
 constexpr const char* kButtonStyle =
-    "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}}; "
+    "QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.primary}}; "
     "border: 1px solid {{color.accent.warning}}; border-radius: 4px; padding: 5px 14px; "
     "font-size: 12px; }"
     "QPushButton:hover { background: {{color.background.2}}; }"
@@ -35,12 +35,12 @@ constexpr const char* kButtonStyle =
 
 // The %1 is the corner radii: the three stand edge to edge as one switch.
 constexpr const char* kModeStyle =
-    "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}}; "
-    "border: 1px solid {{color.background.2}}; %1 padding: 4px 0; "
+    "QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.secondary}}; "
+    "border: 1px solid {{color.canon.keyEdge|color.background.2}}; %1 padding: 4px 0; "
     "font-size: 11px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.background.2}}; }"
     "QPushButton:focus { border: 1px solid {{color.text.primary}}; }"
-    "QPushButton:checked { background: {{color.accent}}; color: {{color.background.0}}; "
+    "QPushButton:checked { background: {{color.canon.keyLit|color.accent}}; color: {{color.background.0}}; "
     "border: 1px solid {{color.accent}}; }"
     "QPushButton:checked:focus { border: 1px solid {{color.text.primary}}; }"
     "QPushButton:disabled { color: {{color.text.disabled}}; }";

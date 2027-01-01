@@ -1,4 +1,6 @@
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "gui/WaveformWidget.h"
 
 #include <QAccessible>
@@ -60,6 +62,47 @@ private slots:
         QVERIFY(interface);
         QCOMPARE(interface->text(QAccessible::Name), QStringLiteral("Strip waveform scope"));
         QCOMPARE(interface->text(QAccessible::Value), QStringLiteral("Receive audio. Scope view. No audio."));
+    }
+
+    void factoryColorIsNotAChoiceOnGlass()
+    {
+        // "Reset display defaults" saves the factory cyan. AetherTX's glass then
+        // still shows its own color, and a color the operator picked wins.
+        QVERIFY(AetherSDR::ThemeManager::instance().setActiveTheme(QStringLiteral("AetherSDR 2027")));
+        const auto shows = [](const char* container, const QString& saved, const QColor& color) {
+            AetherSDR::AppSettings::instance().setValue("DisplayFftFillColor", saved);
+            QWidget window;
+            if (container) {
+                AetherSDR::theme::setContainer(&window, QString::fromLatin1(container));
+            }
+            WaveformWidget scope(WaveformWidget::Profile::Strip, &window);
+            window.resize(400, 120);
+            scope.setGeometry(window.rect());
+            window.show();
+            std::array<float, 4800> samples;
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                samples[i] = (i / 100) % 2 ? 0.7f : -0.7f;
+            }
+            scope.appendScopeSamples(QByteArray(reinterpret_cast<const char*>(samples.data()), sizeof(samples)),
+                                     24'000, false);
+            const QImage image = scope.grab().toImage();
+            int hits = 0;
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const QColor c = image.pixelColor(x, y);
+                    hits += std::abs(c.red() - color.red()) < 30 && std::abs(c.green() - color.green()) < 30
+                        && std::abs(c.blue() - color.blue()) < 30;
+                }
+            }
+            return hits > 0;
+        };
+        const QString factory = QStringLiteral("#00e5ff");
+        const QString picked = QStringLiteral("#ff8000");
+        QVERIFY(shows(nullptr, factory, QColor(factory)));
+        QVERIFY(!shows("canon/aetherTx", factory, QColor(factory)));
+        QVERIFY(shows("canon/aetherTx", factory, QColor(QStringLiteral("#2b88ff"))));
+        QVERIFY(shows("canon/aetherTx", picked, QColor(picked)));
+        AetherSDR::AppSettings::instance().remove("DisplayFftFillColor");
     }
 };
 

@@ -758,6 +758,90 @@ int main(int argc, char** argv)
         EXPECT_EQ(tokens[2], QString("font.size.normal"));
     }
 
+    // ── {{token|fallback}} and the AetherTX glass ──
+    // The glass tokens exist only in the canon/aetherTx scope, so a theme
+    // without them (2026, or a custom one saved earlier) keeps its own colors.
+    {
+        const QString sheet = QStringLiteral("{{color.canon.key|color.canon.nested}}");
+        EXPECT_EQ(ThemeManager::extractReferencedTokens(sheet),
+                  QStringList({"color.canon.key", "color.canon.nested"}));
+        QWidget outside;
+        AetherSDR::theme::setContainer(&outside, QStringLiteral("canon/aetherRx"));
+        QWidget window;
+        AetherSDR::theme::setContainer(&window, QStringLiteral("canon/aetherTx"));
+        const auto contrast = [](const QColor& a, const QColor& b) {
+            const auto lum = [](const QColor& c) {
+                const auto lin = [](double v) {
+                    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                };
+                return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+            };
+            const double la = lum(a), lb = lum(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        const auto over = [](const QColor& ground, const QColor& c) {
+            const float a = c.alphaF();
+            return QColor::fromRgbF(ground.redF() + (c.redF() - ground.redF()) * a,
+                                    ground.greenF() + (c.greenF() - ground.greenF()) * a,
+                                    ground.blueF() + (c.blueF() - ground.blueF()) * a);
+        };
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"), QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
+            EXPECT_TRUE(tm.setActiveTheme(theme));
+            const bool glass = theme != QLatin1String("AetherSDR 2026");
+            const QString nested = tm.cssFragment(&window, "color.canon.nested");
+            EXPECT_EQ(tm.resolveFor(&outside, sheet), tm.cssFragment(&outside, "color.canon.nested"));
+            EXPECT_EQ(tm.resolveFor(&window, sheet) == nested, !glass);
+            EXPECT_EQ(tm.resolveFor(&window, QStringLiteral("{{ color.canon.key | color.canon.nested }}")),
+                      tm.resolveFor(&window, sheet));
+            EXPECT_EQ(tm.value(&window, "color.canon.glass.top").isEmpty(), !glass);
+            EXPECT_TRUE(tm.value(&outside, "color.canon.glass.top").isEmpty());
+            if (!glass) {
+                continue;
+            }
+            // Text at 4.5:1 on every part of the glass, and on each key's gradient.
+            const auto readable = [&](const char* ink, const QColor& ground, const QString& where) {
+                const double r = contrast(tm.color(&window, ink), ground);
+                if (r < 4.5) {
+                    std::fprintf(stderr, "  %s: %s on %s is %.2f:1, floor 4.5:1\n",
+                                 qPrintable(theme), ink, qPrintable(where), r);
+                }
+                EXPECT_TRUE(r >= 4.5);
+            };
+            for (const char* pane : {"color.canon.glass.top", "color.canon.glass.mid",
+                                     "color.canon.glass.bottom"}) {
+                const QColor ground = tm.color(&window, pane);
+                for (const char* ink : {"color.canon.ink", "color.canon.inkSoft",
+                                        "color.canon.muted", "color.canon.cyan"}) {
+                    readable(ink, ground, QLatin1String(pane));
+                }
+            }
+            // The pairs AetherTX draws: a label can sit anywhere on its key, and a
+            // key anywhere on the pane.
+            const auto onKey = [&](const char* key, std::initializer_list<const char*> inks) {
+                EXPECT_TRUE(!tm.gradient(&window, key).stops.isEmpty());
+                for (const char* pane : {"color.canon.glass.top", "color.canon.glass.mid",
+                                         "color.canon.glass.bottom"}) {
+                    for (const auto& stop : tm.gradient(&window, key).stops) {
+                        for (const char* ink : inks) {
+                            readable(ink, over(tm.color(&window, pane), stop.color),
+                                     QStringLiteral("%1 at %2 over %3").arg(key).arg(stop.at).arg(pane));
+                        }
+                    }
+                }
+            };
+            const bool own = !tm.value(&window, "color.canon.keyOnInk").isEmpty();
+            onKey("color.canon.key", {"color.canon.ink", "color.canon.inkSoft"});
+            onKey("color.canon.keyOn", {"color.canon.ink", own ? "color.canon.keyOnInk" : "color.canon.cyan"});
+            onKey("color.canon.keyOnDark", {"color.canon.danger", "color.meter.gainReductionText"});
+            onKey("color.canon.tabOn", {"color.canon.aqua"});
+            onKey("color.canon.keyLit", {"color.background.0"});
+            for (const char* end : {"color.canon.keyTop", "color.canon.keyBottom"}) {
+                readable("color.canon.cyan", tm.color(&window, end), QLatin1String(end));
+            }
+        }
+    }
+
     // ── v2 schema: primitives + {alias} resolution end-to-end ──
     // Default Dark is a v2 file whose semantic tokens (e.g. color.accent)
     // reference primitives (e.g. {color.blue.500}).  Pin that the loader
