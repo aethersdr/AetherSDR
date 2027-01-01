@@ -38,8 +38,8 @@ constexpr bool kConnected = true;
 constexpr bool kDisconnected = false;
 constexpr bool kHostModulates = true;
 constexpr bool kRadioModulates = false;
-constexpr bool kFlexPlane = true;
-constexpr bool kNoFlexPlane = false;
+constexpr bool kRadioControl = true;
+constexpr bool kLocalControl = false;
 constexpr bool kOwned = true;
 constexpr bool kNotOwned = false;
 constexpr bool kRadioModel = true;
@@ -76,31 +76,32 @@ int main()
     // tiles are family-agnostic by design: on a radio
     // with no hardware DSP they are the only audio DSP there is, and a Flex's
     // receive audio runs through ClientEq like every other family's.
-    check(!hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kFlexPlane,
+    check(!hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kRadioControl,
                                         kNotOwned),
           "a plain Flex connect leaves the operator's Aetherial chain alone");
-    check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates, kFlexPlane,
+    check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates, kRadioControl,
                                         kNotOwned),
           "a plain Flex disconnect leaves the operator's Aetherial chain alone");
 
-    // The case the unwind exists for: graphic EQ moved on an HL2, then a Flex
-    // attaches in the same process. Every apply now returns early on the family
-    // check, but ClientEq still holds our eight peaking filters and is still
-    // enabled — the radio's hardware EQ and ours would both apply.
-    check(hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kFlexPlane,
+    // A radio-side processor replaces a compressor claimed by HL2 PROC.
+    check(hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kRadioControl,
                                        kOwned),
-          "a Flex attaching after an HL2 session takes our layout out of circuit");
+          "a radio processor takes over from HL2 PROC");
 
-    // Not on a Flex: nothing double-applies, so nothing is disabled. This is the
-    // ordinary HL2 disconnect, where the operator's bands must survive for the
-    // reconnect to restore them.
+    check(!hostVoiceChainUnwindRequired(kConnected, kRadioModulates,
+                                        kLocalControl, kOwned),
+          "a radio without a processor leaves the host compressor alone");
     check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates,
-                                        kNoFlexPlane, kOwned),
-          "an HL2 disconnect leaves the operator's bands in place for reconnect");
+                                        kLocalControl, kOwned),
+          "a disconnect alone leaves the host compressor enabled");
+
+    check(!hostVoiceChainUnwindRequired(kDisconnected, kRadioModulates,
+                                         kRadioControl, kOwned),
+          "disconnect cannot assign an effect to a new owner");
 
     // Still on the host-modulating backend: the mapping is exactly where it
     // belongs, whatever else the edge says.
-    check(!hostVoiceChainUnwindRequired(kConnected, kHostModulates, kFlexPlane,
+    check(!hostVoiceChainUnwindRequired(kConnected, kHostModulates, kRadioControl,
                                         kOwned),
           "a host-modulating backend is never unwound out from under itself");
 
@@ -109,10 +110,10 @@ int main()
     for (int bits = 0; bits < 16; ++bits) {
         const bool connected = bits & 1;
         const bool hostModulates = bits & 2;
-        const bool flexPlane = bits & 4;
+        const bool radioOwnsControl = bits & 4;
         const bool owned = bits & 8;
         if (hostVoiceChainRepushAllowed(connected, hostModulates, owned)
-            && hostVoiceChainUnwindRequired(connected, hostModulates, flexPlane,
+            && hostVoiceChainUnwindRequired(connected, hostModulates, radioOwnsControl,
                                             owned)) {
             std::printf("[FAIL] push and unwind both true for bits %d\n", bits);
             ++g_failures;
@@ -168,6 +169,8 @@ int main()
     //
     // A strip whose ClientEq the graphic EQ never wrote must not light the EQ
     // applet's ON button. Drop `chainOwned` from the predicate and this fails.
+    check(!graphicEqMirrorAllowed(kHostModulates, kOwned, kRadioControl),
+          "a radio-owned EQ path cannot be overwritten by the host mirror");
     check(!graphicEqMirrorAllowed(kHostModulates, kNotOwned),
           "mirror: not while the graphic EQ does not own the strip's bands");
     check(graphicEqMirrorAllowed(kHostModulates, kOwned),

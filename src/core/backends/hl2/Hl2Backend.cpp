@@ -2150,9 +2150,11 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.hasPaTemperatureTelemetry = true;
     c.hasPaCurrentTelemetry = false;
     c.speechProcessorControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
     c.voxControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
+    c.networkModulationRouting = std::nullopt;
     c.txWaterfallClientFlag = RadioCapabilities::TxWaterfallClientFlag{
          true};
     c.hasMainFanTelemetry = false;

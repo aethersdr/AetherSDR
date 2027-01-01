@@ -4,6 +4,7 @@
 #include "KiwiSdrRedirectPolicy.h"
 #include "KiwiSdrProtocol.h"
 #include "LogManager.h"
+#include "models/ModeVocabulary.h"
 #include "Resampler.h"
 #include "WaterfallRate.h"
 
@@ -1865,14 +1866,19 @@ QString KiwiSdrClient::kiwiMode() const
     if (mode == QStringLiteral("LSB") || mode == QStringLiteral("DIGL")) {
         return QStringLiteral("lsb");
     }
+    // Carrier-relative RTTY sits wholly below the carrier.
+    if (mode == QStringLiteral("RTTY") && m_trackedFilterLowHz < m_trackedFilterHighHz
+        && m_trackedFilterHighHz <= 0) {
+        return QStringLiteral("lsb");
+    }
     if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")
-        || mode == QStringLiteral("RTTY")) {
+        || isRttyMode(mode)) {
         return QStringLiteral("usb");
     }
     if (isCwModeString(mode)) {
         return QStringLiteral("cw");
     }
-    if (mode == QStringLiteral("NFM") || mode == QStringLiteral("FM")) {
+    if (mode == QStringLiteral("NFM") || mode == QStringLiteral("FM") || mode == QStringLiteral("DFM")) {
         return QStringLiteral("nfm");
     }
     return QStringLiteral("am");

@@ -59,9 +59,11 @@ void TransmitModel::resetState()
     // A request of the ending session is answered, if at all, by a dead link.
     m_pendingVoxAnswers.clear();
     resetDaxSessionState();
+    ++m_txReqPolarityRevision;
     m_voxUnconfirmed = true;   // the next radio has not said yet
     cancelPttRelease();
     m_apdEnabled = false;
+    m_confirmPredistortion = false;
     m_apdConfigurable = false;
     m_apdEqActive = false;
     // The next radio may not report a lifecycle at all.
@@ -286,8 +288,11 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
     if (d.tx3Delay)         m_tx3Delay         = *d.tx3Delay;
     if (d.txDelay)          m_txDelay          = *d.txDelay;
     if (d.interlockTimeout) m_interlockTimeout = *d.interlockTimeout;
-    if (d.accTxReqPolarity) m_accTxReqPolarity = *d.accTxReqPolarity;
-    if (d.rcaTxReqPolarity) m_rcaTxReqPolarity = *d.rcaTxReqPolarity;
+    if (d.accTxReqPolarity || d.rcaTxReqPolarity) { ++m_txReqPolarityRevision; }
+    const bool accPolarityChanged = assign(d.accTxReqPolarity, m_accTxReqPolarity);
+    const bool rcaPolarityChanged = assign(d.rcaTxReqPolarity, m_rcaTxReqPolarity);
+
+    if (accPolarityChanged || rcaPolarityChanged) emit txReqPolarityChanged();
 
     // Core/mic/phone emits (same order the old applyTransmitStatus used).
     if (changed) emit stateChanged();
@@ -424,6 +429,12 @@ void TransmitModel::setApdEnabled(bool on)
     if (refuseControlOffThread()) { return; }
     const auto field = TransmitControlRequest::Field::ApdEnabled;
     const auto current = captureControlIntent(field);
+    if (m_confirmPredistortion) {
+        emit controlRequested({field, on});
+        // Keep UI aligned to the last radio-confirmed state until readback arrives.
+        emit apdStateChanged();
+        return;
+    }
     if (m_apdEnabled != on) {
         m_apdEnabled = on;
         emit apdStateChanged();
@@ -1152,6 +1163,14 @@ void TransmitModel::setMicBias(bool on)
     emit phoneStateChanged();
     if (!current()) { return; }
     emit controlRequested({field, on});
+}
+
+void TransmitModel::acceptTxReqPolarity(bool accessory, bool activeHigh)
+{
+    int& polarity = accessory ? m_accTxReqPolarity : m_rcaTxReqPolarity;
+    if (polarity == int(activeHigh)) { return; }
+    polarity = int(activeHigh);
+    emit txReqPolarityChanged();
 }
 
 void TransmitModel::setPttMicOverride(bool on)

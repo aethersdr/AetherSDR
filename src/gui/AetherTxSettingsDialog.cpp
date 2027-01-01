@@ -31,8 +31,9 @@ AetherTxSettingsDialog::AetherTxSettingsDialog(AudioEngine* audio, QWidget* pare
     setObjectName(QStringLiteral("aetherTxSettingsDialog"));
     // The canon header adds about 40 px to the old 460x380.
     resize(460, 420);
-    applyCanonSheet(bodyWidget(), [] {
-        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
+    theme::setContainer(this, QStringLiteral("canon/aetherTx"));
+    applyCanonSheet(bodyWidget(), [this] {
+        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon, this);
     });
 
     auto* root = new QVBoxLayout(bodyWidget());

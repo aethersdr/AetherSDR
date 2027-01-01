@@ -1,12 +1,15 @@
 #include "SliceModel.h"
+#include "models/ModeVocabulary.h"
 #include <QScopeGuard>
 #include "core/DigitalVoiceModeRegistry.h"
 #include "core/DtcsCodes.h"
 #include "core/KiwiSdrProtocol.h"
+#include "core/backends/RadioCapabilities.h"
 #include <QDebug>
 #include <QThread>
 #include <QPointer>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -15,8 +18,15 @@ namespace AetherSDR {
 // Note: antenna-list splitting now lives in FlexSliceStatus::decodeValues
 // (aetherd RFC 2.3); SliceModel receives the already-split QStringList.
 
+// Numeric slice slots can be reused before a retired QObject is destroyed.
+static quint64 nextDigitalVoiceInstance()
+{
+    static std::atomic<quint64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 SliceModel::SliceModel(int id, QObject* parent)
-    : QObject(parent), m_id(id)
+    : QObject(parent), m_id(id), m_digitalVoiceInstance(nextDigitalVoiceInstance())
 {
     m_lockedFeedbackTimer.setSingleShot(true);
     m_lockedFeedbackTimer.setInterval(kLockedFeedbackMs);
@@ -26,7 +36,16 @@ SliceModel::SliceModel(int id, QObject* parent)
 
 SliceModel::~SliceModel()
 {
-    DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+    DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
+}
+
+void SliceModel::retireDigitalVoiceClaim()
+{
+    // m_modeBeforeDigitalVoice stays: a slice kept across a reconnect can come
+    // back in the digital voice mode and still has to return to the operator's.
+    const quint64 retired = m_digitalVoiceInstance;
+    m_digitalVoiceInstance = nextDigitalVoiceInstance();
+    DigitalVoiceModeRegistry::instance().releaseSlice(m_id, retired);
 }
 
 void SliceModel::setLockedFeedbackActive(bool on)
@@ -66,9 +85,7 @@ bool SliceModel::filterPolarityLsbFamily(const QString& mode)
 // problem.
 bool SliceModel::filterCarrierStraddlingFamily(const QString& mode)
 {
-    return mode == "AM" || mode == "SAM" || mode == "DSB" || mode == "DRM"
-        || mode == "FM" || mode == "NFM" || mode == "FMN"
-        || mode == "WFM" || mode == "WBFM";
+    return isCarrierStraddlingMode(mode);
 }
 
 bool SliceModel::normalizeFilterPolarity()
@@ -216,7 +233,7 @@ void SliceModel::setMode(const QString& mode)
                 : m_modeBeforeDigitalVoice;
             QString error;
             if (!DigitalVoiceModeRegistry::instance().claimSlice(
-                    requestedMode.value(), m_id, previousMode, &error)) {
+                    requestedMode.value(), m_id, previousMode, &error, m_digitalVoiceInstance)) {
                 qWarning().noquote()
                     << "SliceModel: restored digital-voice mode rejected:" << error;
             }
@@ -232,17 +249,17 @@ void SliceModel::setMode(const QString& mode)
         std::optional<DigitalVoiceSliceClaim> displaced;
         QString error;
         if (!DigitalVoiceModeRegistry::instance().transferSlice(
-                requestedMode.value(), m_id, previousMode, &displaced, &error)) {
+                requestedMode.value(), m_id, previousMode, &displaced, &error, m_digitalVoiceInstance)) {
             qWarning().noquote() << "SliceModel: digital-voice mode rejected:" << error;
             return;
         }
         if (displaced.has_value()) {
             emit digitalVoiceSliceDisplaced(
-                displaced->sliceId, displaced->previousMode);
+                displaced->sliceId, displaced->previousMode, displaced->instance);
         }
         m_modeBeforeDigitalVoice = previousMode;
     } else if (DigitalVoiceModeRegistry::modeForRadioMode(m_mode).has_value()) {
-        DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+        DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
         m_modeBeforeDigitalVoice.clear();
     }
 
@@ -303,18 +320,26 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
-void SliceModel::setAdaptiveFilterAvailable(bool available)
+void SliceModel::setRxFilterControl(const RxFilterControl& control)
 {
-    if (m_adaptiveFilterAvailable == available) {
+    const bool passbandChanged = m_rttyCarrierLowCutHz != control.rttyCarrierLowCutHz;
+    const bool available = control.presets.isEmpty();
+    if (!passbandChanged && m_adaptiveFilterAvailable == available) {
         return;
     }
-    m_adaptiveFilterAvailable = available;
+    m_rttyCarrierLowCutHz = control.rttyCarrierLowCutHz;
     const QPointer<SliceModel> alive(this);
-    if (!available) {
-        setAdaptiveFilterEnabled(false);
-    }
-    if (alive) {
+    if (m_adaptiveFilterAvailable != available) {
+        m_adaptiveFilterAvailable = available;
+        if (!available) {
+            setAdaptiveFilterEnabled(false);
+            if (!alive) { return; }
+        }
         emit adaptiveFilterAvailabilityChanged();
+    }
+    // A capability change does not confirm a mode, filter or tone value.
+    if (alive && passbandChanged && m_rttyCarrierLowCutHz == control.rttyCarrierLowCutHz) {
+        emit rttyPassbandChanged();
     }
 }
 
@@ -1943,6 +1968,9 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (chainChanged) {
         m_chainMode = *d.chainMode;
     }
+    if (d.hardwareDataMode && *d.hardwareDataMode >= 0) {
+        m_hardwareDataMode = *d.hardwareDataMode;
+    }
     const ReceiveObservation previousObservation = m_receiveObservation;
     bool dspParametersReported = false;
     for (auto it = d.dspParameters.cbegin(); it != d.dspParameters.cend(); ++it) {
@@ -1955,8 +1983,19 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (dspParametersReported) {
         ++m_dspParametersRevision;
     }
+    using Report = SliceDelta::ModeFilterReport;
+    const bool freshMode = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::ModeOnly;
+    const bool freshWidth = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::WidthOnly;
     const bool settlingSquelch = d.mode && m_squelchRecoveryAwaitingModeReport;
     if (d.mode) {
+        if (freshMode) { ++m_receiveReportCounts.mode; }
+        // The IF width can arrive later than the VFO mode. A width from
+        // before this report cannot confirm the new mode's passband.
+        if (freshMode || m_receiveObservation.mode != d.mode) {
+            m_receiveReportCounts.lowReportedForMode = false;
+            m_receiveReportCounts.highReportedForMode = false;
+            m_receiveReportCounts.squelchOnForMode.reset();
+        }
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
         // reports may restore each edge independently, never from UI state.
@@ -1975,10 +2014,21 @@ void SliceModel::applyChanges(const SliceDelta& d)
             ? std::nullopt : d.mode;
     }
     if (d.filterLow) {
+        if (freshWidth) { ++m_receiveReportCounts.filterLow; }
+        if (freshWidth || d.filterLow != m_receiveObservation.filterLowHz) {
+            m_receiveReportCounts.lowReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterLowHz = d.filterLow;
     }
     if (d.filterHigh) {
+        if (freshWidth) { ++m_receiveReportCounts.filterHigh; }
+        if (freshWidth || d.filterHigh != m_receiveObservation.filterHighHz) {
+            m_receiveReportCounts.highReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterHighHz = d.filterHigh;
+    }
+    if (d.squelchOn && d.modeFilterReport != Report::Snapshot && !m_squelchRecoveryAwaitingModeReport) {
+        m_receiveReportCounts.squelchOnForMode = d.squelchOn;
     }
     if (d.audioGain) {
         const double gain = *d.audioGain;
@@ -2069,10 +2119,10 @@ void SliceModel::applyChanges(const SliceDelta& d)
                 // unanswered), or another client's. The mode is the radio's to
                 // report, so it stands. Whoever activates the mode applies this
                 // report again to claim the slice.
-                registry.releaseSlice(m_id);
+                registry.releaseSlice(m_id, m_digitalVoiceInstance);
                 if (!previousMode.has_value()) { m_modeBeforeDigitalVoice = restoreMode; }
             } else if (!registry.claimSlice(
-                    incomingMode.value(), m_id, restoreMode, &error)) {
+                    incomingMode.value(), m_id, restoreMode, &error, m_digitalVoiceInstance)) {
                 qWarning().noquote()
                     << "SliceModel: radio reported conflicting digital-voice slice:"
                     << error;
@@ -2090,7 +2140,7 @@ void SliceModel::applyChanges(const SliceDelta& d)
                 m_modeBeforeDigitalVoice = restoreMode;
             }
         } else if (previousMode.has_value()) {
-            DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+            DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
             m_modeBeforeDigitalVoice.clear();
         }
 
@@ -2727,6 +2777,13 @@ void SliceModel::invalidateFrequencyObservation()
 {
     const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
+    retireDigitalVoiceClaim();
+    if (!alive) { return; }
+    m_hardwareDataMode.reset();
+    m_receiveReportCounts.lowReportedForMode = false;
+    m_receiveReportCounts.highReportedForMode = false;
+    m_rttyCarrierLowCutHz.reset();
+    m_receiveReportCounts.squelchOnForMode.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;

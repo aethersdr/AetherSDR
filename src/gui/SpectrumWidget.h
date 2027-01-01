@@ -34,6 +34,7 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
+#include "WaterfallPanFilter.h"
 #include "WaterfallScrollback.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
@@ -880,10 +881,17 @@ public:
     // widest useful span. Capped by the offscreen spectrum the source provides.
     void setDssRowSpan(int pct);
     int  dssRowSpan() const { return m_dssRowSpanPct; }
+    // 3DSS tilt (10-90): height of the back edge as a percentage of the plot.
+    void setDssTilt(int pct);
+    int  dssTilt() const { return m_dssTiltPct; }
+    // 3DSS history (100-400): rows from front to back, in percent of the
+    // least the view shows. Kept in steps of 25.
+    void setDssHistory(int pct);
+    int  dssHistory() const { return m_dssHistoryPct; }
     // Re-read the owned 3D config object (profile recall re-applies it per pan).
     // legacyGain seeds 3D Gain when no object has been written yet.
     void loadDisplay3DSettings(int legacyGain = 70);
-    // Restore both 3D controls to defaults and persist the object as a unit.
+    // Restore the 3D controls to defaults and persist the object as a unit.
     void resetDisplay3DSettings();
     void resetWfTimeScale();
     int   wfColorGain() const          { return m_wfColorGain; }
@@ -930,6 +938,7 @@ public:
         QString mode;               // "RTTY", "USB", etc.
         int    rttyMark{2125};      // RTTY mark audio offset (Hz)
         int    rttyShift{170};      // RTTY shift (Hz)
+        bool   rttyMarkRelative{true};
         bool   ritOn{false};
         int    ritFreq{0};          // Hz offset
         bool   xitOn{false};
@@ -961,7 +970,7 @@ public:
                          bool diversity = false,
                          bool diversityParent = false,
                          bool diversityChild = false,
-                         int diversityIndex = -1);
+                         int diversityIndex = -1, bool rttyMarkRelative = true);
     // Update just the frequency on an existing overlay (for optimistic scroll-to-tune)
     void setSliceOverlayFreq(int sliceId, double freqMhz);
     void setSliceOverlayInCapture(int sliceId, bool inCapture);
@@ -1422,7 +1431,11 @@ private:
     void setVfoCursorOverride(Qt::CursorShape shape);
     void clearVfoCursorOverride();
     void applyActiveVfoZOrder();
-    void repositionVfoFlags(const QRect& specRect);  // #3617 — shared flag positioner
+    void repositionVfoFlags(const QRect& specRect);
+    void placeVfoFlags(const QRect& specRect);
+    // Where the flags sit, for the passband drawn around them.
+    QVector<QRect> m_vfoFlagAreas;
+    bool m_passbandCutByFlag{false};  // #3617 — shared flag positioner
     void setSpectrumCursor(Qt::CursorShape shape);
     void updateTrackedCursorState(const QPoint& localPos, bool insideWidget);
     void updateTnfHoverPopup();
@@ -1586,7 +1599,7 @@ private:
         double kiwiLastWaterfallCenterMhz{0.0};
         double kiwiLastWaterfallBandwidthMhz{0.0};
         bool kiwiLastWaterfallFrameValid{false};
-        // Heap-indirected (#4595): DssRenderer holds ~800KB of row buffers, too big
+        // Heap-indirected (#4595): DssRenderer holds ~1.6MB of row buffers, too big
         // for stack-local WaterfallStreamState copies. DeepCopyDssPtr (not shared_ptr)
         // keeps the type copy-constructible for QHash rehash/detach without aliasing
         // between profile states. Always non-null.
@@ -1783,7 +1796,7 @@ private:
     bool captureNoiseFloorTargetFromCurrentScale(bool notify, bool persist);
     // ── Display3DSettings — the 3D view's owned configuration object ───────
     // Principle V: one self-contained, versioned, atomically-written object
-    // rather than loose flat keys. Holds the 3D Gain and 3D Span controls.
+    // rather than loose flat keys. Holds the 3D Gain, Span, Tilt and History controls.
     // (3D Floor is per-source and already owned by DisplaySourceTraceSettings.)
     QString display3DSettingsKey() const;
     // FFT Smooth + FFT De-comb: one owned object per pan (Principle V).
@@ -1843,7 +1856,7 @@ private:
     float dbmToWaterfallLevel(float dbm) const;
     WaterfallLevelMap::Window kiwiSdrWaterfallRange() const;
     float kiwiSdrWaterfallLevel(float level) const;
-    float intensityToWaterfallLevel(float intensity) const;
+    float intensityToWaterfallLevel(float intensity, float radioBlackRaw) const;
     QRgb waterfallLevelToRgb(float level) const;
     // The colour a cleared / not-yet-painted waterfall pixel takes: the current
     // palette's floor, not Qt::black. Every preset through Purple is #000000 at
@@ -1869,6 +1882,8 @@ private:
                                       double frameBandwidthMhz = -1.0,
                                       bool updateLiveSurface = true);
     void resetDssUploadState();
+    void refreshDssSurfaceStyle();
+    void applyDssStyle(DssRenderer& dss) const;
     // Token folding the dbmToRgb() palette inputs so the 3DSS cache rebuilds
     // when the colour mapping (scheme/gain/floor) changes.
     quint64 dssPaletteToken() const;
@@ -2143,6 +2158,8 @@ private:
     // does not know to look gets the intended view. Do not flip this to 0
     // without also solving the discoverability side.
     int   m_dssRowSpanPct{100};
+    int   m_dssTiltPct{DssRenderer::kDefaultTiltPct};
+    int   m_dssHistoryPct{DssRenderer::kMinHistoryPct};
     float m_dssFloorAnchorDbm{-1000.0f};
     bool  m_dssFloorAnchorValid{false};
     DssZoomFloorSyncGate m_dssZoomFloorSync;
@@ -2247,6 +2264,7 @@ private:
     // expected cadence.  RX uses paced FFT-derived rows only as a stale-native
     // fallback so slow requested waterfall rates do not look falsely timed out.
     bool m_hasNativeWaterfall{false};
+    WaterfallPanFilter m_wfPanFilter;
     qint64 m_lastNativeTileMs{0};    // timestamp of last native tile (for fallback)
     bool m_waterfallFallbackActive{false};
     qint64 m_nextFallbackWaterfallRowMs{0};
@@ -2448,6 +2466,9 @@ private:
     bool    m_extendedPassband{false};
     bool    m_extendedTnf{false};
     bool    m_threeDSliceDepth{false};
+    // AetherSDR 2027: the 3D surface is smooth and lit, without ridge outlines.
+    bool    m_dssSmoothSurface{false};
+    QColor  m_dssSheenColor;
     bool    m_isFloating{false};
     bool    m_tuneGuideVisible{false};
     QTimer* m_tuneGuideTimer{nullptr};
@@ -2767,16 +2788,30 @@ private:
     QRhiBuffer* m_dssMeshVbo{nullptr};       // batched curtain triangles, static
     QRhiBuffer* m_dssMeshLineVbo{nullptr};   // batched ridge ribbons, static
     QRhiBuffer* m_dssMeshUbo{nullptr};       // dynamic uniforms
+    // Smooth style only: the mesh drawn with 4x multisampling into its own
+    // image, then placed in the main pass. Built on first use, per pane size.
+    bool ensureDssSmoothTarget(const QSize& contentSize, bool resizePreview,
+                               QRhiResourceUpdateBatch* batch);
+    void releaseDssSmoothTarget();
+    QRhiRenderBuffer* m_dssSmoothSamples{nullptr};
+    QRhiTexture* m_dssSmoothTex{nullptr};
+    QRhiTextureRenderTarget* m_dssSmoothRt{nullptr};
+    QRhiRenderPassDescriptor* m_dssSmoothRpDesc{nullptr};
+    QRhiGraphicsPipeline* m_dssSmoothPipeline{nullptr};
+    QRhiShaderResourceBindings* m_dssSmoothSrb{nullptr};
+    QRhiBuffer* m_dssSmoothQuadVbo{nullptr};
+    QSize m_dssSmoothContentSize;  // drawn part of the image
+    bool m_dssSmoothTargetFailed{false};
     // std140 UBO float count — must match dss_mesh.{vert,frag}'s U block AND the
     // ubo writer in renderGpuFrame(): 21 scalars padded out to a vec4 boundary,
     // bgFill, eight slice band descriptors, eight slice styles, shadow metadata,
-    // and one frequency-frame vec4 for every live-ring age.
+    // one frequency-frame vec4 for every live-ring age, and the surface sheen.
     static constexpr int kDssMeshUboFloats =
-        96 + DssRenderer::kRows * 4;
+        96 + DssRenderer::kMaxRows * 4 + 4;
     static_assert(
-        DssRenderer::kRows == 104,
-        "dss_mesh.{vert,frag} declare rowFrames[104] and clamp frame ages "
-        "at 103; update both shaders with DssRenderer::kRows");
+        DssRenderer::kMaxRows == 392 && DssRenderer::kVisibleRows == 96,
+        "dss_mesh.{vert,frag} declare rowFrames[392] and space rows by 96; "
+        "update both shaders with DssRenderer");
     static constexpr int kDssMeshShadowSlices = 8;
     QRhiTexture* m_dssHeightTex{nullptr};    // RGBA16F dBm + coverage ring
     QRhiTexture* m_dssPaletteTex{nullptr};   // 256x1 RGBA8 floor->peak LUT
@@ -2787,6 +2822,8 @@ private:
     bool m_dssFallbackFailed{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
+    int  m_dssMeshRows{DssRenderer::kVisibleRows};  // depth rows of the built mesh
+    int  m_dssMeshCols{DssRenderer::kCols};  // height texture columns of the built mesh
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
     quint64 m_dssMeshRowGenUploaded{~0ull};  // DssRenderer rowGeneration uploaded
     quint64 m_dssLutToken{~0ull};            // token of the palette LUT last baked

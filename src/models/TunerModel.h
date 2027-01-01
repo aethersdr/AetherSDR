@@ -167,7 +167,7 @@ signals:
     // Neutral relay intents. RadioModel translates each to the Flex TGXL wire
     // ("tgxl set handle=<h> mode=/bypass=", "tgxl autotune handle=<h>") via
     // IRadioBackend::invokeExtension. autotuneRequested also carries the TX
-    // interlock gate in RadioModel (was a commandReady string-sniff).
+    // interlock gate in RadioModel.
     void operateRequested(bool on);
     void bypassRequested(bool on);
     void autotuneRequested();

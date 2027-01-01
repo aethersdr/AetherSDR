@@ -17,6 +17,10 @@ CONTROLLER = "src/models/TxController.h"
 COORDINATOR = "src/core/TxCoordinator.h"
 # Keying intent whose declaration carries no producer, request or input.
 INTENT_VERBS = {"requestVoxEnable", "setVoxEnable", "beginLocalTxActivity"}
+# A helper can invoke a setter through a pointer without spelling the verb
+# at the call site. Keep its caller visible to reviewers.
+MODEL_MEMBER = re.compile(r"&\s*(?:::\s*)?(?:AetherSDR\s*::\s*)?"
+                          r"(?:RadioModel|TransmitModel)\s*::\s*(\w+)")
 ROLE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input|Operation)\b")
 OWNERSHIP_TYPE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input)\b")
 ACCESS = re.compile(r"(?m)^[ \t]*(public(?:[ \t]+slots)?|protected(?:[ \t]+slots)?|"
@@ -119,6 +123,7 @@ def make_manifest(paths, get_code):
         declaration_code = source + (get_code(sibling) if sibling != path and sibling in path_set else "")
         calls = {match[1] for match in verb_pattern.finditer(source)
                  if not re.search(r"\b(?:RadioModel|TransmitModel)\s*::\s*$", source[max(0, match.start() - 60):match.start()])}
+        calls.update(verbs.intersection(MODEL_MEMBER.findall(source)))
         captures = {match[1] for match in creator_pattern.finditer(source)
                     if match[1] != "capture" or re.search(r"\bTxController\b", declaration_code)}
         if CONSTRUCT_CONTROLLER.search(source):

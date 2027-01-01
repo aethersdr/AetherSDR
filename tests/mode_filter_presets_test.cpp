@@ -26,6 +26,7 @@ private slots:
     void amAndFmStraddleIt_data();
     void amAndFmStraddleIt();
     void diguCentresOnItsOffsetAndClampsAt95();
+    void packetSquelchFollowsCapabilities();
     void rad2PresetsHoldTheModem();
     void rttyStraddlesMarkAndSpace();
     void rttyFloorFollowsTheShift_data();
@@ -160,6 +161,18 @@ void ModeFilterPresetsTest::diguCentresOnItsOffsetAndClampsAt95()
     QCOMPARE(wide.hi, 3000);
 }
 
+void ModeFilterPresetsTest::packetSquelchFollowsCapabilities()
+{
+    AetherSDR::SquelchLevelScale scale;
+    for (const auto& mode : {QStringLiteral("DFM"), QStringLiteral("DAM")}) {
+        QVERIFY(squelchAvailableInMode(mode, nullptr, false, false));
+        scale.controlUnavailableModes = {mode};
+        QVERIFY(!squelchAvailableInMode(mode, &scale, false, false));
+    }
+    QVERIFY(!squelchAvailableInMode(QStringLiteral("DIGU"), nullptr, false, false));
+    QVERIFY(!squelchAvailableInMode(QStringLiteral("RTTYR"), nullptr, false, false));
+}
+
 void ModeFilterPresetsTest::rad2PresetsHoldTheModem()
 {
     if (!AetherSDR::ModeFamily::usesDiguOffsetPresets(QStringLiteral("RAD2"))) {
@@ -203,6 +216,25 @@ void ModeFilterPresetsTest::rttyStraddlesMarkAndSpace()
     QCOMPARE((e.lo + e.hi) / 2, -85);        // midway between the two tones
     QCOMPARE(e.hi - e.lo, 500);
     QVERIFY(e.lo < -170 && e.hi > 0);        // both tones inside the passband
+
+    ctx.rttyCarrierLowCutHz = 150;
+    const Edges lower = edgesForWidth(QStringLiteral("RTTY"), 500, ctx);
+    const Edges upper = edgesForWidth(QStringLiteral("RTTYR"), 500, ctx);
+    QCOMPARE(lower.lo, -650);
+    QCOMPARE(lower.hi, -150);
+    QCOMPARE(upper.lo, 150);
+    QCOMPARE(upper.hi, 650);
+
+    const Edges drag = edgesForAudioCutoffs(QStringLiteral("RTTY"), 150, 2500, false);
+    QCOMPARE(drag.lo, -2500);
+    QCOMPARE(drag.hi, -150);
+    for (const Edges passThrough : {edgesForAudioCutoffs(QStringLiteral("RTTYR"), 150, 2500, false),
+                                    edgesForAudioCutoffs(QStringLiteral("RTTY"), 150, 2500, true)}) {
+        QCOMPARE(passThrough.lo, 150);
+        QCOMPARE(passThrough.hi, 2500);
+    }
+    QCOMPARE(edgesForAudioCutoffs(QStringLiteral("FDVL"), 150, 2500, true).hi, -150);
+    QCOMPARE(edgesForAudioCutoffs(QStringLiteral("DFM"), 0, 3000, true).lo, -3000);
 }
 
 void ModeFilterPresetsTest::rttyFloorFollowsTheShift_data()

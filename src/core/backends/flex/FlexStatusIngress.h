@@ -33,6 +33,16 @@ class WanConnection;
 // it was queued.
 class FlexStatusIngress final : public QObject {
     Q_OBJECT
+
+    // A synchronous receiver can replace the route or start another session
+    // without destroying this object. Check all three before the next delta.
+    auto deliveryGuard()
+    {
+        return [self = QPointer<FlexStatusIngress>(this), route = m_route, epoch = m_epoch] {
+            return self && self->m_route == route && self->m_epoch == epoch;
+        };
+    }
+
 public:
     explicit FlexStatusIngress(QObject* parent = nullptr);
     // Route a LAN connection; its next session is stamped with
@@ -63,19 +73,14 @@ public:
     static std::optional<StreamStatusDelta>
     streamStatus(const QString& object, const QMap<QString, QString>& kvs);
 
-    // A line as an accepted one is handled (decoders, then lineAccepted),
-    // without the fence: RadioModel::handleLineForTest().
+    // Exercise the production decoder without a transport or its queued hop.
     void deliverForTest(const ParsedMessage& line)
     {
-        const QPointer<FlexStatusIngress> alive(this);
-        decodeLine(line);
-        if (alive) { emit lineAccepted(line); }
+        deliver(line);
     }
     void decodeForTest(const ParsedMessage& line) { decodeLine(line); }
 
     // ---- Decoders (FlexStatusDecoders.cpp) ----
-    // Every accepted line is decoded before lineAccepted carries it on, so the
-    // typed deltas land ahead of the model's own handling of the same line.
     // Public so a test can feed one body; production feeds whole lines.
     //
     // The transmit-family planes (transmit, atu, apd, apd sampler) → typed
@@ -117,7 +122,7 @@ public:
     // "interlock band N tune_tx_suppress=…" → whether TUNE keys that band's
     // outputs (tuneOutputSuppressionObserved); the bands seen so far gate
     // FlexBackend's TUNE-output edits.
-    void decodeTuneOutputStatus(const QString& object, const QMap<QString, QString>& kvs);
+    bool decodeTuneOutputStatus(const QString& object, const QMap<QString, QString>& kvs);
     // "tnf N …" → a notch (absolute Hz) or its removal: the seam's notch signals.
     void decodeTnfStatus(int notchId, bool removed, const QMap<QString, QString>& kvs);
     // "amplifier <handle> …" → a power amplifier (AmpDelta) or the TGXL tuner
@@ -156,8 +161,12 @@ public:
     void clearDaxTxStreams() { m_daxTxStreams.clear(); }
 
 signals:
+    // Backend test probe for accepted lines, after all typed deliveries.
     void lineAccepted(const AetherSDR::ParsedMessage& line);
     // The typed results, re-emitted by the owning backend as its own.
+    void clientHandleReceived();
+    void radioMessageReceived(const QString& text, AetherSDR::MessageSeverity severity);
+    void tuneOutputAvailabilityChanged();
     void transmitChanged(const AetherSDR::TransmitDelta& delta);
     void meterDefined(const AetherSDR::MeterDef& def);
     void meterRemoved(int index);
@@ -197,6 +206,7 @@ signals:
 
 private:
     template <typename Transport> void route(Transport* transport);
+    void deliver(const ParsedMessage& line);
     void decodeLine(const ParsedMessage& line);
     QMetaObject::Connection m_connection;
     quint64 m_route{0};    // the current route's token; 0 = none

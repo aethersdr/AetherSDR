@@ -24,6 +24,7 @@
 #include "models/PanadapterModel.h"
 #include "models/DaxIqModel.h"
 #include "models/MeterModel.h"
+#include "models/ModeVocabulary.h"
 #include "models/TransmitModel.h"
 #include "models/SpotModel.h"
 
@@ -1160,6 +1161,7 @@ void TciServer::addClient(TciClient* ws)
     protocol->setIqSampleRate(achievedIqSampleRate());
     protocol->setCenterLockQuery(m_centerLockQuery);
     protocol->setMainSplitQuery([this] { return mainSplitActive(); });
+    protocol->setOnAirTrxQuery([this] { return onAirTrx(); });
 
     ClientState cs;
     cs.txProducer = ([model = m_model, ws]() {
@@ -2216,6 +2218,19 @@ int TciServer::effectiveTrx(TciClient* client, int requestedTrx) const
     return requestedTrx;
 }
 
+int TciServer::onAirTrx() const
+{
+    if (!m_model || !m_model->isRadioTransmitting()) {
+        return -1;
+    }
+    return m_announcedTrx >= 0 ? m_announcedTrx : txStateTrx();
+}
+
+int TciServer::txStateTrx() const
+{
+    return m_tciPttClient ? m_tciPttTrx : m_trxMap.trxForSlice(m_model, m_model->txSlice());
+}
+
 const char* TciServer::txRouteOwnerName(TciRoutingState::TxRouteOwner owner)
 {
     switch (owner) {
@@ -3096,7 +3111,7 @@ bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& 
     // audio, so its trx is a plain key. A trx that names its own audio as the
     // source is refused instead (see handleTrxRequest()).
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
-        || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
+        || isRttyMode(mode) || mode == QStringLiteral("DAM") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
 }
 
@@ -3284,8 +3299,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             }
             // As below for a radio keyed by something else: the reply states
             // whether this receiver is on the air, not whether the key was taken.
-            const bool onAir = m_model->isRadioTransmitting()
-                && m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, request.trx);
+            const bool onAir = onAirTrx() == request.trx;
             retireTrxRequest(client, txRequest);
             if (receiver && requester) {
                 replyText(requester, QStringLiteral("trx:%1,%2;")
@@ -3347,7 +3361,8 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             holdKeyUpForRelease(client, request, txRequest, wantsAudio, daxPermit);
             return;
         }
-        const bool transmitting = m_tciPttClient == client;
+        // The timeout republished keyed for one receiver until CI-V confirms RX.
+        const bool transmitting = m_tciPttClient == client && m_announcedTrx == request.trx;
         retireTrxRequest(client, txRequest);
         if (receiver && requester) {
             receiver->replyText(requester, QStringLiteral("trx:%1,%2;")
@@ -3379,15 +3394,15 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         if (!m_tciPttClient || m_tciPttClient != client) {
             // Close even an unbound request: a pending promote callback must
             // not key after this release merely because the socket survives.
-            const bool transmitting = ([model = m_model, txRequest]() {
+            ([model = m_model, txRequest]() {
                 model->setProducerTransmit(txRequest, false,
                                            TransmitModel::PttSource::TciHardware);
-                return model->isRadioTransmitting();
             })();
-            replyText(client,
-                QStringLiteral("trx:%1,%2;")
-                    .arg(request.trx)
-                    .arg(transmitting ? "true" : "false"));
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAirTrx() == request.trx ? "true" : "false"));
+            }
             return;
         }
         if (m_tciPttRequestedOn && !m_tciPttConfirmedOn) {
@@ -3467,7 +3482,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     }
     if (m_model->isRadioTransmitting()) {
         if (m_tciPttClient == client) {
-            replyText(client, QStringLiteral("trx:%1,true;").arg(request.trx));
+            replyText(client, QStringLiteral("trx:%1,%2;")
+                                  .arg(request.trx)
+                                  .arg(onAirTrx() == request.trx ? "true" : "false"));
         } else {
             // Keyed by something other than this client's TCI PTT: operator
             // MOX, VOX, tune, hardware PTT or another station. TCI does not
@@ -3476,10 +3493,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
             // this receiver's actual state, as the keyed-edge broadcast named
             // it: true when it is the receiver on the air, false otherwise.
-            // No client holds TCI PTT here, so broadcastActualTxState() named
-            // the TX slice's trx, as this does.
-            const bool onAir = m_trxMap.trxForSlice(m_model, m_model->txSlice())
-                == effectiveTrx(client, request.trx);
+            const bool onAir = onAirTrx() == request.trx;
             qCWarning(lcCat) << "TCI PTT: trx" << request.trx
                              << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
                              << "peer=" << client->peerAddress().toString();
@@ -6431,7 +6445,10 @@ void TciServer::broadcastActualTxState(bool transmitting)
         return;
     }
     SliceModel* txSlice = m_model->txSlice();
-    int trx = m_tciPttClient ? m_tciPttTrx : m_trxMap.trxForSlice(m_model, txSlice);
+    // An over ends under the number it was announced with, even when the TCI
+    // client that held it has gone or TX has moved to another slice since.
+    const int trx = m_announcedTrx >= 0 ? m_announcedTrx : txStateTrx();
+    m_announcedTrx = transmitting ? trx : -1;
     broadcast(QStringLiteral("trx:%1,%2;").arg(trx).arg(transmitting ? "true" : "false"));
     if (transmitting && txSlice) {
         broadcast(

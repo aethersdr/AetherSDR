@@ -769,7 +769,7 @@ private slots:
         RxApplet rx;
         RxAppletSquelchTestAccess::engineSql(rx);
         rx.setSlice(&first);
-        QSignalSpy commands(&first, &SliceModel::commandReady);
+        QSignalSpy commands(&first, &SliceModel::receiveSquelchRequested);
         SliceDelta restored;
         restored.mode = QStringLiteral("FMN");
         restored.squelchOn = true;

@@ -115,8 +115,8 @@ FlagStyle flagStyle()
 {
     const QString stored =
         load().value(QString::fromLatin1(kFlagStyle)).toString();
-    if (stored == QLatin1String("clear-obsidian")) {
-        return FlagStyle::ClearObsidian;
+    if (stored == QLatin1String("chrome-prism")) {
+        return FlagStyle::ChromePrism;
     }
     if (stored == QLatin1String("frosted-obsidian")) {
         return FlagStyle::FrostedObsidian;
@@ -127,7 +127,7 @@ FlagStyle flagStyle()
     if (stored == QLatin1String("adaptive-frost")) {
         return FlagStyle::AdaptiveFrost;
     }
-    return FlagStyle::ChromePrism;
+    return FlagStyle::ClearObsidian;
 }
 
 void setFlagStyle(FlagStyle style)

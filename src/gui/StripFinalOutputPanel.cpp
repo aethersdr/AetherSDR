@@ -1,9 +1,10 @@
 #include "StripFinalOutputPanel.h"
 
+#include "CanonWindow.h"
 #include "ClientCompKnob.h"
 #include "EditorFramelessTitleBar.h"
-#include "FramelessMoveHelper.h"
 #include "MeterSmoother.h"
+#include "ModemChrome.h"
 #include "OutputView.h"
 #include "StageControls.h"
 #include "Theme.h"
@@ -394,7 +395,8 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
     // panel reads as a clean row of controls instead of carrying a
     // duplicate title bar over the strip's own chrome.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
     root->addWidget(titleBar);
 
     // Switches and lamps above, the picture with its meter in the middle, the
@@ -816,28 +818,49 @@ void StripFinalOutputPanel::applyTestToneLevel(float db)
     if (auto* tone = m_audio->clientTxTestTone()) tone->setLevelDb(db);
 }
 
+namespace {
+
+// A stage's small editor: a canon window whose body holds a column with the
+// title already in it.
+CanonWindow* openEditorWindow(QWidget* panel, const QString& title)
+{
+    auto* window = new CanonWindow(title, panel);
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    ThemeManager::instance().applyStyleSheet(window->bodyWidget(), QStringLiteral(
+        "QWidget#canonBody, QWidget#canonBody QWidget { background: transparent; }"
+        "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; }"));
+    auto* column = new QVBoxLayout(window->bodyWidget());
+    column->setContentsMargins(14, 12, 14, 14);
+    column->setSpacing(10);
+    column->addWidget(makeCanonHeader(title));
+    return window;
+}
+
+}  // namespace
+
 void StripFinalOutputPanel::showToneEditor()
 {
     if (!m_audio) return;
     auto* tone = m_audio->clientTxTestTone();
     if (!tone) return;
 
-    // Lightweight modal dialog — two sliders, live-updating.  Closed
-    // by hitting Escape or clicking outside.  Tone state stays where
-    // the user left it; the dialog is purely a setter UI.
-    auto* dlg = new QDialog(this);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setWindowTitle(tr("Test Tone"));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(dlg, "QDialog { background: {{color.background.0}}; }"
-        "QLabel  { color: {{color.text.primary}}; font-size: 11px; }");
-
-    auto* form = new QFormLayout(dlg);
-    form->setContentsMargins(12, 12, 12, 12);
+    // The modeless editor updates the tone live. Closing it keeps the settings.
+    if (m_toneEditor) {
+        m_reloadToneEditor();   // automation can have changed the tone
+        m_toneEditor->showAndActivate();
+        return;
+    }
+    CanonWindow* dlg = openEditorWindow(this, tr("Test Tone"));
+    m_toneEditor = dlg;
+    dlg->setObjectName(QStringLiteral("testToneEditor"));
+    auto* form = new QFormLayout;
+    form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(10);
+    static_cast<QVBoxLayout*>(dlg->bodyWidget()->layout())->addLayout(form);
 
     // Frequency: log mapping 50 Hz → 5 kHz across slider 0..1000.
     auto* freqSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(freqSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(freqSlider);
     freqSlider->setRange(0, 1000);
     auto freqToSlider = [](float hz) {
         const float n = std::log(std::clamp(hz, 50.0f, 5000.0f) / 50.0f)
@@ -848,7 +871,6 @@ void StripFinalOutputPanel::showToneEditor()
         const float n = static_cast<float>(v) / 1000.0f;
         return 50.0f * std::pow(100.0f, n);
     };
-    freqSlider->setValue(freqToSlider(tone->frequencyHz()));
 
     auto* freqLbl = new QLabel(dlg);
     freqLbl->setMinimumWidth(72);
@@ -858,7 +880,6 @@ void StripFinalOutputPanel::showToneEditor()
             ? QString::number(hz / 1000.0f, 'f', 2) + " kHz"
             : QString::number(hz, 'f', 0) + " Hz";
     };
-    freqLbl->setText(fmtFreq(tone->frequencyHz()));
     connect(freqSlider, &QSlider::valueChanged, dlg,
             [this, freqLbl, sliderToFreq, fmtFreq](int v) {
         const float hz = sliderToFreq(v);
@@ -872,13 +893,11 @@ void StripFinalOutputPanel::showToneEditor()
 
     // Level: linear -60..0 dBFS.
     auto* lvlSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(lvlSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(lvlSlider);
     lvlSlider->setRange(-60, 0);
-    lvlSlider->setValue(static_cast<int>(std::round(tone->levelDb())));
     auto* lvlLbl = new QLabel(dlg);
     lvlLbl->setMinimumWidth(72);
     lvlLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    lvlLbl->setText(QString::number(tone->levelDb(), 'f', 0) + " dBFS");
     connect(lvlSlider, &QSlider::valueChanged, dlg,
             [this, lvlLbl](int v) {
         applyTestToneLevel(static_cast<float>(v));
@@ -889,7 +908,20 @@ void StripFinalOutputPanel::showToneEditor()
     lvlRow->addWidget(lvlLbl);
     form->addRow(tr("Level"), lvlRow);
 
-    dlg->resize(360, 120);
+    // Shows the tone as it is, without writing the sliders' rounding back.
+    m_reloadToneEditor = [this, freqSlider, freqLbl, lvlSlider, lvlLbl, freqToSlider, fmtFreq] {
+        const auto* current = m_audio ? m_audio->clientTxTestTone() : nullptr;
+        if (!current) return;
+        const QSignalBlocker freqBlock(freqSlider);
+        const QSignalBlocker levelBlock(lvlSlider);
+        freqSlider->setValue(freqToSlider(current->frequencyHz()));
+        freqLbl->setText(fmtFreq(current->frequencyHz()));
+        lvlSlider->setValue(static_cast<int>(std::round(current->levelDb())));
+        lvlLbl->setText(QString::number(current->levelDb(), 'f', 0) + " dBFS");
+    };
+    m_reloadToneEditor();
+
+    dlg->resize(380, dlg->sizeHint().height());
     dlg->show();
 }
 
@@ -908,108 +940,18 @@ void StripFinalOutputPanel::showQuindarEditor()
     auto* q = m_audio->clientQuindarTone();
     if (!q) return;
 
-    auto* dlg = new QDialog(this);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setObjectName("quindarToneEditor");
-    const bool frameless = AppSettings::instance()
-                               .value("FramelessWindow", "True")
-                               .toString()
-                           == "True";
-    // Custom chrome uses the same draggable title bar as the rest of
-    // the strip's editors when frameless windows are enabled.
-    if (frameless) {
-        dlg->setWindowFlags(dlg->windowFlags() | Qt::FramelessWindowHint);
+    if (m_quindarEditor) {
+        m_quindarEditor->showAndActivate();
+        return;
     }
-    dlg->setWindowTitle(tr("Quindar Tones"));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(dlg, "QDialog { background: {{color.background.0}}; }"
-        "QLabel  { color: {{color.text.primary}}; font-size: 11px; }"
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 3px;"
-        " padding: 4px 12px; font-size: 11px; }"
-        "QPushButton:hover { background: {{color.background.2}}; color: {{color.accent.warning}}; }"
-        "QPushButton:checked { background: {{color.background.tx}}; color: {{color.accent.warning}};"
-        " border: 1px solid {{color.accent.warning}}; }"
-        "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px;"
-        " padding: 1px 4px; font-size: 11px; }");
-
-    auto* dlgRoot = new QVBoxLayout(dlg);
-    dlgRoot->setContentsMargins(0, 0, 0, 0);
-    dlgRoot->setSpacing(0);
-
-    // Title bar — matches the AppletPanel ContainerTitleBar look used
-    // by TX Controls / RX Controls / etc. so the strip's editors
-    // visually align with the rest of the docked applet stack.
-    // Inline rather than reusing ContainerTitleBar directly because
-    // ContainerTitleBar has float/close signals tied to
-    // ContainerWidget lifecycle that don't apply to a modal dialog.
-    auto* titleBar = new QWidget(dlg);
-    titleBar->setObjectName("editorFramelessTitleBar");
-    titleBar->setFixedHeight(18);
-    titleBar->setVisible(frameless);
-    titleBar->setAttribute(Qt::WA_StyledBackground, true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(titleBar, "QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-        "stop:0 {{color.background.3}}, stop:0.5 {{color.background.2}}, stop:1 {{color.background.1}}); "
-        "border-bottom: 1px solid {{color.border.subtle}}; }");
-    titleBar->setCursor(Qt::OpenHandCursor);
-    auto* tbLayout = new QHBoxLayout(titleBar);
-    tbLayout->setContentsMargins(6, 0, 2, 0);
-    tbLayout->setSpacing(4);
-    auto* tbTitle = new QLabel(tr("Quindar Tones"), titleBar);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(tbTitle,
-        "QLabel { background: transparent; color: {{color.text.primary}};"
-        " font-size: 10px; font-weight: bold; }");
-    tbLayout->addWidget(tbTitle);
-    tbLayout->addStretch();
-    auto* tbCloseBtn = new QPushButton(QString::fromUtf8("\xc3\x97"), titleBar);
-    tbCloseBtn->setFixedSize(16, 16);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(tbCloseBtn, "QPushButton { background: transparent; border: none;"
-        " color: {{color.text.primary}}; font-size: 11px; font-weight: bold;"
-        " padding: 0px 4px; }"
-        "QPushButton:hover { color: {{color.text.primary}}; }");
-    tbCloseBtn->setCursor(Qt::ArrowCursor);
-    tbCloseBtn->setToolTip(tr("Close"));
-    connect(tbCloseBtn, &QPushButton::clicked, dlg, &QDialog::accept);
-    tbLayout->addWidget(tbCloseBtn);
-
-    // Drag-to-move via the shared frameless move helper.  Single inline
-    // event filter installed on the bar + label so a left-press anywhere
-    // on the title (not the close button) moves the dialog.
-    struct MoveFilter : public QObject {
-        QWidget* host;
-        explicit MoveFilter(QWidget* h) : QObject(h), host(h) {}
-        bool eventFilter(QObject* /*o*/, QEvent* ev) override {
-            if (ev->type() == QEvent::MouseMove) {
-                return FramelessMoveHelper::move(host, static_cast<QMouseEvent*>(ev));
-            }
-            if (ev->type() == QEvent::MouseButtonRelease) {
-                return FramelessMoveHelper::finish(host, static_cast<QMouseEvent*>(ev));
-            }
-            if (ev->type() == QEvent::MouseButtonPress) {
-                auto* me = static_cast<QMouseEvent*>(ev);
-                return FramelessMoveHelper::start(host, me);
-            }
-            return false;
-        }
-    };
-    auto* mf = new MoveFilter(titleBar);
-    titleBar->installEventFilter(mf);
-    tbTitle->installEventFilter(mf);
-
-    dlgRoot->addWidget(titleBar);
-
-    // Body host — all the editor controls below use `outer` so the
-    // existing layout code keeps working unchanged once this widget
-    // owns the QVBoxLayout that was previously on the dialog itself.
-    auto* bodyHost = new QWidget(dlg);
-    auto* outer = new QVBoxLayout(bodyHost);
-    outer->setContentsMargins(12, 12, 12, 12);
-    outer->setSpacing(10);
-    dlgRoot->addWidget(bodyHost);
+    CanonWindow* dlg = openEditorWindow(this, tr("Quindar Tones"));
+    m_quindarEditor = dlg;
+    dlg->setObjectName(QStringLiteral("quindarToneEditor"));
+    auto* outer = static_cast<QVBoxLayout*>(dlg->bodyWidget()->layout());
 
     // ── Style segmented control ──
     auto* styleRow = new QHBoxLayout;
-    styleRow->setSpacing(0);
+    styleRow->setSpacing(6);
     auto* styleLbl = new QLabel(tr("Style"), dlg);
     styleLbl->setMinimumWidth(48);
     auto* toneStyleBtn  = new QPushButton(tr("Tone"),  dlg);
@@ -1031,7 +973,7 @@ void StripFinalOutputPanel::showQuindarEditor()
 
     // Level
     auto* lvlSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(lvlSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(lvlSlider);
     lvlSlider->setRange(-20, 0);
     lvlSlider->setValue(static_cast<int>(std::round(q->levelDb())));
     auto* lvlLbl = new QLabel(dlg);
@@ -1074,7 +1016,7 @@ void StripFinalOutputPanel::showQuindarEditor()
     morseWpmSpin->setSuffix(" WPM");
     morseWpmSpin->setValue(q->morseWpm());
     auto* morsePitchSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(morsePitchSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(morsePitchSlider);
     morsePitchSlider->setRange(400, 1200);
     morsePitchSlider->setValue(static_cast<int>(std::round(q->morsePitchHz())));
     auto* morsePitchLbl = new QLabel(dlg);
@@ -1087,6 +1029,11 @@ void StripFinalOutputPanel::showQuindarEditor()
     form->addRow(tr("WPM"),   morseWpmSpin);
     form->addRow(tr("Pitch"), morsePitchRow);
 
+    for (QWidget* field : {toneIntroSpin, toneOutroSpin, toneDurSpin, morseWpmSpin}) {
+        stagelight::styleField(field);
+        field->setMinimumHeight(24);
+    }
+    ModemChrome::insetSpinText(dlg, 6);
     outer->addLayout(form);
 
     // ── Test + Done row ──
@@ -1098,6 +1045,10 @@ void StripFinalOutputPanel::showQuindarEditor()
     testRow->addWidget(testIntroBtn);
     testRow->addWidget(testOutroBtn);
     testRow->addStretch();
+    for (QPushButton* button : {toneStyleBtn, morseStyleBtn, testIntroBtn, testOutroBtn, doneBtn}) {
+        stagelight::styleToggle(button);
+        button->setMinimumSize(64, 24);
+    }
     testRow->addWidget(doneBtn);
     outer->addLayout(testRow);
 

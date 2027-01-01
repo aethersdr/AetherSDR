@@ -4,17 +4,25 @@
 #include "core/RadioCertificationMath.h"
 #include "core/AudioEngine.h"
 #include "core/ClientQuindarTone.h"
+#include "core/DigitalVoiceFeature.h"
+#include "core/DigitalVoiceModeRegistry.h"
 #include "core/LogManager.h"
+#include "core/MemoryFieldValues.h"
 #include "core/ClientTxTestTone.h"
 #include "core/MeterSurfaces.h"
 #include "core/PcmFrame.h"
+#include "core/RigctlProtocol.h"
+#include "core/SmartCatProtocol.h"
+#include "core/TciProtocol.h"
 #include "models/MeterModel.h"
+#include "models/ModeVocabulary.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -167,6 +175,17 @@ constexpr const MeterSpec& kGatedMeter = *[] {
 }  // namespace
 
 struct RadioCertification::SliceRunState {
+    // Set while the tune stages drive the receiver. A key-down then ends them.
+    bool receiveOnly = false;
+    bool keyedWhileReceiving = false;
+    // The filter the width probe replaced, until the probe puts it back.
+    struct FilterRestore {
+        QString mode;
+        int lowHz = 0;
+        int highHz = 0;
+        quint64 userFilterEpoch = 0;
+    };
+    std::optional<FilterRestore> filterRestore;
     QPointer<SliceModel> slice;
     RadioControlSession session{};
     std::vector<double> ownedFrequencies;
@@ -187,6 +206,7 @@ struct RadioCertification::SliceRunState {
     QString originalMode;
     std::optional<double> requestedFrequency;
     std::optional<QString> requestedMode;
+    QString commandedMode;   // as sent; a report can rename requestedMode first
     bool frequencyChangedExternally = false;
     bool modeChangedExternally = false;
     bool writingFrequency = false;
@@ -245,10 +265,18 @@ bool RadioCertification::keyedNow() const
     return tx.isTransmitting() || tx.isMox() || tx.isTuning();
 }
 
+bool RadioCertification::keyedDuringReceiveStage() const
+{
+    if (!m_sliceRun) { return false; }
+    if (m_sliceRun->receiveOnly && keyedNow()) { m_sliceRun->keyedWhileReceiving = true; }
+    return m_sliceRun->keyedWhileReceiving;
+}
+
 QString RadioCertification::interruption() const
 {
     if (!m_sliceRun) { return {}; }
     if (!diagnosticSlice()) { return QStringLiteral("original slice or session unavailable"); }
+    if (keyedDuringReceiveStage()) { return QStringLiteral("the transmitter was keyed"); }
     if (m_sliceRun->frequencyChangedExternally) { return QStringLiteral("operator or radio changed frequency"); }
     if (m_sliceRun->modeChangedExternally) { return QStringLiteral("operator or radio changed mode"); }
     return {};
@@ -974,33 +1002,33 @@ void RadioCertification::stageControlDomain(const Options& o)
     };
 
     // ---- speech processor level: written only while PROC is on (Icom 14 0E) ----
-    if (caps.speechProcessorControl || m_radio->usesFlexCommandPlane()) {
+    const RadioControlSession processorSession = m_radio->controlSession();
+    const auto sameSession = [this, radio = m_radio, processorSession] {
+        return radio && m_radio == radio && radio->controlSessionCurrent(processorSession);
+    };
+    if (caps.speechProcessorControl && sameSession()) {
         auto& tx = m_radio->transmitModel();
         const bool enableWas = tx.speechProcessorEnable();
         const int levelWas = tx.speechProcessorLevel();
-        // Restored on every exit: a run continues into keyed stages, which must
-        // not inherit a force-enabled processor at a probe level.
+        // Restore before keyed stages only while the original session is live.
+        // A dropped link may leave the radio at the probe level. Even on a
+        // reconnect to the same radio, the old sweep cannot overwrite new settings.
         const auto restore = qScopeGuard([&] {
-            if (!m_radio)
-                return;
-            auto& t = m_radio->transmitModel();
-            t.setSpeechProcessorLevel(levelWas);
+            if (!sameSession()) { return; }
+            m_radio->transmitModel().setSpeechProcessorLevel(levelWas);
             spin(400);
-            if (!enableWas && m_radio)
+            if (!enableWas && sameSession()) {
                 m_radio->transmitModel().setSpeechProcessorEnable(false);
+            }
         });
         if (!enableWas) {
             tx.setSpeechProcessorEnable(true);
             spin(400);
         }
-        const QPointer<RadioModel> radio(m_radio);
-        QJsonObject proc = sweep(caps.speechProcessorControl
-                                     ? caps.speechProcessorControl->label
-                                     : QStringLiteral("PROC"),
-                                 m_radio ? m_radio->transmitModel().speechProcessorLevelMaximum() : 2,
-                                 [radio] { return !radio.isNull(); },
-                                 [radio](int v) { radio->transmitModel().setSpeechProcessorLevel(v); },
-                                 [radio] { return radio->transmitModel().speechProcessorLevel(); });
+        QJsonObject proc = sweep(caps.speechProcessorControl->label,
+                                 caps.speechProcessorControl->levelMaximum, sameSession,
+                                 [this](int v) { m_radio->transmitModel().setSpeechProcessorLevel(v); },
+                                 [this] { return m_radio->transmitModel().speechProcessorLevel(); });
         proc[QStringLiteral("enabledForSweep")] = !enableWas;
         m[QStringLiteral("speechProcessorLevel")] = proc;
     } else {
@@ -2043,6 +2071,7 @@ bool RadioCertification::setDiagnosticFrequency(double mhz)
         return true;
     }
     if (m_sliceRun->frequencyChangedExternally) { return false; }
+    if (m_sliceRun->receiveOnly && keyedDuringReceiveStage()) { return false; }
     m_sliceRun->requestedFrequency = mhz;
     if (!m_sliceRun->owns(mhz)) { m_sliceRun->ownedFrequencies.push_back(mhz); }
     const QScopedValueRollback writing(m_sliceRun->writingFrequency, true);
@@ -2050,16 +2079,28 @@ bool RadioCertification::setDiagnosticFrequency(double mhz)
     return diagnosticSlice() && !m_sliceRun->frequencyChangedExternally;
 }
 
+bool RadioCertification::digitalVoiceHeldElsewhere(const QString& mode) const
+{
+    // One slice at a time holds digital voice. Selecting it here would push
+    // another receiver out of it, and this run must leave that one alone.
+    const SliceModel* slice = diagnosticSlice();
+    const int holder = DigitalVoiceModeRegistry::instance().activeSliceId();
+    return slice && holder >= 0 && holder != slice->sliceId()
+        && DigitalVoiceModeRegistry::modeForRadioMode(mode).has_value();
+}
+
 bool RadioCertification::setDiagnosticMode(const QString& mode)
 {
     SliceModel* slice = diagnosticSlice();
-    if (!slice) { return false; }
+    if (!slice || digitalVoiceHeldElsewhere(mode)) { return false; }
     if (!m_sliceRun) {
         slice->setMode(mode);
         return true;
     }
     if (m_sliceRun->modeChangedExternally) { return false; }
+    if (m_sliceRun->receiveOnly && keyedDuringReceiveStage()) { return false; }
     m_sliceRun->requestedMode = mode;
+    m_sliceRun->commandedMode = mode;
     m_sliceRun->modeConfirmed = !slice->receiveControlsConfirmed()
         && mode.compare(slice->mode(), Qt::CaseInsensitive) == 0;
     const QScopedValueRollback writing(m_sliceRun->writingMode, true);
@@ -2067,14 +2108,118 @@ bool RadioCertification::setDiagnosticMode(const QString& mode)
     return diagnosticSlice() && !m_sliceRun->modeChangedExternally;
 }
 
+bool RadioCertification::waitForProbe(const QPointer<SliceModel>& slice,
+                                      const std::function<bool()>& reported)
+{
+    const auto current = [&] {
+        return slice && diagnosticSlice() == slice.data() && interruption().isEmpty();
+    };
+    const int budget = m_modeSettleMs >= 100 ? std::max(750, m_modeSettleMs) : m_modeSettleMs;
+    QElapsedTimer timer;
+    timer.start();
+    if (budget == 0) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    }
+    while (current() && !reported() && timer.elapsed() < budget) {
+        spin(std::clamp(budget - static_cast<int>(timer.elapsed()), 1, 50));
+    }
+    // A separate passband or squelch report can follow the mode.
+    if (current() && reported() && m_modeSettleMs >= 50) {
+        spin(50);
+    }
+    return current() && reported();
+}
+
+RadioCertification::ModeConfirmation RadioCertification::probeMode(const QString& mode, ModeProbe probe)
+{
+    const QPointer<SliceModel> slice(diagnosticSlice());
+    if (!slice || !interruption().isEmpty()) { return {}; }
+    const auto before = slice->receiveReportCounts();
+    const bool measure = probe == ModeProbe::MeasurePassband;
+    const bool squelch = probe == ModeProbe::MeasureSquelch;
+    const bool elided = !slice->receiveControlsConfirmed() && slice->mode() == mode;
+    if (probe == ModeProbe::Rewrite || ((measure || squelch) && elided)) {
+        // SliceModel elides a same-mode command on optimistic backends.
+        IRadioBackend* backend = m_radio->backend();
+        if (!backend || slice->squelchAwaitingModeReport() || slice->receiveObservation().mode != mode) {
+            return {};
+        }
+        backend->setSliceMode(slice->sliceId(), mode);
+    } else if (elided) {
+        return {!slice->squelchAwaitingModeReport() && slice->receiveObservation().mode == mode, false};
+    } else if (!setDiagnosticMode(mode)) {
+        return {};
+    }
+    const auto modeReported = [&] {
+        return slice->receiveReportCounts().mode != before.mode && slice->receiveObservation().mode.has_value();
+    };
+    const bool settled = waitForProbe(slice, [&] {
+        const auto reports = slice->receiveReportCounts();
+        return modeReported() && (!measure || reports.freshPassbandSince(before))
+            && (!squelch || reports.squelchOnForMode.has_value());
+    });
+    // A mode-only reply can still establish the mode and DATA even when
+    // the IF read timed out. Never grade its cached edges or restore them.
+    if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { return {}; }
+    return {modeReported() && (!squelch || settled), measure && settled};
+}
+
+bool RadioCertification::probeFilter(int low, int high)
+{
+    const QPointer<SliceModel> slice(diagnosticSlice());
+    if (!slice || !interruption().isEmpty()) { return false; }
+    const auto before = slice->receiveReportCounts();
+    slice->setFilterWidth(low, high);
+    return waitForProbe(slice, [&] {
+        const auto reports = slice->receiveReportCounts();
+        const auto& rx = slice->receiveObservation();
+        return reports.freshPassbandSince(before) && rx.filterLowHz && rx.filterHighHz;
+    });
+}
+
 void RadioCertification::restoreDiagnosticSlice()
 {
     const SliceRunState& state = *m_sliceRun;
     if (!state.slice && !state.requestedFrequency && !state.requestedMode) { return; }
 
+    // An operator who keyed during the tune stages is on the air now. Put the
+    // receiver back after that over, never under it.
+    if (state.keyedWhileReceiving) {
+        // A gap between CW characters is not the end of the over.
+        int quietMs = 0;
+        for (int waited = 0; waited < kOperatorOverWaitMs && quietMs < kOverEndedMs; waited += 100) {
+            spin(100);
+            quietMs = keyedNow() ? 0 : quietMs + 100;
+        }
+        if (quietMs < kOverEndedMs) {
+            QString advice = QStringLiteral("The operator is still transmitting. Set the starting mode %1 and frequency %2 MHz by hand.")
+                                 .arg(state.originalMode).arg(state.originalFrequency, 0, 'f', 6);
+            if (state.filterRestore) {
+                advice += QStringLiteral(" The %1 filter was %2..%3 Hz.").arg(state.filterRestore->mode)
+                              .arg(state.filterRestore->lowHz).arg(state.filterRestore->highHz);
+            }
+            record(QStringLiteral("restore"), QStringLiteral("Restore slice frequency and mode"),
+                   {{QStringLiteral("frequency"), QStringLiteral("skipped")},
+                    {QStringLiteral("mode"), QStringLiteral("skipped")}},
+                   QStringLiteral("Cleanup restores the controls still held by the diagnostic."), advice);
+            return;
+        }
+    }
+
     QStringList reasons;
     QString frequency = QStringLiteral("unchanged");
     QString mode = QStringLiteral("unchanged");
+    // Filters can be stored per mode, so this goes out before the mode does.
+    if (SliceModel* slice = diagnosticSlice(); slice && state.keyedWhileReceiving && state.filterRestore) {
+        const auto& filter = *state.filterRestore;
+        if (!state.modeChangedExternally && slice->mode() == filter.mode
+            && slice->userFilterEpoch() == filter.userFilterEpoch) {
+            slice->setFilterWidth(filter.lowHz, filter.highHz);
+        } else {
+            reasons.append(QStringLiteral("The operator or radio changed the filter or mode. The %1 filter was %2..%3 Hz.")
+                               .arg(filter.mode).arg(filter.lowHz).arg(filter.highHz));
+        }
+    }
     if (const SliceModel* slice = diagnosticSlice()) {
         if (state.requestedFrequency && state.frequencyChangedExternally) {
             frequency = QStringLiteral("skipped");
@@ -2094,7 +2239,10 @@ void RadioCertification::restoreDiagnosticSlice()
             mode = QStringLiteral("skipped");
             reasons.append(QStringLiteral("The operator or radio changed mode."));
         } else if (state.requestedMode && slice->mode().compare(state.originalMode, Qt::CaseInsensitive) != 0) {
-            if (!state.originalMode.isEmpty() && slice->mode().compare(*state.requestedMode, Qt::CaseInsensitive) == 0) {
+            if (digitalVoiceHeldElsewhere(state.originalMode)) {
+                mode = QStringLiteral("skipped");
+                reasons.append(QStringLiteral("Another slice is now in digital voice."));
+            } else if (!state.originalMode.isEmpty() && slice->mode().compare(*state.requestedMode, Qt::CaseInsensitive) == 0) {
                 mode = setDiagnosticMode(state.originalMode)
                     ? QStringLiteral("restore requested") : QStringLiteral("skipped");
             } else {
@@ -2166,83 +2314,200 @@ void RadioCertification::stageTuning(const Options& o)
 void RadioCertification::stageModeMap()
 {
     // A mode name the backend does not recognise can fall through to a default
-    // silently. On the HL2, plain "CW" was once absent while "CWU" was present,
-    // so CW was demodulated as SSB with the mode indicator reading correctly.
-    //
-    // This enumerates every mode the application can actually emit and asks the
-    // slice to take each one. It cannot see inside the backend's lookup, so what
-    // it reports is the readback — but a mode that does not survive a round trip
-    // is certainly worth naming, and one that does is at least addressable.
-    static const QStringList kModes{
-        QStringLiteral("USB"), QStringLiteral("LSB"),
-        QStringLiteral("CW"),  QStringLiteral("CWU"), QStringLiteral("CWL"),
-        QStringLiteral("AM"),  QStringLiteral("SAM"),
-        QStringLiteral("FM"),  QStringLiteral("NFM"),
+    // silently, or a radio-side DATA flag can be dropped on readback and cleared
+    // on the next write. Probe every mode the slice advertises in modeList()
+    // first, followed by the canonical cross-radio probe matrix, and check
+    // readback, passband geometry, idempotent rewrite, DATA separation, and
+    // initial-state preservation.
+    static const QStringList kCanonicalProbes{
+        QStringLiteral("USB"),  QStringLiteral("LSB"),
+        QStringLiteral("CW"),   QStringLiteral("CWU"),  QStringLiteral("CWL"),  QStringLiteral("CWR"),
+        QStringLiteral("AM"),   QStringLiteral("SAM"),  QStringLiteral("DAM"),
+        QStringLiteral("FM"),   QStringLiteral("NFM"),  QStringLiteral("DFM"),  QStringLiteral("WFM"),
         QStringLiteral("DIGU"), QStringLiteral("DIGL"),
-        QStringLiteral("RTTY"),
+        QStringLiteral("RTTY"), QStringLiteral("RTTYR"),
     };
 
-    QJsonObject results;
-    QStringList differed;
     const QPointer<SliceModel> slice(diagnosticSlice());
-    const QString restore = slice ? slice->mode() : QString();
+    if (!slice) {
+        return;
+    }
+
     auto same = [](const QString& a, const QString& b) {
         return a.compare(b, Qt::CaseInsensitive) == 0;
     };
+    auto listContains = [&](const QStringList& list, const QString& value) {
+        for (const QString& item : list) {
+            if (same(item, value)) {
+                return true;
+            }
+        }
+        return false;
+    };
 
-    QStringList retained;
-    for (const QString& mode : kModes) {
-        if (!setDiagnosticMode(mode)) { break; }
-        spin(250);
-        if (!slice || diagnosticSlice() != slice.data()) { break; }
-        const QString back = slice->mode();
-        // Record the resulting passband as a FINGERPRINT. A mode the backend
-        // does not recognise falls through to its default, so a passband
-        // identical to the fallback mode's is evidence of that — weak evidence,
-        // but the only kind available from out here, and better than a readback
-        // that any string survives.
-        results[mode] = QJsonObject{
-            {QStringLiteral("readback"), back},
-            {QStringLiteral("passband"),
-             QStringLiteral("%1..%2").arg(slice->filterLow()).arg(slice->filterHigh())},
-        };
-        if (same(back, mode))
-            retained << mode;
-        else
-            differed << mode;
+    const QStringList advertised = slice->modeList();
+    QStringList probes;
+    for (const QString& m : advertised) {
+        if (!m.trimmed().isEmpty() && digitalVoiceModeSelectable(m) && !listContains(probes, m)) {
+            probes << m;
+        }
+    }
+    for (const QString& m : kCanonicalProbes) {
+        if (!listContains(probes, m)) {
+            probes << m;
+        }
     }
 
-    // ASK AGAIN FROM A KNOWN MODE, for each one that came back different. A
-    // backend that REFUSES a mode leaves the slice on whatever it was on, so
-    // its readback is simply the previous mode — a refused mode probed after DIGL
-    // reads "DIGL" — and that looks exactly like an alias collapse when the
-    // previous mode is the alias's twin (CW before CWU). From a baseline that
-    // differs from the first readback the two separate: a refusal stays on
-    // the baseline, an alias lands on the same spelling again.
-    QStringList aliased, refused, unstable;
+    const QString restore = slice->mode();
+    const std::optional<int> restoreHwData = slice->hardwareDataMode();
+    // Unchanged modes can omit both the echo and the IF report. Start with
+    // a real transition, without putting an unsupported alias ahead of the
+    // only mode a receiver advertises.
+    if (probes.size() > 1 && same(probes.front(), restore)
+        && (advertised.isEmpty() || listContains(advertised, probes.at(1)))) {
+        probes.swapItemsAt(0, 1);
+    }
+
+    QJsonObject results;
+    QStringList retained;
+    QStringList differed;
+    QStringList badPassband;
+    QStringList rewriteDrifted;
+    QMap<QString, std::optional<int>> retainedHwData;
+    QStringList unconfirmed;
+
+    for (const QString& mode : probes) {
+        if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { break; }
+        const bool isAdv = listContains(advertised, mode);
+        if (digitalVoiceHeldElsewhere(mode)) {
+            results[mode] = QJsonObject{
+                {QStringLiteral("advertised"), isAdv},
+                {QStringLiteral("class"), QStringLiteral("skipped")},
+                {QStringLiteral("reason"), QStringLiteral("another slice is in digital voice")}};
+            continue;
+        }
+        // An alias can leave the receiver on the very next probe (CWU -> CW).
+        // Step away using a different advertised mode, skipping known aliases.
+        if (isAdv && same(slice->mode(), mode)) {
+            QString baseline;
+            for (const QString& candidate : probes) {
+                if (!same(candidate, mode) && listContains(advertised, candidate)
+                    && !listContains(differed, candidate) && !digitalVoiceHeldElsewhere(candidate)) {
+                    baseline = candidate;
+                    break;
+                }
+            }
+            if (!baseline.isEmpty() && !probeMode(baseline).mode) {
+                unconfirmed << baseline + QStringLiteral(" baseline");
+                break;
+            }
+            if (!slice || diagnosticSlice() != slice.data() || !interruption().isEmpty()) { break; }
+        }
+        const bool sameModeWrite = !slice->receiveControlsConfirmed() && same(slice->mode(), mode);
+        const ModeConfirmation confirmation = probeMode(mode, ModeProbe::MeasurePassband);
+        if (!confirmation.mode) {
+            results[mode] = QJsonObject{{QStringLiteral("advertised"), isAdv},
+                                        {QStringLiteral("class"), QStringLiteral("inconclusive")}};
+            const bool expected = isAdv || advertised.isEmpty();
+            if (expected) { unconfirmed << mode; }
+            if (!interruption().isEmpty() || (expected && !sameModeWrite)) { break; }
+            continue;
+        }
+        const auto rx = slice->receiveObservation();
+        const QString back = *rx.mode;
+        const std::optional<int> hwData = slice->hardwareDataMode();
+        QJsonObject entry{
+            {QStringLiteral("advertised"), isAdv},
+            {QStringLiteral("readback"), back},
+        };
+        if (confirmation.passband && rx.filterLowHz && rx.filterHighHz) {
+            // FreeDV lower can arrive in positive audio offsets. Mirror the
+            // fresh pair just as SliceModel does, without borrowing UI edges.
+            const bool mirror = same(back, QStringLiteral("FDVL"))
+                && *rx.filterLowHz >= 0 && *rx.filterHighHz > *rx.filterLowHz;
+            const int lo = mirror ? -*rx.filterHighHz : *rx.filterLowHz;
+            const int hi = mirror ? -*rx.filterLowHz : *rx.filterHighHz;
+            const certmath::PassbandGeometry geom =
+                certmath::classifyPassbandGeometry(back.toStdString(), lo, hi);
+            entry[QStringLiteral("passband")] = QStringLiteral("%1..%2").arg(lo).arg(hi);
+            entry[QStringLiteral("passbandGeometry")] =
+                QString::fromLatin1(certmath::passbandGeometryName(geom));
+            if (same(back, mode) && geom != certmath::PassbandGeometry::Valid) {
+                badPassband << QStringLiteral("%1 (%2, %3..%4)")
+                                   .arg(mode, QString::fromLatin1(certmath::passbandGeometryName(geom)))
+                                   .arg(lo).arg(hi);
+            }
+        } else if (same(back, mode)) {
+            entry[QStringLiteral("passbandGeometry")] = QStringLiteral("inconclusive");
+            unconfirmed << mode + QStringLiteral(" filter");
+        }
+        if (hwData.has_value()) {
+            entry[QStringLiteral("hardwareDataMode")] = *hwData;
+        }
+
+        if (same(back, mode)) {
+            entry[QStringLiteral("class")] = QStringLiteral("retained");
+            retained << mode;
+            retainedHwData.insert(mode.toUpper(), hwData);
+            if (!probeMode(back, ModeProbe::Rewrite).mode) {
+                entry[QStringLiteral("rewritePreserved")] = QJsonValue::Null;
+                unconfirmed << mode + QStringLiteral(" rewrite");
+            } else {
+                const QString afterMode = *slice->receiveObservation().mode;
+                const std::optional<int> afterHwData = slice->hardwareDataMode();
+                const bool held = same(afterMode, back) && hwData == afterHwData;
+                entry[QStringLiteral("rewritePreserved")] = held;
+                if (!held) {
+                    entry[QStringLiteral("rewriteReadback")] = afterMode;
+                    if (afterHwData) {
+                        entry[QStringLiteral("rewriteHardwareDataMode")] = *afterHwData;
+                    }
+                    rewriteDrifted << QStringLiteral("%1 (mode %2->%3, hwData %4->%5)")
+                                          .arg(mode, back, afterMode,
+                                               hwData ? QString::number(*hwData) : QStringLiteral("none"),
+                                               afterHwData ? QString::number(*afterHwData) : QStringLiteral("none"));
+                }
+            }
+        } else {
+            differed << mode;
+        }
+        results[mode] = entry;
+    }
+
+    // Re-probe each differing mode from a known different baseline to separate
+    // honest refusal from alias collapse or instability.
+    QStringList advertisedFailed;
+    QStringList aliased;
+    QStringList refused;
+    QStringList unstable;
     for (const QString& mode : differed) {
-        const QString first = results[mode].toObject()
-                                  .value(QStringLiteral("readback")).toString();
+        if (digitalVoiceHeldElsewhere(mode)) { continue; }
+        QJsonObject entry = results[mode].toObject();
+        const bool isAdv = entry.value(QStringLiteral("advertised")).toBool();
+        const QString first = entry.value(QStringLiteral("readback")).toString();
         QString baseline;
         for (const QString& r : retained) {
-            if (!same(r, first)) {
+            if (!same(r, first) && !digitalVoiceHeldElsewhere(r)) {
                 baseline = r;
                 break;
             }
         }
-        QJsonObject entry = results[mode].toObject();
         if (baseline.isEmpty()) {
             entry[QStringLiteral("class")] = QStringLiteral("unclassified");
             results[mode] = entry;
             unstable << (mode + QStringLiteral("->") + first);
+            if (isAdv) { advertisedFailed << (mode + QStringLiteral(" (unclassified)")); }
             continue;
         }
-        if (!setDiagnosticMode(baseline)) { break; }
-        spin(250);
-        if (!setDiagnosticMode(mode)) { break; }
-        spin(250);
-        if (!slice || diagnosticSlice() != slice.data()) { break; }
-        const QString again = slice->mode();
+        if (!probeMode(baseline).mode || !same(*slice->receiveObservation().mode, baseline)
+            || !probeMode(mode).mode) {
+            entry[QStringLiteral("class")] = QStringLiteral("inconclusive");
+            results[mode] = entry;
+            unconfirmed << mode + QStringLiteral(" reprobe");
+            if (!interruption().isEmpty()) { break; }
+            continue;
+        }
+        const QString again = *slice->receiveObservation().mode;
         const certmath::ModeReadback cls = certmath::classifyModeReadback(
             false, same(again, baseline), same(again, first));
         entry[QStringLiteral("reprobeFrom")] = baseline;
@@ -2251,63 +2516,617 @@ void RadioCertification::stageModeMap()
         case certmath::ModeReadback::Refused:
             entry[QStringLiteral("class")] = QStringLiteral("refused");
             refused << mode;
+            if (isAdv) { advertisedFailed << (mode + QStringLiteral(" (refused)")); }
             break;
         case certmath::ModeReadback::Alias:
             entry[QStringLiteral("class")] = QStringLiteral("alias");
             aliased << (mode + QStringLiteral("->") + first);
+            if (isAdv) {
+                advertisedFailed << QStringLiteral("%1 (aliased to %2)").arg(mode, first);
+            }
             break;
         default:
             entry[QStringLiteral("class")] = QStringLiteral("unstable");
-            unstable << (mode + QStringLiteral("->") + first + QStringLiteral(", then ")
-                         + again);
+            unstable << (mode + QStringLiteral("->") + first + QStringLiteral(", then ") + again);
+            if (isAdv) { advertisedFailed << (mode + QStringLiteral(" (unstable)")); }
             break;
         }
         results[mode] = entry;
     }
-    if (slice && !restore.isEmpty()) { setDiagnosticMode(restore); }
+
+    // Check voice/data pair separation when hardware DATA state is observed.
+    QJsonObject dataPairs;
+    QStringList dataIssues;
+    const std::pair<const char*, const char*> kDataPairs[] = {
+        {"USB", "DIGU"}, {"LSB", "DIGL"}, {"FM", "DFM"}, {"AM", "DAM"},
+    };
+    for (const auto& [voiceName, dataName] : kDataPairs) {
+        const QString vKey = QString::fromLatin1(voiceName);
+        const QString dKey = QString::fromLatin1(dataName);
+        if (!retainedHwData.contains(vKey) || !retainedHwData.contains(dKey)) {
+            continue;
+        }
+        const std::optional<int> vData = retainedHwData.value(vKey);
+        const std::optional<int> dData = retainedHwData.value(dKey);
+        const certmath::DataModeSeparation sep = certmath::classifyDataModePair(vData, dData);
+        dataPairs[QStringLiteral("%1/%2").arg(vKey, dKey)] = QJsonObject{
+            {QStringLiteral("voiceHwData"), vData ? QJsonValue(*vData) : QJsonValue()},
+            {QStringLiteral("dataHwData"), dData ? QJsonValue(*dData) : QJsonValue()},
+            {QStringLiteral("separation"),
+             QString::fromLatin1(certmath::dataModeSeparationName(sep))},
+        };
+        if (sep != certmath::DataModeSeparation::Unobserved
+            && sep != certmath::DataModeSeparation::Separated) {
+            dataIssues << QStringLiteral("%1/%2 (%3)")
+                              .arg(vKey, dKey,
+                                   QString::fromLatin1(certmath::dataModeSeparationName(sep)));
+        }
+    }
+
+    const bool restored = slice && !restore.isEmpty() && probeMode(restore).mode
+        && same(*slice->receiveObservation().mode, restore);
+    const std::optional<int> restoredHwData = restored ? slice->hardwareDataMode() : std::nullopt;
+    if (!restored || (restoreHwData && !restoredHwData)) {
+        unconfirmed << QStringLiteral("initial mode/DATA restoration");
+    } else if (restoreHwData && restoreHwData != restoredHwData) {
+        dataIssues << QStringLiteral("initial %1 lost hardware DATA state (%2 -> %3) on restore")
+                          .arg(restore).arg(*restoreHwData).arg(*restoredHwData);
+    }
+
+    // The run owns slice 0 only. Snapshot other receivers without driving
+    // them or carrying their identities across a nested event loop.
+    QJsonObject secondarySlices;
+    if (slice && diagnosticSlice() == slice.data() && interruption().isEmpty()) {
+        for (const SliceModel* extra : m_radio->slices()) {
+            if (!extra || extra == slice.data()) { continue; }
+            const auto& rx = extra->receiveObservation();
+            QJsonObject row{{QStringLiteral("readOnly"), true}};
+            if (rx.mode) { row[QStringLiteral("readback")] = *rx.mode; }
+            if (rx.filterLowHz && rx.filterHighHz) {
+                row[QStringLiteral("passband")] =
+                    QStringLiteral("%1..%2").arg(*rx.filterLowHz).arg(*rx.filterHighHz);
+            }
+            if (const auto data = extra->hardwareDataMode()) {
+                row[QStringLiteral("hardwareDataMode")] = *data;
+            }
+            secondarySlices[QString::number(extra->sliceId())] = row;
+        }
+    }
+
+    QJsonObject measured;
+    measured[QStringLiteral("advertisedModes")] = QJsonArray::fromStringList(advertised);
+    measured[QStringLiteral("modes")] = results;
+    if (!dataPairs.isEmpty()) {
+        measured[QStringLiteral("dataPairs")] = dataPairs;
+    }
+    if (restoreHwData.has_value()) {
+        measured[QStringLiteral("initialMode")] = restore;
+        measured[QStringLiteral("initialHardwareDataMode")] = *restoreHwData;
+        if (restoredHwData.has_value()) {
+            measured[QStringLiteral("restoredHardwareDataMode")] = *restoredHwData;
+            measured[QStringLiteral("initialStatePreserved")] = restoredHwData == restoreHwData;
+        }
+    }
+    if (!secondarySlices.isEmpty()) {
+        measured[QStringLiteral("secondarySlices")] = secondarySlices;
+    }
 
     QStringList parts;
-    if (!aliased.isEmpty())
+    if (!advertisedFailed.isEmpty()) {
+        parts << QStringLiteral("advertised modes failed round trip: ")
+                     + advertisedFailed.join(QStringLiteral(", "));
+    }
+    if (!rewriteDrifted.isEmpty()) {
+        parts << QStringLiteral("idempotent rewrite changed mode or hardware DATA state: ")
+                     + rewriteDrifted.join(QStringLiteral(", "));
+    }
+    if (!badPassband.isEmpty()) {
+        parts << QStringLiteral("invalid passband geometry: ")
+                     + badPassband.join(QStringLiteral(", "));
+    }
+    if (!dataIssues.isEmpty()) {
+        parts << QStringLiteral("hardware DATA separation/preservation issue: ")
+                     + dataIssues.join(QStringLiteral(", "));
+    }
+    if (!unconfirmed.isEmpty()) {
+        parts << QStringLiteral("INCONCLUSIVE — missing report for ")
+                     + unconfirmed.join(QStringLiteral(", "));
+    }
+    if (const QString stopped = interruption(); !stopped.isEmpty()) {
+        parts << QStringLiteral("INCONCLUSIVE — stopped early: ") + stopped;
+    }
+    if (!aliased.isEmpty()) {
         parts << QStringLiteral(
-            "came back as another spelling, twice: %1. Either a deliberate alias "
-            "collapse onto the spelling the mode menu carries (on the HL2, "
-            "hl2::canonicalOfferedMode does CWU->CW and NFM->FM, and that is "
-            "correct) or a fallback that publishes its default; the passband "
-            "fingerprint beside each tells them apart — an alias keeps its own "
-            "window, a fallback takes the default mode's")
+            "unadvertised/aliased modes collapsed: %1")
             .arg(aliased.join(QStringLiteral(", ")));
-    if (!refused.isEmpty())
-        parts << QStringLiteral(
-            "refused: %1. The slice stayed on the mode it was on, which is what a "
-            "backend does when it declines a mode it cannot demodulate (the HL2 "
-            "refuses any mode outside hl2::knownModeStrings). Honest, but a "
-            "client that offers the mode gets no change")
-            .arg(refused.join(QStringLiteral(", ")));
-    if (!unstable.isEmpty())
+    }
+    if (!refused.isEmpty() && advertised.isEmpty()) {
+        parts << QStringLiteral("refused: %1").arg(refused.join(QStringLiteral(", ")));
+    }
+    if (!unstable.isEmpty()) {
         parts << QStringLiteral("did not settle on one answer: %1")
                      .arg(unstable.join(QStringLiteral(", ")));
+    }
     const QString concern = parts.isEmpty()
         ? QString()
-        : QStringLiteral("these modes did not survive a round trip — ")
-              + parts.join(QStringLiteral("; "));
+        : parts.join(QStringLiteral("; "));
 
     record(QStringLiteral("mode-map"),
-           QStringLiteral("Every mode the app can emit survives a round trip"),
-           results,
+           QStringLiteral("Every advertised mode survives round trip, rewrite, and passband geometry"),
+           measured,
            QStringLiteral(
-               "READBACK IS NOT PROOF. The slice keeps whatever string the "
-               "BACKEND publishes, which for most modes is the string it was "
-               "given — so every mode can come back clean while the backend "
-               "maps only some of them and silently demodulates the rest as "
-               "its default. A readback that DIFFERS is not automatically a "
-               "fault either: a backend may collapse an alias onto the spelling "
-               "its mode menu carries, or refuse a mode and stay where it was. "
-               "Each differing mode is asked for again from a known mode to "
-               "separate the two (`class`); compare each passband against the "
-               "fallback mode's — an exact match is a hint, and the only one "
-               "visible from outside the backend."),
+               "Probes slice->modeList() first and canonical cross-radio modes second. "
+               "Each retained mode is checked for passband geometry, idempotent rewrite "
+               "(mode + hardware DATA preservation), voice/data DATA separation where "
+               "reported, and initial-state restoration on slice 0. Secondary slices are read-only. "
+               "READBACK IS NOT PROOF of demodulation or a physical radio effect."),
            concern,
            QStringLiteral("mode map"));
+}
+
+void RadioCertification::stagePassbandTuning(const Options& o)
+{
+    if (!m_radio) { return; }
+    const QPointer<SliceModel> slice(diagnosticSlice());
+    if (!slice) { return; }
+
+    auto same = [](const QString& a, const QString& b) {
+        return a.compare(b, Qt::CaseInsensitive) == 0;
+    };
+    const QStringList advertised = slice->modeList();
+    auto supports = [&](const QString& m) {
+        if (advertised.isEmpty()) { return true; }
+        for (const QString& a : advertised) {
+            if (same(a, m)) { return true; }
+        }
+        return false;
+    };
+
+    const QString restoreMode = slice->mode();
+
+    struct TransitionSpec {
+        const char* from;
+        const char* to;
+        bool expectWider;
+        bool expectPolarityFlip;
+        bool expectCarrierStraddle;
+    };
+    static constexpr TransitionSpec kTransitions[] = {
+        {"CW",   "DIGU", true,  false, false},
+        {"USB",  "LSB",  false, true,  false},
+        {"DIGU", "DIGL", false, true,  false},
+        {"USB",  "AM",   false, false, true},
+        {"USB",  "DAM",  false, false, true},
+        {"USB",  "FM",   false, false, true},
+        {"USB",  "DFM",  false, false, true},
+        {"AM",   "WFM",  true,  false, true},
+    };
+
+    QJsonObject transitions;
+    QStringList problems;
+    for (const TransitionSpec& spec : kTransitions) {
+        const QString fromMode = QString::fromLatin1(spec.from);
+        const QString toMode = QString::fromLatin1(spec.to);
+        if (!supports(fromMode) || !supports(toMode)) { continue; }
+        const QString key = QStringLiteral("%1->%2").arg(fromMode, toMode);
+        const auto capture = [&](const QString& mode) -> std::optional<std::pair<int, int>> {
+            if (!probeMode(mode, ModeProbe::MeasurePassband).passband) { return std::nullopt; }
+            const auto& rx = slice->receiveObservation();
+            if (!same(*rx.mode, mode) || !rx.filterLowHz || !rx.filterHighHz) {
+                return std::nullopt;
+            }
+            return std::pair{*rx.filterLowHz, *rx.filterHighHz};
+        };
+        // A same-mode rewrite can be silent. Use the other endpoint to
+        // establish a real transition before sampling the starting filter.
+        const bool stepAway = slice && same(slice->mode(), fromMode);
+        const bool ready = !stepAway
+            || (probeMode(toMode).mode && same(*slice->receiveObservation().mode, toMode));
+        const auto from = ready ? capture(fromMode) : std::nullopt;
+        const auto to = from ? capture(toMode) : std::nullopt;
+        if (!from || !to) {
+            transitions[key] = QJsonObject{{QStringLiteral("result"), QStringLiteral("inconclusive")}};
+            problems << QStringLiteral("INCONCLUSIVE — %1 mode or passband unconfirmed").arg(key);
+            if (!interruption().isEmpty() || advertised.isEmpty()) { break; }
+            continue;
+        }
+        const auto [fromLo, fromHi] = *from;
+        const auto [toLo, toHi] = *to;
+        // Per-mode memories can deliberately select equally narrow filters.
+        // Only identical CW edges suggest that DIGU inherited the CW filter.
+        const bool expectWider = spec.expectWider && (fromMode != QLatin1String("CW") || *from == *to);
+        const certmath::PassbandTransitionResult res = certmath::classifyPassbandTransition(
+            toMode.toStdString(), fromLo, fromHi, toLo, toHi,
+            expectWider, spec.expectPolarityFlip, spec.expectCarrierStraddle);
+        const char* status = res == certmath::PassbandTransitionResult::Valid ? "valid"
+            : res == certmath::PassbandTransitionResult::DidNotWiden ? "did-not-widen"
+            : res == certmath::PassbandTransitionResult::DidNotFlipPolarity ? "did-not-flip-polarity"
+            : res == certmath::PassbandTransitionResult::DidNotStraddleCarrier ? "did-not-straddle-carrier"
+            : "target-invalid";
+        transitions[key] = QJsonObject{
+            {QStringLiteral("fromPassband"), QStringLiteral("%1..%2").arg(fromLo).arg(fromHi)},
+            {QStringLiteral("toPassband"), QStringLiteral("%1..%2").arg(toLo).arg(toHi)},
+            {QStringLiteral("fromWidthHz"), qint64(fromHi) - fromLo},
+            {QStringLiteral("toWidthHz"), qint64(toHi) - toLo},
+            {QStringLiteral("result"), QString::fromLatin1(status)},
+        };
+        if (res != certmath::PassbandTransitionResult::Valid) {
+            problems << QStringLiteral("%1: %2 (%3..%4 -> %5..%6)")
+                            .arg(key, QString::fromLatin1(status))
+                            .arg(fromLo).arg(fromHi).arg(toLo).arg(toHi);
+        }
+    }
+
+    QJsonObject widthProbe;
+    const QString widthMode = supports(QStringLiteral("USB")) ? QStringLiteral("USB") : o.mode;
+    if (!supports(widthMode) || (widthMode != QLatin1String("USB") && widthMode != QLatin1String("DIGU"))) {
+        widthProbe[QStringLiteral("skippedReason")] = QStringLiteral("no supported upper-sideband width probe");
+    } else if (probeMode(widthMode, ModeProbe::MeasurePassband).passband
+               && same(*slice->receiveObservation().mode, widthMode)) {
+        const auto before = slice->receiveObservation();
+        const auto hasMutablePreset = [&] {
+            const RxFilterControl control = m_radio->backendCapabilities().filterControlForSlice(slice->sliceId());
+            return control.selectedPresetId != 0 || !control.presets.isEmpty();
+        };
+        widthProbe[QStringLiteral("mode")] = widthMode;
+        // Effective edges cannot recover a saved slot's IF width and both
+        // tuning offsets. Even writing the original edges can change the slot.
+        if (hasMutablePreset()) {
+            widthProbe[QStringLiteral("skippedReason")] =
+                QStringLiteral("saved filter settings cannot be restored from passband edges");
+        } else if (before.filterLowHz && before.filterHighHz && *before.filterLowHz < *before.filterHighHz) {
+            quint64 epoch = slice->userFilterEpoch();
+            const auto stillOurs = [&] {
+                return slice && diagnosticSlice() == slice.data() && interruption().isEmpty()
+                    && slice->userFilterEpoch() == epoch && slice->receiveObservation().mode == before.mode
+                    && !hasMutablePreset();
+            };
+            const auto measureWidth = [&](const QString& name, int low, int high) -> std::optional<qint64> {
+                if (!stillOurs()) { return std::nullopt; }
+                widthProbe[QStringLiteral("requested") + name] = QStringLiteral("%1..%2").arg(low).arg(high);
+                ++epoch;
+                if (m_sliceRun) {
+                    m_sliceRun->filterRestore = {*before.mode, *before.filterLowHz, *before.filterHighHz, epoch};
+                }
+                if (!probeFilter(low, high) || !stillOurs()) { return std::nullopt; }
+                const auto& rx = slice->receiveObservation();
+                const int lo = *rx.filterLowHz;
+                const int hi = *rx.filterHighHz;
+                widthProbe[QStringLiteral("readback") + name] = QStringLiteral("%1..%2").arg(lo).arg(hi);
+                if (certmath::classifyPassbandGeometry(widthMode.toStdString(), lo, hi)
+                    != certmath::PassbandGeometry::Valid) {
+                    widthProbe[QStringLiteral("geometryValid")] = false;
+                }
+                return qint64(hi) - lo;
+            };
+            const auto narrow = measureWidth(QStringLiteral("Narrow"), 100, 1900);
+            const auto wide = narrow ? measureWidth(QStringLiteral("Wide"), 100, 2800) : std::nullopt;
+            if (narrow && wide) {
+                const bool monotonic = *narrow > 0 && *wide > *narrow;
+                const bool geometry = widthProbe.value(QStringLiteral("geometryValid")).toBool(true);
+                widthProbe[QStringLiteral("monotonic")] = monotonic;
+                widthProbe[QStringLiteral("geometryValid")] = geometry;
+                if (!monotonic || !geometry) {
+                    problems << QStringLiteral("passband width tuning in %1 did not respond cleanly (%2 vs %3 Hz)")
+                                    .arg(widthMode).arg(*narrow).arg(*wide);
+                }
+            }
+            const auto restoredWidth = measureWidth(QStringLiteral("Restore"),
+                                                    *before.filterLowHz, *before.filterHighHz);
+            if (m_sliceRun && restoredWidth) { m_sliceRun->filterRestore.reset(); }
+            if (!restoredWidth) {
+                widthProbe[QStringLiteral("result")] = QStringLiteral("inconclusive");
+                problems << QStringLiteral("INCONCLUSIVE — filter restoration skipped or unconfirmed");
+            } else {
+                const auto& after = slice->receiveObservation();
+                const bool restored = before.filterLowHz == after.filterLowHz
+                    && before.filterHighHz == after.filterHighHz;
+                widthProbe[QStringLiteral("restored")] = restored;
+                if (!restored) {
+                    problems << QStringLiteral("filter restoration mismatch in %1 (requested %2, reported %3)")
+                                    .arg(widthMode, widthProbe["requestedRestore"].toString(),
+                                         widthProbe["readbackRestore"].toString());
+                }
+            }
+        }
+    }
+    if (widthProbe.contains(QStringLiteral("skippedReason"))) {
+        widthProbe[QStringLiteral("result")] = QStringLiteral("skipped");
+    } else if (!widthProbe.contains(QStringLiteral("monotonic"))) {
+        widthProbe[QStringLiteral("result")] = QStringLiteral("inconclusive");
+        problems << QStringLiteral("INCONCLUSIVE — missing mode or filter report for width tuning");
+    }
+    if (!restoreMode.isEmpty() && (!probeMode(restoreMode).mode
+                                  || !same(*slice->receiveObservation().mode, restoreMode))) {
+        problems << QStringLiteral("INCONCLUSIVE — mode restoration unconfirmed");
+    }
+
+    QJsonObject measured{
+        {QStringLiteral("transitions"), transitions},
+        {QStringLiteral("widthTuning"), widthProbe},
+    };
+    record(QStringLiteral("passband-tuning"),
+           QStringLiteral("Passband polarity and width follow mode transitions and filter tuning"),
+           measured,
+           QStringLiteral(
+               "Exercises mode-family passband transitions (CW->DIGU edge retention, USB<->LSB "
+               "and DIGU<->DIGL polarity flips, carrier-straddling AM/DAM/FM/DFM/WFM) and "
+               "verifies narrow/wide filter width tuning responds monotonically."),
+           problems.join(QStringLiteral("; ")),
+           QStringLiteral("passband tuning"));
+}
+
+void RadioCertification::stageSquelchModeConsistency(const Options& o)
+{
+    if (!m_radio) { return; }
+    const QPointer<SliceModel> slice(diagnosticSlice());
+    if (!slice) { return; }
+
+    const RadioCapabilities caps = m_radio->backendCapabilities();
+    const QStringList advertised = slice->modeList();
+    const QStringList checkModes = advertised.isEmpty()
+        ? QStringList{QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("CW"),
+                      QStringLiteral("AM"), QStringLiteral("FM"), QStringLiteral("DFM"),
+                      QStringLiteral("DIGU"), QStringLiteral("DIGL"), QStringLiteral("RTTY")}
+        : advertised;
+
+    auto same = [](const QString& a, const QString& b) {
+        return a.compare(b, Qt::CaseInsensitive) == 0;
+    };
+    auto modeUnavailableInCapability = [&](const QString& mode) {
+        if (caps.squelchLevelScale) {
+            if (caps.squelchLevelScale->controlUnavailableModes.contains(mode, Qt::CaseInsensitive)) {
+                return true;
+            }
+            if (caps.squelchLevelScale->modesExclusive) {
+                return !caps.squelchLevelScale->appliesTo(mode);
+            }
+        }
+        return false;
+    };
+    // Mirrors ModeFilters::squelchAvailableInMode() without crossing into gui/.
+    auto uiPolicyDisables = [&](const QString& mode) {
+        if (modeUnavailableInCapability(mode)) { return true; }
+        if (caps.hasModeIndependentSquelch
+            || (caps.squelchLevelScale && caps.squelchLevelScale->modesExclusive)) { return false; }
+        const QString u = mode.toUpper();
+        return isDecoderDataMode(u) || isCwMode(u);
+    };
+
+    QJsonObject policyByMode;
+    QStringList policyIssues;
+    const bool diguDisabled = uiPolicyDisables(QStringLiteral("DIGU"));
+    for (const QString& mode : checkModes) {
+        const QString u = mode.toUpper();
+        const bool capDisabled = modeUnavailableInCapability(u);
+        const bool uiDisabled = uiPolicyDisables(u);
+        const bool isDataLike = isDecoderDataMode(u);
+        const bool capExplicitlyListsData = caps.squelchLevelScale
+            && !caps.squelchLevelScale->controlUnavailableModes.isEmpty();
+        bool consistent = true;
+        if (!caps.hasModeIndependentSquelch && !capExplicitlyListsData
+            && !(caps.squelchLevelScale && caps.squelchLevelScale->modesExclusive)
+            && isDataLike && uiDisabled != diguDisabled) {
+            consistent = false;
+            policyIssues << QStringLiteral("%1 squelch disabled=%2 disagrees with DIGU disabled=%3")
+                                .arg(u).arg(uiDisabled).arg(diguDisabled);
+        }
+        policyByMode[u] = QJsonObject{
+            {QStringLiteral("capabilityDisabled"), capDisabled},
+            {QStringLiteral("effectiveDisabled"), uiDisabled},
+            {QStringLiteral("matchesDigu"), uiDisabled == diguDisabled},
+            {QStringLiteral("analogVoice"), isAnalogVoiceMode(u)},
+            {QStringLiteral("consistent"), consistent},
+        };
+    }
+
+    // Live non-keying transition probe: when squelch starts OFF, stepping from
+    // voice -> data/CW -> voice must never unexpectedly activate radio squelch.
+    QJsonObject transitionCheck;
+    QStringList activationIssues;
+    const QString restoreMode = slice->mode();
+    QString voiceMode;
+    for (const QString& candidate : {QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("AM")}) {
+        if (checkModes.contains(candidate, Qt::CaseInsensitive)) {
+            voiceMode = candidate;
+            break;
+        }
+    }
+    QStringList nonVoiceTargets;
+    for (const QString& candidate : {QStringLiteral("DIGU"), QStringLiteral("DFM"),
+                                     QStringLiteral("DAM"), QStringLiteral("RTTY"), QStringLiteral("CW")}) {
+        if (checkModes.contains(candidate, Qt::CaseInsensitive)) {
+            nonVoiceTargets << candidate;
+        }
+    }
+    const auto select = [&](const QString& mode, ModeProbe probe = ModeProbe::Select) {
+        return probeMode(mode, probe).mode && same(*slice->receiveObservation().mode, mode);
+    };
+    const auto automatic = [&] {
+        return slice && (slice->automaticSquelch() || slice->displayAutoSquelch()
+                         || (o.autoSquelchEngaged && o.autoSquelchEngaged().value_or(false)));
+    };
+    const auto sampleVoice = [&]() -> std::optional<bool> {
+        if (!select(voiceMode, ModeProbe::MeasureSquelch) || automatic() || !slice) {
+            return std::nullopt;
+        }
+        return slice->receiveReportCounts().squelchOnForMode;
+    };
+    QStringList missing;
+    if (voiceMode.isEmpty() || nonVoiceTargets.isEmpty()) {
+        transitionCheck[QStringLiteral("skippedReason")] = QStringLiteral("no supported voice/data pair");
+    } else if (automatic()) {
+        transitionCheck[QStringLiteral("skippedReason")] = QStringLiteral("automatic squelch is active");
+    } else {
+        QJsonObject steps;
+        transitionCheck[QStringLiteral("voiceMode")] = voiceMode;
+        const std::optional<bool> initial = sampleVoice();
+        if (!initial) {
+            missing << voiceMode;
+        } else if (*initial) {
+            transitionCheck[QStringLiteral("startedOff")] = false;
+            transitionCheck[QStringLiteral("skippedReason")] =
+                QStringLiteral("squelch was already ON in %1").arg(voiceMode);
+        } else {
+            transitionCheck[QStringLiteral("startedOff")] = true;
+            for (const QString& target : nonVoiceTargets) {
+                const QString key = QStringLiteral("%1->%2->%1").arg(voiceMode, target);
+                const std::optional<bool> endedOn = select(target) ? sampleVoice() : std::nullopt;
+                if (!endedOn) {
+                    missing << key;
+                    steps[key] = QJsonObject{{QStringLiteral("result"), QStringLiteral("inconclusive")}};
+                    break;
+                }
+                const certmath::SquelchConsistency cls =
+                    certmath::classifySquelchTransition(true, *endedOn, true);
+                steps[key] = QJsonObject{
+                    {QStringLiteral("endedSquelchOn"), *endedOn},
+                    {QStringLiteral("consistent"), cls == certmath::SquelchConsistency::Consistent},
+                };
+                if (cls == certmath::SquelchConsistency::UnexpectedActivation) {
+                    activationIssues << key + QStringLiteral(" turned squelch ON");
+                    break;
+                }
+            }
+        }
+        transitionCheck[QStringLiteral("steps")] = steps;
+        if (slice && !restoreMode.isEmpty() && !same(slice->mode(), restoreMode) && !select(restoreMode)) {
+            missing << QStringLiteral("restore %1").arg(restoreMode);
+        }
+    }
+
+    QJsonObject measured{
+        {QStringLiteral("hasModeIndependentSquelch"), caps.hasModeIndependentSquelch},
+        {QStringLiteral("policyByMode"), policyByMode},
+        {QStringLiteral("transitionCheck"), transitionCheck},
+    };
+    QStringList concerns;
+    if (!missing.isEmpty()) {
+        concerns << QStringLiteral("INCONCLUSIVE — no confirmed mode and manual squelch state for ")
+                         + missing.join(QStringLiteral(", "));
+    }
+    if (!activationIssues.isEmpty()) {
+        concerns << QStringLiteral("unexpected squelch activation: ")
+                        + activationIssues.join(QStringLiteral(", "));
+    }
+    if (!policyIssues.isEmpty()) {
+        concerns << QStringLiteral("squelch mode policy disagreement: ")
+                        + policyIssues.join(QStringLiteral(", "));
+    }
+    record(QStringLiteral("squelch-mode-consistency"),
+           QStringLiteral("Squelch availability and state remain consistent across mode transitions"),
+           measured,
+           QStringLiteral(
+               "Audits squelch-mode policy across every advertised mode and verifies that "
+               "voice -> data/CW -> voice transitions never activate squelch when it started OFF."),
+           concerns.join(QStringLiteral("; ")),
+           QStringLiteral("squelch mode consistency"));
+}
+
+void RadioCertification::stageModeContractAudit()
+{
+    if (!m_radio) { return; }
+    const QPointer<SliceModel> slice(diagnosticSlice());
+    if (!slice) { return; }
+
+    QStringList modes = slice->modeList();
+    if (modes.isEmpty()) {
+        modes = QStringList{slice->mode()};
+    }
+
+    QJsonObject perMode;
+    QStringList issues;
+    for (const QString& rawMode : modes) {
+        const QString m = rawMode.trimmed().toUpper();
+        if (m.isEmpty() || !digitalVoiceModeSelectable(m)) { continue; }
+
+        const bool expectStraddle = certmath::isCarrierStraddlingMode(m.toStdString());
+        const bool sliceStraddles = SliceModel::filterCarrierStraddlingFamily(m);
+        const bool storable = MemoryFields::isStorableMode(m);
+        const int rigProbeWidth = (m == QLatin1String("WFM") || m == QLatin1String("WBFM"))
+            ? 200000 : 6000;
+        const QString hamlib = RigctlProtocol::smartsdrToHamlib(m);
+        const QString rigctlEcho = RigctlProtocol::hamlibToSmartSDR(hamlib, m, modes);
+        const auto [rigLo, rigHi] = RigctlProtocol::passbandEdges(
+            m, rigProbeWidth, slice->rttyShift(), slice->rttyCarrierLowCutHz());
+        const certmath::PassbandGeometry rigGeom =
+            certmath::classifyPassbandGeometry(m.toStdString(), rigLo, rigHi);
+        const QString kenwood = SmartCatProtocol::modeToKenwood(m);
+        const QString zz = SmartCatProtocol::modeToZZ(m);
+        const QString tci = TciProtocol::smartsdrToTci(m);
+        bool tciAccepted = false;
+        const QString tciEcho = TciProtocol::tciToSmartSDR(tci, m, &tciAccepted);
+
+        const bool isUsbLike = (m == QLatin1String("USB") || m == QLatin1String("DIGU")
+                                || m == QLatin1String("FDV") || m == QLatin1String("FDVU")
+                                || m == QLatin1String("NT"));
+        const bool hamlibFallback = !isUsbLike && hamlib == QLatin1String("USB");
+        const bool kenwoodFallback = !isUsbLike && kenwood == QLatin1String("2");
+        const bool zzFallback = !isUsbLike && zz == QLatin1String("01");
+        const bool tciFallback = !isUsbLike && tci == QLatin1String("usb");
+
+        QStringList modeProblems;
+        if (expectStraddle != sliceStraddles) {
+            modeProblems << QStringLiteral("SliceModel::filterCarrierStraddlingFamily=%1 (expected %2)")
+                                .arg(sliceStraddles).arg(expectStraddle);
+        }
+        if (!storable) {
+            modeProblems << QStringLiteral("MemoryFields::isStorableMode=false");
+        }
+        if (hamlibFallback) {
+            modeProblems << QStringLiteral("RigctlProtocol::smartsdrToHamlib fell back to USB");
+        }
+        if (rigctlEcho != m) {
+            modeProblems << QStringLiteral("rigctl mode echo %1 -> %2 -> %3").arg(m, hamlib, rigctlEcho);
+        }
+        if (rigGeom != certmath::PassbandGeometry::Valid) {
+            modeProblems << QStringLiteral("RigctlProtocol::passbandEdges=%1..%2 (%3)")
+                                .arg(rigLo).arg(rigHi)
+                                .arg(QString::fromLatin1(certmath::passbandGeometryName(rigGeom)));
+        }
+        if (kenwoodFallback) {
+            modeProblems << QStringLiteral("SmartCatProtocol::modeToKenwood fell back to USB(2)");
+        }
+        if (zzFallback) {
+            modeProblems << QStringLiteral("SmartCatProtocol::modeToZZ fell back to USB(01)");
+        }
+        if (tciFallback) {
+            modeProblems << QStringLiteral("TciProtocol::smartsdrToTci fell back to usb");
+        }
+        if (!tciAccepted || tciEcho != m) {
+            modeProblems << QStringLiteral("TCI mode echo %1 -> %2 -> %3")
+                                .arg(m, tci, tciAccepted ? tciEcho : QStringLiteral("refused"));
+        }
+
+        perMode[m] = QJsonObject{
+            {QStringLiteral("analogVoice"), isAnalogVoiceMode(m)},
+            {QStringLiteral("cw"), isCwMode(m)},
+            {QStringLiteral("carrierStraddling"), sliceStraddles},
+            {QStringLiteral("expectedCarrierStraddling"), expectStraddle},
+            {QStringLiteral("memoryStorable"), storable},
+            {QStringLiteral("rigctl"), hamlib},
+            {QStringLiteral("rigctlEcho"), rigctlEcho},
+            {QStringLiteral("rigctlPassband"), QStringLiteral("%1..%2").arg(rigLo).arg(rigHi)},
+            {QStringLiteral("smartCatKenwood"), kenwood},
+            {QStringLiteral("smartCatZz"), zz},
+            {QStringLiteral("tci"), tci},
+            {QStringLiteral("tciEcho"), tciAccepted ? QJsonValue(tciEcho) : QJsonValue::Null},
+            {QStringLiteral("problems"), QJsonArray::fromStringList(modeProblems)},
+        };
+        if (!modeProblems.isEmpty()) {
+            issues << QStringLiteral("%1: %2").arg(m, modeProblems.join(QStringLiteral(", ")));
+        }
+    }
+
+    record(QStringLiteral("mode-contract-audit"),
+           QStringLiteral("Advertised modes agree across SliceModel, Memory, Rigctl, SmartCAT, and TCI"),
+           perMode,
+           QStringLiteral(
+               "Checks every mode the slice advertises against RadioModel/SliceModel polarity, "
+               "MemoryFields storage, RigctlProtocol, SmartCatProtocol, and TciProtocol to catch "
+               "lossy rigctl and TCI echoes, silent USB fallbacks or missing carrier-straddling rules."),
+           issues.join(QStringLiteral("; ")),
+           QStringLiteral("mode contract audit"));
 }
 
 void RadioCertification::stageConsumerAgreement(const Options& o)
@@ -3397,7 +4216,24 @@ QJsonObject RadioCertification::run(const Options& o)
         return m_radio && !m_radio->backendCanTransmit()
             ? QStringLiteral("the backend is receive-only") : QString();
     };
-    const QString initialSkipReason = o.phase == Phase::Meters ? meterTxSkipReason()
+    // The neutral mode verb cannot select D2/D3 or recreate a hardware
+    // DATA flag that the starting mode name does not represent. Both tune
+    // and all include the mode sweep, so check before either run changes state.
+    QString unsafeStart;
+    if (const SliceModel* slice = diagnosticSlice(); doTune && slice && slice->hardwareDataMode()) {
+        const int level = *slice->hardwareDataMode();
+        const QString mode = slice->receiveObservation().mode.value_or(QString());
+        const bool data = isNativeDataFlagMode(mode);
+        if (mode.isEmpty() || mode != slice->mode() || level != (data ? 1 : 0)) {
+            unsafeStart = QStringLiteral("Cannot restore the starting %1 hardware DATA level %2 with a mode request.")
+                              .arg(mode).arg(level);
+        }
+    }
+    if (doTune && unsafeStart.isEmpty() && keyedNow()) {
+        unsafeStart = QStringLiteral("The transmitter is keyed. Run this again while receiving.");
+    }
+    const QString initialSkipReason = !unsafeStart.isEmpty() ? unsafeStart
+        : o.phase == Phase::Meters ? meterTxSkipReason()
         : o.phase == Phase::Tx || o.phase == Phase::All ? txBlockSkipReason()
         : QString();
     // Nothing in a run that skips from the start can key, so it needs no TX setup.
@@ -3428,12 +4264,14 @@ QJsonObject RadioCertification::run(const Options& o)
             }
         });
         QObject::connect(state.slice, &SliceModel::modeChangeRequested, &sliceObserver, [&](const QString& mode) {
-            if (!state.writingMode || mode.compare(*state.requestedMode, Qt::CaseInsensitive) != 0) {
+            if (!state.writingMode || mode.compare(state.commandedMode, Qt::CaseInsensitive) != 0) {
                 state.modeChangedExternally = true;
             }
         });
-        QObject::connect(state.slice, &SliceModel::receiveModeReported, &sliceObserver, [&] {
-            if (!state.slice) { return; }
+        QObject::connect(state.slice, &SliceModel::receiveModeReported, &sliceObserver,
+                         [&, lastReport = state.slice->receiveReportCounts().mode]() mutable {
+            if (!state.slice || state.slice->receiveReportCounts().mode == lastReport) { return; }
+            lastReport = state.slice->receiveReportCounts().mode;
             const QString expected = state.requestedMode.value_or(state.originalMode);
             if (state.slice->mode().compare(expected, Qt::CaseInsensitive) == 0) {
                 state.modeConfirmed = true;
@@ -3565,24 +4403,52 @@ QJsonObject RadioCertification::run(const Options& o)
                    QStringLiteral("INCONCLUSIVE — ") + interruption());
         }
     };
-    if (doTune) {
+    if (!unsafeStart.isEmpty()) {
+        for (const QString& id : {QStringLiteral("mode-map"), QStringLiteral("passband-tuning"),
+                                  QStringLiteral("squelch-mode-consistency"), QStringLiteral("tuning"),
+                                  QStringLiteral("control-plane")}) {
+            recordSkipped(id, id, unsafeStart);
+        }
+        stageModeContractAudit();
+        if (all) {
+            recordSkipped(QStringLiteral("rx"), QStringLiteral("Receive measurements"), unsafeStart);
+            recordSkipped(QStringLiteral("meters"), QStringLiteral("Meter measurements"), unsafeStart);
+        }
+    } else if (doTune) {
+        const QScopedValueRollback receiving(state.receiveOnly, true);
         stageModeMap();
+        measure(QStringLiteral("passband-tuning"), &RadioCertification::stagePassbandTuning);
+        measure(QStringLiteral("squelch-mode-consistency"), &RadioCertification::stageSquelchModeConsistency);
+        stageModeContractAudit();
         measure(QStringLiteral("tuning"), &RadioCertification::stageTuning);
         // In an `all` run the transmit block re-runs this, because by then the
         // receive stages have moved the dial. Running it twice would file two
         // stages with the same id, so tune owns it when that block will not run it.
         if (!doTx || !useTxSetup)
             stageControlPlane(o);
+        // Catch a key-down after the last stage's own check.
+        keyedDuringReceiveStage();
     }
 
-    if (doRx) {
+    // The operator is on the air. Everything after this retunes or keys.
+    const bool stoppedByKey = state.keyedWhileReceiving;
+    if (stoppedByKey) {
+        const QString reason = interruption();
+        if (doRx) { recordSkipped(QStringLiteral("rx"), QStringLiteral("Receive measurements"), reason); }
+        if (doTx) { recordSkipped(QStringLiteral("tx"), QStringLiteral("Transmit measurements"), reason); }
+        if (doMet) { recordSkipped(QStringLiteral("meters"), QStringLiteral("Meter measurements"), reason); }
+    }
+
+    if (doRx && unsafeStart.isEmpty() && !stoppedByKey) {
         measure(QStringLiteral("zero-shift"), &RadioCertification::stageZeroShift);
         measure(QStringLiteral("rx-sidebands"), &RadioCertification::stageRxSidebands);
         stageConsumerAgreement(o);
         measure(QStringLiteral("passband-after-mode-change"), &RadioCertification::stagePassbandAfterModeChange);
     }
 
-    if (doTx && useTxSetup) {
+    if (stoppedByKey) {
+        // Reported above.
+    } else if (doTx && useTxSetup) {
         // TX safety: re-establish the dial before anything keys. The RX stages park it
         // on the WWV reference carrier and restore only the mode, so keyed stages
         // would otherwise transmit out of band. Also gives
@@ -3610,7 +4476,7 @@ QJsonObject RadioCertification::run(const Options& o)
         }
     }
 
-    if (doMet) {
+    if (doMet && unsafeStart.isEmpty() && !stoppedByKey) {
         // NON-KEYING INSTRUMENTS FIRST. They need no TX dial; the squelch stage
         // parks the dial on its carrier and puts it back before anything keys.
         stageControlDomain(o);

@@ -25,7 +25,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/RadioSettingsScope.h"
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/SliceDelta.h"
 #include "core/backends/icom/CivCodec.h"
 #include "core/backends/icom/IcomCivScheduler.h"
 #include "core/backends/icom/IcomMeters.h"
@@ -59,6 +61,8 @@ public:
     [[nodiscard]] bool ownsRxAudio() const override { return true; }
 
     void connectRadio(const RadioConnectRequest& request) override;
+    void configureSettingsScope(const RadioSettingsScope& scope,
+                                const RadioSerialIdentity& identity) override;
     void disconnectRadio() override;
     void disconnectRadio(const RadioDisconnectRequest& request) override;
     void retireReceiveData() override;
@@ -166,6 +170,7 @@ private:
     friend struct IcomCivBackendTestAccess;
 
     void sendDisconnectSafetyWrites(bool abortCw);
+    void resetDpdState();
     void startSession(const IcomSession::Params& params, std::uint64_t sessionGeneration,
                       std::unique_ptr<IcomSession> session = std::make_unique<IcomSession>());
     void stopAndDestroySession();
@@ -215,11 +220,12 @@ private:
 
     [[nodiscard]] bool passbandWidthIsCurrent() const;
 
-    void publishPassband();
+    using ModeFilterReport = SliceDelta::ModeFilterReport;
+    void publishPassband(ModeFilterReport report);
 
     [[nodiscard]] int activeTxBandwidthItem() const;
 
-    void publishModeState();
+    void publishModeState(ModeFilterReport report = ModeFilterReport::ModeOnly);
     void publishModeList();
     void publishMeterDefs();
     void clearForwardPower();
@@ -326,7 +332,7 @@ private:
     void publishDualReceiverControls(int receiver);
     void warnScopeRejection(const ScopeDecoder& decoder);
     bool handleDualReceiverFrame(const CivFrame& frame);
-    void publishDualReceiver(int receiver);
+    void publishDualReceiver(int receiver, ModeFilterReport report = ModeFilterReport::Snapshot);
     void pollDualAntennas(qint64 now);
     bool handleDualAntennaFrame(const CivFrame& frame);
     void publishDualAntenna(int receiver);
@@ -336,6 +342,7 @@ private:
     bool antennaSelectionAvailable(AntennaSelection selection) const;
     bool rxAntennaAvailable(std::uint8_t port) const;
     void syncDualTransmit();
+    void refreshDpdForTxContext();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter,
                        bool completeRecall = false);
     std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
@@ -639,6 +646,7 @@ private:
     };
     std::deque<DualTransceiveSample> m_dualRecentTransceiveFreqs;
     std::optional<CivMode> m_pendingMode;
+    bool m_pendingModeData = false;
     int m_dualControlPollPhase = 0;
     int m_nrEnableSent = -1;
     int m_nbEnableSent = -1;
@@ -702,6 +710,22 @@ private:
     int m_txPowerPollPhase{0};
     bool    m_rxAntennaExternal = false;
     std::optional<bool> m_radioDialLocked;
+    enum class DpdSupportState : std::uint8_t {
+        Unknown,
+        Confirmed,
+        Unavailable,
+    };
+    DpdSupportState m_dpdSupport = DpdSupportState::Unknown;
+    std::optional<bool> m_dpdEnabled;
+    std::optional<bool> m_dpdRequested;
+    qint64 m_dpdConfirmedAtMs = -1;
+    struct DpdTxContext {
+        std::uint64_t frequencyHz = 0;
+        CivMode mode = CivMode::Usb;
+        std::uint8_t data = 0;
+        bool operator==(const DpdTxContext&) const = default;
+    };
+    std::optional<DpdTxContext> m_dpdTxContext;
     int     m_gpsSource = -1;
     bool    m_gpsPositionValid = false;
     IcomNtpAccess m_ntpAccess;
@@ -715,6 +739,46 @@ private:
     static constexpr int kTuneToneFrameMs = 20;
     static constexpr float kTuneToneAmplitude = 0.5f;
 
+    struct ModInputWrite {
+        enum class Kind { Setup, Manual, Restore };
+        struct Permit {
+            enum class State { Waiting, Sent, Revoked };
+            std::atomic<State> state{State::Waiting};
+            qint64 deadline = 0;
+
+            [[nodiscard]] bool admit() noexcept;
+            [[nodiscard]] State revoke() noexcept;
+        };
+
+        Kind kind;
+        int value;
+        std::string key;
+        bool dispatched = false;
+        bool awaitingAck = false;
+        std::shared_ptr<Permit> permit{};
+    };
+    struct ModInputSlot {
+        int currentValue = -1;
+        std::optional<int> latchOriginalValue;
+        bool autoAttempted = false;
+        bool owned = false;
+        std::optional<ModInputWrite> pending;
+    };
+    RadioSettingsScope m_settingsScope;
+    bool m_autoModInputEnabled = true;
+    std::optional<qint64> m_modIdleConfirmedAtMs;
+    bool m_modRestoring = false;
+    bool m_linkLostDuringRestore = false;
+    QString m_unrestoredModWarning;   // repeated as the last disconnect message
+    std::optional<int> m_modRestoreReadingSlot;
+    std::optional<int> m_modRestoreCheckedSlot;
+    std::array<ModInputSlot, 4> m_modSlots{};
+    std::array<std::optional<int>, 4> m_modRestoreExpected{};
+    QSet<int> m_modRestoreFailedSlots;
+    static constexpr qint64 kModRestoreTimeoutMs = 4000;
+    static constexpr qint64 kModRestorePttRepollMs = 100;
+    static constexpr qint64 kModIdleFreshMs = 2000;
+
     int m_dataOffModInput = -1;
     int m_dataModInput    = -1;
     int m_usbModLevelPercent = -1;
@@ -722,8 +786,27 @@ private:
     int m_networkModLevelPercent = -1;
     bool m_micGainReported = false;
     std::optional<bool> m_pcAudioEnabled;
-    std::optional<int> m_dataOffModRestore;
     QString m_lastModInputWarning;
+    [[nodiscard]] bool transmitterConfirmedIdle(qint64 now) const noexcept;
+    [[nodiscard]] qint64 modIdleFreshMs() const noexcept;
+    [[nodiscard]] bool autoModInputEligible(int slotIndex) const noexcept;
+    [[nodiscard]] int modInputItemForSlot(const ModulationProfile& mod, int slotIndex) const noexcept;
+    [[nodiscard]] QString modInputSlotName(int slotIndex) const;
+    [[nodiscard]] static QString modInputChoiceName(const ModulationProfile& mod, int value);
+    [[nodiscard]] QString modInputRecoveryHint() const;
+    [[nodiscard]] bool hasOwnedModInputsToRestore() const noexcept;
+    void resetModInputSessionState();
+    void queueModInputWrite(ModInputSlot& slot, ModInputWrite::Kind kind, int item, int value);
+    void refreshModInputWrites(qint64 now, bool cancelAll = false);
+    [[nodiscard]] std::function<bool()> dispatchModInputWrite(const std::string& key, qint64 now);
+    void maybeRunAutoModInputSetup();
+    void handleModInputReply(int slotIndex, std::uint8_t reported,
+                             IcomCivScheduler::Observation observation);
+    void handleModInputAckOrRefusal(const std::string& completedKey, bool accepted);
+    void queueNextModRestoreRead(qint64 now);
+    void warnUnrestoredModInputs(const QString& reason, const QStringList& slotNames = {});
+    bool restoreModInputsConfirmed();
+    void emitFinalDisconnectStatus(const QString& outcome);
     void checkModInput();
     void publishPhoneModulationLevel();
 

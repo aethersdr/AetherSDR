@@ -19,7 +19,6 @@
 #include <QPointer>
 #include <QStatusBar>
 #include <QUrl>
-#include "DStarAvailabilityGate.h"
 #include "core/AppActivity.h"
 
 #include "AppletPanel.h"
@@ -56,7 +55,6 @@
 #endif
 #include "core/AppSettings.h"
 #include "core/DigitalVoiceFeature.h"
-#include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
 #include "core/aprs/AprsSettings.h"
 #include "core/tnc/AgwpeService.h"
@@ -200,28 +198,17 @@ void MainWindow::scheduleDigitalVoiceAutoStart()
         return;
     }
 
-    QTimer::singleShot(3000, this, [this] {
-        // The helper must reach the radio directly; a SmartLink/WAN session's
-        // advertised LAN address is not a usable transport endpoint.
-        // hasWaveforms is the same gate as Tools ▸ Waveforms… and the
-        // AetherModem D-STAR tab: without a SmartSDR waveform API the
-        // helper cannot register and would run with no reachable Stop.
-        if (!dstarServiceCanStart(m_radioModel.isConnected(), m_radioModel.isWan(),
-                                  m_radioModel.backendCapabilities().hasWaveforms)) {
-            return;
+    const auto session = m_radioModel.controlSession();
+    QTimer::singleShot(3000, this, [this, session] {
+        if (m_radioModel.controlSessionCurrent(session) && DigitalVoiceWaveformSettings::autoStart()) {
+            m_radioModel.startDigitalVoice();
         }
-        m_radioModel.dstarModel().start(
-            m_radioModel.radioAddress(), m_radioModel.callsign());
     });
 }
 
 void MainWindow::stopDigitalVoiceService(bool waitForExit)
 {
-    if (waitForExit) {
-        DigitalVoiceWaveformProcess::instance().stopAndWait();
-    } else {
-        DigitalVoiceWaveformProcess::instance().stop();
-    }
+    m_radioModel.stopDigitalVoice(waitForExit);
 }
 
 void MainWindow::showAx25HfPacketDecodeDialog()
@@ -518,10 +505,9 @@ void MainWindow::onRttyPanelCloseRequested()
 void MainWindow::refreshRttyDecodeState()
 {
     auto* s = activeSlice();
-    // Auto-activate only for RTTY mode; DIGL carries PSK31, FT8, SSTV etc.
-    // Mode makes the decoder available; the persisted enable flag (default
-    // True) records whether the operator wants it (#5353).
-    const bool isRtty = s && s->mode() == "RTTY";
+    // A carrier-relative FSK receiver does not supply the decoder's mark
+    // and shift. Avoid selecting the desktop defaults for its audio.
+    const bool isRtty = s && s->mode() == "RTTY" && s->rttyMarkRelative();
     const bool wanted = isRtty && RttyDecodeSettings::enabled();
 
     if (m_rttyAudio) {

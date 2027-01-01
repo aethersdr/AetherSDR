@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TxCoordinator.h"
+#include "core/TxCoordinator.h"
 #include <QByteArray>
 #include <QVector>
 
@@ -20,7 +20,7 @@ public:
     static constexpr qint64 kPacketIntervalMs = 10;
     static constexpr int kMaxQueuePackets = 20;
     static constexpr int kMaxPacketsPerDrain = 3;
-    // VITA-49 ExtDataWithStream header AudioEngine prepends to every payload.
+    // VITA-49 ExtDataWithStream header FlexTxAudio prepends to every payload.
     static constexpr int kVitaHeaderBytes = 28;
 
     struct Packet {

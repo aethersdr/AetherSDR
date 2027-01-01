@@ -460,7 +460,7 @@ void CwxModel::sendChar(const QString& ch, const TransmissionRoute& route)
     if (!permit) {
         return;
     }
-    // Live-mode chars go via the reply path (not fire-and-forget commandReady)
+    // Live-mode characters need the reply path for queue tracking.
     // so each char's radio_index advances the drain watch. Without this a
     // live-typing-only session arms no watch and the ~60 s stuck-TX survives,
     // and chars typed after a macro would be truncated by a stale watch. (#3949)

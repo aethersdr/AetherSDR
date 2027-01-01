@@ -26,20 +26,13 @@ constexpr bool hostVoiceChainRepushAllowed(bool connected, bool hostModulates,
     return connected && hostModulates && chainOwned;
 }
 
-// Must this connection edge take our layout out of circuit? Case: a graphic EQ
-// written on an HL2 in this process, moved or re-pushed from settings, then a
-// Flex connects; ClientEq would hold the eight filters on top of the radio's EQ.
-// `chainOwned` limits it to that: plain Flex connects/disconnects must not disable
-// the Aetherial RX/TX EQ and compressor, which are family-agnostic by design.
+// Undo only the shared effect that a host control actually claimed.
+// A disconnected or unclassified backend cannot take ownership.
 constexpr bool hostVoiceChainUnwindRequired(bool connected, bool hostModulates,
-                                            bool usesFlexCommandPlane,
+                                            bool radioOwnsControl,
                                             bool chainOwned) noexcept
 {
-    // Still on a host-modulating backend: nothing to unwind, the mapping is
-    // exactly where it belongs.
-    if (connected && hostModulates)
-        return false;
-    return chainOwned && usesFlexCommandPlane;
+    return connected && !hostModulates && radioOwnsControl && chainOwned;
 }
 
 // Does a graphic EQ restored from settings hold a layout the next
@@ -76,9 +69,10 @@ constexpr bool graphicEqReloadRequired(bool connected, bool hostModulates,
 // applet? Only on a backend that modulates on this host, and only while the
 // graphic EQ owns those bands: a strip the graphic EQ never wrote must not light
 // the applet's ON button.
-constexpr bool graphicEqMirrorAllowed(bool hostModulates, bool chainOwned) noexcept
+constexpr bool graphicEqMirrorAllowed(bool hostModulates, bool chainOwned,
+                                      bool radioOwnsPath = false) noexcept
 {
-    return hostModulates && chainOwned;
+    return hostModulates && chainOwned && !radioOwnsPath;
 }
 
 // PROC's NOR / DX / DX+ level, bounded to the three presets below.

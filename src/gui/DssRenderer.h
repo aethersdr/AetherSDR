@@ -12,6 +12,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <vector>
 
 // Perspective stacked-trace spectrum stream: FFT history rows drawn
 // back-to-front as a receding trapezoid, newest full-width at the front, each
@@ -22,13 +23,33 @@
 class DssRenderer
 {
 public:
-    static constexpr int kVisibleRows = 96;    // front → back display depth
+    static constexpr int kVisibleRows = 96;    // front → back display depth, least and default
+    static constexpr int kMaxVisibleRows = 4 * kVisibleRows;  // "3D History" at 400
     // Outgoing rows kept during scroll. Must cover the largest row distance
     // passed to SpectrumWidget::startWaterfallScrollAnimation(); the current
     // Flex, Kiwi, and fallback producers append at most one row per update.
     static constexpr int kTransitionRows = 8;
     static constexpr int kRows = kVisibleRows + kTransitionRows;
+    static constexpr int kMaxRows = kMaxVisibleRows + kTransitionRows;
+    // "3D History" setting: depth of the view in percent of kVisibleRows.
+    static constexpr int kMinHistoryPct = 100;
+    static constexpr int kMaxHistoryPct = 400;
+    static constexpr int kHistoryStepPct = 25;
+    static constexpr int historyPctStep(int pct)
+    {
+        // Clamp first: a damaged settings file can hold any integer.
+        pct = std::clamp(pct, kMinHistoryPct, kMaxHistoryPct);
+        return (pct + kHistoryStepPct / 2) / kHistoryStepPct * kHistoryStepPct;
+    }
+    static constexpr int visibleRowsForHistory(int pct)
+    {
+        return kVisibleRows * historyPctStep(pct) / 100;
+    }
     static constexpr int kCols = 768;  // resampled columns per row
+    // Columns for the smooth style on the GPU mesh, about one per bin on a wide
+    // panadapter.
+    static constexpr int kDetailCols = 1536;
+    static constexpr int kMaxCols = kDetailCols;
     static constexpr int kHistoryChunkRows = 256;
 
     DssRenderer() = default;
@@ -43,9 +64,44 @@ public:
     // SAME formulas with these values passed as uniforms — single source of
     // truth so the CPU fallback and the GPU mesh can't drift apart.
     static constexpr float kBackWidthFrac     = 0.60f;  // back row width / front
-    static constexpr float kDepthSpanFrac     = 0.58f;  // baseline rise to the back
+    static constexpr float kDepthSpanFrac     = 0.58f;  // default baseline rise to the back
     static constexpr float kFrontMaxRidgeFrac = 0.46f;  // front ridge height / plot H
     static constexpr float kHaze              = 0.16f;  // fade toward bg with depth
+    // Height of the back edge as a percentage of the plot ("3D Tilt").
+    static constexpr int kMinTiltPct     = 10;
+    static constexpr int kMaxTiltPct     = 90;
+    static constexpr int kDefaultTiltPct = 58;
+    static constexpr float depthSpanForTilt(int pct)
+    {
+        return static_cast<float>(std::clamp(pct, kMinTiltPct, kMaxTiltPct)) / 100.0f;
+    }
+    // Front ridge height for that rise. A steep view shortens the ridges, so
+    // the strongest signal in the back row still fits below the plot's top.
+    // backDepth is the depth of the farthest row, see depthForRows().
+    static constexpr float maxRidgeFrac(float depthSpan, float backDepth = 1.0f)
+    {
+        return std::min(kFrontMaxRidgeFrac,
+                        (1.0f - depthSpan * backDepth)
+                            / (1.0f - (1.0f - kBackWidthFrac) * backDepth));
+    }
+    // Added history lies behind the default back edge, on the same lines to the
+    // vanishing point. How much more depth it can approach: 1.5 is the
+    // vanishing point itself; a steep view stops earlier, below the plot's top.
+    static constexpr float depthTail(float depthSpan)
+    {
+        return std::min(kBackWidthFrac / (1.0f - kBackWidthFrac),
+                        0.6f * (1.0f - depthSpan) / depthSpan);
+    }
+    // Depth of a row, given its age in units of kVisibleRows. The first
+    // kVisibleRows keep their even spacing, so added history does not change
+    // the speed; older rows move closer together with distance, starting at the
+    // same spacing. dss_mesh.vert applies the SAME formula.
+    static constexpr float depthForRows(float age, float depthSpan)
+    {
+        const float tail = depthTail(depthSpan);
+        const float beyond = (age - 1.0f) / tail;
+        return age <= 1.0f ? age : 1.0f + tail * beyond / (1.0f + beyond);
+    }
     // Colour uses a stable signal aperture independent of the Ref-level height
     // span. Otherwise a high Ref level compresses every real signal into blue.
     static constexpr float kColorSpanDb        = 45.0f;
@@ -64,22 +120,18 @@ public:
     static constexpr float kMaxRowSpanFactor = 1.0f / kBackWidthFrac;
 
     // Mesh columns per row for the GPU path. The mesh spans rowSpanFactor x the
-    // viewport, while the height texture holds kCols texels ACROSS THE VIEWPORT
-    // — so a kCols-wide mesh would leave (span-1)/span of those texels unread.
+    // viewport, while the height texture holds cols() texels ACROSS THE VIEWPORT
+    // — so a cols()-wide mesh would leave (span-1)/span of those texels unread.
     // That is not shimmer: the mesh-column-to-frequency mapping is static, so
     // the same texels are missed every frame and a narrow carrier landing on one
     // is permanently invisible at a fixed screen position. Size the mesh for the
     // widest span instead, so the on-screen region is never sparser than the
     // texture it samples. Below the widest span it merely oversamples, which
     // Nearest filtering absorbs by repeating texels.
-    static constexpr int kMeshCols =
-        static_cast<int>(kCols * kMaxRowSpanFactor) + 1;
-    // The invariant dss_mesh.vert's Nearest height sampler depends on: at the
-    // widest span the on-screen columns (kMeshCols / kMaxRowSpanFactor) must
-    // still be at least kCols, or bins fall between samples and vanish.
-    static_assert(static_cast<float>(kMeshCols) >= kCols * kMaxRowSpanFactor,
-                  "kMeshCols must keep the on-screen grid at texel density "
-                  "at kMaxRowSpanFactor");
+    static constexpr int meshColumns(int columns)
+    {
+        return static_cast<int>(columns * kMaxRowSpanFactor) + 1;
+    }
 
     // Perspective narrowing with depth — the only thing that places a frequency.
     static float depthScale(float depth)
@@ -154,19 +206,21 @@ public:
     //
     // Frequency-in / screen-out, and independent of rowSpanFactor: widening a
     // row extends the frequency range it covers, never where a frequency lands.
-    static QPointF projectPerspective(float frequencyUnit, float depth)
+    static QPointF projectPerspective(float frequencyUnit, float depth,
+                                      float depthSpan = kDepthSpanFrac)
     {
         const float d = std::clamp(depth, 0.0f, 1.0f);
         const float width = depthScale(d);
         return QPointF(0.5f + (frequencyUnit - 0.5f) * width,
-                       1.0f - d * kDepthSpanFrac);
+                       1.0f - d * depthSpan);
     }
 
     // Project a point onto the visible top of a DSS ridge. This is the CPU
     // equivalent of dss_mesh.vert's height mapping and is used by overlays
     // that must stay attached to the surface when the 3D floor moves.
     static QPointF projectSurface(float frequencyUnit, float depth, float dbm,
-                                  float floorDbm, float rangeDb, float zCurve)
+                                  float floorDbm, float rangeDb, float zCurve,
+                                  float depthSpan = kDepthSpanFrac)
     {
         const float d = std::clamp(depth, 0.0f, 1.0f);
         const float width = depthScale(d);
@@ -176,8 +230,8 @@ public:
             0.0f, 1.0f);
         const float strengthHeight = std::pow(
             strengthLinear, std::max(zCurve, 0.05f));
-        QPointF point = projectPerspective(frequencyUnit, d);
-        point.ry() -= static_cast<double>(strengthHeight) * kFrontMaxRidgeFrac * width;
+        QPointF point = projectPerspective(frequencyUnit, d, depthSpan);
+        point.ry() -= static_cast<double>(strengthHeight) * maxRidgeFrac(depthSpan) * width;
         return point;
     }
 
@@ -193,7 +247,7 @@ public:
     };
 
     // Push one freshly-decoded FFT row (any bin count, dBm). Peak-preserving
-    // downsample to kCols and store it as the newest (front) trace.
+    // downsample to cols() and store it as the newest (front) trace.
     void pushRow(const QVector<float>& binsDbm,
                  double centerMhz = 0.0,
                  double bandwidthMhz = 0.0);
@@ -244,6 +298,27 @@ public:
                         const PaletteFn& palette, quint64 paletteToken,
                         const QColor& bgFill);
 
+    // Smooth surface style (AetherSDR 2027): softened rows, lit surface and no
+    // ridge outlines. Off keeps the stacked-trace look.
+    void setSmoothSurface(bool on);
+    bool smoothSurface() const { return m_smoothSurface; }
+
+    // Rise of the back edge in the software picture, see depthSpanForTilt().
+    void setDepthSpan(float depthSpan);
+
+    // Rows from front to back. The newest rows on screen are kept.
+    void setVisibleRows(int visibleRows);
+    int visibleRows() const { return m_visibleRows; }
+
+    // Columns per row, up to kMaxCols. Rows already stored are converted.
+    void setColumns(int columns);
+
+    // One display row with its noise softened for the smooth style: out must
+    // hold cols() values. Only small differences are averaged, so a signal
+    // keeps its level and edges. It looks at the row itself and OLDER rows
+    // only, so a row never changes after it has been drawn once.
+    void softenedRow(int age, float* out, bool supplemental = false) const;
+
     void invalidate() { m_dirty = true; }
     bool hasData() const { return m_count > 0; }
     // Forget temporal filter inputs without discarding already-decoded dBm
@@ -254,12 +329,12 @@ public:
     // ── Data-model accessors for the GPU mesh path ──────────────────────────
     // The renderer doubles as the smoothed dBm ring store that the GPU height-map
     // mesh uploads from (one new row per frame). Indices are RING indices.
-    int cols() const { return kCols; }
-    int rows() const { return kRows; }
-    int rowCount() const { return m_count; }     // valid rows (0..kRows)
+    int cols() const { return m_cols; }
+    int rows() const { return m_rows; }
+    int rowCount() const { return m_count; }     // valid rows (0..rows())
     int visibleRowCount() const
     {
-        return std::min(m_count, kVisibleRows);
+        return std::min(m_count, m_visibleRows);
     }
     int headRing() const { return m_head; }       // ring index of the newest row
     const float* rowDataRing(int ringIndex) const;
@@ -290,39 +365,59 @@ public:
 private:
     struct LiveStorage {
         // Circular store: m_head indexes the newest row.
-        std::array<std::array<float, kCols>, kRows> rows{};
+        std::vector<std::array<float, kMaxCols>> rows;
         // One byte per bin records whether that frequency existed in the captured
         // row. Reprojection-created gaps remain drawable floor lines, but the
         // marker lets both renderers keep their height/colour independent of later
         // zoom and dBm-range changes.
-        std::array<std::array<quint8, kCols>, kRows> rowCoverage{};
+        std::vector<std::array<quint8, kMaxCols>> rowCoverage;
         // Native FLEX waterfall tiles cover more spectrum than the FFT viewport.
         // Keep that calibrated overhang in separate channels so it can fill only
         // frequencies the exact FFT row never captured; it must never resample or
         // replace the working FFT trace.
-        std::array<std::array<float, kCols>, kRows> rowSupplemental{};
-        std::array<std::array<quint8, kCols>, kRows> rowSupplementalCoverage{};
+        std::vector<std::array<float, kMaxCols>> rowSupplemental;
+        std::vector<std::array<quint8, kMaxCols>> rowSupplementalCoverage;
         // Each live row keeps the frequency frame in which its bins were captured.
         // The GPU maps rows independently during pan previews, allowing retained
         // off-screen data and newly received radio coverage to coexist.
-        std::array<double, kRows> rowCenterMhz{};
-        std::array<double, kRows> rowBandwidthMhz{};
-        std::array<double, kRows> rowSupplementalCenterMhz{};
-        std::array<double, kRows> rowSupplementalBandwidthMhz{};
-        std::array<bool, kRows> preserveSupplementalFrame{};
+        std::vector<double> rowCenterMhz;
+        std::vector<double> rowBandwidthMhz;
+        std::vector<double> rowSupplementalCenterMhz;
+        std::vector<double> rowSupplementalBandwidthMhz;
+        std::vector<quint8> preserveSupplementalFrame;
+
+        // Every member with one entry per ring row.
+        template<typename Fn>
+        void forEachRing(Fn fn)
+        {
+            fn(rows); fn(rowCoverage);
+            fn(rowSupplemental); fn(rowSupplementalCoverage);
+            fn(rowCenterMhz); fn(rowBandwidthMhz);
+            fn(rowSupplementalCenterMhz); fn(rowSupplementalBandwidthMhz);
+            fn(preserveSupplementalFrame);
+        }
+        template<typename Fn>
+        void forEachRing(Fn fn) const
+        {
+            fn(rows); fn(rowCoverage);
+            fn(rowSupplemental); fn(rowSupplementalCoverage);
+            fn(rowCenterMhz); fn(rowBandwidthMhz);
+            fn(rowSupplementalCenterMhz); fn(rowSupplementalBandwidthMhz);
+            fn(preserveSupplementalFrame);
+        }
 
         // Last two RAW (pre-smoothing) resampled rows, for temporal median-of-3
         // impulse rejection of broadband interference bursts.
-        std::array<float, kCols> rawPrev1{};
-        std::array<float, kCols> rawPrev2{};
+        std::array<float, kMaxCols> rawPrev1{};
+        std::array<float, kMaxCols> rawPrev2{};
         // Independent smoothing state for the calibrated native-tile overhang.
-        std::array<float, kCols> supplementalRawPrev1{};
-        std::array<float, kCols> supplementalRawPrev2{};
+        std::array<float, kMaxCols> supplementalRawPrev1{};
+        std::array<float, kMaxCols> supplementalRawPrev2{};
     };
 
     struct HistorySmoothingState {
-        std::array<float, kCols> rawPrev1{};
-        std::array<float, kCols> rawPrev2{};
+        std::array<float, kMaxCols> rawPrev1{};
+        std::array<float, kMaxCols> rawPrev2{};
     };
 
     struct HistoryChunk {
@@ -345,7 +440,7 @@ private:
                  const QColor& bgFill);
 
     // Returns the dBm row at the given age (0 = newest/front).
-    const std::array<float, kCols>& rowAt(int age) const;
+    const std::array<float, kMaxCols>& rowAt(int age) const;
 
     // Parked waterfall states have value semantics even when a row store
     // has been allocated. Keep copying local to the owning pointer.
@@ -383,8 +478,13 @@ private:
     // idle 2D panadapters and parked stream states pay zero for 3DSS rings.
     LazyStorage<LiveStorage> m_live;
     int     m_head  = 0;         // index of the newest row
-    int     m_count = 0;         // number of valid rows (0..kRows)
+    int     m_count = 0;         // number of valid rows (0..rows())
     bool    m_dirty = true;
+    bool m_smoothSurface{false};
+    int m_cols{kCols};
+    float m_depthSpan{kDepthSpanFrac};
+    int m_visibleRows{kVisibleRows};
+    int m_rows{kRows};           // ring size: visible rows plus the transition reserve
     quint64 m_generation = 0;    // bumped on each rebuild
     quint64 m_rowGeneration = 0; // bumped whenever stored row contents change
 

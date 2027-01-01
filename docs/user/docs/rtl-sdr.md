@@ -141,6 +141,13 @@ Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed b
 
 ## Troubleshooting
 
+### The USB dongle list stops updating
+
+A stalled USB scan can leave **Nearby radios** showing an outdated list of RTL-SDR dongles. You can still quit AetherSDR while the scan is stuck.
+
+1. Quit and reopen AetherSDR to restart USB discovery.
+2. Open **File → Connect to Radio...** and check **Nearby radios** again.
+
 ### A network dongle does not connect
 
 1. **No RTL-SDR server answered**: check the address and port, that `rtl_tcp` was started with `-a 0.0.0.0` (without it, only its own computer can connect), and that its firewall allows the port.

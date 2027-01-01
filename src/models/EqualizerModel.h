@@ -38,6 +38,8 @@ public:
         bool operator==(const State&) const = default;
         bool anyEnabled() const { return txEnabled || rxEnabled; }
         bool anyBandNonZero() const;
+        bool hasLayout(bool transmit) const;
+        void copyPath(const State& source, bool transmit);
     };
 
     explicit EqualizerModel(QObject* parent = nullptr);
@@ -52,8 +54,8 @@ public:
     // One EQ path as the radio reported it (the Flex status ingress decodes it).
     void applyEqStatus(const GraphicEqStatus& status);
 
-    // ── Commands (emit commandReady) ─────────────────────────────────────────
     void setTxEnabled(bool on);
+    quint64 txEnableIntentMark() const { return m_txEnableIntent; }
     void setRxEnabled(bool on);
     void setTxBand(Band b, int dB);
     void setRxBand(Band b, int dB);
@@ -61,7 +63,7 @@ public:
     // ── Client-side persistence ──────────────────────────────────────────────
     State state() const;
     // Silent: adopts `s` and emits tx/rxStateChanged for a side that changed,
-    // never commandReady or operatorEdited. A restored value is not a command.
+    // never controlRequested or operatorEdited. A restored value is not a command.
     void restoreState(const State& s);
 
     // The "graphicEq" member of the EqApplet settings object. Reading tolerates
@@ -88,7 +90,7 @@ signals:
     void operatorEdited();
 
 private:
-
+    quint64 m_txEnableIntent{0};
     bool m_txEnabled{false};
     bool m_rxEnabled{false};
     std::array<int, BandCount> m_txBands{};  // dB, initialized to 0

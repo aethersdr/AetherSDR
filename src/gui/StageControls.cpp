@@ -89,25 +89,30 @@ void drawTick(QPainter& p, const Palette& c, double y, double textLeft, double t
 void styleToggle(QWidget* button)
 {
     ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
-        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "QPushButton { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.inkSoft}}; "
         "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 11px; "
         "font-weight: 600; padding: 2px 7px; min-width: 18px; }"
         "QPushButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton:checked { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+        "QPushButton:checked { background: {{color.canon.keyOn|color.canon.control}}; "
+        "color: {{color.canon.keyOnInk|color.canon.cyan}}; "
         "border: 1px solid {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
 }
 
 void styleChip(QWidget* button, const QString& on)
 {
+    // Red and amber are not readable on a key lit in blue: those chips go dark.
+    const bool blue = on == QLatin1String("color.canon.cyan");
+    const QString fill = blue ? QStringLiteral("color.canon.keyOn") : QStringLiteral("color.canon.keyOnDark");
+    const QString ink = blue ? QStringLiteral("color.canon.keyOnInk|") + on : on;
     ThemeManager::instance().applyStyleSheet(button, QStringLiteral(
-        "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.inkSoft}}; "
+        "QPushButton { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.inkSoft}}; "
         "border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; font-size: 10px; "
         "font-weight: 600; padding: 1px 3px; }"
         "QPushButton:hover { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton:checked { background: {{color.canon.nested}}; color: {{%1}}; "
+        "QPushButton:checked { background: {{%2|color.canon.nested}}; color: {{%3}}; "
         "border: 1px solid {{%1}}; }"
-        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }").arg(on));
+        "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }").arg(on, fill, ink));
 }
 
 void styleLamp(QWidget* lamp, bool lit, const QString& on)
@@ -571,11 +576,17 @@ void LightLimiterButton::paintEvent(QPaintEvent*)
     p.drawRoundedRect(r, 6.0, 6.0);
     p.setFont(sized(this, 11, QFont::DemiBold));
     p.setPen(m_active ? c.ink : light);
-    p.drawText(r, Qt::AlignCenter, text());
+    // The dot and the word sit centered as one group, with a clear gap.
+    constexpr double kDotR = 2.6;
+    constexpr double kGap = 5.0;
+    const double textW = QFontMetricsF(p.font()).horizontalAdvance(text());
+    const double dotX = r.center().x() - (2.0 * kDotR + kGap + textW) / 2.0 + kDotR;
+    p.drawText(r.adjusted(dotX + kDotR + kGap - r.left(), 0.0, 0.0, 0.0),
+               Qt::AlignLeft | Qt::AlignVCenter, text());
     // A dot, full while the limiter is on: the state without the color.
     p.setPen(QPen(m_active ? c.ink : light, 1.2));
     p.setBrush(isChecked() ? QBrush(m_active ? c.ink : light) : QBrush(Qt::NoBrush));
-    p.drawEllipse(QPointF(r.left() + 10.0, r.center().y()), 2.6, 2.6);
+    p.drawEllipse(QPointF(dotX, r.center().y()), kDotR, kDotR);
 }
 
 }  // namespace AetherSDR

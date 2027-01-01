@@ -14,7 +14,9 @@
 #include <QEventLoop>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSemaphore>
 #include <QThread>
+#include <QThreadPool>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -128,6 +130,44 @@ bool spinUntil(const std::function<bool()>& done, int ms)
 }
 
 }  // namespace
+
+namespace AetherSDR {
+
+struct RtlSdrDiscoveryTestAccess {
+    static void checkBlockedScanShutdown()
+    {
+        struct Scan {
+            QSemaphore entered;
+            QSemaphore resume;
+            bool onGlobalPool = false;
+        };
+        auto scan = std::make_shared<Scan>();
+        auto discovery = std::make_unique<RtlSdrDiscovery>();
+        QPointer<QThreadPool> pool = discovery->m_scanPool.get();
+        discovery->submitScan([scan] {
+            scan->onGlobalPool = QThreadPool::globalInstance()->contains(QThread::currentThread());
+            scan->entered.release();
+            // Bound even the broken case so a regression cannot hang the suite.
+            scan->resume.tryAcquire(1, 8000);
+            return QVector<RadioInfo>{};
+        });
+        if (!scan->entered.tryAcquire(1, 5000)) {
+            scan->resume.release();
+            check(false, "RTL discovery scan started");
+            return;
+        }
+
+        check(!scan->onGlobalPool, "Qt shutdown cannot join a blocked RTL scan on the global pool");
+        QDeadlineTimer deadline(3000);
+        discovery.reset();
+        check(!deadline.hasExpired(), "RTL discovery destruction is bounded while enumeration is blocked");
+        scan->resume.release();
+        check(spinUntil([&pool] { return pool.isNull(); }, 3000),
+              "a late scan releases its pool after discovery is gone");
+    }
+};
+
+}  // namespace AetherSDR
 #endif
 
 int main(int argc, char** argv)
@@ -208,8 +248,9 @@ int main(int argc, char** argv)
     const auto savedExt = savedState.extension.value("rfGain").toObject();
     check(savedExt.value("gainDb").toInt() == 28, "restored gainDb");
 
-    // 3. Test RtlSdrDiscovery static check
+    // 3. Discovery availability and shutdown
     check(RtlSdrDiscovery::isAvailable(), "RtlSdrDiscovery::isAvailable() is true when built with librtlsdr");
+    RtlSdrDiscoveryTestAccess::checkBlockedScanShutdown();
 
     // 4. Test RtlSdrDdc processing & signal emissions
     rtl::RtlSdrDdc ddc;

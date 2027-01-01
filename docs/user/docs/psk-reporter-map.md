@@ -142,6 +142,8 @@ The **WSPR beacon** group sends a single WSPR transmission.
 
 **Transmit once** arms one transmission for the next even UTC minute; it does not repeat. The button becomes **Cancel** while armed. The status line shows progress, then **Complete**.
 
+On a FlexRadio, the beacon waits for the radio to confirm this computer's DAX TX stream before it transmits. If you already selected the stream, it stays selected after the beacon ends. Otherwise the beacon deselects it again, even if the radio confirms the selection late.
+
 Screen readers receive an announcement when the beacon refuses to start, stops or completes.
 
 If this computer's transmit time-out is holding transmission off, the beacon refuses to arm. Release every PTT input and wait for the radio to return to receive before arming again. If the time-out stops a transmission while the beacon is armed, the beacon is cancelled once the transmitter returns to receive, and its status gives the reason.
@@ -163,7 +165,8 @@ The beacon refuses to start when the TX slice is in RAD2 (RADE digital voice), t
 1. If the status says **Stop RADE first**, change the TX slice from RAD2 to another mode.
 2. Make sure a slice holds TX and is not locked.
 3. In **Radio Setup → Transmit**, set **Timeout (sec):** and **Stop transmitting after** to at least 120 s, or turn the transmit time-out off.
-4. Wait until nothing else is transmitting, then press **Transmit once** again.
+4. On a FlexRadio, let any pending DAX TX stream selection finish.
+5. Wait until nothing else is transmitting, then press **Transmit once** again.
 
 ### The weather overlay is missing or out of date
 

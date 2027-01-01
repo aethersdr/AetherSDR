@@ -27,6 +27,7 @@ bool filterEdgesHidden();
 // `unset` is what an operator who never picked a size gets.
 FrequencySize frequencySize(FrequencySize unset = FrequencySize::Small);
 double frequencyScale(FrequencySize size);
+// Clear Obsidian until the operator picks a style.
 FlagStyle flagStyle();
 
 void setMarkerWidth(int widthPx);

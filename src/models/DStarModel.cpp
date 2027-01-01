@@ -312,23 +312,6 @@ DStarConfiguration DStarModel::configuration(const QString& fallbackMyCall) cons
     return config;
 }
 
-QString DStarModel::runtimeSetCommand(const DStarConfiguration& config)
-{
-    auto encode = [](QString value) {
-        value.replace(QLatin1Char(' '), QChar(0x7f));
-        return value;
-    };
-    return QStringLiteral(
-        "set destination_rptr=%1 departure_rptr=%2 companion_call=%3 "
-        "own_call1=%4 own_call2=%5 message=%6")
-        .arg(encode(config.rpt2),
-             encode(config.rpt1),
-             encode(config.urCall),
-             encode(config.myCall),
-             encode(config.myCallSuffix),
-             encode(config.message));
-}
-
 bool DStarModel::resolveRoute(const DStarRouteRequest& requested,
                               DStarResolvedRoute* route,
                               QString* error)
@@ -1251,22 +1234,15 @@ void DStarModel::saveTraffic() const
     file.commit();
 }
 
-bool DStarModel::start(const QHostAddress& radioAddress,
-                       const QString& radioCallsign)
-{
-    cancelSerialProbe();
-    return DigitalVoiceWaveformProcess::instance().startForRadio(
-        radioAddress, radioCallsign, DigitalVoiceModeId::DStar);
-}
-
 void DStarModel::stop()
 {
-    DigitalVoiceWaveformProcess::instance().stop();
+    DigitalVoiceWaveformProcess::instance().stop(this);
 }
 
 bool DStarModel::serviceActive() const
 {
-    return DigitalVoiceWaveformProcess::instance().isActive();
+    const auto& process = DigitalVoiceWaveformProcess::instance();
+    return process.ownedBy(this) && process.isActive();
 }
 
 bool DStarModel::serviceStopping() const

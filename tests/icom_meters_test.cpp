@@ -1136,10 +1136,10 @@ static void testModeList()
     if (mk2) {
         const auto mk2Modes = modeListFor(*mk2);
         static constexpr std::string_view kExpectedMk2[] = {
-            "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
+            "LSB", "USB", "CW", "CWL", "AM", "DAM", "FM", "DIGL", "DIGU", "DFM", "RTTY", "RTTYR"};
         check(std::equal(mk2Modes.begin(), mk2Modes.end(),
                          std::begin(kExpectedMk2), std::end(kExpectedMk2)),
-              "IC-7300MK2 publishes its nine explicit HF+6m round-trip modes");
+              "IC-7300MK2 publishes its twelve explicit HF+6m round-trip modes");
         for (const std::string_view m : mk2Modes) {
             bool data = false;
             const auto civ = modeFromNeutral(std::string(m), data);
@@ -1178,10 +1178,10 @@ static void testModeList()
     // The exact list, in combo order. The checks below reject a wrong entry
     // but cannot see a missing one.
     static constexpr std::string_view kExpected9700[] = {
-        "USB", "LSB", "CW", "CWL", "AM", "FM", "DFM", "DIGU", "DIGL"};
+        "USB", "LSB", "CW", "CWL", "AM", "DAM", "FM", "DFM", "DIGU", "DIGL", "RTTY", "RTTYR"};
     check(std::equal(n9700.begin(), n9700.end(),
                      std::begin(kExpected9700), std::end(kExpected9700)),
-          "the IC-9700 publishes exactly its nine round-trip modes, in order");
+          "the IC-9700 publishes exactly its twelve round-trip modes, in order");
 
     // THE load-bearing assertion. The IC-9700 starts at 144 MHz and its 0x06
     // table has no WFM entry; the IC-705's does. If this ever passes, somebody

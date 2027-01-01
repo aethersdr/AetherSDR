@@ -288,9 +288,11 @@ RadioCapabilities SimBackend::capabilities() const
     caps.hasPaTemperatureTelemetry = false;   // synthetic scene; no PA temperature
     caps.hasPaCurrentTelemetry = false;       // synthetic scene; no PA current
     caps.speechProcessorControl = std::nullopt;
+    caps.predistortionControl = std::nullopt;
     caps.voxControl = std::nullopt;
     caps.txMonitorControl = std::nullopt;
     caps.lineoutControl = std::nullopt;
+    caps.networkModulationRouting = std::nullopt;
     caps.txWaterfallClientFlag = std::nullopt;  // RX-only demo; no owner declared
     caps.hasMainFanTelemetry = false;         // synthetic scene; no hardware fan
     // The demo radio regenerates its synthetic scene on every connect; there
@@ -565,22 +567,30 @@ void SimBackend::setSliceAgc(int sliceId, const QString& mode, int thresholdDb)
 
 void SimBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
 {
-    // All Demo displays share the same audio scene.
-    Q_UNUSED(panId);
-    if (!isConnected()) {
+    if (!isConnected() || publishedPanFrameIndex(panId) < 0 || !std::isfinite(hz) || hz <= 0.0) {
         return;
     }
-    m_centerMhz = hz / 1.0e6;
-    if (m_session.primaryReady) {
-        pushPanCenterToSource(m_centerMhz);
-        emit panCenterBandwidthChanged(wirePanIdFor(kPanId), m_centerMhz, kDemoPanBandwidthMhz);
+    const double center = hz / 1.0e6;
+    m_centerMhz = center;
+    if (!m_session.primaryReady) { return; }
+    pushPanCenterToSource(center);
+
+    // Every view displays the same RF scene. A geometry callback may retune
+    // it, replace a view, or end this session before the next report.
+    const QPointer<SimBackend> alive(this);
+    const quint64 epoch = m_session.epoch;
+    const auto views = m_session.pans;
+    for (auto it = views.cbegin(); it != views.cend(); ++it) {
+        if (!alive || !m_session.current(epoch) || m_centerMhz != center) { return; }
+        if (it.value() && m_session.pans.value(it.key()) == it.value()) {
+            emit panCenterBandwidthChanged(wirePanIdFor(it.key()), center, kDemoPanBandwidthMhz);
+        }
     }
 }
 
 void SimBackend::pushPanCenterToSource(double mhz)
 {
-    // The spectrum rows are drawn around pan 0's center, which does not
-    // follow the dial; RF-anchored signals are placed relative to it (#7420).
+    // RF-anchored signals follow the shared center, independently of the dial.
     QMetaObject::invokeMethod(m_signalSource, [src = m_signalSource, mhz] {
         src->setPanCenterMhz(mhz);
     }, Qt::QueuedConnection);

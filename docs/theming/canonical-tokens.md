@@ -328,7 +328,7 @@ theme defines these tokens so custom themes derived from any base stay complete.
 
 | Token group | Role |
 |---|---|
-| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags and Canon light default meter faces; `"2026"` for classic flat chrome |
+| `style.chrome` | `"2027"` for Canon Light chrome, glass VFO flags, a smooth lit 3D panadapter surface and Canon light default meter faces; `"2026"` for classic flat chrome |
 | `color.titlebar.gradientTop`, `.gradientBottom` | main title bar vertical obsidian backdrop gradient |
 | `color.titlebar.bloomBrand`, `.bloomTab`, `.bloomTx` | ambient radial blooms behind the brand mark, active radio tab, and while transmitting |
 | `color.titlebar.waveCore`, `.waveHalo`, `.waveTxCore`, `.waveTxHalo` | 5% dual-wave RF ribbon drifting in the title bar drag gutter (RX and TX) |
@@ -351,7 +351,7 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 |---|---|
 | `color.vfoFlag.glassTop`, `.glassMid`, `.glassBottom` | the pane, top to bottom. Translucent, so the panadapter shows through |
 | `color.vfoFlag.chromeHigh`, `.chromeMid`, `.chromeLow`, `.chromeHorizon` | the rim, and the beads beside the flag |
-| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point |
+| `color.vfoFlag.light`, `.lightHot` | the light inside the glass, which follows the received signal, and its hottest point. `.lightHot` also colors the glint on the 2027 theme's 3D surface |
 | `color.vfoFlag.over` | the meter past S9 |
 | `color.vfoFlag.tx`, `.txHot` | the same light while transmitting |
 | `color.vfoFlag.wellTop`, `.wellBottom` | the recess behind the frequency, and small readouts |
@@ -365,6 +365,29 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 | `color.vfoFlag.key`, `.keyHover`, `.keyOff` | a button at rest (gradient), hovered and unavailable |
 | `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients). `.keyGreenEdge`, `.keyAmberEdge` and `.keyRedEdge` are their edges, and `.keyAmberInk` the text on amber |
 | `color.vfoFlag.pill` | the frequency beside a collapsed flag (gradient) |
+
+### AetherTX glass (scope `canon/aetherTx`)
+
+AetherTX, its settings, its small editors and the linearity report are panes of
+Clear Obsidian glass where a theme's `canon/aetherTx` scope defines the tokens
+below. AetherSDR 2027 also gives that scope a sapphire palette; Default Light
+keeps its canon colors and only takes the glass; AetherSDR 2026 has neither.
+The tokens exist in that scope alone. A style sheet names them with a fallback,
+`{{color.canon.key|color.canon.nested}}`, so a theme without them is unchanged.
+
+| Token | Role |
+|---|---|
+| `color.canon.glass.top`, `.mid`, `.bottom` | the pane, top to bottom. `glass.top` is what turns the glass on |
+| `color.canon.glass.light` | the light rising from the foot of the pane |
+| `color.canon.glass.glint`, `.rim` | the catchlight along the top edge and on a recess's lower lip, and the 1 px outline |
+| `color.canon.key`, `.keyOn` | a button or drop-down at rest, and switched on (gradients) |
+| `color.canon.keyOnInk` | the label of a switched-on button, where cyan is too dark for `.keyOn` |
+| `color.canon.keyOnDark` | a switched-on button with a red or amber label (gradient) |
+| `color.canon.keyLit` | the selected AetherVoice mode (gradient) |
+| `color.canon.tabOn` | the selected stage (gradient) |
+| `color.canon.keyTop`, `.keyBottom` | the two ends of a settings button |
+| `color.canon.keyEdge` | the edge of an AetherVoice mode button |
+| `color.canon.wave`, `.waveRms` | the waveform, until the operator picks a spectrum color, and its average |
 
 ### Slice indicators
 

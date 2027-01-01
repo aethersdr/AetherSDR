@@ -97,7 +97,7 @@ See [Profile Management](./profile-management.md).
 | **Theme Editor…** | Edit or create a theme. |
 | **VFO Marker Size ▸** | Default VFO marker: Off, 1 px or 3 px (default 3 px). See [VFO Widget](./vfo-widget.md). |
 | **VFO Font Size ▸** | Default VFO frequency size: Small, Medium or Large (starts at Medium on AetherSDR 2027, Small elsewhere). |
-| **VFO Flag Style ▸** | VFO flag finish on AetherSDR 2027: Chrome Prism (default), Clear Obsidian, Frosted Obsidian, Anchored Edge Glass or Adaptive Frost. Dimmed on other themes. See [VFO Widget](./vfo-widget.md#flag-style-aethersdr-2027). |
+| **VFO Flag Style ▸** | VFO flag finish on AetherSDR 2027: Chrome Prism, Clear Obsidian (default), Frosted Obsidian, Anchored Edge Glass or Adaptive Frost. Dimmed on other themes. See [VFO Widget](./vfo-widget.md#flag-style-aethersdr-2027). |
 | **VFO Filter Edge ▸** | Default filter-edge lines: Show (default) or Hide. |
 | **Single-Click to Tune** | Tune with one click instead of a double-click. Off by default. |
 | **Pan Follows VFO** | Keep the active slice in view while tuning. On by default. |
@@ -131,6 +131,10 @@ The Minimize and Full Screen keys can be rebound in **Settings → Configure Sho
 <img src="/img/screens/menu-help.png" width="281" alt="Help menu: Getting Started..., AetherSDR Help..., What's New...; Understanding Noise Cancellation..., Configuring AetherSDR Controls..., Configuring Data Modes...; AetherSDR Website, Donate to AetherSDR, Submit your Idea... (with a light-bulb icon), File an Issue..., Contributing to AetherSDR...; Support &amp; Diagnostics..., Slice Troubleshooting..., Check for Updates...; and About AetherSDR." />
 
 *The Help menu.*
+
+<img src="/img/screens/whats-new.png" width="820" alt="What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right." />
+
+*The What's New window. Example: the notes of v26.12.4.*
 
 | Item | What it does |
 |------|-------------|

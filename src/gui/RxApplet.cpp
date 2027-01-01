@@ -8,6 +8,7 @@
 #include "AgcGainText.h"
 #include "ControlAvailabilityRegistry.h"
 #include "ModeFilterPresets.h"
+#include "models/ModeVocabulary.h"
 #include "ScopedChildWidget.h"
 #include "gui/CtcssToneLabel.h"
 
@@ -212,11 +213,11 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     };
 
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
-    if (mode == "AM"  || mode == "SAM")  return amSettings;
+    if (isAmFamilyMode(mode))            return amSettings;
     if (isCwMode(mode))                  return cwSettings;
     if (mode == "RAD2")                  return rad2Settings;
     if (ModeFamily::isDigital(mode))     return digSettings;
-    if (mode == "RTTY")                  return rttySettings;
+    if (isRttyMode(mode))                return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {
         return fmSettings;
     }
@@ -3329,7 +3330,7 @@ void RxApplet::applyFilterPreset(int widthHz)
 
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), widthHz,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 
     if (acceptsFilterEdges(edges.lo, edges.hi)) {
         m_slice->setFilterWidth(edges.lo, edges.hi);
@@ -3371,7 +3372,7 @@ bool RxApplet::applyNearestFilterWidth(int widthHz)
     }
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), width,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
     if (!acceptsFilterEdges(edges.lo, edges.hi)) return false;
     m_slice->setFilterWidth(edges.lo, edges.hi);
     return true;
@@ -3396,7 +3397,7 @@ ModeFilters::Edges RxApplet::filterPresetEdges(int index) const
     }
     return ModeFilters::edgesForWidth(
         m_slice->mode(), effectiveFilterWidths()[index],
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 }
 
 void RxApplet::activateFilterPreset(int index)
@@ -3498,7 +3499,7 @@ void RxApplet::updateFilterButtons()
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -3610,7 +3611,7 @@ void RxApplet::updateModeSettings(const QString& mode)
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -3668,11 +3669,9 @@ void RxApplet::updateModeSettings(const QString& mode)
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
-        // RAD2 lands in the digital family via ModeFamily::isDigital(), same
-        // reasoning as the ModeFilterPresets.cpp squelch/filter generalizations.
+        // RAD2 counts as a decoder mode here, though it transmits the microphone.
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
-            && (ModeFamily::isDigital(mode) || mode == "RTTY"
-                || mode == "DFM")) {
+            && (isDecoderDataMode(mode) || isDataMode(mode))) {
             m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);

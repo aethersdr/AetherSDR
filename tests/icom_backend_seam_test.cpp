@@ -1356,7 +1356,8 @@ void testWfmRefusesTransmit()
           "the receive-only gate never swallows an unkey");
 }
 
-// PC Audio writes DATA OFF MOD only on a click, and OFF restores USB.
+// Before transmitter idle is confirmed, audio.pc.state writes nothing; an
+// operator PC Audio click selects WLAN and OFF restores USB.
 void testPcAudioRestoresUsb()
 {
     const auto writesTo = [](const std::vector<CivFrame>& frames, int item) {
@@ -1380,7 +1381,7 @@ void testPcAudioRestoresUsb()
     Access::sendConnectReadBurst(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc.state"), 0, true);
     check(writesTo(Access::issued(backend), 118).empty(),
-          "connect and the PC Audio state publication write nothing to DATA OFF MOD");
+          "without idle-TX confirmation, connect and PC Audio state publication write nothing");
 
     Access::forget(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc"), 0, true);
@@ -1463,6 +1464,49 @@ void testPassbandDecomposition()
         }
     }
     check(published, "the published passband is the drawn 2.0 kHz, within one PBT step of 600..2600");
+
+    for (const CivMode native : {CivMode::Rtty, CivMode::RttyR}) {
+        Access::setMode(backend, native);
+        check(backend.capabilities().filterControlForSlice(0).rttyCarrierLowCutHz == 150,
+              "Icom declares the carrier-relative FSK low cut");
+        const bool lower = native == CivMode::Rtty;
+        for (const int requested : {500, 3000}) {
+            Access::forget(backend);
+            slice.clear();
+            const int lo = lower ? -150 - requested : 150;
+            const int hi = lo + requested;
+            backend.requestSliceFilter(0, {lo, hi, SliceFilterRequest::Origin::Operator});
+            const auto frames = Access::issued(backend);
+            const auto widths = writes(frames, cmd::kSetting, settingSub::kFilterWidth);
+            const auto innerPbt = writes(frames, cmd::kLevel, level::kPbtInner);
+            const auto outerPbt = writes(frames, cmd::kLevel, level::kPbtOuter);
+            check(widths.size() == 1 && (requested != 500 || widths.front().data == std::vector<std::uint8_t>{0x09}),
+                  "native RTTY writes one IF width, with code 09 for 500 Hz");
+            check(innerPbt.size() == 1 && outerPbt.size() == 1
+                      && innerPbt.front().data == outerPbt.front().data
+                      && decodeLevel(innerPbt.front().data) == kPbtCentreCode,
+                  "both Twin PBTs stay centred when a native RTTY width is limited to the ladder");
+            const int applied = std::min(requested, 2700);
+            const auto d = slice.isEmpty() ? SliceDelta{} : qvariant_cast<SliceDelta>(slice.last().at(1));
+            check(d.filterLow == (lower ? -150 - applied : 150) && d.filterHigh == (lower ? -150 : 150 + applied),
+                  "native RTTY and RTTY-R preserve opposite carrier-relative edges");
+        }
+        Access::forget(backend);
+        backend.requestSliceFilter(0, {lower ? -700 : 200, lower ? -200 : 700,
+                                       SliceFilterRequest::Origin::Operator});
+        const auto moved = writes(Access::issued(backend), cmd::kLevel, level::kPbtInner);
+        check(moved.size() == 1 && decodeLevel(moved.front().data) == pbtCodeForShiftHz(lower ? -50 : 50, 500),
+              "an explicit off-centre RTTY drag still shifts the PBT");
+    }
+
+    // rigctld `M RTTY 500` sends the width before the radio confirms the mode.
+    Access::setMode(backend, CivMode::Usb);
+    Access::forget(backend);
+    backend.setSliceMode(0, QStringLiteral("RTTY"));
+    backend.requestSliceFilter(0, {-650, -150, SliceFilterRequest::Origin::Operator});
+    const auto early = writes(Access::issued(backend), cmd::kLevel, level::kPbtInner);
+    check(early.size() == 1 && decodeLevel(early.front().data) == kPbtCentreCode,
+          "a width sent with a mode is placed for the new mode");
 }
 
 // Pan intents: zoom never retunes, a drag does, the dead zone does not,

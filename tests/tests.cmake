@@ -1117,6 +1117,22 @@ target_include_directories(icom_dual_receiver_test PRIVATE src tests)
 target_link_libraries(icom_dual_receiver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME icom_dual_receiver_test COMMAND icom_dual_receiver_test)
 
+# #7370: Icom native DPD (CI-V 16 67) codec, backend state machine, and TxApplet UI.
+add_executable(icom_dpd_test
+    tests/icom_dpd_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(icom_dpd_test PRIVATE src tests)
+target_link_libraries(icom_dpd_test PRIVATE aethercore Qt6::Core Qt6::Widgets Qt6::Test)
+set_target_properties(icom_dpd_test PROPERTIES AUTOMOC ON)
+add_test(NAME icom_dpd_test COMMAND icom_dpd_test)
+set_tests_properties(icom_dpd_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # #5347: injected Icom model profiles, no session/transport/device.
 add_executable(icom_panadapter_capacity_test tests/icom_panadapter_capacity_test.cpp)
 target_include_directories(icom_panadapter_capacity_test PRIVATE src tests)
@@ -2346,6 +2362,14 @@ target_include_directories(icom_backend_seam_test PRIVATE src tests)
 target_link_libraries(icom_backend_seam_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_backend_seam_test COMMAND icom_backend_seam_test)
 
+# Socket-free automatic networked Icom modulation input routing (#7658, #6474):
+# idle-TX gate, WLAN/LAN selection, per-radio opt-out, operator override,
+# refused writes, readback mismatch, reconnect, dual-receiver DATA1-3, restore.
+add_executable(icom_modulation_routing_test tests/icom_modulation_routing_test.cpp)
+target_include_directories(icom_modulation_routing_test PRIVATE src tests)
+target_link_libraries(icom_modulation_routing_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME icom_modulation_routing_test COMMAND icom_modulation_routing_test)
+
 # Socket-free CI-V stall policy: IC-9700 0x04 restart ladder vs warn-only for
 # other models. Waits ~5 s once for the backend's monotonic clock to pass the
 # stall threshold; the serial stream is a never-bound IcomStream test writer.
@@ -3343,6 +3367,8 @@ add_executable(aethertx_control_accessibility_test
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(aethertx_control_accessibility_test PRIVATE src)
@@ -6515,7 +6541,7 @@ add_test(NAME rnnoise_filter_test COMMAND rnnoise_filter_test)
 
 add_executable(opus_tx_pacer_test
     tests/opus_tx_pacer_test.cpp
-    src/core/OpusTxPacer.cpp
+    src/core/backends/flex/OpusTxPacer.cpp
     $<TARGET_OBJECTS:aether_test_tx_coordinator>
 )
 target_include_directories(opus_tx_pacer_test PRIVATE src)
@@ -6543,6 +6569,7 @@ add_executable(waveform_scope_accessibility_test
     tests/waveform_scope_accessibility_test.cpp
     src/gui/WaveformScopeModel.cpp
     src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(waveform_scope_accessibility_test PRIVATE src)
 target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
@@ -7013,6 +7040,11 @@ target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
 
+add_executable(waterfall_pan_filter_test tests/waterfall_pan_filter_test.cpp)
+target_include_directories(waterfall_pan_filter_test PRIVATE src)
+target_link_libraries(waterfall_pan_filter_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_pan_filter_test COMMAND waterfall_pan_filter_test)
+
 # 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
 add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
 target_include_directories(waterfall_value_test PRIVATE src)
@@ -7296,7 +7328,7 @@ target_link_libraries(waveform_install_session_test PRIVATE aethercore Qt6::Core
 add_test(NAME waveform_install_session_test COMMAND waveform_install_session_test)
 set_tests_properties(waveform_install_session_test PROPERTIES TIMEOUT 30)
 
-# D-STAR capability/build visibility and delayed-start admission. Pure policy:
+# D-STAR capability/build visibility. Pure policy:
 # no QApplication, settings, helper process, serial device, or sockets.
 add_executable(dstar_availability_gate_test tests/dstar_availability_gate_test.cpp)
 target_include_directories(dstar_availability_gate_test PRIVATE src)
@@ -10388,17 +10420,26 @@ set_tests_properties(flex_wan_session_test PROPERTIES TIMEOUT 30)
 
 # Socket-free production LAN lifecycle, cancellation and Demo integration.
 add_executable(flex_lan_session_test tests/flex_lan_session_test.cpp)
+target_include_directories(flex_lan_session_test PRIVATE src tests)
+target_link_libraries(flex_lan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(flex_lan_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_lan_session_test COMMAND flex_lan_session_test)
+set_tests_properties(flex_lan_session_test PROPERTIES TIMEOUT 45)
+
+# Typed D-STAR requests against an in-memory command writer.
+add_executable(digital_voice_control_test tests/digital_voice_control_test.cpp)
+target_include_directories(digital_voice_control_test PRIVATE src tests)
+target_link_libraries(digital_voice_control_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(digital_voice_control_test PROPERTIES AUTOMOC ON)
+add_test(NAME digital_voice_control_test COMMAND digital_voice_control_test)
+set_tests_properties(digital_voice_control_test PROPERTIES TIMEOUT 30)
+
 add_executable(flex_command_session_test tests/flex_command_session_test.cpp)
 target_include_directories(flex_command_session_test PRIVATE src)
 target_link_libraries(flex_command_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(flex_command_session_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_command_session_test COMMAND flex_command_session_test)
 set_tests_properties(flex_command_session_test PROPERTIES TIMEOUT 30)
-target_include_directories(flex_lan_session_test PRIVATE src tests)
-target_link_libraries(flex_lan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
-set_target_properties(flex_lan_session_test PROPERTIES AUTOMOC ON)
-add_test(NAME flex_lan_session_test COMMAND flex_lan_session_test)
-set_tests_properties(flex_lan_session_test PROPERTIES TIMEOUT 45)
 
 # Session boundary parser regression: in-memory QTcpSocket subclass only;
 # no descriptor, listener, network peer, or radio is opened.
@@ -11444,6 +11485,16 @@ target_link_libraries(radiocert_gated_meter_test PRIVATE aethercore Qt6::Core Qt
 set_target_properties(radiocert_gated_meter_test PROPERTIES AUTOMOC ON)
 add_test(NAME radiocert_gated_meter_test COMMAND radiocert_gated_meter_test)
 
+# radiocert tune proof pipeline (#7449 and cross-radio mode/passband/squelch/
+# protocol contracts): socket-free behavioral checks for stageModeMap,
+# stagePassbandTuning, stageSquelchModeConsistency, stageModeContractAudit,
+# and all-Icom-model bidirectional CI-V wire round-trips.
+add_executable(radiocert_tune_proof_test tests/radiocert_tune_proof_test.cpp)
+target_include_directories(radiocert_tune_proof_test PRIVATE src tests)
+target_link_libraries(radiocert_tune_proof_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(radiocert_tune_proof_test PROPERTIES AUTOMOC ON)
+add_test(NAME radiocert_tune_proof_test COMMAND radiocert_tune_proof_test)
+
 # #7083, #7084 — radiocert does not report a reading it never took: a refused or
 # silent audio capture is INCONCLUSIVE, and a stale or refused-key meter value
 # is null, never judged. Socket-free, never keys; the audio stages spin ~15 s.
@@ -11970,6 +12021,12 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+# Injected TX status, timeout ownership and WSPR stream selection.
+add_executable(tx_routing_policy_test tests/tx_routing_policy_test.cpp)
+target_include_directories(tx_routing_policy_test PRIVATE src tests)
+target_link_libraries(tx_routing_policy_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_routing_policy_test COMMAND tx_routing_policy_test)
+
 add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
 target_include_directories(tci_cw_msg_test PRIVATE src tests)
 target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
@@ -12019,7 +12076,12 @@ target_include_directories(voice_keyer_radio_test PRIVATE src tests)
 target_link_libraries(voice_keyer_radio_test PRIVATE aethercore Qt6::Core)
 add_test(NAME voice_keyer_radio_test COMMAND voice_keyer_radio_test)
 
-# Socket-free: inject PCM into AudioEngine, collect its output signals only.
+# Inject PCM through the backend and capture queued writes in memory.
+add_executable(flex_tx_audio_test tests/flex_tx_audio_test.cpp)
+target_include_directories(flex_tx_audio_test PRIVATE src tests)
+target_link_libraries(flex_tx_audio_test PRIVATE aethercore Qt6::Core)
+add_test(NAME flex_tx_audio_test COMMAND flex_tx_audio_test)
+
 add_executable(tx_audio_context_test tests/tx_audio_context_test.cpp)
 target_include_directories(tx_audio_context_test PRIVATE src)
 target_link_libraries(tx_audio_context_test PRIVATE aethercore Qt6::Core)
@@ -12837,7 +12899,6 @@ add_test(NAME transmit_model_test COMMAND transmit_model_test)
 
 add_executable(transmit_inhibit_policy_test
     tests/transmit_inhibit_policy_test.cpp
-    src/core/backends/flex/CommandParser.cpp
 )
 target_include_directories(transmit_inhibit_policy_test PRIVATE src)
 target_link_libraries(transmit_inhibit_policy_test PRIVATE Qt6::Core)
@@ -14408,6 +14469,7 @@ set_tests_properties(net_scheduler_modes_test PROPERTIES
 
 # Injected serial transport and backend only: no sockets, serial ports or RF.
 add_executable(kxpa100_tx_controls_test tests/kxpa100_tx_controls_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kxpa100_tx_controls_test PRIVATE src tests)
@@ -14416,6 +14478,7 @@ add_test(NAME kxpa100_tx_controls_test COMMAND kxpa100_tx_controls_test)
 set_tests_properties(kxpa100_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(kat500_tx_controls_test tests/kat500_tx_controls_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kat500_tx_controls_test PRIVATE src tests)
@@ -14445,6 +14508,7 @@ set_tests_properties(band_applet_test PROPERTIES
 
 add_executable(tx_applet_power_reconciliation_test
     tests/tx_applet_power_reconciliation_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -14466,6 +14530,7 @@ set_tests_properties(tx_applet_power_reconciliation_test PROPERTIES
 # generator. Same link set as tx_applet_power_reconciliation_test.
 add_executable(two_tone_tune_gate_test
     tests/two_tone_tune_gate_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -14487,6 +14552,7 @@ set_tests_properties(two_tone_tune_gate_test PROPERTIES
 # Same link set as two_tone_tune_gate_test; no socket, nothing keyed.
 add_executable(tx_output_metering_test
     tests/tx_output_metering_test.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet>
     $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -14788,6 +14854,8 @@ add_executable(tx_showcase_ui_test
     src/gui/StripCompPanel.cpp
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/StripCfcPanel.cpp
     src/gui/StripMultibandPanel.cpp
     src/gui/StripPuduPanel.cpp
@@ -15127,6 +15195,7 @@ set(AETHER_SETTINGS_CONSUMERS
     two_tone_tune_gate_test
     tx_output_metering_test
     icom_dual_receiver_test
+    icom_dpd_test
     update_controller_test
     update_installer_test
     update_stager_test
@@ -15242,6 +15311,7 @@ set(AETHER_SETTINGS_CONSUMERS
     offline_health_registry_test
     rigctl_host_cw_text_test
     tx_operation_integration_test
+    tx_routing_policy_test
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test
@@ -15249,6 +15319,7 @@ set(AETHER_SETTINGS_CONSUMERS
     rtty_tx_stream_test
     key_objection_gate_test
     tx_audio_context_test
+    flex_tx_audio_test
     backend_slice_lifecycle_test
     slice_lifecycle_routing_test
     waterfall_time_marker_settings_test
@@ -15319,6 +15390,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_adc_age_gate_test
     icom_identity_test
     icom_control_profile_test
+    icom_modulation_routing_test
     control_resource_service_test
     flex_display_observation_test
     pan_rf_gain_seed_test
@@ -15464,6 +15536,7 @@ set(AETHER_SETTINGS_CONSUMERS
     automation_sensitive_grab_command_test
     mqtt_applet_lazy_keychain_test
     mqtt_client_no_tls_test
+    radiocert_tune_proof_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})
@@ -16227,6 +16300,19 @@ add_executable(path_report_collector_test tests/path_report_collector_test.cpp)
 target_include_directories(path_report_collector_test PRIVATE src tests)
 target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
+
+# The forecast container on the radio copies three rules of the app, without Qt.
+# The same input must give the same history and solar values (NO sockets).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(path_forecast_agent_test
+        tests/path_forecast_agent_test.cpp
+        tools/path-forecast-agent/forecast.cpp
+        tools/path-forecast-agent/history.cpp
+    )
+    target_include_directories(path_forecast_agent_test PRIVATE src)
+    target_link_libraries(path_forecast_agent_test PRIVATE aethercore Qt6::Core Qt6::Test)
+    add_test(NAME path_forecast_agent_test COMMAND path_forecast_agent_test)
+endif()
 
 # The history file's own thread: order, saving at the end, damaged files (NO sockets).
 add_executable(path_report_history_test tests/path_report_history_test.cpp)

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QWidget>
+
+#include <functional>
 
 #include "MeterSmoother.h"
 
@@ -12,6 +15,7 @@ class QTimer;
 namespace AetherSDR {
 
 class AudioEngine;
+class CanonWindow;
 class ClientCompKnob;
 class OutputView;
 
@@ -62,6 +66,9 @@ private:
     QPushButton*    m_dcBtn{nullptr};
     QPushButton*    m_toneBtn{nullptr};
     QPushButton*    m_quinBtn{nullptr};   // Quindar tones (#2262)
+    QPointer<CanonWindow> m_toneEditor;     // one of each: a second open raises it
+    QPointer<CanonWindow> m_quindarEditor;
+    std::function<void()> m_reloadToneEditor;   // valid while m_toneEditor is
     bool            m_quinActive{false};  // signal-driven flash state
     ClientCompKnob* m_trim{nullptr};
     ClientCompKnob* m_lookahead{nullptr};

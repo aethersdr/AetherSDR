@@ -13,7 +13,8 @@ enum class RadioSetupField {
     CalibrationFrequencyMhz, FrequencyCorrectionPpb, ReferenceSource,
     MuteLocalWhenRemote, BinauralReceive, SharpnessLevel, SharpnessAuto,
     LowLatencyDigital, StartFrequencyCalibration, LineoutGain, LineoutMute,
-    HeadphoneGain, HeadphoneMute, FrontSpeakerMute, RemoteOnEnabled, MultiFlexEnabled, Count
+    HeadphoneGain, HeadphoneMute, FrontSpeakerMute, RemoteOnEnabled, MultiFlexEnabled,
+    RcaTxReqPolarity, AccTxReqPolarity, Count   // bool: true = active high
 };
 
 struct RadioSetupControl {

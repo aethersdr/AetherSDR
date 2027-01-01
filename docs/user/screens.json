@@ -389,6 +389,7 @@
           "_sleep": 0.8
         }
       ],
+      "capture_note": "Needs a new capture: the picture predates the 3D Tilt and 3D History sliders.",
       "caption": "The Display panel, opened from the Display button on the panadapter overlay menu.",
       "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg and Link Rates off, FFT averaging, FPS, smoothing, de-comb, line and fill colors, floor and range), Waterfall (NB blanker, scrollback on at 20 minutes, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
     },
@@ -908,7 +909,7 @@
           0,
           0,
           0,
-          345
+          361
         ]
       },
       "cleanup": [
@@ -930,7 +931,7 @@
         }
       ],
       "caption": "The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.",
-      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabelled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor."
+      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, TUBE, EQ, MB, CFC, COMP, EVO, VERB, VOICE and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial Mic-PreAmp tile with its curve and knobs for Drive, Tone, Bias, Output and Mix."
     },
     {
       "id": "cat-applet",
@@ -1900,7 +1901,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.",
-      "alt": "AetherTX window. The left column lists the transmit chain stages Gate (selected), EQ, De-esser, Compressor, Tube, Exciter, Reverb and Final Output, with MIC and TX indicators, REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the gate's level graph with View (Level, Curve), Mode (Gate, Expander), RN2 and Peek controls, and six knobs: Thresh, Return, Hold, Release, Floor and Ratio."
+      "alt": "AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent."
     },
     {
       "id": "aethertx-compressor",
@@ -1927,7 +1928,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the Compressor stage selected.",
-      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the centre, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
+      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
     },
     {
       "id": "aethertx-eq",
@@ -1954,7 +1955,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the EQ stage selected.",
-      "alt": "AetherTX window with EQ selected in the stage column. Ref:, Smoothing, Peak Hold and Reset controls run along the top, above a row of filter-shape buttons. The main area plots the live microphone spectrum with ten band handles on a flat line, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges marked, and the band frequencies and gains listed beneath. An output level meter runs along the bottom."
+      "alt": "AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle."
     },
     {
       "id": "spothub",
@@ -2354,7 +2355,7 @@
         "target": "ProfileManagerDialog"
       },
       "caption": "The Profile Manager, listing the global profiles stored in the radio.",
-      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles: 20m CW, 20m Phone, 40m Phone, 80m Phone, BCSO, macOS_default_Profile, NIRG, SO2RDefault and VHF."
+      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles, holding SO2RDefault."
     },
     {
       "id": "profile-import-export",
@@ -2396,7 +2397,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Overview tab after a few minutes of running.",
-      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes."
+      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "network-diagnostics",
@@ -2970,7 +2973,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Threads tab: every thread with its CPU use.",
-      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR, SystemInfoCollector, AudioEngine, PanadapterStream and several data-loop threads."
+      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "vfo-meter-selector",
@@ -4288,6 +4293,37 @@
       ],
       "caption": "The Help menu.",
       "alt": "Help menu: Getting Started..., AetherSDR Help..., What's New...; Understanding Noise Cancellation..., Configuring AetherSDR Controls..., Configuring Data Modes...; AetherSDR Website, Donate to AetherSDR, Submit your Idea... (with a light-bulb icon), File an Issue..., Contributing to AetherSDR...; Support & Diagnostics..., Slice Troubleshooting..., Check for Updates...; and About AetherSDR."
+    },
+    {
+      "id": "whats-new",
+      "page": "menu-reference",
+      "anchor_heading": "Help",
+      "settle": 1.0,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "What's New...",
+          "action": "trigger"
+        },
+        {
+          "wait_visible": "WhatsNewDialog"
+        },
+        {
+          "sleep": 8
+        }
+      ],
+      "grab": {
+        "target": "WhatsNewDialog"
+      },
+      "cleanup": [
+        {
+          "cmd": "close",
+          "target": "WhatsNewDialog",
+          "_allow_fail": true
+        }
+      ],
+      "caption": "The What's New window. Example: the notes of v26.12.4.",
+      "alt": "What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right."
     },
     {
       "id": "split-badge-menu",

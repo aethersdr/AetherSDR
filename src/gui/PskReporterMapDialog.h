@@ -105,7 +105,6 @@ private:
     // Called from reassertBeaconChannel(), i.e. at the KEY and not at arm, so
     // the operator's own station keeps its audio processing (and VOX) for the
     // whole time the beacon is merely waiting for its slot.
-    void borrowBeaconSpeechChain(TransmitModel& tx);
     void restoreBorrowedTxState(const TxCoordinator::Request& original);
 
     QPointer<AudioEngine> m_audioEngine;
@@ -186,13 +185,7 @@ private:
     int                 m_beaconPrevTxFilterLow{0};
     int                 m_beaconPrevTxFilterHigh{0};
     bool                m_beaconTxFilterSaved{false};
-    // The station TX processing the beacon switches off for the duration of a
-    // frame, and the values to hand back afterwards. Flex command plane only.
-    bool                m_beaconTxChainSaved{false};
-    bool                m_beaconPrevSpeechProc{false};
-    bool                m_beaconPrevCompander{false};
-    bool                m_beaconPrevVox{false};
-    bool                m_beaconPrevTxEq{false};
+    RadioModel::WsprProcessing m_beaconProcessing;
     bool                m_beaconArmed{false};
     bool                m_beaconTransmitting{false};
     bool                m_beaconStoppedByTimeout{false};

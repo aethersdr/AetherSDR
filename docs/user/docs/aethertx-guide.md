@@ -4,7 +4,7 @@ slug: "/aethertx-guide"
 description: "Learn AetherTX step by step: what it does, where to find it, and how to set up your transmit audio without going on the air."
 ---
 
-AetherTX shapes your voice on its way from the computer's microphone to the radio. This guide explains every part of it: what it is for, why it exists, and where to click. The moving pictures show the pointer doing each step; the text beside them says the same in words.
+AetherTX shapes your voice on its way from the computer's microphone to the radio. This guide explains every part of it: what it is for, why it exists, and where to click. The moving pictures show the pointer doing each step; the text beside them says the same in words. The colors are those of the AetherSDR 2027 theme; in another theme, go by the legend above each picture.
 
 Looking for exact ranges and defaults? They are in [Aetherial Audio](./aetherial-audio.md), the reference page.
 

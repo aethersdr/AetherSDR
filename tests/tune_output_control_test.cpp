@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Injected command/reply sinks and recorded status: no radio, peer or RF.
 #include "TestSettingsProfile.h"
@@ -119,11 +120,11 @@ struct Fixture {
             {QStringLiteral("tune_tx_suppress"), value}, {QStringLiteral("acc_tx_enabled"), QStringLiteral("1")},
             {QStringLiteral("tx1_enabled"), QStringLiteral("1")}, {QStringLiteral("tx2_enabled"), QStringLiteral("1")},
             {QStringLiteral("tx3_enabled"), QStringLiteral("1")}};
-        radio.handleStatusForTest(object, fields);
+        FlexStatusTestPeer::status(radio, object, fields);
     }
     void general(bool suppressed)
     {
-        radio.handleStatusForTest(QStringLiteral("interlock"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("interlock"),
             {{QStringLiteral("tune_tx_suppress"), suppressed ? QStringLiteral("1") : QStringLiteral("0")}});
     }
     void frequency(double mhz)
@@ -183,9 +184,17 @@ void policyAndParser()
 
 void authorityAndReplies()
 {
+    int refreshes = 0;
     Fixture f;
     test::SeamThreadAffinityProbe probe(f.backend);
     test::attachAllSeamSignals(probe);
+    QObject::connect(&f.radio, &RadioModel::tuneOutputControlChanged, &f.radio, [&refreshes] { ++refreshes; });
+    f.band(9, QStringLiteral("20"), QStringLiteral("0"));
+    check(refreshes == 1, "a confirmed band readback refreshes TUNE once");
+    FlexStatusTestPeer::line(f.radio, QStringLiteral("S0|interlock band 9 tx1_enabled=1"));
+    check(refreshes == 2, "a partial band readback refreshes TUNE once");
+    FlexStatusTestPeer::line(f.radio, QStringLiteral("S0|interlock band 9 tune_tx_suppress=2"));
+    check(refreshes == 3, "an invalid suppression flag still refreshes output availability");
     TuneOutputControlState twenty = f.radio.tuneOutputControl(9);
     TuneOutputControlState forty = f.radio.tuneOutputControl(5);
     check(twenty.supported && twenty.haveValue && !twenty.suppressed && !twenty.pending
@@ -296,7 +305,7 @@ void explicitRowsIgnoreTxSelection()
     f.radio.requestTuneOutputSuppression(26, false);
     check(f.wire == QStringList{QStringLiteral("interlock bandset 26 tune_tx_suppress=0")},
           "reported row configuration does not require or choose a TX slice");
-    f.radio.handleStatusForTest(QStringLiteral("interlock band 17"),
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock band 17"),
                                {{QStringLiteral("band_name"), QStringLiteral("unconfirmed")}});
     f.wire.clear();
     f.radio.requestTuneOutputSuppression(17, true);

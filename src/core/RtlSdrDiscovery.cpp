@@ -1,8 +1,14 @@
 #include "RtlSdrDiscovery.h"
+#include "LogManager.h"
+#include "ShutdownTrace.h"
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtGlobal>
 #include <QSet>
+#include <QThreadPool>
+#include <QTimer>
+
+#include <utility>
 
 #ifdef AETHER_BACKEND_RTL
 #include <rtl-sdr.h>
@@ -17,7 +23,9 @@ namespace AetherSDR {
 RtlSdrDiscovery::RtlSdrDiscovery(QObject* parent)
     : QObject(parent)
     , m_timer(new QTimer(this))
+    , m_scanPool(std::make_unique<QThreadPool>())
 {
+    m_scanPool->setMaxThreadCount(1);
     connect(m_timer, &QTimer::timeout, this, &RtlSdrDiscovery::onScanTimer);
     connect(&m_watcher, &QFutureWatcher<QVector<RadioInfo>>::finished,
             this, &RtlSdrDiscovery::onScanFinished);
@@ -26,7 +34,19 @@ RtlSdrDiscovery::RtlSdrDiscovery(QObject* parent)
 RtlSdrDiscovery::~RtlSdrDiscovery()
 {
     stop();
-    m_watcher.waitForFinished();
+    // libusb enumeration can deadlock. Both the global pool and a pool
+    // destructor wait indefinitely, so retire this private pool only once
+    // its self-contained scan returns, even if that is after discovery dies.
+    constexpr int kShutdownTimeoutMs = 1000;
+    ShutdownTrace trace("rtl.discovery.join");
+    if (!m_scanPool->waitForDone(kShutdownTimeoutMs)) {
+        trace.fail("timeout");
+        qCWarning(lcDiscovery) << "RTL-SDR USB scan still blocked at shutdown";
+        QThreadPool* pool = m_scanPool.release();
+        m_watcher.future().then(pool, [pool](const QVector<RadioInfo>&) {
+            pool->deleteLater();
+        });
+    }
 }
 
 bool RtlSdrDiscovery::isRunning() const noexcept
@@ -63,12 +83,19 @@ void RtlSdrDiscovery::stop()
 
 void RtlSdrDiscovery::onScanTimer()
 {
-    if (!isAvailable() || m_scanning) {
-        return; // Background scan still in progress or backend disabled
+    if (!isAvailable()) {
+        return;
+    }
+    if (m_scanning) {
+        constexpr int kSlowScanMs = 30'000;
+        if (m_scanAge.isValid() && m_scanAge.hasExpired(kSlowScanMs) && m_watcher.isRunning()) {
+            qCWarning(lcDiscovery) << "RTL-SDR USB scan still running after 30 seconds";
+            m_scanAge.invalidate(); // Warn only once per scan.
+        }
+        return;
     }
 
-    m_scanning = true;
-    m_watcher.setFuture(QtConcurrent::run([]() -> QVector<RadioInfo> {
+    submitScan([]() -> QVector<RadioInfo> {
         QVector<RadioInfo> current;
 
 #ifdef AETHER_BACKEND_RTL
@@ -113,7 +140,14 @@ void RtlSdrDiscovery::onScanTimer()
         }
 #endif
         return current;
-    }));
+    });
+}
+
+void RtlSdrDiscovery::submitScan(std::function<QVector<RadioInfo>()> scan)
+{
+    m_scanning = true;
+    m_scanAge.start();
+    m_watcher.setFuture(QtConcurrent::run(m_scanPool.get(), std::move(scan)));
 }
 
 void RtlSdrDiscovery::onScanFinished()

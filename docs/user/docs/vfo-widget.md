@@ -26,8 +26,8 @@ On the **AetherSDR 2027** theme, **View → VFO Flag Style** switches every VFO 
 
 | Style | Look |
 |-------|------|
-| **Chrome Prism** *(default)* | Lit glass in a brushed chrome rim with a recessed frequency well (showing faint unlit segments), signal-reactive bottom glow, glass signal tube, faceted badges, and matching SmartMTR. Turns red while transmitting. |
-| **Clear Obsidian** | Smoked translucent obsidian glass with a 1 px top bevel, sapphire rim, and quiet bottom glow so live spectrum traces show softly behind the flag. |
+| **Chrome Prism** | Lit glass in a brushed chrome rim with a recessed frequency well (showing faint unlit segments), signal-reactive bottom glow, glass signal tube, faceted badges, and matching SmartMTR. Turns red while transmitting. |
+| **Clear Obsidian** *(default)* | Smoked translucent obsidian glass with a 1 px top bevel, sapphire rim, and quiet bottom glow so live spectrum traces show softly behind the flag. |
 | **Frosted Obsidian** | Denser satin obsidian with a static frosted sheen matching the applet headers for higher contrast over busy bands. |
 | **Anchored Edge Glass** | Translucent obsidian with a luminous rail and soft inward glow along the edge touching the VFO tuning line (flips sides with the flag and shifts warm red while transmitting). |
 | **Adaptive Frost** | Clear Obsidian while compact, stepping to Frosted Obsidian whenever a tab or meter selector is open. |

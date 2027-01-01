@@ -1109,6 +1109,9 @@ MainWindow::MainWindow(QWidget* parent)
     , m_session(m_sessions.front().get())
     , m_radioModel(m_session->radioModel())
 {
+#ifdef AETHER_ENABLE_DIGITAL_VOICE_HELPER
+    m_radioModel.enableDigitalVoiceHelper();
+#endif
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet
@@ -1628,7 +1631,7 @@ MainWindow::MainWindow(QWidget* parent)
     // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
     connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
             [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
-    wireModemAudioCompletion();
+    m_session->bindTransmitAudio(*m_audio);
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
             m_qsoRecorder, &QsoRecorder::onMoxChanged);
@@ -1982,10 +1985,9 @@ MainWindow::MainWindow(QWidget* parent)
             applyMasterVolume(level);
         }
 
-        // On Icom this CLICK -- and only a click -- asks the radio to switch
-        // DATA OFF MOD: the network source while on, and whatever the operator
-        // had before we first touched it while off. DATA MOD is deliberately
-        // left alone, since digital-mode routing is independent operator state.
+        // On Icom, an explicit PC Audio click asks the radio to switch DATA OFF
+        // MOD: the network source while on, and the session's latched original
+        // value (or MIC) while off. DATA MOD is never written by PC Audio.
         //
         // Guarded on the connection for the same reason the audio calls below
         // are: with no session the write is dropped anyway, and all a
@@ -3198,31 +3200,11 @@ void MainWindow::onEqCutoffsDragRequested(ClientEqApplet::Path path,
         if (audioHi != txm.txFilterHigh()) txm.setTxFilterHigh(audioHi);
         return;
     }
-    // RX: convert audio-domain Hz back to slice filter offsets based on
-    // the active slice's mode.
-    auto* s = activeSlice();
-    if (!s) return;
-    const QString mode = s->mode();
-    int lo = audioLo;
-    int hi = audioHi;
-    if (mode == "LSB" || mode == "DIGL" || mode == "FDVL") {
-        // Lower-sideband: filter offsets are negative; the audio low edge
-        // maps to the high (closest-to-zero) offset and vice versa. FDVL
-        // included since #3434 stores it canonically negative — the old
-        // pass-through sent positives that flip-flopped the overlay per
-        // drag step against the mirrored radio echo.
-        lo = -audioHi;
-        hi = -audioLo;
-    } else if (mode == "AM" || mode == "SAM" || mode == "FM"
-            || mode == "NFM" || mode == "DFM" || mode == "DSB") {
-        // Symmetric around carrier — only audio_high meaningfully
-        // controls bandwidth; audio_low is fixed at 0.
-        lo = -audioHi;
-        hi =  audioHi;
+    if (SliceModel* slice = activeSlice()) {
+        const auto edges = ModeFilters::edgesForAudioCutoffs(
+            slice->mode(), audioLo, audioHi, slice->rttyMarkRelative());
+        slice->setFilterWidth(edges.lo, edges.hi);
     }
-    // USB / DIGU / FDV / CW / RTTY / others: audio domain matches slice
-    // domain directly — pass through.
-    s->setFilterWidth(lo, hi);
 }
 
 ClientGateEditor* MainWindow::ensureClientGateEditor()
@@ -3350,7 +3332,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
             if (!s) return;
             const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                 s->mode(), widthHz,
-                {s->diguOffset(), s->diglOffset(), s->rttyShift()});
+                {s->diguOffset(), s->diglOffset(), s->rttyShift(), s->rttyCarrierLowCutHz()});
             s->setFilterWidth(edges.lo, edges.hi);
         });
         // REC / PLAY: the same routing as the VFO flag's record and play
@@ -7452,15 +7434,6 @@ void MainWindow::onConnectionStateChanged(bool connected)
 #endif
         audioStopRx();
         audioStopTx();
-        // Clear the cached DAX-TX stream id on connection loss. RadioModel already
-        // resets its own dax_tx state on disconnect, but AudioEngine::m_txStreamId
-        // was left holding the OLD id — so after a reconnect the AX.25 modem's
-        // "create the stream only if txStreamId()==0" guard saw a stale non-zero
-        // id, skipped ensureDaxTxStream(), and pumped modem audio to a dead stream
-        // (bare carrier, no modulation). Resetting it here makes the next transmit
-        // re-create the DAX-TX stream on the new connection.
-        if (m_audio)
-            m_audio->setTxStreamId(0);
 
         for (auto it = m_panDisplayStatusConnections.cbegin();
              it != m_panDisplayStatusConnections.cend(); ++it) {
@@ -7999,8 +7972,8 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             m_bandSettings.setCurrentBand(memoryBand);
         } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
-            const auto stackKeyResult =
-                XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
+            const auto stackKeyResult = XvtrPolicy::resolveBandStackKey(
+                memoryBand, xvtrs, m_radioModel.capabilities(), memoryFreqMhz);
             if (stackKeyResult.isSupported()) {
                 qCDebug(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall preselecting band stack memory="
@@ -8457,9 +8430,8 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
     }
 
-    // The 8-band graphic EQ is shown on every family: ClientEq implements it
-    // via wireHostModulatedVoiceChain() for backends without a Flex command
-    // plane, and applyGraphicEqToClientEq() excludes Flex so only one applies.
+    // Each graphic EQ path runs on the radio if it owns that path, or in
+    // ClientEq otherwise. The applet is available on every family.
     if (m_appletPanel) {
         m_appletPanel->setHardwareEqVisible(true);
     }
@@ -8894,7 +8866,7 @@ void MainWindow::pushSliceFrequencyToOverlays(SliceModel* slice, double mhz)
             s->ritOn(), s->ritFreq(),
             s->xitOn(), s->xitFreq(),
             s->diversity(), s->isDiversityParent(),
-            s->isDiversityChild(), s->diversityIndex());
+            s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     };
 
     pushOne(slice);
@@ -8926,7 +8898,7 @@ MainWindow::BandStackPreselectResult MainWindow::preselectBandStackForTune(
     const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
     const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
     const auto admissibility =
-        XvtrPolicy::evaluateBandTune(m_radioModel.usesFlexCommandPlane(), targetBand, mhz,
+        XvtrPolicy::evaluateBandTune(backendCaps.radioBandStack.has_value(), targetBand, mhz,
                                      backendCaps.tuningMinHz, backendCaps.tuningMaxHz,
                                      xvtrs, m_radioModel.capabilities());
     if (!admissibility.supported) {
@@ -9386,7 +9358,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
                 sl->mode(), sl->rttyMark(), sl->rttyShift(),
                 sl->ritOn(), sl->ritFreq(), sl->xitOn(), sl->xitFreq(),
                 sl->diversity(), sl->isDiversityParent(),
-                sl->isDiversityChild(), sl->diversityIndex());
+                sl->isDiversityChild(), sl->diversityIndex(), sl->rttyMarkRelative());
     }
 
     // QSO recorder: track active slice for frequency/mode metadata (#1297)
@@ -9640,14 +9612,14 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
 void MainWindow::updateFilterLimitsForMode(const QString& mode)
 {
     int minHz, maxHz;
-    if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
+    if (isWideFmMode(mode)) {
+        minHz = -100000; maxHz = 100000;
+    } else if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
         minHz = -12000; maxHz = 0;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB") {
-        minHz = -12000; maxHz = 12000;
-    } else if (mode == "FM" || mode == "NFM" || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode) || isCwMode(mode) || isRttyMode(mode)) {
         minHz = -12000; maxHz = 12000;
     } else {
-        // USB, DIGU, CW, RTTY, etc.
+        // USB, DIGU, etc.
         minHz = 0; maxHz = 12000;
     }
     if (auto* s = spectrum()) {
@@ -9667,7 +9639,7 @@ void MainWindow::pushSliceOverlay(SliceModel* s)
         s->mode(), s->rttyMark(), s->rttyShift(),
         s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
         s->diversity(), s->isDiversityParent(),
-        s->isDiversityChild(), s->diversityIndex());
+        s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     sw->setSliceOverlayInCapture(s->sliceId(), s->inCapture());
 }
 
@@ -10617,11 +10589,6 @@ void MainWindow::setFramelessWindow(bool on)
     setEditorFramelessMode(m_clientGateEditor, on);
     setEditorFramelessMode(m_clientTubeEditor, on);
     setEditorFramelessMode(m_clientPuduEditor, on);
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        if (widget && widget->objectName() == "quindarToneEditor") {
-            setDialogFramelessMode(qobject_cast<QDialog*>(widget), on);
-        }
-    }
 }
 
 void MainWindow::toggleAetherialStrip()

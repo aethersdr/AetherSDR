@@ -7,6 +7,7 @@
 #include "models/TxController.h"
 
 #include <QVector>
+#include <memory>
 
 class QMenu;
 class QPushButton;
@@ -19,6 +20,7 @@ namespace AetherSDR {
 
 class AtuPreTuneDialog;
 class BandPlanManager;
+class ControlAvailabilityRegistry;
 class RadioModel;
 class SliceModel;
 struct RadioCapabilities;
@@ -33,6 +35,7 @@ class TxApplet : public QWidget {
 
 public:
     explicit TxApplet(QWidget* parent = nullptr);
+    ~TxApplet() override;
 
     void setTransmitModel(TransmitModel* model);
     void setTunerModel(TunerModel* tuner);
@@ -90,6 +93,7 @@ private:
     // the power and SWR gauges. Takes what capabilitiesChanged carried.
     void refreshTxOutputMetering(bool connected, const RadioCapabilities& caps);
     void refreshTxOutputMeteringFromModel();
+    void refreshPredistortionControl(bool connected, const RadioCapabilities& caps);
     void watchSliceTxOutput(SliceModel* slice);
     void syncAtuState();
     void syncAtuIndicators();
@@ -153,12 +157,11 @@ private:
     QPushButton* m_atuBtn{nullptr};
     QPushButton* m_memBtn{nullptr};
     QPushButton* m_apdBtn{nullptr};
+    std::unique_ptr<ControlAvailabilityRegistry> m_predistortionAvailability;
     QWidget*     m_apdRow{nullptr};
 public:
-    // The APD row has one owner for two inputs (as with the ATU button):
-    // apdConfigurable (Flex reports `apd configurable=1`, only via TransmitDelta
-    // status) and hasRadioSideDsp. Both are required so a backend that never sends
-    // apd (HL2) gets a deterministic hidden row; m_apdRow is constructed visible.
+    // The APD/DPD row has one owner combining Flex's dynamic `apdConfigurable`
+    // status + `hasRadioSideDsp` with capability-declared predistortion (Icom DPD).
     void setApdVisible(bool v)
     {
         m_apdConfigurable = v;
@@ -173,10 +176,13 @@ private:
     void updateApdVisibility()
     {
         if (m_apdRow) {
-            m_apdRow->setVisible(m_apdConfigurable && m_radioHasSideDsp);
+            m_apdRow->setVisible(m_predistortionDeclared
+                                 || (m_apdConfigurable && m_radioHasSideDsp));
         }
     }
     bool m_apdConfigurable{false};
+    bool m_predistortionDeclared{false};
+    bool m_predistortionHasDiagnostics{true};
     // Defaults TRUE so a widget built before any backend reports keeps its
     // pre-existing state; apdConfigurable's own false default is what actually
     // holds the row closed until a Flex says otherwise.
