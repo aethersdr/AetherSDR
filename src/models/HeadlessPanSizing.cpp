@@ -7,10 +7,25 @@
 #include "models/RadioModel.h"
 
 #include <QThread>
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 namespace {
+constexpr int kStartupLimit = 100;
+constexpr int kWidth = 1024;
+constexpr int kHeight = 700;
+constexpr qint64 kMs = 1'000'000;
+constexpr qint64 kSettle = 250 * kMs;
+constexpr qint64 kBudget = 3000 * kMs;
+constexpr qint64 kSpacing = 5000 * kMs;
+
+bool tiny(int value)
+{
+    return value > 0 && value <= kStartupLimit;
+}
+
 int axis(std::optional<int> value)
 {
     return value && *value > 0 && *value <= 65535 ? *value : 0;
@@ -19,6 +34,13 @@ int axis(std::optional<int> value)
 
 HeadlessPanSizing::HeadlessPanSizing(RadioModel& radio) : m_radio(radio)
 {
+    connect(&radio, &RadioModel::profileLoadStarted, this, [this](const QString& type) {
+        if (type != QStringLiteral("global")) { return; }
+        for (const auto& e : std::as_const(m_pans)) { suspend(*e); }
+    });
+    connect(&radio, &RadioModel::panDimensionsNeeded, this, [this](const QString& id) {
+        reported(m_radio.panadapter(id), {});
+    });
     const auto published = [this](PanadapterModel* pan) { reported(pan, {}); };
     connect(&radio, &RadioModel::panadapterAdded, this, published);
     connect(&radio, &RadioModel::panadapterReclaimed, this, published);
@@ -111,6 +133,9 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
         entry->intent = pan->displayIntentRevision(PanDisplayField::Pixels);
         entry->since = m_now();
         m_pans.insert(stream, entry);
+        entry->timer.setSingleShot(true);
+        entry->timer.setTimerType(Qt::PreciseTimer);
+        connect(&entry->timer, &QTimer::timeout, this, [this, stream] { wake(stream); });
         connect(pan, &QObject::destroyed, entry.get(), [this, stream] { retire(stream); });
         connect(pan, &PanadapterModel::geometryObservationChanged, entry.get(), [this, stream] {
             const auto held = m_pans.value(stream);
@@ -122,9 +147,156 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
         });
     }
     pair(stream, *entry);
-    entry->geometry = pan->geometryRevision();
-    if (const int x = axis(values.xPixels)) { entry->data.x = x; }
-    if (const int y = axis(values.yPixels)) { entry->data.y = y; }
+    Entry& e = *entry;
+    Snapshot& s = e.data;
+    if (e.intent != pan->displayIntentRevision(PanDisplayField::Pixels)) { superseded(e); }
+    const int x = axis(values.xPixels);
+    const int y = axis(values.yPixels);
+    if (e.healthy && (tiny(x) || tiny(y))) {
+        // A reset starts a new pair. Retain a veto against shrinking an
+        // unreported working axis, but never reuse it as positive evidence.
+        e.preserveWidth = s.x > kWidth;
+        e.preserveHeight = s.y > kHeight;
+        s.x = s.y = 0;
+        e.healthy = e.spent = false;
+        e.searching = false;
+    }
+    if (x) { s.x = x; e.preserveWidth = x > kWidth; }
+    if (y) { s.y = y; e.preserveHeight = y > kHeight; }
+    e.geometry = pan->geometryRevision();
+    if (!e.sending) { evaluate(e); }
+}
+
+void HeadlessPanSizing::arm(Entry& e, qint64 due)
+{
+    if (e.due == due) { return; }
+    e.due = due;
+    if (!due) {
+        e.timer.stop();
+        return;
+    }
+    e.timer.start(int(std::clamp<qint64>(1, (due - m_now() + kMs - 1) / kMs, 60000)));
+}
+
+void HeadlessPanSizing::suspend(Entry& e)
+{
+    e.data.x = e.data.y = e.smallFrames = 0;
+    e.healthy = e.searching = false;
+    e.since = m_now();
+    e.settleUntil = e.confirmUntil = 0;
+    e.data.qualifiedNs = 0;
+    evaluate(e);
+}
+
+void HeadlessPanSizing::superseded(Entry& e)
+{
+    e.intent = e.pan->displayIntentRevision(PanDisplayField::Pixels);
+    e.spent = true;
+    e.healthy = false;
+    e.settleUntil = e.confirmUntil = 0;
+    e.data.qualifiedNs = 0;
+    e.data.x = e.data.y = 0;
+    e.data.decision = QStringLiteral("superseded");
+    arm(e, 0);
+}
+
+void HeadlessPanSizing::evaluate(Entry& e)
+{
+    Snapshot& s = e.data;
+    const qint64 now = m_now();
+    if (!eligible(e)) {
+        e.settleUntil = e.confirmUntil = 0;
+        e.searching = false;
+        arm(e, 0);
+        return;
+    }
+    if (e.intent != e.pan->displayIntentRevision(PanDisplayField::Pixels)) {
+        superseded(e);
+        return;
+    }
+    if (const qint64 hold = m_radio.profileWriteHoldRemainingMs()) {
+        e.settleUntil = e.confirmUntil = 0;
+        s.decision = QStringLiteral("profile");
+        arm(e, now + hold * kMs);
+        return;
+    }
+    if (e.confirmUntil && now >= e.confirmUntil) {
+        s.timedOut = true;
+        s.decision = QStringLiteral("timeout");
+        s.decisionNs = now;
+        e.confirmUntil = 0;
+    }
+    if (e.spent) {
+        arm(e, e.confirmUntil);
+        return;
+    }
+    if (!e.searching) {
+        e.searching = true;
+        e.searchUntil = now + kBudget;
+    }
+    const bool restored = s.x > kStartupLimit && s.y > kStartupLimit;
+    const bool conflict = e.preserveWidth || e.preserveHeight;
+    const bool need = tiny(s.x) || tiny(s.y) || (!s.x && !s.y && e.smallFrames >= 3);
+    if (restored || conflict || !need) {
+        e.settleUntil = 0;
+        const bool waiting = !restored && !conflict && now < e.searchUntil;
+        s.decision = restored ? QStringLiteral("preserved") : conflict ? QStringLiteral("conflict")
+            : waiting ? QStringLiteral("waiting") : QStringLiteral("unknown");
+        arm(e, waiting ? e.searchUntil : 0);
+        return;
+    }
+    if (!e.settleUntil) {
+        s.eligibleNs = now;
+        s.decision = QStringLiteral("settling");
+        e.settleUntil = qMax(now + kSettle, e.nextAllowed);
+    }
+    arm(e, e.settleUntil);
+}
+
+// Only the timer may dispatch. Older observation and profile callbacks
+// merely change the evidence considered at this boundary.
+void HeadlessPanSizing::wake(quint32 stream)
+{
+    const auto held = m_pans.value(stream);
+    if (!held) { return; }
+    Entry& e = *held;
+    e.timer.stop();
+    e.due = 0;
+    if (!current(e)) { retire(stream); return; }
+    evaluate(e);
+    const qint64 now = m_now();
+    if (!e.settleUntil || e.settleUntil > now || e.spent || e.sending) { return; }
+    arm(e, 0);
+    e.settleUntil = 0;
+    e.spent = true;
+    e.sending = true;
+    e.nextAllowed = now + kSpacing;
+    Snapshot& s = e.data;
+    s.requestedX = kWidth;
+    s.requestedY = kHeight;
+    ++s.requests;
+    s.dispatchNs = now;
+    s.decisionNs = now;
+    s.decision = QStringLiteral("requested");
+    if (s.x != kWidth) { s.x = 0; }
+    if (s.y != kHeight) { s.y = 0; }
+    e.confirmUntil = now + kBudget;
+    ++e.intent;
+    const QPointer<HeadlessPanSizing> self(this);
+    const ReceiveDispatch result = m_radio.requestPanDimensions(e.pan, kWidth, kHeight, kWidth);
+    if (!self || m_pans.value(stream) != held) { return; }
+    e.sending = false;
+    if (!current(e) || !e.confirmUntil) { return; }
+    if (e.pan->displayIntentRevision(PanDisplayField::Pixels) != e.intent) {
+        superseded(e);
+        return;
+    }
+    if (result != ReceiveDispatch::Dispatched) {
+        s.refused = true;
+        s.decision = QStringLiteral("refused");
+        e.confirmUntil = 0;
+    }
+    evaluate(e);
 }
 
 void HeadlessPanSizing::spectrum(const ReceiveSpectrumFrame& frame)
@@ -133,10 +305,16 @@ void HeadlessPanSizing::spectrum(const ReceiveSpectrumFrame& frame)
     const qint64 ns = frame.receipt.monotonicNs;
     if (!e || !current(*e) || !frame.current() || frame.binsDbm.isEmpty()
         || ns <= e->since || ns <= e->data.frameNs || ns > m_now()) { return; }
+    if (e->spectrumLease != frame.lease) { e->smallFrames = 0; }
     e->spectrumLease = frame.lease;
     e->data.frameNs = ns;
     e->data.bins = int(frame.binsDbm.size());
     e->data.scale = frame.decodeScale;
+    if (!e->spent && !e->data.x && !e->data.y) {
+        const int before = e->smallFrames;
+        e->smallFrames = tiny(e->data.bins) ? qMin(3, before + 1) : 0;
+        if ((before == 3) != (e->smallFrames == 3)) { evaluate(*e); }
+    }
 }
 
 void HeadlessPanSizing::waterfall(const ReceiveWaterfallRow& row)

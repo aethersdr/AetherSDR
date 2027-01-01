@@ -1,6 +1,7 @@
 #include "RadioModel.h"
 
 #include "core/LogManager.h"
+#include <QDateTime>
 #include <QPointer>
 #include <QTimer>
 #include <QThread>
@@ -270,6 +271,11 @@ ReceiveDispatch RadioModel::requestPanDisplay(PanadapterModel* pan, const PanDis
         reportReceiveDispatch(result, QStringLiteral("pan display"));
     }
     return result;
+}
+
+qint64 RadioModel::profileWriteHoldRemainingMs() const
+{
+    return qMax<qint64>(0, m_profileLoadRadioStateWriteHoldUntilMs - QDateTime::currentMSecsSinceEpoch());
 }
 
 ReceiveDispatch RadioModel::requestPanDimensions(PanadapterModel* pan, int width, int height, int localPoints)

@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QString>
 #include <QTimer>
 #include <memory>
 #include <optional>
@@ -30,6 +31,10 @@ public:
 
     struct Snapshot {
         int x{}, y{}, bins{};
+        int requests{}, requestedX{}, requestedY{};
+        qint64 eligibleNs{}, dispatchNs{}, decisionNs{}, qualifiedNs{};
+        QString decision = QStringLiteral("pending");
+        bool timedOut{}, refused{};
         quint32 child{}, timecode{};
         int samples{};
         double lowMhz{}, highMhz{};
@@ -46,8 +51,17 @@ private:
         quint64 owner{}, geometry{}, intent{};
         qint64 since{}, childSince{};
         Snapshot data;
+        QTimer timer;
+        qint64 due{}, searchUntil{}, settleUntil{}, confirmUntil{}, nextAllowed{};
+        int smallFrames{};
+        bool spent{}, healthy{}, searching{}, sending{}, preserveWidth{}, preserveHeight{};
         ReceiveDataLease spectrumLease, rowLease;
     };
+    void evaluate(Entry& entry);
+    void wake(quint32 stream);
+    void arm(Entry& entry, qint64 due);
+    void suspend(Entry& entry);
+    void superseded(Entry& entry);
     bool current(const Entry& entry) const;
     bool eligible(const Entry& entry) const;
     void pair(quint32 stream, Entry& entry);
