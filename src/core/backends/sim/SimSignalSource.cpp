@@ -141,7 +141,7 @@ void SimSignalSource::onTick()
         if (!m_scopeStalled && ++m_frames % kSpectrumRowEveryNFrames == 0) {
             constexpr int kBins = 1024;
             constexpr double kFloorDbm = -120.0;
-            // ±4 kHz around pan 0's center — the same span the synthetic
+            // ±4 kHz around the shared Demo center — the same span the synthetic
             // connect publishes as the pan bandwidth, in Hz. One definition.
             constexpr double kAudioSpanHz = DemoRadio::kAudioSpanHz;
             const QVector<float> row =

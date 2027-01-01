@@ -10,6 +10,12 @@ namespace AetherSDR {
 
 class FlexSliceStatusTestPeer {
 public:
+    static void createOwned(RadioModel& model, int id)
+    {
+        if (!model.m_observationSessionOpen) { beginConnect(model); }
+        model.m_ownedSliceIds.insert(id);
+        apply(model, id, {{QStringLiteral("in_use"), QStringLiteral("1")}}, false);
+    }
     // Through the backend's status ingress when the model has one, as a radio
     // line arrives; otherwise decoded here and stamped with the model's session.
     static void apply(RadioModel& model, int id, QMap<QString, QString> fields, bool removed)
@@ -38,6 +44,10 @@ inline void applyFlexSliceStatus(RadioModel& model, int id,
 {
     FlexSliceStatusTestPeer::apply(model, id, fields, removed);
 }
+
+// A Flex slice exists only once the radio reports it in use for this client.
+// Later sliceChanged deltas update it but never create it.
+inline void createOwnedFlexSlice(RadioModel& model, int id) { FlexSliceStatusTestPeer::createOwned(model, id); }
 
 // A "slice N" line through the backend's own ingress.
 inline void publishFlexSliceStatus(FlexBackend& backend, int id,

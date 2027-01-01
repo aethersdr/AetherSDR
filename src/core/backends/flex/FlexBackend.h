@@ -196,6 +196,12 @@ public:
     bool connectionClosing() const override;
     void decideConnectionCertificate(quint64 attempt, bool accept) override;
     bool hasCommandPlane() const override { return true; }
+    ReceiverTopology receiverTopology() const override
+    {
+        return {ReceiverTopology::Capacity::RadioReports, ReceiverTopology::PanIds::Published,
+                ReceiverTopology::SliceCreation::Observation, ReceiverTopology::Identity::ChassisReport,
+                ReceiverTopology::Pacing::Radio};
+    }
     bool acceptsClosedRegistration(quint64 epoch) const override;
     void registerReceiveTransport(const SessionCommandGuard&, const RadioControlCompletion&) override;
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const override;

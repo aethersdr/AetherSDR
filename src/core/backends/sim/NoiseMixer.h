@@ -101,8 +101,9 @@ public:
     // The active scene rendered as per-bin dBm for the panadapter, so the
     // waterfall shows what the audio carries. Noise BOTTOMS OUT on floorDbm and
     // rises up (real noise is a floor, not a floating band); notches carve to
-    // the floor. centerBin is pan 0's center: RF-anchored signals are drawn at
-    // their RF offset from it, the others at their audio pitch; +Hz is right.
+    // the floor. centerBin is the center all Demo views share: RF-anchored
+    // signals are drawn at their RF offset from it, the others at their audio
+    // pitch; +Hz is right.
     QVector<float> spectrum(int nBins, double floorDbm, double spanHz,
                             int centerBin);
 

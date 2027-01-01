@@ -177,6 +177,7 @@ struct Fixture {
             return true;
         });
         identity(QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
+        createOwnedFlexSlice(radio, 0);
         SliceDelta initial;
         initial.panId = QStringLiteral("0x40000000");
         initial.mode = QStringLiteral("USB");
