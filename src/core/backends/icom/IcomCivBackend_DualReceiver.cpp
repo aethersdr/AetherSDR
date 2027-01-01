@@ -416,6 +416,7 @@ void IcomCivBackend::applyDualReceiverFrequency(int receiver, std::uint64_t repo
         m_frequencyHz = state.frequencyHz;
         confirmState(QStringLiteral("frequency"),
                      QVariant::fromValue<qulonglong>(state.frequencyHz));
+        refreshDpdForTxContext();
     }
     publishDualReceiver(receiver);
 }
@@ -987,8 +988,6 @@ void IcomCivBackend::publishDualReceiver(int receiver)
 void IcomCivBackend::syncDualTransmit()
 {
     const ReceiverState& tx = m_receivers[m_dualTxReceiver];
-    const bool txContextChanged = m_frequencyHz != tx.frequencyHz
-        || m_mode != tx.mode || m_dataMode != (tx.data != 0);
     m_frequencyHz = tx.frequencyHz;
     m_mode = tx.mode;
     m_dataMode = tx.data != 0;
@@ -1003,8 +1002,18 @@ void IcomCivBackend::syncDualTransmit()
         emit sliceChanged(receiver, delta);
     }
     checkModInput();
-    if (txContextChanged && m_session && m_connected && !m_dualRestoring
-        && m_model && m_model->hasTransmit
+    refreshDpdForTxContext();
+}
+
+void IcomCivBackend::refreshDpdForTxContext()
+{
+    // The radio can turn DPD off by itself when the transmit frequency, mode
+    // or DATA level changes. Frequency reports update the shared transmit
+    // fields first, so compare against a context kept only for DPD.
+    const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+    const DpdTxContext context{tx.frequencyHz, tx.mode, tx.data};
+    if (std::exchange(m_dpdTxContext, context) == context) { return; }
+    if (m_session && m_connected && !m_dualRestoring && m_model && m_model->hasTransmit
         && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
         && m_dpdSupport == DpdSupportState::Confirmed) {
         queueRead(cmdReadDpd(m_session->civAddress()), "dpd",

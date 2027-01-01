@@ -1980,6 +1980,7 @@ void IcomCivBackend::resetDpdState()
     m_dpdEnabled.reset();
     m_dpdRequested.reset();
     m_dpdConfirmedAtMs = -1;
+    m_dpdTxContext.reset();
     m_confirmedState.remove(QStringLiteral("dpd"));
 }
 

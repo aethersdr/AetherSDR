@@ -154,6 +154,11 @@ struct IcomCivBackendTestAccess {
         backend.onSessionDisconnected(QStringLiteral("transport lost"));
     }
 
+    static void lockDialToMain(IcomCivBackend& backend)
+    {
+        backend.m_dualTransceiveReceiver = 0;
+    }
+
     static bool hasQueuedDpdRead(const IcomCivBackend& backend)
     {
         return backend.m_civScheduler.hasQueuedOrInFlight("dpd");
@@ -460,6 +465,34 @@ void testSupportedFlagshipsLifecycle(std::uint8_t modelId, const char* label)
                   && txSpy.takeFirst().at(0).value<TransmitDelta>().apdEnabled
                          == std::optional<bool>(true),
               "16 67 01 readback publishes confirmed apdEnabled=true");
+
+        // A new TX frequency can also force DPD off. Both the addressed reply and
+        // the dial broadcast must refresh it; a repeated frequency must not.
+        const auto frequencyReply = [bus](std::uint64_t hz, bool broadcast) {
+            CivFrame frame;
+            frame.from = bus;
+            frame.to = broadcast ? kBroadcastAddress : kControllerAddress;
+            frame.cmd = broadcast ? cmd::kSetFreqTrx : 0x25;
+            frame.hasSub = !broadcast;
+            frame.sub = 0x00;  // MAIN
+            frame.data = encodeFreq(hz);
+            return frame;
+        };
+        for (const bool broadcast : {false, true}) {
+            const std::uint64_t hz = broadcast ? 14'250'010 : 14'250'000;
+            if (broadcast) { IcomCivBackendTestAccess::lockDialToMain(backend); }
+            IcomCivBackendTestAccess::resetScheduler(backend);
+            IcomCivBackendTestAccess::inject(backend, frequencyReply(hz, broadcast));
+            check(IcomCivBackendTestAccess::hasQueuedDpdRead(backend),
+                  broadcast ? "TX dial broadcast queues a fresh 16 67 read"
+                            : "TX frequency reply queues a fresh 16 67 read");
+            IcomCivBackendTestAccess::resetScheduler(backend);
+            IcomCivBackendTestAccess::inject(backend, frequencyReply(hz, broadcast));
+            check(!IcomCivBackendTestAccess::hasQueuedDpdRead(backend),
+                  "an unchanged TX frequency queues no 16 67 read");
+        }
+        IcomCivBackendTestAccess::inject(backend, makeDpdReply(bus, {0x01}));
+        txSpy.clear();
 
         // Radio forces DPD OFF on mode change (e.g., switch to CW) -> reads 16 67 and converges
         // without retrying enable.

@@ -337,6 +337,7 @@ private:
     bool antennaSelectionAvailable(AntennaSelection selection) const;
     bool rxAntennaAvailable(std::uint8_t port) const;
     void syncDualTransmit();
+    void refreshDpdForTxContext();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter,
                        bool completeRecall = false);
     std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
@@ -712,6 +713,13 @@ private:
     std::optional<bool> m_dpdEnabled;
     std::optional<bool> m_dpdRequested;
     qint64 m_dpdConfirmedAtMs = -1;
+    struct DpdTxContext {
+        std::uint64_t frequencyHz = 0;
+        CivMode mode = CivMode::Usb;
+        std::uint8_t data = 0;
+        bool operator==(const DpdTxContext&) const = default;
+    };
+    std::optional<DpdTxContext> m_dpdTxContext;
     int     m_gpsSource = -1;
     bool    m_gpsPositionValid = false;
     IcomNtpAccess m_ntpAccess;
