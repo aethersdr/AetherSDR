@@ -27,13 +27,13 @@ namespace {
 // chain reads at a glance.
 const QString kModeBtnStyle = QStringLiteral(
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #2a4458; border-radius: 3px;"
-    "  color: #8aa8c0; font-size: 10px; font-weight: bold;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 10px; font-weight: bold;"
     "  padding: 2px 10px; min-width: 30px;"
     "}"
-    "QPushButton:hover { background: #24384e; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#24384e}}; }"
     "QPushButton:checked {"
-    "  background: #3a2a0e; color: #f2c14e; border: 1px solid #f2c14e;"
+    "  background: {{color.tile.on|#3a2a0e}}; color: {{color.tile.onInk|#f2c14e}}; border: 1px solid {{color.tile.onEdge|#f2c14e}};"
     "}");
 
 // PUDU monitor icon buttons — modelled on VfoWidget's per-slice
@@ -44,7 +44,7 @@ constexpr const char* kMonBtnBase =
     "QPushButton { background: rgba(255,255,255,15); border: none; "
     " border-radius: 10px; font-size: 11px; padding: 0; }"
     "QPushButton:hover:enabled { background: rgba(255,255,255,40); }"
-    "QPushButton:disabled { color: #303030; "
+    "QPushButton:disabled { color: {{color.tile.off|#303030}}; "
     " background: rgba(255,255,255,5); }";
 
 // Style fragments per state for the record/play buttons.  Idle red
@@ -67,23 +67,23 @@ constexpr const char* kMonPlayActiveDim =
 // amber border + fill so an active bypass can't be missed.
 const QString kBypassBtnStyle = QStringLiteral(
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #4a3020; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#4a3020}}; border-radius: 3px;"
     "  color: #c8a070; font-size: 10px; font-weight: bold;"
     "  padding: 2px 10px;"
     "}"
-    "QPushButton:hover { background: #3a2818; color: #f2c14e;"
-    "                    border: 1px solid #f2c14e; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#3a2818}}; color: {{color.tile.warnInk|#f2c14e}};"
+    "                    border: 1px solid {{color.tile.warnEdge|#f2c14e}}; }"
     "QPushButton:checked {"
-    "  background: #4a3818; color: #f2c14e; border: 1px solid #f2c14e;"
+    "  background: {{color.tile.warn|#4a3818}}; color: {{color.tile.warnInk|#f2c14e}}; border: 1px solid {{color.tile.warnEdge|#f2c14e}};"
     "}"
-    "QPushButton:checked:hover { background: #5a4a28; }");
+    "QPushButton:checked:hover { background: {{color.tile.warnHover|#5a4a28}}; }");
 
 } // namespace
 
 ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
 {
     theme::setContainer(this, QStringLiteral("applet/chain"));
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);
@@ -101,7 +101,7 @@ ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
         m_txBtn->setCheckable(true);
         m_txBtn->setAccessibleName(tr("Aetherial TX chain"));
         m_txBtn->setAccessibleDescription(tr("Show the transmit audio chain"));
-        m_txBtn->setStyleSheet(kModeBtnStyle);
+        ThemeManager::instance().applyStyleSheet(m_txBtn, kModeBtnStyle);
         m_txBtn->setFixedHeight(22);
         m_txBtn->setToolTip("Show and edit the TX DSP chain");
         m_txBtn->setChecked(true);
@@ -112,7 +112,7 @@ ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
         m_rxBtn->setCheckable(true);
         m_rxBtn->setAccessibleName(tr("Aetherial RX chain"));
         m_rxBtn->setAccessibleDescription(tr("Show the receive audio chain"));
-        m_rxBtn->setStyleSheet(kModeBtnStyle);
+        ThemeManager::instance().applyStyleSheet(m_rxBtn, kModeBtnStyle);
         m_rxBtn->setFixedHeight(22);
         m_rxBtn->setToolTip("Show and edit the RX DSP chain");
         group->addButton(m_rxBtn, static_cast<int>(ChainMode::Rx));
@@ -173,7 +173,7 @@ ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
 
         m_bypassBtn = new QPushButton("BYPASS");
         m_bypassBtn->setCheckable(true);
-        m_bypassBtn->setStyleSheet(kBypassBtnStyle);
+        ThemeManager::instance().applyStyleSheet(m_bypassBtn, kBypassBtnStyle);
         m_bypassBtn->setFixedHeight(22);
         m_bypassBtn->setToolTip(
             "Disable every stage in the selected chain (including RN2).  "
@@ -213,8 +213,8 @@ ClientChainApplet::ClientChainApplet(QWidget* parent) : QWidget(parent)
     // ── Hint (below the chain) ──────────────────────────────────
     m_hint = new QLabel(
         "Click to bypass · Double click to edit · Drag to reorder");
-    m_hint->setStyleSheet(
-        "QLabel { color: #607888; font-size: 9px;"
+    ThemeManager::instance().applyStyleSheet(m_hint,
+        "QLabel { color: {{color.tile.muted|#607888}}; font-size: 9px;"
         " background: transparent; border: none; }");
     m_hint->setWordWrap(false);
 
@@ -392,7 +392,7 @@ void ClientChainApplet::applyRecordButtonStyle()
     } else {
         style += kMonRecIdle;
     }
-    m_monRecBtn->setStyleSheet(style);
+    ThemeManager::instance().applyStyleSheet(m_monRecBtn, style);
 }
 
 void ClientChainApplet::applyPlayButtonStyle()
@@ -406,7 +406,7 @@ void ClientChainApplet::applyPlayButtonStyle()
     } else {
         style += kMonPlayIdle;
     }
-    m_monPlayBtn->setStyleSheet(style);
+    ThemeManager::instance().applyStyleSheet(m_monPlayBtn, style);
 }
 
 void ClientChainApplet::updateMonitorButtonEnables()

@@ -59,11 +59,11 @@ QString activeStateStyle(const QString& state, const QString& bg, const QString&
 QString neutralBtnStyle()
 {
     return QStringLiteral(
-        "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
-        "QPushButton:hover { background: {{color.background.1}}; }"
-        "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
-        "color: {{color.text.disabled}}; }");
+        "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+        "QPushButton:disabled { background: {{color.tile.clear|color.background.0}}; border: 1px solid {{color.tile.line|color.border.subtle}}; "
+        "color: {{color.tile.off|color.text.disabled}}; }");
 }
 
 // Combines the always-present neutral rules with however many named
@@ -319,11 +319,11 @@ VkampApplet::VkampApplet(QWidget* parent)
     m_resetBtn->setAccessibleDescription(
         tr("Asks the amplifier to reset. Confirms first, then holds the command for about ten seconds."));
     theme.applyStyleSheet(m_resetBtn,
-        "QPushButton { background: {{color.background.tx}}; border: 1px solid {{color.border.tx}}; "
-        "border-radius: 3px; color: {{color.accent.warning}}; font-size: 10px; font-weight: bold; padding: 2px 8px; }"
-        "QPushButton:hover { background: {{color.background.tx}}; }"
-        "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
-        "color: {{color.text.disabled}}; }");
+        "QPushButton { background: {{color.tile.warn|color.background.tx}}; border: 1px solid {{color.tile.warnEdge|color.border.tx}}; "
+        "border-radius: 3px; color: {{color.tile.warnInk|color.accent.warning}}; font-size: 10px; font-weight: bold; padding: 2px 8px; }"
+        "QPushButton:hover { background: {{color.tile.warnHover|color.background.tx}}; }"
+        "QPushButton:disabled { background: {{color.tile.clear|color.background.0}}; border: 1px solid {{color.tile.line|color.border.subtle}}; "
+        "color: {{color.tile.off|color.text.disabled}}; }");
     connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
         const auto reply = QMessageBox::question(this, "Reset Amplifier",
             "Reset the VK3AMP? The amp needs the reset command held for about "

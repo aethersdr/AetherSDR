@@ -57,16 +57,17 @@ inline QString comboArrowRule()
 inline QString comboStyleTemplate(const QString& extraRules = QString())
 {
     return QStringLiteral(
-        "QComboBox { background: {{color.background.1}};"
+        "QComboBox { background: {{color.tile.key|color.background.1}};"
         " color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.2}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.2}};"
         " padding: 2px 2px 2px 4px; border-radius: 2px; }"
         // Disabled combos must read as disabled — the base rule sets an explicit
         // colour, which otherwise overrides Qt's native disabled greying. This is
         // also render()-compatible (unlike a QGraphicsEffect), so a disabled combo
         // stays dimmed when a widget is rasterized into an image (GPU flag sprites).
-        "QComboBox:disabled { color: {{color.text.secondary}};"
-        " border: 1px solid {{color.background.1}}; }"
+        "QComboBox:disabled { background: {{color.tile.clear|color.background.1}};"
+        " color: {{color.tile.off|color.text.secondary}};"
+        " border: 1px solid {{color.tile.line|color.background.1}}; }"
         "QComboBox::drop-down { border: none; width: 14px; }"
         "%1"
         "QComboBox QAbstractItemView { background: {{color.background.1}};"

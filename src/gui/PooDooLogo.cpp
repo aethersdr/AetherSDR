@@ -1,6 +1,7 @@
 #include "PooDooLogo.h"
 #include "PanelTick.h"
 #include "core/ClientPudu.h"
+#include "TileGlass.h"
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -75,7 +76,8 @@ void PooDooLogo::paintEvent(QPaintEvent*)
     // want the logo visible (text is always legible), so text alpha
     // has a floor; the GLOW is what pulses dramatically.
     const int textAlpha = 180 + static_cast<int>(pulse * 75.0f);
-    QColor textColor(0xf2, 0xc1, 0x4e, std::clamp(textAlpha, 0, 255));
+    QColor textColor = tileglass::color(this, "accent", QColor(0xf2, 0xc1, 0x4e));
+    textColor.setAlpha(std::clamp(textAlpha, 0, 255));
 
     // Glow — a radial gradient centred on the logo, intensity scales
     // with pulse.  Fully off at rest (alpha 0) → bright amber halo

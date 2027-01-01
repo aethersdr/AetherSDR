@@ -118,7 +118,7 @@ int main(int argc, char** argv)
     };
     check(reports().size() == 1, "one press opens the report");
     check(qobject_cast<CanonWindow*>(static_cast<QWidget*>(reports().first()))
-              && find<QLabel>(*reports().first(), "canonHeaderTitle")->text() == QLatin1String("Linearity report"),
+              && find<QLabel>(*reports().first(), "canonHeaderTitle")->text() == QLatin1String("TX Linearity report"),
           "in the same window as AetherTX");
     auto* text = find<QTextBrowser>(*reports().first(), "txLinearityReportText");
     for (const char* line : {"Voice", "Spill below your filter", "Spill above your filter", "Occupied bandwidth",
@@ -165,7 +165,9 @@ int main(int argc, char** argv)
     r.model.reportPower(lp100.id, 50.0, 100.0);
     refresh();
     check(bar->spokenState() == QLatin1String("50 watts, peak 50 watts") && bar->fullScale() == 120.0, "and is read when it is");
-    check(find<QComboBox>(applet, "txLinearityPowerChoice")->currentIndex() == 3, "both views follow the choice");
+    check(find<TxPowerBar>(applet, "txLinearityPowerBar")->spokenState() == bar->spokenState(), "the applet's meter follows the choice");
+    check(applet.findChildren<QComboBox*>().isEmpty() && applet.findChildren<QPushButton*>().isEmpty(),
+          "the applet has no controls");
     r.model.reportPower(lp100.id, 900.0, 100.0);
     refresh();
     check(bar->fullScale() >= 900.0 && bar->share(900.0) < 1.0, "the scale makes room for more");
@@ -262,8 +264,7 @@ int main(int argc, char** argv)
     check(runA->isChecked() && !runB->isChecked() && !r.model.run(TxLinearityModel::RunSlot::A), "Run A records, with nothing yet");
     over(11, -0.35, 40.0);
     refresh();
-    check(runA->text().startsWith(QStringLiteral("\u25cf 0:0")) && find<QPushButton>(applet, "txLinearityRunA")->isChecked(),
-          "both views show how long");
+    check(runA->text().startsWith(QStringLiteral("\u25cf 0:0")), "the button shows how long");
     chain << QStringLiteral("AetherVoice 75 %");
     runB->click();
     check(!runA->isChecked() && runB->isChecked() && runA->text() == QStringLiteral("Run A \u2713"), "Run B finishes Run A");
@@ -312,7 +313,7 @@ int main(int argc, char** argv)
         return same && std::abs(find<QComboBox>(view, "txLinearityOutputChoice")->width()
                                 - find<QComboBox>(view, "txLinearityFeedbackChoice")->width()) <= 1;
     };
-    check(even(page) && even(applet), "the four buttons are of one size, and so are the two lists");
+    check(even(page), "the four buttons are of one size, and so are the two lists");
     page.resize(760, 560);
     save(applet, "runs-applet");
     r.key(false);
@@ -330,8 +331,7 @@ int main(int argc, char** argv)
     apd->click();
     check(r.radio.transmitModel().apdEnabled() && r.txCommands.isEmpty(), "one press asks for it, and keys nothing");
     r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "1"}, {"equalizer_active", "1"}});
-    check(apd->isChecked() && apd->text() == QLatin1String("APD active")
-              && find<QPushButton>(applet, "txLinearityCorrection")->isChecked(), "on and correcting, in both views");
+    check(apd->isChecked() && apd->text() == QLatin1String("APD active"), "on and correcting");
     apd->click();
     check(!r.radio.transmitModel().apdEnabled(), "and off again");
     r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "0"}, {"equalizer_active", "0"}});
@@ -348,7 +348,7 @@ int main(int argc, char** argv)
     runB->click();   // this run is a two-tone test
     run->click();
     check(r.txCommands == QStringList({"transmit tune 1"}) && back->isVisible(), "one press transmits");
-    check(!run->isEnabled() && !apd->isEnabled() && find<QPushButton>(applet, "txLinearityStop")->isEnabled(), "either view can stop it");
+    check(!run->isEnabled() && !apd->isEnabled(), "nothing else can be started meanwhile");
     auto tones = txlin_test::MemoryPolynomialPa(1.0, -0.12, 0.0).apply(txlin_test::twoTone(
         std::size_t(2 * TxLinearityReplay::kRate), TxLinearityReplay::kRate, TxLinearityReplay::kCarrierHz + 710.0,
         TxLinearityReplay::kCarrierHz + 1900.0, 0.4));
@@ -373,7 +373,7 @@ int main(int argc, char** argv)
     check(!statusText(page).isEmpty() && !statusText(page).contains(QLatin1String("compliant"), Qt::CaseInsensitive), "the verdict claims no certification");
     check(run->isEnabled() && run->text() == QLatin1String("Two-tone test"), "and it is ready again at once");
 
-    // Clear forgets all of it, in both views and in an open report.
+    // Clear forgets all of it, also in an open report.
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);   // the one just closed
     find<QPushButton>(page, "txLinearityRunA")->click();
     report->click();
@@ -382,8 +382,8 @@ int main(int argc, char** argv)
     clear->click();
     check(!r.model.run(TxLinearityModel::RunSlot::A) && !r.model.run(TxLinearityModel::RunSlot::B) && !r.model.recordingRun()
               && !r.model.diagnostic().latest && !r.model.hasResults(), "Clear forgets the runs, the test and the live figures");
-    check(!report->isEnabled() && !clear->isEnabled() && !find<QPushButton>(applet, "txLinearityReportButton")->isEnabled()
-              && runA->text() == QLatin1String("Run A") && !back->isVisible(), "and both views start fresh");
+    check(!report->isEnabled() && !clear->isEnabled()
+              && runA->text() == QLatin1String("Run A") && !back->isVisible(), "and the page starts fresh");
     refresh();
     r.feedIq(TxLinearityReplay::noise(1.0 / 30.0).data(), TxLinearityReplay::kFrameSamples);
     r.frame();

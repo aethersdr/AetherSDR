@@ -187,8 +187,8 @@ void CrossNeedleMeterApplet::showContextMenu(const QPoint& position)
 
     auto addHeader = [&menu](const QString& text) {
         auto* label = new QLabel(text);
-        label->setStyleSheet(
-            "color:#8090a0; font-size:10px; font-weight:bold; "
+        ThemeManager::instance().applyStyleSheet(label,
+            "color:{{color.tile.muted|#8090a0}}; font-size:10px; font-weight:bold; "
             "padding:4px 8px 2px 8px;");
         auto* action = new QWidgetAction(&menu);
         action->setDefaultWidget(label);

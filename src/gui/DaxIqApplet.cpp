@@ -29,21 +29,21 @@ namespace {
 
 constexpr const char* kSectionStyle =
     "QWidget { background: transparent; }"
-    "QLabel { color: #8090a0; font-size: 11px; }"
-    "QPushButton { background: #1a2a3a; border: 1px solid #205070;"
-    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: #c8d8e8; }"
-    "QPushButton:hover { background: #204060; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }"
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}};"
+    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 constexpr const char* kDimLabel =
-    "QLabel { color: #8090a0; font-size: 11px; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }";
 
 const QString kIqBtnOn =
-    "QPushButton { background: #00b4d8; color: #0f0f1a; font-weight: bold; "
-    "border: 1px solid #008ba8; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "QPushButton { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; font-weight: bold; "
+    "border: 1px solid {{color.tile.onEdge|#008ba8}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
 
 const QString kIqBtnOff =
-    "QPushButton { background: #1a2a3a; color: #8090a0; "
-    "border: 1px solid #205070; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.muted|#8090a0}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
 
 } // namespace
 
@@ -63,7 +63,7 @@ DaxIqApplet::~DaxIqApplet() = default;
 
 void DaxIqApplet::buildUI()
 {
-    setStyleSheet(kSectionStyle);
+    ThemeManager::instance().applyStyleSheet(this, kSectionStyle);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -76,7 +76,7 @@ void DaxIqApplet::buildUI()
         row->setContentsMargins(4, 1, 4, 1);
 
         auto* label = new QLabel(QString("IQ %1:").arg(i + 1));
-        label->setStyleSheet(kDimLabel);
+        ThemeManager::instance().applyStyleSheet(label, kDimLabel);
         label->setFixedWidth(28);
         row->addWidget(label);
 

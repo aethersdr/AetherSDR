@@ -66,6 +66,7 @@ See [Profile Management](./profile-management.md).
 | **Add Panadapter...** | Opens the layout picker and adds a pan if the radio has capacity. |
 | **AetherRX...** | Opens the receive audio chain. See [Aetherial Audio](./aetherial-audio.md). |
 | **AetherTX...** | Checkable. Shows the transmit audio chain. See [Aetherial Audio](./aetherial-audio.md). |
+| **TX Linearity...** | Shows how clean your transmitted signal is. Its **Two-tone test** button **transmits**. See [TX Linearity Check](./tx-linearity-check.md). |
 | **CW Keyer** | Checkable. Shows the CW keyer panel. See [CWX Panel](./cwx-panel.md). |
 | **Copy Assist** | Checkable. Speech-to-text panel (builds with speech-to-text only). See [Copy Assist](./copy-assist.md). |
 | **AetherModem...** | Packet and HF modem workspace. See [AetherModem Packet Radio](./aethermodem-packet-radio.md). |

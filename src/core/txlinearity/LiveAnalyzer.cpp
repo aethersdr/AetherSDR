@@ -64,6 +64,7 @@ void LiveAnalyzer::configure(const LiveConfig& config)
     }
     const bool sameInput = m_fft && config.sampleRateHz == m_config.sampleRateHz
         && config.source == m_config.source;
+    const std::string input = m_config.input;
     m_config = config;
     if (m_config.source == LiveSource::None || m_config.sampleRateHz < 8000.0) {
         m_fft.reset();
@@ -79,6 +80,9 @@ void LiveAnalyzer::configure(const LiveConfig& config)
         m_hop = size / 2;
         m_binHz = m_config.sampleRateHz / double(size);
         m_fft = std::make_unique<TxSpectrumAnalyzer>(size, WindowKind::BlackmanHarris7);
+    }
+    if (!sameInput || config.input != input) {
+        m_noise.clear();
         m_history.clear();
         m_historySamples = 0;
     }
@@ -236,12 +240,15 @@ void LiveAnalyzer::buildBaselineFromHistory()
     }
     const std::size_t drop = std::size_t(kHistoryDropSec * m_config.sampleRateHz);
     const std::size_t usable = all.size() > drop ? all.size() - drop : 0;
-    if (usable < std::size_t(m_fftSize) * 4) {
-        return;   // keep what the last gap in transmission gave us
-    }
+    if (usable >= std::size_t(m_fftSize) * 4) {
+        all.resize(usable);
+        m_noise = std::move(all);
+    } else if (m_unkeyed.frames > 0) {
+        return;
+    }   // else from what the last gap in transmission gave us
     m_unkeyed = {};
-    for (std::size_t at = 0; at + std::size_t(m_fftSize) <= usable; at += std::size_t(m_fftSize)) {
-        addToBaseline(m_unkeyed, transform({all.data() + at, std::size_t(m_fftSize)}));
+    for (std::size_t at = 0; at + std::size_t(m_fftSize) <= m_noise.size(); at += std::size_t(m_fftSize)) {
+        addToBaseline(m_unkeyed, transform({m_noise.data() + at, std::size_t(m_fftSize)}));
     }
 }
 

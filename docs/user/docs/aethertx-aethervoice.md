@@ -23,7 +23,7 @@ In the maintainer’s test, switching on AetherVoice raised average power at the
 - A wattmeter that shows average power reads much higher. A peak-reading one doesn't change.
 - The transmitter, amplifier, power supply, tuner and antenna parts all run hotter, as they do with a digital mode. Check that they are rated for it, above all on long overs.
 - If something gets hot, turn the **RF power** down. At 1 dB less peak power you are still well ahead.
-- Look at [Linearity](./aethertx-linearity.md) once with AetherVoice on. A denser voice spends more time near the limit of the amplifier.
+- Look at [TX Linearity](./aethertx-linearity.md) once with AetherVoice on. A denser voice spends more time near the limit of the amplifier.
 
 ## Switch it on
 

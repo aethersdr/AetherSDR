@@ -15,7 +15,7 @@ namespace {
 // Signal-specific colors (#e0e040 / #00ff88) are substituted into this template
 // by setRadeSnr; all other uses take the grey directly.
 constexpr auto kMutedStyle =
-    "QLabel { color: #8090a0; font-size: 10px;"
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 10px;"
     " background: transparent; border: none; padding: 0; margin: 0; }";
 } // namespace
 
@@ -31,8 +31,8 @@ RadeApplet::RadeApplet(QWidget* parent)
     vbox->setSpacing(2);
 
     m_inactiveLabel = new QLabel(tr("RADE inactive"));
-    m_inactiveLabel->setStyleSheet(
-        "QLabel { color: #506070; font-size: 10px; "
+    ThemeManager::instance().applyStyleSheet(m_inactiveLabel,
+        "QLabel { color: {{color.tile.off|#506070}}; font-size: 10px; "
         "background: transparent; border: none; }");
     m_inactiveLabel->setAlignment(Qt::AlignCenter);
     vbox->addWidget(m_inactiveLabel);
@@ -76,10 +76,10 @@ RadeApplet::RadeApplet(QWidget* parent)
         row->setSpacing(4);
 
         auto* snrLbl = new QLabel(tr("SNR"));
-        snrLbl->setStyleSheet(kMutedStyle);
+        ThemeManager::instance().applyStyleSheet(snrLbl, kMutedStyle);
 
         m_snrLabel = new QLabel(QStringLiteral("---"));
-        m_snrLabel->setStyleSheet(kMutedStyle);
+        ThemeManager::instance().applyStyleSheet(m_snrLabel, kMutedStyle);
 
         row->addWidget(snrLbl);
         row->addWidget(m_snrLabel);
@@ -95,7 +95,7 @@ RadeApplet::RadeApplet(QWidget* parent)
     dataVbox->addWidget(m_callsignLabel);
 
     m_offsetLabel = new QLabel;
-    m_offsetLabel->setStyleSheet(kMutedStyle);
+    ThemeManager::instance().applyStyleSheet(m_offsetLabel, kMutedStyle);
     m_offsetLabel->hide();
     dataVbox->addWidget(m_offsetLabel);
 
@@ -121,7 +121,7 @@ void RadeApplet::setRadeActive(bool on, const QString& label)
     if (!on) {
         m_statusLabel->setText({});
         m_snrLabel->setText(QStringLiteral("---"));
-        m_snrLabel->setStyleSheet(kMutedStyle);
+        ThemeManager::instance().applyStyleSheet(m_snrLabel, kMutedStyle);
         m_callsignLabel->hide();
         m_callsignLabel->clear();
         m_offsetLabel->hide();
@@ -148,7 +148,7 @@ void RadeApplet::setRadeSynced(bool synced)
     m_statusLabel->setText(m_modeLabel + QLatin1Char(' ') + led);
 
     if (!synced) {
-        m_snrLabel->setStyleSheet(kMutedStyle);
+        ThemeManager::instance().applyStyleSheet(m_snrLabel, kMutedStyle);
         m_snrLabel->setText(QStringLiteral("---"));
         m_offsetLabel->hide();
     } else {
@@ -163,7 +163,7 @@ void RadeApplet::setRadeSnr(float snrDb)
     if (!m_active) return;
     const QString color = (snrDb < 5.0f) ? QStringLiteral("#e0e040")
                                           : QStringLiteral("#00ff88");
-    m_snrLabel->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_snrLabel,
         QString("QLabel { color: %1; font-size: 10px;"
                 " background: transparent; border: none; padding: 0; margin: 0; }")
             .arg(color));

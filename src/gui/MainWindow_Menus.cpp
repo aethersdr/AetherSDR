@@ -1657,6 +1657,10 @@ void MainWindow::buildMenuBar()
         updateToolsMenuState();
     });
 
+    auto* linearityAction = toolsMenu->addAction("TX Linearity...");
+    linearityAction->setMenuRole(QAction::NoRole);
+    connect(linearityAction, &QAction::triggered, this, &MainWindow::showTxLinearityWindow);
+
     auto* cwKeyerAction = toolsMenu->addAction("CW Keyer");
     m_cwKeyerAction = cwKeyerAction;
     cwKeyerAction->setCheckable(true);

@@ -62,7 +62,7 @@ Turn them off for contests and nets.
 ## Common mistakes
 
 - **Using LIM for loudness.** Use the [Compressor](./aethertx-compressor.md) or [AetherVoice](./aethertx-aethervoice.md); they do it with far less damage.
-- **Thinking that a clean output here means a clean signal.** The transmitter and the amplifier come afterwards. Only [Linearity](./aethertx-linearity.md) sees them.
+- **Thinking that a clean output here means a clean signal.** The transmitter and the amplifier come afterwards. Only [TX Linearity](./aethertx-linearity.md) sees them.
 
 ## See also
 

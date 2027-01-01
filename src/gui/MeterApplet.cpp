@@ -17,7 +17,7 @@ namespace AetherSDR {
 namespace {
 
 static const char* kSectionStyle =
-    "QLabel { color: #8090a0; font-size: 10px; font-weight: bold; "
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 10px; font-weight: bold; "
     "padding-top: 2px; }";
 
 constexpr const char* kMtrAppletSettingsKey = "MtrApplet";
@@ -118,7 +118,7 @@ MeterApplet::MeterApplet(QWidget* parent)
     m_tempFahrenheit = readMtrTempFahrenheit();
 
     auto* header = new QLabel("Radio Hardware");
-    header->setStyleSheet(kSectionStyle);
+    ThemeManager::instance().applyStyleSheet(header, kSectionStyle);
 
     m_tempUnitBtn = new QPushButton(m_tempFahrenheit ? "°F" : "°C", this);
     m_tempUnitBtn->setObjectName(QStringLiteral("mtrTempUnitButton"));
@@ -130,9 +130,9 @@ MeterApplet::MeterApplet(QWidget* parent)
         "Toggles PA temperature display between Celsius and Fahrenheit");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_tempUnitBtn,
         "QPushButton { background: transparent; border: 1px solid transparent; "
-        "color: #8090a0; font-size: 10px; text-align: right; padding: 0 2px; }"
-        "QPushButton:hover { border-color: #203040; color: #ffffff; }"
-        "QPushButton:focus { border-color: #00b4d8; }");
+        "color: {{color.tile.muted|#8090a0}}; font-size: 10px; text-align: right; padding: 0 2px; }"
+        "QPushButton:hover { border-color: {{color.tile.keyEdge|#203040}}; color: {{color.tile.keyInk|#ffffff}}; }"
+        "QPushButton:focus { border-color: {{color.tile.accent|#00b4d8}}; }");
     connect(m_tempUnitBtn, &QPushButton::clicked, this, [this]() {
         m_tempFahrenheit = !m_tempFahrenheit;
         writeMtrTempFahrenheit(m_tempFahrenheit);

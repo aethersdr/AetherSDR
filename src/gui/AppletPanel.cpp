@@ -2,6 +2,7 @@
 #include "containers/ContainerManager.h"
 #include "containers/ContainerTitleBar.h"
 #include "containers/ContainerWidget.h"
+#include "GlassGround.h"
 #include "GuardedSlider.h"
 #include "ComboStyle.h"
 #include "RxApplet.h"
@@ -181,6 +182,14 @@ const QStringList AppletPanel::kDefaultOrder = {
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
 
+// On a theme whose applets are glass, an applet is a pane of it. Its scope is set
+// here because a popped-out applet leaves the rail.
+static void glaze(ContainerWidget* applet)
+{
+    theme::setContainer(applet->bodyWidget(), QStringLiteral("applet"));
+    new GlassGround(applet->bodyWidget(), applet->bodyWidget(), nullptr);
+}
+
 class AppletDropArea : public QScrollArea {
 public:
     AppletDropArea(AppletPanel* panel) : QScrollArea(panel), m_panel(panel) {
@@ -313,6 +322,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     ThemeManager::instance().applyStyleSheet(
         this,
         QStringLiteral("QWidget#appletPanel { background: {{color.background.app}}; }"));
+    new GlassGround(this, nullptr, nullptr);
 
     setFixedWidth(kRailWidth);
 
@@ -326,20 +336,20 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // the favourites into m_favRow (see registerBarButton()). Colours resolve
     // through ThemeManager so the bar re-themes live.
     const QString kBarContainerStyle =
-        QStringLiteral("QWidget#barContainer { background: {{color.background.0}}; }");
+        QStringLiteral("QWidget#barContainer { background: {{color.tile.clear|color.background.0}}; }");
     const QString kBarBtnStyle =
         QStringLiteral(
-            "QPushButton { background: {{color.background.1}}; "
-            "border: 1px solid {{color.background.2}}; border-radius: 3px; "
+            "QPushButton { background: {{color.tile.key|color.background.1}}; "
+            "border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px; "
             "padding: 2px 3px; font-size: 11px; font-weight: bold; "
-            "color: {{color.text.primary}}; }"
-            "QPushButton:hover { background: {{color.background.2}}; }"
+            "color: {{color.tile.keyInk|color.text.primary}}; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             // Active/checked state mirrors the kBlueActive style used by
             // the RxApplet filter-preset buttons (1.8K/2.1K/…): dim cyan
             // fill, light text, slightly brighter outline.
-            "QPushButton:checked { background: {{color.accent.dim}}; "
-            "color: {{color.text.primary}}; "
-            "border: 1px solid {{color.accent.bright}}; }"
+            "QPushButton:checked { background: {{color.tile.on|color.accent.dim}}; "
+            "color: {{color.tile.onInk|color.text.primary}}; "
+            "border: 1px solid {{color.tile.accent|color.accent.bright}}; }"
             "QPushButton:disabled { color: {{color.text.disabled}}; "
             "border-color: {{color.background.1}}; }"
             "QPushButton#kpa500BarButton { font-size: 10px; }");
@@ -361,6 +371,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_drawerLayout->setSpacing(2);
     m_drawer->hide();
     root->addWidget(m_drawer);
+    // A new sheet on a widget not polished yet never reaches buttons that are,
+    // as when the saved theme loads between here and the first show.
+    m_favRow->ensurePolished();
+    m_drawer->ensurePolished();
 
     // Drawer toggle button — always occupies the last slot of the
     // favorites row.  Right-click also opens the favorites picker
@@ -427,6 +441,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // container's own titlebar provides drag/float/close; the VU
     // tray button toggles its visibility.
     m_sMeterContainer = m_containerMgr->createContainer("VU", "S-Meter");
+    glaze(m_sMeterContainer);
     m_sMeterContainer->setContent(sMeterContent);
     connect(m_sMeterContainer->titleBar()->addSettingsButton(tr("Open S-Meter settings")),
             &QPushButton::clicked, this, &AppletPanel::openSMeterSettings);
@@ -447,6 +462,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
 
     // ── Scrollable applet stack (drop-aware) ────────────────────────────────
     m_scrollArea = new AppletDropArea(this);
+    m_scrollArea->setObjectName(QStringLiteral("appletRail"));
     m_scrollArea->setAccessibleName(tr("Applet panel"));
     m_scrollArea->setFrameShape(QFrame::NoFrame);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -454,10 +470,13 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // Handle dims to #2a3a4a at rest, brightens to #4a6880 on hover/drag.
     // 500 ms delay before dimming back so quick drags don't flicker.
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_scrollArea,
-        QStringLiteral("QScrollBar:vertical { background: {{color.background.0}}; width: %1px; }"
+        QStringLiteral("QScrollBar:vertical { background: {{color.tile.clear|color.background.0}}; width: %1px; }"
                        "QScrollBar::handle:vertical { background: {{color.background.1}}; border-radius: 4px; min-height: 20px; }"
-                       "QScrollBar::handle:vertical[active=\"true\"] { background: #4a6880; }"
-                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
+                       "QScrollBar::handle:vertical[active=\"true\"] { background: {{color.tile.accent|#4a6880}}; }"
+                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+                       // On glass the rail's own ground shows below the last applet.
+                       "QScrollArea#appletRail, QScrollArea#appletRail > QWidget#qt_scrollarea_viewport, QWidget#appletStack {"
+                       " background: {{color.tile.clear|color.background.0}}; }")
             .arg(kRailScrollBarW));
 
     if (auto* sb = m_scrollArea->verticalScrollBar()) {
@@ -483,6 +502,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
             { return QSize(0, QWidget::minimumSizeHint().height()); }
     };
     auto* container = new FlexContainer;
+    container->setObjectName(QStringLiteral("appletStack"));
     m_stack = new QVBoxLayout(container);
     m_stack->setContentsMargins(0, 0, 0, kStackBottomMargin);
     m_stack->setSpacing(0);
@@ -573,6 +593,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         if (!c) {
             c = m_containerMgr->createContainer(id, label);
             c->setContent(contentOrContainer);
+            glaze(c);
         }
 
         QPushButton* btn = nullptr;
@@ -783,11 +804,19 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
 
-    // A second view of AetherTX's Linearity tab. Off until opened: showing it
+    // The TX Linearity window's picture and power meter. Off until opened: showing it
     // is what starts the measurement.
     m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
-    m_appletOrder.append(makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
-                                   m_drawer, m_drawerLayout));
+    {
+        auto entry = makeEntry("LIN", "TX Linearity", m_txLinearityApplet, false,
+                               m_drawer, m_drawerLayout);
+        m_txLinearitySettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                       ->addSettingsButton(tr("Open the TX Linearity window"));
+        m_txLinearitySettingsBtn->setToolTip(
+            tr("Antennas, power source, runs, report and two-tone test"));
+        m_txLinearitySettingsBtn->setAccessibleDescription(m_txLinearitySettingsBtn->toolTip());
+        m_appletOrder.append(entry);
+    }
 
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
@@ -1102,7 +1131,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // Cap the column width so popped-out floating windows don't grow
     // wider than the chain visualisation needs.  Docked columns are
     // already narrower so this is a no-op there.
-    if (txDsp) txDsp->setMaximumWidth(280);
+    if (txDsp) {
+        txDsp->setMaximumWidth(280);
+        glaze(txDsp);
+    }
 
     auto makeChildContainer = [this](const QString& id,
                                      const QString& title,
@@ -1110,7 +1142,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                                      int index) {
         auto* child = m_containerMgr->createContainer(
             id, title, /*contentType=*/{}, /*parentId=*/"tx_dsp", index);
-        if (child) child->setContent(applet);
+        if (child) {
+            child->setContent(applet);
+            glaze(child);
+        }
         return child;
     };
     // CHAIN lives directly inside the TX DSP container body — no

@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QThread>
+#include <QTimer>
 
 #include <cstdio>
 
@@ -231,6 +232,14 @@ void anotherInput()
         }
         return false;
     };
+    const auto overdue = [&](const char* name) {   // its time passes, if it runs
+        auto* timer = r.model.findChild<QTimer*>(QLatin1String(name));
+        if (!timer || !timer->isActive()) { return false; }
+        timer->stop();
+        QMetaObject::invokeMethod(timer, "timeout");
+        QCoreApplication::sendPostedEvents();
+        return true;
+    };
     const auto stored = [&] { return TxLinearitySettings::owedReceiver(r.radio.settingsScope()); };
     SliceModel* slice = r.radio.txSlice();
     const auto back = [&](const char* what) {
@@ -411,6 +420,232 @@ void anotherInput()
     check(!slice->audioMute() && second && !second->audioMute(), "all of them are heard again afterwards");
     r.status(QStringLiteral("slice 1"), {{"in_use", "0"}});
 
+    // An input that delivers nothing does not keep the receiver either.
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    duplexAnswered(true);
+    antenna(QStringLiteral("RX_A"));
+    overdue("noiseDeadline");
+    check(sent(QStringLiteral("rxant=ANT1")) && !slice->audioMute(), "without samples the band is back after three seconds");
+    antenna(QStringLiteral("ANT1"));
+    r.model.disconnectFeedback();
+    duplexAnswered(false);
+
+    // The band is heard between transmissions: the receiver goes to the input
+    // for its noise, and then only on the air.
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    duplexAnswered(true);
+    antenna(QStringLiteral("RX_A"));
+    streams();
+    r.play(TxLinearityReplay::noise(1.2));
+    check(sent(QStringLiteral("rxant=ANT1")) && !slice->audioMute() && !sent(QStringLiteral("full_duplex_enabled=0")),
+          "after a second the receiver is back on the operator's antenna, and audible");
+    antenna(QStringLiteral("ANT1"));
+    check(r.model.feedback().state == Feedback::Connected && r.model.feedbackInput() == QLatin1String("RX_A"),
+          "the choice stays");
+    for (const QString& own : {QStringLiteral("ANT1"), QStringLiteral("ANT2")}) {
+        antenna(own);   // also one picked in the meantime
+        next();
+        r.status(QStringLiteral("interlock"), {{"tx_client_handle", "0x71"}, {"source", "MIC"}, {"state", "PTT_REQUESTED"}});
+        check(sent(QStringLiteral("rxant=RX_A")) && slice->audioMute(), "a key-on takes it to the input, silent, ahead of the RF");
+        r.key(true);
+        r.play(voice(0.3));
+        if (own == QLatin1String("ANT1")) {   // the second time there is an average from the first
+            check(r.model.live().state != txlin::LiveState::Valid, "what the operator's antenna hears is not measured");
+        }
+        antenna(QStringLiteral("RX_A"));
+        r.play(voice(8.0));
+        check(r.model.live().state == txlin::LiveState::Valid, "the input is");
+        next();
+        r.status(QStringLiteral("interlock"), {{"state", "UNKEY_REQUESTED"}});
+        check(slice->audioMute() && !sent(QStringLiteral("rxant=")), "it stays until the RF is down");
+        r.key(false);
+        check(sent(QStringLiteral("rxant=") + own) && !slice->audioMute(), "and then the band is heard again");
+        antenna(own);
+    }
+    // Another measurement keeps the noise: there is no more of it between overs.
+    antenna(QStringLiteral("ANT1"));
+    const auto over = [&](const TxLinearityReplay::Samples& iq) {
+        r.key(true);
+        antenna(QStringLiteral("RX_A"));
+        r.play(iq);
+        const auto state = r.model.live().state;
+        r.key(false);
+        overdue("restTimer");
+        antenna(QStringLiteral("ANT1"));
+        return state;
+    };
+    const auto steady = tones(4.0, kPa);   // no pauses
+    r.model.recordRun(TxLinearityModel::RunSlot::A);
+    check(over(steady) == txlin::LiveState::Valid, "a new run is measured without a pause");
+    r.model.finishRun();
+    r.transmitStatus(QStringLiteral("transmit"), {{"rfpower", "40"}});
+    check(over(steady) == txlin::LiveState::Valid, "so is another power");
+
+    // The way back is reported, or asked for again; the input never becomes the
+    // operator's own antenna.
+    r.key(true);
+    antenna(QStringLiteral("RX_A"));
+    r.key(false);
+    next();
+    check(overdue("askedDeadline") && sent(QStringLiteral("rxant=ANT1")), "a way back the radio did not report is asked for again");
+    r.key(true);
+    next();
+    r.key(false);
+    check(sent(QStringLiteral("rxant=ANT1")) && !sent(QStringLiteral("rxant=RX_A")), "also after another transmission");
+    next();
+    r.model.disconnectFeedback();
+    duplexAnswered(false);
+    check(sent(QStringLiteral("rxant=ANT1")) && stored()[QStringLiteral("antenna")].toString() == QLatin1String("ANT1"),
+          "and after the input is given up, where it stays owed");
+    int asks = 0;
+    while (asks < 20 && overdue("askedDeadline")) { ++asks; }
+    check(asks > 1 && asks < 20 && !stored().isEmpty() && r.model.feedback().text.contains(QLatin1String("ANT1")),
+          "not for ever: then it says so, and it is still owed");
+    next();
+    r.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+    duplexAnswered(true);
+    check(stored()[QStringLiteral("antenna")].toString() == QLatin1String("ANT1"), "the next choice still knows the operator's antenna");
+    streams();
+    r.play(TxLinearityReplay::noise(1.2));
+    antenna(QStringLiteral("ANT1"));
+
+    // The radio confirms late, and the key comes again or goes early.
+    r.key(true);
+    next();
+    r.key(false);
+    check(sent(QStringLiteral("rxant=ANT1")), "a key-off before the input was reported goes back too");
+    next();
+    r.key(true);
+    check(sent(QStringLiteral("rxant=RX_A")) && slice->audioMute(), "and a key-on before the way back was reported");
+    antenna(QStringLiteral("RX_A"));
+    r.key(false);
+    antenna(QStringLiteral("ANT1"));
+
+    // CW waits between characters, a digital mode for the noise.
+    for (const QString& mode : {QStringLiteral("CW"), QStringLiteral("DIGU")}) {
+        r.status(QStringLiteral("slice 0"), {{"mode", mode}});
+        r.key(true);
+        antenna(QStringLiteral("RX_A"));
+        next();
+        r.key(false);
+        check(!sent(QStringLiteral("rxant=")) && slice->audioMute(), qPrintable(mode + QStringLiteral(" does not go back at once")));
+        r.key(true);
+        check(!overdue("restTimer"), "nor when the key comes again");
+        r.key(false);
+        check(overdue("restTimer") && sent(QStringLiteral("rxant=ANT1")) && !slice->audioMute(), "but then it does");
+        antenna(QStringLiteral("ANT1"));
+    }
+    r.status(QStringLiteral("slice 0"), {{"mode", "USB"}});
+
+    // The noise of another place of the panadapter is taken after the next
+    // transmission, not while the operator listens.
+    next();
+    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"center", "14.110000"}});
+    QCoreApplication::sendPostedEvents();
+    check(!sent(QStringLiteral("rxant=")) && !slice->audioMute(), "moving the panadapter interrupts nothing");
+    r.key(true);
+    antenna(QStringLiteral("RX_A"));
+    next();
+    r.key(false);
+    check(!sent(QStringLiteral("rxant=")), "after the next transmission the receiver stays for the noise");
+    r.play(TxLinearityReplay::noise(1.0));
+    check(overdue("restTimer") && sent(QStringLiteral("rxant=ANT1")), "for a second");
+    antenna(QStringLiteral("ANT1"));
+    r.key(true);
+    antenna(QStringLiteral("RX_A"));
+    r.key(false);
+    check(!slice->audioMute(), "and only once");
+    antenna(QStringLiteral("ANT1"));
+    r.status(QStringLiteral("display pan %1").arg(r.pan), {{"center", "14.100000"}});
+    r.key(true);
+    antenna(QStringLiteral("RX_A"));
+    r.key(false);
+    r.play(TxLinearityReplay::noise(1.0));
+    overdue("restTimer");
+    antenna(QStringLiteral("ANT1"));
+
+    // The two-tone test switches first and keys when the input is heard.
+    r.txCommands.clear();
+    QObject page;
+    r.model.setViewVisible(&page, true);
+    const auto click = [&] { next(); return r.model.startTwoToneTest(&page) && sent(QStringLiteral("rxant=RX_A")) && slice->audioMute()
+                                 && r.model.diagnostic().state == State::Running; };
+    check(click(), "the click takes the receiver to the input, with Stop in reach");
+    r.play(TxLinearityReplay::noise(0.3));
+    check(r.txCommands.isEmpty(), "and keys nothing while it is elsewhere");
+    check(overdue("startDeadline") && r.model.diagnostic().state != State::Running && !r.model.diagnostic().reason.isEmpty(), "nor ever without it");
+    antenna(QStringLiteral("RX_A"));
+    r.play(TxLinearityReplay::noise(0.3));
+    antenna(QStringLiteral("ANT1"));
+    for (const char* why : {"Stop", "a hidden view", "another frequency", "a transmission of the operator"}) {
+        check(click(), "clicked again");
+        if (QLatin1String(why) == QLatin1String("Stop")) { r.model.stopTwoToneTest(); }
+        else if (QLatin1String(why) == QLatin1String("a hidden view")) { r.model.setViewVisible(&page, false); }
+        else if (QLatin1String(why) == QLatin1String("another frequency")) { r.status(QStringLiteral("slice 0"), {{"RF_frequency", "14.113"}}); }
+        else { r.key(true); }
+        antenna(QStringLiteral("RX_A"));
+        r.play(TxLinearityReplay::noise(0.3));
+        check(r.txCommands.isEmpty() && r.model.diagnostic().state != State::Running, qPrintable(QStringLiteral("%1 ends the wait without a key").arg(QLatin1String(why))));
+        r.key(false);
+        antenna(QStringLiteral("ANT1"));
+        r.status(QStringLiteral("slice 0"), {{"RF_frequency", "14.112"}});
+        r.model.setViewVisible(&page, true);
+    }
+    check(click(), "clicked again");
+    antenna(QStringLiteral("RX_A"));
+    r.play(TxLinearityReplay::noise(0.3));
+    check(r.txCommands == QStringList{QStringLiteral("transmit tune 1")}, "with samples from the input it keys, once");
+    r.model.stopTwoToneTest();
+    QCoreApplication::sendPostedEvents();
+    check(r.txCommands.last() == QLatin1String("transmit tune 0"), "and Stop unkeys");
+    for (int i = 0; i < 5; ++i) { r.frame(); }
+    antenna(QStringLiteral("ANT1"));
+    check(!slice->audioMute(), "then the band is heard again");
+    r.model.setViewVisible(&page, false);
+    r.txCommands.clear();
+
+    // Another station on this radio: silent, and the receiver stays.
+    next();
+    const auto other = [&](const char* state) {
+        r.status(QStringLiteral("interlock"), {{"tx_client_handle", "0x99"}, {"source", "MIC"}, {"state", state}});
+        QCoreApplication::sendPostedEvents();
+    };
+    other("TRANSMITTING");
+    check(slice->audioMute() && !sent(QStringLiteral("rxant=")), "another station's transmission is not heard in full duplex");
+    other("READY");
+    check(!slice->audioMute(), "and the band is heard after it");
+    r.key(false);
+
+    // The transmit antenna becomes the input, and another one again.
+    r.status(QStringLiteral("slice 0"), {{"tx_ant_list", "ANT1,ANT2,RX_A"}});
+    next();
+    r.status(QStringLiteral("slice 0"), {{"txant", "RX_A"}});
+    QCoreApplication::sendPostedEvents();
+    check(sent(QStringLiteral("rxant=RX_A")) && duplexAnswered(false) && !slice->audioMute(),
+          "transmitting on the input itself needs no full duplex, and is listened to");
+    antenna(QStringLiteral("RX_A"));
+    next();
+    r.status(QStringLiteral("slice 0"), {{"txant", "ANT1"}});
+    QCoreApplication::sendPostedEvents();
+    check(duplexAnswered(true) && slice->audioMute(), "and on another one it does again");
+    r.play(TxLinearityReplay::noise(1.2));
+    check(sent(QStringLiteral("rxant=ANT1")) && !slice->audioMute(), "until its noise is taken");
+    antenna(QStringLiteral("ANT1"));
+
+    slice->setAudioMute(true);
+    r.key(true);
+    antenna(QStringLiteral("RX_A"));
+    r.key(false);
+    check(slice->audioMute(), "a slice the operator muted stays muted");
+    slice->setAudioMute(false);
+    antenna(QStringLiteral("ANT2"));
+    antenna(QStringLiteral("ANT1"));
+    next();
+    r.model.disconnectFeedback();
+    check(duplexAnswered(false) && !sent(QStringLiteral("rxant=")) && stored().isEmpty(), "giving the input up ends full duplex");
+
     // Full duplex that was on already, and audio that was muted already, stay.
     r.radio.setFullDuplex(true);
     slice->setAudioMute(true);
@@ -432,9 +667,55 @@ void anotherInput()
         check(all.contains(QStringLiteral("display pan set %1 rxant=ANT2").arg(next.pan))
                   && all.contains(QStringLiteral("radio set full_duplex_enabled=0")) && !stored().isEmpty(),
               "the next start asks for the operator's receiver back");
+        for (std::size_t i = next.backend->writes.size(); i-- > 0;) {
+            if (next.backend->writes[i].command == QLatin1String("radio set full_duplex_enabled=0")) { next.backend->answer(i); }
+        }
         next.status(QStringLiteral("display pan %1").arg(next.pan), {{"rxant", "ANT2"}});
         QCoreApplication::sendPostedEvents();
         check(stored().isEmpty() && next.txCommands.isEmpty(), "and the radio's report settles it");
+    }
+
+    const auto has = [](const TxLinearityReplay& on, const QString& part) {
+        const QStringList all = on.backend->commands();
+        return std::any_of(all.begin(), all.end(), [&](const QString& c) { return c.contains(part); });
+    };
+    {
+        Shown lost;   // the connection ends during a transmission
+        const auto on = [&](const QString& a) {
+            lost.status(QStringLiteral("display pan %1").arg(lost.pan), {{"ant_list", "ANT1,RX_A"}, {"rxant", a}});
+            QCoreApplication::sendPostedEvents();
+        };
+        on(QStringLiteral("ANT1"));
+        lost.model.chooseFeedbackInput(QStringLiteral("RX_A"));
+        on(QStringLiteral("RX_A"));
+        lost.key(true);
+        lost.dropConnection();
+        check(stored()[QStringLiteral("antenna")].toString() == QLatin1String("ANT1"), "a connection lost on the air leaves the antenna owed");
+        TxLinearitySettings::setOwedReceiver(lost.radio.settingsScope(), {});
+    }
+    for (const QString& left : {QStringLiteral("RX_A"), QStringLiteral("ANT1")}) {
+        // The app starts again after it ended on the air, or between two
+        // transmissions. The radio reports the slice last.
+        Shown late;
+        late.radio.setFullDuplex(true);
+        late.status(QStringLiteral("display pan %1").arg(late.pan), {{"rxant", left}});
+        late.status(QStringLiteral("slice 0"), {{"in_use", "0"}});
+        QCoreApplication::sendPostedEvents();
+        TxLinearitySettings::setOwedReceiver(late.radio.settingsScope(), {{"pan", late.pan}, {"input", "RX_A"}, {"antenna", "ANT1"},
+            {"fullDuplex", true}, {"muted", QJsonArray{}}});
+        TxLinearityModel restarted(late.radio);
+        late.clear();
+        late.status(QStringLiteral("slice 0"), {{"in_use", "1"}, {"client_handle", "0x71"}, {"RF_frequency", "14.112"}, {"mode", "USB"},
+            {"pan", late.pan}, {"tx", "1"}, {"txant", "ANT1"}, {"rxant", "ANT1"}});
+        QCoreApplication::sendPostedEvents();
+        check(has(late, QStringLiteral("full_duplex_enabled=0")) && has(late, QStringLiteral("rxant=ANT1")) == (left == QLatin1String("RX_A"))
+                  && !stored().isEmpty(), "full duplex left on is turned off, and an antenna left on the input comes back");
+        for (std::size_t i = late.backend->writes.size(); i-- > 0;) {
+            if (late.backend->writes[i].command == QLatin1String("radio set full_duplex_enabled=0")) { late.backend->answer(i); }
+        }
+        late.status(QStringLiteral("display pan %1").arg(late.pan), {{"rxant", "ANT1"}});
+        QCoreApplication::sendPostedEvents();
+        check(stored().isEmpty(), "owed until the radio has confirmed it");
     }
 
     // The transmit side: a setting of the slice, never while transmitting.
@@ -1153,7 +1434,7 @@ void geniusPower()
     meters.setAmpHandle(0x42000001u);
     relay(77, 0x43000001u);
     relay(78, 0x42000001u);
-    const auto relayed = [&](int index) { meters.updateValues({index}, {qint16(50 * 128)}); };   // 100 W
+    const auto relayed = [&](int index) { meters.updateValues({quint16(index)}, {qint16(50 * 128)}); };   // 100 W
 
     TgxlConnection tunerLink;
     TunerModel& tuner = r.radio.tunerModel();

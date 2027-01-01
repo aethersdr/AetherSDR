@@ -1,6 +1,7 @@
 #include "ClientGateCurveWidget.h"
 #include "PanelTick.h"
 #include "core/ClientGate.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -19,13 +20,13 @@ namespace {
 constexpr float kBallSmoothAlpha = 0.30f;
 
 inline QColor kBgColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
-inline QColor kGridColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kGridMajorColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kAxisLabelColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.label"); }
-inline QColor kIdentityColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kCurveColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }  // amber — reads as gate/expander
-inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }
-inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }  // -80..0 dB range with matching majors; gate can attenuate much
+inline QColor kGridColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kGridMajorColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kAxisLabelColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "muted", AetherSDR::ThemeManager::instance().color(w, "color.text.label")); }
+inline QColor kIdentityColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kCurveColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.warning")); }  // amber — reads as gate/expander
+inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.warning")); }
+inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }  // -80..0 dB range with matching majors; gate can attenuate much
 // deeper than comp, so the grid needs to show the full -80 floor.
 const float kMajorTicks[] = { 0.0f, -20.0f, -40.0f, -60.0f, -80.0f };
 const float kMinorTicks[] = { -10.0f, -30.0f, -50.0f, -70.0f };
@@ -100,7 +101,9 @@ void ClientGateCurveWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF r = rect();
-    p.fillRect(r, kBgColor(this));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, kBgColor(this));
+    }
     drawGrid(p, r);
     drawHysteresisBand(p, r);
     drawCurve(p, r);
@@ -210,8 +213,12 @@ void ClientGateCurveWidget::drawCurve(QPainter& p, const QRectF& /* r */) const
     QPen curvePen(kCurveColor(this), m_compact ? 1.5 : 2.0);
     curvePen.setJoinStyle(Qt::RoundJoin);
     curvePen.setCapStyle(Qt::RoundCap);
-    p.setPen(curvePen);
-    p.drawPath(path);
+    if (tileglass::active(this)) {
+        tileglass::drawLight(p, path, kCurveColor(this), curvePen.widthF());
+    } else {
+        p.setPen(curvePen);
+        p.drawPath(path);
+    }
 
     // Threshold dot at the knee corner so the user's eye locks on it.
     if (!m_compact) {

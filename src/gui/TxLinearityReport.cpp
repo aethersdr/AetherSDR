@@ -486,7 +486,7 @@ QString TxLinearityReport::html() const
 }
 
 TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
-    : CanonWindow(tr("Linearity report"), parent, Kind::Workspace)
+    : CanonWindow(tr("TX Linearity report"), parent, Kind::Workspace)
 {
     theme::setContainer(this, QStringLiteral("canon/aetherTx"));
     setGeometryKey(QStringLiteral("TxLinearityReportGeometry"));
@@ -509,11 +509,11 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
     auto* col = new QVBoxLayout(bodyWidget());
     col->setContentsMargins(14, 12, 14, 14);
     col->setSpacing(10);
-    col->addWidget(makeCanonHeader(tr("Linearity report")));
+    col->addWidget(makeCanonHeader(tr("TX Linearity report")));
     m_pages = new QStackedWidget(bodyWidget());
     auto* scroll = new QScrollArea(m_pages);
     scroll->setObjectName(QStringLiteral("txLinearityReportScroll"));
-    scroll->setAccessibleName(tr("Linearity report"));
+    scroll->setAccessibleName(tr("TX Linearity report"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -521,7 +521,7 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
     scroll->setWidget(m_view);
     m_text = new QTextBrowser(m_pages);
     m_text->setObjectName(QStringLiteral("txLinearityReportText"));
-    m_text->setAccessibleName(tr("Linearity report"));
+    m_text->setAccessibleName(tr("TX Linearity report"));
     m_text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     m_pages->addWidget(scroll);
     m_pages->addWidget(m_text);

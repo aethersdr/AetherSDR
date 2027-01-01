@@ -46,7 +46,7 @@ other.
 >   sounds as before; an old profile does the same when you load it. The ratio
 >   and makeup it had saved are written to the log.
 
-<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
+<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on) and Final Output, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
@@ -150,10 +150,8 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **AetherVoice** | Makes SSB speech easier to copy through noise at the same peak power. Off by default. See [AetherVoice](#aethervoice-aethertx). |
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
-Below the stages, the **Linearity** tab measures how clean your transmitted
-signal is while you talk. It is not a stage: it has no checkbox or grip, is not
-saved in profiles, and never changes the audio. See
-[TX Linearity Check](./tx-linearity-check.md).
+To measure how clean your transmitted signal is while you talk, open
+**Tools → TX Linearity...**. See [TX Linearity Check](./tx-linearity-check.md).
 
 ### REC / PLAY: the transmit monitor
 
@@ -177,7 +175,7 @@ folder, overwritten every time, so you can inspect it in an audio editor.
 sampler input. It needs a radio that can hear its own transmitter; see
 [TX Linearity Check](./tx-linearity-check.md) for the input.
 
-1. Choose the sampler input on the **Linearity** tab, if you have not yet.
+1. Choose the sampler input in **Tools → TX Linearity...**, if you have not yet.
 2. Turn on **ON AIR** and press **REC**. The button shows **KEY UP** when it is
    ready.
 3. Transmit and talk. **REC** does not key the radio; click it to cancel.
@@ -193,10 +191,10 @@ during playback, to compare what AetherTX sent with what went out. They play
 equally loud. On-air audio passes through a plain receiver without automatic
 gain or noise reduction.
 
-It works in SSB, AM, FM and digital modes, not in CW. Receive audio may be
-muted from **REC** until the recording ends, as on the Linearity tab. Nothing
-plays while you transmit. If a message says the sampler was too strong, reduce
-its level: the distortion you hear is the receiver's.
+It works in SSB, AM, FM and digital modes, not in CW. With a separate sampler
+input, receive audio is muted for about a second when you choose it, and while
+you transmit. Nothing plays while you transmit. If a message says the sampler
+was too strong, reduce its level: the distortion you hear is the receiver's.
 
 The on-air version is also written to `pudu_monitor_on_air.wav`.
 

@@ -1,5 +1,6 @@
 #include "ClientTubeCurveWidget.h"
 #include "core/ClientTube.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -19,11 +20,11 @@ constexpr float kBallSmoothAlpha = 0.30f;
 
 inline QColor kBgColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
 inline QColor kFrameColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kGridColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kAxisColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kCurveColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.dim"); }  // cyan
-inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }
-inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }
+inline QColor kGridColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kAxisColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kCurveColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }  // cyan
+inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.warning")); }
+inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }
 float dbToLin(float db) noexcept
 {
     return std::pow(10.0f, db * 0.05f);
@@ -104,7 +105,9 @@ void ClientTubeCurveWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF r = rect();
-    p.fillRect(r, kBgColor(this));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, kBgColor(this));
+    }
 
     // Grid — a few reference lines at ±0.5, ±1.0.
     p.setPen(QPen(kGridColor(this), 1.0));
@@ -133,8 +136,12 @@ void ClientTubeCurveWidget::paintEvent(QPaintEvent*)
         QPen curvePen(kCurveColor(this), m_compact ? 1.5 : 2.0);
         curvePen.setJoinStyle(Qt::RoundJoin);
         curvePen.setCapStyle(Qt::RoundCap);
-        p.setPen(curvePen);
-        p.drawPath(path);
+        if (tileglass::active(this)) {
+            tileglass::drawLight(p, path, kCurveColor(this), curvePen.widthF());
+        } else {
+            p.setPen(curvePen);
+            p.drawPath(path);
+        }
 
         // Live ball at (input, curveOutput(input)).
         const float x  = std::clamp(m_lastInputLin, -kAxisLimit, kAxisLimit);
@@ -152,6 +159,10 @@ void ClientTubeCurveWidget::paintEvent(QPaintEvent*)
         p.setBrush(kBallCoreColor(this));
         p.drawEllipse(pt, m_compact ? 2.2 : 3.0,
                           m_compact ? 2.2 : 3.0);
+    }
+
+    if (tileglass::active(this)) {
+        return;     // the well has its own edge
     }
 
     // Frame.

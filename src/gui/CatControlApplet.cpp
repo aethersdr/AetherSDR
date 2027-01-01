@@ -32,9 +32,9 @@ namespace {
 // ToggleTribe::Success — same visual result, single source of truth.
 
 const char* kHintBtn =
-    "QPushButton { background: transparent; border: none; color: {{color.text.label}};"
+    "QPushButton { background: transparent; border: none; color: {{color.tile.muted|color.text.label}};"
     " font-size: 10px; font-style: italic; text-align: right; padding: 0; }"
-    "QPushButton:hover { color: {{color.text.secondary}}; }";
+    "QPushButton:hover { color: {{color.tile.keyInk|color.text.secondary}}; }";
 
 const char* kHeaderStyle =
     "QLabel { color: {{color.text.label}}; font-size: 10px; font-weight: bold; }";
@@ -106,7 +106,7 @@ void persistVfo(AppSettings& s, const QString& key, QComboBox* combo, int fallba
 CatControlApplet::CatControlApplet(QWidget* parent) : QWidget(parent)
 {
     theme::setContainer(this, QStringLiteral("applet/cat"));
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     m_rootLayout = new QVBoxLayout(this);
     m_rootLayout->setContentsMargins(0, 0, 0, 0);
@@ -127,7 +127,7 @@ CatControlApplet::CatControlApplet(QWidget* parent) : QWidget(parent)
 
 void CatControlApplet::buildDockedView(QWidget* page)
 {
-    page->setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(page, "QWidget { background: transparent; }");
     auto* root = new QVBoxLayout(page);
     root->setContentsMargins(4, 4, 4, 4);
     root->setSpacing(6);
@@ -194,7 +194,7 @@ void CatControlApplet::setFloating(bool on)
         // Build the floating page on first use
         if (!m_floatingPage) {
             m_floatingPage = new QWidget(this);
-            m_floatingPage->setStyleSheet("QWidget { background: transparent; }");
+            ThemeManager::instance().applyStyleSheet(m_floatingPage, "QWidget { background: transparent; }");
             auto* floatingRoot = new QVBoxLayout(m_floatingPage);
             floatingRoot->setContentsMargins(4, 4, 4, 4);
             floatingRoot->setSpacing(4);
@@ -241,10 +241,10 @@ void CatControlApplet::setFloating(bool on)
             auto* scroll = new QScrollArea;
             scroll->setWidgetResizable(true);
             scroll->setFrameShape(QFrame::NoFrame);
-            scroll->setStyleSheet("QScrollArea { background: transparent; }");
+            ThemeManager::instance().applyStyleSheet(scroll, "QScrollArea { background: transparent; }");
 
             auto* rowContainer = new QWidget;
-            rowContainer->setStyleSheet("QWidget { background: transparent; }");
+            ThemeManager::instance().applyStyleSheet(rowContainer, "QWidget { background: transparent; }");
             m_grid = new QGridLayout(rowContainer);
             m_grid->setContentsMargins(0, 0, 0, 0);
             m_grid->setSpacing(3);

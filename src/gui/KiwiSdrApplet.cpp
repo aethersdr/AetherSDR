@@ -19,7 +19,7 @@ namespace {
 
 QString listStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral(
             "QListWidget { background: transparent; border: none; "
             "color: {{color.text.primary}}; font-size: 10px; }"
@@ -28,7 +28,7 @@ QString listStyle()
 
 QString emptyStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral(
             "QLabel { color: {{color.text.label}}; font-size: 10px; "
             "padding: 4px 2px; }"));
@@ -36,13 +36,13 @@ QString emptyStyle()
 
 QString labelStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral("QLabel { color: {{color.text.label}}; font-size: 10px; }"));
 }
 
 QString primaryLabelStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral(
             "QLabel { color: {{color.text.primary}}; font-size: 10px; "
             "font-weight: bold; }"));
@@ -50,7 +50,7 @@ QString primaryLabelStyle()
 
 QString receiverRowStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral(
             "QWidget#kiwiReceiverRow { background: {{color.background.0}}; "
             "border: 1px solid {{color.background.1}}; border-radius: 3px; }"));
@@ -77,7 +77,7 @@ QString stateToken(KiwiSdrClient::State state)
 
 QString statusStyle(KiwiSdrClient::State state)
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral("QLabel { color: {{%1}}; font-size: 10px; font-weight: bold; }")
             .arg(stateToken(state)));
 }
@@ -107,7 +107,7 @@ QString stateText(KiwiSdrClient::State state)
 
 QString detailStyle()
 {
-    return ThemeManager::instance().resolve(
+    return (
         QStringLiteral("QLabel { color: {{color.text.label}}; font-size: 9px; }"));
 }
 
@@ -121,7 +121,7 @@ QString sliceBadgeStyle(int colorIdx, bool assigned)
             .arg(color);
     }
     return QStringLiteral(
-        "QLabel { background: #2a2a2a; color: %1; border: 1px solid %1; "
+        "QLabel { background: {{color.tile.field|#2a2a2a}}; color: %1; border: 1px solid %1; "
         "border-radius: 3px; font-weight: bold; font-size: 9px; padding: 0; }")
         .arg(color);
 }
@@ -164,7 +164,7 @@ KiwiSdrApplet::KiwiSdrApplet(QWidget* parent)
 
     m_emptyLabel = new QLabel(tr("No KiwiSDR RX antennas configured"), this);
     m_emptyLabel->setAccessibleName(tr("KiwiSDR receiver status"));
-    m_emptyLabel->setStyleSheet(emptyStyle());
+    ThemeManager::instance().applyStyleSheet(m_emptyLabel, emptyStyle());
     m_emptyLabel->setWordWrap(true);
     root->addWidget(m_emptyLabel);
 
@@ -178,7 +178,7 @@ KiwiSdrApplet::KiwiSdrApplet(QWidget* parent)
     m_receiverList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_receiverList->setMinimumHeight(48);
     m_receiverList->setMaximumHeight(176);
-    m_receiverList->setStyleSheet(listStyle());
+    ThemeManager::instance().applyStyleSheet(m_receiverList, listStyle());
     root->addWidget(m_receiverList);
 
     rebuildReceiverList();
@@ -236,7 +236,7 @@ QWidget* KiwiSdrApplet::buildReceiverRow(const KiwiSdrReceiverStatus& receiver)
 {
     auto* row = new QWidget(m_receiverList);
     row->setObjectName(QStringLiteral("kiwiReceiverRow"));
-    row->setStyleSheet(receiverRowStyle());
+    ThemeManager::instance().applyStyleSheet(row, receiverRowStyle());
     row->setAccessibleName(receiverAccessibleText(receiver));
 
     auto* layout = new QVBoxLayout(row);
@@ -251,7 +251,7 @@ QWidget* KiwiSdrApplet::buildReceiverRow(const KiwiSdrReceiverStatus& receiver)
     name->setTextFormat(Qt::PlainText);
     name->setAccessibleName(tr("KiwiSDR receiver name"));
     name->setAccessibleDescription(receiver.name);
-    name->setStyleSheet(primaryLabelStyle());
+    ThemeManager::instance().applyStyleSheet(name, primaryLabelStyle());
     name->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     topRow->addWidget(name, 1);
 
@@ -274,7 +274,7 @@ QWidget* KiwiSdrApplet::buildReceiverRow(const KiwiSdrReceiverStatus& receiver)
     status->setTextFormat(Qt::PlainText);
     status->setAccessibleName(tr("KiwiSDR receiver state"));
     status->setAccessibleDescription(receiverAccessibleText(receiver));
-    status->setStyleSheet(statusStyle(receiver.state));
+    ThemeManager::instance().applyStyleSheet(status, statusStyle(receiver.state));
     status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     topRow->addWidget(status, 0, Qt::AlignRight);
     layout->addLayout(topRow);
@@ -295,7 +295,7 @@ QWidget* KiwiSdrApplet::buildReceiverRow(const KiwiSdrReceiverStatus& receiver)
         detailLabel->setTextFormat(Qt::PlainText);
         detailLabel->setAccessibleName(tr("KiwiSDR receiver details"));
         detailLabel->setAccessibleDescription(detail);
-        detailLabel->setStyleSheet(detailStyle());
+        ThemeManager::instance().applyStyleSheet(detailLabel, detailStyle());
         detailLabel->setWordWrap(true);
         layout->addWidget(detailLabel);
     }
@@ -314,7 +314,7 @@ QWidget* KiwiSdrApplet::buildSliceAssignmentRow(SliceModel* slice, QWidget* pare
     if (!slice) {
         auto* label = new QLabel(tr("Not assigned"), row);
         label->setTextFormat(Qt::PlainText);
-        label->setStyleSheet(labelStyle());
+        ThemeManager::instance().applyStyleSheet(label, labelStyle());
         layout->addWidget(label, 1);
         return row;
     }
@@ -326,12 +326,12 @@ QWidget* KiwiSdrApplet::buildSliceAssignmentRow(SliceModel* slice, QWidget* pare
     badge->setText(SliceLabel::unicodeForm(slice->sliceId(), slice->letter()));
     const int colorIdx = SliceLabel::displayColorIndex(slice->sliceId(),
                                                        slice->letter());
-    badge->setStyleSheet(sliceBadgeStyle(colorIdx, true));
+    ThemeManager::instance().applyStyleSheet(badge, sliceBadgeStyle(colorIdx, true));
     layout->addWidget(badge, 0, Qt::AlignVCenter);
 
     auto* text = new QLabel(sliceText(slice), row);
     text->setTextFormat(Qt::PlainText);
-    text->setStyleSheet(labelStyle());
+    ThemeManager::instance().applyStyleSheet(text, labelStyle());
     text->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     text->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     layout->addWidget(text, 1);

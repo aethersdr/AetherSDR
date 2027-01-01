@@ -1,6 +1,7 @@
 #include "FilterPassbandWidget.h"
 #include "FilterPassbandMath.h"
 #include "MacCursorCompat.h"
+#include "TileGlass.h"
 
 #include <QPainterPath>
 #include <QFontMetrics>
@@ -60,11 +61,15 @@ void FilterPassbandWidget::paintEvent(QPaintEvent*)
     const int h = height();
 
     // Background
-    p.fillRect(rect(), QColor(0x0a, 0x0a, 0x18));
+    const bool glass = AetherSDR::tileglass::drawWell(p, this, rect());
+    if (!glass) {
+        p.fillRect(rect(), QColor(0x0a, 0x0a, 0x18));
 
-    // Border
-    p.setPen(QColor(0x20, 0x30, 0x40));
-    p.drawRect(0, 0, w - 1, h - 1);
+        // Border
+        p.setPen(QColor(0x20, 0x30, 0x40));
+        p.drawRect(0, 0, w - 1, h - 1);
+    }
+    const QColor trace = AetherSDR::tileglass::color(this, "accent", QColor(0x00, 0xb4, 0xd8));
 
     // ── Static trapezoid shape ──────────────────────────────────────────
     // Fixed geometry — shape doesn't change with filter width
@@ -76,13 +81,25 @@ void FilterPassbandWidget::paintEvent(QPaintEvent*)
     constexpr int SKIRT = 16;
 
     // Filter shape: left skirt, flat top, right skirt (no bottom, no fill)
-    p.setPen(QPen(controlColor(QColor(0x00, 0xb4, 0xd8)), 1.5));
+    if (glass && isEnabled()) {
+        QPainterPath shape;
+        shape.moveTo(loX, botY);
+        shape.lineTo(loX + SKIRT, topY);
+        shape.lineTo(hiX - SKIRT, topY);
+        shape.lineTo(hiX, botY);
+        QLinearGradient light(0, topY, 0, botY);
+        light.setColorAt(0.0, AetherSDR::tileglass::faded(trace, 0.28));
+        light.setColorAt(1.0, AetherSDR::tileglass::faded(trace, 0.02));
+        p.fillPath(shape, light);
+        AetherSDR::tileglass::drawLight(p, shape, trace, 1.5);
+    }
+    p.setPen(QPen(controlColor(trace), 1.5));
     p.drawLine(loX, botY, loX + SKIRT, topY);          // left skirt
     p.drawLine(loX + SKIRT, topY, hiX - SKIRT, topY);  // flat top
     p.drawLine(hiX - SKIRT, topY, hiX, botY);           // right skirt
 
     // Dashed vertical lines at filter edges (8px inside the skirt vertices)
-    p.setPen(QPen(controlColor(QColor(0x00, 0xb4, 0xd8, 120)), 1, Qt::DashLine));
+    p.setPen(QPen(controlColor(AetherSDR::tileglass::faded(trace, 120 / 255.0)), 1, Qt::DashLine));
     p.drawLine(loX + SKIRT + 8, 2, loX + SKIRT + 8, h - 2);
     p.drawLine(hiX - SKIRT - 8, 2, hiX - SKIRT - 8, h - 2);
 
@@ -96,7 +113,7 @@ void FilterPassbandWidget::paintEvent(QPaintEvent*)
     int bw = std::abs(m_hi - m_lo);
     QString bwText = bw >= 1000 ? QString("%1.%2K").arg(bw / 1000).arg((bw % 1000) / 100)
                                 : QString::number(bw);
-    p.setPen(controlColor(QColor(0xc8, 0xd8, 0xe8)));
+    p.setPen(controlColor(AetherSDR::tileglass::color(this, "ink", QColor(0xc8, 0xd8, 0xe8))));
     p.drawText((loX + hiX) / 2 - fm.horizontalAdvance(bwText) / 2, botY + 12, bwText);
 
     // Passband center offset (distance from carrier to filter center, below top line)
@@ -109,12 +126,12 @@ void FilterPassbandWidget::paintEvent(QPaintEvent*)
                               .arg(std::abs(center) / 1000)
                               .arg((std::abs(center) % 1000) / 100)
         : QString::number(center);
-    p.setPen(controlColor(QColor(0x90, 0xa0, 0xb0)));
+    p.setPen(controlColor(AetherSDR::tileglass::color(this, "muted", QColor(0x90, 0xa0, 0xb0))));
     p.drawText((loX + hiX) / 2 - fm.horizontalAdvance(centerText) / 2, topY + 12, centerText);
 
     // Lo label (centered on left slant bottom point)
     QString loText = QString::number(m_lo);
-    p.setPen(controlColor(QColor(0x80, 0x90, 0xa0)));
+    p.setPen(controlColor(AetherSDR::tileglass::color(this, "muted", QColor(0x80, 0x90, 0xa0))));
     p.drawText(loX - fm.horizontalAdvance(loText) / 2, botY + 12, loText);
 
     // Hi label (centered on right slant bottom point)

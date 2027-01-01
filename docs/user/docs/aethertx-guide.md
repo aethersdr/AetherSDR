@@ -19,7 +19,7 @@ Transmit processing solves four separate problems:
 | The room is noisy | [RN2](./aethertx-tube.md#rn2-noise-reduction) |
 | Your voice sounds boomy, thin or uneven | [EQ](./aethertx-eq.md), one of the [compressors](./aethertx-compression.md) |
 | You are hard to copy in noise | [AetherVoice](./aethertx-aethervoice.md) |
-| Peaks that are too high, or a signal that is too wide | [Final Output](./aethertx-final-output.md), [Linearity](./aethertx-linearity.md) |
+| Peaks that are too high, or a signal that is too wide | [Final Output](./aethertx-final-output.md), [TX Linearity](./aethertx-linearity.md) |
 
 [Tube](./aethertx-tube.md), [Exciter](./aethertx-exciter.md) and [Reverb](./aethertx-reverb.md) are for character. They are there because a voice you enjoy is part of the hobby.
 
@@ -49,7 +49,7 @@ To close the window, click **✕**, or press **Esc**. Your settings are saved as
 
 ## Find your way around
 
-<picture><source srcset="/img/aethertx/start-tour.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/start-tour.webp" width="720" alt="The pointer clicks each name in the left column in turn: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice, Final Output and Linearity. The right side shows that stage&#x27;s page each time." /></picture>
+<picture><source srcset="/img/aethertx/start-tour.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/start-tour.webp" width="720" alt="The pointer clicks each name in the left column in turn: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice and Final Output. The right side shows that stage&#x27;s page each time." /></picture>
 
 *Click a name to open its page. **Pause** under a moving picture stops it.*
 
@@ -59,7 +59,7 @@ The column on the left is the path your voice takes, top to bottom.
 - **Tick the box** beside it to switch the stage on.
 - **Drag the dots** on the left to change the order.
 
-A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio, with one exception: **Two-tone test** on the [**Linearity**](./aethertx-linearity.md) page keys it for you, for up to 10 seconds.
+A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio.
 
 At the foot of the column:
 
@@ -125,7 +125,7 @@ Louder nearly always sounds better, so compare at the same loudness, or you will
 9. [Reverb](./aethertx-reverb.md)
 10. [AetherVoice](./aethertx-aethervoice.md)
 11. [Final Output and Quindar Tones](./aethertx-final-output.md)
-12. [Linearity](./aethertx-linearity.md)
+12. [TX Linearity](./aethertx-linearity.md)
 13. [Profiles](./aethertx-profiles.md)
 
 ## Troubleshooting

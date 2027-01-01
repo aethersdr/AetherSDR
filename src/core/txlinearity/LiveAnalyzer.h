@@ -28,6 +28,9 @@ struct LiveConfig {
     // Anything else that makes earlier figures incomparable (band, antenna,
     // power). A change starts a new measurement.
     std::string conditions;
+    // What the samples between transmissions come from. While it stays, their
+    // noise also serves a new measurement.
+    std::string input;
 
     bool operator==(const LiveConfig&) const = default;
 };
@@ -103,6 +106,7 @@ private:
     std::deque<std::vector<std::complex<float>>> m_history;
     std::size_t m_historySamples = 0;
 
+    std::vector<std::complex<float>> m_noise;   // what m_unkeyed is made from
     Baseline m_unkeyed;
     Baseline m_pauses;
     std::deque<std::vector<double>> m_pausePending;

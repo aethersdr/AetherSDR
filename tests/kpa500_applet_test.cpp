@@ -287,7 +287,10 @@ public:
         state.powerOn = true; state.operate = true;
         widget.applyStatus(state);
         QTest::qWait(10);
+        // Lit keys are gradients on AetherSDR 2027; the fill is compared on the flat theme.
         auto& theme = ThemeManager::instance();
+        check(theme.setActiveTheme("AetherSDR 2026"), "The flat theme loads");
+        QTest::qWait(10);
         const auto buttonFill = [](QPushButton* button) {
             const QPixmap pixmap = button->grab();
             const int inset = qRound(6 * pixmap.devicePixelRatio());

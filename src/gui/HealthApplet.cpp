@@ -1,4 +1,5 @@
 #include "HealthApplet.h"
+#include "TileGlass.h"
 
 #include "core/ThemeManager.h"
 #include "models/MeterModel.h"
@@ -171,9 +172,11 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
 
         const QRectF r = rect().adjusted(1, 1, -1, -1);
-        p.setPen(QPen(themeColor(QStringLiteral("color.border.strong")), 1));
-        p.setBrush(themeColor(QStringLiteral("color.background.0")));
-        p.drawRoundedRect(r, 5, 5);
+        if (!tileglass::drawWell(p, this, r)) {
+            p.setPen(QPen(themeColor(QStringLiteral("color.border.strong")), 1));
+            p.setBrush(themeColor(QStringLiteral("color.background.0")));
+            p.drawRoundedRect(r, 5, 5);
+        }
 
         const QRectF area = r.adjusted(5, 5, -5, -5);
         const QRectF swrLane = laneRect(area, 0);
@@ -197,7 +200,7 @@ protected:
         drawTrace(p, returnLossLane, GraphMetric::ReturnLoss,
                   themeColor(QStringLiteral("color.accent.warning")));
         drawTrace(p, powerLane, GraphMetric::Power,
-                  themeColor(QStringLiteral("color.accent")));
+                  tileglass::color(this, "accent", themeColor(QStringLiteral("color.accent"))));
     }
 
 private:

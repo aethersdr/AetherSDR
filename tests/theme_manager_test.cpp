@@ -759,14 +759,14 @@ int main(int argc, char** argv)
     }
 
     // ── {{token|fallback}} and the Clear Obsidian glass ──
-    // RX and TX share the glass keys in 2027 and Default Light. Applets
-    // outside the window scopes and flat themes keep their own colors.
+    // RX and TX share the glass keys in 2027 and Default Light, and the applets have
+    // them in 2027. A widget outside those scopes and flat themes keep their own colors.
     {
         const QString sheet = QStringLiteral("{{color.canon.key|color.canon.nested}}");
         EXPECT_EQ(ThemeManager::extractReferencedTokens(sheet),
                   QStringList({"color.canon.key", "color.canon.nested"}));
         QWidget outside;
-        AetherSDR::theme::setContainer(&outside, QStringLiteral("applet/rx"));
+        AetherSDR::theme::setContainer(&outside, QStringLiteral("spectrum/pan"));
         QWidget window;
         AetherSDR::theme::setContainer(&window, QStringLiteral("canon/aetherTx"));
         QWidget rxWindow;
@@ -808,7 +808,8 @@ int main(int argc, char** argv)
                 continue;
             }
             if (theme == QLatin1String("AetherSDR 2027")) {
-                for (const QString& scope : {QStringLiteral("dialog/panLayout"), QStringLiteral("canon/radioSetup")}) {
+                for (const QString& scope : {QStringLiteral("dialog/panLayout"), QStringLiteral("canon/radioSetup"),
+                                             QStringLiteral("applet/tx")}) {
                     QWidget dialog;
                     AetherSDR::theme::setContainer(&dialog, scope);
                     QWidget child(&dialog);

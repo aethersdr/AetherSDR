@@ -22,6 +22,7 @@
 // internal and the two-badges-at-once symptom is precisely a case where each
 // gauge's own state reads correct in isolation.
 
+#include "TestSettingsProfile.h"
 #include "DragValuePopup.h"
 #include "HGauge.h"
 
@@ -141,6 +142,7 @@ HGauge* addGauge(QWidget* host, const char* label)
 
 int main(int argc, char** argv)
 {
+    const TestSettingsProfile profile(QStringLiteral("hgauge-hover-popup-test"));
     QApplication app(argc, argv);
 
     // Two gauges stacked like TxApplet's RF Pwr / SWR pair.

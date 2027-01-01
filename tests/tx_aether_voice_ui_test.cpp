@@ -546,7 +546,7 @@ void TxAetherVoiceUiTest::theModesMoveTheLowEdge()
             <= w.amount->mapTo(&w.strip, QPoint()).y());
 }
 
-// The stages, one more to come, and the footer stand one below the other
+// The stages and the footer stand one below the other
 // inside the column, each tall enough for its text. With the audio path notice
 // over the page, and with stages that the radio runs, there is less room.
 void TxAetherVoiceUiTest::everyRowFitsTheSmallestWindow()
@@ -588,12 +588,6 @@ void TxAetherVoiceUiTest::everyRowFitsTheSmallestWindow()
     w.strip.resize(w.strip.minimumSize());
     QCOMPARE(w.strip.size(), QSize(600, 400));
     QCOMPARE(overlaps(), QString());
-    const int before = bar->findChild<QPushButton*>(QStringLiteral("aetherTxTabTube"))->height();
-    bar->addStage(99, QStringLiteral("Linearity"), false);
-    bar->refreshFromHost();
-    QCOMPARE(overlaps(), QString());
-    // Its room was kept, so nothing else moves when it comes.
-    QCOMPARE(bar->findChild<QPushButton*>(QStringLiteral("aetherTxTabTube"))->height(), before);
     w.strip.setAudioPathNotice(QStringLiteral("PC Audio is off. A radio mic bypasses AetherTX; "
                                               "use a computer mic."), true);
     QCOMPARE(overlaps(), QString());

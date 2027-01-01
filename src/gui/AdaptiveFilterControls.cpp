@@ -1,3 +1,4 @@
+#include "core/ThemeManager.h"
 #include "AdaptiveFilterControls.h"
 
 #include "ComboStyle.h"
@@ -44,7 +45,7 @@ AdaptiveFilterControls::AdaptiveFilterControls(int sections, bool withHeader,
         sep->setFrameShape(QFrame::HLine);
         sep->setFrameShadow(QFrame::Plain);
         sep->setFixedHeight(1);
-        sep->setStyleSheet("QFrame { border: none; background: #304050; max-height: 1px; }");
+        ThemeManager::instance().applyStyleSheet(sep, "QFrame { border: none; background: {{color.tile.field|#304050}}; max-height: 1px; }");
         sep->setAttribute(Qt::WA_TransparentForMouseEvents);
         av->addWidget(sep);
     }
@@ -77,7 +78,7 @@ AdaptiveFilterControls::AdaptiveFilterControls(int sections, bool withHeader,
     if (sections & SecCheckbox) {
         m_chk = new QCheckBox(tr("Adaptive RX filter"));
         m_chk->setCursor(Qt::PointingHandCursor);
-        m_chk->setStyleSheet(QStringLiteral(
+        ThemeManager::instance().applyStyleSheet(m_chk, QStringLiteral(
             "QCheckBox { background: transparent; color: #c8d8e8; font-size: %1px; spacing: 5px; }"
             "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 2px; "
             "border: 1px solid #304050; background: #1a2a3a; }"
@@ -96,10 +97,10 @@ AdaptiveFilterControls::AdaptiveFilterControls(int sections, bool withHeader,
 
     const auto makeOptLabel = [fpx](const QString& text) {
         auto* lbl = new QLabel(text);
-        lbl->setStyleSheet(QStringLiteral(
+        ThemeManager::instance().applyStyleSheet(lbl, QStringLiteral(
             "QLabel { background: transparent; border: none; "
-            "color: #c8d8e8; font-size: %1px; } "
-            "QLabel:disabled { color: #5e6e7c; }").arg(fpx));
+            "color: {{color.tile.ink|#c8d8e8}}; font-size: %1px; } "
+            "QLabel:disabled { color: {{color.tile.off|#5e6e7c}}; }").arg(fpx));
         return lbl;
     };
 
