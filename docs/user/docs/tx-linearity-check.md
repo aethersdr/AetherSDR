@@ -14,7 +14,7 @@ applies_to: ["FlexRadio"]
 
 A transmitter or amplifier that is driven too hard spreads your signal onto the channels beside it. The linearity check shows that while you transmit: how wide your signal is, and how much of it lands outside your transmit filter.
 
-Open it from **Tools → Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
+Open it from **Tools → TX Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **TX Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
 
 The picture has two views:
 
@@ -29,7 +29,7 @@ The other controls in the window:
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
-For a first look with moving pictures, see [Linearity](./aethertx-linearity.md).
+For a first look with moving pictures, see [TX Linearity](./aethertx-linearity.md).
 
 ## Requirements
 
@@ -44,7 +44,7 @@ The check looks at the band around your transmission, through a receiver in the 
 
 ### Set up feedback from the radio
 
-Two lists at the bottom of the **Linearity** window say how your signal travels:
+Two lists at the bottom of the **TX Linearity** window say how your signal travels:
 
 - **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing.
 - **Sampler input** is the port the sample of your signal comes back on.
@@ -59,7 +59,9 @@ For an amplifier with its sample connected to the radio, that is for example **A
 
 On a FlexRadio on your own network, opening the window starts with your transmit antenna by itself. Over SmartLink, choose an input first.
 
-When you choose another port than your transmit antenna, the panadapter of your transmit slice listens there instead of on your antenna. The check turns on the radio's full duplex (**FDX**) and mutes your receive audio, so you don't hear yourself. A receiver you unmute or add in the meantime is muted too. Audio that goes to other programs over DAX or TCI is not muted. You receive nothing off the air during that time. Your antenna, FDX and audio go back to what they were when you choose something else, close the window and the applet, or disconnect. Go back to your own antenna before you change bands, because the radio remembers the antenna for each band.
+When you choose another port than your transmit antenna, the radio's full duplex (**FDX**) turns on and the panadapter of your transmit slice listens to that port for about a second, to measure its noise. After that you hear the band on your own antenna as usual. Each time you transmit, the panadapter switches to the port and your receive audio is muted, so you don't hear yourself. When you stop, your antenna and audio come back: at once in voice, after half a second in CW and after about a second in digital modes. After the panadapter has moved to another part of the band, or to another band, the first transmission takes about a second longer to come back, because the noise is measured again. Audio that goes to other programs over DAX or TCI is not muted: while your receiver is on the port, they hear the port. FDX goes back to what it was when you choose something else, close both the window and the applet, or disconnect.
+
+The switch takes a moment, so the first instant of each transmission is not measured or recorded. The two-tone test switches first and transmits when the port is heard. If nothing arrives within two seconds, it does not transmit.
 
 The check uses one free DAX IQ channel while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to the check's own channel but nothing streams from it, for example after an earlier session, the check clears that setting by itself.
 
@@ -134,7 +136,7 @@ The live view gives no pass or fail. The ARRL limits are for two steady tones, a
 
 The report shows both runs with their settings, what changed from A to B, both spectra on top of each other, the two-tone products against their limits, and every figure in columns. **Text** shows the same as text, and **Copy** copies it.
 
-Pressing the other run's button also finishes a run. So do closing the Linearity window and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
+Pressing the other run's button also finishes a run. So do closing the TX Linearity window and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
 
 Talk for about the same time, and say the same words, in both runs. Average power includes the pauses between words.
 

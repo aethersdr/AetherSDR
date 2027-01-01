@@ -151,7 +151,7 @@ with no threshold to set. To tame sibilance, use a gentle EQ cut around
 | **Final Output** | Final limiter (**LIM**), DC block, test tone, Quindar tones, output meters with **HOLD**, and a waveform scope. |
 
 To measure how clean your transmitted signal is while you talk, open
-**Tools → Linearity...**. See [TX Linearity Check](./tx-linearity-check.md).
+**Tools → TX Linearity...**. See [TX Linearity Check](./tx-linearity-check.md).
 
 ### REC / PLAY: the transmit monitor
 
@@ -175,7 +175,7 @@ folder, overwritten every time, so you can inspect it in an audio editor.
 sampler input. It needs a radio that can hear its own transmitter; see
 [TX Linearity Check](./tx-linearity-check.md) for the input.
 
-1. Choose the sampler input in **Tools → Linearity...**, if you have not yet.
+1. Choose the sampler input in **Tools → TX Linearity...**, if you have not yet.
 2. Turn on **ON AIR** and press **REC**. The button shows **KEY UP** when it is
    ready.
 3. Transmit and talk. **REC** does not key the radio; click it to cancel.
@@ -191,10 +191,10 @@ during playback, to compare what AetherTX sent with what went out. They play
 equally loud. On-air audio passes through a plain receiver without automatic
 gain or noise reduction.
 
-It works in SSB, AM, FM and digital modes, not in CW. Receive audio may be
-muted from **REC** until the recording ends, as in the Linearity window. Nothing
-plays while you transmit. If a message says the sampler was too strong, reduce
-its level: the distortion you hear is the receiver's.
+It works in SSB, AM, FM and digital modes, not in CW. With a separate sampler
+input, receive audio is muted for about a second when you choose it, and while
+you transmit. Nothing plays while you transmit. If a message says the sampler
+was too strong, reduce its level: the distortion you hear is the receiver's.
 
 The on-air version is also written to `pudu_monitor_on_air.wav`.
 

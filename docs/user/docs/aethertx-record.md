@@ -32,12 +32,12 @@ It needs a FlexRadio with a **sampler input**: a receive port that gets a small,
 
 ### Set up the sampler input
 
-<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="620" alt="In the Linearity window the pointer opens the Sampler input list at the bottom right and picks RX_A. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
+<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="620" alt="In the TX Linearity window the pointer opens the Sampler input list at the bottom right and picks RX_A. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
 
-*Tools → Linearity... → Sampler input → RX_A.*
+*Tools → TX Linearity... → Sampler input → RX_A.*
 
 1. Connect the **sample output** of your amplifier, or a directional coupler or RF sampler in your antenna line, to a receive-only port of the radio, such as **RX A**. Check the [safe levels](./tx-linearity-check.md#set-up-feedback-from-the-radio) first.
-2. In the menu bar, click **Tools**, then **Linearity...**.
+2. In the menu bar, click **Tools**, then **TX Linearity...**.
 3. Under **Sampler input**, choose that port: **RX_A**.
 4. With a dummy load connected, or on a clear frequency, key the radio once and talk. This transmits. When you see your signal between the two walls, the sampler works.
 
@@ -49,7 +49,7 @@ Never connect a transmitter or an amplifier directly to a receive port. Only a s
 
 No sampler? On some radios you can choose your transmit antenna, such as **ANT1**, and hear the radio's own output without a cable. Many radios deliver only silence that way while they transmit.
 
-While the Linearity window is open with **RX_A** chosen, your receiver listens to the sampler and is muted. To hear the band again, close the **Linearity** window, and the **LIN** applet if it is open.
+With **RX_A** chosen, you still hear the band on your own antenna. Only while you transmit does your receiver switch to the sampler, muted. The switch takes a moment, so the very start of a transmission is missing from the recording.
 
 ### Record
 
@@ -68,7 +68,7 @@ Use a dummy load, or a clear frequency, and identify.
 3. Press your PTT and talk. **REC** never keys the radio for you.
 4. Release PTT. The recording plays by itself.
 
-Now turn **ON AIR** off and on while it plays. You switch between the voice AetherTX sent and the same words as they went out, at the same loudness. A small difference is normal: the transmit filter takes the edges off. Roughness that is only in the **ON AIR** version comes from the radio or the amplifier. The [Linearity](./aethertx-linearity.md) window shows how much.
+Now turn **ON AIR** off and on while it plays. You switch between the voice AetherTX sent and the same words as they went out, at the same loudness. A small difference is normal: the transmit filter takes the edges off. Roughness that is only in the **ON AIR** version comes from the radio or the amplifier. The [TX Linearity](./aethertx-linearity.md) window shows how much.
 
 ## Troubleshooting
 
@@ -76,7 +76,7 @@ Now turn **ON AIR** off and on while it plays. You switch between the voice Aeth
 
 This radio cannot hear its own transmitter. Record without it.
 
-### It says "Choose a sampler input in Tools, Linearity"
+### It says "Choose a sampler input in Tools, TX Linearity"
 
 Do that first. See [Set up the sampler input](#set-up-the-sampler-input).
 
@@ -86,7 +86,7 @@ The sampler input hears nothing. Check the cable, and that **Sampler input** nam
 
 ### REC stays on WAIT
 
-The sampler input is still being set up. Click **REC** to cancel, check **Sampler input** in **Tools → Linearity...**, and try again.
+The sampler input is still being set up. Click **REC** to cancel, check **Sampler input** in **Tools → TX Linearity...**, and try again.
 
 ### PLAY is dimmed
 

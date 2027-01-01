@@ -7941,7 +7941,7 @@ void MainWindow::wireMeters()
         AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
     connect(m_titleBar, &TitleBar::blinkEnabledChanged, ampLight,
             &ContainerStatusLight::setBlinkEnabled);
-    // Gear in the Linearity applet's title bar: the controls are in its window.
+    // Gear in the TX Linearity applet's title bar: the controls are in its window.
     connect(m_appletPanel->txLinearitySettingsButton(), &QPushButton::clicked,
             this, &MainWindow::showTxLinearityWindow);
     // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….

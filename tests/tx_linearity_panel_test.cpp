@@ -118,7 +118,7 @@ int main(int argc, char** argv)
     };
     check(reports().size() == 1, "one press opens the report");
     check(qobject_cast<CanonWindow*>(static_cast<QWidget*>(reports().first()))
-              && find<QLabel>(*reports().first(), "canonHeaderTitle")->text() == QLatin1String("Linearity report"),
+              && find<QLabel>(*reports().first(), "canonHeaderTitle")->text() == QLatin1String("TX Linearity report"),
           "in the same window as AetherTX");
     auto* text = find<QTextBrowser>(*reports().first(), "txLinearityReportText");
     for (const char* line : {"Voice", "Spill below your filter", "Spill above your filter", "Occupied bandwidth",

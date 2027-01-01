@@ -36,6 +36,14 @@ constexpr double kToneHighHz = 1900.0;
 constexpr double kCwHalfWidthHz = 300.0;
 constexpr double kFmAudioHz = 3000.0;
 constexpr int kCountdownMs = 100;
+constexpr double kNoiseSec = 1.0;             // the live picture needs the last 0.8 s of it
+constexpr int kNoiseDeadlineMs = 3000;
+constexpr qint64 kSwitchMs = 60;            // samples from before it may still arrive
+constexpr qint64 kSwitchWanMs = 200;
+constexpr int kCwRestMs = 500;
+constexpr int kStartMs = 2000;               // for a test to wait for the input before it keys
+constexpr int kAskMs = 1500;                 // for the radio to report an antenna
+constexpr int kAskTries = 4;
 const QString kTwoTone = QStringLiteral("two_tone");
 const QString kPgxl = QStringLiteral("pgxl");
 constexpr double kPgxlWatts = 2000.0;
@@ -262,21 +270,56 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     connect(&tx, &TransmitModel::tunePowerChanged, this, &TxLinearityModel::updateDiagnostic);
     connect(&m_radio, &RadioModel::radioTransmittingChanged, this, [this] {
         updateKeyed();
+        placeReceiver();
         // Both wait for the end of a transmission.
         if (m_borrowed && !m_target && m_awaitedInput.isEmpty()) {
             returnReceiver();
         }
         startFeedbackByItself();
     });
+    // Ahead of the RF where possible: a local key-on, and the radio's own notice
+    // of a key at its jacks.
+    connect(&m_radio, &RadioModel::ownInterlockStateReported, this, [this](const QString& state) {
+        m_keyRequested = state == QLatin1String("PTT_REQUESTED");
+        placeReceiver();
+    });
+    for (auto signal : {&TransmitModel::transmittingChanged, &TransmitModel::tuneChanged}) {
+        connect(&tx, signal, this, &TxLinearityModel::placeReceiver);
+    }
+    m_restTimer = new QTimer(this);
+    m_restTimer->setSingleShot(true);
+    m_restTimer->setObjectName(QStringLiteral("restTimer"));
+    connect(m_restTimer, &QTimer::timeout, this, [this] {
+        if (m_restForNoise && m_listening) { m_noiseFrom = noiseInput(); }
+        restReceiver();
+    });
+    m_startDeadline = new QTimer(this);
+    m_startDeadline->setSingleShot(true);
+    m_startDeadline->setInterval(kStartMs);
+    m_startDeadline->setObjectName(QStringLiteral("startDeadline"));
+    connect(m_startDeadline, &QTimer::timeout, this, [this] {
+        cancelStart(tr("No signal from %1: nothing was transmitted").arg(feedbackInput()));
+    });
+    m_noiseDeadline = new QTimer(this);
+    m_noiseDeadline->setSingleShot(true);
+    m_noiseDeadline->setObjectName(QStringLiteral("noiseDeadline"));
+    m_noiseDeadline->setInterval(kNoiseDeadlineMs);
+    connect(m_noiseDeadline, &QTimer::timeout, this, [this] {
+        m_noiseLeftSec = 0.0;
+        if (!m_take.recording()) { restReceiver(); }   // nothing came: no use in waiting longer
+    });
     connect(&m_radio, &RadioModel::sliceAdded, this, &TxLinearityModel::watchSlice);
     for (SliceModel* slice : m_radio.slices()) { watchSlice(slice); }
     connect(&m_radio, &RadioModel::capabilitiesChanged, this, &TxLinearityModel::refresh);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
+            cancelStart(QString());
             m_controller.stopRun(txlin::AbortReason::TransmitEnded);
             dropFeedback(QString());
             // Still stored if it was not given back: the next connection does it.
             m_borrowed.reset();
+            m_restTimer->stop();
+            m_keyRequested = false;
             m_owedReceiverSerial.reset();
             m_awaitedInput.clear();
             m_askedAntenna.clear();
@@ -295,18 +338,9 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     });
     m_askedDeadline = new QTimer(this);
     m_askedDeadline->setSingleShot(true);
-    m_askedDeadline->setInterval(5000);
-    connect(m_askedDeadline, &QTimer::timeout, this, [this] {
-        const QString input = std::exchange(m_awaitedInput, QString());
-        if (!input.isEmpty()) {
-            m_chosenInput.clear();
-            returnReceiver();
-            setFeedback(FeedbackState::NotSetUp,
-                        tr("Could not switch to %1").arg(input));
-        }
-        m_askedAntenna.clear();
-        m_askedFullDuplex.reset();
-    });
+    m_askedDeadline->setInterval(kAskMs);
+    m_askedDeadline->setObjectName(QStringLiteral("askedDeadline"));
+    connect(m_askedDeadline, &QTimer::timeout, this, &TxLinearityModel::onAntennaOverdue);
     m_freeingDeadline = new QTimer(this);
     m_freeingDeadline->setSingleShot(true);
     m_freeingDeadline->setInterval(3000);
@@ -317,7 +351,9 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
     connect(&m_radio.daxIqModel(), &DaxIqModel::streamChanged, this, [this](int channel) {
         if (m_freeing && m_freeing->channel == channel) { onFreeing(); }
     });
-    connect(&m_radio, &RadioModel::panadapterAdded, this, [this] {
+    connect(&m_radio, &RadioModel::panadapterAdded, this, [this](PanadapterModel* pan) {
+        // After connecting, the radio tells antenna and slice in any order.
+        if (pan) { connect(pan, &PanadapterModel::rxAntennaChanged, this, &TxLinearityModel::loadOwedReceiver); }
         loadOwedReceiver();
         startFeedbackByItself();
         emit feedbackChanged();
@@ -377,6 +413,9 @@ void TxLinearityModel::setViewVisible(QObject* view, bool visible)
                                      [this, view] { setViewVisible(view, false); }));
     } else {
         disconnect(m_views.take(view));
+        if (m_views.isEmpty() || (m_startWaiting && view == m_startView)) {
+            cancelStart(QString());
+        }
         if (m_views.isEmpty() || view == m_runView) {
             // The Stop button is gone with the view.
             m_controller.stopRun(txlin::AbortReason::OperatorStop);
@@ -428,6 +467,7 @@ void TxLinearityModel::updateActivity()
     m_monitor.setRunning(!m_views.isEmpty() && !m_controller.running());
     updateLiveConfig();
     updateKeyed();
+    placeReceiver();
 }
 
 void TxLinearityModel::updateKeyed()
@@ -478,7 +518,7 @@ QString TxLinearityModel::takeProblem() const
         }
         return m_radio.isRadioTransmitting() ? tr("Stop transmitting, then press REC")
             : m_feedback.text == kChooseInput() || m_feedback.text == tr("Paused")
-                ? tr("Choose a sampler input in Tools, Linearity") : m_feedback.text;
+                ? tr("Choose a sampler input in Tools, TX Linearity") : m_feedback.text;
     }
     return m_feedbackPan && !passband() ? tr("Center the panadapter on your frequency") : QString();
 }
@@ -559,6 +599,16 @@ QString TxLinearityModel::conditions() const
         .arg(tx.rfPower());
 }
 
+// Noise samples taken here hold for any frequency and mode inside the capture,
+// so for as long as its center stays.
+QString TxLinearityModel::noiseInput() const
+{
+    const PanadapterModel* pan = m_target ? m_radio.panadapter(m_target->panId) : nullptr;
+    return pan ? QStringLiteral("%1|%2|%3").arg(m_target->panId, m_target->antenna)
+                     .arg(qRound64(pan->centerMhz() * 1e6))
+               : QString();
+}
+
 void TxLinearityModel::updateLiveConfig()
 {
     txlin::LiveConfig config;
@@ -566,6 +616,7 @@ void TxLinearityModel::updateLiveConfig()
         if (const auto pass = passband()) {
             config.source = txlin::LiveSource::RadioOutput;
             config.passband = *pass;
+            config.input = noiseInput().toStdString();
             config.conditions = conditions().toStdString() + '|' + std::to_string(m_runNumber);
         }
     }
@@ -808,15 +859,21 @@ void TxLinearityModel::onFreeing()
     emit feedbackChanged();
 }
 
-// Transmit on one antenna, listen on another: the radio's full duplex. What the
-// receiver then hears is the operator's own voice, so it stays silent.
+// Transmit on one antenna, listen on another: the radio's full duplex. The
+// receiver goes to the input now, for the noise there, and after that only while
+// this station transmits. What it hears there is the operator's own voice, so it
+// is silent for that time.
 void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input)
 {
     const SliceModel* tx = m_radio.txSlice();
     const bool own = tx && tx->txAntenna() == input;
-    Borrowed b = m_borrowed.value_or(Borrowed{pan->panId(), {},
-        m_askedPan == pan->panId() && !m_askedAntenna.isEmpty() ? m_askedAntenna : pan->rxAntenna(), false, {}});
+    Borrowed b = m_borrowed.value_or(Borrowed{pan->panId(), {}, ownAntenna(*pan), false, {}});
     b.input = input;
+    b.own = own;
+    b.there = true;
+    m_restTimer->stop();
+    m_noiseLeftSec = own ? 0.0 : kNoiseSec;
+    if (m_capture && !own) { m_noiseDeadline->start(); }   // else when the samples are asked for
     const bool duplex = m_askedFullDuplex.value_or(m_radio.fullDuplexEnabled());
     const bool turnOn = !own && !duplex && m_radio.backendCapabilities().hasFullDuplex;
     const bool turnOff = own && b.fullDuplex;
@@ -825,11 +882,7 @@ void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input
     if (own) {
         unmute = std::exchange(b.muted, {});
     } else {
-        for (const SliceModel* slice : m_radio.slices()) {
-            if (!slice->audioMute() && !b.muted.contains(slice->sliceId())) {
-                b.muted.append(slice->sliceId());
-            }
-        }
+        addAudible(b.muted);
     }
     const bool changed = b.fullDuplex || !b.muted.isEmpty() || b.antenna != input;
     m_borrowed = changed ? std::optional(b) : std::nullopt;
@@ -849,6 +902,139 @@ void TxLinearityModel::borrowReceiver(PanadapterModel* pan, const QString& input
     }
 }
 
+// The one the operator listens on. A panadapter that still has to come back from
+// an input is not on it.
+QString TxLinearityModel::ownAntenna(const PanadapterModel& pan) const
+{
+    if (m_askedPan == pan.panId() && !m_askedAntenna.isEmpty()) {
+        return m_askedAntenna;
+    }
+    const QJsonObject owed = TxLinearitySettings::owedReceiver(m_radio.settingsScope());
+    const QString antenna = owed[QStringLiteral("antenna")].toString();
+    return !antenna.isEmpty() && owed[QStringLiteral("pan")].toString() == pan.panId()
+            && owed[QStringLiteral("input")].toString() == pan.rxAntenna()
+        ? antenna : pan.rxAntenna();
+}
+
+void TxLinearityModel::addAudible(QList<int>& ids) const
+{
+    for (const SliceModel* slice : m_radio.slices()) {
+        if (!slice->audioMute() && !ids.contains(slice->sliceId())) {
+            ids.append(slice->sliceId());
+        }
+    }
+}
+
+bool TxLinearityModel::onOwnAir() const
+{
+    const TransmitModel& tx = m_radio.transmitModel();
+    return tx.isTransmitting() || tx.isTuning() || (m_radio.txOwnedByUs()
+        && (m_keyRequested || m_radio.isRadioTransmitting() || m_radio.isRadioUnkeying()));
+}
+
+// On the input while this station transmits, on the operator's antenna otherwise.
+void TxLinearityModel::placeReceiver()
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (!m_borrowed || !m_target || !slice) {
+        return;
+    }
+    const bool own = slice->txAntenna() == m_borrowed->input;
+    PanadapterModel* pan = m_radio.panadapter(m_borrowed->panId);
+    if (own != m_borrowed->own && pan && !onOwnAir() && !m_radio.isRadioTransmitting()) {
+        // The transmit antenna became the input, or no longer is.
+        borrowReceiver(pan, QString(m_borrowed->input));
+        return;
+    }
+    if (own) {
+        return;
+    }
+    // In full duplex another station on this radio would be heard as well.
+    if (!m_borrowed->there && !onOwnAir() && !m_startWaiting) {
+        if (m_radio.isRadioTransmitting()) { muteAudible(); } else { unmute(); }
+    }
+    if (onOwnAir() || m_startWaiting) {
+        m_restTimer->stop();
+        sendReceiver();
+    } else if (m_borrowed->there && m_noiseLeftSec <= 0.0 && !m_take.recording() && !m_restTimer->isActive()) {
+        // Not between the characters of CW. A digital mode leaves no pauses to
+        // take the noise from, so it is taken after the transmission; so is that
+        // of a new place of the panadapter.
+        const auto pass = passband();
+        m_restForNoise = pass && (pass->mode == txlin::LiveMode::Digital || m_noiseFrom != noiseInput());
+        const int waitMs = m_restForNoise ? int(kNoiseSec * 1000.0)
+            : pass && pass->mode == txlin::LiveMode::Cw ? kCwRestMs : 0;
+        if (waitMs > 0) { m_restTimer->start(waitMs); } else { restReceiver(); }
+    }
+}
+
+void TxLinearityModel::sendReceiver()
+{
+    PanadapterModel* pan = m_radio.panadapter(m_borrowed->panId);
+    if (m_borrowed->there || !pan) {
+        return;
+    }
+    m_borrowed->there = true;
+    muteAudible();
+    askAntenna(pan, QString(m_borrowed->input));
+}
+
+void TxLinearityModel::muteAudible()
+{
+    addAudible(m_borrowed->muted);
+    storeOwedReceiver();   // first: a crash after this can still be put right
+    for (int id : QList<int>(m_borrowed->muted)) {
+        if (SliceModel* slice = m_radio.slice(id)) { slice->setAudioMute(true); }
+    }
+}
+
+void TxLinearityModel::unmute()
+{
+    for (int id : std::exchange(m_borrowed->muted, {})) {
+        if (SliceModel* slice = m_radio.slice(id)) { slice->setAudioMute(false); }
+    }
+}
+
+void TxLinearityModel::restReceiver()
+{
+    PanadapterModel* pan = m_borrowed ? m_radio.panadapter(m_borrowed->panId) : nullptr;
+    if (!pan || !m_borrowed->there || onOwnAir() || m_startWaiting) {
+        return;
+    }
+    if (!askAntenna(pan, QString(m_borrowed->antenna))) {
+        m_restTimer->start(kAskMs);   // the radio takes nothing now
+        return;
+    }
+    m_borrowed->there = false;
+    m_listening = false;
+    // What is stored stays: full duplex is owed until the input is given up, and
+    // the mutes count only for a receiver that is found on the input.
+    if (m_radio.isRadioTransmitting()) { return; }   // another station: when it ends
+    unmute();
+}
+
+// Whether the samples come from the input: between transmissions they are the band.
+bool TxLinearityModel::hearsInput()
+{
+    // What another station on this radio sends is neither the operator nor noise.
+    const bool others = m_radio.isRadioTransmitting() && !m_radio.txOwnedByUs();
+    const bool there = !m_borrowed || (m_borrowed->there && !others && m_askedAntenna.isEmpty() && m_feedbackPan
+                                       && m_feedbackPan->rxAntenna() == m_borrowed->input);
+    if (!there) {
+        m_listening = false;
+        return false;
+    }
+    if (!m_listening) {
+        m_listening = true;
+        // Samples from before the switch may still be under way.
+        m_listenFromMs = m_borrowed ? epochMs() + (m_radio.isWan() ? kSwitchWanMs : kSwitchMs) : 0;
+        m_take.gap();
+        if (m_capture) { m_capture->noteGap(); }
+        if (m_radio.isRadioTransmitting()) { m_monitor.noteGap(); }   // else it would forget the noise
+    }
+    return epochMs() >= m_listenFromMs;
+}
+
 void TxLinearityModel::watchSlice(SliceModel* slice)
 {
     watchMute(slice);
@@ -860,6 +1046,10 @@ void TxLinearityModel::watchSlice(SliceModel* slice)
     connect(slice, &SliceModel::modeChanged, this, moved);
     connect(slice, &SliceModel::xitChanged, this, moved);
     connect(slice, &SliceModel::txSliceChanged, this, moved);
+    connect(slice, &SliceModel::txSliceChanged, this, &TxLinearityModel::placeReceiver);
+    connect(slice, &SliceModel::txSliceChanged, this, &TxLinearityModel::loadOwedReceiver);
+    loadOwedReceiver();
+    connect(slice, &SliceModel::txAntennaChanged, this, &TxLinearityModel::placeReceiver);
 }
 
 void TxLinearityModel::setBandPlan(const BandPlanManager* bandPlan)
@@ -875,7 +1065,8 @@ void TxLinearityModel::setBandPlan(const BandPlanManager* bandPlan)
 }
 
 // In full duplex every receiver that is not muted plays the operator's own
-// voice, so none may join in: not a new one, nor one that is unmuted.
+// voice, so none may join in during a transmission: not a new one, nor one that
+// is unmuted.
 void TxLinearityModel::watchMute(SliceModel* slice)
 {
     connect(slice, &SliceModel::audioMuteChanged, this, [this, id = slice->sliceId()](bool muted) {
@@ -888,7 +1079,8 @@ void TxLinearityModel::keepMuted(int sliceId)
 {
     const SliceModel* tx = m_radio.txSlice();
     SliceModel* slice = m_radio.slice(sliceId);
-    if (!m_borrowed || !slice || slice->audioMute() || (tx && tx->txAntenna() == m_borrowed->input)) {
+    if (!m_borrowed || (!m_borrowed->there && !m_radio.isRadioTransmitting()) || !slice || slice->audioMute()
+        || (tx && tx->txAntenna() == m_borrowed->input)) {
         return;
     }
     if (!m_borrowed->muted.contains(sliceId)) {
@@ -905,12 +1097,14 @@ void TxLinearityModel::returnReceiver(bool leaving)
         || (m_radio.isRadioTransmitting() && !leaving)) {
         return;
     }
+    m_restTimer->stop();
     const Borrowed b = *m_borrowed;
     PanadapterModel* pan = m_radio.panadapter(b.panId);
+    // What the radio reports decides: a request to go back may have been lost.
     // An antenna chosen elsewhere in the meantime is the operator's.
-    const bool there = pan && (pan->rxAntenna() == b.input
-                               || (m_askedPan == b.panId && m_askedAntenna == b.input));
-    if (there && !askAntenna(pan, b.antenna)) {
+    const bool away = pan && b.antenna != b.input
+        && (pan->rxAntenna() == b.input || (m_askedPan == b.panId && !m_askedAntenna.isEmpty()));
+    if (away && !askAntenna(pan, b.antenna)) {
         return;   // the radio takes nothing now: still owed
     }
     m_borrowed.reset();
@@ -920,8 +1114,14 @@ void TxLinearityModel::returnReceiver(bool leaving)
     for (int id : b.muted) {
         if (SliceModel* slice = m_radio.slice(id)) { slice->setAudioMute(false); }
     }
-    if (!there) {
-        storeOwedReceiver();   // else when the radio reports the antenna
+    settleOwedReceiver();   // else when the radio reports it
+}
+
+// Nothing is owed any more once the radio has confirmed all of it.
+void TxLinearityModel::settleOwedReceiver()
+{
+    if (!m_borrowed && m_askedAntenna.isEmpty() && !m_askedFullDuplex) {
+        storeOwedReceiver();
     }
 }
 
@@ -936,7 +1136,9 @@ void TxLinearityModel::storeOwedReceiver()
                 {QStringLiteral("fullDuplex"), m_borrowed->fullDuplex}, {QStringLiteral("muted"), muted}};
     }
     m_owedReceiverSerial = m_radio.serial();
-    TxLinearitySettings::setOwedReceiver(m_radio.settingsScope(), owed);
+    if (owed != TxLinearitySettings::owedReceiver(m_radio.settingsScope())) {
+        TxLinearitySettings::setOwedReceiver(m_radio.settingsScope(), owed);
+    }
 }
 
 void TxLinearityModel::loadOwedReceiver()
@@ -962,7 +1164,11 @@ void TxLinearityModel::loadOwedReceiver()
                owed[QStringLiteral("fullDuplex")].toBool(), {}};
     for (const QJsonValue& id : owed[QStringLiteral("muted")].toArray()) { b.muted.append(id.toInt(-1)); }
     if (pan->rxAntenna() != b.input || b.antenna.isEmpty()) {
-        storeOwedReceiver();   // it did arrive
+        m_owedReceiverSerial = m_radio.serial();
+        if (b.fullDuplex && m_radio.fullDuplexEnabled()) {
+            askFullDuplex(false);   // left between two transmissions
+        }
+        settleOwedReceiver();   // the antenna is the operator's
         return;
     }
     // It stays stored until the radio reports the antenna, and is asked for
@@ -978,6 +1184,7 @@ bool TxLinearityModel::askAntenna(PanadapterModel* pan, const QString& antenna)
         return true;
     }
     disconnect(m_askedConn);
+    m_askedTries = m_askedPan == pan->panId() && m_askedAntenna == antenna ? m_askedTries + 1 : 1;
     m_askedPan = pan->panId();
     m_askedAntenna = antenna;
     m_askedConn = connect(pan, &PanadapterModel::rxAntennaChanged, this, &TxLinearityModel::onAntennaReported);
@@ -994,29 +1201,75 @@ bool TxLinearityModel::askAntenna(PanadapterModel* pan, const QString& antenna)
 void TxLinearityModel::askFullDuplex(bool on)
 {
     m_askedFullDuplex = on;
-    m_radio.requestFullDuplex(on, this, [this](const RadioControlReply& reply) {
-        if (reply.kind == RadioControlReply::Kind::Cancelled) {
-            return;   // a newer request answers
+    m_radio.requestFullDuplex(on, this, [this, ask = ++m_fullDuplexAsk](const RadioControlReply& reply) {
+        if (ask != m_fullDuplexAsk) {
+            return;   // a newer request of ours answers
         }
         m_askedFullDuplex.reset();
         if (reply.kind != RadioControlReply::Kind::Accepted) {
             qCWarning(lcTransmit) << "TX linearity: full duplex refused" << reply.message;
+            return;
         }
+        settleOwedReceiver();
     });
 }
 
 void TxLinearityModel::onAntennaReported(const QString& antenna)
 {
-    if (antenna != m_askedAntenna) {
+    // On the way back another antenna than the input is the operator's choice.
+    const bool picked = m_borrowed ? !m_borrowed->there && antenna != m_borrowed->input : false;
+    if (antenna != m_askedAntenna && !picked) {
         return;
     }
+    if (picked) { m_borrowed->antenna = antenna; }
     m_askedAntenna.clear();
     m_askedDeadline->stop();
     disconnect(m_askedConn);
-    if (!m_borrowed) {
-        storeOwedReceiver();   // the operator's receiver is back
-    }
+    settleOwedReceiver();   // the operator's receiver is back
     connectAwaited();
+}
+
+// Asked again a few times: a receiver must not stay on the input unnoticed.
+void TxLinearityModel::onAntennaOverdue()
+{
+    PanadapterModel* pan = m_radio.panadapter(m_askedPan);
+    if (pan && !m_askedAntenna.isEmpty()) {
+        if (pan->rxAntenna() == m_askedAntenna) {
+            onAntennaReported(QString(m_askedAntenna));   // it never left
+            return;
+        }
+        if (m_askedTries < kAskTries && askAntenna(pan, QString(m_askedAntenna))) {
+            return;
+        }
+    }
+    const QString asked = std::exchange(m_askedAntenna, QString());
+    disconnect(m_askedConn);
+    m_askedFullDuplex.reset();
+    if (asked.isEmpty()) {
+        return;
+    }
+    qCWarning(lcTransmit) << "TX linearity: the radio did not report" << m_askedPan << "on" << asked;
+    const QString failed = tr("Could not switch to %1").arg(asked);
+    const bool toInput = !m_awaitedInput.isEmpty() || (m_borrowed && m_borrowed->there);
+    m_awaitedInput.clear();
+    m_chosenInput.clear();
+    if (toInput) {
+        dropFeedback(failed);
+        returnReceiver();   // on the air: at the end of it
+    } else {
+        // Still owed, on disk: the next choice of an input or the next
+        // connection takes it up.
+        {
+            const QScopedValueRollback<bool> keep(m_keepReceiver, true);
+            dropFeedback(failed);
+        }
+        if (m_borrowed) {
+            unmute();
+            if (m_borrowed->fullDuplex) { askFullDuplex(false); }
+            m_borrowed.reset();
+        }
+    }
+    setFeedback(FeedbackState::NotSetUp, failed);
 }
 
 // Waits for a panadapter on the transmit antenna, a free channel and a pause.
@@ -1138,7 +1391,11 @@ bool TxLinearityModel::acquireFeedback()
     }
     m_panAntennaConn = connect(m_feedbackPan, &PanadapterModel::rxAntennaChanged, this,
                                [this](const QString& antenna) {
-        if (m_target && antenna != m_target->antenna) {
+        const bool ours = m_borrowed && (!m_borrowed->there || antenna == m_borrowed->antenna);
+        if (m_borrowed && !m_borrowed->there && m_askedAntenna.isEmpty()) {
+            m_borrowed->antenna = antenna;   // picked between two transmissions
+        }
+        if (m_target && antenna != m_target->antenna && !ours) {
             m_chosenInput.clear();   // the operator took it elsewhere
             dropFeedback(tr("Choose the sampler input again"));
         }
@@ -1149,6 +1406,7 @@ bool TxLinearityModel::acquireFeedback()
     m_freeing.reset();
     m_freeingDeadline->stop();
     setFeedback(FeedbackState::Connecting, tr("Waiting for feedback"));
+    if (m_noiseLeftSec > 0.0) { m_noiseDeadline->start(); }   // also if nothing ever arrives
     qCInfo(lcTransmit) << "TX linearity: feedback requested from pan" << m_target->panId
                        << "antenna" << m_target->antenna << "IQ channel" << m_target->channel;
     return true;
@@ -1185,6 +1443,8 @@ void TxLinearityModel::releaseFeedback()
 {
     // First, because its signals come back here and release the lease.
     m_controller.stopRun(txlin::AbortReason::CaptureLost);
+    cancelStart(QString());
+    m_noiseFrom.clear();
     if (!m_capture) {
         return;
     }
@@ -1256,14 +1516,16 @@ void TxLinearityModel::disconnectFeedback()
 
 void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
 {
+    const bool input = hearsInput();
     if (m_feedback.state != FeedbackState::Connected || m_feedback.sampleRateHz != rate) {
         m_feedback.sampleRateHz = rate;
         m_feedback.state = FeedbackState::Connecting;   // force the change through
         setFeedback(FeedbackState::Connected,
-                    m_borrowed && !m_borrowed->muted.isEmpty()
-                        ? tr("%1, receive audio muted").arg(m_target->antenna)
-                        : tr("%1").arg(m_target->antenna));
+                    m_target->antenna);
         updateLiveConfig();
+    }
+    if (!input) {
+        return;
     }
     m_monitor.submitIq(iq, rate);
     if (m_take.recording()) {
@@ -1275,6 +1537,21 @@ void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
     }
     if (m_capture) {
         m_capture->feed({iq.constData(), std::size_t(iq.size())}, double(rate));
+    }
+    if (m_startWaiting && m_startDeadline->isActive()) {
+        // Not from inside the delivery of samples: keying may end it.
+        m_startDeadline->stop();
+        QMetaObject::invokeMethod(this, [this, start = m_startNumber] {
+            if (m_startWaiting && start == m_startNumber) { startWaitingTest(); }
+        }, Qt::QueuedConnection);
+    }
+    if (m_noiseLeftSec > 0.0 && rate > 0) {
+        m_noiseLeftSec -= double(iq.size()) / 2.0 / double(rate);
+        if (m_noiseLeftSec <= 0.0) {
+            m_noiseFrom = noiseInput();
+            m_noiseDeadline->stop();
+            placeReceiver();
+        }
     }
 }
 
@@ -1395,26 +1672,81 @@ void TxLinearityModel::watchTestContext()
     };
 }
 
+bool TxLinearityModel::sameContext(const std::optional<TestContext>& was, const std::optional<TestContext>& now)
+{
+    return was && now && was->serial == now->serial && was->sliceId == now->sliceId
+        && was->mode == now->mode && was->antenna == now->antenna
+        && std::abs(was->carrierHz - now->carrierHz) <= 1.0;
+}
+
 void TxLinearityModel::checkTestContext()
 {
     if (!m_controller.running()) {
         return;
     }
-    const std::optional<TestContext>& was = m_runContext;
-    const std::optional<TestContext> now = testContext();
-    const bool same = was && now && was->serial == now->serial && was->sliceId == now->sliceId
-        && was->mode == now->mode && was->antenna == now->antenna
-        && std::abs(was->carrierHz - now->carrierHz) <= 1.0;
-    if (!same) {
+    if (!sameContext(m_runContext, testContext())) {
         m_controller.stopRun(txlin::AbortReason::ConditionsChanged);
     }
 }
 
+// The receiver goes to the input first. Nothing is keyed before it delivers
+// samples from there, nor if anything changed since the click.
 bool TxLinearityModel::startTwoToneTest(QObject* view)
 {
-    if (m_controller.running()) {
+    if (m_controller.running() || m_startWaiting) {
         return false;
     }
+    const SliceModel* slice = m_radio.txSlice();
+    const bool elsewhere = m_borrowed && slice && slice->txAntenna() != m_borrowed->input
+        && (!m_borrowed->there || !hearsInput());
+    if (!elsewhere) {
+        return runTwoToneTest(view);
+    }
+    if (!mayStartTest()) {
+        return false;
+    }
+    m_startWaiting = true;
+    ++m_startNumber;
+    m_startView = view;
+    m_runContext = testContext();
+    m_runBandEdge = bandWarnings(testRequest(TxLinearitySettings::load().maxOrder));
+    m_diagnostic.averages = 0;
+    m_diagnostic.measured = false;
+    m_startDeadline->start();
+    placeReceiver();
+    updateDiagnostic();
+    return m_startWaiting;
+}
+
+void TxLinearityModel::startWaitingTest()
+{
+    const std::optional<TestContext> now = testContext();
+    if (!sameContext(m_runContext, now)) {
+        cancelStart(tr("The settings changed: nothing was transmitted"));
+        return;
+    }
+    runTwoToneTest(m_startView);
+    // From here the transmission itself keeps the receiver there.
+    m_startWaiting = false;
+    m_startView = nullptr;
+    placeReceiver();
+    updateDiagnostic();
+}
+
+void TxLinearityModel::cancelStart(const QString& why)
+{
+    if (!std::exchange(m_startWaiting, false)) {
+        return;
+    }
+    m_startDeadline->stop();
+    m_startView = nullptr;
+    m_refusal = why;
+    placeReceiver();
+    updateDiagnostic();
+}
+
+bool TxLinearityModel::mayStartTest()
+{
     m_refusal.clear();
     m_radioRefusal.clear();
     const auto refuse = [this](const QString& why) {
@@ -1435,9 +1767,17 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
         return refuse(tr("No feedback yet"));
     }
     if (m_views.isEmpty()) {
-        return refuse(tr("Open the Linearity window first"));
+        return refuse(tr("Open the TX Linearity window first"));
     }
+    return true;
+}
 
+bool TxLinearityModel::runTwoToneTest(QObject* view)
+{
+    if (!mayStartTest()) {
+        return false;
+    }
+    const TransmitModel& tx = m_radio.transmitModel();
     const TxLinearitySettings settings = TxLinearitySettings::load();
     const txlin::RunRequest request = testRequest(settings.maxOrder);
 
@@ -1490,6 +1830,7 @@ bool TxLinearityModel::startTwoToneTest(QObject* view)
 
 void TxLinearityModel::stopTwoToneTest()
 {
+    cancelStart(QString());
     m_controller.stopRun(txlin::AbortReason::OperatorStop);
 }
 
@@ -1953,14 +2294,14 @@ void TxLinearityModel::updateDiagnostic()
 {
     Diagnostic& d = m_diagnostic;
     const QString blocked = testUnavailable();
-    const bool running = m_controller.running();
+    const bool running = m_controller.running() || m_startWaiting;   // with its Stop from the click on
     const bool connected = m_feedback.state == FeedbackState::Connected;
     const TransmitModel& tx = m_radio.transmitModel();
 
     d.tunePower = tx.tunePower();
     d.correction = correctionState();
-    d.remainingMs = m_controller.remainingMs();
     d.limitMs = m_controller.safety().limits().maxTransmitMs;
+    d.remainingMs = m_startWaiting && !m_controller.running() ? d.limitMs : m_controller.remainingMs();
     d.state = running            ? TestState::Running
         : !blocked.isEmpty()     ? TestState::Unavailable
         : connected              ? TestState::Ready

@@ -285,14 +285,18 @@ void samplerInput(Ending ending)
     t.onAir.toggleRecord();
     check(t.onAir.state() == State::Preparing, "REC is not ready before the receiver is");
     answer();
-    r.play(TxLinearityReplay::noise(0.2));
-    check(t.onAir.state() == State::Waiting && t.onAir.input() == QLatin1String("RX_A"), "then it waits, on RX_A");
-    check(r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("RX_A") && r.radio.fullDuplexEnabled()
-              && r.radio.txSlice()->audioMute(), "in full duplex, with the slice muted");
+    r.play(TxLinearityReplay::noise(1.2));
+    answer();
+    check(t.onAir.state() == State::Waiting && t.onAir.input() == QLatin1String("RX_A"), "then it waits, for RX_A");
+    check(r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("ANT1") && r.radio.fullDuplexEnabled()
+              && !r.radio.txSlice()->audioMute(), "while the operator hears the band");
     if (ending == Ending::Cancel) {
         t.onAir.toggleRecord();
     } else {
         r.key(true);
+        answer();
+        check(r.radio.panadapter(r.pan)->rxAntenna() == QLatin1String("RX_A") && r.radio.txSlice()->audioMute(),
+              "on the air it listens to RX_A, with the slice muted");
         t.talk(1.0);
         if (ending == Ending::StopWhileKeyed) {
             t.onAir.toggleRecord();
