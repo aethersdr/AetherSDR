@@ -3343,6 +3343,8 @@ add_executable(aethertx_control_accessibility_test
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(aethertx_control_accessibility_test PRIVATE src)
@@ -6543,6 +6545,7 @@ add_executable(waveform_scope_accessibility_test
     tests/waveform_scope_accessibility_test.cpp
     src/gui/WaveformScopeModel.cpp
     src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(waveform_scope_accessibility_test PRIVATE src)
 target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
@@ -7012,6 +7015,11 @@ add_executable(waterfall_history_buffer_test
 target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
+
+add_executable(waterfall_pan_filter_test tests/waterfall_pan_filter_test.cpp)
+target_include_directories(waterfall_pan_filter_test PRIVATE src)
+target_link_libraries(waterfall_pan_filter_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_pan_filter_test COMMAND waterfall_pan_filter_test)
 
 # 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
 add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
@@ -11970,6 +11978,12 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+# Injected TX status, timeout ownership and WSPR stream selection.
+add_executable(tx_routing_policy_test tests/tx_routing_policy_test.cpp)
+target_include_directories(tx_routing_policy_test PRIVATE src tests)
+target_link_libraries(tx_routing_policy_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_routing_policy_test COMMAND tx_routing_policy_test)
+
 add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
 target_include_directories(tci_cw_msg_test PRIVATE src tests)
 target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
@@ -12837,7 +12851,6 @@ add_test(NAME transmit_model_test COMMAND transmit_model_test)
 
 add_executable(transmit_inhibit_policy_test
     tests/transmit_inhibit_policy_test.cpp
-    src/core/backends/flex/CommandParser.cpp
 )
 target_include_directories(transmit_inhibit_policy_test PRIVATE src)
 target_link_libraries(transmit_inhibit_policy_test PRIVATE Qt6::Core)
@@ -14788,6 +14801,8 @@ add_executable(tx_showcase_ui_test
     src/gui/StripCompPanel.cpp
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/StripCfcPanel.cpp
     src/gui/StripMultibandPanel.cpp
     src/gui/StripPuduPanel.cpp
@@ -15242,6 +15257,7 @@ set(AETHER_SETTINGS_CONSUMERS
     offline_health_registry_test
     rigctl_host_cw_text_test
     tx_operation_integration_test
+    tx_routing_policy_test
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test

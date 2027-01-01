@@ -744,7 +744,7 @@ keeps its own slider position:
 | Mode | Sends your voice from | Slider starts at |
 |---|---|---|
 | **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut | 75 % |
-| **DX** | 100 Hz | 33 % |
+| **DX** | 100 Hz | 60 % |
 | **Rag Chew** | 50 Hz | 20 % |
 
 Set the low cut of the radio's transmit filter at or below that figure;

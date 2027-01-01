@@ -845,6 +845,18 @@ public:
         Q_UNUSED(on);
     }
 
+    // Owner-thread routing only. These declarations confer no keying permission.
+    struct TxRoutingPolicy {
+        enum class StateSource { Backend, Interlock };
+        enum class TimeoutScope { All, LocalClient };
+        enum class DaxSelection { Unsupported, ClientStream };
+
+        StateSource stateSource{StateSource::Backend};
+        TimeoutScope timeoutScope{TimeoutScope::All};
+        DaxSelection daxSelection{DaxSelection::Unsupported};
+    };
+    virtual TxRoutingPolicy txRoutingPolicy() const { return {}; }
+
     // TX keying intent. The decision to allow keying is made ABOVE this seam by
     // the engine guard (RFC §6, single-holder lock + capability check); the
     // backend only translates an already-authorized intent to its mechanism

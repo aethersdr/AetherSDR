@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
@@ -816,7 +817,7 @@ void interlockSourceReconciliation()
             const auto feed = [&](const QString& state, const QString& owner, bool includeSource = true) {
                 const QString body = QStringLiteral("tx_client_handle=%1 state=%2%3 tx_allowed=1")
                     .arg(owner, state, includeSource ? QStringLiteral(" source=") + sample.source : QString());
-                f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(body));
+                FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(body));
             };
             const QString ours = QStringLiteral("0x12345678");
             feed(QStringLiteral("PTT_REQUESTED"), ours);
@@ -832,12 +833,12 @@ void interlockSourceReconciliation()
             check(meterEdges.size() == (expected ? 1u : 0u)
                       && audioEdges.size() == (expected ? 1u : 0u),
                   "repeated TX status publishes at most one meter/audio start edge");
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
                 {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
                 {QStringLiteral("source"), QStringLiteral("VOX")}});
             check(f.radio.transmitModel().isTransmitting() == voxEnabled && audioGate == voxEnabled,
                   "releasing hardware PTT to bare VOX retains only the existing VOX enable gate");
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
                 {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
                 {QStringLiteral("source"), QString()}});
             check(f.radio.transmitModel().isTransmitting() == voxEnabled && audioGate == voxEnabled,
@@ -874,12 +875,12 @@ void interlockSourceReconciliation()
         {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
         {QStringLiteral("source"), QStringLiteral("SW")}};
     f.radio.setTransmit(true);
-    f.radio.handleStatusForTest(QStringLiteral("interlock"), softwareTx);
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), softwareTx);
     check(f.radio.transmitModel().isTransmitting() && audioGate
               && f.commands == QStringList{QStringLiteral("mox:on")},
           "explicit operator MOX still reconciles software TX without a duplicate key command");
     f.radio.setTransmit(false);
-    f.radio.handleStatusForTest(QStringLiteral("interlock"), softwareTx);
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), softwareTx);
     check(!f.radio.transmitModel().isTransmitting() && !audioGate
               && f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("mox:off")}),
           "stale SW transmitting after explicit unkey cannot reopen local audio or restart TX");
@@ -1333,7 +1334,7 @@ void sweepStopEvidence()
     {
         Fixture f;
         const auto interlock = [&](const QString& state) {
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
         };
         interlock(QStringLiteral("READY"));
         f.radio.transmitModel().startTune();
@@ -4676,7 +4677,7 @@ struct DaxTciFixture {
     { TxOperationIntegrationTestAccess::nativeTciText(server, client, message); }
     void interlock(const QString& state)
     {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
             {QStringLiteral("state"), state},
             {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
     }
@@ -5461,7 +5462,7 @@ void tciCwMessageReplacesThroughInterlockGap()
     TciCwFixture f;
     f.send(QStringLiteral("cw_macros:0,CQ TEST LONG;"));
     const auto status = [&](const QString& fields) {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(fields));
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(fields));
     };
     status(QStringLiteral("tx_client_handle=0x12345678 state=TRANSMITTING source=SW tx_allowed=1"));
     status(QStringLiteral("tx_client_handle=0x12345678 state=UNKEY_REQUESTED source= tx_allowed=1"));

@@ -7,6 +7,7 @@
 //
 // Run:  ./build/microham_trio_link_test
 
+#include "FlexStatusTestSupport.h"
 #include "MicrohamTrioTestPeer.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -562,7 +563,7 @@ void testRefusedInEveryInterlockStateButIdle()
             view.txLabel = view.rxLabel = QStringLiteral("One");
             return view;
         }, [&asked](const QString&, bool) { ++asked; return QString(); });
-        radio.handleStatusForTest(QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
+        FlexStatusTestPeer::status(radio, QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
         const QString txRefusal = radio.selectStationAntenna(QStringLiteral("sw"), QStringLiteral("SW:1"), true);
         const QString rxRefusal = radio.selectStationAntenna(QStringLiteral("sw"), QStringLiteral("SW:1"), false);
         if (s.idle) {
@@ -575,7 +576,7 @@ void testRefusedInEveryInterlockStateButIdle()
                    txRefusal == stationAntennaTransmitRefusal()
                        && rxRefusal == stationAntennaTransmitRefusal() && asked == 0,
                    "asked=" + std::to_string(asked) + " " + txRefusal.toStdString());
-            radio.handleStatusForTest(QStringLiteral("interlock"),
+            FlexStatusTestPeer::status(radio, QStringLiteral("interlock"),
                                       {{QStringLiteral("state"), QStringLiteral("READY")}});
             report((std::string("interlock ") + s.state + " then READY: allowed again").c_str(),
                    radio.selectStationAntenna(QStringLiteral("sw"), QStringLiteral("SW:1"), true).isEmpty()
@@ -585,7 +586,7 @@ void testRefusedInEveryInterlockStateButIdle()
     // The Trio's own ports follow the same rule: disabled with the reason, no command.
     for (const char* state : {"PTT_REQUESTED", "UNKEY_REQUESTED"}) {
         Rig rig;
-        rig.radio.handleStatusForTest(QStringLiteral("interlock"),
+        FlexStatusTestPeer::status(rig.radio, QStringLiteral("interlock"),
                                       {{QStringLiteral("state"), QString::fromLatin1(state)}});
         report((std::string("interlock ") + state + ": the Trio's ports disabled, no command").c_str(),
                allEnabled(trioViewOf(rig.radio), false)
@@ -658,13 +659,13 @@ void testRefusals()
 
 int main(int argc, char** argv)
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestSettingsProfile profile(QStringLiteral("microham-trio-link"));
     if (!profile.isValid()) {
         return 1;
     }
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
     testView();
     testPick();

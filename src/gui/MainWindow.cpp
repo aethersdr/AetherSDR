@@ -10620,11 +10620,6 @@ void MainWindow::setFramelessWindow(bool on)
     setEditorFramelessMode(m_clientGateEditor, on);
     setEditorFramelessMode(m_clientTubeEditor, on);
     setEditorFramelessMode(m_clientPuduEditor, on);
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        if (widget && widget->objectName() == "quindarToneEditor") {
-            setDialogFramelessMode(qobject_cast<QDialog*>(widget), on);
-        }
-    }
 }
 
 void MainWindow::toggleAetherialStrip()

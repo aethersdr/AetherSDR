@@ -1,10 +1,10 @@
 #include "RadioModel.h"
 #include "core/backends/FileTransferOperation.h"
+#include "core/backends/IRadioBackend.h"
 #include "core/backends/TuneOutputPolicy.h"
 #include <QScopedValueRollback>
 #include "TxController.h"
 #include "models/AprsDigipeaterModel.h"
-#include "models/ModeVocabulary.h"
 #include <QObject>
 #include <QPointer>
 #include <QScopeGuard>
@@ -18,7 +18,6 @@
 #include "BandDefs.h"
 #include "BandSettings.h"
 #include "DeclaredBands.h"
-#include "core/backends/flex/CommandParser.h"
 #include "core/backends/flex/FlexBackend.h"   // aetherd RFC 2.2 radio-facing seam
 #include "core/backends/sim/SimBackend.h"     // RFC #4288 demo-mode backend (Route A)
 #include "core/backends/hl2/Hl2Backend.h"      // aetherd Gap A — HL2 backend (family "hl2")
@@ -44,7 +43,6 @@
 #include "core/DigitalVoiceWaveformProcess.h"
 #include "core/LogManager.h"
 #include "core/MemoryFieldValues.h"
-#include "core/backends/MemoryWireCodec.h"
 #include "core/PerfTelemetry.h"
 #include "core/StreamStatus.h"
 #include "core/UnicastEndpoint.h"
@@ -182,9 +180,6 @@ quint32 parseClientHandle(QString text)
     return ok ? handle : 0;
 }
 
-// parseStreamToken — identical to parseStatusHandle; use the shared version.
-inline quint32 parseStreamToken(QString text) { return parseStatusHandle(std::move(text)); }
-
 QString hexId(quint32 value)
 {
     return QStringLiteral("0x%1")
@@ -200,31 +195,8 @@ QString hexCode(int value)
 QString normalizePanadapterId(QString text)
 {
     const QString trimmed = text.trimmed();
-    const QString normalized = RadioStatusOwnership::normalizedFlexId(trimmed);
+    const QString normalized = normalizedFlexId(trimmed);
     return normalized.isEmpty() ? trimmed : normalized;
-}
-
-struct StreamObjectParts {
-    bool valid{false};
-    quint32 streamId{0};
-    QString action;
-};
-
-StreamObjectParts parseStreamObject(const QString& object, const QString& prefix)
-{
-    if (!object.startsWith(prefix + QLatin1Char(' ')))
-        return {};
-
-    const QString rest = object.mid(prefix.size() + 1).trimmed();
-    const int firstSpace = rest.indexOf(QLatin1Char(' '));
-    const QString idText = firstSpace >= 0 ? rest.left(firstSpace) : rest;
-
-    StreamObjectParts parts;
-    parts.streamId = parseStreamToken(idText);
-    parts.valid = parts.streamId != 0;
-    if (firstSpace >= 0)
-        parts.action = rest.mid(firstSpace + 1).trimmed();
-    return parts;
 }
 
 bool isDaxStreamType(const QString& type)
@@ -233,14 +205,6 @@ bool isDaxStreamType(const QString& type)
         || type == QStringLiteral("dax_tx")
         || type == QStringLiteral("dax_mic")
         || type == QStringLiteral("dax_iq");
-}
-
-bool streamStatusRemoved(const StreamObjectParts& stream,
-                         const QMap<QString, QString>& kvs)
-{
-    return stream.action == QStringLiteral("removed")
-        || kvs.contains(QStringLiteral("removed"))
-        || kvs.value(QStringLiteral("in_use")) == QStringLiteral("0");
 }
 
 bool isRoutineClientConnectionInfo(const QString& text)
@@ -1428,10 +1392,6 @@ void RadioModel::applyBackendLinkStats(const IRadioBackend::LinkStats& stats)
         emit pingReceived();
 }
 
-// Every Flex wire line arrives once, through the backend's status ingress,
-// already fenced to the live session and in wire order, and so do the
-// ingress's Flex-only typed results. Reached by setupBackend() and by
-// setBackendForTest(), so fixtures see what a session sees.
 void RadioModel::applyTxBandChanges(const TxBandDelta& d)
 {
     static const QHash<QString, TxBandRequest::Field> kOutputs{
@@ -1461,11 +1421,22 @@ void RadioModel::applyTxBandChanges(const TxBandDelta& d)
     emit txBandSettingsChanged();
 }
 
+// Both production and injected backends deliver typed results in wire order.
 void RadioModel::wireStatusIngress(quint64 generation)
 {
-    m_statusIngress = nullptr;
     if (auto* flex = dynamic_cast<FlexBackend*>(m_backend.get())) {
-        m_statusIngress = flex->statusIngress();
+        connect(this, &RadioModel::statusSessionRetired, flex, &FlexBackend::retireStatusSession);
+        // A routine client notice can follow the handle before onConnected().
+        connect(flex, &FlexBackend::clientHandleReceived, this, [this, generation] {
+            if (generation == m_backendReceiverGeneration) { armClientConnectionNoticeSuppression(); }
+        });
+        connect(flex, &FlexBackend::radioMessageReceived, this,
+                [this, generation](const QString& text, MessageSeverity severity) {
+            if (generation == m_backendReceiverGeneration) { handleRadioMessage(text, severity); }
+        });
+        connect(flex, &FlexBackend::tuneOutputAvailabilityChanged, this, [this, generation] {
+            if (generation == m_backendReceiverGeneration) { emit tuneOutputControlChanged(); }
+        });
         connect(flex, &FlexBackend::fileUpdateReported, this,
                 [this, generation](const FirmwareUpdateStatus& status) {
             if (generation == m_backendReceiverGeneration) { emit firmwareUpdateReported(status); }
@@ -1501,20 +1472,9 @@ void RadioModel::wireStatusIngress(quint64 generation)
                 [this, generation](const StreamStatusDelta& stream) {
             if (generation == m_backendReceiverGeneration) { applyStreamStatus(stream); }
         });
+        // A backend rebuilt under a live SmartLink session inherits its route.
+        openObservationSession(flex->statusEpoch());
     }
-    if (!m_statusIngress) { return; }
-    // The ingress dies with its backend; the re-check covers a message
-    // handler that replaced it.
-    connect(m_statusIngress, &FlexStatusIngress::lineAccepted, this,
-            [this, generation](const ParsedMessage& line) {
-        handleMessageReceived(line);
-        if (generation != m_backendReceiverGeneration || line.type != MessageType::Status) return;
-        onStatusReceived(line.object, line.kvs);
-    });
-    // A fresh ingress runs its first session until a connect begins one, as a
-    // fresh transport does; a backend rebuilt under a live SmartLink session
-    // takes over its route.
-    if (m_statusIngress) { openObservationSession(m_statusIngress->epoch()); }
 }
 
 void RadioModel::clearRadioSpeakerReport()
@@ -1895,6 +1855,8 @@ void RadioModel::teardownBackend()
     settlePanCreations();
     ++m_receiveControlGeneration;
     m_backendObservedTransmit = false;   // an observation dies with its backend
+    m_txClientHandle = 0;
+    m_txOwnedByUs = true;
     // So does client transverter qualification: the next backend (a Flex, the
     // demo, another Icom) must not inherit this one's list or active LO (#6472).
     clearClientTransverterState();
@@ -2264,7 +2226,7 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<WaveformRxBlock>();
     qRegisterMetaType<WaveformTxState>();
     qRegisterMetaType<WaveformAudioPath>();
-    qRegisterMetaType<ParsedMessage>();
+    qRegisterMetaType<MessageSeverity>();
     qRegisterMetaType<FirmwareUpdateStatus>();
     qRegisterMetaType<TxBandDelta>();
     qRegisterMetaType<StreamStatusDelta>();
@@ -4147,11 +4109,15 @@ bool RadioModel::txKeyedByVox() const
 void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
 {
     {
-        // Track TX ownership — only show TX state if we own the transmitter
         if (d.txClientHandle) {
             const quint32 txOwner = *d.txClientHandle;
             m_txClientHandle = txOwner;
             m_txOwnedByUs = (txOwner == clientHandle() || txOwner == 0);
+            // A nonzero owner can change within a continuous TX report.
+            // Zero alone is unassigned. A state field drives the timer below.
+            if (!d.state && m_radioTransmitting && txOwner != 0) {
+                onTxTimeoutTransmitting(true);
+            }
             if (!m_txOwnedByUs && m_deferredKeyOn) {
                 cancelLocalTransmit();
             }
@@ -6678,29 +6644,23 @@ bool RadioModel::deferredKeyOnStands() const
 
 void RadioModel::publishCommandedBackendTransmitEdge(bool tx)
 {
-    // A backend with a real PTT readback (Icom's CI-V 1C 00) publishes the
-    // decoded radio state through transmitChanged; its command is intent, not
-    // proof — a queued/ACKed write can still be delayed, refused, or overtaken
-    // by an older poll. A backend with no status plane (HL2) retains the
-    // established command-edge fallback used by TCI and the TX indicators.
-    // Capability-shaped rather than a family test: see
-    // RadioCapabilities::hasRadioPttReadback.
+    // Icom's CI-V 1C 00 readback can trail a command or report a refusal.
+    // Wait for that observation. Without readback, keep the command fallback
+    // and any hardware PTT hold the backend still observes.
     if (m_backend && m_backend->capabilities().hasRadioPttReadback) {
         return;
     }
     publishBackendTransmitEdge(tx || m_backendObservedTransmit);
 }
 
-// Publish the TX edge for a backend with no interlock status plane; otherwise
-// m_radioTransmitting never leaves false and TciServer unkeys 1250 ms after a TCI
-// key it cannot confirm. Our own command is authoritative: there is no status
-// plane, and the backend's TX gate was already consulted. A backend that reports
-// PTT itself should drive IRadioBackend::transmitChanged instead. Flex is
-// excluded: its edge comes from interlock status, and a second source races it.
+// Both command fallback and backend MOX converge here. Interlock state
+// already includes other stations and must remain the sole source there.
 void RadioModel::publishBackendTransmitEdge(bool tx)
 {
-    if (!m_backend || m_flexBackend || m_radioTransmitting == tx)
+    if (!m_backend || m_radioTransmitting == tx
+        || m_backend->txRoutingPolicy().stateSource == IRadioBackend::TxRoutingPolicy::StateSource::Interlock) {
         return;
+    }
     m_radioTransmitting = tx;
     // Without PTT readback the command edge supplies RX for selection.
     // A readback-capable backend confirms settled RX separately.
@@ -9503,8 +9463,13 @@ void RadioModel::wireTuneOutputControl()
     const quint64 generation = m_backendReceiverGeneration;
     connect(m_backend.get(), &IRadioBackend::tuneOutputSuppressionObserved, this,
         [this, generation](int bandId, bool suppressed) {
-            if (generation != m_backendReceiverGeneration || !isConnected()
-                || !TuneOutputPolicy::validBandId(bandId)) {
+            if (generation != m_backendReceiverGeneration || !TuneOutputPolicy::validBandId(bandId)) {
+                return;
+            }
+            // A subscription can report outputs before the connection is ready.
+            // Refresh availability without granting write authority.
+            if (!isConnected()) {
+                emit tuneOutputControlChanged();
                 return;
             }
             TuneOutputState& state = m_tuneOutputBands[bandId];
@@ -9748,12 +9713,12 @@ void RadioModel::onDisconnected()
     // receive data, stay open.
     const bool endingStatusSession = m_connectedStatusEpoch == m_statusEpoch;
     if (endingStatusSession) {
+        emit statusSessionRetired(m_statusEpoch);
         m_certificateDecision.reset();
         resetRadioObservations();
         // A model can retire its observation session before a transport close.
         // Both deliveries must be revoked on that edge as well.
         if (m_backend) { m_backend->retireReceiveData(); }
-        if (m_statusIngress) { m_statusIngress->retire(m_statusEpoch); }
         retireObservationSession();
     }
     m_txSessionClosing = true;
@@ -10725,15 +10690,6 @@ void RadioModel::wireBackendMemories()
     });
 }
 
-void RadioModel::handleMemoryStatus(int index, const QMap<QString, QString>& kvs)
-{
-    // Folds values this client just wrote into the cache (the memory dialog
-    // after each successful write). The radio's own memory status arrives
-    // through the status ingress; this is the same decode on the same path.
-    if (m_flexBackend || usesLocalMemoryBank())
-        applyMemoryChanges(MemoryWire::decodeStatus(index, kvs));
-}
-
 bool RadioModel::usesLocalMemoryBank() const
 {
     // Disconnected: the host bank owns the slots unless this session's radio owns
@@ -11083,64 +11039,32 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
     emit memoryChanged(targetIndex);
 }
 
-// ─── Raw message handler (for meter status with '#' separators) ──────────────
-
-void RadioModel::handleMessageReceived(const ParsedMessage& msg)
+void RadioModel::handleRadioMessage(const QString& text, MessageSeverity severity)
 {
-    if (msg.type == MessageType::Handle) {
-        // The radio can send routine "Client connected from IP ..." M-messages
-        // immediately after H<handle>, before onConnected() is delivered to
-        // this object. Arm the startup gate here so our own connect notice stays
-        // silent even on that ordering.
-        armClientConnectionNoticeSuppression();
+    m_guiClientRegistrationState.noteRadioMessage(text, severity);
+    if (shouldSuppressRadioMessageNotice(text, severity)) {
+        qCInfo(lcProtocol) << "Radio M-message [Info suppressed during connect]:" << text;
         return;
     }
 
-    if (msg.type == MessageType::Message) {
-        m_guiClientRegistrationState.noteRadioMessage(msg.object, msg.severity);
-        if (shouldSuppressRadioMessageNotice(msg.object, msg.severity)) {
-            qCInfo(lcProtocol) << "Radio M-message [Info suppressed during connect]:" << msg.object;
-            return;
-        }
-
-        // Log everything to the protocol channel at the matching level so the
-        // diagnostic trail is uniform.  The user-facing decision (silent log,
-        // warning dialog, error dialog) is made in MainWindow::onRadioMessage
-        // based on the same severity, so the two paths can't disagree.
-        switch (msg.severity) {
-        case MessageSeverity::Info:
-            qCInfo(lcProtocol) << "Radio M-message [Info]:" << msg.object;
-            break;
-        case MessageSeverity::Warning:
-            qCWarning(lcProtocol) << "Radio M-message [Warning]:" << msg.object;
-            break;
-        case MessageSeverity::Error:
-        case MessageSeverity::Fatal:
-            qCCritical(lcProtocol) << "Radio M-message [Error/Fatal]:" << msg.object;
-            break;
-        }
-        emit radioMessageReceived(msg.object, msg.severity);
-        return;
+    // Log everything to the protocol channel at the matching level so the
+    // diagnostic trail is uniform.  The user-facing decision (silent log,
+    // warning dialog, error dialog) is made in MainWindow::onRadioMessage
+    // based on the same severity, so the two paths can't disagree.
+    switch (severity) {
+    case MessageSeverity::Info:
+        qCInfo(lcProtocol) << "Radio M-message [Info]:" << text;
+        break;
+    case MessageSeverity::Warning:
+        qCWarning(lcProtocol) << "Radio M-message [Warning]:" << text;
+        break;
+    case MessageSeverity::Error:
+    case MessageSeverity::Fatal:
+        qCCritical(lcProtocol) << "Radio M-message [Error/Fatal]:" << text;
+        break;
     }
-
-    // Meter status uses '#' as KV separator (not spaces), so the normal
-    // parseKVs() in CommandParser doesn't handle it.  We intercept the raw
-    // status line here and parse it ourselves.
-    if (msg.type != MessageType::Status) return;
-
-    // Raw-line objects (profile lists, ntp_sources, gps, meter) and display
-    // pan/waterfall status are decoded by the status ingress before the line
-    // reaches here.
+    emit radioMessageReceived(text, severity);
 }
-
-// ─── Status dispatch ──────────────────────────────────────────────────────────
-//
-// Object strings look like:
-//   "radio"           → global radio properties
-//   "slice 0"         → slice receiver
-//   "panadapter 0"    → panadapter (spectrum)
-//   "meter 1"         → meter reading (handled by handleMessageReceived)
-//   "removed=True"    → object was removed
 
 bool RadioModel::backendCanTransmit() const
 {
@@ -12871,115 +12795,6 @@ void RadioModel::traceDaxStreamStatus(const StreamStatusDelta& stream)
         << QStringLiteral("keys=%1").arg(keys());
 }
 
-void RadioModel::onStatusReceived(const QString& object,
-                                  const QMap<QString, QString>& kvs)
-{
-    // Stream lifecycle (audio streams, DAX TX ownership, NetCW, remote audio
-    // ownership, the DAX RX registry) was handled from the status ingress
-    // before this line reached the model.
-
-    static const QRegularExpression sliceWaveformStatusRe(R"(^slice\s+(\d+)\s+waveform_status$)");
-    const auto sliceWaveformStatusMatch = sliceWaveformStatusRe.match(object);
-    if (sliceWaveformStatusMatch.hasMatch()) {
-        QMap<QString, QString> report = kvs;
-        report.insert(QStringLiteral("slice"), sliceWaveformStatusMatch.captured(1));
-        m_flexWaveformModel.handleGenericStatus(report);
-        return;
-    }
-
-    static const QRegularExpression sliceRe(R"(^slice\s+(\d+)$)");
-    const auto sliceMatch = sliceRe.match(object);
-    if (sliceMatch.hasMatch()) {
-        // Every other slice report is decoded by the status ingress.
-        if (kvs.contains(QStringLiteral("waveform_status"))) {
-            QMap<QString, QString> report = kvs;
-            report.insert(QStringLiteral("slice"), sliceMatch.captured(1));
-            m_flexWaveformModel.handleGenericStatus(report);
-        }
-        return;
-    }
-
-    // Memory channels: "memory <index> key=val ..." or "memory <index> removed"
-    // When there are no KV pairs (e.g., "memory 7 removed"), the parser puts
-    // everything into the object name. Extract the index from the first token.
-    // A Flex backend's status ingress decodes "memory N"; without one, a
-    // locally banked radio folds it through the same decode.
-    if (object.startsWith("memory ")) {
-        if (!m_flexBackend) {
-            if (const auto memory = FlexStatusIngress::memoryStatus(object, kvs)) {
-                handleMemoryStatus(memory->first, memory->second);
-            }
-        }
-        return;
-    }
-
-
-    // ATU status: "atu <handle> status=TUNE_SUCCESSFUL atu_enabled=1 ..."
-    // Routes to TransmitModel for the TX applet ATU controls.
-    // Also forwards to TunerModel if an external TGXL is connected.
-    // ATU status ("atu …") is decoded by the status ingress: the radio's own
-    // ATU, and an external TGXL reporting through it.
-    if (object.startsWith("atu")) { return; }
-
-    // APD status ("apd …", "apd sampler …") is decoded by the status ingress.
-    if (object == "apd" || object.startsWith("apd ")) { return; }
-
-    // Amplifier status ("amplifier <handle> …", PGXL or TGXL) is decoded and
-    // routed by the status ingress; it reaches AmpModel and TunerModel through
-    // the seam's amplifierChanged/tunerChanged.
-    if (object.startsWith("amplifier")) { return; }
-
-    // Transmit status: "transmit rfpower=93 tunepower=38 tune=0 ..."
-    // "transmit" and "profile …" are decoded by the status ingress.
-    if (object == "transmit" || object.startsWith("profile")) { return; }
-
-    // Per-band TX settings ("transmit band N …") are decoded by the status
-    // ingress and land in applyTxBandChanges().
-    if (object.startsWith("transmit band")) { return; }
-
-    // Per-band interlock ("interlock band N …"): the status ingress decoded
-    // the band's interlock plane (applyTxBandChanges()) and its TUNE output
-    // suppression before the line reached here.
-    if (object.startsWith("interlock band")) {
-        emit tuneOutputControlChanged();
-        return;
-    }
-
-    // Spot status ("spot N …", removed, triggered) is decoded by the status
-    // ingress and reaches SpotModel from wireStatusIngress().
-    if (object.startsWith("spot ")) { return; }
-
-    // CWX status ("cwx …") is decoded by the status ingress.
-    if (object == "cwx") { return; }
-
-    // DVK and NAVTEX status ("dvk …", "navtex …") are decoded by the status ingress.
-    if (object.startsWith("dvk") || object.startsWith("navtex")) { return; }
-
-    // Interlock status: "interlock tx_client_handle=0x... state=TRANSMITTING ..."
-    // Interlock status ("interlock …") is decoded by the status ingress and
-    // applied in applyInterlockStatus().
-    if (object == "interlock") { return; }
-
-    // EQ status: "eq txsc mode=1 63Hz=0 125Hz=5 ..." or "eq rxsc ..."
-    // Graphic EQ status ("eq txsc …", "eq rxsc …") is decoded by the status
-    // ingress.
-    if (object == "eq txsc" || object == "eq rxsc") { return; }
-
-    // TNF status ("tnf <id> …") is decoded by the status ingress into the
-    // seam's notchChanged/notchRemoved, which reach TnfModel like any
-    // backend's notches.
-    static const QRegularExpression tnfRe(R"(^tnf\s+(\d+)(?:\s+removed)?$)");
-    if (tnfRe.match(object).hasMatch()) { return; }
-
-    // Waveform status ("waveform", container, wfp_status, status, restarted)
-    // is decoded by the status ingress.
-    if (object == QLatin1String("waveform") || object.startsWith(QLatin1String("waveform "))) {
-        return;
-    }
-
-    // WAN, etc. — informational, ignore for now.
-}
-
 QString RadioModel::serial() const
 {
     return m_lastInfo.serial;
@@ -13378,59 +13193,6 @@ void RadioModel::releaseReservedSlice(int sliceId)
     }
 }
 
-void RadioModel::handleLineForTest(const QString& line)
-{
-    deliverLineForTest(CommandParser::parseLine(line));
-}
-
-void RadioModel::deliverLineForTest(const ParsedMessage& message)
-{
-    if (m_statusIngress) {
-        m_statusIngress->deliverForTest(message);   // decoders, then us
-        return;
-    }
-    // Every Flex backend is installed through setupBackend() or
-    // setBackendForTest(), which wire its ingress; a Flex alias without one
-    // would skip every decoder and pass vacuously.
-    if (m_flexBackend) {
-        qFatal("RadioModel::deliverLineForTest: install the Flex backend with setBackendForTest()");
-    }
-    // Another family's fixture: the model's own stream and TX-ownership rules
-    // still run on the same parse.
-    if (message.type == MessageType::Status) {
-        if (const auto stream = FlexStatusIngress::streamStatus(message.object, message.kvs)) {
-            applyStreamStatus(*stream);
-        }
-        if (message.object == QLatin1String("interlock")) {
-            applyInterlockStatus(FlexStatusIngress::interlockStatus(message.kvs));
-        }
-    }
-    handleMessageReceived(message);
-    if (message.type == MessageType::Status) { onStatusReceived(message.object, message.kvs); }
-}
-
-void RadioModel::handleStatusForTest(const QString& object, const QMap<QString, QString>& kvs)
-{
-    QStringList fields;
-    for (auto it = kvs.cbegin(); it != kvs.cend(); ++it) {
-        fields << it.key() + QLatin1Char('=') + it.value();
-    }
-    // Re-parsing a rebuilt line can split an object differently from the kvs
-    // a test supplied, so deliver the parsed form with the test's own values.
-    ParsedMessage message = CommandParser::parseLine(
-        QStringLiteral("S00000000|") + object + (fields.isEmpty() ? QString() : QLatin1Char(' ') + fields.join(QLatin1Char(' '))));
-    message.object = object;
-    message.kvs = kvs;
-    deliverLineForTest(message);
-}
-
-quint64 RadioModel::beginStatusSession()
-{
-    m_statusEpoch = m_statusIngress ? m_statusIngress->beginSession() : 0;
-    openObservationSession(m_statusEpoch);
-    return m_statusEpoch;
-}
-
 void RadioModel::openObservationSession(quint64 epoch)
 {
     m_observationEpoch = epoch;
@@ -13775,11 +13537,8 @@ void RadioModel::createDefaultSliceOnPan(const QString& panId,
 
 void RadioModel::applyProfileChanges(const ProfileDelta& d)
 {
-    // Database import/export flags arrive without a profile type. They never
-    // co-occur with a list/current in one delta (the backend emits either a
-    // flags delta or a type/list-current delta), but a single flags kv-set may
-    // carry both — apply each independently (change-gated), matching the old
-    // handleProfileStatus's two separate ifs, then fall through to type routing.
+    // A database status can carry both import and export flags without a
+    // profile type. Apply each independently before routing typed profiles.
     bool flagHandled = false;
     if (d.importing) {
         if (m_profileDatabaseImporting != *d.importing) {
@@ -14038,8 +13797,10 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxRestorePending = false;
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
+        // setDax increments before notifying listeners. A nested operator
+        // edit owns its own later write, even if it also selected DAX.
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites() + 1;
         m_transmitModel.setDax(true);
-        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -14104,68 +13865,91 @@ void RadioModel::finishTransmitDaxRelease()
     }
 }
 
+namespace {
+enum class WsprRoute { Unsupported, SeamAudio, Dax };
+
+WsprRoute wsprRoute(const IRadioBackend* backend, const RadioCapabilities& caps)
+{
+    if (!backend || !caps.canTransmit) {
+        return WsprRoute::Unsupported;
+    }
+    // The keying and media gates require a DAX permit whenever DAX streams
+    // are declared. A PCM route cannot satisfy that contract.
+    if (!caps.hasDaxStreams) {
+        return wsprSeamAudioRouteReady(true, caps) ? WsprRoute::SeamAudio : WsprRoute::Unsupported;
+    }
+    if (caps.takesTxAudioOverSeam || caps.hostModulates || !caps.audioStreamControl
+        || !caps.audioStreamControl->supports(AudioStreamKind::DaxTransmit)
+        || backend->txRoutingPolicy().daxSelection != IRadioBackend::TxRoutingPolicy::DaxSelection::ClientStream) {
+        return WsprRoute::Unsupported;
+    }
+    return WsprRoute::Dax;
+}
+} // namespace
+
+bool RadioModel::hasWsprTxStream() const
+{
+    if (m_wsprTxTransition || !m_wsprTxInput.valid()) { return false; }
+    const WsprRoute route = wsprRoute(m_backend.get(), backendCapabilities());
+    if (m_wsprTxSeamAudioArmed) { return route == WsprRoute::SeamAudio; }
+    // Status can enable the audio permit before the selection reply.
+    // Keying during that interval would interrupt the pending selection.
+    return route == WsprRoute::Dax && m_wsprTxOwnershipRequested && !m_txSessionClosing
+        && !m_daxTxCreatePending && !m_daxTxOwnershipIntent && !m_wsprTxReleaseWhenReady
+        && daxTxStreamReady();
+}
+
 bool RadioModel::prepareWsprTransmit(const TxCoordinator::Request& input)
 {
     const TxCoordinator::Request request = input;
     if (!m_txCoordinator.ownsRequest(request) || !request.valid() || m_wsprTxTransition) { return false; }
+    const WsprRoute route = wsprRoute(m_backend.get(), backendCapabilities());
+    if (route == WsprRoute::Unsupported) { return false; }
     if (m_wsprTxInput.originalSessionCurrent()) {
-        return request.sameRequest(m_wsprTxInput);
+        return request.sameRequest(m_wsprTxInput)
+            && (m_wsprTxSeamAudioArmed ? route == WsprRoute::SeamAudio
+                                      : route == WsprRoute::Dax && m_wsprTxOwnershipRequested);
     }
+    if (route == WsprRoute::SeamAudio) {
+        m_wsprTxInput = request;
+        m_wsprTxSeamAudioArmed = true;
+        return true;
+    }
+
+    // The GUI may already have noted this producer as waiting for DAX.
+    // Never join a pending operator selection or inherit its cleanup.
+    const quint32 client = ourClientHandle();
+    const auto available = [this, client] {
+        return client != 0 && ourClientHandle() == client && isConnected() && !m_txSessionClosing
+            && !m_daxTxOwnershipIntent && !m_daxTxCreatePending && !m_daxTxUncertain
+            && !m_wsprTxReleaseWhenReady && !profileLoadRadioStateWritesHeld() && !isRadioTransmitting()
+            && (m_daxTxStreamId == 0 || m_daxTxClientHandle == client);
+    };
+    if (!available()) { return false; }
+
     const QPointer<RadioModel> self(this);
     m_wsprTxTransition = true;
     const auto transition = qScopeGuard([self] {
         if (self) { self->m_wsprTxTransition = false; }
     });
-    // Fail closed on an RX-only family before borrowing any station state. The
-    // UI refuses earlier with an operator-visible reason; this is the backstop
-    // so a future caller cannot reach the DAX/PTT path on a backend that has no
-    // transmitter. Today it would fail anyway, but only implicitly — the Flex
-    // `stream create` below would find no command sink (Principle VIII).
-    if (!backendCapabilities().canTransmit) {
-        return false;
-    }
-    // A seam-audio backend (takesTxAudioOverSeam: HL2 modulates locally, Icom ships
-    // PCM to its modulator) needs no Flex DAX stream and no `transmit dax`; the beacon
-    // reaches submitTxAudio via txFinalMonitorPcmReady. The mic is kept off by
-    // AudioEngine::startWsprPump()'s setDaxTxMode(true), which gates onTxAudioReady()
-    // locally on every family.
-    if (backendCapabilities().takesTxAudioOverSeam) {
-        m_wsprTxInput = request;
-        m_wsprTxSeamAudioArmed = true;
-        return true;
-    }
-    // Every other non-Flex family: the beacon rides a Flex `dax_tx` stream and
-    // nothing else provides one. Check before borrowing any station state —
-    // ensureDaxTxStream() below issues `stream create` and returns true
-    // optimistically on the pending reply, so on a backend whose command sink
-    // drops that command the prepare would "succeed" with a stream that never
-    // arrives, leaving `transmit dax` latched until the beacon times out and
-    // releases it several minutes later.
-    if (m_flexBackend == nullptr) {
-        return false;
-    }
-    // WSPR is generated in-process and sent through our own dax_tx stream.
-    // `transmit dax` is a station-wide setting the operator (or SmartSDR DAX2
-    // on Windows, #2315) owns, so hold it and release it in
-    // releaseWsprTransmit(). Leaving dax=1 latched would silently kill the
-    // next mic voice TX on every platform where updateDaxTxMode() is compiled
-    // out (Windows / Linux without PipeWire).
-    m_wsprTxInput = request;
-    m_wsprTxYieldAfterUse = !m_daxTxActive;
-    m_wsprTxOwnershipRequested = true;
-    m_wsprTxReleaseWhenReady = false;
-    const auto current = [self, request] {
-        return self && request.valid() && request.sameRequest(self->m_wsprTxInput);
+    const quint64 session = m_daxTxSession;
+    const quint64 incarnation = m_daxTxIncarnation;
+    const auto current = [self, request, client, session] {
+        return self && request.valid() && request.sameRequest(self->m_wsprTxInput)
+            && session == self->m_daxTxSession && self->ourClientHandle() == client
+            && self->isConnected() && !self->m_txSessionClosing
+            && wsprRoute(self->m_backend.get(), self->backendCapabilities()) == WsprRoute::Dax;
     };
+    m_wsprTxInput = request;
+    m_wsprTxYieldAfterUse = false;
     acquireTransmitDax(DaxTxFlagHolder::Wspr);
-    if (!current()) { releaseWsprTransmit(request); return false; }
-    const bool ready = beginDaxTxOwnership(true, true);
-    if (!current()) { releaseWsprTransmit(request); return false; }
-    if (!ready) {
-        releaseWsprTransmit(request);
-        return false;
+    if (current() && available() && incarnation == m_daxTxIncarnation) {
+        m_wsprTxYieldAfterUse = !m_daxTxActive;
+        m_wsprTxOwnershipRequested = true;
+        if (beginDaxTxOwnership(true, true) && current()) { return true; }
     }
-    return current();
+    if (self) { self->releaseWsprTransmit(request); }
+    return false;
 }
 
 void RadioModel::releaseWsprTransmit(const TxCoordinator::Request& input)

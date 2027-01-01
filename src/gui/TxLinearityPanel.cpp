@@ -76,7 +76,7 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
     setObjectName(compact ? QStringLiteral("txLinearityApplet") : QStringLiteral("txLinearityPage"));
     setAccessibleName(tr("Transmit linearity"));
     applyCanonSheet(this, [compact] { return QStringLiteral(
-        "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
+        "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.key|color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 3px 9px; font-size: 11px; }"
         "QPushButton { font-weight: 600; padding: 3px 4px; }"
         "QPushButton:hover { border-color: {{color.canon.cyan}}; }"

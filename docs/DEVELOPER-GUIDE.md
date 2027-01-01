@@ -53,8 +53,8 @@ changes.
 
 - **Model → Radio**: Model setters emit `commandReady(cmd)` →
   `RadioModel` sends to radio via TCP.
-- **Radio → Model**: Status messages (`S` lines) → `RadioModel::onStatusReceived()`
-  → routes to model's `applyStatus()`.
+- **Flex → Model**: `FlexStatusIngress` decodes the active LAN or SmartLink
+  session's lines. The backend delivers typed observations to model receivers.
 - **Model → GUI**: Models emit signals → GUI widgets update via slots.
 - **GUI → Model**: GUI widgets call model setters. Use `QSignalBlocker` or
   `m_updatingFromModel` guards to prevent echo loops.
@@ -245,7 +245,7 @@ which outrank both this file and `AGENTS.md`.
 | New GUI control | `RxApplet.cpp` for patterns, `VfoWidget.cpp` for tab panels |
 | New applet | Copy `EqApplet` as template, register in `AppletPanel` |
 | New overlay sub-menu | `SpectrumOverlayMenu.cpp` — `buildBandPanel()` as template |
-| New status object | `RadioModel::onStatusReceived()` — add routing |
+| New status object | `FlexStatusDecoders.cpp` — decode Flex reports and relay typed results |
 | New meter display | `MeterModel` parses all meters — wire to a gauge |
 | New Radio Setup tab | `RadioSetupDialog.cpp` — follow existing tab patterns |
 | New spot source | `DxClusterDialog.cpp` — follow existing tab patterns |

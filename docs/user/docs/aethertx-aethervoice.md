@@ -31,7 +31,7 @@ The ribbon shows what happens to your voice right now, low pitches on the left: 
 
 ## Choose a mode
 
-<picture><source srcset="/img/aethertx/aethervoice-mode.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/aethervoice-mode.webp" width="720" alt="The pointer clicks DX, then Rag Chew, then Contest. The dial moves to 33, 20 and 75 percent, and the lowest pitch shown on the left changes to 100, 50 and 215 hertz." /></picture>
+<picture><source srcset="/img/aethertx/aethervoice-mode.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/aethervoice-mode.webp" width="720" alt="The pointer clicks DX, then Rag Chew, then Contest. The dial moves to 60, 20 and 75 percent, and the lowest pitch shown on the left changes to 100, 50 and 215 hertz." /></picture>
 
 *Each mode keeps its own slider position.*
 

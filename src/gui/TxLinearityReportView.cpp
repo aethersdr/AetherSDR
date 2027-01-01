@@ -56,6 +56,7 @@ void field(QPainter& p, const Palette& c, const QRectF& box, double bloomX)
     bloom.setColorAt(1.0, withAlpha(c.accent, 0.0));
     p.fillRect(box, bloom);
     p.restore();
+    drawGlassLip(p, c, box, 6.0);
 }
 
 } // namespace
