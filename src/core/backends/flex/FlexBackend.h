@@ -159,6 +159,11 @@ public:
     void setAutoAgcThresholdLicenseProvider(std::function<bool()> provider);
     void setDspResetLicenseProvider(std::function<std::optional<bool>()> provider);
     void setIndependentTxSequenceProviderForTest(std::function<quint32()> sequence);
+    TxRoutingPolicy txRoutingPolicy() const override
+    {
+        return {TxRoutingPolicy::StateSource::Interlock, TxRoutingPolicy::TimeoutScope::LocalClient,
+                TxRoutingPolicy::DaxSelection::ClientStream};
+    }
     IndependentTxControl independentTxControl() const override;
     bool independentTxReady() const override;
     void stopIndependentTx(const TxCoordinator::Operation& operation,

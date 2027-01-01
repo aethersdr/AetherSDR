@@ -11978,6 +11978,12 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+# Injected TX status, timeout ownership and WSPR stream selection.
+add_executable(tx_routing_policy_test tests/tx_routing_policy_test.cpp)
+target_include_directories(tx_routing_policy_test PRIVATE src tests)
+target_link_libraries(tx_routing_policy_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_routing_policy_test COMMAND tx_routing_policy_test)
+
 add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
 target_include_directories(tci_cw_msg_test PRIVATE src tests)
 target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
@@ -15251,6 +15257,7 @@ set(AETHER_SETTINGS_CONSUMERS
     offline_health_registry_test
     rigctl_host_cw_text_test
     tx_operation_integration_test
+    tx_routing_policy_test
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test

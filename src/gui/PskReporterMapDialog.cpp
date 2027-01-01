@@ -2227,7 +2227,9 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
         return;
     }
     if (!routeReady) {
-        stopBeacon(tr("WSPR TX audio route is unavailable"));
+        stopBeacon(m_radioModel->backendCapabilities().hasDaxStreams
+                       ? tr("DAX TX is not available. Let any transmission or stream selection finish, then try again.")
+                       : tr("WSPR TX audio route is unavailable"));
         return;
     }
 
