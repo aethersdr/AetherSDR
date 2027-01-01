@@ -700,6 +700,8 @@ private:
     bool m_autoModInputEnabled = true;
     std::optional<qint64> m_modIdleConfirmedAtMs;
     bool m_modRestoring = false;
+    bool m_linkLostDuringRestore = false;
+    QString m_unrestoredModWarning;   // repeated as the last disconnect message
     std::optional<int> m_modRestoreReadingSlot;
     std::optional<int> m_modRestoreCheckedSlot;
     std::array<ModInputSlot, 4> m_modSlots{};
@@ -736,6 +738,7 @@ private:
     void queueNextModRestoreRead(qint64 now);
     void warnUnrestoredModInputs(const QString& reason, const QStringList& slotNames = {});
     bool restoreModInputsConfirmed();
+    void emitFinalDisconnectStatus(const QString& outcome);
     void checkModInput();
     void publishPhoneModulationLevel();
 

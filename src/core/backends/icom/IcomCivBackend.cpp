@@ -1063,9 +1063,13 @@ void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
     const QPointer<IcomCivBackend> alive(this);
     if (hasOwnedModInputsToRestore()) {
         (void)restoreModInputsConfirmed();
-        if (!alive || !m_connected) {
+        if (!alive) { return; }
+        if (m_linkLostDuringRestore) {
+            m_standbyOutcome = tr("Icom standby skipped because the radio link was lost.");
+            disconnectRadio();
             return;
         }
+        if (!m_connected) { return; }
     }
 
     m_standbyPhase = StandbyPhase::ReadSetting;
@@ -1353,13 +1357,14 @@ void IcomCivBackend::disconnectRadio()
     refreshAntennaReplayPermits(nowMs());
     m_cwBreakInMode = 1;
     m_preTuneTxPowerPercent = -1;
-    if (m_connected) {
+    // The operator asked for this disconnect, so a link lost during the restore
+    // is not a connection error. One would also cancel a pending radio switch.
+    const bool linkLost = std::exchange(m_linkLostDuringRestore, false);
+    if (m_connected || linkLost) {
         m_connected = false;
-        if (!standbyOutcome.isEmpty()) {
-            qCInfo(lcIcomLink).noquote() << standbyOutcome;
-            emit disconnectStatus(standbyOutcome);
-            if (!alive) { return; }
-        }
+        if (!standbyOutcome.isEmpty()) { qCInfo(lcIcomLink).noquote() << standbyOutcome; }
+        emitFinalDisconnectStatus(standbyOutcome);
+        if (!alive) { return; }
         emit disconnected();
     }
 }
@@ -2032,10 +2037,25 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
         emit sliceChanged(sliceId(), d);
     }
 
-    if (was)
-        emit disconnected();
-    if (!reason.isEmpty())
-        emit connectionError(reason);
+    if (m_modRestoring) {
+        // A reconnect started from disconnected() must not run inside the
+        // restore loop: the disconnect below it would tear down the new session.
+        m_linkLostDuringRestore = was;
+        return;
+    }
+    const QPointer<IcomCivBackend> alive(this);
+    if (!m_unrestoredModWarning.isEmpty()) { emitFinalDisconnectStatus(reason); }
+    if (alive && was) { emit disconnected(); }
+    if (alive && !reason.isEmpty()) { emit connectionError(reason); }
+}
+
+void IcomCivBackend::emitFinalDisconnectStatus(const QString& outcome)
+{
+    // The window shows this after the disconnect's own messages, which would
+    // otherwise replace the earlier warning before anyone could read it.
+    QStringList parts{outcome, std::exchange(m_unrestoredModWarning, {})};
+    parts.removeAll(QString());
+    if (!parts.isEmpty()) { emit disconnectStatus(parts.join(QLatin1Char(' '))); }
 }
 
 qint64 IcomCivBackend::modIdleFreshMs() const noexcept
@@ -2049,7 +2069,11 @@ bool IcomCivBackend::transmitterConfirmedIdle(qint64 now) const noexcept
         && m_civReported && !m_civAmbiguous
         && m_session->civAddress() == m_civReported
         && m_modIdleConfirmedAtMs && now - *m_modIdleConfirmedAtMs < modIdleFreshMs()
-        && !m_keyed && (m_modRestoring || (!m_tuning && !m_pendingPttIntent));
+        && !m_keyed
+        // A PTT poll sent before the tuner start can still answer "receive".
+        // A restore sends no tuner reads, so these could never clear there.
+        && (m_modRestoring || (!m_tuning && !m_pendingPttIntent
+                               && !m_tunerStatusPending && !m_tunerCycleRunning));
 }
 
 int IcomCivBackend::modInputItemForSlot(const ModulationProfile& mod, int slotIndex) const noexcept
@@ -2118,8 +2142,9 @@ bool IcomCivBackend::hasOwnedModInputsToRestore() const noexcept
 
 void IcomCivBackend::resetModInputSessionState()
 {
+    // m_modRestoring stays set here: only restoreModInputsConfirmed() clears it,
+    // because its nested loop may still be on the stack.
     m_modIdleConfirmedAtMs.reset();
-    m_modRestoring = false;
     m_modRestoreReadingSlot.reset();
     m_modRestoreCheckedSlot.reset();
     m_modSlots = {};
@@ -2472,9 +2497,10 @@ void IcomCivBackend::warnUnrestoredModInputs(const QString& reason, const QStrin
         return;
     }
     const QString netName = modInputChoiceName(*mod, mod->networkOnlyValue);
-    emit configurationWarning(QStringLiteral(
+    m_unrestoredModWarning = QStringLiteral(
         "Icom modulation input: %1 %2 (may remain on %3). %4")
-        .arg(reason, affected.join(QStringLiteral(", ")), netName, modInputRecoveryHint()));
+        .arg(reason, affected.join(QStringLiteral(", ")), netName, modInputRecoveryHint());
+    emit configurationWarning(m_unrestoredModWarning);
 }
 
 bool IcomCivBackend::restoreModInputsConfirmed()
@@ -7210,6 +7236,11 @@ bool IcomCivBackend::sendTunerCommandIfSupported(bool start, const TxCoordinator
     m_tunerPollsToSkip = 0;
     m_tunerStatusPending = start;
     m_tunerStartRefused = false;
+    if (start) {
+        // The tuner keys the radio before the next PTT report says so.
+        m_modIdleConfirmedAtMs.reset();
+        refreshModInputWrites(nowMs());
+    }
     sendUserCommand(cmdSetTuner(m_session->civAddress(),
                                 start ? 0x02 : 0x00), TxCoordinator::Command{operation, start, completion,
                                     TxCoordinator::Command::ReplayGroup::Atu});

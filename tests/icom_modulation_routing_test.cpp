@@ -244,10 +244,19 @@ struct IcomCivBackendTestAccess {
         b.checkModInput();
     }
 
+    static void allowStandby(IcomCivBackend& b)
+    {
+        b.m_session->m_authOk = b.m_session->m_haveRadioId = b.m_session->m_streamGranted = true;
+        b.m_session->m_advertisedCivAddress = b.m_civReported;
+        b.m_session->m_control = IcomStreamTestAccess::serial(b.m_session.get());
+    }
+
     static void simulateLinkDrop(IcomCivBackend& b)
     {
         b.onSessionDisconnected(QStringLiteral("transport lost"));
     }
+
+    static bool restoring(const IcomCivBackend& b) { return b.m_modRestoring; }
 
     static bool restoreConfirmed(IcomCivBackend& b)
     {
@@ -618,6 +627,75 @@ void testCwTextRevokesIdle()
     acknowledgeAndConfirmWrites(backend, {{116, 0x05}});
     check(settingWritesTo(Access::issued(backend), 116) == std::vector<int>{0x05},
           "setup waits for a new idle report after CW text");
+}
+
+void testTunerStartRevokesIdle()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc.state"), 0, true);
+    Access::deliver(backend, settingReply(118, 0x01));
+    Access::deliver(backend, settingReply(119, 0x00));
+    Access::deliver(backend, pttReply(false));
+    IcomStream& serial = Access::serial(backend);
+    const quint16 voice = IcomStreamTestAccess::lastSequence(serial);
+    check(Access::queuedSetter(backend, 119), "DATA setter waits behind the voice setup");
+    TxTestAuthority authority;
+    backend.setAtu(false, authority.operation, {});
+    check(Access::queuedSetter(backend, 119), "taking the tuner out of line keeps the queued setup");
+    backend.setAtu(true, authority.operation, {});
+    check(!Access::queuedSetter(backend, 119), "starting the tuner cancels the queued DATA setter");
+    check(!IcomStreamTestAccess::replayed(serial, voice), "starting the tuner revokes setup replay");
+    Access::deliver(backend, pttReply(false));
+    check(!Access::queuedSetter(backend, 119), "a receive report sent before the start admits no setup");
+}
+
+void testLinkLossDuringRestoreDefersReconnect()
+{
+    for (const bool standby : {false, true}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-9700");
+        queueIc9700Inputs(backend);
+        acknowledgeAndConfirmWrites(backend, {{115, 0x05}, {116, 0x05}});
+        QSignalSpy disconnects(&backend, &IRadioBackend::disconnected);
+        QSignalSpy errors(&backend, &IRadioBackend::connectionError);
+        QSignalSpy warnings(&backend, &IRadioBackend::configurationWarning);
+        QSignalSpy statuses(&backend, &IRadioBackend::disconnectStatus);
+        if (standby) { Access::allowStandby(backend); }
+        bool restoringAtDisconnect = true;
+        bool reconnectReachedValidation = false;
+        bool noErrorFirst = false;
+        QObject::connect(&backend, &IRadioBackend::disconnected, &backend, [&] {
+            restoringAtDisconnect = Access::restoring(backend);
+            // An empty host stops past the restore guard, before any socket.
+            const qsizetype before = errors.count();
+            backend.connectRadio(RadioConnectRequest{});
+            noErrorFirst = before == 0;
+            reconnectReachedValidation = errors.count() == before + 1
+                && errors.last().first().toString().contains(QStringLiteral("empty Icom host"));
+        });
+        bool quietInsideLoop = false;
+        QTimer::singleShot(0, &backend, [&] {
+            check(Access::restoring(backend), "the link drops inside the restore loop");
+            Access::simulateLinkDrop(backend);
+            quietInsideLoop = disconnects.isEmpty() && Access::restoring(backend);
+        });
+        RadioDisconnectRequest request;
+        request.requestStandby = standby;
+        backend.disconnectRadio(request);
+        check(quietInsideLoop, "a link loss is not announced while the restore is on the stack");
+        check(disconnects.count() == 1 && !restoringAtDisconnect,
+              "the disconnect is announced once, after the restore unwinds");
+        check(reconnectReachedValidation, "a reconnect from that announcement is accepted");
+        check(noErrorFirst && errors.count() == 1,
+              "a link lost during a requested disconnect raises no connection error");
+        const QString status = statuses.isEmpty() ? QString() : statuses.last().first().toString();
+        check(!warnings.isEmpty() && status.contains(QStringLiteral("may remain on")),
+              "the last disconnect message names the unrestored inputs");
+        check(status.contains(QStringLiteral("standby skipped because the radio link was lost")) == standby,
+              "only a standby request reports standby");
+        check(!Access::restoring(backend), "no restore state is left behind");
+    }
 }
 
 void testWorkerDropsSetup()
@@ -1261,6 +1339,8 @@ int main(int argc, char** argv)
     testQueuedSetupOptOutAndOperatorChange();
     testIdleEvidenceAtDispatch();
     testCwTextRevokesIdle();
+    testTunerStartRevokesIdle();
+    testLinkLossDuringRestoreDefersReconnect();
     testWorkerDropsSetup();
     testOnlyIdentifiedRadioSuppliesEvidence();
     testPcAudioRelatchesOperatorChoice();
