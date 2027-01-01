@@ -67,11 +67,13 @@ Each recording is a pair of files in the [SigMF](https://sigmf.org) format, whic
 
 With a slice on the panadapter, the `.sigmf-meta` file also holds that slice's average S-meter level, so a player can show the recording at its real strength. Leave the slice's frequency and filter and the panadapter's RF gain alone while you record, or this level is left out.
 
+The samples run to about ±32768, not ±1, so a program that expects ±1 shows them about 90 dB too strong.
+
 Keep the two files together. They hold no callsign, serial number or station name. To change the folder, press **Settings** in the applet, then **Change...**.
 
 **Gaps.** If the network or a slow disk loses samples, the applet shows how many gaps there were and how much time they cover. The recording marks each one, so nothing after it shifts in time.
 
-**A recording ends by itself** when the channel is turned off, changes its rate or moves to another panadapter, when the radio disconnects, or when less than 512 MB is free on the disk. The applet says which. Everything recorded up to then is kept.
+**A recording ends by itself** when the channel is turned off, changes its rate or moves to another panadapter, when the radio disconnects, when no IQ arrives for 60 seconds, when the disk refuses the data, or when less than 512 MB is free on it. The applet says which. Everything recorded up to then is kept.
 
 Recordings grow quickly:
 

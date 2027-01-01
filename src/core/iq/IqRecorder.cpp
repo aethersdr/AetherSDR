@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QStorageInfo>
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -75,6 +76,11 @@ void IqRecorder::dropLevelReference()
     m_writer.dropLevelReference();
 }
 
+QString IqRecorder::rateChangedText(int fromHz, int toHz)
+{
+    return QStringLiteral("The IQ rate changed from %1 to %2 kHz.").arg(fromHz / 1000).arg(toHz / 1000);
+}
+
 // Returns what went wrong, or nothing.
 QString IqRecorder::open(const DaxIqFrame& frame)
 {
@@ -90,6 +96,7 @@ QString IqRecorder::open(const DaxIqFrame& frame)
     m_gaps.reset();
     m_lease = frame.active;
     m_revoked = false;
+    m_lastSaveMs = 0;
     m_status.state = IqRecorderStatus::State::Recording;
     m_status.sampleRate = frame.sampleRate;
     m_status.dataPath = m_writer.dataPath();
@@ -141,15 +148,12 @@ void IqRecorder::receive(const DaxIqFrame& frame)
         }
     }
     if (frame.sampleRate != m_status.sampleRate) {
-        finish(QStringLiteral("The IQ rate changed from %1 to %2 kHz.")
-            .arg(m_status.sampleRate / 1000).arg(frame.sampleRate / 1000));
+        finish(rateChangedText(m_status.sampleRate, frame.sampleRate));
         return;
     }
-    // A restarted stream counts from anywhere, so the pause cannot be measured.
-    if (frame.active != m_lease) {
-        finish(QStringLiteral("The IQ stream was restarted or moved to another pan."));
-        return;
-    }
+    // The stream was registered anew, for a reason only its owner knows: nothing
+    // more is written, and endStream() or check() ends the recording.
+    if (frame.active != m_lease) { return; }
     m_sincePacket.start();
     const IqGapTracker::Step step = m_gaps.next(frame.packetCount, frame.radioNs,
         frame.samples.size() / 2, frame.sampleRate);
@@ -180,11 +184,13 @@ void IqRecorder::check()
         }
     }
     // The file is written whole each time, so a long list of gaps is written
-    // less often. A failure here is tried again; the last try is in close().
-    const qint64 saveMs = 1000 * (1 + m_writer.captures() / 1000);
-    if (m_writer.metadataChanged() && m_sinceSave.elapsed() >= saveMs) {
+    // less often. A save waits for the disk while packets queue up, so a slow one
+    // is followed by a longer pause. A failure is tried again, last in close().
+    const qint64 pauseMs = std::max<qint64>(1000 * (1 + m_writer.captures() / 1000), 10 * m_lastSaveMs);
+    if (m_writer.metadataChanged() && m_sinceSave.elapsed() >= pauseMs) {
         m_sinceSave.start();
         m_writer.saveMetadata();
+        m_lastSaveMs = m_sinceSave.restart();
     }
     publish();
 }

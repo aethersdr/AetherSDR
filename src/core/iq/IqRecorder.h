@@ -41,6 +41,8 @@ class IqRecorder : public QObject {
 public:
     explicit IqRecorder(QObject* parent = nullptr);
 
+    static QString rateChangedText(int fromHz, int toHz);
+
     void receive(const DaxIqFrame& frame);
 
 public slots:
@@ -71,6 +73,7 @@ private:
     QTimer m_timer{this};
     QElapsedTimer m_sincePacket;
     QElapsedTimer m_sinceSave;
+    qint64 m_lastSaveMs = 0;    // how long it took
     QElapsedTimer m_sinceDiskCheck;
     QString m_basePath;
     QString m_hardware;

@@ -96,11 +96,11 @@ IqRecorderApplet::IqRecorderApplet(QWidget* parent)
     figures->setContentsMargins(0, 0, 0, 0);
     m_time = new QLabel(m_figures);
     m_time->setObjectName(QStringLiteral("iqRecorderTime"));
-    m_time->setAccessibleName(tr("Length of the recording"));
+    m_time->setAccessibleDescription(tr("Length of the recording"));   // a name would hide the value
     theme.applyStyleSheet(m_time, labelStyle("color.text.primary", 13));
     m_size = new QLabel(m_figures);
     m_size->setObjectName(QStringLiteral("iqRecorderSize"));
-    m_size->setAccessibleName(tr("Size of the recording"));
+    m_size->setAccessibleDescription(tr("Size of the recording"));
     m_size->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     theme.applyStyleSheet(m_size, labelStyle("color.text.secondary", 11));
     figures->addWidget(m_time);
@@ -236,7 +236,7 @@ void IqRecorderApplet::refresh()
     m_gaps->setVisible(hasFile && status.gaps > 0);
     const QString gaps = status.gaps == 1 ? tr("1 gap") : tr("%1 gaps").arg(status.gaps);
     m_gaps->setText((status.gapsExact ? tr("%1, %2 s lost") : tr("%1, at least %2 s lost"))
-        .arg(gaps).arg(status.gapSeconds, 0, 'f', 2));
+        .arg(gaps).arg(status.gapSeconds, 0, 'f', 3));
 
     QString text;
     const char* token = "color.text.secondary";

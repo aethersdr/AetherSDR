@@ -165,8 +165,10 @@ void IqRecorderModel::checkStream(int channel)
                                          : tr("DAX IQ channel %1 was taken off its pan.").arg(channel);
     } else if (stream.streamId != m_streamId) {
         reason = tr("DAX IQ channel %1 was restarted.").arg(channel);
+    } else if (m_status.sampleRate != 0 && stream.sampleRate != m_status.sampleRate) {
+        reason = IqRecorder::rateChangedText(m_status.sampleRate, stream.sampleRate);
     } else {
-        return;     // a new rate is the recorder's to see: it is in the packets
+        return;
     }
     QMetaObject::invokeMethod(m_recorder, [recorder = m_recorder, reason] { recorder->endStream(reason); });
 }

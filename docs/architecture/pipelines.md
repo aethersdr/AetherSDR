@@ -240,6 +240,7 @@ SPOT PIPELINES:                             ◄── SPOT WORKER THREAD
 | **Spot** | DxCluster, RBN, WSJT-X, POTA, FreeDV clients | ~0% | moveToThread | Batched 1/sec forwarding |
 | **CwDecoder** | ggmorse decode loop | ~0% | QThread::create | On-demand start/stop per CW mode |
 | **DAX IQ** | DaxIqModel worker | ~0% | moveToThread | Byte-swap + pipe I/O |
+| **IQ recorder** | IqRecorder | not yet measured in-app | moveToThread | SigMF file writes; on-demand, started by the first recording, then kept |
 | **AX.25 TNC** | AetherAx25LibmodemShim worker | ~0% | moveToThread | HDLC/AX.25 + AFSK decode; on-demand when the packet tab is active |
 | **Data2G receive** | Data2gReceiveModel worker | not yet measured in-app | moveToThread | Receive-only HF Data monitor; exists only while Monitor is on |
 | **DXCC** | DxccColorProvider ADIF parser | ~0% | moveToThread | One-shot at startup |

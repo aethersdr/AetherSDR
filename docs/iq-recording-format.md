@@ -6,7 +6,8 @@ them. `SigMfWriter` (`src/core/iq/`) writes both. Any SigMF reader can open the
 pair; the `aethersdr:` fields below are optional extras.
 
 A *sample* is one I,Q pair. The samples are what the radio sent: 32-bit
-little-endian floats (`cf32_le`), neither rescaled nor conjugated.
+little-endian floats (`cf32_le`), neither rescaled nor conjugated. A signal above
+the center frequency has a positive frequency.
 
 ## Standard fields
 
@@ -35,8 +36,8 @@ nothing lost. For each capture
     lost so far = core:global_index - core:sample_start
 
 so the gap before a capture is the amount by which this grows from the capture
-before it. It covers packets the network lost and packets dropped because the
-disk was too slow.
+before it. It covers packets the network lost, packets that arrived after a later
+one, and packets dropped because the disk was too slow.
 
 The length comes from the radio's own time stamps and is exact. If a packet has
 none, the length comes from the packet count, which wraps at 16. That is a

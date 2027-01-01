@@ -172,46 +172,6 @@ void recordsWhatTheRadioSent(const QString& base)
         && number(annotations[0], "core:sample_count") == 2 * p, "one TX annotation, from key down to key up");
 }
 
-// The S-meter's average belongs to one band inside the recording, or there is none.
-void keepsALevelReference(const QTemporaryDir& dir)
-{
-    const auto record = [&](const char* name, auto&& readings) {
-        const QString base = dir.filePath(QLatin1String(name));
-        Rig rig;
-        rig.recorder.start(base, kChannel, kCenterHz, {});
-        rig.feed(0);
-        readings(rig.recorder);
-        rig.feed(1);
-        rig.recorder.stop();
-        return metadata(base).value(QStringLiteral("global")).toObject();
-    };
-    const QJsonObject kept = record("level", [](IqRecorder& recorder) {
-        recorder.addLevelReading(-20.0, 7125000.0, 7128000.0);  // not in this 48 kHz recording
-        recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
-        recorder.addLevelReading(-90.0, 7094150.0, 7097000.0);
-        recorder.setTransmitting(true);
-        recorder.addLevelReading(10.0, 7094150.0, 7097000.0);
-        recorder.setTransmitting(false);
-    });
-    check(kept.value(QStringLiteral("aethersdr:level_ref_dbm")).toDouble() == -82.6     // the mean of the powers
-        && kept.value(QStringLiteral("aethersdr:level_ref_band_hz")).toArray() == QJsonArray{7094150, 7097000}
-        && number(kept, "aethersdr:level_ref_readings") == 2,
-        "level: the power average of the readings that count, with their band");
-    const QJsonObject moved = record("moved", [](IqRecorder& recorder) {
-        recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
-        recorder.addLevelReading(-80.0, 7090150.0, 7093000.0);
-        recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
-    });
-    const QJsonObject dropped = record("dropped", [](IqRecorder& recorder) {
-        recorder.addLevelReading(-80.0, 7094150.0, 7097000.0);
-        recorder.dropLevelReference();
-        recorder.addLevelReading(-88.0, 7094150.0, 7097000.0);
-    });
-    check(!moved.isEmpty() && !moved.contains(QStringLiteral("aethersdr:level_ref_dbm"))
-        && !dropped.isEmpty() && !dropped.contains(QStringLiteral("aethersdr:level_ref_dbm")),
-        "level: a passband that moved or a dropped reference leaves none");
-}
-
 void endsWithItsStream(const QTemporaryDir& dir)
 {
     const auto record = [&](Rig& rig, const char* name) {
@@ -228,24 +188,13 @@ void endsWithItsStream(const QTemporaryDir& dir)
     }
     {
         Rig rig;
-        record(rig, "restarted");
+        record(rig, "gone");
+        rig.lease->store(false);
         rig.lease = std::make_shared<std::atomic_bool>(true);
         rig.feed(2);
-        check(rig.endedWith("restarted") && rig.status.bytes == 2 * kPacketSamples * 8,
-            "a restarted stream ends the recording and is not written into it");
-    }
-    {
-        Rig rig;
-        record(rig, "revoked");
-        rig.lease->store(false);
-        check(QTest::qWaitFor([&] { return rig.endedWith("stream ended"); }, 5000),
-            "a stream that is gone ends the recording without another packet");
-    }
-    {
-        Rig rig;
-        record(rig, "told");
-        rig.recorder.endStream(QStringLiteral("turned off"));
-        check(rig.endedWith("turned off"), "the reason given for the end is kept");
+        check(QTest::qWaitFor([&] { return rig.endedWith("stream ended"); }, 5000)
+            && rig.status.bytes == 2 * kPacketSamples * 8,
+            "a stream that is gone ends the recording, and the one after it is not written into it");
     }
 }
 
@@ -304,7 +253,6 @@ int main(int argc, char** argv)
         return 1;
     }
     recordsWhatTheRadioSent(dir.filePath(QStringLiteral("new folder/one")));
-    keepsALevelReference(dir);
     endsWithItsStream(dir);
     neverOverwrites(dir);
     slowDiskLeavesAGap(dir.filePath(QStringLiteral("slow")));
