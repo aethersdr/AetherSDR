@@ -3436,6 +3436,9 @@ if(Qt6WebSockets_FOUND)
         src/gui/FreeDvReporterModel.cpp
     )
     target_link_libraries(aethercore PUBLIC Qt6::WebSockets)
+    add_executable(aetherd_remote_display_probe src/aetherd/RemoteDisplayProbe.cpp)
+    target_include_directories(aetherd_remote_display_probe PRIVATE src)
+    target_link_libraries(aetherd_remote_display_probe PRIVATE aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
 endif()
 
 if(Qt6Keychain_FOUND)

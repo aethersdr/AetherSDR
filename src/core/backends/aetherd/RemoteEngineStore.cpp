@@ -1,6 +1,8 @@
 #include "RemoteEngineStore.h"
 
 #include "core/AppSettings.h"
+#include "core/SettingsDatabase.h"
+#include "core/SettingsPaths.h"
 #include "core/SettingsCredentialPolicy.h"
 
 #include <QHostAddress>
@@ -196,6 +198,43 @@ void RemoteEngineStore::forget(const QString& engineId)
     }
 #endif
     (void)AppSettings::instance().takeSessionCredential(key);
+}
+
+void RemoteEngineStore::primeReadOnly(const QString& id, QObject* context,
+                                       std::function<void(bool)> done)
+{
+    if (!context) { return; }
+#ifdef HAVE_KEYCHAIN
+    QString json;
+    if (persistentStoreAvailable() && RemoteEngineCredentials::validEngineId(id)
+        && SettingsDatabase::readAppValueFromFile(SettingsPaths::databasePath(), kRootKey, json)) {
+        const auto engines = QJsonDocument::fromJson(json.toUtf8()).object()["engines"].toArray();
+        for (const auto& entry : engines) {
+            const auto record = fromJson(entry.toObject());
+            if (record.engineId != id || !validLanUrl(record.lanUrl)
+                || (!record.tailnetUrl.isEmpty() && !validTailnetUrl(record.tailnetUrl))) {
+                continue;
+            }
+            auto* job = new QKeychain::ReadPasswordJob(QLatin1String(kKeychainService), context);
+            job->setAutoDelete(true);
+            job->setKey(SettingsCredentialPolicy::aetherdCredentialKey(id));
+            job->setInsecureFallback(false);
+            QObject::connect(job, &QKeychain::Job::finished, context, [record, done](QKeychain::Job* finished) {
+                auto selected = record;
+                if (finished->error() == QKeychain::NoError) {
+                    selected.token = static_cast<QKeychain::ReadPasswordJob*>(finished)->textData();
+                }
+                if (selected.usable()) { RemoteEngineCredentials::setSession(selected); }
+                done(selected.usable());
+            });
+            job->start();
+            return;
+        }
+    }
+#else
+    Q_UNUSED(id)
+#endif
+    QTimer::singleShot(0, context, [done] { done(false); });
 }
 
 void RemoteEngineStore::primeSessions(QObject* context, std::function<void(int)> done)

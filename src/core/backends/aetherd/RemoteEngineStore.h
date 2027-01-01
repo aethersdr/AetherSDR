@@ -38,7 +38,11 @@ public:
     // cache. done(primed) runs on context's thread once all reads answer.
     static void primeSessions(QObject* context, std::function<void(int primed)> done = {});
 
-    [[nodiscard]] static bool persistentStoreAvailable();
+    // Load only a selected saved pairing. Never opens a writable settings
+    // database or triggers settings migration, initialization or recovery.
+    static void primeReadOnly(const QString& engineId, QObject* context,
+                              std::function<void(bool)> done);
+    static bool persistentStoreAvailable();
 
     // "wss://192.0.2.7:8443" -> true; anything not wss://<IP>:<port> -> false.
     [[nodiscard]] static bool validLanUrl(const QString& url);
