@@ -25,6 +25,9 @@ QString AetherAgcHandoff::reasonAgainst(const Conditions& c)
     if (!c.float32Audio) {
         return tr("Needs uncompressed audio at full bandwidth.");
     }
+    if (c.fullDuplex) {
+        return tr("Turn off full duplex first.");
+    }
     if (!c.sliceIsAudible) {
         return tr("Turn up this slice first.");
     }

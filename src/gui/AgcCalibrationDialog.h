@@ -93,6 +93,7 @@ private slots:
     void onQuietSpot(bool quiet, float marginDb);
     void onFinished(bool applied);
     void pollNoiseFloor();
+    void stopIfAgcChanged();
     void refreshFromSlice();
     void refreshSliceCombo();
 

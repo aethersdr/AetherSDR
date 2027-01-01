@@ -510,6 +510,7 @@ void AgcCalibrationDialog::connectSlice(SliceModel* slice)
             this, &AgcCalibrationDialog::updateModeUi);
     connect(slice, &SliceModel::externalReceiveReplacementChanged,
             this, &AgcCalibrationDialog::updateModeUi);
+    connect(slice, &SliceModel::agcModeChanged, this, &AgcCalibrationDialog::stopIfAgcChanged);
     connect(slice, &SliceModel::agcModeChanged, this, &AgcCalibrationDialog::updateModeUi);
     connect(slice, &SliceModel::externalReceiveAgcModeChanged,
             this, &AgcCalibrationDialog::updateModeUi);
@@ -762,8 +763,24 @@ void AgcCalibrationDialog::refreshFromSlice()
     m_curve->setCurrentValue(liveValue());
 }
 
+void AgcCalibrationDialog::stopIfAgcChanged()
+{
+    if (!m_engine.isRunning() || !m_slice) {
+        return;
+    }
+    // A sweep holds for one AGC: not with the radio's switched on or off under
+    // it, and not once AetherAGC levels the audio it measures.
+    const bool sweepsOffLevel = m_engine.strategy() == AgcTCalibrator::Strategy::TargetLevel;
+    if (sweepsOffLevel != (m_slice->agcMode() == QStringLiteral("off"))
+        || (m_audio && !m_sweepTciActive && m_audio->aetherAgcEnabled())) {
+        m_engine.stop();  // puts the original value back
+        m_recLabel->setText(tr("Calibration stopped: the AGC was changed."));
+    }
+}
+
 void AgcCalibrationDialog::pollNoiseFloor()
 {
+    stopIfAgcChanged();
     if (!m_slice || !m_noiseFloorFn) {
         return;
     }

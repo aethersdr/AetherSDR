@@ -16,7 +16,7 @@ Both have the same job. AetherAGC follows the noise by itself and shows what it 
 | For | You need |
 |-----|----------|
 | **Find knee** | A radio with an AGC-T control, **PC Audio** on, and only this slice audible |
-| **AetherAGC** | A FlexRadio, **PC Audio** on with uncompressed audio at full bandwidth, and only one slice audible |
+| **AetherAGC** | A FlexRadio, **PC Audio** on with uncompressed audio at full bandwidth, full duplex off, and only one slice audible |
 
 If something is missing, the button is dimmed and the page or its tooltip says what. On a Hermes-Lite 2, an ANAN or an RTL-SDR the AGC runs on your computer already, so AetherAGC isn't offered.
 
@@ -50,7 +50,8 @@ While AetherAGC is on, the radio's own AGC is off. Its speaker and headphones, a
 - **Before NR** puts AetherAGC ahead of the noise reduction in use instead of behind it. AetherSDR starts with what suits each method: behind NR2, ahead of the others. Your choice is remembered for each method
 - **On a band change** it stays on. Auto AGC remembers its threshold for each band and antenna
 - **While you transmit** it learns nothing
-- **It goes off by itself** when something it needs is missing, for example when you unmute a second slice, or when somebody turns the radio's AGC on. The page says why
+- **Copy Assist** set to transcribe from unprocessed audio bypasses AetherAGC too. With the radio's AGC off, that audio is quiet and has no AGC. If Copy Assist misses speech, let it use the processed audio or go back to **Radio AGC**
+- **It goes off by itself** when something it needs is missing, for example when you unmute a second slice or turn on full duplex, or when somebody turns the radio's AGC on. The page says why
 
 ## Using Find knee with the radio's AGC
 

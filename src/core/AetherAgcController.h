@@ -67,6 +67,8 @@ public:
     static constexpr int kTickMs = 250;
     // A band change that replaces the slice keeps AetherAGC on.
     static constexpr int kResumeMs = 5000;
+    // After the radio's AGC came on: until what was sent before must have shown.
+    static constexpr int kSettleMs = 2000;
 
 signals:
     void changed();
@@ -103,7 +105,9 @@ private:
     QJsonObject m_places;  // method -> "before" or "after", where it isn't ours
     QString m_note;
     int m_resumeTicks{0};
+    int m_settleTicks{0};
     int m_sliceId{-1};  // it was on last
+    QPointer<SliceModel> m_taken;  // the same
 
     // Of the radio it is connected to; kept with it.
     QString m_radioKey;

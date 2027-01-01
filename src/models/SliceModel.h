@@ -384,6 +384,7 @@ public:
     {
         return m_externalReceiveAudioReplacement;
     }
+    bool decodedAudioReplacementActive() const { return m_decodedAudioReplacement; }
     void setDiversity(bool on);
     bool diversity() const { return m_diversity; }
     bool isDiversityChild() const { return m_diversityChild; }

@@ -100,7 +100,7 @@ private:
     void  onManualSettle();              // manual record timer tick
     void  recordPoint(int value);        // append (value, currentRms) to curve
     void  finishSweep();                 // compute recommendation after a sweep
-    void  recompute(bool swept = false); // recompute recommendation from curve
+    void  recompute();                   // recompute recommendation from curve
     float currentRmsDb() const;
     void  evaluateQuietSpot();
 
@@ -118,6 +118,7 @@ private:
     int    m_recommended{-1};
 
     QVector<Point> m_curve;
+    bool   m_curveSwept{false};  // by a sweep, even if points were added by hand
 
     // Audio RMS smoothing (fed from the audio thread via a queued signal).
     float  m_rmsEma{0.0f};

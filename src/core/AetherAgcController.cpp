@@ -58,7 +58,8 @@ double volumeDb(const RadioModel& radio, float volume)
 
 bool audible(const SliceModel& slice)
 {
-    return !slice.audioMute() && slice.audioGain() > 0.0f;
+    // In the radio's own stream: a receiver played in a slice's place isn't.
+    return !slice.flexAudioMute() && slice.flexAudioGain() > 0.0f;
 }
 
 }  // namespace
@@ -94,10 +95,16 @@ AetherAgcController::AetherAgcController(AudioEngine* audio, RadioModel* radio, 
         m_resumeTicks = kResumeMs / kTickMs;
     });
     connect(&m_handoff, &AetherAgcHandoff::radioTookOver, this, [this] {
-        // The radio's AGC is on again: nothing is left to put back.
-        clearMark(m_markedBand);
+        // Or this is an old report, and "off" still on its way to the radio. So
+        // the note stays until that has shown.
+        m_settleTicks = kSettleMs / kTickMs;
     });
-    connect(&m_handoff, &AetherAgcHandoff::gaveBack, this, [this] { clearMark(m_markedBand); });
+    connect(&m_handoff, &AetherAgcHandoff::gaveBack, this, [this] {
+        // Where the slice is now. A band it just left still has its AGC off.
+        if (m_taken) {
+            clearMark(BandSettings::bandForFrequency(m_taken->frequency()));
+        }
+    });
     if (radio) {
         // While the radio can still be told.
         connect(radio, &RadioModel::aboutToDisconnect, this, [this] {
@@ -141,6 +148,7 @@ AetherAgcHandoff::Conditions AetherAgcController::conditionsFor(const SliceModel
     }
     const RadioCapabilities caps = m_radio->backendCapabilities();
     c.connected = m_radio->isConnected();
+    c.fullDuplex = m_radio->fullDuplexEnabled();
     c.pcAudio = AppSettings::instance().value(QStringLiteral("PcAudioEnabled"),
                                               QStringLiteral("True")).toString()
         == QLatin1String("True");
@@ -148,7 +156,8 @@ AetherAgcHandoff::Conditions AetherAgcController::conditionsFor(const SliceModel
     c.radioAgcCanBeOff = caps.clientAgc && caps.agcModes.contains(kOff)
         && (!caps.receiveDspControl || caps.receiveDspControl->supports(
                 ReceiveDspControl::Feature::Agc, slice->mode()));
-    c.otherReceiver = slice->externalReceiveReplacementActive();
+    c.otherReceiver = slice->externalReceiveReplacementActive()
+        || slice->decodedAudioReplacementActive();
     c.sliceIsAudible = audible(*slice);
     const auto slices = m_radio->slices();
     c.audibleSlices = static_cast<int>(std::ranges::count_if(slices, [](const SliceModel* other) {
@@ -180,6 +189,7 @@ void AetherAgcController::look()
         }
         m_radioKey.clear();
         m_resumeTicks = 0;
+        m_settleTicks = 0;
         m_seen.clear();
         return;
     }
@@ -196,6 +206,8 @@ void AetherAgcController::look()
         followVolume();
     } else if (m_resumeTicks > 0 && (--m_resumeTicks, resume())) {
         // on again
+    } else if (m_settleTicks > 0) {
+        --m_settleTicks;
     } else {
         putBackMarked();
     }
@@ -217,7 +229,7 @@ void AetherAgcController::followVolume()
 {
     // Otherwise the AGC would turn up what the operator turned down.
     if (m_audio && m_handoff.slice()) {
-        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, m_handoff.slice()->audioGain()));
+        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, m_handoff.slice()->flexAudioGain()));
     }
 }
 
@@ -225,6 +237,9 @@ void AetherAgcController::followVolume()
 
 void AetherAgcController::setOn(bool on)
 {
+    if (on && m_handoff.isActive()) {
+        return;  // another slice may be the active one now
+    }
     m_resumeTicks = 0;
     m_note.clear();
     if (on) {
@@ -263,11 +278,13 @@ bool AetherAgcController::takeOver()
     m_place = placeKey(*slice);
     m_markedBand = band;
     m_sliceId = slice->sliceId();
+    m_taken = slice;
+    m_settleTicks = 0;
     if (isSpeed(before)) {
         mark(*slice, before);  // first: a crash may follow
     }
     if (m_audio) {
-        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, slice->audioGain()));
+        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, slice->flexAudioGain()));
         m_audio->setAetherAgcSpeed(speedOf(m_speed));
         m_audio->setAetherAgcThresholdDb(m_thresholdDb);
     }

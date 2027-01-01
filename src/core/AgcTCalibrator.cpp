@@ -94,6 +94,7 @@ void AgcTCalibrator::cancelWithoutRestore()
     m_recommended = -1;
     m_pendingManualValue = -1;
     m_curve.clear();
+    m_curveSwept = false;
     if (hadCalibration) {
         emit finished(false);
     }
@@ -237,6 +238,7 @@ void AgcTCalibrator::startAutoSweep()
     m_originalValue = currentValue();
     m_recommended = -1;
     m_curve.clear();
+    m_curveSwept = false;
     m_running = true;
     m_auto = true;
     m_sweptOffLevel = useOffLevel();
@@ -292,6 +294,7 @@ void AgcTCalibrator::onSweepStep()
         m_manualTimer.stop();
         m_pendingManualValue = -1;
         m_curve.clear();
+        m_curveSwept = false;
         // After finished(false), which stop() has already emitted.
         emit noAudio();
         return;
@@ -325,7 +328,8 @@ void AgcTCalibrator::finishSweep()
     m_stepTimer.stop();
     m_running = false;
     m_auto = false;
-    recompute(/*swept=*/true);
+    m_curveSwept = true;
+    recompute();
     // Apply the recommendation so the operator immediately hears the result.
     // They still confirm with Apply (keep) or Stop (restore original).
     // Without one, the sweep must not leave its last step behind.
@@ -360,7 +364,7 @@ void AgcTCalibrator::recordPoint(int value)
     emit pointAdded(value, db);
 }
 
-void AgcTCalibrator::recompute(bool swept)
+void AgcTCalibrator::recompute()
 {
     if (!canWrite() || m_curve.size() < 3) {
         return;
@@ -403,23 +407,23 @@ void AgcTCalibrator::recompute(bool swept)
     //
     // A sweep's result is applied unasked, so there the knee must be plain: the
     // curve rises, and the bend lies clearly above the chord. The one below it,
-    // where the audio falls silent, is not a knee. Of points set by hand the
-    // operator is the judge.
+    // where the audio falls silent, is not a knee. That also holds with a point
+    // added by hand. Of a curve set by hand alone the operator is the judge.
     const Point& first = pts.first();
     const Point& last = pts.last();
     const float dx = static_cast<float>(last.value - first.value);
     const float dy = last.rmsDb - first.rmsDb;
     const float len = std::sqrt(dx * dx + dy * dy);
-    if (len < 1e-6f || (swept && dy < kLeastRiseDb)) {
+    if (len < 1e-6f || (m_curveSwept && dy < kLeastRiseDb)) {
         return;
     }
 
     int kneeValue = -1;
-    float maxDist = swept ? kLeastBendDb : -1.0f;
+    float maxDist = m_curveSwept ? kLeastBendDb : -1.0f;
     for (const Point& p : pts) {
         // Distance from point p to the chord, positive above it.
         const float above = (dx * (p.rmsDb - first.rmsDb) - dy * (p.value - first.value)) / len;
-        const float dist = swept ? above : std::abs(above);
+        const float dist = m_curveSwept ? above : std::abs(above);
         if (dist > maxDist) {
             maxDist = dist;
             kneeValue = p.value;
@@ -479,6 +483,7 @@ void AgcTCalibrator::clear()
         return;
     }
     m_curve.clear();
+    m_curveSwept = false;
     m_recommended = -1;
     m_pendingManualValue = -1;
     m_manualTimer.stop();

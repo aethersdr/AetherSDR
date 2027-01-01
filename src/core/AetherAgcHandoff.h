@@ -25,6 +25,7 @@ public:
     // What it depends on. The owner reports every change.
     struct Conditions {
         bool connected{false};
+        bool fullDuplex{false};        // it pauses while transmitting
         bool pcAudio{false};
         bool float32Audio{false};      // as received, not as asked for
         bool radioAgcCanBeOff{false};

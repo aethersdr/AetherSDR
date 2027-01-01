@@ -101,7 +101,10 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         if (!apply([&] {
             const SliceAgcRequest request{SliceAgcRequest::Field::Mode, entry.agcMode,
                 original->agcThreshold(), original->agcOffLevel(), SliceAgcRequest::Origin::Recall};
-            if (request.valid() && entry.agcMode != original->agcMode()) {
+            // The AGC that stands in for the radio's has it "off" meanwhile.
+            const QString now = original->externalReceiveReplacementActive()
+                ? original->agcMode() : original->agcModeToKeep();
+            if (request.valid() && entry.agcMode != now) {
                 if (original->externalReceiveReplacementActive()) {
                     m_backend->requestSliceAgc(original->sliceId(), request);
                 } else {
