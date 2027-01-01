@@ -552,8 +552,10 @@ bool ThemeManager::loadThemeFromPath(const QString& path)
         QMutexLocker lock(&m_stylesheetTokenMutex);
         m_warnedStylesheetTokens.clear();
     }
+    // A token only the previous theme defines must not outlive it.
+    m_rootScope->tokens.clear();
     rebuildScopePathIndex();
-    seedBuiltinDefaults();  // resets m_tokens (= root scope tokens) + re-seeds applet/* scope tree
+    seedBuiltinDefaults();  // re-seeds the root tokens + applet/* scope tree
 
     if (schemaVersion >= 2) {
         // v2 — primitives + nested scopes.  Canonical shape is
