@@ -35,6 +35,7 @@ class NvidiaAfxPack;
 // the dialog and the applet expose a `widget()` accessor so callers can
 // connect to these signals directly.
 class NrGainStrip;
+class NrView;
 
 class AetherDspWidget : public QWidget {
     Q_OBJECT
@@ -66,9 +67,16 @@ public:
     // Settings-menu AetherRxDialog calls it.
     void setDialogMode(bool on);
 
+    // What the receive filter lets through, for the picture in AetherRX.
+    void setFilterEdges(int lowHz, int highHz);
+
     // Disable the NR2 selector button when compressed (Opus / SmartLink)
     // audio is active — NR2 amplifies codec artifacts (#1597).
     void setNr2Available(bool available, const QString& tooltip);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 signals:
     // Explicit operator action, emitted before the engine request. Mode-based
@@ -124,6 +132,10 @@ private:
     QWidget* buildDfnrPage();
     QWidget* buildNnrPage();
 
+    // AetherRX's layout, in AetherDspWidgetLight.cpp.
+    void layOutLight();
+    void fitLightPage();
+
     // Restore defaults for the currently-selected DSP page.  No-op for
     // RN2 / BNR which expose no adjustable parameters.
     void resetCurrentTab();
@@ -154,6 +166,7 @@ private:
 
     AudioEngine*    m_audio;
     QStackedWidget* m_dspStack{nullptr};
+    NrView*         m_view{nullptr};  // in AetherRX only
     std::array<QPushButton*, NumDsps> m_dspBtns{};
 
     // NNR controls. The six advanced ones are uniform -- a slider, its value

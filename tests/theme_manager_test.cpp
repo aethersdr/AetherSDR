@@ -759,9 +759,8 @@ int main(int argc, char** argv)
     }
 
     // ── {{token|fallback}} and the Clear Obsidian glass ──
-    // The glass tokens exist only in window scopes (canon, and canon/aetherTx
-    // alone in Default Light), so an applet outside them keeps its colors, and a theme
-    // without them (2026, or a custom one saved earlier) keeps its own colors.
+    // RX and TX share the glass keys in 2027 and Default Light. Applets
+    // outside the window scopes and flat themes keep their own colors.
     {
         const QString sheet = QStringLiteral("{{color.canon.key|color.canon.nested}}");
         EXPECT_EQ(ThemeManager::extractReferencedTokens(sheet),
@@ -770,6 +769,8 @@ int main(int argc, char** argv)
         AetherSDR::theme::setContainer(&outside, QStringLiteral("applet/rx"));
         QWidget window;
         AetherSDR::theme::setContainer(&window, QStringLiteral("canon/aetherTx"));
+        QWidget rxWindow;
+        AetherSDR::theme::setContainer(&rxWindow, QStringLiteral("canon/aetherRx"));
         const auto contrast = [](const QColor& a, const QColor& b) {
             const auto lum = [](const QColor& c) {
                 const auto lin = [](double v) {
@@ -796,6 +797,12 @@ int main(int argc, char** argv)
             EXPECT_EQ(tm.resolveFor(&window, QStringLiteral("{{ color.canon.key | color.canon.nested }}")),
                       tm.resolveFor(&window, sheet));
             EXPECT_EQ(tm.value(&window, "color.canon.glass.top").isEmpty(), !glass);
+            EXPECT_EQ(tm.value(&rxWindow, "color.canon.glass.top").isEmpty(), !glass);
+            if (glass) {
+                for (const char* key : {"color.canon.key", "color.canon.keyOn", "color.canon.keyLit"}) {
+                    EXPECT_EQ(tm.cssFragment(&rxWindow, key), tm.cssFragment(&window, key));
+                }
+            }
             EXPECT_TRUE(tm.value(&outside, "color.canon.glass.top").isEmpty());
             if (!glass) {
                 continue;

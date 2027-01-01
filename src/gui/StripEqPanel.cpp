@@ -152,13 +152,15 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         auto* refLbl = new QLabel("Ref:");
         AetherSDR::ThemeManager::instance().applyStyleSheet(refLbl, nameStyle);
         row->addWidget(refLbl);
+        if (light) m_toolbarNames << refLbl;
 
         auto* refCombo = newCombo();
         for (const QString& id : ClientEqCurveWidget::referenceCurveIds())
             refCombo->addItem(id, id);
         refCombo->setFixedHeight(24);
+        refCombo->setAccessibleName(tr("Reference curve"));
         refCombo->setToolTip(
-            "Overlay a reference target curve on the EQ canvas (amber).\n"
+            "Overlay a reference target curve on the EQ canvas.\n"
             "• AT&T 1959 — Bell Labs intelligibility target, +5 dB @ 2.5 kHz\n"
             "• Heil DX — aggressive presence boost for SSB contests\n"
             "• Astatic D-104 — classic lollipop mic, sharp peak @ 3 kHz\n"
@@ -187,6 +189,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         auto* smoothingLbl = new QLabel("Smoothing:");
         AetherSDR::ThemeManager::instance().applyStyleSheet(smoothingLbl, nameStyle);
         row->addWidget(smoothingLbl);
+        if (light) m_toolbarNames << smoothingLbl;
 
         auto* smoothingCombo = newCombo();
         smoothingCombo->addItem("Off (1/96)", 96);
@@ -195,6 +198,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         smoothingCombo->addItem("1/6",         6);
         smoothingCombo->addItem("1/3",         3);
         smoothingCombo->setFixedHeight(24);
+        smoothingCombo->setAccessibleName(tr("Smoothing"));
         smoothingCombo->setToolTip(
             "Fractional-octave smoothing applied to the analyzer trace.\n"
             "Lower fraction = smoother (1/3 = most, 1/96 = off).\n"
@@ -246,7 +250,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
             "QPushButton:checked:hover { background: {{color.meter.gainReduction}}; }");
         if (light) {
             stagelight::styleChip(peakHoldBtn, QStringLiteral("color.meter.gainReductionText"));
-            peakHoldBtn->setMinimumWidth(58);
+            peakHoldBtn->setMinimumWidth(66);
         }
         connect(peakHoldBtn, &QPushButton::toggled, this, [this](bool on) {
             if (m_canvas) m_canvas->setPeakHoldFrozen(on);
@@ -504,7 +508,8 @@ void StripEqPanel::tickFftAnalyzer()
 // same tap as ever, and the switch.
 void StripEqPanel::tickLight()
 {
-    ClientEq* eq = m_audio ? m_audio->clientEqTx() : nullptr;
+    const bool rx = m_path == ClientEqApplet::Path::Rx;
+    ClientEq* eq = !m_audio ? nullptr : rx ? m_audio->clientEqRx() : m_audio->clientEqTx();
     if (!eq || !m_view) {
         return;
     }
@@ -512,13 +517,14 @@ void StripEqPanel::tickLight()
     m_view->syncSettings();
 
     std::vector<float> samples(ClientEqFftAnalyzer::kFftSize, 0.0f);
-    if (!m_audio->copyRecentClientEqTxSamples(samples.data(), ClientEqFftAnalyzer::kFftSize)) {
+    if (!(rx ? m_audio->copyRecentClientEqRxSamples(samples.data(), ClientEqFftAnalyzer::kFftSize)
+             : m_audio->copyRecentClientEqTxSamples(samples.data(), ClientEqFftAnalyzer::kFftSize))) {
         return;
     }
     m_sameTaps = samples == m_lastTap ? m_sameTaps + 1 : 0;
     m_lastTap = std::move(samples);
     if (m_sameTaps == 0) {
-        m_view->offerVoice(m_lastTap);
+        m_view->offerVoice(m_lastTap, rx ? m_audio->clientEqRxTapRate() : eq->sampleRate());
     }
     float peak = 0.0f;
     if (m_sameTaps < kStaleTaps) {
@@ -568,6 +574,7 @@ void StripEqPanel::showForPath(ClientEqApplet::Path path)
         ? m_audio->clientEqRx() : m_audio->clientEqTx();
     if (m_view) {
         m_view->setEq(eq);
+        m_view->setReceiving(path == ClientEqApplet::Path::Rx);
         m_view->setRunning(eq && eq->isEnabled());
     } else {
         m_canvas->setEq(eq);
@@ -684,6 +691,7 @@ void StripEqPanel::rebuildFilterRow()
             "QPushButton:hover { color: {{color.text.primary}}; border-color: {{color.accent}}; }"
             "QPushButton:checked { background: {{color.background.tx}};"
             "  color: {{color.accent.warning}}; border: 1px solid {{color.accent.warning}}; }");
+        if (m_view) stagelight::styleChip(b);
         b->setObjectName(QStringLiteral("eqRxFilter%1").arg(widthHz));
         b->setAccessibleName(
             QStringLiteral("Receive filter %1 Hz").arg(widthHz));
@@ -752,6 +760,8 @@ void StripEqPanel::moveEvent(QMoveEvent* ev)
 void StripEqPanel::resizeEvent(QResizeEvent* ev)
 {
     QWidget::resizeEvent(ev);
+    constexpr int kNamesFit = 440;
+    for (QWidget* name : m_toolbarNames) name->setVisible(width() >= kNamesFit);
     if (!m_restoring && isVisible()) saveGeometryToSettings();
 }
 

@@ -196,6 +196,15 @@ void ClientComp::copyMeteringFrom(const ClientComp& source) noexcept
     m_meters.limiterActive.store(source.limiterActive(), std::memory_order_relaxed);
 }
 
+void ClientComp::copyLiveFrom(const ClientComp& source) noexcept
+{
+    CompLive live;
+    if (source.readLive(live)) {
+        m_live.publish(live);
+        m_liveHops.store(live.hops, std::memory_order_relaxed);
+    }
+}
+
 void ClientComp::recacheIfDirty() noexcept
 {
     const uint64_t v = m_atomics.version.load(std::memory_order_acquire);

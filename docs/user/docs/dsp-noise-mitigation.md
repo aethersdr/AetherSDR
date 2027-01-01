@@ -16,7 +16,7 @@ AetherSDR gives you two layers of noise mitigation. The **radio-side** filters r
 
 The in-app guide **Help → Understanding Noise Cancellation...** covers the same ground for newcomers.
 
-<img src="/img/screens/aetherrx.png" width="720" alt="AetherRX window. The left column lists the receive chain stages AetherNR (selected), Gate, EQ, Compressor, Tube, Exciter and Final Output, each with an enable box, with REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the noise-reduction method tabs NR2, NR4, MNR, DFNR, RN2, BNR and NNR, the NR2 gain method and noise estimation options, post-processing toggles, mask sliders, and a status line reading METHOD No method running." />
+<img src="/img/screens/aetherrx.png" width="720" alt="AetherRX with AetherNR selected in the receive chain on the left. The right pane shows the noise reduction methods and NR2 settings. REC, PLAY, Settings and BYPASS are below the chain." />
 
 *The AetherRX window: the receive processing chain on the left, the selected stage's settings on the right.*
 
@@ -185,7 +185,7 @@ When you recall a band-stack bookmark, saved WNB values are applied only if the 
 All client-side methods live in **AetherRX**, on its **AetherNR** tab. Open it with **Tools → AetherRX...** or the **AetherRX** button on the VFO flag's DSP tab. That button lights up whenever a client NR method is running.
 
 - The **method row** picks one of NR2, NR4, MNR, DFNR, RN2, BNR or NNR; the page below it holds that method's settings. Methods that are not available on your computer or in your build are disabled with a tooltip explaining why.
-- A status strip shows the active method and its key setting.
+- The picture shows the received audio **before** (thin) and **after** (bold) the method, one spectrum over the other. The gold area between them is what was **removed**, and the number is how much quieter the audio is between words. The dashed lines are your receive filter. With no method running, it shows the received audio alone.
 - **BYPASS**, at the foot of the AetherRX window beside the settings gear, suppresses every receive stage at once, AetherNR included. Click it again to restore what was on. Use it to A/B processed and unprocessed audio.
 - The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. Where the radio offers no NR of its own in the slice's mode, it skips that step and goes straight to NR2.
 - Every individual radio-side (**NR**, **NRL**, **NRS**, **RNN**, **NRF**) and client-side (**NR2**, **RN2**, **NR4**, **DFNR**, **NNR**, **MNR**, **BNR**) noise reduction method also has an unbound toggle action in **Settings → Configure Shortcuts...** (under **DSP**) and in **MIDI Mapping** (under **RX**). Actions that are unavailable for your current platform, build, radio or mode announce a refusal in the status bar instead of silently doing nothing.
@@ -194,7 +194,7 @@ All client-side methods live in **AetherRX**, on its **AetherNR** tab. Open it w
 ### Rules that apply to all seven
 
 - **One at a time.** Selecting any client method turns off the one that was running. Any client method can be stacked with any radio-side filter.
-- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and status strip show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. NNR is the exception when every audible slice is CW: it keeps running on its CW-trained models. If voice and CW slices are audible together it switches off like the others, because the radio sends one mixed stream and one model cannot serve both. For noise help in CW, use NNR or the radio's NR and ANF.
+- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and the picture show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. NNR is the exception when every audible slice is CW: it keeps running on its CW-trained models. If voice and CW slices are audible together it switches off like the others, because the radio sends one mixed stream and one model cannot serve both. For noise help in CW, use NNR or the radio's NR and ANF.
 - **Stereo.** Each method runs one instance per audio channel, so a hard pan lands instantly and diversity keeps each antenna in its own ear.
 
 ### NR2 — Spectral Noise Reduction

@@ -112,7 +112,6 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent, StageLook l
     // ── Logo (big in the editor) ────────────────────────────────
     if (light) {
         m_view = new ExciterView;
-        m_view->setAccessibleName(tr("What the Exciter adds to your voice"));
         root->addWidget(m_view, 1);
         // Through the knobs, so that both show the same and save alike.
         connect(m_view, &ExciterView::bodyTuneChanged, this,
@@ -342,7 +341,10 @@ void StripPuduPanel::bindPicture()
 {
     if (!m_audio || !pudu()) return;
     if (m_logo) m_logo->setPudu(pudu());
-    if (m_view) m_view->setExciter(pudu());
+    if (m_view) {
+        m_view->setExciter(pudu());
+        m_view->setReceiving(m_side == Side::Rx);
+    }
 }
 
 void StripPuduPanel::refreshPicture()

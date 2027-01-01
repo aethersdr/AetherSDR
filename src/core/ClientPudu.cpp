@@ -192,6 +192,14 @@ void ClientPudu::copyMeteringFrom(const ClientPudu& source) noexcept
     m_meters.wetRmsDb.store(source.wetRmsDb(), std::memory_order_relaxed);
 }
 
+void ClientPudu::copyLiveFrom(const ClientPudu& source) noexcept
+{
+    ExciterLive live;
+    if (source.readLive(live)) {
+        m_live.publish(live);
+    }
+}
+
 void ClientPudu::recacheIfDirty() noexcept
 {
     const uint64_t v = m_atomics.version.load(std::memory_order_acquire);
@@ -376,6 +384,7 @@ void ClientPudu::process(float* interleaved, int frames, int channels) noexcept
         m_liveUnpublished += frames;
         if (m_liveUnpublished >= static_cast<int>(sampleRate() / 100.0)) {
             m_liveUnpublished = 0;
+            m_liveScratch.rate = static_cast<float>(sampleRate());
             m_live.publish(m_liveScratch);
         }
     }

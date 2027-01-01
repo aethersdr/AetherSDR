@@ -80,6 +80,12 @@ void StageView::setRunning(bool running)
     invalidateStill();
 }
 
+void StageView::setReceiving(bool receiving)
+{
+    m_receiving = receiving;
+    invalidateStill();
+}
+
 void StageView::setMotionPreference(Qt::MotionPreference preference)
 {
     m_motionReduced = preference == Qt::MotionPreference::ReducedMotion;

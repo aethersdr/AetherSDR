@@ -5965,7 +5965,10 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         auxiliaryEffects->syncParametersFrom(*m_clientEqRx, *m_clientGateRx,
             *m_clientCompRx, *m_clientTubeRx, *m_clientPuduRx);
     }
-    auto writeAudio = [this, source, externalSource, sourcePan, auxiliaryEffects,
+    // One that is not heard while transmitting leaves the place to one that is.
+    const bool ownsDisplay = !auxiliaryEffects
+        || (!txPresentationGated && auxiliaryOwnsDisplay(auxiliaryEffects));
+    auto writeAudio = [this, source, externalSource, sourcePan, auxiliaryEffects, ownsDisplay,
                        txPresentationGated, bypassRxChainForTx, &feedRecording](
                           const QByteArray& data,
                           bool applyOutputPan = false) {
@@ -6006,14 +6009,16 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         // EQ" rather than "after the second stage".
         const int tapFrames =
             postEqSource->size() / (2 * static_cast<int>(sizeof(float)));
-        if (tapFrames > 0 && !txPresentationGated
-            && (!auxiliaryEffects || !mainPcmSourceOwnsDisplay())) {
+        if (tapFrames > 0 && !txPresentationGated && ownsDisplay) {
+            m_clientEqTapRxRate.store(source == RxDspSource::Main ? m_rxProducerRate.load()
+                                                                 : DEFAULT_SAMPLE_RATE,
+                                      std::memory_order_relaxed);
             tapClientEqRxStereo(
                 reinterpret_cast<const float*>(postEqSource->constData()),
                 tapFrames);
         }
 
-        if (auxiliaryEffects && !txPresentationGated && !bypassRxChainForTx
+        if (auxiliaryEffects && ownsDisplay && !txPresentationGated && !bypassRxChainForTx
             && !data.isEmpty()) {
             updateAuxiliaryClientEffectMeters(*auxiliaryEffects);
         }
@@ -6104,6 +6109,26 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
     // and for an operator running no NR at all that was a full-buffer RMS pass
     // on the audio thread for every block, thrown away.
     float preNrRms = -1.0f;
+    // Both sides of the noise reduction for AetherRX's picture, under the rule
+    // of the EQ's tap: the main source while there is one, and nothing the
+    // operator cannot hear.
+    const bool showNr = m_nrTap.isWatched() && !txPresentationGated && !bypassRxChainForTx
+        && ownsDisplay;
+    const auto tapNr = [&](NrMethod method, const QByteArray& processed, int delayFrames = -1) {
+        if (!showNr) {
+            return;
+        }
+        const int rate = source == RxDspSource::Main ? m_rxProducerRate.load() : DEFAULT_SAMPLE_RATE;
+        constexpr qsizetype kFrameBytes = 2 * sizeof(float);
+        m_nrTap.feed(auxiliaryEffects ? static_cast<const void*>(auxiliaryEffects) : this, method,
+                     rate, delayFrames >= 0 ? delayFrames : nrDelayFrames(method, rate),
+                     reinterpret_cast<const float*>(pcm.constData()),
+                     static_cast<int>(pcm.size() / kFrameBytes),
+                     reinterpret_cast<const float*>(processed.constData()),
+                     static_cast<int>(processed.size() / kFrameBytes),
+                     std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
     const auto writeNrAudioAndLevel = [this, publishNrGain, &preNrRms, &pcm,
                                        &writeAudioAndLevel](
                                           const QByteArray& processed) {
@@ -6155,6 +6180,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             } else {
                 processed = rn2->process(pcm);
             }
+            tapNr(NrMethod::Rn2, processed);
             writeNrAudioAndLevel(processed);
         } else if (m_nr2Enabled) {
             if (!(externalSource ? externalSource->nr2.get()
@@ -6166,6 +6192,9 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                 ? externalSource->nr2Output
                 : (source == RxDspSource::KiwiSdr ? m_kiwiSdrNr2Output
                                                    : m_nr2Output);
+            tapNr(NrMethod::Nr2, nr2Output,
+                  (externalSource ? externalSource->nr2.get()
+                   : (source == RxDspSource::KiwiSdr ? m_kiwiSdrNr2.get() : m_nr2.get()))->fftSize());
             writeNrAudioAndLevel(nr2Output);
 
 #ifdef HAVE_SPECBLEACH
@@ -6175,6 +6204,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                 return; // enabled processor is still preparing or failed
             }
             QByteArray processed = nr4->process(pcm);
+            tapNr(NrMethod::Nr4, processed);
             writeNrAudioAndLevel(processed);
 #endif
 #ifdef HAVE_DFNR
@@ -6184,6 +6214,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                 return; // enabled processor is still preparing or failed
             }
             QByteArray processed = dfnr->process(pcm);
+            tapNr(NrMethod::Dfnr, processed);
             writeNrAudioAndLevel(processed);
 #endif
         } else if (m_nnrEnabled) {
@@ -6198,6 +6229,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             if (!externalSource && source != RxDspSource::KiwiSdr) {
                 m_nnrAppliedSlot.store(nnr->modelSlot(), std::memory_order_relaxed);
             }
+            tapNr(NrMethod::Nnr, processed, nnr->delaySamples());
             writeNrAudioAndLevel(processed);
 #ifdef HAVE_NVIDIA_AFX
         } else if (m_nvAfxEnabled) {
@@ -6206,6 +6238,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                 return; // enabled processor is still preparing or failed
             }
             QByteArray processed = nvAfx->process(pcm);
+            tapNr(NrMethod::Bnr, processed);
             writeNrAudioAndLevel(processed);
 #endif
 #ifdef __APPLE__
@@ -6215,21 +6248,41 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                 return; // enabled processor is still preparing or failed
             }
             QByteArray processed = mnr->process(pcm);
+            tapNr(NrMethod::Mnr, processed);
             writeNrAudioAndLevel(processed);
 #endif
         } else {
+            tapNr(NrMethod::None, pcm);
             writeAudioNrIdle(pcm);
         }
     }
 }
 
-void AudioEngine::updateAuxiliaryClientEffectMeters(RxClientEffects& source)
+bool AudioEngine::auxiliaryOwnsDisplay(const RxClientEffects* source)
 {
     // The main source owns the RX display whenever its typed stream is live.
-    // With auxiliary-only playback, retain the existing last-presented-source
-    // meter behavior without redirecting UI parameter writes to a DSP replica.
     if (mainPcmSourceOwnsDisplay()) {
-        return;
+        return false;
+    }
+    constexpr std::int64_t kQuietMs = 300;
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (source != m_shownAuxiliary && now - m_shownAuxiliaryMs < kQuietMs) {
+        return false;
+    }
+    m_shownAuxiliary = source;
+    m_shownAuxiliaryMs = now;
+    return true;
+}
+
+void AudioEngine::updateAuxiliaryClientEffectMeters(RxClientEffects& source)
+{
+    // Only the readings: UI parameter writes still go to the main stages.
+    if (m_rxPictureWatchers.load(std::memory_order_relaxed) > 0) {
+        m_clientEqRx->copyLiveFrom(source.eq());
+        m_clientCompRx->copyLiveFrom(source.comp());
+        m_clientTubeRx->copyLiveFrom(source.tube());
+        m_clientPuduRx->copyLiveFrom(source.pudu());
     }
     m_clientGateRx->copyMeteringFrom(source.gate());
     m_clientCompRx->copyMeteringFrom(source.comp());

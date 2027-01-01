@@ -166,6 +166,15 @@ void ClientTube::copyMeteringFrom(const ClientTube& source) noexcept
     m_meters.driveAppliedDb.store(source.driveAppliedDb(), std::memory_order_relaxed);
 }
 
+void ClientTube::copyLiveFrom(const ClientTube& source) noexcept
+{
+    TubeLive live;
+    if (source.readLive(live)) {
+        m_live.publish(live);
+        m_liveUpdates.store(live.updates, std::memory_order_relaxed);
+    }
+}
+
 void ClientTube::recacheIfDirty() noexcept
 {
     const uint64_t v = m_atomics.version.load(std::memory_order_acquire);

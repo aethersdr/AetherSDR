@@ -3,6 +3,7 @@
 #include "ClientCompKnob.h"
 #include "ClientGateCurveWidget.h"
 #include "ClientGateLevelView.h"
+#include "GateView.h"
 #include "EditorFramelessTitleBar.h"
 #include "Theme.h"
 #include "core/AppSettings.h"
@@ -64,10 +65,23 @@ const QList<float> kLookaheadOptions{ 0.0f, 1.0f, 1.5f, 3.0f, 5.0f };
 
 } // namespace
 
-StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
+StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
+    const bool light = look == StageLook::Light;
+    const auto makeKnob = [this, light](const QString& label) -> ClientCompKnob* {
+        if (light) {
+            auto* knob = new LightKnob(label);
+            m_lightKnobs.push_back(knob);
+            return knob;
+        }
+        auto* knob = new ClientCompKnob;
+        knob->setLabel(label);
+        knob->setCenterLabelMode(true);
+        knob->setFixedSize(76, 76);
+        return knob;
+    };
     setWindowTitle("Aetherial Gate");
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
@@ -99,9 +113,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
 
     // Threshold — the single largest control, matches Ableton's big
     // top-left knob.  -80..0 dB linear.
-    m_threshold = new ClientCompKnob;
-    m_threshold->setLabel("Thresh");
-    m_threshold->setCenterLabelMode(true);
+    m_threshold = makeKnob(QStringLiteral("Thresh"));
     m_threshold->setRange(-80.0f, 0.0f);
     m_threshold->setDefault(-40.0f);
     m_threshold->setValueFromNorm([](float n) { return -80.0f + n * 80.0f; });
@@ -109,15 +121,12 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     m_threshold->setLabelFormat([](float v) {
         return QString::number(v, 'f', 1) + " dB";
     });
-    m_threshold->setFixedSize(76, 76);
     connect(m_threshold, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyThreshold);
-    left->addWidget(m_threshold, 0, Qt::AlignHCenter);
+    left->addWidget(m_threshold, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Return — hysteresis, 0..20 dB linear.
-    m_returnKnob = new ClientCompKnob;
-    m_returnKnob->setLabel("Return");
-    m_returnKnob->setCenterLabelMode(true);
+    m_returnKnob = makeKnob(QStringLiteral("Return"));
     m_returnKnob->setRange(0.0f, 20.0f);
     m_returnKnob->setDefault(2.0f);
     m_returnKnob->setValueFromNorm([](float n) { return n * 20.0f; });
@@ -125,14 +134,13 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     m_returnKnob->setLabelFormat([](float v) {
         return QString::number(v, 'f', 2) + " dB";
     });
-    m_returnKnob->setFixedSize(76, 76);
     connect(m_returnKnob, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyReturn);
-    left->addWidget(m_returnKnob, 0, Qt::AlignHCenter);
+    left->addWidget(m_returnKnob, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Level / Curve — a pair, not a toggle. Both states stay on screen, and
-    // the lit one is the one being shown.
-    {
+    // the lit one is the one being shown. The Light look's picture is both.
+    if (!light) {
         toolbar->addWidget(new QLabel("View:"));
         auto* group = new QButtonGroup(this);
         group->setExclusive(true);
@@ -164,7 +172,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
         // Air between the pairs, and a word in front of each: four buttons in
         // an even row read as one set of four choices, when they are two
         // questions -- what the display shows, and how the gate behaves.
-        toolbar->addSpacing(16);
+        if (!light) toolbar->addSpacing(16);
         toolbar->addWidget(new QLabel("Mode:"));
         auto* group = new QButtonGroup(this);
         group->setExclusive(true);
@@ -173,7 +181,11 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
             auto* b = new QPushButton(text);
             b->setObjectName(QStringLiteral("gateMode") + text);
             b->setCheckable(true);
-            AetherSDR::ThemeManager::instance().applyStyleSheet(b, kFlipStyle);
+            if (light) {
+                stagelight::styleToggle(b);
+            } else {
+                AetherSDR::ThemeManager::instance().applyStyleSheet(b, kFlipStyle);
+            }
             b->setFixedHeight(22);
             group->addButton(b);
             toolbar->addWidget(b);
@@ -219,7 +231,11 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
         m_lookahead->setToolTip(
             "Lookahead: how far ahead of the threshold crossing the gate "
             "opens, so an attack is not clipped.");
-        applyPrimarySliderStyle(m_lookahead);
+        if (light) {
+            stagelight::styleSlider(m_lookahead);
+        } else {
+            applyPrimarySliderStyle(m_lookahead);
+        }
         toolbar->addWidget(m_lookahead);
 
         m_lookaheadValue = new QLabel;
@@ -244,29 +260,21 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
 
     // Stack the level history and the transfer curve so the toggle in
     // the left column can flip between them in place.
-    m_viewStack = new QStackedWidget;
-    m_levelView = new ClientGateLevelView;
-    m_curveView = new ClientGateCurveWidget;
-    m_viewStack->addWidget(m_levelView);   // index 0 = live history
-    m_viewStack->addWidget(m_curveView);   // index 1 = transfer curve
-    body->addWidget(m_viewStack, 1);
-
-    // Bottom row: Attack, Hold, Release, Floor (small knobs).
-    auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
-
-    auto makeBottomKnob = [](const QString& label) {
-        auto* k = new ClientCompKnob;
-        k->setLabel(label);
-        k->setCenterLabelMode(true);
-        k->setFixedSize(76, 76);
-        return k;
-    };
-
-    // Attack: 0.1..100 ms exponential.
+    if (light) {
+        m_view = new GateView;
+        connect(m_view, &GateView::thresholdChanged, this, &StripGatePanel::applyThreshold);
+        body->addWidget(m_view, 1);
+    } else {
+        m_viewStack = new QStackedWidget;
+        m_levelView = new ClientGateLevelView;
+        m_curveView = new ClientGateCurveWidget;
+        m_viewStack->addWidget(m_levelView);   // index 0 = live history
+        m_viewStack->addWidget(m_curveView);   // index 1 = transfer curve
+        body->addWidget(m_viewStack, 1);
+    }
 
     // Hold: 0..500 ms linear.
-    m_hold = makeBottomKnob("Hold");
+    m_hold = makeKnob("Hold");
     m_hold->setRange(0.0f, 500.0f);
     m_hold->setDefault(20.0f);
     m_hold->setValueFromNorm([](float n) { return n * 500.0f; });
@@ -276,10 +284,10 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     });
     connect(m_hold, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyHold);
-    bottom->addWidget(m_hold, 0, Qt::AlignHCenter);
+    left->addWidget(m_hold, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Release: 5..2000 ms exponential.
-    m_release = makeBottomKnob("Release");
+    m_release = makeKnob("Release");
     m_release->setRange(5.0f, 2000.0f);
     m_release->setDefault(100.0f);
     m_release->setValueFromNorm([](float n) {
@@ -293,10 +301,10 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     });
     connect(m_release, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyRelease);
-    bottom->addWidget(m_release, 0, Qt::AlignHCenter);
+    left->addWidget(m_release, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Floor: -80..0 dB linear.
-    m_floor = makeBottomKnob("Floor");
+    m_floor = makeKnob("Floor");
     m_floor->setRange(-80.0f, 0.0f);
     m_floor->setDefault(-15.0f);
     m_floor->setValueFromNorm([](float n) { return -80.0f + n * 80.0f; });
@@ -306,14 +314,14 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     });
     connect(m_floor, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyFloor);
-    bottom->addWidget(m_floor, 0, Qt::AlignHCenter);
+    left->addWidget(m_floor, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Ratio tucked in alongside — not in the vanilla Ableton layout,
     // but necessary because Ableton's Gate is pure-gate and we need
     // ratio for the expander half of the combined module.  1..10 —
     // capped below hard-gate ∞:1 so the knob has finer resolution
     // across the musically useful range.
-    m_ratio = makeBottomKnob("Ratio");
+    m_ratio = makeKnob("Ratio");
     m_ratio->setRange(1.0f, 10.0f);
     m_ratio->setDefault(2.0f);
     m_ratio->setValueFromNorm([](float n) {
@@ -325,13 +333,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
     });
     connect(m_ratio, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyRatio);
-    bottom->addWidget(m_ratio, 0, Qt::AlignHCenter);
-
-    // Thresh and Return lead the row: they are the two the operator sets
-    // first, and they were the column this layout did away with.
-    for (int i = bottom->count(); i > 0; --i) {
-        left->addItem(bottom->takeAt(0));
-    }
+    left->addWidget(m_ratio, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     root->addLayout(toolbar);
     root->addLayout(body, 1);
@@ -339,8 +341,9 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent)
 
     // Bind both views to the gate once so they start polling.
     if (m_audio && gate()) {
-        m_levelView->setGate(gate());
-        m_curveView->setGate(gate());
+        if (m_view) m_view->setGate(gate());
+        if (m_levelView) m_levelView->setGate(gate());
+        if (m_curveView) m_curveView->setGate(gate());
     }
 
     // Initial sync from the engine state.
@@ -372,6 +375,7 @@ void StripGatePanel::saveGateSettings() const
 void StripGatePanel::showForRx()
 {
     if (gate()) {
+        if (m_view) m_view->setGate(gate());
         if (m_levelView) m_levelView->setGate(gate());
         if (m_curveView) m_curveView->setGate(gate());
     }
@@ -444,6 +448,15 @@ void StripGatePanel::syncControlsFromEngine()
     }
 
     m_restoring = false;
+    refreshPicture();
+}
+
+void StripGatePanel::refreshPicture()
+{
+    if (!m_view || !gate()) return;
+    m_view->setRunning(gate()->isEnabled());
+    m_view->syncSettings();
+    for (LightKnob* knob : m_lightKnobs) knob->setLit(gate()->isEnabled());
 }
 
 void StripGatePanel::applyThreshold(float db)
@@ -453,6 +466,7 @@ void StripGatePanel::applyThreshold(float db)
     saveGateSettings();
     if (m_levelView) m_levelView->update();
     if (m_curveView) m_curveView->update();
+    refreshPicture();
 }
 
 void StripGatePanel::applyReturn(float db)
@@ -462,6 +476,7 @@ void StripGatePanel::applyReturn(float db)
     saveGateSettings();
     if (m_levelView) m_levelView->update();
     if (m_curveView) m_curveView->update();
+    refreshPicture();
 }
 
 void StripGatePanel::applyRatio(float ratio)

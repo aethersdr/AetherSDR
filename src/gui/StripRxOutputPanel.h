@@ -1,5 +1,7 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QElapsedTimer>
 #include <QWidget>
 
@@ -25,7 +27,8 @@ class StripRxOutputPanel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit StripRxOutputPanel(AudioEngine* engine, QWidget* parent = nullptr);
+    explicit StripRxOutputPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                                StageLook look = StageLook::Classic);
     ~StripRxOutputPanel() override;
 
     void showForRx();

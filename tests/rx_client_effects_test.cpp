@@ -341,6 +341,7 @@ void checkMeterCopies()
         std::vector<float> audio = signal(24000, 240, block * 240, 1);
         presented.process(audio);
     }
+    const std::uint32_t gateBlocks = main.gate.liveBlocks();
     main.gate.copyMeteringFrom(presented.gate);
     main.comp.copyMeteringFrom(presented.comp);
     main.tube.copyMeteringFrom(presented.tube);
@@ -361,6 +362,27 @@ void checkMeterCopies()
           && main.pudu.outputPeakDb() == presented.pudu.outputPeakDb()
           && main.pudu.wetRmsDb() == presented.pudu.wetRmsDb(),
           "auxiliary meter copies update every UI-facing dynamics snapshot");
+    EqLive eq[2];
+    CompLive comp[2];
+    TubeLive tube[2];
+    ExciterLive exciter[2];
+    check(!main.eq.readLive(eq[1]) && !main.comp.readLive(comp[1])
+          && !main.tube.readLive(tube[1]) && !main.pudu.readLive(exciter[1]),
+          "meter updates alone leave the large picture snapshots untouched");
+    main.eq.copyLiveFrom(presented.eq);
+    main.comp.copyLiveFrom(presented.comp);
+    main.tube.copyLiveFrom(presented.tube);
+    main.pudu.copyLiveFrom(presented.pudu);
+    check(main.gate.liveBlocks() != gateBlocks
+          && presented.eq.readLive(eq[0]) && main.eq.readLive(eq[1])
+          && eq[0].frames == eq[1].frames && eq[0].output == eq[1].output
+          && presented.comp.readLive(comp[0]) && main.comp.readLive(comp[1])
+          && comp[0].hops == comp[1].hops
+          && presented.tube.readLive(tube[0]) && main.tube.readLive(tube[1])
+          && tube[0].updates == tube[1].updates && tube[0].output == tube[1].output
+          && presented.pudu.readLive(exciter[0]) && main.pudu.readLive(exciter[1])
+          && exciter[0].frames == exciter[1].frames && exciter[0].dry == exciter[1].dry,
+          "AetherRX's pictures show an auxiliary source's audio");
     std::vector<float> actual = signal(48000, 2400, 0, 2);
     std::vector<float> expected = actual;
     main.process(actual);

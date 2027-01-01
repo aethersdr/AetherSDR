@@ -25,7 +25,7 @@ class StripWaveformPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    // AetherRX keeps the Classic look; Light draws the title row's controls as
+    // Light draws the title row's controls as
     // AetherTX's pages do.
     explicit StripWaveformPanel(AudioEngine* engine, QWidget* parent = nullptr,
                                 StageLook look = StageLook::Classic);
@@ -45,6 +45,7 @@ private:
     QString windowSettingsKey() const;
 
     AudioEngine*    m_audio{nullptr};
+    StageLook       m_look{StageLook::Classic};
     Side            m_side{Side::Tx};
     QWidget*        m_titleBar{nullptr};   // EditorFramelessTitleBar*
     WaveformWidget* m_waveform{nullptr};

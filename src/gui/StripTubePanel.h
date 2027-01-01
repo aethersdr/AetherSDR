@@ -29,7 +29,7 @@ class StripTubePanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    // AetherRX keeps the Classic look; AetherTX passes Light, which puts a
+    // AetherTX and AetherRX pass Light, which puts a
     // TubeView in the curve's place and changes no control.
     explicit StripTubePanel(AudioEngine* engine, QWidget* parent = nullptr,
                             StageLook look = StageLook::Classic);

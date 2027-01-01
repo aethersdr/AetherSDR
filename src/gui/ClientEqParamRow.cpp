@@ -434,7 +434,7 @@ void ClientEqParamRow::resizeEvent(QResizeEvent* event)
 
 void ClientEqParamRow::updateNarrow()
 {
-    constexpr int kUnitsWidth = 43;
+    constexpr int kUnitsWidth = 50;
     const bool narrow = m_colors && m_eq && width() < m_eq->activeBandCount() * kUnitsWidth;
     if (m_narrow != narrow) {
         m_narrow = narrow;

@@ -18,6 +18,7 @@ struct ExciterLive {
     std::array<float, kSamples> dry{};
     std::array<float, kSamples> body{};
     std::array<float, kSamples> clarity{};
+    float rate{0.0f};                     // of these samples
 };
 
 // Client-side TX exciter (#1661), two parallel bands, mode-selectable:
@@ -94,6 +95,7 @@ public:
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
     void copyMeteringFrom(const ClientPudu& source) noexcept;
+    void copyLiveFrom(const ClientPudu& source) noexcept;
 
     double sampleRate() const noexcept
     { return m_sampleRate.load(std::memory_order_relaxed); }

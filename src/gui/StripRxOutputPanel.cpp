@@ -141,20 +141,74 @@ protected:
         }
     }
 
-private:
     const float& m_rms;
     float  m_holdDb{-120.0f};
+
+private:
     qint64 m_holdUntilMs{0};
+};
+
+// The same meter as a line of light: the level in mint, the peak in gold.
+class LightRxMeter final : public RxGradientMeter {
+public:
+    LightRxMeter(const float& rms, QWidget* parent) : RxGradientMeter(rms, parent)
+    {
+        setMinimumWidth(110);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        using namespace AetherSDR::stagelight;
+        const Palette c = paletteFor(this);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double left = 8.0;
+        const double right = width() - 8.0;
+        const double y = 0.42 * height();
+        const auto x = [&](float db) { return left + dbToRatio(db) * (right - left); };
+        p.setPen(QPen(withAlpha(c.lineHi, 0.8), 6.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(left, y), QPointF(right, y));
+        QFont small = font();
+        small.setPixelSize(9);
+        p.setFont(small);
+        for (int db = -60; db <= 0; db += 12) {
+            const double at = x(static_cast<float>(db));
+            p.setPen(QPen(c.lineHi, 1.0));
+            p.drawLine(QPointF(at, y + 8.0), QPointF(at, y + 12.0));
+            p.setPen(c.muted);
+            const double box = std::clamp(at - 14.0, 0.0, width() - 28.0);
+            p.drawText(QRectF(box, y + 13.0, 28.0, 12.0),
+                       db == -60 ? Qt::AlignLeft : db == 0 ? Qt::AlignRight : Qt::AlignHCenter,
+                       QString::number(db));
+        }
+        const double level = x(m_rms);
+        if (level - left > 1.0) {
+            QLinearGradient body(left, 0.0, right, 0.0);
+            body.setColorAt(0.0, c.accent);
+            body.setColorAt(dbToRatio(-18.0f), c.bright);
+            body.setColorAt(dbToRatio(-6.0f), c.peak);
+            body.setColorAt(1.0, c.danger);
+            const QPolygonF line{QPointF(left, y), QPointF(level, y)};
+            drawLight(p, line, body, withAlpha(c.bright, 0.35), 6.0);
+        }
+        if (m_holdDb > kMeterMinDb) {
+            const double at = x(m_holdDb);
+            p.setPen(QPen(c.peak, 2.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(at, y - 9.0), QPointF(at, y + 6.0));
+        }
+    }
 };
 
 } // namespace
 
 namespace AetherSDR {
 
-StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
+StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
+    const bool light = look == StageLook::Light;
     const QString title = QString::fromUtf8("Aetherial Output \xe2\x80\x94 RX");
     setWindowTitle(title);
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
@@ -170,6 +224,7 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
     AetherSDR::ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
     m_titleBar = titleBar;
     root->addWidget(titleBar);
+    titleBar->setVisible(!light);
     // 10 px breathing room between the title and the controls row —
     // matches the TX panel spacing so the two panels read as a pair.
     root->addSpacing(10);
@@ -181,9 +236,13 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
     // Trim — final post-DSP RX gain stage.  Mirrors the TX panel's
     // post-limiter trim knob: 76×76 px, ±12 dB range, default 0 dB,
     // centre-label readout in dB.
-    m_trim = new ClientCompKnob;
-    m_trim->setLabel("Trim");
-    m_trim->setCenterLabelMode(true);
+    if (light) {
+        m_trim = new LightKnob(QStringLiteral("Trim"));
+    } else {
+        m_trim = new ClientCompKnob;
+        m_trim->setLabel("Trim");
+        m_trim->setCenterLabelMode(true);
+    }
     m_trim->setRange(-12.0f, 12.0f);
     m_trim->setDefault(0.0f);
     m_trim->setLabelFormat([](float v) {
@@ -200,7 +259,7 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
     });
     row->addWidget(m_trim);
 
-    auto* meter = new RxGradientMeter(m_rmsDb, this);
+    auto* meter = light ? new LightRxMeter(m_rmsDb, this) : new RxGradientMeter(m_rmsDb, this);
     m_meter = meter;
     row->addWidget(meter, 1);
 
@@ -211,10 +270,12 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
         const QString labelCss =
             "QLabel { color: {{color.text.label}}; font-size: 9px; font-weight: bold;"
             " padding: 0; }";
-        const QString valCssCyan =
+        const QString valCssCyan = light ? QStringLiteral(
+            "QLabel { color: {{color.canon.cyan}}; font-size: 11px; font-weight: bold; padding: 0; }") :
             "QLabel { color: {{color.accent}}; font-size: 11px; font-weight: bold;"
             " padding: 0; }";
-        const QString valCssGreen =
+        const QString valCssGreen = light ? QStringLiteral(
+            "QLabel { color: {{color.canon.aqua}}; font-size: 11px; font-weight: bold; padding: 0; }") :
             "QLabel { color: {{color.accent.success}}; font-size: 11px; font-weight: bold;"
             " padding: 0; }";
         const QString valCssWhite =
@@ -307,6 +368,10 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent)
         });
         col->addWidget(m_boostBtn);
 
+        if (light) {
+            stagelight::styleChip(m_muteBtn, QStringLiteral("color.canon.danger"));
+            stagelight::styleChip(m_boostBtn);
+        }
         row->addLayout(col);
     }
 
