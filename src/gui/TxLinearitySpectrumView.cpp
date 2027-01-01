@@ -34,7 +34,6 @@ QString minus(double db, int decimals)
 
 TxLinearitySpectrumView::TxLinearitySpectrumView(QWidget* parent) : StageView(parent)
 {
-    theme::setContainer(this, QStringLiteral("txLinearity/spectrum"));
     setAccessibleName(tr("TX linearity spectrum"));
 }
 

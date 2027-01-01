@@ -182,6 +182,7 @@ public:
     // by applyStyleSheet().  Tooling (audit scripts, the Phase 5
     // editor's inspector preview) can call this to list every token
     // a template references without actually applying the stylesheet.
+    // Both names of a {{token|fallback}} placeholder are listed.
     static QStringList extractReferencedTokens(const QString& stylesheetTemplate);
 
     // Theme management.

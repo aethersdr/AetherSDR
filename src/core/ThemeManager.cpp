@@ -1620,11 +1620,25 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     QString out = stylesheetTemplate;
     QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
     int offset = 0;
+    QString path;   // found once, and only for a sheet that names a fallback
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
-        const QString val = widget ? cssFragment(widget, token)
-                                    : cssFragment(token);
+        // {{a|b}}: `b` where no theme scope of this widget defines `a`.
+        const qsizetype bar = token.indexOf(QLatin1Char('|'));
+        QString name = token;
+        if (bar >= 0) {
+            if (widget && path.isEmpty()) {
+                path = containerPathFor(widget);
+            }
+            const QString first = token.first(bar).trimmed();
+            name = lookupRaw(path, first).isValid() ? first : token.sliced(bar + 1).trimmed();
+        }
+        QString val = widget ? cssFragment(widget, name) : cssFragment(name);
+        if (bar >= 0 && val.isEmpty()) {   // defined, but not a usable value
+            name = token.sliced(bar + 1).trimmed();
+            val = widget ? cssFragment(widget, name) : cssFragment(name);
+        }
         out.replace(m.capturedStart(0) + offset,
                     m.capturedLength(0),
                     val);
@@ -1639,9 +1653,12 @@ QStringList ThemeManager::extractReferencedTokens(const QString& stylesheetTempl
     QStringList tokens;
     QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
     while (it.hasNext()) {
-        const QString token = it.next().captured(1).trimmed();
-        if (!token.isEmpty() && !tokens.contains(token)) {
-            tokens.append(token);
+        const QStringList names = it.next().captured(1).split(QLatin1Char('|'));
+        for (const QString& name : names) {
+            const QString token = name.trimmed();
+            if (!token.isEmpty() && !tokens.contains(token)) {
+                tokens.append(token);
+            }
         }
     }
     return tokens;

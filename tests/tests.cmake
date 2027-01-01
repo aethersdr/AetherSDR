@@ -3343,6 +3343,8 @@ add_executable(aethertx_control_accessibility_test
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(aethertx_control_accessibility_test PRIVATE src)
@@ -6543,6 +6545,7 @@ add_executable(waveform_scope_accessibility_test
     tests/waveform_scope_accessibility_test.cpp
     src/gui/WaveformScopeModel.cpp
     src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(waveform_scope_accessibility_test PRIVATE src)
 target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
@@ -14788,6 +14791,8 @@ add_executable(tx_showcase_ui_test
     src/gui/StripCompPanel.cpp
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/StripCfcPanel.cpp
     src/gui/StripMultibandPanel.cpp
     src/gui/StripPuduPanel.cpp

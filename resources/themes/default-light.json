@@ -678,6 +678,24 @@
             "color.slider.foreground": "#005f85"
           },
           "scopes": {
+            "aetherTx": {
+              "tokens": {
+                "color.canon.glass.top": "#ffffff",
+                "color.canon.glass.mid": "#f2f6fb",
+                "color.canon.glass.bottom": "#e4ecf4",
+                "color.canon.glass.light": "#2c0098c0",
+                "color.canon.glass.glint": "#ffffff",
+                "color.canon.glass.rim": "#5a7288",
+                "color.canon.keyTop": "#f6f9fc",
+                "color.canon.keyBottom": "#d5e0ea",
+                "color.canon.keyEdge": "#5a7288",
+                "color.canon.key": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#ffffff" }, { "at": 0.49, "color": "#edf2f7" }, { "at": 0.5, "color": "#dde6ee" }, { "at": 1.0, "color": "#edf3f8" }] },
+                "color.canon.keyOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#e6f4fa" }, { "at": 0.49, "color": "#cae5f0" }, { "at": 0.5, "color": "#bbdcea" }, { "at": 1.0, "color": "#d6ecf5" }] },
+                "color.canon.keyOnDark": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#ffffff" }, { "at": 0.49, "color": "#f4f7fa" }, { "at": 0.5, "color": "#eaf0f5" }, { "at": 1.0, "color": "#f4f8fb" }] },
+                "color.canon.tabOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#e6f4fa" }, { "at": 0.49, "color": "#cae5f0" }, { "at": 0.5, "color": "#bbdcea" }, { "at": 1.0, "color": "#d6ecf5" }] },
+                "color.canon.keyLit": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#1f789d" }, { "at": 0.49, "color": "#0a688f" }, { "at": 0.5, "color": "#005a7e" }, { "at": 1.0, "color": "#10709a" }] }
+              }
+            },
             "aetherMap": {
               "tokens": {},
               "scopes": {
