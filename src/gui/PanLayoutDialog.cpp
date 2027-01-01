@@ -102,7 +102,7 @@ protected:
                 p.setBrush(cellColor);
                 if (glass) {
                     p.setPen(QPen(tm.color(this, m_enabled ? QStringLiteral("color.canon.lineHi")
-                                                           : QStringLiteral("color.canon.line")), 1));
+                                                           : QStringLiteral("color.control.unavailable")), 1));
                     p.setBrush(!m_enabled ? QBrush(Qt::NoBrush)
                                           : tm.brush(this, m_current ? QStringLiteral("color.canon.keyOn")
                                                                      : QStringLiteral("color.canon.key"), cellRect));

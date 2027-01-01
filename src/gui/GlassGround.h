@@ -48,7 +48,7 @@ private:
 
     QWidget*                 m_body;
     FramelessWindowTitleBar* m_titleBar;
-    QString                  m_bodySheet;   // what this set, to leave a dialog's own sheet alone
+    QString                  m_bodyTemplate;   // what this set, to leave a dialog's own sheet alone
     QPixmap                  m_ground;
     qreal                    m_radius{0.0};
 };

@@ -1450,7 +1450,12 @@ QColor ThemeManager::color(const QString& token) const
 
 QBrush ThemeManager::brush(const QString& token, const QRect& bounds) const
 {
-    const QVariant val = lookupRaw(QString(), token);
+    return brushAt(QString(), token, bounds);
+}
+
+QBrush ThemeManager::brushAt(const QString& path, const QString& token, const QRect& bounds) const
+{
+    const QVariant val = lookupRaw(path, token);
     if (!val.isValid()) {
         qCWarning(lcGui) << "ThemeManager: missing brush token" << token;
         return QBrush(Qt::transparent);
@@ -2121,12 +2126,7 @@ QString ThemeManager::value(const QWidget* widget, const QString& token) const
 QBrush ThemeManager::brush(const QWidget* widget, const QString& token,
                            const QRect& bounds) const
 {
-    Q_UNUSED(widget);
-    // brush() / cssFragment() build off the same token resolution that
-    // bare-token color()/gradient() use — for now route through the
-    // legacy overload.  PR 4 wires this up to scope-aware lookup once
-    // gradient tokens start living under non-root scopes.
-    return brush(token, bounds);
+    return brushAt(containerPathFor(widget), token, bounds);
 }
 
 QString ThemeManager::cssFragment(const QWidget* widget, const QString& token) const

@@ -431,6 +431,7 @@ private:
     ThemeScope* scopeOrCreate(const QString& path);
     QVariant    resolveAlias(const QVariant& v) const;
     QVariant    lookupRaw(const QString& containerPath, const QString& key) const;
+    QBrush      brushAt(const QString& path, const QString& token, const QRect& bounds) const;
     QString     cssFragmentAt(const QString& path, const QString& token) const;
     void        warnStylesheetToken(const QString& token, bool invalid) const;
     void        rebuildScopePathIndex();

@@ -62,7 +62,10 @@ CanonWindow::CanonWindow(const QString& title, QWidget* parent, Kind kind)
     // the square behind the rounded corners. This window paints its own ground.
     // On glass, a group's title takes the window's accent: the app stylesheet
     // otherwise colors it with the accent outside the canon scope.
-    theme::setContainer(this, QStringLiteral("canon"));
+    const QString inherited = ThemeManager::instance().containerPathFor(parent);
+    if (inherited != QStringLiteral("canon") && !inherited.startsWith(QStringLiteral("canon/"))) {
+        theme::setContainer(this, QStringLiteral("canon"));
+    }
     applyCanonSheet(this, [this] {
         const bool glass = !ThemeManager::instance().value(
             this, QStringLiteral("color.canon.glass.top")).isEmpty();

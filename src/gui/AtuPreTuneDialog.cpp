@@ -218,7 +218,6 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
     m_pages = new QStackedWidget(body);
     m_bodyLayout->addWidget(m_pages, 1);
     outer->addWidget(body, 1);
-    new GlassGround(this, body, titleBar);
 
     buildConfigPage();
     buildSweepPage();
@@ -280,6 +279,7 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
         });
     }
     setFramelessMode(AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
+    new GlassGround(this, body, titleBar);
     FramelessResizer::install(this);
     configureTxActions();
 }

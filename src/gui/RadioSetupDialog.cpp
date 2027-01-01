@@ -142,6 +142,7 @@
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
 #include "CanonIndicators.h"
+#include "GlassGround.h"
 #include "CanonScrollBarStyle.h"
 #include "FramelessResizer.h"
 
@@ -1221,8 +1222,11 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
     setMinimumHeight(720);
     FramelessResizer::install(this);
     bodyWidget()->setObjectName(QStringLiteral("radioSetupBody"));
-    applyCanonSheet(bodyWidget(), [] {
-        return QString::fromLatin1(kRadioSetupStyle) + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
+    applyCanonSheet(bodyWidget(), [this] {
+        return QString::fromLatin1(kRadioSetupStyle) + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
+             + (GlassGround::active(this)
+                    ? QStringLiteral("QTreeWidget#radioSetupNavigation::item:selected, QMenu::item:selected { border: 1px solid {{color.canon.cyan}}; }")
+                    : QString());
     });
 
     auto* layout = new QVBoxLayout(bodyWidget());

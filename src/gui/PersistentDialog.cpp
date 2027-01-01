@@ -40,13 +40,13 @@ PersistentDialog::PersistentDialog(const QString& title,
     m_body = new QWidget(this);
     outer->addWidget(m_body, 1);
 
-    new GlassGround(this, m_body, m_titleBar);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
             this, &PersistentDialog::applyBodyLayoutMargins);
 
     FramelessResizer::install(this);
     setFramelessMode(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
+    new GlassGround(this, m_body, m_titleBar);
 }
 
 void PersistentDialog::setFramelessMode(bool on)

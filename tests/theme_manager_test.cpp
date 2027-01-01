@@ -800,6 +800,22 @@ int main(int argc, char** argv)
             if (!glass) {
                 continue;
             }
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                for (const QString& scope : {QStringLiteral("dialog/panLayout"), QStringLiteral("canon/radioSetup")}) {
+                    QWidget dialog;
+                    AetherSDR::theme::setContainer(&dialog, scope);
+                    QWidget child(&dialog);
+                    for (const char* key : {"color.canon.key", "color.canon.keyOn"}) {
+                        const QBrush brush = tm.brush(&child, key, QRect(0, 0, 40, 30));
+                        EXPECT_TRUE(brush.gradient() != nullptr);
+                    }
+                    for (const char* ink : {"color.control.unavailable", "color.text.disabled"}) {
+                        for (const char* ground : {"color.canon.glass.top", "color.canon.nested", "color.canon.control"}) {
+                            EXPECT_TRUE(contrast(tm.color(&child, ink), tm.color(&child, ground)) >= 4.5);
+                        }
+                    }
+                }
+            }
             // Text at 4.5:1 on every part of the glass, and on each key's gradient.
             const auto readable = [&](const char* ink, const QColor& ground, const QString& where) {
                 const double r = contrast(tm.color(&window, ink), ground);
@@ -833,6 +849,9 @@ int main(int argc, char** argv)
             };
             const bool own = !tm.value(&window, "color.canon.keyOnInk").isEmpty();
             onKey("color.canon.key", {"color.canon.ink", "color.canon.inkSoft"});
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                onKey("color.canon.key", {"color.canon.keyInk"});
+            }
             onKey("color.canon.keyOn", {"color.canon.ink", own ? "color.canon.keyOnInk" : "color.canon.cyan"});
             onKey("color.canon.keyOnDark", {"color.canon.danger", "color.meter.gainReductionText"});
             onKey("color.canon.tabOn", {"color.canon.aqua"});

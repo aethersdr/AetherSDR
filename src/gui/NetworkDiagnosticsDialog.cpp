@@ -1,5 +1,6 @@
 #include "NetworkDiagnosticsDialog.h"
 #include "CanonIndicators.h"
+#include "GlassGround.h"
 #include "CanonScrollBarStyle.h"
 #include "FramelessResizer.h"
 #include "ScopedChildWidget.h"
@@ -312,8 +313,11 @@ NetworkDiagnosticsDialog::NetworkDiagnosticsDialog(RadioModel* model,
     resize(1200, 820);
     FramelessResizer::install(this);
     bodyWidget()->setObjectName(QStringLiteral("networkDiagnosticsBody"));
-    applyCanonSheet(bodyWidget(), [] {
-        return QString::fromLatin1(kNetworkDiagnosticsStyle) + canonScrollBarRules() + canonIndicatorRules();
+    applyCanonSheet(bodyWidget(), [this] {
+        return QString::fromLatin1(kNetworkDiagnosticsStyle) + canonScrollBarRules() + canonIndicatorRules()
+             + (GlassGround::active(this)
+                    ? QStringLiteral("QTreeWidget#networkDiagnosticsNavigation::item:selected { border: 1px solid {{color.canon.cyan}}; }")
+                    : QString());
     });
 
     auto* body = new QVBoxLayout(bodyWidget());

@@ -363,7 +363,7 @@ QLabel#TerminalFooterHint {
     font-size: 11px;
 }
 QPushButton#TerminalPill {
-    color: {{color.canon.muted}};
+    color: {{color.canon.keyInk|color.canon.muted}};
     background: {{color.canon.key|color.canon.nested}};
     border: 1px solid {{color.canon.line}};
     border-radius: 5px;
@@ -382,7 +382,7 @@ QPushButton#TerminalPill:checked {
     border-color: {{color.canon.cyan}};
 }
 QPushButton#TerminalHelpPill {
-    color: {{color.canon.muted}};
+    color: {{color.canon.keyInk|color.canon.muted}};
     background: {{color.canon.key|color.canon.nested}};
     border: 1px solid {{color.canon.line}};
     border-radius: 11px;

@@ -18,8 +18,10 @@ namespace AetherSDR {
 inline QString canonDestructiveButtonRules()
 {
     return QStringLiteral(
-        "QPushButton[role=\"destructive\"] { color: {{color.canon.danger}};"
+        "QPushButton[role=\"destructive\"]:enabled { color: {{color.canon.danger}};"
         " background: {{color.canon.keyOnDark|color.canon.control}}; }"
+        "QPushButton[role=\"destructive\"]:enabled:hover {"
+        " background: {{color.canon.keyOnDark|color.canon.nested}}; }"
         "QPushButton[role=\"destructive\"]:disabled {"
         " color: {{color.button.danger.foreground.disabled}}; }");
 }

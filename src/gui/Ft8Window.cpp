@@ -4,6 +4,7 @@
 #include "Ft8Window.h"
 
 #include "CanonIndicators.h"
+#include "GlassGround.h"
 #include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
@@ -379,7 +380,7 @@ Ft8Window::Ft8Window(Ft8ReceiveModel* model, DxccColorProvider* dxcc, QWidget* p
     }
     setReturnClicksDefault(false);
     // Selection is left to the canon table's control band (never the accent).
-    applyCanonSheet(bodyWidget(), [] {
+    applyCanonSheet(bodyWidget(), [this] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                + canonTableRules() + canonScrollBarRules() + canonSpinArrowRules()
                + QStringLiteral(R"(
@@ -454,7 +455,10 @@ QSplitter::handle { background: transparent; }
 QPushButton#ft8WsjtxCredit { border: none; background: transparent; padding: 0px; color: {{color.canon.inkSoft}}; font-size: 11px; }
 QPushButton#ft8Warning { border: none; color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
-)");
+)")
+             + (GlassGround::active(this)
+                    ? QStringLiteral("QToolButton[chip=\"true\"]:checked { border: 2px solid {{color.canon.cyan}}; padding: 0px 9px; }")
+                    : QString());
     });
 
     auto* root = new QVBoxLayout(bodyWidget());

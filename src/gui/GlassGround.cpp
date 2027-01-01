@@ -20,11 +20,11 @@ QString GlassGround::bodyRules(const QWidget* scope)
         "QWidget { background: transparent; color: {{color.canon.inkSoft}}; }"
         "QGroupBox { border: 1px solid {{color.canon.line}}; border-radius: 8px; }"
         "QGroupBox::title { color: {{color.canon.cyan}}; }"
-        "QPushButton, QToolButton { background: {{color.canon.key}}; color: {{color.canon.keyInk}};"
+        "QPushButton, QToolButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.ink}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 10px; }"
         "QPushButton:hover, QToolButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton:pressed, QPushButton:checked, QToolButton:checked { background: {{color.canon.keyOn}};"
-        " color: {{color.canon.keyOnInk}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton:pressed, QPushButton:checked, QToolButton:checked { background: {{color.canon.keyOn|color.canon.control}};"
+        " color: {{color.canon.keyOnInk|color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
         "QPushButton:disabled, QToolButton:disabled { background: transparent;"
         " color: {{color.control.unavailable}}; border-color: {{color.canon.line}}; }"
         "QPushButton:focus { border: 1px solid {{color.canon.ink}}; }"
@@ -39,7 +39,7 @@ QString GlassGround::bodyRules(const QWidget* scope)
         "QTabWidget::pane { border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
         "QTabBar::tab { background: transparent; color: {{color.canon.muted}}; padding: 6px 14px;"
         " border: 1px solid transparent; border-radius: 6px; }"
-        "QTabBar::tab:selected { background: {{color.canon.tabOn}}; color: {{color.canon.aqua}};"
+        "QTabBar::tab:selected { background: {{color.canon.tabOn|color.canon.control}}; color: {{color.canon.aqua}};"
         " border-color: {{color.canon.cyan}}; }"
         "QHeaderView::section { background: {{color.canon.raised}}; color: {{color.canon.cyan}};"
         " border: none; border-bottom: 1px solid {{color.canon.line}}; padding: 3px 6px; }")
@@ -51,7 +51,7 @@ GlassGround::GlassGround(QWidget* window, QWidget* body, FramelessWindowTitleBar
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
-    if (active(window)) {
+    if (active(window) && window->windowFlags().testFlag(Qt::FramelessWindowHint)) {
         window->setAttribute(Qt::WA_TranslucentBackground);
     }
     window->installEventFilter(this);
@@ -69,9 +69,11 @@ void GlassGround::refresh()
     if (m_titleBar) {
         m_titleBar->setGlass(on);
     }
-    if (m_body && m_body->styleSheet() == m_bodySheet) {
-        ThemeManager::instance().applyStyleSheet(m_body, bodyRules(m_body));
-        m_bodySheet = m_body->styleSheet();
+    auto& tm = ThemeManager::instance();
+    // ThemeManager has already resolved the previous template in the new palette.
+    if (m_body && m_body->styleSheet() == tm.resolveFor(m_body, m_bodyTemplate)) {
+        m_bodyTemplate = bodyRules(m_body);
+        tm.applyStyleSheet(m_body, m_bodyTemplate);
     }
     update();
 }
