@@ -406,8 +406,13 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
     return {95, passband};
 }
 
-QString RigctlProtocol::hamlibToSmartSDR(const QString& mode)
+QString RigctlProtocol::hamlibToSmartSDR(const QString& mode, const QString& current)
 {
+    // FreeDV and RAD2 share packet-mode tokens. An echo must keep the waveform.
+    if ((current.startsWith(QLatin1String("FDV")) || current == QLatin1String("RAD2"))
+        && smartsdrToHamlib(current) == mode) {
+        return current;
+    }
     // Hamlib CWR (CW-reverse) maps to Flex "CW": Flex has no per-slice CW-reverse
     // mode (sideband is global), so CWR→CW is lossy on read-back but valid — far
     // better than mapping to the non-existent "CWL", which the radio silently
@@ -969,12 +974,7 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
     }
     if (!slice) return rprt(-8);
 
-    QString sdrMode = hamlibToSmartSDR(hamlibMode);
-    // A FreeDV slice (RAD2 included) reports as PKTUSB/PKTLSB; the same mode
-    // coming back must not switch the slice out of FreeDV.
-    if ((slice->mode().startsWith(QLatin1String("FDV")) || slice->mode() == QLatin1String("RAD2"))
-        && smartsdrToHamlib(slice->mode()) == hamlibMode)
-        sdrMode = slice->mode();
+    const QString sdrMode = hamlibToSmartSDR(hamlibMode, slice->mode());
 
     QMetaObject::invokeMethod(slice, [slice, sdrMode]() {
         slice->setMode(sdrMode);

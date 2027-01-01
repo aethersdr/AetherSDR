@@ -1960,6 +1960,9 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (chainChanged) {
         m_chainMode = *d.chainMode;
     }
+    if (d.hardwareDataMode && *d.hardwareDataMode >= 0) {
+        m_hardwareDataMode = *d.hardwareDataMode;
+    }
     const ReceiveObservation previousObservation = m_receiveObservation;
     bool dspParametersReported = false;
     for (auto it = d.dspParameters.cbegin(); it != d.dspParameters.cend(); ++it) {
@@ -1972,8 +1975,19 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (dspParametersReported) {
         ++m_dspParametersRevision;
     }
+    using Report = SliceDelta::ModeFilterReport;
+    const bool freshMode = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::ModeOnly;
+    const bool freshWidth = d.modeFilterReport == Report::AsPublished || d.modeFilterReport == Report::WidthOnly;
     const bool settlingSquelch = d.mode && m_squelchRecoveryAwaitingModeReport;
     if (d.mode) {
+        if (freshMode) { ++m_receiveReportCounts.mode; }
+        // The IF width can arrive later than the VFO mode. A width from
+        // before this report cannot confirm the new mode's passband.
+        if (freshMode || m_receiveObservation.mode != d.mode) {
+            m_receiveReportCounts.lowReportedForMode = false;
+            m_receiveReportCounts.highReportedForMode = false;
+            m_receiveReportCounts.squelchOnForMode.reset();
+        }
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
         // reports may restore each edge independently, never from UI state.
@@ -1992,10 +2006,21 @@ void SliceModel::applyChanges(const SliceDelta& d)
             ? std::nullopt : d.mode;
     }
     if (d.filterLow) {
+        if (freshWidth) { ++m_receiveReportCounts.filterLow; }
+        if (freshWidth || d.filterLow != m_receiveObservation.filterLowHz) {
+            m_receiveReportCounts.lowReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterLowHz = d.filterLow;
     }
     if (d.filterHigh) {
+        if (freshWidth) { ++m_receiveReportCounts.filterHigh; }
+        if (freshWidth || d.filterHigh != m_receiveObservation.filterHighHz) {
+            m_receiveReportCounts.highReportedForMode = freshWidth;
+        }
         m_receiveObservation.filterHighHz = d.filterHigh;
+    }
+    if (d.squelchOn && d.modeFilterReport != Report::Snapshot && !m_squelchRecoveryAwaitingModeReport) {
+        m_receiveReportCounts.squelchOnForMode = d.squelchOn;
     }
     if (d.audioGain) {
         const double gain = *d.audioGain;
@@ -2746,6 +2771,10 @@ void SliceModel::invalidateFrequencyObservation()
     ++m_receiveSessionGeneration;
     retireDigitalVoiceClaim();
     if (!alive) { return; }
+    m_hardwareDataMode.reset();
+    m_receiveReportCounts.lowReportedForMode = false;
+    m_receiveReportCounts.highReportedForMode = false;
+    m_receiveReportCounts.squelchOnForMode.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;

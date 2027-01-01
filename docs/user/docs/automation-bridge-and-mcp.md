@@ -167,6 +167,22 @@ An explicit `pan close all` may request the last pan's removal, but still respec
 backend refusals and display ownership. A normal single-pan close preserves the
 last pan. No pan action enables transmit.
 
+## Checking receive modes and filters
+
+Run `radiocert tune` on an idle receiver with **Observe only** off. The check
+changes the frequency and mode on slice 0 without transmitting. Other slices
+are read-only. Check your starting mode, frequency and filter after the run.
+If you transmit during the check, it stops, waits up to 10 seconds for you to
+unkey, and then restores the starting filter, mode and frequency.
+
+- **Skipped** means the check avoided a change it could not safely reverse.
+  For example, the width check leaves saved filter slots alone.
+- **Inconclusive** means the radio did not confirm a measurement. A mode
+  report alone cannot confirm the filter or squelch setting.
+- If the filter restoration check reports a mismatch, compare
+  `requestedRestore` with `readbackRestore` and restore your preferred
+  filter before resuming operation.
+
 ## Reference
 
 ### Environment variables

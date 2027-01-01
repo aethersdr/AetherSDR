@@ -48,6 +48,25 @@ public:
         bool operator==(const ReceiveObservation&) const = default;
     };
     const ReceiveObservation& receiveObservation() const { return m_receiveObservation; }
+    // Counts include same-value reports. A command may update the desktop
+    // getters optimistically, and the two filter edges can arrive separately.
+    struct ReceiveReportCounts {
+        quint64 mode = 0;
+        quint64 filterLow = 0;
+        quint64 filterHigh = 0;
+        bool lowReportedForMode = false;
+        bool highReportedForMode = false;
+        // Actual on/off reply at or after the latest mode report, independent
+        // of optimistic writes and the receive-audio replacement's local gate.
+        std::optional<bool> squelchOnForMode;
+
+        bool freshPassbandSince(const ReceiveReportCounts& before) const
+        {
+            return lowReportedForMode && highReportedForMode
+                && filterLow != before.filterLow && filterHigh != before.filterHigh;
+        }
+    };
+    ReceiveReportCounts receiveReportCounts() const { return m_receiveReportCounts; }
     // Records explicit filter intent without an optimistic value or a wire
     // write. Adaptive filtering must still recognize a daemon operator edit.
     void noteReceiveFilterIntent() { ++m_userFilterEpoch; }
@@ -83,6 +102,9 @@ public:
     QString mode()       const { return m_mode; }
     // Radio-reported processing chain; empty means unknown, never inferred from mode.
     QString chainMode() const { return m_chainMode; }
+    // Radio-reported hardware DATA state (0 = off, 1..3 = DATA/D1..D3);
+    // nullopt when the backend does not observe a hardware DATA flag.
+    std::optional<int> hardwareDataMode() const { return m_hardwareDataMode; }
     QStringList modeList() const { return m_modeList; }
     int     filterLow()  const { return m_filterLow; }   // Hz offset
     int     filterHigh() const { return m_filterHigh; }
@@ -227,6 +249,7 @@ public:
         m_squelchOnKnown = false;
         m_squelchLevelKnown = false;
         m_squelchOnReportedForMode = false;
+        m_receiveReportCounts.squelchOnForMode.reset();
         setRestoreManualSquelchAfterMode(false);
         m_squelchRecoveryAwaitingModeReport = false;
         setDisplayAutoSquelch(false);
@@ -750,6 +773,7 @@ private:
     double  m_reportedFrequency{0.0};
     bool    m_frequencyReportedKnown{false};
     ReceiveObservation m_receiveObservation;
+    ReceiveReportCounts m_receiveReportCounts;
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};
@@ -757,6 +781,7 @@ private:
     bool    m_cquamPilotLocked{false};
     QString m_mode{"USB"};
     QString m_chainMode;
+    std::optional<int> m_hardwareDataMode;
     quint64 m_digitalVoiceInstance;
     QString m_modeBeforeDigitalVoice;
     QStringList m_modeList;

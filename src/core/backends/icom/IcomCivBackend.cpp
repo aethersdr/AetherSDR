@@ -760,13 +760,17 @@ IcomCivBackend::FilterCapabilitiesKey IcomCivBackend::filterCapabilitiesKey() co
     return {filterMode(m_mode, m_dataMode), m_filter, passbandWidthIsCurrent() ? m_ifWidthHz : 0};
 }
 
-void IcomCivBackend::publishModeState()
+void IcomCivBackend::publishModeState(ModeFilterReport report)
 {
     const QString neutral = currentNeutralMode();
     if (neutral.isEmpty())
         return;
     SliceDelta s;
     s.mode = neutral;
+    s.modeFilterReport = report;
+    if (m_model && profileFor(*m_model).supports(IcomFeature::VfoMode)) {
+        s.hardwareDataMode = m_dataMode ? 1 : 0;
+    }
     const auto [low, high] = currentPassbandHz();
     s.filterLow  = low;
     s.filterHigh = high;
@@ -798,10 +802,11 @@ std::pair<int, int> IcomCivBackend::currentPassbandHz() const
     return passbandForModeAndFilter(ladder, m_filter);
 }
 
-void IcomCivBackend::publishPassband()
+void IcomCivBackend::publishPassband(ModeFilterReport report)
 {
     const auto [low, high] = currentPassbandHz();
     SliceDelta s;
+    s.modeFilterReport = report;
     s.filterLow  = low;
     s.filterHigh = high;
     emit sliceChanged(sliceId(), s);
@@ -3603,7 +3608,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kPbtInner:
         case level::kPbtOuter: {
             (frame.sub == level::kPbtInner ? m_pbtInner : m_pbtOuter) = *raw;
-            publishPassband();
+            publishPassband(ModeFilterReport::Snapshot);
             return;
         }
         case level::kRfPower: {
@@ -4159,7 +4164,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_ifWidthData = m_dataMode;
             m_ifWidthSlot = m_filter;
             publishCapabilities();
-            publishPassband();
+            publishPassband(ModeFilterReport::WidthOnly);
             return;
         }
         if (frame.sub == settingSub::kNtpResult) {
@@ -5647,7 +5652,9 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
             }
         }
         if (receiver == 0 && m_mainModeConfirmed) {
-            QTimer::singleShot(0, this, [this] { if (m_mainModeConfirmed) { publishModeState(); } });
+            QTimer::singleShot(0, this, [this] {
+                if (m_mainModeConfirmed) { publishModeState(ModeFilterReport::Snapshot); }
+            });
         }
         return;
     }
@@ -5661,6 +5668,7 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
             QMetaObject::invokeMethod(this, [this, actual, lo, hi] {
                 SliceDelta d;
                 d.mode = actual;
+                d.modeFilterReport = ModeFilterReport::Snapshot;
                 d.filterLow  = lo;
                 d.filterHigh = hi;
                 emit sliceChanged(sliceId(), d);
@@ -5692,7 +5700,7 @@ void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& 
 void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
 {
     if (hasSelectedBandDualwatch()) {
-        if (receiver == 0 && m_mainModeConfirmed) { publishModeState(); }
+        if (receiver == 0 && m_mainModeConfirmed) { publishModeState(ModeFilterReport::Snapshot); }
         return;
     }
     const bool dual = hasDualReceivers();
@@ -5742,6 +5750,7 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
                                                 m_ifWidthHz,
                                                 m_pbtInner, m_pbtOuter);
     SliceDelta d;
+    d.modeFilterReport = ModeFilterReport::Snapshot;
     d.filterLow  = edges.lowHz;
     d.filterHigh = edges.highHz;
     emit sliceChanged(sliceId(), d);

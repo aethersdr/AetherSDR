@@ -248,6 +248,10 @@ public:
     // reject an unrecognised name rather than silently substitute USB has to
     // check `ok` — which is why it is not defaulted (#4523).
     static QString tciToSmartSDR(const QString& mode, bool* ok);
+    // The mode a slice in `current` takes when a client sends `mode`. A FreeDV
+    // slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch it out of FreeDV, as in rigctld and SmartSDR CAT.
+    static QString tciToSmartSDR(const QString& mode, const QString& current, bool* ok);
 
     // Slice display letter for `active_slice` (#4160), public for the same
     // reason. `index_letter` is radio-supplied, and a stray ',' or ';' in it
