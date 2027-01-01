@@ -139,6 +139,12 @@ FramelessWindowTitleBar::FramelessWindowTitleBar(const QString& title, QWidget* 
     refreshTheme();
 }
 
+void FramelessWindowTitleBar::setCloseOnly()
+{
+    m_minBtn->hide();
+    m_maxBtn->hide();
+}
+
 void FramelessWindowTitleBar::setGlass(bool on)
 {
     if (m_glass == on) {

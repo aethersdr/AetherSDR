@@ -81,7 +81,7 @@ ClientDisconnectDialog::ClientDisconnectDialog(const QList<Client>& clients,
     setWindowModality(Qt::ApplicationModal);
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
     setSizeGripEnabled(false);
-    setStyleSheet(kDialogStyle);
+    ThemeManager::instance().applyStyleSheet(this, QString::fromLatin1(kDialogStyle));
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
