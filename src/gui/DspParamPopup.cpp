@@ -44,7 +44,7 @@ DspParamPopup::DspParamPopup(QWidget* parent)
     }
     ThemeManager::instance().applyStyleSheet(this, kPopupStyle.arg(glassMenus() ? 8 : 4)
         + (glassMenus() ? QStringLiteral("QLabel, QRadioButton, QCheckBox { background: transparent; }"
-                                             "QLabel:disabled { color: {{color.tile.off}}; }")
+                                             "QLabel:disabled { color: {{color.tile.off|color.text.primary}}; }")
                               + canonIndicatorRules(this)
                         : QString()));
     setAttribute(Qt::WA_DeleteOnClose);
@@ -119,7 +119,8 @@ DspParamPopup::SliderControl DspParamPopup::addSlider(
     row->addWidget(slider);
 
     auto* val = new QLabel(format ? format(defaultVal) : QString::number(defaultVal));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(val, "QLabel { color: {{color.text.primary}}; min-width: 36px; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(val, "QLabel { color: {{color.text.primary}}; min-width: 36px; }"
+        "QLabel:disabled { color: {{color.tile.off|color.text.primary}}; }");
     val->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     row->addWidget(val);
 

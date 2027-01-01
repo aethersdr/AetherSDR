@@ -14,7 +14,7 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, the color picker, AetherRX, AetherTX and the panadapter's button strip and panels.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups and the panadapter's button strip and panels.
 - **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically.
 - **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
 - Any themes you have created or imported.

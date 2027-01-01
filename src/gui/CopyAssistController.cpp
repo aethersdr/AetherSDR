@@ -201,7 +201,8 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
         "QPushButton:checked { background: {{color.tile.on|color.accent.dim}};"
         " color: {{color.tile.onInk|color.text.primary}}; border: 1px solid {{color.tile.onEdge|color.accent.bright}}; }"
-        "QPushButton:disabled { color: {{color.tile.off|color.text.primary}}; }");
+        "QPushButton:disabled { color: {{color.tile.off|color.text.primary}}; }"
+        "QPushButton:disabled:!checked { background: {{color.tile.clear|color.background.1}}; }");
     ThemeManager::instance().applyStyleSheet(m_panel->enableButton(), appletToggleStyle);
     ThemeManager::instance().applyStyleSheet(m_panel->newlineButton(), appletToggleStyle);
     ThemeManager::instance().applyStyleSheet(m_panel->contextCarryButton(), appletToggleStyle);

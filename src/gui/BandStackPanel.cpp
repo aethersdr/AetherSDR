@@ -44,7 +44,7 @@ BandStackPanel::BandStackPanel(QWidget* parent)
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_scrollArea, "QScrollArea { background: transparent; border: none; }"
         "QScrollBar:vertical { background: {{color.tile.clear|color.background.0}}; width: 6px; }"
-        "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+        "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }");
 
     auto* scrollContent = new QWidget;

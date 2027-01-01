@@ -8,11 +8,15 @@
 
 namespace AetherSDR {
 
+namespace {
+constexpr char kPlainGround[] = "#08121d";
+}
+
 StageEditorGlass::StageEditorGlass(QWidget* editor, EditorFramelessTitleBar* titleBar)
     : QObject(editor), m_editor(editor), m_titleBar(titleBar)
 {
     theme::setContainer(editor, QStringLiteral("applet/editor"));
-    (new GlassGround(editor, nullptr, nullptr))->setPlainGround(QColor(0x08, 0x12, 0x1d));
+    (new GlassGround(editor, nullptr, nullptr))->setPlainGround(QColor(kPlainGround));
     editor->installEventFilter(this);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &StageEditorGlass::apply);
     apply();
@@ -21,8 +25,8 @@ StageEditorGlass::StageEditorGlass(QWidget* editor, EditorFramelessTitleBar* tit
 void StageEditorGlass::apply()
 {
     ThemeManager::instance().applyStyleSheet(m_editor, GlassGround::bodyRules(m_editor) + QStringLiteral(
-        "QWidget { background: {{color.tile.clear|#08121d}}; color: {{color.tile.ink|#d7e7f2}}; }"
-        "QLabel  { background: transparent; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 11px; }"));
+        "QWidget { background: {{color.tile.clear|%1}}; color: {{color.tile.ink|#d7e7f2}}; }"
+        "QLabel  { background: transparent; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 11px; }").arg(QLatin1String(kPlainGround)));
     m_titleBar->setGlass(GlassGround::active(m_editor));
     matchSurface();
 }
