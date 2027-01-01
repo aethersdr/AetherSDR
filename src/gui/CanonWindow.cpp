@@ -68,7 +68,9 @@ CanonWindow::CanonWindow(const QString& title, QWidget* parent, Kind kind)
             this, QStringLiteral("color.canon.glass.top")).isEmpty();
         return QStringLiteral("AetherSDR--CanonWindow { background: transparent; border: none; }"
                               "QWidget#canonBody { background: transparent; }")
-            + (glass ? QStringLiteral("QGroupBox::title { color: {{color.canon.cyan}}; }") + canonScrollBarRules()
+            + (glass ? QStringLiteral("QGroupBox::title { color: {{color.canon.cyan}}; }"
+                                      "QAbstractItemView { alternate-background-color: {{color.canon.raised}}; }")
+                         + canonScrollBarRules()
                      : QString());
     });
 
