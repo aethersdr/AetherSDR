@@ -134,6 +134,7 @@ struct Fixture {
         });
         backend->setSliceCommandSinkForTest([this](const QString& command) { commands.append(command); });
         RadioModelSliceLifecycleTestAccess::identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
+        createOwnedFlexSlice(radio, 0);
         SliceDelta delta;
         delta.panId = QStringLiteral("0x40000000");
         delta.mode = QStringLiteral("USB");

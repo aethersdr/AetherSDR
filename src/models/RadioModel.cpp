@@ -1732,7 +1732,9 @@ void RadioModel::wireBackendReceiverState()
             // lands on the pane its own receiver feeds. Pinned to index 0 while
             // one pan existed; at four receivers that put every slice flag on
             // the first panadapter.
-            mapped.panId = neutralPanIdString(neutralPanIndexFor(*mapped.panId));
+            // A backend that names no pan gets the first one, as its geometry does.
+            const bool first = mapped.panId->isEmpty() && m_backendPanIdByIndex.contains(0);
+            mapped.panId = neutralPanIdString(first ? 0 : neutralPanIndexFor(*mapped.panId));
         }
         if (!s) {
             if (auto it = m_staleSlices.find(sliceId);
@@ -11832,7 +11834,7 @@ int RadioModel::neutralPanIndexFor(const QString& backendPanId)
     //
     // Allocation is stable for the life of a connection, which is what lets the
     // waterfall geometry and the slice->pan association below stay addressed to
-    // the same pane across reconnects of the same layout.
+    // the same pane. A disconnect clears it, and the next session allocates anew.
     const auto it = m_backendPanIndex.constFind(backendPanId);
     if (it != m_backendPanIndex.constEnd())
         return it.value();

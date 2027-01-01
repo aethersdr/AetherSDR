@@ -2,6 +2,7 @@
 #include "core/backends/IRadioBackend.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
+#include "models/SliceModel.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -25,6 +26,7 @@ private slots:
     void opaqueIdsRoundTripAndReuseRetiredSlot();
     void removalCannotReserveAnIndex();
     void emptyRemovalCannotCloseTheFirstNamedDisplay();
+    void unnamedSlicePanUsesTheFirstDisplay();
     void removalDuringSpectrumDelivery();
     void queuedMetadataCannotReachReplacement();
     void replacingBackendClearsBothDirections();
@@ -128,6 +130,24 @@ void RadioModelPanIdMappingTest::emptyRemovalCannotCloseTheFirstNamedDisplay()
     backend.panRemoved(QString());
     QVERIFY(model.panadapter(first));
     QCOMPARE(model.backendPanIdForTest(first), QStringLiteral("named"));
+}
+
+void RadioModelPanIdMappingTest::unnamedSlicePanUsesTheFirstDisplay()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    backend.panCenterBandwidthChanged(QStringLiteral("named"), 14.0, 0.048);
+    SliceDelta delta;
+    delta.inUse = true;
+    delta.frequency = 14.01;
+    delta.panId = QString();
+    backend.sliceChanged(0, delta);
+    QVERIFY(model.slice(0));
+    QCOMPARE(model.slice(0)->panId(), RadioModel::neutralPanIdStringForTest(0));
+    // The unnamed report reserved no slot, so the next display is the second one.
+    backend.panCenterBandwidthChanged(QStringLiteral("next"), 7.0, 0.048);
+    QCOMPARE(model.backendPanIdForTest(RadioModel::neutralPanIdStringForTest(1)), QStringLiteral("next"));
 }
 
 void RadioModelPanIdMappingTest::removalDuringSpectrumDelivery()
