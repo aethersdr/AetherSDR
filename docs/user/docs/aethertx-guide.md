@@ -19,7 +19,7 @@ Transmit processing solves four separate problems:
 | The room is noisy | [RN2](./aethertx-tube.md#rn2-noise-reduction) |
 | Your voice sounds boomy, thin or uneven | [EQ](./aethertx-eq.md), one of the [compressors](./aethertx-compression.md) |
 | You are hard to copy in noise | [AetherVoice](./aethertx-aethervoice.md) |
-| Peaks that are too high, or a signal that is too wide | [Final Output](./aethertx-final-output.md), [Linearity](./aethertx-linearity.md) |
+| Peaks that are too high, or a signal that is too wide | [Final Output](./aethertx-final-output.md), [TX Linearity](./aethertx-linearity.md) |
 
 [Tube](./aethertx-tube.md), [Exciter](./aethertx-exciter.md) and [Reverb](./aethertx-reverb.md) are for character. They are there because a voice you enjoy is part of the hobby.
 
@@ -125,7 +125,7 @@ Louder nearly always sounds better, so compare at the same loudness, or you will
 9. [Reverb](./aethertx-reverb.md)
 10. [AetherVoice](./aethertx-aethervoice.md)
 11. [Final Output and Quindar Tones](./aethertx-final-output.md)
-12. [Linearity](./aethertx-linearity.md)
+12. [TX Linearity](./aethertx-linearity.md)
 13. [Profiles](./aethertx-profiles.md)
 
 ## Troubleshooting

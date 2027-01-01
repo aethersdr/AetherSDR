@@ -14,7 +14,7 @@ applies_to: ["FlexRadio"]
 
 A transmitter or amplifier that is driven too hard spreads your signal onto the channels beside it. The linearity check shows that while you transmit: how wide your signal is, and how much of it lands outside your transmit filter.
 
-Open it from **Tools → Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
+Open it from **Tools → TX Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **TX Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
 
 The picture has two views:
 
@@ -29,7 +29,7 @@ The other controls in the window:
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
-For a first look with moving pictures, see [Linearity](./aethertx-linearity.md).
+For a first look with moving pictures, see [TX Linearity](./aethertx-linearity.md).
 
 ## Requirements
 
@@ -44,7 +44,7 @@ The check looks at the band around your transmission, through a receiver in the 
 
 ### Set up feedback from the radio
 
-Two lists at the bottom of the **Linearity** window say how your signal travels:
+Two lists at the bottom of the **TX Linearity** window say how your signal travels:
 
 - **TX output** is the antenna you transmit on. It is the same setting as the transmit antenna of your slice. Choosing another one transmits nothing.
 - **Sampler input** is the port the sample of your signal comes back on.
@@ -136,7 +136,7 @@ The live view gives no pass or fail. The ARRL limits are for two steady tones, a
 
 The report shows both runs with their settings, what changed from A to B, both spectra on top of each other, the two-tone products against their limits, and every figure in columns. **Text** shows the same as text, and **Copy** copies it.
 
-Pressing the other run's button also finishes a run. So do closing the Linearity window and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
+Pressing the other run's button also finishes a run. So do closing the TX Linearity window and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
 
 Talk for about the same time, and say the same words, in both runs. Average power includes the pauses between words.
 

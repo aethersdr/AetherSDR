@@ -20,7 +20,7 @@ class TxLinearityReportDialog;
 class TxLinearitySpectrumView;
 class TxPowerBar;
 
-// The linearity check: the Linearity window and the applet each hold one,
+// The linearity check: the TX Linearity window and the applet each hold one,
 // over the same TxLinearityModel. The applet has only the live picture and the
 // power meter: the members marked "page only" are null there. The live picture is what opens; the
 // two-tone button transmits at one press and shows its own. Run A and Run B record what

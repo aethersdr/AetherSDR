@@ -278,7 +278,7 @@ void MainWindow::wireTxLinearity()
 void MainWindow::showTxLinearityWindow()
 {
     if (!m_txLinearityWindow) {
-        m_txLinearityWindow = new CanonWindow(tr("Linearity"), this, CanonWindow::Kind::Workspace);
+        m_txLinearityWindow = new CanonWindow(tr("TX Linearity"), this, CanonWindow::Kind::Workspace);
         theme::setContainer(m_txLinearityWindow, QStringLiteral("canon/aetherTx"));
         FramelessResizer::install(m_txLinearityWindow);
         ThemeManager::instance().applyStyleSheet(m_txLinearityWindow->bodyWidget(), canonBodyStyleSheet());
@@ -287,7 +287,7 @@ void MainWindow::showTxLinearityWindow()
         auto* col = new QVBoxLayout(m_txLinearityWindow->bodyWidget());
         col->setContentsMargins(14, 12, 14, 14);
         col->setSpacing(10);
-        col->addWidget(makeCanonHeader(tr("Linearity")));
+        col->addWidget(makeCanonHeader(tr("TX Linearity")));
         auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
         page->setModel(m_txLinearity.get());
         col->addWidget(page, 1);

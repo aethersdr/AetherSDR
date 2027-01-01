@@ -518,7 +518,7 @@ QString TxLinearityModel::takeProblem() const
         }
         return m_radio.isRadioTransmitting() ? tr("Stop transmitting, then press REC")
             : m_feedback.text == kChooseInput() || m_feedback.text == tr("Paused")
-                ? tr("Choose a sampler input in Tools, Linearity") : m_feedback.text;
+                ? tr("Choose a sampler input in Tools, TX Linearity") : m_feedback.text;
     }
     return m_feedbackPan && !passband() ? tr("Center the panadapter on your frequency") : QString();
 }
@@ -1767,7 +1767,7 @@ bool TxLinearityModel::mayStartTest()
         return refuse(tr("No feedback yet"));
     }
     if (m_views.isEmpty()) {
-        return refuse(tr("Open the Linearity window first"));
+        return refuse(tr("Open the TX Linearity window first"));
     }
     return true;
 }

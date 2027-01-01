@@ -1657,7 +1657,7 @@ void MainWindow::buildMenuBar()
         updateToolsMenuState();
     });
 
-    auto* linearityAction = toolsMenu->addAction("Linearity...");
+    auto* linearityAction = toolsMenu->addAction("TX Linearity...");
     linearityAction->setMenuRole(QAction::NoRole);
     connect(linearityAction, &QAction::triggered, this, &MainWindow::showTxLinearityWindow);
 

@@ -64,7 +64,7 @@ void field(QPainter& p, const Palette& c, const QRectF& box, double bloomX)
 TxLinearityReportView::TxLinearityReportView(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("txLinearityReportView"));
-    setAccessibleName(tr("Linearity report"));
+    setAccessibleName(tr("TX Linearity report"));
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
