@@ -219,6 +219,7 @@ void StripDiversityPanel::refresh()
     m_show->setEnabled(on && m_model->canShowSecond());
     m_show->setToolTip(on ? tr("The panadapter shows this antenna. What you hear doesn't change.")
                           : tr("Turn on Auto ESC first."));
+    m_show->setAccessibleDescription(m_show->toolTip());
     m_view->setSetting(slice ? slice->escPhaseShift() : 0.0, slice ? slice->escGain() : 0.0, esc);
 
     const QString alone = on && m_model->isSecondAlone() ? second
