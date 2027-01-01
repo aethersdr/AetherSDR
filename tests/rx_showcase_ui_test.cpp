@@ -16,6 +16,7 @@
 
 #include <QAccessible>
 #include <QApplication>
+#include <QBuffer>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <memory>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR {
@@ -37,6 +39,13 @@ public:
         engine.processMixedRxAudioData(audio, AudioEngine::RxDspSource::Main, nullptr);
     }
     static void openOutput(AudioEngine& engine) { engine.m_lineOutCaptureEnabled = true; }
+    static void setOutput(AudioEngine& engine, QIODevice* device)
+    {
+        engine.m_rxTimer->stop();
+        engine.m_audioDevice = device;
+        engine.setRxDeviceRate(24000);
+    }
+    static QByteArray takeOutput(AudioEngine& engine) { return std::exchange(engine.m_rxOutputBuffer, {}); }
 };
 }  // namespace AetherSDR
 
@@ -56,6 +65,19 @@ std::vector<float> sine(double hz, float peak, int frames, int from = 0)
             std::sin(2.0 * std::numbers::pi * hz * (i + from) / kRate));
     }
     return audio;
+}
+
+bool switchOn(AudioEngine& audio, NrMethod method)
+{
+    switch (method) {
+    case NrMethod::None: return true;
+    case NrMethod::Nr2: audio.setNr2Enabled(true); return audio.nr2Enabled();
+    case NrMethod::Nr4: audio.setNr4Enabled(true); return audio.nr4Enabled();
+    case NrMethod::Rn2: audio.setRn2Enabled(true); return audio.rn2Enabled();
+    case NrMethod::Dfnr: audio.setDfnrEnabled(true); return audio.dfnrEnabled();
+    case NrMethod::Nnr: audio.setNnrEnabled(true); return audio.nnrEnabled();
+    default: return false;
+    }
 }
 
 // Feeds `ms` of audio around a method that takes `gain` off, as the engine does.
@@ -150,6 +172,8 @@ class RxShowcaseUiTest : public QObject {
 private slots:
     void beforeAndAfterAreTheSameMoment_data();
     void beforeAndAfterAreTheSameMoment();
+    void watchingChangesNoSample_data();
+    void watchingChangesNoSample();
     void aSecondStreamWaitsItsTurn();
     void nothingIsKeptWhileNobodyWatches();
     void bothSpectraAreMeasured();
@@ -179,16 +203,7 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
     QFETCH(int, method);
     AudioEngine audio;
     AudioEngineRatesTestAccess::openOutput(audio);
-    bool runs = false;
-    switch (static_cast<NrMethod>(method)) {
-    case NrMethod::Nr2: audio.setNr2Enabled(true); runs = audio.nr2Enabled(); break;
-    case NrMethod::Nr4: audio.setNr4Enabled(true); runs = audio.nr4Enabled(); break;
-    case NrMethod::Rn2: audio.setRn2Enabled(true); runs = audio.rn2Enabled(); break;
-    case NrMethod::Dfnr: audio.setDfnrEnabled(true); runs = audio.dfnrEnabled(); break;
-    case NrMethod::Nnr: audio.setNnrEnabled(true); runs = audio.nnrEnabled(); break;
-    default: break;
-    }
-    if (!runs) {
+    if (!switchOn(audio, static_cast<NrMethod>(method))) {
         QSKIP("this build cannot run it");
     }
     audio.nrTap().watch();
@@ -233,6 +248,54 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
     const auto best = std::max_element(alike.begin(), alike.end()) - alike.begin() - kReach;
     QVERIFY2(std::abs(best) * 1000 / kRate <= 15,
              qPrintable(QStringLiteral("%1 ms apart").arg(best * 1000 / kRate)));
+}
+
+void RxShowcaseUiTest::watchingChangesNoSample_data()
+{
+    QTest::addColumn<int>("method");
+    QTest::newRow("no method") << static_cast<int>(NrMethod::None);
+    QTest::newRow("NR2") << static_cast<int>(NrMethod::Nr2);
+    QTest::newRow("RN2") << static_cast<int>(NrMethod::Rn2);
+}
+
+// The same audio through the whole receive path, with and without a watcher.
+void RxShowcaseUiTest::watchingChangesNoSample()
+{
+    QFETCH(int, method);
+    bool runs = true;
+    const auto heard = [&](bool watched) {
+        QBuffer device;
+        device.open(QIODevice::ReadWrite);
+        AudioEngine audio;
+        AudioEngineRatesTestAccess::setOutput(audio, &device);
+        runs = runs && switchOn(audio, static_cast<NrMethod>(method));
+        if (watched) {
+            audio.nrTap().watch();
+        }
+        QRandomGenerator random(7);
+        QByteArray all;
+        for (int block = 0; block < 200; ++block) {
+            std::vector<float> in = sine(700.0, 0.1f, kBlock, block * kBlock);
+            for (float& sample : in) {
+                sample += static_cast<float>(0.02 * (random.generateDouble() - 0.5));
+            }
+            AudioEngineRatesTestAccess::receive(audio, QByteArray(reinterpret_cast<const char*>(in.data()),
+                static_cast<qsizetype>(in.size() * sizeof(float))));
+            all += AudioEngineRatesTestAccess::takeOutput(audio);
+        }
+        if (watched) {
+            NrLive live;
+            runs = runs && audio.nrTap().read(live) && static_cast<int>(live.method) == method;
+            audio.nrTap().unwatch();
+        }
+        AudioEngineRatesTestAccess::setOutput(audio, nullptr);
+        return all;
+    };
+    const QByteArray alone = heard(false);
+    const QByteArray watched = heard(true);
+    QVERIFY(runs);
+    QVERIFY(alone.size() > kRate * static_cast<int>(sizeof(float)));
+    QVERIFY(alone == watched);
 }
 
 void RxShowcaseUiTest::aSecondStreamWaitsItsTurn()
