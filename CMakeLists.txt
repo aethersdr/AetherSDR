@@ -1213,6 +1213,7 @@ set(CORE_SOURCES
     src/core/control/RadioTelemetryAdapter.cpp # bounded read-only telemetry
     src/core/control/LocalDisplay.cpp
     src/core/control/DisplayMapping.cpp
+    src/core/control/LocalDisplayService.cpp
     src/core/control/SpectrumFrameTap.cpp     # data plane: latest-frame-wins spectrum + binary frame
     src/core/control/ModelSliceFrequencyTarget.cpp # validated non-keying intents
     src/core/control/ModelReceiveControlTarget.cpp # typed receive operations
