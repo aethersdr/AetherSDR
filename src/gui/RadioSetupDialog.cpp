@@ -3137,16 +3137,18 @@ QWidget* RadioSetupDialog::buildTxTab()
         auto* rcaLbl = new QLabel("RCA:");
         applyLabelStyle(rcaLbl);
         grid->addWidget(rcaLbl, 0, 0);
-        auto* rcaCmb = new QComboBox;
+        auto* rcaCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         rcaCmb->addItems({"Active Low", "Active High"});
+        rcaCmb->setAccessibleName(tr("RCA TX REQ polarity"));
         AetherSDR::applyComboStyle(rcaCmb);
         grid->addWidget(rcaCmb, 0, 1);
 
         auto* accLbl = new QLabel("Accessory:");
         applyLabelStyle(accLbl);
         grid->addWidget(accLbl, 0, 2);
-        auto* accCmb = new QComboBox;
+        auto* accCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         accCmb->addItems({"Active Low", "Active High"});
+        accCmb->setAccessibleName(tr("Accessory TX REQ polarity"));
         AetherSDR::applyComboStyle(accCmb);
         grid->addWidget(accCmb, 0, 3);
 
