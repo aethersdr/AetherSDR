@@ -1131,6 +1131,8 @@ add_executable(icom_dpd_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
 )
 target_include_directories(icom_dpd_test PRIVATE src tests)
 target_link_libraries(icom_dpd_test PRIVATE aethercore Qt6::Core Qt6::Widgets Qt6::Test)
