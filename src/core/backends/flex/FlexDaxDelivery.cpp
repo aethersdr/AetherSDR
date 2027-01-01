@@ -149,13 +149,16 @@ QMetaObject::Connection PanadapterStream::subscribeIq(QObject* context, IqSink s
     }, Qt::DirectConnection);
 }
 
-void PanadapterStream::bindControl(QObject* context, std::function<void(int, quint64)> create,
-                                   std::function<void(quint32, int, quint64)> remove,
-                                   std::function<void(int, quint32)> retired)
+DaxReceive::ControlConnections PanadapterStream::bindControl(
+    QObject* context, std::function<void(int, quint64)> create,
+    std::function<void(quint32, int, quint64)> remove,
+    std::function<void(int, quint32)> retired)
 {
-    connect(this, &PanadapterStream::daxStreamCreateNeeded, context, std::move(create));
-    connect(this, &PanadapterStream::daxStreamRemoveNeeded, context, std::move(remove));
-    connect(this, &PanadapterStream::daxStreamUnregistered, context, std::move(retired));
+    return {
+        connect(this, &PanadapterStream::daxStreamCreateNeeded, context, std::move(create)),
+        connect(this, &PanadapterStream::daxStreamRemoveNeeded, context, std::move(remove)),
+        connect(this, &PanadapterStream::daxStreamUnregistered, context, std::move(retired))
+    };
 }
 
 } // namespace AetherSDR

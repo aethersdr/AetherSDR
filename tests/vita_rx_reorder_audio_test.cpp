@@ -189,12 +189,24 @@ void daxSubscriberLifetime()
     int creates = 0;
     int removes = 0;
     quint64 ticket = 0;
-    source.bindControl(&first, [&](int, quint64 command) { ++creates; ticket = command; },
-                       [&](quint32, int, quint64) { ++removes; },
-                       [](int, quint32) {});
+    int retirements = 0;
+    int detachedCalls = 0;
+    auto active = source.bindControl(&first, [&](int, quint64 command) { ++creates; ticket = command; },
+                                     [&](quint32, int, quint64) { ++removes; },
+                                     [&](int, quint32) { ++retirements; });
+    auto detached = source.bindControl(&first, [&](int, quint64) { ++detachedCalls; },
+                                       [&](quint32, int, quint64) { ++detachedCalls; },
+                                       [&](int, quint32) { ++detachedCalls; });
+    int pcmCount = 0;
+    int iqCount = 0;
+    source.subscribePcm(&first, [&](int, const PcmFrame&) { ++pcmCount; });
+    source.subscribeIq(&first, [&](const DaxIqFrame&) { ++iqCount; });
     source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &first);
     source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &first);
     source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &second);
+    check(detachedCalls == 1, "both control groups receive the initial create");
+    detached.disconnect();
+    detached.disconnect();
     source.releaseDaxChannel(8, DaxConsumer::CwDecoder, &first);
     check(creates == 1 && source.daxChannelHeldBy(8, DaxConsumer::CwDecoder),
           "one subscriber leaving cannot release its peer or duplicate the stream");
@@ -204,11 +216,12 @@ void daxSubscriberLifetime()
     source.notifyDaxCreateFailed(8, oldTicket);
     check(!source.currentDaxCommand(8, oldTicket) && source.currentDaxCommand(8, ticket),
           "a previous session cannot fail the new pending allocation");
-    check(source.registerDaxStream(kStream, 8), "the pending allocation is managed");
+    check(source.registerDaxStream(kStream + 8, 8), "the pending allocation is managed");
     source.releaseDaxChannel(8, DaxConsumer::CwDecoder, &second);
     check(!source.daxChannelHeldBy(8, DaxConsumer::CwDecoder), "idempotent subscription releases once");
     stream.resetDaxChannelsForDisconnect();
     stream.clearRegisteredStreams();
+    source.registerDaxStream(kStream + 8, 8);
     check(!source.registerDaxStream(kStream, 1), "passive RX never acquires cleanup authority");
     source.acquireDaxChannel(1, DaxConsumer::Bridge);
     source.releaseDaxChannel(1, DaxConsumer::Bridge);
@@ -227,19 +240,29 @@ void daxSubscriberLifetime()
     source.releaseDaxChannel(3, DaxConsumer::Bridge);
     QTimer::singleShot(3000, &grace, &QEventLoop::quit);
     grace.exec();
+    check(stream.daxStreamIdForChannel(8) == kStream + 8,
+          "a previous session's grace timer cannot remove a reused channel and ID");
     check(session && source.currentDaxRemoval(kStream + 3, session),
           "reacquire does not suppress removal of the retired stream");
     stream.resetDaxChannelsForDisconnect();
     check(!source.currentDaxRemoval(kStream + 3, session), "disconnect invalidates queued removal");
 
-    int pcmCount = 0;
-    source.subscribePcm(&first, [&](int, const PcmFrame&) { ++pcmCount; });
+    check(creates == 4 && removes == 1 && retirements == 1 && detachedCalls == 1,
+          "only the active group receives create, grace removal and retirement");
+    active.disconnect();
     VitaSequenceLossLogTestAccess::feed(stream, packet(0, 0x03e3, pcm(0, true)), 0);
     source.unregisterDaxStream(kStream);
     source.registerDaxStream(kStream, 1);
     VitaSequenceLossLogTestAccess::feed(stream, packet(1, 0x03e3, pcm(1, true)), 1);
     QCoreApplication::processEvents();
     check(pcmCount == 1, "retired PCM cannot cross same-ID replacement");
+    source.unregisterDaxStream(kStream);
+    source.registerIqStream(kStream, 4, "0x40000000", 96000);
+    VitaSequenceLossLogTestAccess::feed(stream,
+        packet(2, 0x02e5, QByteArray::fromHex("0000803e000000bf")), 2);
+    QCoreApplication::processEvents();
+    check(iqCount == 1 && retirements == 1 && detachedCalls == 1,
+          "control disconnect preserves PCM and IQ on the same context");
 }
 
 void daxIqDelivery()

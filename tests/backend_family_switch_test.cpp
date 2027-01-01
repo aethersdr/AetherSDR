@@ -16,9 +16,12 @@
 #include "TestSettingsProfile.h"
 #include "core/backends/SliceObservation.h"
 #include "core/RadioDiscovery.h"
+#include "core/ReceiveData.h"
+#include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/sim/SimBackend.h"
+#include "models/MeterModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
@@ -38,6 +41,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <thread>
 
 using namespace AetherSDR;
@@ -147,6 +151,73 @@ SliceDelta seamSlice()
     return d;
 }
 
+void checkDemoMeters(RadioModel& model, double ratio)
+{
+    MeterModel& meters = model.meterModel();
+    QSignalSpy updates(&meters, &MeterModel::meterUpdated);
+    model.backend()->invokeExtension("sim", "swr", 0, ratio);
+    const int id = meters.findMeter("TX", "SWR");
+    check(id >= 0 && meters.value(id) == float(ratio) && updates.size() == 1,
+          "Demo SWR arrives once on the typed route");
+    if (id < 0 || !model.panStream()) {
+        check(false, "Demo provides the compatibility stream and meter definition");
+        return;
+    }
+
+    auto session = std::make_shared<ReceiveDataEpoch>();
+    auto definition = std::make_shared<ReceiveDataEpoch>();
+    definition->session = session;
+    ReceiveMeterBatch stale{{{quint16(id), 6.5f, definition}}, ReceiveReceipt::now(), session};
+    session->active.store(false);
+    emit model.backend()->receiveMetersReady(stale);
+    check(meters.value(id) == float(ratio) && updates.size() == 1,
+          "a retired receive lease cannot update Demo SWR");
+    PanadapterStream* stream = model.panStream();
+    check(QMetaObject::invokeMethod(stream, [stream, id] {
+        emit stream->meterDataReady({quint16(id)}, {512});
+    }, Qt::BlockingQueuedConnection), "raw batch posted from the worker");
+    QCoreApplication::sendPostedEvents(&model);
+    check(meters.value(id) == float(ratio) && updates.size() == 1,
+          "raw worker data cannot overwrite Demo SWR");
+    model.backend()->invokeExtension("sim", "clear", 0);
+    check(meters.value(id) == 1.1f && updates.size() == 2,
+          "clearing Demo SWR delivers one nominal reading");
+}
+
+void checkDaxRetirement()
+{
+    RadioModel model;
+    QSignalSpy rebuilt(&model, &RadioModel::backendRebuilt);
+    QSignalSpy retired(&model, &RadioModel::daxStreamRetired);
+    constexpr quint32 kStream = 0x04000008;
+    PanadapterStream* stream = model.panStream();
+    if (!stream || model.daxReceive() != stream) {
+        check(false, "default Flex backend exposes its control source");
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        stream->registerDaxStream(kStream, 2);
+        stream->unregisterDaxStream(kStream);
+    }
+    check(retired.size() == 2 && retired.last()[0].toInt() == 2
+          && retired.last()[1].toUInt() == kStream,
+          "one retirement per registration through the production binding");
+    stream->registerDaxStream(kStream, 2);
+    check(QMetaObject::invokeMethod(stream, [stream] {
+        stream->unregisterDaxStream(kStream);
+    }, Qt::BlockingQueuedConnection), "worker queued a retirement before teardown");
+    switchTo(model, QStringLiteral("sim"), rebuilt);
+    switchTo(model, QStringLiteral("hl2"), rebuilt);
+    switchTo(model, QStringLiteral("flex"), rebuilt);
+    QCoreApplication::sendPostedEvents(&model);
+    check(retired.size() == 2, "old worker retirement cannot reach a replacement");
+    if (auto* replacement = model.daxReceive()) {
+        replacement->registerDaxStream(kStream, 2);
+        replacement->unregisterDaxStream(kStream);
+    }
+    check(retired.size() == 3, "replacement delivers one retirement for the reused ID");
+}
+
 // How many capabilitiesChanged the model emits across ONE connect edge. The
 // #4599 defect class is a connection installed per backend whose sender AND
 // receiver both outlive it, so it gains a live copy per family switch and this
@@ -178,6 +249,7 @@ int main(int argc, char** argv)
     std::printf("-- sanitizer build: time budgets scaled %dx\n", kSlowdown);
 #endif
 
+    checkDaxRetirement();
     QElapsedTimer destroyTimer;
     {
         RadioModel model;
@@ -223,6 +295,7 @@ int main(int argc, char** argv)
         g_phase.store("connect sim");
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "live: simulator connected");
+        checkDemoMeters(model, 3.25);
         spin(500);                                    // let audio/spectrum stream
         switchTo(model, QStringLiteral("hl2"), rebuilt);
         spin(200);
@@ -234,6 +307,7 @@ int main(int argc, char** argv)
         g_phase.store("reconnect sim");
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "live: simulator reconnected");
+        checkDemoMeters(model, 4.5);
         g_phase.store("disconnect sim");
         {
             const int before = state.count();
