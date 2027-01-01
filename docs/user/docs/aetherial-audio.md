@@ -46,7 +46,7 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 >   sounds as before; an old profile does the same when you load it. The ratio
 >   and makeup it had saved are written to the log.
 
-<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on) and Final Output, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
+<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 

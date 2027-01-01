@@ -1900,7 +1900,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.",
-      "alt": "AetherTX window. The left column lists the transmit chain stages Gate (selected), EQ, De-esser, Compressor, Tube, Exciter, Reverb and Final Output, with MIC and TX indicators, REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the gate's level graph with View (Level, Curve), Mode (Gate, Expander), RN2 and Peek controls, and six knobs: Thresh, Return, Hold, Release, Floor and Ratio."
+      "alt": "AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent."
     },
     {
       "id": "aethertx-compressor",
@@ -1927,7 +1927,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the Compressor stage selected.",
-      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the centre, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
+      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
     },
     {
       "id": "aethertx-eq",
@@ -1954,7 +1954,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the EQ stage selected.",
-      "alt": "AetherTX window with EQ selected in the stage column. Ref:, Smoothing, Peak Hold and Reset controls run along the top, above a row of filter-shape buttons. The main area plots the live microphone spectrum with ten band handles on a flat line, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges marked, and the band frequencies and gains listed beneath. An output level meter runs along the bottom."
+      "alt": "AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle."
     },
     {
       "id": "spothub",

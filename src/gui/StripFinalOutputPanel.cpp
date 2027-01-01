@@ -844,9 +844,7 @@ void StripFinalOutputPanel::showToneEditor()
     auto* tone = m_audio->clientTxTestTone();
     if (!tone) return;
 
-    // Lightweight modal dialog — two sliders, live-updating.  Closed
-    // by hitting Escape or clicking outside.  Tone state stays where
-    // the user left it; the dialog is purely a setter UI.
+    // The modeless editor updates the tone live. Closing it keeps the settings.
     if (m_toneEditor) {
         m_toneEditor->showAndActivate();
         return;

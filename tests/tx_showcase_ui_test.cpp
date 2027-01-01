@@ -52,6 +52,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -1003,8 +1004,13 @@ void TxShowcaseUiTest::finalOutputsControlsReachTheLimiter()
         const auto editors = [&] { return o.page.findChildren<QDialog*>().size(); };
         const auto before = editors();
         emit b->customContextMenuRequested({});
+        QPointer<QDialog> first = o.page.findChild<QDialog*>();
+        QVERIFY(first);
+        first->showMinimized();
+        QTRY_VERIFY(first && first->isMinimized());
         emit b->customContextMenuRequested({});
         QCOMPARE(editors(), before + 1);
+        QTRY_VERIFY(first && first->isVisible() && !first->isMinimized());
         for (QDialog* editor : o.page.findChildren<QDialog*>()) {
             editor->close();
         }
