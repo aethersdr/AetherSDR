@@ -376,6 +376,8 @@ private:
     QTimer* m_noiseDeadline{nullptr};
     QTimer* m_restTimer{nullptr};
     bool m_restForNoise{false};
+    int m_noiseMisses{0};
+    qint64 m_tuneUntilMs{0};       // tuneHeard(), for the last samples of it
     QString m_noiseFrom;           // noiseInput() it was taken at
     // A test that was clicked and keys once the input delivers samples.
     bool m_startWaiting{false};
