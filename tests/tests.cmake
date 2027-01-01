@@ -9323,6 +9323,14 @@ target_include_directories(terrain_analysis_test PRIVATE src)
 target_link_libraries(terrain_analysis_test PRIVATE Qt6::Core)
 add_test(NAME terrain_analysis_test COMMAND terrain_analysis_test)
 
+# Terrain elevation downloads are opt-in and do not give away the position.
+add_executable(terrain_elevation_source_test tests/terrain_elevation_source_test.cpp)
+target_include_directories(terrain_elevation_source_test PRIVATE src tests)
+target_link_libraries(terrain_elevation_source_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME terrain_elevation_source_test COMMAND terrain_elevation_source_test)
+set_tests_properties(terrain_elevation_source_test PROPERTIES TIMEOUT 30)
+
 # Green Heron Everyware antenna switch. The protocol test is pure — verbatim
 # wire fixtures in, records out, no socket — which is why GreenHeronProtocol.cpp
 # has no I/O in it.

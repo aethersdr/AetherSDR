@@ -1160,3 +1160,14 @@ the antenna patterns in TerrainAnalysis.cpp follow it.
   Copyright: Copyright (C) 2026 LU5DX
   License:   GPL-3.0-or-later
   Source:    https://github.com/LU5DX/lu5dx-terrain-analyzer
+
+
+52. Terrain Tiles — elevation data (downloaded only if the operator opts in)
+-------------------------------------------------------------------------------
+No tile is in AetherSDR. The credits the data's owners require are in
+TerrainElevationSource::attribution().
+
+  Authors:   Mapzen and the data owners credited there
+  License:   Differs by region; see
+             https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+  Source:    https://registry.opendata.aws/terrain-tiles/

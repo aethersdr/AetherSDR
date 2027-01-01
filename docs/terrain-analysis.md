@@ -78,6 +78,39 @@ do not all pass. The feature stays experimental.
 - Profiles reach 50,000 ft at most. The longest takes 12 seconds at 54 MHz on a
   desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds.
 
+## Terrain from public elevation data
+
+`TerrainElevationSource` makes a profile for a position and a direction: 147
+points, 30 m apart, out to 4,380 m. It reads
+[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), which cover
+the world and need no account.
+
+**It is off until the operator turns it on**, because a download tells the map
+server roughly where the station is. The source itself enforces this, so no
+caller can forget to check.
+
+- **What the server learns:** the operator's internet address, and that someone
+  there is interested in one map square, 2.4 to 4.9 km across. Every profile from
+  that square asks for the same whole block of 9 to 25 squares, so the requests
+  show neither the exact position nor the direction.
+- **What is kept:** the tiles, in the application's cache folder, so each is
+  asked for once. Their names show which squares were used. `clearCache()`
+  deletes them. Positions are not stored or logged.
+- **Turning it off** stops downloads under way. Tiles already kept still work.
+- **Server errors:** nothing is retried by itself. If the server refuses or
+  fails, no request is sent for a minute.
+
+`TerrainElevationSource::attribution()` must be shown wherever a profile is.
+
+Checked against the USGS point service at ten points on two profiles: within
+1.6 m. Known limits:
+
+- Heights are of the ground, or of the treetops and roofs, depending on the
+  region's source.
+- Where the station is at or above sea level, anything lower counts as water at
+  sea level. Dry land below sea level is then up to a few metres too high.
+- Positions beyond 84 degrees north or south are refused.
+
 ## Comparison with published HFTA examples
 
 These rules were fixed before any published result was read.
