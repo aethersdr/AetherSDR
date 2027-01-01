@@ -340,7 +340,7 @@ void NrView::paintStill(QPainter& p, const Palette& c)
         drawKeys(p, c, keys,
                  {{tr("Before"), tr("Before"), c.accent, 1.4},
                   {tr("After"), tr("After"), c.bright, 2.4},
-                  {tr("Removed"), tr("Removed"), mixed(c.ground, c.accent, 0.42), 7.0}});
+                  {tr("Removed"), tr("Removed"), c.peak, 8.0}});
     } else {
         drawKeys(p, c, keys, {{tr("Received audio"), tr("Audio"), c.muted, 1.4}});
     }
@@ -373,8 +373,8 @@ void NrView::paintLive(QPainter& p, const Palette& c)
         body(before, withAlpha(quiet, 0.30), withAlpha(quiet, 0.06));
         drawTrace(p, before, quiet, 1.4);
     } else {
-        body(before, withAlpha(c.accent, 0.55), withAlpha(c.accent, 0.22));
-        // Opaque, so that the light above it is what was removed.
+        body(before, withAlpha(c.peak, 0.50), withAlpha(c.peak, 0.26));
+        // Opaque, so that the gold above it is what was removed.
         body(after, mixed(c.ground, c.bright, 0.46), mixed(c.ground, c.bright, 0.10));
         drawTrace(p, before, c.accent, 1.4);
         drawTrace(p, after, c.bright, 2.0);

@@ -1290,6 +1290,7 @@ QWidget* AetherDspWidget::buildNr4Page()
 
     // Adaptive Noise checkbox + Reset Defaults icon on the same row.
     m_nr4AdaptiveCheck = new QCheckBox("Adaptive Noise Estimation");
+    m_nr4AdaptiveCheck->setAccessibleName(QStringLiteral("Adaptive Noise Estimation"));
     m_nr4AdaptiveCheck->setToolTip("Continuously re-estimates the noise floor as conditions change. Disable for stable environments.");
     m_nr4AdaptiveCheck->setChecked(true);
     connect(m_nr4AdaptiveCheck, &QCheckBox::toggled, this, [this](bool on) {

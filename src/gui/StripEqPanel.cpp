@@ -160,7 +160,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
         refCombo->setFixedHeight(24);
         refCombo->setAccessibleName(tr("Reference curve"));
         refCombo->setToolTip(
-            "Overlay a reference target curve on the EQ canvas (amber).\n"
+            "Overlay a reference target curve on the EQ canvas.\n"
             "• AT&T 1959 — Bell Labs intelligibility target, +5 dB @ 2.5 kHz\n"
             "• Heil DX — aggressive presence boost for SSB contests\n"
             "• Astatic D-104 — classic lollipop mic, sharp peak @ 3 kHz\n"
