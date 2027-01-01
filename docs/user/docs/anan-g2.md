@@ -49,7 +49,13 @@ connection, and the panel uses this endpoint for receive only.
 
 ### Connect through a remote engine
 
+With display streaming on both ends, the desktop shows the live spectrum and waterfall for each panadapter the engine owns. Two viewers can use different display rates and widths. Connecting a viewer leaves the radio's pan size, tuning and saved settings unchanged. Receive audio and transmit remain unavailable over this connection.
+
+#### Older engines without display streaming
+
 When AetherSDR's radio engine already controls the G2, use its remote engine entry to tune from another computer. The remote engine connection mirrors tuning and receive controls. Spectrum, waterfall, receive audio and transmit are unavailable through this connection.
+
+#### Pair and connect
 
 1. Join the G2's local network. On the G2's screen, open **Settings → Remote clients → Pair a device** to get the ten-digit code.
 2. On the desktop, open **File → Connect to Radio... → Nearby radios**. Under **Remote engine**, choose the advertised engine in **Address** or enter its `wss://<IP address>:<port>`.
@@ -57,6 +63,12 @@ When AetherSDR's radio engine already controls the G2, use its remote engine ent
 4. To connect later through a configured Tailnet listener, right-click the engine and choose **Set Tailnet Address…**. Enter its `ws://<IP address>:<port>` and select the **(tailnet)** entry when connecting over Tailscale or a Linux WireGuard subnet.
 
 The desktop saves the token in the OS keychain when available. If the keychain cannot save it, pair again at the next launch. **Forget This Engine** removes the pairing from the desktop. To revoke the token on the G2, remove the desktop from **Remote clients** on the G2's screen.
+
+#### Troubleshoot a blank display
+
+If controls work but the spectrum or waterfall stays blank, check that the engine has a radio connected and owns the panadapter. Both ends need a build with display streaming. A flat trace can also mean the engine is receiving very few samples. Increasing the desktop width cannot add detail the engine did not receive.
+
+To check one paired session, use the optional [remote display probe](./remote-display.md). The probe shows its own delivery rates. It cannot measure another viewer's screen.
 
 ## Receiving with the G2
 
