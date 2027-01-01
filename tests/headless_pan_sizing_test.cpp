@@ -4,6 +4,8 @@
 
 #include <QCoreApplication>
 #include <cstdio>
+#include <memory>
+#include <utility>
 
 namespace AetherSDR {
 class HeadlessPanSizingTestAccess {
@@ -27,6 +29,20 @@ public:
         radio.enableHeadlessPanSizing();
         radio.m_headlessSizing->m_now = [] { return now; };
         return *radio.m_headlessSizing;
+    }
+    static void obsoleteOwner(HeadlessPanSizing& sizing, quint32 id)
+    {
+        ++sizing.m_pans.value(id)->owner;
+    }
+    static void injectedWaterfall(RadioModel& radio)
+    {
+        DisplayObservation wf;
+        wf.kind = DisplayObservation::Kind::Waterfall;
+        wf.id = QStringLiteral("0x42000001");
+        wf.statusEpoch = radio.m_observationEpoch;
+        wf.values.xPixels = 50;
+        wf.values.yPixels = 20;
+        radio.applyDisplayValues(radio.panadapter(QStringLiteral("0x40000001")), wf, false);
     }
     static bool eligible(HeadlessPanSizing& sizing, quint32 id)
     {
@@ -88,6 +104,31 @@ struct Fixture : PanControlFixture {
         status(kObject, {{"client_handle", "0x71"}, {"center", "14.1"}, {"bandwidth", "0.2"},
                          {"x_pixels", QString::number(x)}, {"y_pixels", QString::number(y)}});
     }
+    std::shared_ptr<ReceiveDataEpoch> epoch = std::make_shared<ReceiveDataEpoch>();
+    void frame(int width = 1024, quint64 generation = 1, qint64 timestamp = -1)
+    {
+        Access::now += 40'000'000;
+        ReceiveSpectrumFrame frame;
+        frame.streamId = kPan;
+        frame.binsDbm.fill(-98, width);
+        frame.receipt.monotonicNs = timestamp < 0 ? Access::now : timestamp;
+        frame.decodeScale = {-135, -40, generation};
+        frame.lease = epoch;
+        emit backend->receiveSpectrumReady(frame);
+    }
+    void row(quint32 stream, quint32 timecode)
+    {
+        Access::now += 70'000'000;
+        ReceiveWaterfallRow row;
+        row.streamId = stream;
+        row.intensity = {2, 3, 1, 7};
+        row.lowMhz = 13.98;
+        row.highMhz = 14.22;
+        row.timecode = timecode;
+        row.receipt.monotonicNs = Access::now;
+        row.lease = epoch;
+        emit backend->receiveWaterfallReady(row);
+    }
     void tick(int ms) { Access::advance(sizing, ms); }
     QStringList pixels() const { return backend->commands().filter("xpixels"); }
 };
@@ -103,8 +144,14 @@ void decisions()
     f.tick(1);
     check(f.backend->commands() == QStringList{"display pan set 0x40000001 xpixels=1024 ypixels=700"},
           "one fixed pixel pair with no levels, rate or tuning changes");
+    f.tick(249);
+    check(f.backend->commands().size() == 1, "allow a spontaneous status echo first");
+    f.tick(1);
+    f.tick(250);
+    check(f.backend->commands().size() == 2 && f.backend->commands().last() == "sub pan all",
+          "one status replay without another size request when the radio does not echo");
     f.dimensions();
-    f.tick(3000);
+    f.tick(2500);
     f.dimensions();
     f.tick(10000);
     check(f.pixels().size() == 1 && f.sizing.snapshot(kPan)->timedOut, "timeout spends the attempt");
@@ -168,14 +215,205 @@ void decisions()
     refused.tick(8000);
     check(refused.pixels().isEmpty() && refused.sizing.snapshot(kPan)->refused, "local refusal is terminal");
 }
+
+void topology()
+{
+    Fixture f;
+    const QString other = QStringLiteral("0x40000002");
+    f.publish(other);
+    f.status("display pan " + other, {{"x_pixels", "50"}});
+    f.dimensions();
+    f.clear();
+    f.tick(250);
+    Access::advance(f.sizing, 0, kPan + 1);
+    check(f.pixels().size() == 2 && f.pixels()[0].contains(kId) && f.pixels()[1].contains(other),
+          "independent deadlines for pans in reverse publication order");
+    f.tick(250);
+    Access::advance(f.sizing, 0, kPan + 1);
+    check(f.backend->commands().count("sub pan all") == 1, "one replay covers both pending pans");
+    f.status(kObject, {{"client_handle", "0x72"}});
+    f.dimensions();
+    f.tick(250);
+    check(f.sizing.snapshot(kPan)->requests == 1 && f.sizing.snapshot(kPan + 1)->requests == 1
+          && f.pixels().size() == 3, "owner handoff retires only that lifetime");
+
+    Fixture stale;
+    stale.dimensions();
+    Access::obsoleteOwner(stale.sizing, kPan);
+    stale.tick(300);
+    check(stale.pixels().isEmpty() && !stale.sizing.snapshot(kPan),
+          "stream ID and handle alone cannot admit an old ownership revision");
+
+    Fixture restore;
+    restore.dimensions();
+    restore.tick(200);
+    restore.dimensions(1200, 750);
+    restore.tick(5000);
+    check(restore.pixels().isEmpty(), "restoration during settling wins");
+    Fixture sync;
+    sync.dimensions();
+    sync.backend->onWrite = [&](const QString&) { sync.dimensions(1024, 700); };
+    sync.tick(250);
+    sync.frame();
+    sync.frame();
+    sync.frame();
+    sync.tick(300);
+    check(sync.sizing.snapshot(kPan)->qualifiedNs && sync.pixels().size() == 1
+          && !sync.backend->commands().contains("sub pan all"),
+          "synchronous reports are retained across dispatch");
+    Fixture replay;
+    replay.dimensions();
+    replay.tick(250);
+    replay.backend->onWrite = [&](const QString& command) {
+        if (command == "sub pan all") { replay.dimensions(1024, 700); }
+    };
+    replay.tick(250);
+    replay.frame();
+    replay.frame();
+    replay.frame();
+    check(replay.sizing.snapshot(kPan)->decision == "confirmed" && replay.pixels().size() == 1,
+          "a status replay can confirm both axes without resending the pixel pair");
+    Fixture diverted;
+    diverted.dimensions();
+    diverted.tick(250);
+    diverted.status(kObject, {{"client_handle", "0x72"}});
+    diverted.tick(500);
+    check(!diverted.backend->commands().contains("sub pan all"), "no replay after ownership loss");
+
+    Fixture nested;
+    nested.dimensions();
+    nested.backend->onWrite = [&](const QString&) {
+        nested.backend->onWrite = {};
+        nested.radio.requestPanDimensions(nested.radio.panadapter(kId), 800, 500, 800);
+    };
+    nested.tick(250);
+    check(nested.sizing.snapshot(kPan)->decision == "superseded", "nested caller wins inside send");
+
+    Fixture interrupted;
+    interrupted.dimensions();
+    interrupted.tick(250);
+    TxOperationIntegrationTestAccess::hold(interrupted.radio);
+    emit interrupted.radio.profileLoadStarted("global", "fixture");
+    TxOperationIntegrationTestAccess::flush(interrupted.radio);
+    interrupted.dimensions();
+    interrupted.tick(10000);
+    check(interrupted.pixels().size() == 1 && !interrupted.sizing.snapshot(kPan)->timedOut,
+          "profile cancels confirmation without refunding a spent attempt");
+
+    Fixture invalid;
+    invalid.publish(kId);
+    invalid.status(kObject, {{"x_pixels", "garbage"}, {"y_pixels", "100000"}});
+    invalid.tick(5000);
+    check(!invalid.sizing.snapshot(kPan)->y && invalid.pixels().isEmpty(), "ignore malformed and out-of-domain axes");
+}
+
+void qualification()
+{
+    Fixture f;
+    f.dimensions();
+    f.tick(250);
+    const auto ready = [&] { return f.sizing.snapshot(kPan).value().qualifiedNs != 0; };
+    const qint64 old = Access::now;
+    f.tick(20);
+    f.dimensions(1024, 700);
+    f.frame(1024, 1, old);
+    f.frame();
+    f.dimensions(1024, 700);
+    f.frame();
+    check(!ready(), "queued pre-sync spectrum cannot qualify");
+    f.frame();
+    check(ready() && f.sizing.snapshot(kPan)->decision == "confirmed",
+          "three current matching spectra qualify without a waterfall");
+    f.dimensions(1024, 500);
+    f.dimensions(1024, 700);
+    f.frame();
+    f.frame();
+    check(!ready(), "height A to B to A restarts qualification at fixed width");
+    f.frame(1024, 2);
+    check(!ready(), "range generation restarts qualification");
+    f.frame(1024, 2);
+    f.frame(1024, 2);
+    check(ready(), "matching range qualifies again");
+    f.dimensions();
+    check(!ready() && !f.sizing.snapshot(kPan)->calibrated, "startup report invalidates retained height");
+    f.tick(250);
+    check(f.pixels().size() == 1, "a confirmed reset respects the minimum spacing");
+    f.tick(5000);
+    check(f.pixels().size() == 2, "one deferred recovery when the reset persists");
+
+    Fixture missing;
+    missing.dimensions(1024, 0);
+    for (int i = 0; i < 5; ++i) { missing.frame(); }
+    check(!missing.sizing.snapshot(kPan)->qualifiedNs, "fallback height cannot confirm calibration");
+    missing.status(kObject, {{"y_pixels", "700"}});
+    missing.frame(1024, 0);
+    missing.frame(1024, 1, 0);
+    missing.frame(1024, 1, Access::now + 1'000'000'000);
+    missing.frame();
+    missing.frame();
+    check(!missing.sizing.snapshot(kPan)->qualifiedNs, "absent scale, missing and future timestamps excluded");
+    missing.epoch->active = false;
+    missing.frame();
+    check(!missing.sizing.snapshot(kPan)->qualifiedNs, "revoked lease cannot complete readiness");
+
+    Fixture inferred;
+    inferred.publish(kId);
+    inferred.frame(50);
+    inferred.frame(50);
+    inferred.tick(300);
+    check(inferred.pixels().isEmpty(), "two tiny frames are insufficient");
+    inferred.frame(50);
+    inferred.tick(250);
+    check(inferred.pixels().size() == 1, "three tiny frames without dimension evidence admit sizing");
+
+    Fixture late;
+    late.dimensions();
+    late.tick(250);
+    late.tick(3001);
+    late.dimensions(900, 500);
+    for (int i = 0; i < 3; ++i) { late.frame(900); }
+    check(late.sizing.snapshot(kPan)->timedOut && late.sizing.snapshot(kPan)->qualifiedNs
+          && late.pixels().size() == 1, "late qualification preserves the timeout and radio-selected size");
+}
+
+void rows()
+{
+    Fixture f;
+    f.dimensions(900, 500);
+    for (int i = 0; i < 3; ++i) { f.frame(900); }
+    const auto state = [&] { return f.sizing.snapshot(kPan).value(); };
+    constexpr quint32 child = 0x42000001;
+    f.row(child, 3);
+    check(!state().samples && state().qualifiedNs, "unpaired rows are ignored");
+    f.status(kObject, {{"waterfall", "0x42000001"}});
+    f.status("display waterfall 0x42000001", {{"client_handle", "0x71"}, {"panadapter", kId},
+                                               {"x_pixels", "50"}, {"y_pixels", "20"}});
+    Access::injectedWaterfall(f.radio);
+    f.row(child, 0xffffffff);
+    f.row(child, 0);
+    f.tick(350);
+    check(state().samples == 4 && state().advancing && state().lowMhz == 13.98
+          && state().highMhz == 14.22 && state().qualifiedNs && f.pixels().isEmpty(),
+          "child size is never pan evidence and timecode wrap preserves progress");
+    f.status(kObject, {{"waterfall", "0x42000002"}});
+    check(!state().samples && !state().advancing && state().qualifiedNs, "child replacement resets only rows");
+    QObject::connect(&f.radio, &RadioModel::panFeedWaterfallAutoBlackLevel, &f.radio,
+                     [&](quint32, quint32) { f.remove(kId); });
+    f.row(child + 1, 4);
+    check(!f.sizing.snapshot(kPan), "auto-black callback may retire the pan before row delivery");
+}
 }
 
 int main(int argc, char** argv)
 {
+    qunsetenv("AETHERD_DISPLAY_DIAGNOSTICS");
     TestSettingsProfile profile(QStringLiteral("headless-pan-sizing"));
     if (!profile.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
     startup();
     decisions();
+    topology();
+    qualification();
+    rows();
     return failures ? 1 : 0;
 }

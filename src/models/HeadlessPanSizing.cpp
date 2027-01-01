@@ -1,11 +1,14 @@
 #include "models/HeadlessPanSizing.h"
 
 #include "core/GuiClientRegistrationState.h"
+#include "core/LogManager.h"
 #include "core/backends/DisplayObservation.h"
 #include "core/backends/PanDisplayRequest.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QThread>
 #include <algorithm>
 #include <cmath>
@@ -34,6 +37,14 @@ int axis(std::optional<int> value)
 
 HeadlessPanSizing::HeadlessPanSizing(RadioModel& radio) : m_radio(radio)
 {
+    const QByteArray mode = qgetenv("AETHERD_DISPLAY_DIAGNOSTICS");
+    m_observeOnly = mode == "observe";
+    m_diagnostics = m_observeOnly || mode == "1";
+    m_summary.setInterval(5000);
+    m_summary.setTimerType(Qt::PreciseTimer);
+    connect(&m_summary, &QTimer::timeout, this, [this] {
+        for (const auto& entry : std::as_const(m_pans)) { summary(*entry, false); }
+    });
     connect(&radio, &RadioModel::profileLoadStarted, this, [this](const QString& type) {
         if (type != QStringLiteral("global")) { return; }
         for (const auto& e : std::as_const(m_pans)) { suspend(*e); }
@@ -60,6 +71,8 @@ HeadlessPanSizing::~HeadlessPanSizing()
 void HeadlessPanSizing::reset()
 {
     m_registered.reset();
+    m_summary.stop();
+    for (const auto& entry : std::as_const(m_pans)) { summary(*entry, true); }
     m_pans.clear();
     m_parents.clear();
 }
@@ -97,6 +110,8 @@ bool HeadlessPanSizing::eligible(const Entry& e) const
 void HeadlessPanSizing::retire(quint32 stream)
 {
     const auto entry = m_pans.take(stream);
+    if (m_pans.isEmpty()) { m_summary.stop(); }
+    if (entry) { summary(*entry, true); }
     if (entry && m_parents.value(entry->data.child) == stream) {
         m_parents.remove(entry->data.child);
     }
@@ -111,6 +126,8 @@ void HeadlessPanSizing::pair(quint32 stream, Entry& e)
     s.child = child;
     e.childSince = m_now();
     e.rowLease.reset();
+    e.rows = {};
+    s.advancing = false;
     s.firstRowNs = s.rowNs = 0;
     s.samples = 0;
     s.lowMhz = s.highMhz = 0;
@@ -129,9 +146,11 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
         entry = std::make_shared<Entry>();
         entry->pan = pan;
         entry->owner = pan->ownershipRevision();
+        entry->ordinal = ++m_started;
         entry->session = m_radio.controlSession();
         entry->intent = pan->displayIntentRevision(PanDisplayField::Pixels);
-        entry->since = m_now();
+        entry->since = entry->afterSync = entry->intervalStart = m_now();
+        if (m_diagnostics && !m_summary.isActive()) { m_summary.start(); }
         m_pans.insert(stream, entry);
         entry->timer.setSingleShot(true);
         entry->timer.setTimerType(Qt::PreciseTimer);
@@ -152,18 +171,24 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
     if (e.intent != pan->displayIntentRevision(PanDisplayField::Pixels)) { superseded(e); }
     const int x = axis(values.xPixels);
     const int y = axis(values.yPixels);
+    if (!s.initialX) { s.initialX = x; }
+    if (!s.initialY) { s.initialY = y; }
     if (e.healthy && (tiny(x) || tiny(y))) {
         // A reset starts a new pair. Retain a veto against shrinking an
         // unreported working axis, but never reuse it as positive evidence.
         e.preserveWidth = s.x > kWidth;
         e.preserveHeight = s.y > kHeight;
-        s.x = s.y = 0;
+        s.x = s.y = s.bins = e.smallFrames = 0;
         e.healthy = e.spent = false;
         e.searching = false;
+    }
+    if ((x && s.x != x) || (y && s.y != y) || e.geometry != pan->geometryRevision()) {
+        invalidate(e);
     }
     if (x) { s.x = x; e.preserveWidth = x > kWidth; }
     if (y) { s.y = y; e.preserveHeight = y > kHeight; }
     e.geometry = pan->geometryRevision();
+    s.calibrated = s.y > kStartupLimit && s.y == pan->fftYPixels();
     if (!e.sending) { evaluate(e); }
 }
 
@@ -180,6 +205,8 @@ void HeadlessPanSizing::arm(Entry& e, qint64 due)
 
 void HeadlessPanSizing::suspend(Entry& e)
 {
+    invalidate(e);
+    e.data.calibrated = false;
     e.data.x = e.data.y = e.smallFrames = 0;
     e.healthy = e.searching = false;
     e.since = m_now();
@@ -190,6 +217,8 @@ void HeadlessPanSizing::suspend(Entry& e)
 
 void HeadlessPanSizing::superseded(Entry& e)
 {
+    invalidate(e);
+    e.data.calibrated = false;
     e.intent = e.pan->displayIntentRevision(PanDisplayField::Pixels);
     e.spent = true;
     e.healthy = false;
@@ -227,7 +256,8 @@ void HeadlessPanSizing::evaluate(Entry& e)
         e.confirmUntil = 0;
     }
     if (e.spent) {
-        arm(e, e.confirmUntil);
+        const bool missing = s.x <= kStartupLimit || s.y <= kStartupLimit;
+        arm(e, e.confirmUntil && !s.refreshed && missing ? s.dispatchNs + kSettle : e.confirmUntil);
         return;
     }
     if (!e.searching) {
@@ -235,7 +265,7 @@ void HeadlessPanSizing::evaluate(Entry& e)
         e.searchUntil = now + kBudget;
     }
     const bool restored = s.x > kStartupLimit && s.y > kStartupLimit;
-    const bool conflict = e.preserveWidth || e.preserveHeight;
+    const bool conflict = e.preserveWidth || e.preserveHeight || (!s.x && s.bins > kWidth);
     const bool need = tiny(s.x) || tiny(s.y) || (!s.x && !s.y && e.smallFrames >= 3);
     if (restored || conflict || !need) {
         e.settleUntil = 0;
@@ -243,6 +273,11 @@ void HeadlessPanSizing::evaluate(Entry& e)
         s.decision = restored ? QStringLiteral("preserved") : conflict ? QStringLiteral("conflict")
             : waiting ? QStringLiteral("waiting") : QStringLiteral("unknown");
         arm(e, waiting ? e.searchUntil : 0);
+        return;
+    }
+    if (m_observeOnly) {
+        s.decision = QStringLiteral("observing");
+        arm(e, 0);
         return;
     }
     if (!e.settleUntil) {
@@ -265,6 +300,21 @@ void HeadlessPanSizing::wake(quint32 stream)
     if (!current(e)) { retire(stream); return; }
     evaluate(e);
     const qint64 now = m_now();
+    // The FLEX-6700 can apply a pixel pair without echoing either axis.
+    // Replay the existing status subscription once for pending writes.
+    // Keep the original deadline even if the replay is refused or silent.
+    if (e.confirmUntil && !e.sending && !e.data.refreshed && now >= e.data.dispatchNs + kSettle
+        && (e.data.x <= kStartupLimit || e.data.y <= kStartupLimit)) {
+        for (const auto& other : std::as_const(m_pans)) {
+            if (other->confirmUntil && !other->sending && !other->data.refreshed
+                && (other->data.x <= kStartupLimit || other->data.y <= kStartupLimit)) {
+                other->data.refreshed = true;
+                arm(*other, other->confirmUntil);
+            }
+        }
+        m_radio.resyncDisplayInventory();
+        return;
+    }
     if (!e.settleUntil || e.settleUntil > now || e.spent || e.sending) { return; }
     arm(e, 0);
     e.settleUntil = 0;
@@ -272,14 +322,16 @@ void HeadlessPanSizing::wake(quint32 stream)
     e.sending = true;
     e.nextAllowed = now + kSpacing;
     Snapshot& s = e.data;
+    s.refreshed = false;
     s.requestedX = kWidth;
     s.requestedY = kHeight;
     ++s.requests;
     s.dispatchNs = now;
     s.decisionNs = now;
     s.decision = QStringLiteral("requested");
+    invalidate(e);
     if (s.x != kWidth) { s.x = 0; }
-    if (s.y != kHeight) { s.y = 0; }
+    if (s.y != kHeight) { s.y = 0; s.calibrated = false; }
     e.confirmUntil = now + kBudget;
     ++e.intent;
     const QPointer<HeadlessPanSizing> self(this);
@@ -299,17 +351,73 @@ void HeadlessPanSizing::wake(quint32 stream)
     evaluate(e);
 }
 
+void HeadlessPanSizing::invalidate(Entry& e)
+{
+    e.afterSync = m_now();
+    e.consecutive = 0;
+    e.data.firstMatchNs = e.data.qualifiedNs = 0;
+}
+
+void HeadlessPanSizing::qualify(Entry& e)
+{
+    Snapshot& s = e.data;
+    if (e.sending || !s.calibrated || !s.scale.valid() || s.bins <= kStartupLimit
+        || (s.x && s.x != s.bins) || s.frameNs <= e.afterSync
+        || !e.spectrumLease->current() || e.pan->fftYPixels() != s.y) {
+        e.consecutive = 0;
+        return;
+    }
+    if (e.consecutive == 0) { s.firstMatchNs = s.frameNs; }
+    if (++e.consecutive != 3) { return; }
+    if (!eligible(e) || m_radio.profileLoadRadioStateWritesHeld()) {
+        e.consecutive = 0;
+        return;
+    }
+    if (e.confirmUntil && m_now() >= e.confirmUntil) { evaluate(e); }
+    s.qualifiedNs = s.frameNs;
+    if (!s.x) {
+        s.decision = QStringLiteral("observed-width");
+        return;
+    }
+    e.healthy = true;
+    if (e.confirmUntil) {
+        s.decision = s.x == kWidth && s.y == kHeight
+            ? QStringLiteral("confirmed") : QStringLiteral("radio-selected");
+        s.decisionNs = m_now();
+        e.confirmUntil = 0;
+    }
+    arm(e, 0);
+}
+
 void HeadlessPanSizing::spectrum(const ReceiveSpectrumFrame& frame)
 {
     const auto e = m_pans.value(frame.streamId);
     const qint64 ns = frame.receipt.monotonicNs;
     if (!e || !current(*e) || !frame.current() || frame.binsDbm.isEmpty()
         || ns <= e->since || ns <= e->data.frameNs || ns > m_now()) { return; }
-    if (e->spectrumLease != frame.lease) { e->smallFrames = 0; }
+    Snapshot& s = e->data;
+    if (e->intent != e->pan->displayIntentRevision(PanDisplayField::Pixels)) {
+        superseded(*e);
+        return;
+    }
+    const bool leaseChanged = e->spectrumLease && e->spectrumLease != frame.lease;
+    if (leaseChanged || e->geometry != e->pan->geometryRevision()) {
+        invalidate(*e);
+        e->geometry = e->pan->geometryRevision();
+        e->smallFrames = 0;
+    }
+    if (s.bins != frame.binsDbm.size() || s.scale.generation != frame.decodeScale.generation
+        || s.scale.minDbm != frame.decodeScale.minDbm || s.scale.maxDbm != frame.decodeScale.maxDbm) {
+        e->consecutive = 0;
+        s.firstMatchNs = s.qualifiedNs = 0;
+    }
+    if (!m_diagnostics && s.qualifiedNs) { return; }
+    if (m_diagnostics) { e->fft.observe(ns, frame.binsDbm); }
     e->spectrumLease = frame.lease;
     e->data.frameNs = ns;
     e->data.bins = int(frame.binsDbm.size());
     e->data.scale = frame.decodeScale;
+    if (!s.qualifiedNs) { qualify(*e); }
     if (!e->spent && !e->data.x && !e->data.y) {
         const int before = e->smallFrames;
         e->smallFrames = tiny(e->data.bins) ? qMin(3, before + 1) : 0;
@@ -322,14 +430,21 @@ void HeadlessPanSizing::waterfall(const ReceiveWaterfallRow& row)
     const auto e = m_pans.value(m_parents.value(row.streamId));
     const qint64 ns = row.receipt.monotonicNs;
     if (!e || !current(*e) || !row.current() || e->pan->wfStreamId() != row.streamId
+        || !m_radio.displayWaterfallOwned(e->pan->waterfallId(), e->pan->panId())
         || row.intensity.isEmpty() || !(row.highMhz > row.lowMhz)
         || !std::isfinite(row.lowMhz) || !std::isfinite(row.highMhz)
         || ns <= e->childSince || ns <= e->data.rowNs || ns > m_now()) { return; }
     Snapshot& s = e->data;
     if (e->rowLease != row.lease) {
         e->rowLease = row.lease;
+        e->rows = {};
+        s.advancing = false;
         s.firstRowNs = ns;
+    } else if (s.timecode != row.timecode) {
+        if (s.advancing && !m_diagnostics) { return; }
+        s.advancing = true;
     }
+    if (m_diagnostics) { e->rows.observe(ns, row.intensity); }
     s.rowNs = ns;
     s.samples = int(row.intensity.size());
     s.lowMhz = row.lowMhz;
@@ -340,8 +455,50 @@ void HeadlessPanSizing::waterfall(const ReceiveWaterfallRow& row)
 std::optional<HeadlessPanSizing::Snapshot> HeadlessPanSizing::snapshot(quint32 stream) const
 {
     const auto e = m_pans.value(stream);
-    if (!e || !current(*e) || !e->pan->lifecyclePublished()) { return {}; }
-    return e->data;
+    if (!e || !current(*e) || !e->pan->lifecyclePublished() || !m_radio.controlSessionCurrent(e->session)) {
+        return {};
+    }
+    Snapshot result = e->data;
+    result.spectrumState = m_diagnostics ? e->fft.state(m_now()) : QStringLiteral("unobserved");
+    result.rowState = m_diagnostics ? e->rows.state(m_now()) : QStringLiteral("unobserved");
+    if ((e->spectrumLease && !e->spectrumLease->current()) || e->geometry != e->pan->geometryRevision()
+        || e->intent != e->pan->displayIntentRevision(PanDisplayField::Pixels)) {
+        result.qualifiedNs = 0;
+    }
+    if (e->rowLease && !e->rowLease->current()) { result.advancing = false; }
+    return result;
+}
+
+void HeadlessPanSizing::summary(Entry& e, bool final)
+{
+    if (!m_diagnostics) { return; }
+    const qint64 now = m_now();
+    const Snapshot& s = e.data;
+    const auto latency = [](qint64 start, qint64 end) {
+        return start && end >= start ? (end - start) / 1e6 : -1.0;
+    };
+    const auto traffic = m_radio.backendReceiveTelemetry();
+    const bool recent = traffic && traffic->current() && traffic->receipt.monotonicNs > 0
+        && traffic->receipt.monotonicNs <= now && now - traffic->receipt.monotonicNs <= 2'000'000'000;
+    const QJsonObject report{
+        {"trafficCurrent", recent}, {"trafficMs", recent ? traffic->receipt.monotonicNs / 1e6 : 0.0},
+        {"pan", e.ordinal}, {"fps", e.pan ? e.pan->fps() : -1},
+        {"waterfallRate", e.pan ? e.pan->waterfallLineDuration() : -1},
+        {"final", final}, {"ms", latency(e.intervalStart, now)}, {"ageMs", latency(e.since, now)},
+        {"refreshed", s.refreshed},
+        {"decision", s.decision}, {"requests", s.requests}, {"timeout", s.timedOut},
+        {"initialX", s.initialX}, {"initialY", s.initialY}, {"x", s.x}, {"y", s.y},
+        {"settleMs", latency(s.eligibleNs, s.dispatchNs)}, {"firstMs", latency(s.dispatchNs, s.firstMatchNs)},
+        {"readyMs", latency(s.dispatchNs, s.qualifiedNs)}, {"ready", s.qualifiedNs != 0},
+        {"bins", s.bins}, {"calibrated", s.calibrated}, {"generation", qint64(s.scale.generation)},
+        {"floor", s.scale.minDbm}, {"ceiling", s.scale.maxDbm}, {"samples", s.samples},
+        {"lowMhz", s.lowMhz}, {"highMhz", s.highMhz}, {"advancing", s.advancing},
+        {"fft", e.fft.interval(now, traffic ? traffic->categories[ReceiveStreamStats::Spectrum]
+                                            : ReceiveStreamStats::Counters{})},
+        {"rows", e.rows.interval(now, traffic ? traffic->categories[ReceiveStreamStats::Waterfall]
+                                              : ReceiveStreamStats::Counters{})}};
+    e.intervalStart = now;
+    qCInfo(lcProtocol).noquote() << "PAN_STATS" << QJsonDocument(report).toJson(QJsonDocument::Compact);
 }
 
 } // namespace AetherSDR

@@ -127,7 +127,8 @@ bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservati
     // An unchanged echo can finish a pending edit or seed a reclaimed decoder.
     syncDisplayStream(pan, v.minDbm || v.maxDbm,
                       v.yPixels && *v.yPixels > kDefaultDisplayDimension);
-    if (m_headlessSizing && observation.kind == DisplayObservation::Kind::Panadapter && current()) {
+    if (!current()) { return false; }
+    if (m_headlessSizing && observation.kind == DisplayObservation::Kind::Panadapter) {
         m_headlessSizing->reported(pan, v);
     }
     const auto tiny = [](const std::optional<int>& size) {

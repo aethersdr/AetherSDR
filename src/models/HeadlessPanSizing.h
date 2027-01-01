@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ReceiveData.h"
+#include "models/HeadlessDisplayMetrics.h"
 #include "core/backends/RadioControlTypes.h"
 
 #include <QHash>
@@ -34,7 +35,10 @@ public:
         int requests{}, requestedX{}, requestedY{};
         qint64 eligibleNs{}, dispatchNs{}, decisionNs{}, qualifiedNs{};
         QString decision = QStringLiteral("pending");
-        bool timedOut{}, refused{};
+        bool timedOut{}, refused{}, calibrated{}, advancing{}, refreshed{};
+        int initialX{}, initialY{};
+        qint64 firstMatchNs{};
+        QString spectrumState, rowState;
         quint32 child{}, timecode{};
         int samples{};
         double lowMhz{}, highMhz{};
@@ -49,14 +53,20 @@ private:
         RadioControlSession session{};
         QPointer<PanadapterModel> pan;
         quint64 owner{}, geometry{}, intent{};
+        qint64 ordinal{};
         qint64 since{}, childSince{};
         Snapshot data;
         QTimer timer;
         qint64 due{}, searchUntil{}, settleUntil{}, confirmUntil{}, nextAllowed{};
-        int smallFrames{};
+        int smallFrames{}, consecutive{};
+        qint64 afterSync{}, intervalStart{};
+        HeadlessDisplayMetrics fft, rows;
         bool spent{}, healthy{}, searching{}, sending{}, preserveWidth{}, preserveHeight{};
         ReceiveDataLease spectrumLease, rowLease;
     };
+    void summary(Entry& entry, bool final);
+    void invalidate(Entry& entry);
+    void qualify(Entry& entry);
     void evaluate(Entry& entry);
     void wake(quint32 stream);
     void arm(Entry& entry, qint64 due);
@@ -67,6 +77,9 @@ private:
     void pair(quint32 stream, Entry& entry);
     void retire(quint32 stream);
     RadioModel& m_radio;
+    QTimer m_summary;
+    bool m_observeOnly{}, m_diagnostics{};
+    qint64 m_started{};
     std::optional<RadioControlSession> m_registered;
     QHash<quint32, std::shared_ptr<Entry>> m_pans;
     QHash<quint32, quint32> m_parents;
