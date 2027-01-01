@@ -12,9 +12,10 @@ computer, independent of the radio's own DSP, and comes as two windows:
   limiter.
   Open it with the **AetherTX** button on the **DSP** tab of the VFO flag, or
   from **Tools → AetherTX...**
-- **AetherRX** — the receive chain: [AGC](./aetherrx-agc.md), noise reduction,
-  gate, EQ, compressor, tube, exciter and an output meter. Open it with the
-  **AetherRX** button on the same tab, or from **Tools → AetherRX...**
+- **AetherRX** — the receive chain: [diversity](./diversity-and-esc.md#auto-esc),
+  [AGC](./aetherrx-agc.md), noise reduction, gate, EQ, compressor, tube, exciter
+  and an output meter. Open it with the **AetherRX** button on the same tab, or
+  from **Tools → AetherRX...**
 
 The two chains keep completely separate settings, so you can shape your
 microphone for transmit and the band for listening without one disturbing the
