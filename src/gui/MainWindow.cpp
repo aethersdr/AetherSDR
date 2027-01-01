@@ -3200,31 +3200,11 @@ void MainWindow::onEqCutoffsDragRequested(ClientEqApplet::Path path,
         if (audioHi != txm.txFilterHigh()) txm.setTxFilterHigh(audioHi);
         return;
     }
-    // RX: convert audio-domain Hz back to slice filter offsets based on
-    // the active slice's mode.
-    auto* s = activeSlice();
-    if (!s) return;
-    const QString mode = s->mode();
-    int lo = audioLo;
-    int hi = audioHi;
-    if (mode == "LSB" || mode == "DIGL" || mode == "FDVL") {
-        // Lower-sideband: filter offsets are negative; the audio low edge
-        // maps to the high (closest-to-zero) offset and vice versa. FDVL
-        // included since #3434 stores it canonically negative — the old
-        // pass-through sent positives that flip-flopped the overlay per
-        // drag step against the mirrored radio echo.
-        lo = -audioHi;
-        hi = -audioLo;
-    } else if (mode == "AM" || mode == "SAM" || mode == "FM"
-            || mode == "NFM" || mode == "DFM" || mode == "DSB") {
-        // Symmetric around carrier — only audio_high meaningfully
-        // controls bandwidth; audio_low is fixed at 0.
-        lo = -audioHi;
-        hi =  audioHi;
+    if (SliceModel* slice = activeSlice()) {
+        const auto edges = ModeFilters::edgesForAudioCutoffs(
+            slice->mode(), audioLo, audioHi, slice->rttyMarkRelative());
+        slice->setFilterWidth(edges.lo, edges.hi);
     }
-    // USB / DIGU / FDV / CW / RTTY / others: audio domain matches slice
-    // domain directly — pass through.
-    s->setFilterWidth(lo, hi);
 }
 
 ClientGateEditor* MainWindow::ensureClientGateEditor()
@@ -3352,7 +3332,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
             if (!s) return;
             const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                 s->mode(), widthHz,
-                {s->diguOffset(), s->diglOffset(), s->rttyShift()});
+                {s->diguOffset(), s->diglOffset(), s->rttyShift(), s->rttyCarrierLowCutHz()});
             s->setFilterWidth(edges.lo, edges.hi);
         });
         // REC / PLAY: the same routing as the VFO flag's record and play
@@ -8886,7 +8866,7 @@ void MainWindow::pushSliceFrequencyToOverlays(SliceModel* slice, double mhz)
             s->ritOn(), s->ritFreq(),
             s->xitOn(), s->xitFreq(),
             s->diversity(), s->isDiversityParent(),
-            s->isDiversityChild(), s->diversityIndex());
+            s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     };
 
     pushOne(slice);
@@ -9378,7 +9358,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
                 sl->mode(), sl->rttyMark(), sl->rttyShift(),
                 sl->ritOn(), sl->ritFreq(), sl->xitOn(), sl->xitFreq(),
                 sl->diversity(), sl->isDiversityParent(),
-                sl->isDiversityChild(), sl->diversityIndex());
+                sl->isDiversityChild(), sl->diversityIndex(), sl->rttyMarkRelative());
     }
 
     // QSO recorder: track active slice for frequency/mode metadata (#1297)
@@ -9632,14 +9612,14 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
 void MainWindow::updateFilterLimitsForMode(const QString& mode)
 {
     int minHz, maxHz;
-    if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
+    if (isWideFmMode(mode)) {
+        minHz = -100000; maxHz = 100000;
+    } else if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
         minHz = -12000; maxHz = 0;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB") {
-        minHz = -12000; maxHz = 12000;
-    } else if (mode == "FM" || mode == "NFM" || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode) || isCwMode(mode) || isRttyMode(mode)) {
         minHz = -12000; maxHz = 12000;
     } else {
-        // USB, DIGU, CW, RTTY, etc.
+        // USB, DIGU, etc.
         minHz = 0; maxHz = 12000;
     }
     if (auto* s = spectrum()) {
@@ -9659,7 +9639,7 @@ void MainWindow::pushSliceOverlay(SliceModel* s)
         s->mode(), s->rttyMark(), s->rttyShift(),
         s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
         s->diversity(), s->isDiversityParent(),
-        s->isDiversityChild(), s->diversityIndex());
+        s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     sw->setSliceOverlayInCapture(s->sliceId(), s->inCapture());
 }
 

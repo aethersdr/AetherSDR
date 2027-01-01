@@ -92,7 +92,7 @@ What you can do:
 - **Filters:** the radio's real IF width is read back, the filter buttons are ordered narrow to wide for the mode, twin PBT is supported, and TX low/high cut follow what the model supports. On receivers with saved FIL slots, dragging a passband edge, a CAT or TCI width change, and a memory recall that sets a passband can update the saved width. On single-receiver models such as the IC-705, pressing a **FIL** button can also restore the factory width for that slot. Adaptive RX fitting is unavailable on those receivers to protect their stored widths.
 - **Status bar:** the radio's **Network Radio Name** (the name set in its network settings) is shown, separate from model and callsign.
 - **Radio Health** (**Tools → Radio Health...**) shows the radio's modulation inputs and levels.
-- **Decoders:** the CW, RTTY and AetherClock decoders work. The CW decoder opens in CW.
+- **Decoders:** the CW decoder opens in CW. The AetherClock decoder is available. In the radio's native **RTTY** and **RTTYR** modes, set mark and shift on the radio. AetherSDR has no readback of those tones, so the controls are dimmed, the panadapter shows the carrier, and the two-tone indicator and automatic RTTY decoder stay off.
 - **Memory channels** use AetherSDR's shared bank on this computer, and the radio's own memories can be read in on models that support it. The IC-9700's radio memories are read-only.
 
 ### Panadapter scope modes
@@ -131,7 +131,9 @@ When connected to a supported networked Icom while the transmitter is confirmed 
 
 The **PC Audio** toggle controls whether this computer supplies voice audio. Clicking **PC Audio** on selects the network source in **DATA OFF MOD**. Clicking it off restores the previous input (or **MIC** if none was captured). If you change the input on the radio and then turn **PC Audio** on again, AetherSDR uses your latest input for restoration. Clicking **PC Audio** never changes **DATA MOD**. On a model without a modulation profile, automatic setup and the toggle refuse.
 
-**DIGU**, **DIGL** and **DFM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+**DIGU**, **DIGL**, **DFM** and **DAM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+
+**RTTY** and **RTTYR** select native FSK with DATA off. The receive filter is below the carrier in RTTY and above it in RTTYR. Changing the width or dragging the RX EQ cutoffs keeps the filter on that sideband.
 
 With PC Audio off, the Aetherial Audio TX controls are replaced by a note that names the fix.
 
@@ -235,7 +237,7 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 ### IC-9700
 
 - AetherSDR receives mono audio from the IC-9700. The **L/R** balance slider is dimmed in both the **RX** applet and the slice flag's **Audio** tab.
-- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **FM**, **DFM**, **DIGU** and **DIGL** for the radio.
+- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **DAM**, **FM**, **DFM**, **DIGU**, **DIGL**, **RTTY** and **RTTYR** for the radio.
 - Three bands with their own power ceilings (100 / 75 / 10 W).
 - CTCSS (TX and RX), DTCS, dial-lock sync, supply voltage, PA drain current, continuous compression and LAN MOD level. The **COMP** slider runs 0–100, with a numeric readout.
 - If CI-V stalls, AetherSDR tries a bounded automatic recovery before a full reconnect.

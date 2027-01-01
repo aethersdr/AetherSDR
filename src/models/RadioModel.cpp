@@ -1750,7 +1750,7 @@ void RadioModel::wireBackendReceiverState()
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
                 const QPointer<RadioModel> owner(this);
                 const QPointer<SliceModel> source(s);
-                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                s->setRxFilterControl(caps.filterControlForSlice(sliceId));
                 if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
                     return;
                 }
@@ -4074,7 +4074,7 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
                || mode == QStringLiteral("RAD2")) {
         txLowMhz = carrierMhz + lowHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
-    } else if (mode == QStringLiteral("AM") || mode == QStringLiteral("SAM")) {
+    } else if (isAmFamilyMode(mode)) {
         txLowMhz = carrierMhz - highHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
     } else {
@@ -10888,8 +10888,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
         // A local Mode edit is also an edit to the native DATA bit. Leaving the
         // old bit behind makes grouped native recall undo USB/LSB/FM edits.
         const QString mode = MemoryFields::modeToWire(m.mode);
-        const bool dataMode = mode == QLatin1String("DIGU")
-            || mode == QLatin1String("DIGL") || mode == QLatin1String("DFM");
+        const bool dataMode = isNativeDataFlagMode(mode);
         m.dataMode = dataMode ? std::max(1, m.dataMode) : 0;
     }
     if (d.offsetDir)      m.offsetDir      = sanitize(*d.offsetDir);
@@ -11435,7 +11434,7 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     const RadioCapabilities caps = backendCapabilities();
     s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
     s->m_perModeSquelchMemory = caps.squelchLevelScale && caps.squelchLevelScale->perModeMemory;
-    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    s->setRxFilterControl(caps.filterControlForSlice(s->sliceId()));
     if (!owner || !source) {
         return;
     }
@@ -11657,7 +11656,7 @@ void RadioModel::refreshSliceReceiveAvailability()
             if (!alive) { return; }
         }
         if (source) {
-            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            source->setRxFilterControl(caps.filterControlForSlice(source->sliceId()));
             if (!alive) { return; }
         }
     }

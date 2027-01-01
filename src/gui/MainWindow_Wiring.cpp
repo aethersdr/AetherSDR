@@ -2531,7 +2531,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
             s->mode(), s->rttyMark(), s->rttyShift(),
             s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
             s->diversity(), s->isDiversityParent(),
-            s->isDiversityChild(), s->diversityIndex());
+            s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     });
     // Each pan renders its own slice's accepted threshold, including updates
     // to background Auto receivers.
@@ -2613,7 +2613,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
                 s->mode(), s->rttyMark(), s->rttyShift(),
                 s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
                 s->diversity(), s->isDiversityParent(),
-                s->isDiversityChild(), s->diversityIndex());
+                s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
         syncTxWaterfallSliceToSpectrums();
         updateSplitState();
         // A radio-wide span control follows the TX slice's pane (#5750).
@@ -2698,12 +2698,16 @@ void MainWindow::onSliceAdded(SliceModel* s)
         pushSliceOverlay(s);
         if (s->sliceId() == m_activeSliceId) refreshRttyDecodeState();
     });
-    connect(s, &SliceModel::rttyShiftChanged, this, [this, s](int) {
+    const auto refreshRttyPassband = [this, s] {
         pushSliceOverlay(s);
         if (s->sliceId() == m_activeSliceId) {
             refreshRttyDecodeState();
             pushRxFilterCutoffsToEq();
         }
+    };
+    connect(s, &SliceModel::rttyShiftChanged, this, refreshRttyPassband);
+    connect(s, &SliceModel::rttyPassbandChanged, this, [s, refreshRttyPassband] {
+        if (isRttyMode(s->mode())) { refreshRttyPassband(); }
     });
 
     connect(s, &SliceModel::ritChanged, this, [this, s](bool, int) { pushSliceOverlay(s); });

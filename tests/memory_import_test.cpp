@@ -120,12 +120,14 @@ void testModeEdits()
     model.backend()->memoryChanged(imported);
     for (const QString& mode : {QStringLiteral("USB"), QStringLiteral("DIGU"),
                                QStringLiteral("LSB"), QStringLiteral("DIGL"),
-                               QStringLiteral("FM"), QStringLiteral("DFM")}) {
+                               QStringLiteral("AM"),  QStringLiteral("DAM"),
+                               QStringLiteral("FM"),  QStringLiteral("DFM")}) {
         MemoryPatch patch;
         patch.mode = mode;
         model.requestMemory({MemoryRequest::Action::Update, 0, patch});
         const MemoryEntry edited = model.memories().value(0);
-        const bool expectedData = mode == "DIGU" || mode == "DIGL" || mode == "DFM";
+        const bool expectedData = mode == "DIGU" || mode == "DIGL"
+                               || mode == "DFM" || mode == "DAM";
         check((edited.dataMode != 0) == expectedData,
               "local mode edit keeps the stored native DATA flag consistent");
         icom::IcomCivBackend backend;
@@ -307,7 +309,8 @@ void testIc7851MemoryRecall()
     using Access = icom::IcomCivBackendTestAccess;
     struct Choice { const char* mode; std::uint8_t wire; std::uint8_t data; };
     for (const Choice& choice : {Choice{"FM", 5, 0}, Choice{"DIGU", 1, 1}, Choice{"DIGL", 0, 2},
-                                 Choice{"DIGU", 1, 3}, Choice{"DIGL", 4, 0}, Choice{"DIGU", 8, 0}}) {
+                                 Choice{"DIGU", 1, 3}, Choice{"DAM", 2, 2}, Choice{"RTTY", 4, 0},
+                                 Choice{"RTTYR", 8, 0}, Choice{"DIGL", 4, 0}, Choice{"DIGU", 8, 0}}) {
         seedBank();
         RadioModel model;
         auto owned = std::make_unique<icom::IcomCivBackend>();

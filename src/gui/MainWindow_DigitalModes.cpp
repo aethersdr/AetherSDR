@@ -505,10 +505,9 @@ void MainWindow::onRttyPanelCloseRequested()
 void MainWindow::refreshRttyDecodeState()
 {
     auto* s = activeSlice();
-    // Auto-activate only for RTTY mode; DIGL carries PSK31, FT8, SSTV etc.
-    // Mode makes the decoder available; the persisted enable flag (default
-    // True) records whether the operator wants it (#5353).
-    const bool isRtty = s && s->mode() == "RTTY";
+    // A carrier-relative FSK receiver does not supply the decoder's mark
+    // and shift. Avoid selecting the desktop defaults for its audio.
+    const bool isRtty = s && s->mode() == "RTTY" && s->rttyMarkRelative();
     const bool wanted = isRtty && RttyDecodeSettings::enabled();
 
     if (m_rttyAudio) {
