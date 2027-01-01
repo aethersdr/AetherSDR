@@ -188,8 +188,21 @@ private slots:
         QVERIFY(r.model.gainDb().value_or(0.0) > 3.0);
         QCOMPARE(r.radio.panadapters().size(), 1);
 
+        // What a page shows of it, taken every half second.
+        QTest::qWait(DiversityModel::kSampleMs + 100);
+        QCOMPARE(r.model.antenna(false), QStringLiteral("ANT1"));
+        QCOMPARE(r.model.antenna(true), QStringLiteral("ANT2"));
+        QVERIFY(r.model.latest().has_value());
+        const auto& seen = *r.model.latest();
+        QCOMPARE(seen.picture.map.size(), std::size_t(72 * 21));
+        QVERIFY(seen.picture.heardDb > seen.picture.firstDb + 3.0);
+        QCOMPARE(float(seen.gain), r.parent()->escGain());
+        QVERIFY(!r.model.history().empty() && r.model.history().back().has_value());
+        QVERIFY(r.model.history().back()->picture.map.empty());
+
         const float phase = r.parent()->escPhaseShift();
         r.model.setOn(false);
+        QVERIFY(!r.model.latest().has_value());
         QVERIFY(r.gaveBack());
         QCOMPARE(r.parent()->escPhaseShift(), phase);  // what was found stays
         QVERIFY(r.model.lastNote().isEmpty());

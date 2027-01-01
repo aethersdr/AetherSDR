@@ -67,6 +67,15 @@ public:
     // What the choice gained over the first antenna alone; an estimate.
     [[nodiscard]] std::optional<double> gainDb() const;
 
+    // What both antennas do right now, estimated from their IQ.
+    struct Picture {
+        double firstDb{0.0};   // wanted signal over splatter and noise
+        double secondDb{0.0};
+        double heardDb{0.0};   // with the setting in use
+        std::vector<float> map;  // DiversitySteering::map(); empty without a phase
+    };
+    [[nodiscard]] std::optional<Picture> picture() const;
+
 private:
     enum class Source { First, Second, Both };
     [[nodiscard]] static Source sourceOf(const Setting& s);

@@ -14,12 +14,15 @@
 #include "core/AetherAgcController.h"
 #include "gui/AetherAgcView.h"
 #include "gui/AgcKneeView.h"
+#include "gui/DiversityView.h"
 #include "gui/ClientCompKnob.h"
 #include "gui/GateView.h"
 #include "gui/NrView.h"
 #include "gui/StageControls.h"
 #include "gui/StripAgcPanel.h"
+#include "gui/StripDiversityPanel.h"
 #include "gui/StripGatePanel.h"
+#include "models/DiversityModel.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -308,6 +311,8 @@ private slots:
     void aetherAgcTakesThePage();
     void aetherAgcSaysWhyNot();
     void aetherAgcsPictureIsWhatItDid();
+    void diversityPageSaysWhatIsMissing();
+    void diversityPictureShowsWhatWasMeasured();
 };
 
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
@@ -841,6 +846,94 @@ void RxShowcaseUiTest::aetherAgcTakesThePage()
     radio->click();
     QCOMPARE(agc.slice()->agcMode(), QStringLiteral("med"));
     QVERIFY(agc.find()->isVisible() && radio->isChecked());
+}
+
+void RxShowcaseUiTest::diversityPageSaysWhatIsMissing()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<QuietRadio>();
+    QuietRadio* backend = owned.get();
+    backend->caps.diversityControl.emplace();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("quiet"));
+    SliceDelta delta;
+    delta.panId = QStringLiteral("p");
+    delta.frequency = 14.2;
+    delta.rxAntenna = QStringLiteral("ANT1");
+    delta.inUse = true;
+    emit backend->sliceChanged(0, delta);
+    DiversityModel model(radio);
+    model.setSliceSource([&radio] { return radio.slice(0); });
+    StripDiversityPanel page;
+    page.setModel(&model);
+    page.resize(500, 400);
+    page.show();
+    const auto button = [&page](const char* name) { return page.findChild<QPushButton*>(QLatin1String(name)); };
+    const auto words = [&page](const char* name) { return page.findChild<QLabel*>(QLatin1String(name))->text(); };
+    auto* automatic = button("aetherDiversityAutoEsc");
+    QVERIFY(!automatic->isEnabled() && !automatic->isChecked());
+    QCOMPARE(automatic->toolTip(), model.reasonAgainst());
+    QCOMPARE(words("aetherDiversityStatus"), QStringLiteral("Off"));
+    QCOMPARE(words("aetherDiversityDetail"), model.reasonAgainst());
+    QVERIFY(button("aetherDiversityDiv")->isEnabled() && !button("aetherDiversityDiv")->isChecked());
+    auto* phase = knobNamed(page, QStringLiteral("Phase"));
+    auto* gain = knobNamed(page, QStringLiteral("Gain"));
+    QVERIFY(phase && gain && !phase->isEnabled());
+
+    // Showing what the slice has must not write it back, rounded.
+    delta.diversity = delta.diversityParent = true;
+    delta.esc = true;
+    delta.escPhaseShift = 1.2345;
+    delta.escGain = 0.777;
+    emit backend->sliceChanged(0, delta);
+    page.refresh();
+    QVERIFY(phase->isEnabled() && button("aetherDiversityDiv")->isChecked());
+    QCOMPARE(radio.slice(0)->escPhaseShift(), 1.2345f);
+    QCOMPARE(radio.slice(0)->escGain(), 0.777f);
+    QCOMPARE(words("aetherDiversityStatus"), QStringLiteral("You have the controls"));
+
+    backend->caps.diversityControl.reset();  // another radio
+    emit backend->capabilitiesChanged();
+    page.refresh();
+    QVERIFY(!button("aetherDiversityDiv")->isEnabled());
+}
+
+void RxShowcaseUiTest::diversityPictureShowsWhatWasMeasured()
+{
+    DiversityView view;
+    view.resize(500, 280);
+    view.setAntennas(QStringLiteral("ANT1"), QStringLiteral("ANT2"));
+    view.setMessage(QStringLiteral("Measuring"));
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(!view.hasMap() && !view.gainDb());
+    QCOMPARE(view.spokenState(), QStringLiteral("Measuring"));
+
+    // Good at 90 degrees, bad opposite.
+    DiversityView::Sample now;
+    now.picture = {8.0, 12.0, 10.5, std::vector<float>(72 * 21)};
+    for (int i = 0; i < 72; ++i) {
+        for (int k = 0; k < 21; ++k) {
+            now.picture.map[static_cast<std::size_t>(i * 21 + k)] =
+                static_cast<float>(0.6 * k * std::sin(i * 5.0 * std::numbers::pi / 180.0));
+        }
+    }
+    now.phaseRad = std::numbers::pi / 2.0;
+    now.gain = 1.0;
+    view.setSetting(now.phaseRad, now.gain, true);
+    view.setSamples({std::nullopt, now}, now);
+    QVERIFY(view.hasMap());
+    // Against the better antenna, not the first: nothing is glossed over.
+    QCOMPARE(view.gainDb().value(), -1.5);
+    QVERIFY(view.spokenState().contains(QStringLiteral("ANT2")));
+    const QPointF good = view.dot();
+    view.setSetting(3.0 * std::numbers::pi / 2.0, 1.0, false);
+    const QPointF bad = view.dot();
+    QVERIFY(good.x() > bad.x() && std::abs(good.y() - bad.y()) < 0.01);
+    view.setSetting(0.0, 0.0, false);
+    const QImage shot = view.grab().toImage();
+    const double scale = shot.devicePixelRatio();
+    const auto color = [&](const QPointF& p) { return shot.pixelColor((p * scale).toPoint() + QPoint(4, 7)); };
+    QVERIFY(color(good).blue() > color(bad).blue() + 30);
 }
 
 void RxShowcaseUiTest::aetherAgcSaysWhyNot()

@@ -1787,6 +1787,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/DiversityModel.h": {
+  "tag": "universal",
+  "note": "Owner of Auto ESC: lends and returns the second slice and antenna IQ through RadioModel, SliceModel and IRadioBackend, gated by the DiversityControl capability; no wire text, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/DiversityPairPolicy.h": {
   "tag": "universal",
   "note": "Pure decision logic for which two diversity slices form one receive pair (radio diversity_index, pan fallback) \u2014 no QObject, no I/O, no model access. Canonical slice state only.",

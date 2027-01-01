@@ -207,6 +207,8 @@
 #include "AetherRxDialog.h"
 #include "StripAgcPanel.h"
 #include "core/AetherAgcController.h"
+#include "models/DiversityModel.h"
+#include "StripDiversityPanel.h"
 #include "core/TxKeyingMarker.h"
 #include "ModeFilterPresets.h"
 #include "StripEqPanel.h"
@@ -1236,6 +1238,8 @@ MainWindow::MainWindow(QWidget* parent)
     m_audio->moveToThread(m_audioThread);
     m_aetherAgc = new AetherAgcController(m_audio, &m_radioModel, this);
     m_aetherAgc->setSliceSource([this] { return activeSlice(); });
+    m_diversity = new DiversityModel(m_radioModel, this);
+    m_diversity->setSliceSource([this] { return activeSlice(); });
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
@@ -2767,6 +2771,9 @@ MainWindow::~MainWindow()
     if (m_aetherAgc) {
         m_aetherAgc->shutDown();
     }
+    if (m_diversity) {
+        m_diversity->setOn(false);  // while there is a radio to give things back to
+    }
 
 #ifdef HAVE_WEBSOCKETS
     // Stop TCI producers while both the model and audio consumer are alive.
@@ -3320,6 +3327,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
         if (auto* w = m_rxDialog->widget()) wireAetherDspWidget(w);
         m_rxDialog->agcPanel()->setRadio(&m_radioModel);
         m_rxDialog->agcPanel()->setController(m_aetherAgc);
+        m_rxDialog->diversityPanel()->setModel(m_diversity);
         // A band change can replace the active slice by one of the same number.
         // Queued: the active slice settles after the signal.
         const auto giveSlice = [this] {

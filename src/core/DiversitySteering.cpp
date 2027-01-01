@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <numeric>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -292,6 +293,64 @@ std::complex<double> DiversitySteering::best(const Step& mean, const Disturbance
     return std::polar(bestGain, bestAngle);
 }
 
+double DiversitySteering::talking() const
+{
+    double sum = 0.0;
+    for (const Step& step : m_history) {
+        sum += step.wanted.aa + step.wanted.bb;
+    }
+    return m_history.empty() ? 0.0 : 0.1 * sum * kHeardSteps / static_cast<double>(m_history.size());
+}
+
+DiversitySteering::Step DiversitySteering::moment(std::size_t from) const
+{
+    Step sum;
+    for (std::size_t k = from; k < from + kHeardSteps; ++k) {
+        for (const auto& [to, s] : {std::pair{&sum.wanted, &m_history[k].wanted},
+                                    std::pair{&sum.neighbor, &m_history[k].neighbor}}) {
+            to->aa += s->aa;
+            to->bb += s->bb;
+            to->ab += s->ab;
+        }
+    }
+    return sum;
+}
+
+std::vector<float> DiversitySteering::map(double offsetRad) const
+{
+    const std::optional<Disturbance> d = disturbance();
+    if (!d) {
+        return {};
+    }
+    const Disturbance sum{d->share, d->noiseA * kHeardSteps, d->noiseB * kHeardSteps};
+    const double least = talking();
+    std::vector<float> result(static_cast<std::size_t>(kMapPhases * kMapGains), 0.0f);
+    int moments = 0;
+    for (std::size_t from = 0; from + kHeardSteps <= m_history.size(); from += kHeardSteps) {
+        const Step heard = moment(from);
+        if (heard.wanted.aa + heard.wanted.bb < least) {
+            continue;
+        }
+        const double first = ratio(heard, 0.0, sum) + 1e-30;
+        for (int i = 0; i < kMapPhases; ++i) {
+            const double angle = offsetRad - 2.0 * kPi * i / kMapPhases;
+            for (int k = 1; k < kMapGains; ++k) {  // gain 0 is antenna a itself
+                const double gain = kMaxGain * k / (kMapGains - 1);
+                result[static_cast<std::size_t>(i * kMapGains + k)] += static_cast<float>(
+                    10.0 * std::log10((ratio(heard, std::polar(gain, angle), sum) + 1e-30) / first));
+            }
+        }
+        ++moments;
+    }
+    if (moments == 0) {
+        return {};
+    }
+    for (float& db : result) {
+        db /= static_cast<float>(moments);
+    }
+    return result;
+}
+
 DiversitySteering::Replayed DiversitySteering::replay(const Disturbance& d) const
 {
     const auto delay = static_cast<std::size_t>(std::lround(m_delaySeconds / kStepSeconds));
@@ -303,11 +362,7 @@ DiversitySteering::Replayed DiversitySteering::replay(const Disturbance& d) cons
     };
     Step recent;
     double samples = 0.0;
-    double talking = 0.0;
-    for (const Step& step : m_history) {
-        talking += 0.1 * (step.wanted.aa + step.wanted.bb) * kHeardSteps
-            / static_cast<double>(m_history.size());
-    }
+    const double least = talking();
     Replayed gain;
     int moments = 0;
     for (std::size_t i = 0; i < m_history.size(); ++i) {
@@ -324,12 +379,8 @@ DiversitySteering::Replayed DiversitySteering::replay(const Disturbance& d) cons
         const std::complex<double> weight = best(recent, sum);
         // Judge moment by moment: over the total, one loud moment decides, though
         // the radio's AGC evens it out.
-        Step heard;
-        for (std::size_t k = from; k < from + kHeardSteps; ++k) {
-            add(heard.wanted, m_history[k].wanted, 1.0);
-            add(heard.neighbor, m_history[k].neighbor, 1.0);
-        }
-        if (heard.wanted.aa + heard.wanted.bb < talking) {
+        const Step heard = moment(from);
+        if (heard.wanted.aa + heard.wanted.bb < least) {
             continue;
         }
         sum.noiseA = d.noiseA * kHeardSteps;
@@ -337,11 +388,13 @@ DiversitySteering::Replayed DiversitySteering::replay(const Disturbance& d) cons
         const double first = ratio(heard, 0.0, sum) + 1e-30;
         gain.combinedDb += 10.0 * std::log10((ratio(heard, weight, sum) + 1e-30) / first);
         gain.secondDb += 10.0 * std::log10((ratioSecond(heard, sum) + 1e-30) / first);
+        gain.firstDb += 10.0 * std::log10(first);
         ++moments;
     }
     if (moments > 0) {
         gain.combinedDb /= moments;
         gain.secondDb /= moments;
+        gain.firstDb /= moments;
     }
     return gain;
 }

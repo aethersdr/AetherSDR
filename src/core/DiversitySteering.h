@@ -99,8 +99,16 @@ public:
     struct Replayed {
         double combinedDb{0.0};
         double secondDb{0.0};
+        double firstDb{0.0};  // antenna a's own wanted signal over splatter and noise
     };
     std::optional<Replayed> replayed() const;
+
+    // What each setting, left alone, would have gained over antenna a in the
+    // same seconds: kMapPhases rows of kMapGains, the phase as the radio takes
+    // it, the gain from 0 to kMaxGain. Empty while there is too little to go by.
+    static constexpr int kMapPhases = 72;
+    static constexpr int kMapGains = 21;
+    std::vector<float> map(double offsetRad) const;
 
     // How much of the neighbor's power reaches the passband, as last measured.
     // Nothing while no neighbor is heard.
@@ -146,6 +154,9 @@ private:
     static double ratio(const Step& mean, std::complex<double> weight, const Disturbance& d);
     static std::complex<double> best(const Step& mean, const Disturbance& d);
     Replayed replay(const Disturbance& d) const;
+    // The moments replay() and map() judge by: those in which somebody talks.
+    Step moment(std::size_t from) const;
+    double talking() const;
     static double ratioSecond(const Step& mean, const Disturbance& d);
     // A reading beside what the antennas had at that moment.
     struct Compared {

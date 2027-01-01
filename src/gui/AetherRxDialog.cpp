@@ -9,6 +9,7 @@
 #include "StageTabBar.h"
 #include "RxStageReorder.h"
 #include "StripAgcPanel.h"
+#include "StripDiversityPanel.h"
 #include "StripCompPanel.h"
 #include "StripEqPanel.h"
 #include "StripGatePanel.h"
@@ -172,8 +173,10 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherRxDialog::showSettings);
 
-    // -- AGC: ahead of everything here. Its row leads the column, its page is
-    // appended to the stack below. No checkbox: the page's speeds hold Off.
+    // -- Diversity and AGC: ahead of everything here. Their rows lead the
+    // column, their pages are appended to the stack below. No checkboxes: the
+    // pages have their own switches.
+    m_tabs->addStage(Diversity, QStringLiteral("Diversity"), /*wantsCheckbox=*/false);
     m_tabs->addStage(Agc, QStringLiteral("AGC"), /*wantsCheckbox=*/false);
 
     // -- AetherNR: the noise-reduction body, method strip and all --------
@@ -222,6 +225,10 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     const int agcIndex = m_stack->addWidget(buildStagePage(m_agc));
     Q_ASSERT(agcIndex == Agc);
     Q_UNUSED(agcIndex);
+    m_diversity = new StripDiversityPanel(this);
+    const int diversityIndex = m_stack->addWidget(buildStagePage(m_diversity));
+    Q_ASSERT(diversityIndex == Diversity);
+    Q_UNUSED(diversityIndex);
 
     // REC / PLAY on one row above BYPASS, as in AetherTX -- but recording
     // the receive audio itself, through the same path as the VFO flag's
@@ -643,6 +650,7 @@ void AetherRxDialog::selectTab(const QString& name)
         {Nr, "AetherNR"},   {Gate, "Gate"},        {Eq, "EQ"},
         {Comp, "Compressor"}, {Tube, "Tube"},      {Voice, "Exciter"},
         {Output, "Final Output"}, {Agc, "AGC"},
+        {Diversity, "Diversity"},
         {Gate, "AGC-G"},    {Comp, "AGC-C"},      {Voice, "AetherVoice"},
         {Output, "Out"},
     };

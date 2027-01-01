@@ -94,6 +94,27 @@ Below the polar display, a level bar shows **signal strength after ESC processin
 
 The goal is usually to find the phase angle where the ESC meter shows the most improvement in SNR — maximum desired signal with minimum interference.
 
+### Auto ESC
+
+Auto ESC finds the phase and gain for you and keeps them there. It is on AetherRX's **Diversity** page.
+
+1. Click **DIV**, on the page or on the VFO flag
+2. Click **Auto ESC**
+
+It listens to both antennas and picks the setting where your station stands out most from splatter and noise, not the loudest one. When the first antenna alone is better than both combined, it uses that one alone.
+
+- **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
+- **When you change Phase, Gain, ESC or DIV yourself**, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
+- **While you transmit** nothing changes
+
+Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what.
+
+What the page shows is calculated from the signals of both antennas:
+
+- **The round map** has every setting ESC can have: phase around, gain outward. Bright is better than the first antenna alone, gold is worse. The dot is the setting in use
+- **The large number** is the estimated gain against the better of the two antennas alone. A minus means that antenna alone would be better
+- **The last minute** shows how far the signal stood above splatter and noise, as heard and on each antenna alone
+
 ### Finding the Best Null
 
 1. Enable DIV and ESC
@@ -119,7 +140,7 @@ Even without a specific interference source, diversity + ESC can reduce overall 
 - **Phase settings are frequency-dependent** — what works on 20m may not be optimal on 40m
 - **Client noise reduction keeps the two antennas apart.** Every AetherSDR noise-reduction method processes left and right separately, so if you pan the two diversity slices to opposite ears, each ear keeps its own antenna (see [DSP Noise Mitigation](./dsp-noise-mitigation.md))
 - **A diversity child is not a split partner** — the SPLIT/SWAP badges ignore it (see [Split Operation](./split-operation.md))
-- **ESC state is not saved** — you'll need to re-adjust after band changes or reconnects
+- **ESC state is not saved** — after band changes or reconnects, re-adjust it or let Auto ESC measure again
 
 ## Reference
 
@@ -163,7 +184,7 @@ ESC appears only on the **parent** slice, and only while DIV is on.
 
 ESC state is not saved, so it resets after band changes and reconnects.
 
-1. Re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
+1. Turn on [Auto ESC](#auto-esc), or re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
 
 ## See also
 

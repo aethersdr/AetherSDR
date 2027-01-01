@@ -254,4 +254,14 @@ std::optional<double> EscAutopilot::gainDb() const
     return m_current.second ? gained->secondDb : m_current.gain > 0.0 && m_fit ? gained->combinedDb : 0.0;
 }
 
+std::optional<EscAutopilot::Picture> EscAutopilot::picture() const
+{
+    const std::optional<double> gained = gainDb();
+    if (!gained) { return std::nullopt; }
+    const DiversitySteering& engine = m_engines[m_side];
+    const DiversitySteering::Replayed each = *engine.replayed();
+    return Picture{each.firstDb, each.firstDb + each.secondDb, each.firstDb + *gained,
+                   m_fit ? engine.map(m_fit->offsetRad) : std::vector<float>{}};
+}
+
 } // namespace AetherSDR

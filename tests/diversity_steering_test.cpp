@@ -103,6 +103,16 @@ int main()
         feed(s, scene, 2.0);
         const auto best = s.advise(offset, 0.0, 1.0);
         report("a neighbor from another direction gives advice", best.has_value());
+        const std::vector<float> map = s.map(offset);
+        report("the map has every setting", map.size() == 72 * 21);
+        if (best && map.size() == 72 * 21) {
+            const auto top = std::distance(map.begin(), std::max_element(map.begin(), map.end()));
+            const Cplx there = std::polar(0.1 * static_cast<double>(top % 21), -2.0 * kPi * static_cast<double>(top / 21) / 72.0);
+            const double apart = std::abs(there - std::polar(best->gain, -best->phaseRad));
+            std::printf("       the map's best is %.2f from the advice, %.1f dB\n", apart, map[static_cast<std::size_t>(top)]);
+            report("the map is brightest where the advice is", apart < 0.25);
+            report("gain 0 is the first antenna alone", map[0] == 0.0f && map[21 * 36] == 0.0f);
+        }
         if (best) {
             const Cplx w = weight(*best, offset);
             const double neighbor = db(std::norm(1.0 + w * scene.neighborOnB));

@@ -78,6 +78,11 @@ public:
             emit setting(m_run, next->phaseRad, next->gain, m_pilot->state() == EscAutopilot::State::Measuring);
         }
         m_samples += static_cast<qint64>(block.a.size());
+        m_untilPicture += static_cast<qint64>(block.a.size());
+        if (m_untilPicture >= rate * qint64{DiversityModel::kSampleMs} / 1000) {
+            m_untilPicture = 0;
+            if (const auto now = m_pilot->picture()) { emit picture(m_run, *now); }
+        }
         if (m_samples >= rate / 4 || m_said != m_pilot->state()) { report(); }
     }
 
@@ -85,6 +90,7 @@ signals:
     void setting(int run, double phaseRad, double gain, bool test);
     void state(int run, int state, double gainDb);  // NaN: none
     void restarted(int run);
+    void picture(int run, const AetherSDR::EscAutopilot::Picture& picture);
 
 private:
     void report()
@@ -100,6 +106,7 @@ private:
     EscAutopilot::Spot m_spot;
     std::optional<EscAutopilot::State> m_said;
     qint64 m_samples{0};
+    qint64 m_untilPicture{0};
     bool m_flowed{false};
     bool m_aligned{false};
 };
@@ -124,6 +131,9 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
         m_gainDb = gain;
         emit changed();
     });
+    connect(m_worker, &EscWorker::picture, this, [this](int run, const EscAutopilot::Picture& picture) {
+        if (run == m_run && m_on && !m_held) { m_fresh = picture; }
+    });
     connect(m_worker, &EscWorker::restarted, this, [this](int run) {
         if (run == m_run && m_on) { beginSpot(); }
     });
@@ -138,6 +148,43 @@ DiversityModel::~DiversityModel()
     stop();
     m_thread.quit();
     m_thread.wait();
+}
+
+SliceModel* DiversityModel::slice() const
+{
+    if (m_on) { return m_slice; }
+    SliceModel* chosen = m_source ? m_source() : nullptr;
+    if (!chosen || !chosen->isDiversityChild()) { return chosen; }
+    for (SliceModel* other : m_radio.slices()) {
+        if (other && other->isDiversityParent() && other->panId() == chosen->panId()) { return other; }
+    }
+    return chosen;
+}
+
+QString DiversityModel::antenna(bool second) const
+{
+    const SliceModel* main = slice();
+    const SliceModel* heard = main && second ? partner(*main) : main;
+    return heard ? heard->rxAntenna() : QString();
+}
+
+void DiversityModel::sample()
+{
+    const qint64 now = m_clock.elapsed();
+    if (now - m_sampledMs < kSampleMs) { return; }
+    m_sampledMs = now;
+    std::optional<Sample> entry;
+    if (m_fresh && m_slice) {
+        m_latest = Sample{std::move(*m_fresh), m_slice->escPhaseShift(), m_slice->escGain()};
+        entry = Sample{{m_latest->picture.firstDb, m_latest->picture.secondDb, m_latest->picture.heardDb, {}},
+                       m_latest->phaseRad, m_latest->gain};
+    } else if (m_state != EscAutopilot::State::Steering && m_state != EscAutopilot::State::NoSignal) {
+        m_latest.reset();  // what it knew is about another frequency
+    }
+    m_fresh.reset();
+    m_history.push_back(std::move(entry));
+    if (m_history.size() > kSamples) { m_history.pop_front(); }
+    emit sampled();
 }
 
 SliceModel* DiversityModel::partner(const SliceModel& slice) const
@@ -186,7 +233,7 @@ int DiversityModel::rateFor(double widest) const
     return 0;
 }
 
-QString DiversityModel::reasonFor(const SliceModel* slice) const
+QString DiversityModel::reasonForRadio() const
 {
     if (!m_radio.isConnected()) { return tr("Connect a radio first."); }
     const auto control = m_radio.backendCapabilities().diversityControl;
@@ -195,6 +242,17 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
         && !m_radio.licenseFeatureEnabled(control->requiredLicenseFeature)) {
         return tr("The radio's license doesn't include DIV and ESC.");
     }
+    return {};
+}
+
+bool DiversityModel::canPair() const
+{
+    return slice() && reasonForRadio().isEmpty();
+}
+
+QString DiversityModel::reasonFor(const SliceModel* slice) const
+{
+    if (const QString why = reasonForRadio(); !why.isEmpty()) { return why; }
     if (!slice) { return tr("Choose a slice first."); }
     if (!slice->isDiversityParent()) { return tr("Turn on DIV first."); }
     const SliceModel* second = partner(*slice);
@@ -215,7 +273,7 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
 
 QString DiversityModel::reasonAgainst() const
 {
-    return m_on ? QString() : reasonFor(m_source ? m_source() : nullptr);
+    return m_on ? QString() : reasonFor(slice());
 }
 
 DiversityModel::Activity DiversityModel::activity() const
@@ -238,9 +296,9 @@ void DiversityModel::setOn(bool on)
     if (on == m_on) { return; }
     m_note.clear();
     if (on) {
-        SliceModel* slice = m_source ? m_source() : nullptr;
-        m_note = reasonFor(slice);
-        if (m_note.isEmpty()) { start(slice); }
+        SliceModel* chosen = slice();
+        m_note = reasonFor(chosen);
+        if (m_note.isEmpty()) { start(chosen); }
     } else {
         stop();
     }
@@ -263,6 +321,9 @@ void DiversityModel::start(SliceModel* slice)
     m_gainDb.reset();
     m_phaseWrites.clear();
     m_gainWrites.clear();
+    m_history.clear();
+    m_latest.reset();
+    m_fresh.reset();
     m_rate = rateFor(widestHz());
     if (m_rate == 0) {
         m_tooFar = true;
@@ -404,10 +465,13 @@ void DiversityModel::beginSpot()
     const EscAutopilot::Spot spot{static_cast<double>(m_rate), offsetHz() + m_slice->filterLow(),
                                   offsetHz() + m_slice->filterHigh(), offsetHz()};
     ++m_run;  // what the worker still says is about the old spot
+    m_fresh.reset();
+    m_state = EscAutopilot::State::Settling;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, spot, current, held = m_held || m_tooFar] {
         worker->start(run);
         worker->begin(run, spot, current, held);
     });
+    emit changed();
 }
 
 void DiversityModel::tick()
@@ -447,6 +511,7 @@ void DiversityModel::tick()
             return;
         }
     }
+    sample();
 }
 
 void DiversityModel::apply(double phaseRad, double gain, bool test)
@@ -501,6 +566,8 @@ void DiversityModel::stop()
     }
     if (m_radio.backend()) { m_radio.backend()->releaseAntennaIq(); }
     if (m_pan && m_radio.isConnected()) { m_radio.requestPanIqBinding(m_pan, 0); }
+    m_latest.reset();
+    m_fresh.reset();
     m_secondHeld = false;
     m_testing = false;
     m_held = false;

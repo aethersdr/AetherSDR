@@ -2106,8 +2106,10 @@ set(GUI_SOURCES
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/StripAgcPanel.cpp
+    src/gui/StripDiversityPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientTubeApplet.cpp
