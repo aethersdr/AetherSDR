@@ -21,6 +21,7 @@
 #include "gui/AprsMessagesDialog.h"
 #include "gui/CanonIndicators.h"
 #include "gui/CanonScrollBarStyle.h"
+#include "gui/DecimalPointValidator.h"
 #include "gui/FramelessResizer.h"
 #include "gui/AprsRateGraph.h"
 #include "gui/AprsSymbolIcons.h"
@@ -57,7 +58,6 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
-#include <QDoubleValidator>
 #include <QFile>
 #include <QFileInfo>
 #include <QElapsedTimer>
@@ -5190,7 +5190,7 @@ void Ax25HfPacketDecodeDialog::buildAprsUi(QWidget* page, QVBoxLayout* pageLayou
     m_aprsManualLat->setPlaceholderText(QStringLiteral("48.2700"));
     m_aprsManualLat->setMaximumWidth(110);
     m_aprsManualLat->setValidator(
-        new QDoubleValidator(-90.0, 90.0, 6, m_aprsManualLat));
+        new DecimalPointValidator(-90.0, 90.0, 6, m_aprsManualLat));
     m_aprsManualLat->setText(AprsSettings::manualLat());
     posRow->addWidget(m_aprsManualLat);
     posRow->addWidget(sectionLabel(QStringLiteral("LON"), configFrame));
@@ -5198,7 +5198,7 @@ void Ax25HfPacketDecodeDialog::buildAprsUi(QWidget* page, QVBoxLayout* pageLayou
     m_aprsManualLon->setPlaceholderText(QStringLiteral("-116.5600"));
     m_aprsManualLon->setMaximumWidth(110);
     m_aprsManualLon->setValidator(
-        new QDoubleValidator(-180.0, 180.0, 6, m_aprsManualLon));
+        new DecimalPointValidator(-180.0, 180.0, 6, m_aprsManualLon));
     m_aprsManualLon->setText(AprsSettings::manualLon());
     posRow->addWidget(m_aprsManualLon);
 

@@ -19,6 +19,7 @@
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
+#include "DecimalPointValidator.h"
 #include "DocsLinks.h"
 #include "SliceColorManager.h"
 #include "models/RadioModel.h"
@@ -89,7 +90,6 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QCheckBox>
-#include <QDoubleValidator>
 #include <QTimer>
 #include <QVector>
 #include <QDesktopServices>
@@ -4002,7 +4002,7 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
 
     auto* customEdit = new QLineEdit(QStringLiteral("10.000000"));
     customEdit->setFixedWidth(110);
-    customEdit->setValidator(new QDoubleValidator(0.1, 38.4, 6, customEdit));
+    customEdit->setValidator(new DecimalPointValidator(0.1, 38.4, 6, customEdit));
     customEdit->setToolTip(QStringLiteral("Reference frequency in MHz"));
     customEdit->setVisible(false);
     grid->addWidget(customEdit, row, 2);
@@ -4012,12 +4012,10 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
         const double fixed = refCombo->currentData().toDouble();
         if (fixed > 0.0)
             return fixed;
-        // Parse with the same locale the QDoubleValidator accepts. Validating
-        // system-locale ("10,000000" on de_DE) and parsing C-locale would let a
-        // visibly-valid field read back as 0, and Calibrate would report an
-        // empty reference over a field that plainly contains one.
+        // The validator turns a typed comma into a point, so the field always
+        // parses in the C locale, whatever the region.
         bool ok = false;
-        const double mhz = QLocale::system().toDouble(customEdit->text(), &ok);
+        const double mhz = customEdit->text().toDouble(&ok);
         if (!ok)
             return 0.0;
         return mhz * 1.0e6;
@@ -7148,9 +7146,8 @@ QWidget* RadioSetupDialog::buildXvtrTab()
         auto maxPowerRange = [this, ifEdit] {
             return XvtrPolicy::maxPowerRangeFor(ifEdit->text().toDouble(), m_model->model());
         };
-        auto* maxPwrValidator = new QDoubleValidator(maxPwrEdit);
+        auto* maxPwrValidator = new DecimalPointValidator(maxPwrEdit);
         maxPwrValidator->setDecimals(2);
-        maxPwrValidator->setNotation(QDoubleValidator::StandardNotation);
         auto updateMaxPowerValidator = [maxPwrValidator, maxPowerRange] {
             const XvtrPolicy::MaxPowerRange range = maxPowerRange();
             maxPwrValidator->setRange(range.minimumDbm, range.maximumDbm, 2);

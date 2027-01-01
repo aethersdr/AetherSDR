@@ -16,8 +16,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QPushButton>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QTabWidget>
@@ -397,6 +399,56 @@ private slots:
         editNextTo(*editor, QStringLiteral("Max Power (dBm):"))->setFocus();
         other->setFocus();
         QCOMPARE(backend->commands, QStringList());
+    }
+
+    // The field shows a decimal point whatever the system's region. Where a
+    // point separates thousands, leaving the field must not turn 1.0 dBm into
+    // 10, and a typed decimal comma must not be dropped.
+    void transverterMaxPowerIgnoresTheSystemDecimalMark_data()
+    {
+        QTest::addColumn<QString>("region");
+        for (const char* region : {"en_US", "nl_BE", "de_DE", "fr_BE"}) {
+            QTest::newRow(region) << QString::fromLatin1(region);
+        }
+    }
+    void transverterMaxPowerIgnoresTheSystemDecimalMark()
+    {
+        QFETCH(QString, region);
+        const QLocale previous;
+        const auto restore = qScopeGuard([&previous] { QLocale::setDefault(previous); });
+        QLocale::setDefault(QLocale(region));
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{"name", "2M"}, {"rf_freq", "144.000000"},
+            {"if_freq", "28.000000"}, {"max_power", "1.0"}, {"is_valid", "1"}});
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("Transverters"));
+        dialog.show();
+        activateForTest(dialog);
+        QLineEdit* power = editNextTo(dialog, QStringLiteral("Max Power (dBm):"));
+        QLineEdit* other = editNextTo(dialog, QStringLiteral("LO Freq (MHz):"));
+        QVERIFY(power && other);
+        backend->commands.clear();
+
+        for (const QString& value : {QStringLiteral("1.0"), QStringLiteral("0.5"), QStringLiteral("-1.0")}) {
+            FlexSetupStatusTestPeer::deliver(radio, "xvtr 2", {{"max_power", value}});
+            power->setFocus();
+            QVERIFY(power->hasFocus());
+            other->setFocus();
+            QCOMPARE(backend->commands, QStringList());
+            QCOMPARE(power->text(), value);
+        }
+
+        for (const QString& typed : {QStringLiteral("0.5"), QStringLiteral("0,5"), QStringLiteral("6,5")}) {
+            backend->commands.clear();
+            power->setFocus();
+            power->selectAll();
+            QTest::keyClicks(power, typed);
+            other->setFocus();
+            const double dBm = QString(typed).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
+            QCOMPARE(backend->commands,
+                     QStringList{QStringLiteral("xvtr set 2 max_power=") + QString::number(dBm, 'f', 2)});
+        }
     }
 
     void transverterNameUsesTheRadioLimit()

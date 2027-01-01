@@ -37,7 +37,8 @@ does the frequency conversion itself; see
    - **LO Error (MHz)** — local-oscillator calibration offset
    - **RX Gain (dB)** — transverter receive gain
    - **RX Only** — disable TX for receive-only transverters
-   - **Max Power (dBm)** — maximum safe TX drive
+   - **Max Power (dBm)** — maximum safe TX drive. A decimal comma is read as a
+     point: `0,5` is 0.5 dBm
 
    Press Enter or leave a field to save what you typed. An untouched field
    follows the radio and sends nothing.
