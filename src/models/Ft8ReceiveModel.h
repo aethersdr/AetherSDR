@@ -153,6 +153,7 @@ signals:
     void replayFinished(int files, int decodes, const QString& note);
     void runningChanged(bool running);
     void decodingChanged(bool decoding);
+    void transmittingChanged(bool transmitting);   // the radio's, as isTransmitting()
     void statusChanged(const QString& text);
     void slotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
     void decoded(const AetherSDR::Ft8Decode& decode);

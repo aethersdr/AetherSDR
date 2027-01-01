@@ -22,7 +22,146 @@
     "color.gray.800":  "#1a2a3a",
     "color.gray.850":  "#1a2330",
     "color.gray.900":  "#0f0f1a",
-    "color.gray.950":  "#000000"
+    "color.gray.950":  "#000000",
+    "color.obsidian.ground": "#040914",
+    "color.obsidian.raised": "#0a1730",
+    "color.obsidian.nested": "#0e1e3a",
+    "color.obsidian.control": "#16294a",
+    "color.obsidian.ink": "#eaf4ff",
+    "color.obsidian.inkSoft": "#c3d6ec",
+    "color.obsidian.muted": "#8fa6c4",
+    "color.obsidian.unavailable": "#7f92ad",
+    "color.obsidian.line": "#289db6d2",
+    "color.obsidian.lineHi": "#5f9db6d2",
+    "color.obsidian.cyan": "#5aabff",
+    "color.obsidian.aqua": "#8ee4ff",
+    "color.obsidian.onAccent": "#04101f",
+    "color.obsidian.sparkHot": "#f4faff",
+    "color.obsidian.grid": "#0c9db6d2",
+    "color.obsidian.glass.top": "#0e1a2e",
+    "color.obsidian.glass.mid": "#081223",
+    "color.obsidian.glass.bottom": "#040914",
+    "color.obsidian.glass.light": "#382b88ff",
+    "color.obsidian.glass.glint": "#60f4faff",
+    "color.obsidian.glass.rim": "#702b88ff",
+    "color.obsidian.wave": "#2b88ff",
+    "color.obsidian.waveRms": "#8ee4ff",
+    "color.obsidian.keyOnInk": "#8ee4ff",
+    "color.obsidian.keyTop": "#253b5b",
+    "color.obsidian.keyBottom": "#142a4c",
+    "color.obsidian.keyEdge": "#5f9db6d2",
+    "color.obsidian.key": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        {
+          "at": 0.0,
+          "color": "#3e96beeb"
+        },
+        {
+          "at": 0.49,
+          "color": "#225a82b4"
+        },
+        {
+          "at": 0.5,
+          "color": "#3c142848"
+        },
+        {
+          "at": 1.0,
+          "color": "#3e3c6eaf"
+        }
+      ]
+    },
+    "color.obsidian.keyOn": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        {
+          "at": 0.0,
+          "color": "#703d9cff"
+        },
+        {
+          "at": 0.49,
+          "color": "#4a2b88ff"
+        },
+        {
+          "at": 0.5,
+          "color": "#401552ac"
+        },
+        {
+          "at": 1.0,
+          "color": "#702470d8"
+        }
+      ]
+    },
+    "color.obsidian.keyOnDark": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        {
+          "at": 0.0,
+          "color": "#132545"
+        },
+        {
+          "at": 0.49,
+          "color": "#0f1f3c"
+        },
+        {
+          "at": 0.5,
+          "color": "#0a162c"
+        },
+        {
+          "at": 1.0,
+          "color": "#11213e"
+        }
+      ]
+    },
+    "color.obsidian.tabOn": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        {
+          "at": 0.0,
+          "color": "#4a3d9cff"
+        },
+        {
+          "at": 0.49,
+          "color": "#2e2b88ff"
+        },
+        {
+          "at": 0.5,
+          "color": "#261552ac"
+        },
+        {
+          "at": 1.0,
+          "color": "#5a2470d8"
+        }
+      ]
+    },
+    "color.obsidian.keyLit": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        {
+          "at": 0.0,
+          "color": "#a5d2ff"
+        },
+        {
+          "at": 0.49,
+          "color": "#5cabff"
+        },
+        {
+          "at": 0.5,
+          "color": "#3d9cff"
+        },
+        {
+          "at": 1.0,
+          "color": "#6db5ff"
+        }
+      ]
+    },
+    "color.obsidian.glass.clear": "#00000000",
+    "color.obsidian.keyInk": "#c3d6ec"
   },
   "scopes": {
     "root": {
@@ -200,6 +339,43 @@
                 { "at": 1.00, "color": "#eb101f38" }
               ]
             }
+          },
+          "menu": {
+            "glass": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                {
+                  "at": 0.0,
+                  "color": "#fa0e1a2e"
+                },
+                {
+                  "at": 0.3,
+                  "color": "#fa081223"
+                },
+                {
+                  "at": 1.0,
+                  "color": "#fa040914"
+                }
+              ]
+            },
+            "edge": "{color.obsidian.glass.rim}",
+            "ink": "{color.obsidian.ink}",
+            "selected": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.0,   "color": "#5aabff" },
+                { "at": 0.18,  "color": "#5aabff" },
+                { "at": 0.181, "color": "#4a3d9cff" },
+                { "at": 0.49,  "color": "#2e2b88ff" },
+                { "at": 0.5,   "color": "#261552ac" },
+                { "at": 0.819, "color": "#5a2470d8" },
+                { "at": 0.82,  "color": "#5aabff" },
+                { "at": 1.0,   "color": "#5aabff" }
+              ]
+            },
+            "separator": "{color.obsidian.lineHi}"
           },
           "titlebar": {
             "background":             "#eb0d1624",
@@ -682,76 +858,114 @@
             }
           }
         },
+        "dialog": {
+          "tokens": {
+            "color.canon.ground": "{color.obsidian.ground}",
+            "color.canon.raised": "{color.obsidian.raised}",
+            "color.canon.nested": "{color.obsidian.nested}",
+            "color.canon.control": "{color.obsidian.control}",
+            "color.canon.ink": "{color.obsidian.ink}",
+            "color.canon.inkSoft": "{color.obsidian.inkSoft}",
+            "color.canon.muted": "{color.obsidian.muted}",
+            "color.control.unavailable": "{color.obsidian.unavailable}",
+            "color.text.disabled": "{color.obsidian.unavailable}",
+            "color.canon.line": "{color.obsidian.line}",
+            "color.canon.lineHi": "{color.obsidian.lineHi}",
+            "color.canon.cyan": "{color.obsidian.cyan}",
+            "color.canon.aqua": "{color.obsidian.aqua}",
+            "color.canon.onAccent": "{color.obsidian.onAccent}",
+            "color.canon.sparkHot": "{color.obsidian.sparkHot}",
+            "color.canon.grid": "{color.obsidian.grid}",
+            "color.canon.glass.top": "{color.obsidian.glass.top}",
+            "color.canon.glass.mid": "{color.obsidian.glass.mid}",
+            "color.canon.glass.bottom": "{color.obsidian.glass.bottom}",
+            "color.canon.glass.light": "{color.obsidian.glass.light}",
+            "color.canon.glass.glint": "{color.obsidian.glass.glint}",
+            "color.canon.glass.rim": "{color.obsidian.glass.rim}",
+            "color.canon.wave": "{color.obsidian.wave}",
+            "color.canon.waveRms": "{color.obsidian.waveRms}",
+            "color.canon.keyOnInk": "{color.obsidian.keyOnInk}",
+            "color.canon.keyTop": "{color.obsidian.keyTop}",
+            "color.canon.keyBottom": "{color.obsidian.keyBottom}",
+            "color.canon.keyEdge": "{color.obsidian.keyEdge}",
+            "color.background.0": "{color.obsidian.raised}",
+            "color.background.1": "{color.obsidian.nested}",
+            "color.background.2": "{color.obsidian.control}",
+            "color.background.3": "{color.obsidian.lineHi}",
+            "color.text.primary": "{color.obsidian.ink}",
+            "color.text.secondary": "{color.obsidian.inkSoft}",
+            "color.text.label": "{color.obsidian.muted}",
+            "color.border.subtle": "{color.obsidian.line}",
+            "color.border.strong": "{color.obsidian.lineHi}",
+            "color.accent": "{color.obsidian.cyan}",
+            "color.accent.bright": "{color.obsidian.aqua}",
+            "color.knob.background": "{color.obsidian.control}",
+            "color.knob.foreground": "{color.obsidian.cyan}",
+            "color.slider.background": "{color.obsidian.control}",
+            "color.slider.foreground": "{color.obsidian.wave}",
+            "color.slider.handle": "#e4f1ff",
+            "color.canon.key": "{color.obsidian.key}",
+            "color.canon.keyOn": "{color.obsidian.keyOn}",
+            "color.canon.keyOnDark": "{color.obsidian.keyOnDark}",
+            "color.canon.tabOn": "{color.obsidian.tabOn}",
+            "color.canon.keyLit": "{color.obsidian.keyLit}",
+            "color.canon.glass.clear": "{color.obsidian.glass.clear}",
+            "color.canon.keyInk": "{color.obsidian.keyInk}"
+          }
+        },
         "canon": {
           "tokens": {
-            "color.background.0":      "#0a121e",
-            "color.background.1":      "#0e1a2a",
-            "color.background.2":      "#12233a",
-            "color.background.3":      "#4778bee6",
-            "color.text.primary":      "#eaf2fb",
-            "color.text.secondary":    "#c4d4e8",
-            "color.text.label":        "#8598b4",
-            "color.border.subtle":     "#1f78a5d2",
-            "color.border.strong":     "#4778bee6",
-            "color.accent":            "#5de3ff",
-            "color.accent.bright":     "#8ef7e6",
-            "color.knob.background":   "#12233a",
-            "color.knob.foreground":   "#5de3ff",
-            "color.slider.background": "#12233a",
-            "color.slider.foreground": "#5de3ff"
-          },
-          "scopes": {
-            "aetherTx": {
-              "tokens": {
-                "color.canon.ground": "#040914",
-                "color.canon.raised": "#0a1730",
-                "color.canon.nested": "#0e1e3a",
-                "color.canon.control": "#16294a",
-                "color.canon.ink": "#eaf4ff",
-                "color.canon.inkSoft": "#c3d6ec",
-                "color.canon.muted": "#8fa6c4",
-                "color.canon.line": "#289db6d2",
-                "color.canon.lineHi": "#5f9db6d2",
-                "color.canon.cyan": "#5aabff",
-                "color.canon.aqua": "#8ee4ff",
-                "color.canon.onAccent": "#04101f",
-                "color.canon.sparkHot": "#f4faff",
-                "color.canon.grid": "#0c9db6d2",
-                "color.canon.glass.top": "#1a2c49",
-                "color.canon.glass.mid": "#0c1930",
-                "color.canon.glass.bottom": "#040914",
-                "color.canon.glass.light": "#382b88ff",
-                "color.canon.glass.glint": "#a0f4faff",
-                "color.canon.glass.rim": "#702b88ff",
-                "color.canon.wave": "#2b88ff",
-                "color.canon.waveRms": "#8ee4ff",
-                "color.canon.keyOnInk": "#8ee4ff",
-                "color.canon.keyTop": "#253b5b",
-                "color.canon.keyBottom": "#142a4c",
-                "color.canon.keyEdge": "#5f9db6d2",
-                "color.background.0": "#0a1730",
-                "color.background.1": "#0e1e3a",
-                "color.background.2": "#16294a",
-                "color.background.3": "#5f9db6d2",
-                "color.text.primary": "#eaf4ff",
-                "color.text.secondary": "#c3d6ec",
-                "color.text.label": "#8fa6c4",
-                "color.border.subtle": "#289db6d2",
-                "color.border.strong": "#5f9db6d2",
-                "color.accent": "#5aabff",
-                "color.accent.bright": "#8ee4ff",
-                "color.knob.background": "#16294a",
-                "color.knob.foreground": "#5aabff",
-                "color.slider.background": "#16294a",
-                "color.slider.foreground": "#2b88ff",
-                "color.slider.handle": "#e4f1ff",
-                "color.canon.key": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#3e96beeb" }, { "at": 0.49, "color": "#225a82b4" }, { "at": 0.5, "color": "#3c142848" }, { "at": 1.0, "color": "#3e3c6eaf" }] },
-                "color.canon.keyOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#703d9cff" }, { "at": 0.49, "color": "#4a2b88ff" }, { "at": 0.5, "color": "#401552ac" }, { "at": 1.0, "color": "#702470d8" }] },
-                "color.canon.keyOnDark": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#132545" }, { "at": 0.49, "color": "#0f1f3c" }, { "at": 0.5, "color": "#0a162c" }, { "at": 1.0, "color": "#11213e" }] },
-                "color.canon.tabOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#4a3d9cff" }, { "at": 0.49, "color": "#2e2b88ff" }, { "at": 0.5, "color": "#261552ac" }, { "at": 1.0, "color": "#5a2470d8" }] },
-                "color.canon.keyLit": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#a5d2ff" }, { "at": 0.49, "color": "#5cabff" }, { "at": 0.5, "color": "#3d9cff" }, { "at": 1.0, "color": "#6db5ff" }] }
-              }
-            }
+            "color.canon.ground": "{color.obsidian.ground}",
+            "color.canon.raised": "{color.obsidian.raised}",
+            "color.canon.nested": "{color.obsidian.nested}",
+            "color.canon.control": "{color.obsidian.control}",
+            "color.canon.ink": "{color.obsidian.ink}",
+            "color.canon.inkSoft": "{color.obsidian.inkSoft}",
+            "color.canon.muted": "{color.obsidian.muted}",
+            "color.control.unavailable": "{color.obsidian.unavailable}",
+            "color.text.disabled": "{color.obsidian.unavailable}",
+            "color.canon.line": "{color.obsidian.line}",
+            "color.canon.lineHi": "{color.obsidian.lineHi}",
+            "color.canon.cyan": "{color.obsidian.cyan}",
+            "color.canon.aqua": "{color.obsidian.aqua}",
+            "color.canon.onAccent": "{color.obsidian.onAccent}",
+            "color.canon.sparkHot": "{color.obsidian.sparkHot}",
+            "color.canon.grid": "{color.obsidian.grid}",
+            "color.canon.glass.top": "{color.obsidian.glass.top}",
+            "color.canon.glass.mid": "{color.obsidian.glass.mid}",
+            "color.canon.glass.bottom": "{color.obsidian.glass.bottom}",
+            "color.canon.glass.light": "{color.obsidian.glass.light}",
+            "color.canon.glass.glint": "{color.obsidian.glass.glint}",
+            "color.canon.glass.rim": "{color.obsidian.glass.rim}",
+            "color.canon.wave": "{color.obsidian.wave}",
+            "color.canon.waveRms": "{color.obsidian.waveRms}",
+            "color.canon.keyOnInk": "{color.obsidian.keyOnInk}",
+            "color.canon.keyTop": "{color.obsidian.keyTop}",
+            "color.canon.keyBottom": "{color.obsidian.keyBottom}",
+            "color.canon.keyEdge": "{color.obsidian.keyEdge}",
+            "color.background.0": "{color.obsidian.raised}",
+            "color.background.1": "{color.obsidian.nested}",
+            "color.background.2": "{color.obsidian.control}",
+            "color.background.3": "{color.obsidian.lineHi}",
+            "color.text.primary": "{color.obsidian.ink}",
+            "color.text.secondary": "{color.obsidian.inkSoft}",
+            "color.text.label": "{color.obsidian.muted}",
+            "color.border.subtle": "{color.obsidian.line}",
+            "color.border.strong": "{color.obsidian.lineHi}",
+            "color.accent": "{color.obsidian.cyan}",
+            "color.accent.bright": "{color.obsidian.aqua}",
+            "color.knob.background": "{color.obsidian.control}",
+            "color.knob.foreground": "{color.obsidian.cyan}",
+            "color.slider.background": "{color.obsidian.control}",
+            "color.slider.foreground": "{color.obsidian.wave}",
+            "color.slider.handle": "#e4f1ff",
+            "color.canon.key": "{color.obsidian.key}",
+            "color.canon.keyOn": "{color.obsidian.keyOn}",
+            "color.canon.keyOnDark": "{color.obsidian.keyOnDark}",
+            "color.canon.tabOn": "{color.obsidian.tabOn}",
+            "color.canon.keyLit": "{color.obsidian.keyLit}",
+            "color.canon.glass.clear": "{color.obsidian.glass.clear}",
+            "color.canon.keyInk": "{color.obsidian.keyInk}"
           }
         },
         "applet": {

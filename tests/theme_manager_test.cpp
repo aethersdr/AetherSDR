@@ -758,8 +758,9 @@ int main(int argc, char** argv)
         EXPECT_EQ(tokens[2], QString("font.size.normal"));
     }
 
-    // ── {{token|fallback}} and the AetherTX glass ──
-    // The glass tokens exist only in the canon/aetherTx scope, so a theme
+    // ── {{token|fallback}} and the Clear Obsidian glass ──
+    // The glass tokens exist only in window scopes (canon, and canon/aetherTx
+    // alone in Default Light), so an applet outside them keeps its colors, and a theme
     // without them (2026, or a custom one saved earlier) keeps its own colors.
     {
         const QString sheet = QStringLiteral("{{color.canon.key|color.canon.nested}}");
@@ -799,6 +800,25 @@ int main(int argc, char** argv)
             if (!glass) {
                 continue;
             }
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                for (const QString& scope : {QStringLiteral("dialog/panLayout"), QStringLiteral("canon/radioSetup")}) {
+                    QWidget dialog;
+                    AetherSDR::theme::setContainer(&dialog, scope);
+                    QWidget child(&dialog);
+                    for (const char* key : {"color.canon.key", "color.canon.keyOn"}) {
+                        const QBrush brush = tm.brush(&child, key, QRect(0, 0, 40, 30));
+                        EXPECT_TRUE(brush.gradient() != nullptr);
+                    }
+                    for (const char* ink : {"color.control.unavailable", "color.text.disabled"}) {
+                        EXPECT_TRUE(tm.color(&child, ink) != tm.color(&child, "color.canon.muted"));
+                        // Disabled keys are transparent, exposing the pane under them.
+                        for (const char* ground : {"color.canon.glass.top", "color.canon.glass.mid", "color.canon.glass.bottom",
+                                                   "color.canon.nested", "color.canon.control"}) {
+                            EXPECT_TRUE(contrast(tm.color(&child, ink), tm.color(&child, ground)) >= 4.5);
+                        }
+                    }
+                }
+            }
             // Text at 4.5:1 on every part of the glass, and on each key's gradient.
             const auto readable = [&](const char* ink, const QColor& ground, const QString& where) {
                 const double r = contrast(tm.color(&window, ink), ground);
@@ -832,6 +852,9 @@ int main(int argc, char** argv)
             };
             const bool own = !tm.value(&window, "color.canon.keyOnInk").isEmpty();
             onKey("color.canon.key", {"color.canon.ink", "color.canon.inkSoft"});
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                onKey("color.canon.key", {"color.canon.keyInk"});
+            }
             onKey("color.canon.keyOn", {"color.canon.ink", own ? "color.canon.keyOnInk" : "color.canon.cyan"});
             onKey("color.canon.keyOnDark", {"color.canon.danger", "color.meter.gainReductionText"});
             onKey("color.canon.tabOn", {"color.canon.aqua"});
@@ -1810,12 +1833,16 @@ int main(int argc, char** argv)
             // The windows declare child containers; they inherit the scope.
             tm.registerDeclaredContainer(QStringLiteral("canon/aetherRx"));
             for (const auto& m : mapped) {
-                const QColor want = tm.color(QStringLiteral("color.canon.") + m.canon);
+                // 2027's slider fill is the deeper blue of AetherTX's traces.
+                const bool slider = theme == QLatin1String("AetherSDR 2027")
+                    && QLatin1String(m.token) == QLatin1String("color.slider.foreground");
+                const QString canon = QStringLiteral("color.canon.") + QLatin1String(slider ? "wave" : m.canon);
+                const QColor want = tm.colorAt(QStringLiteral("canon/aetherRx"), canon);
                 const QColor got = tm.colorAt(QStringLiteral("canon/aetherRx"), m.token);
                 if (got.rgba() != want.rgba()) {
-                    std::fprintf(stderr, "  %s: %s under canon/aetherRx is %s, color.canon.%s is %s\n",
+                    std::fprintf(stderr, "  %s: %s under canon/aetherRx is %s, %s is %s\n",
                                  qPrintable(theme), m.token, qPrintable(got.name(QColor::HexArgb)),
-                                 m.canon, qPrintable(want.name(QColor::HexArgb)));
+                                 qPrintable(canon), qPrintable(want.name(QColor::HexArgb)));
                 }
                 EXPECT_TRUE(got.rgba() == want.rgba());
             }

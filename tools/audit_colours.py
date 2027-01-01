@@ -118,6 +118,7 @@ SET_STYLESHEET    = re.compile(r'\bsetStyleSheet\s*\(')
 COLOUR_ALLOWLIST = (
     'src/core/ThemeManager.cpp',        # the default token values themselves
     'src/core/ThemeSeedGenerated.cpp',  # generated from the bundled theme (#3184)
+    'src/models/Ft8HighlightSchemes.cpp',  # WSJT-X's decode colors: the defaults of a setting (#8044)
 )
 
 # ── Ratchet: measured as a DELTA against the PR's base, not a frozen constant ──

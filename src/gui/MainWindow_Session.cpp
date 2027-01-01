@@ -239,11 +239,11 @@ void styleRadioSwitchPrompt(CanonWindow* prompt)
     ThemeManager::instance().applyStyleSheet(prompt->bodyWidget(), QStringLiteral(
         "QWidget { color: {{color.canon.inkSoft}}; background: transparent; }"
         "QLabel { border: none; }"
-        "QPushButton { color: {{color.canon.inkSoft}}; background: {{color.canon.control}}; border: 1px solid {{color.canon.lineHi}};"
+        "QPushButton { color: {{color.canon.inkSoft}}; background: {{color.canon.key|color.canon.control}}; border: 1px solid {{color.canon.lineHi}};"
         " border-radius: 6px; padding: 7px 14px; }"
         "QPushButton:hover { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
-        "QPushButton#radioSwitchConfirm, QPushButton#radioSwitchConfirm:hover, QPushButton#radioSwitchConfirm:focus { background: {{color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
+        "QPushButton#radioSwitchConfirm, QPushButton#radioSwitchConfirm:hover, QPushButton#radioSwitchConfirm:focus { background: {{color.canon.keyLit|color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
 }
 
 QString radioTargetLabel(const QJsonObject& target, const QString& fallback = {})

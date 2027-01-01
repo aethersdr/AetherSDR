@@ -286,6 +286,11 @@ void MapDisplayWidget::beginMapClick(double lat, double lon)
     m_clickTimer->start(QApplication::doubleClickInterval());
 }
 
+void MapDisplayWidget::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
+{
+    m_flatView->setColoredMarkerLabels(colored, homeLabel);
+}
+
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapDarkEnabled = enabled;

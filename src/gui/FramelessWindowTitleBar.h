@@ -18,6 +18,10 @@ public:
 
     void setTitleText(const QString& title);
 
+    // Clear Obsidian: no strip of its own, the canon title over a hairline
+    // (GlassGround paints the ground behind it).
+    void setGlass(bool on);
+
 protected:
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
@@ -36,6 +40,7 @@ private:
     QPushButton* m_maxBtn{nullptr};
     QPushButton* m_closeBtn{nullptr};
     bool         m_hovered{false};
+    bool         m_glass{false};
 };
 
 } // namespace AetherSDR

@@ -1713,6 +1713,13 @@ set(MODEL_SOURCES
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
     src/models/Ft8FrequencyList.cpp
     src/models/Ft8ToolConfig.cpp
+    src/models/Ft8HighlightSchemes.cpp
+    src/models/Ft8FalseDecodeFilter.cpp
+    src/models/Ft8DecodeFilter.cpp
+    src/models/Ft8Highlighter.cpp
+    src/models/Ft8Alerts.cpp
+    src/models/Ft8AlertPlayer.cpp
+    src/models/Ft8LotwUsers.cpp
     src/models/Ft8Saver.cpp
     src/models/Ft8ReplayFile.cpp
     src/models/Ft8Decoder.h
@@ -1988,6 +1995,7 @@ set(GUI_SOURCES
     src/gui/RadeApplet.cpp
     src/gui/HealthApplet.cpp
     src/gui/PersistentDialog.cpp
+    src/gui/GlassGround.cpp
     src/gui/AetherLabWidget.cpp
     src/gui/CanonWindow.cpp
     src/gui/CanonMessageBox.cpp

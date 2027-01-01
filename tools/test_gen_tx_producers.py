@@ -33,6 +33,8 @@ def generate(files):
         public:
             TxCoordinator::Producer registerTxProducer(QObject* owner);
             bool requestProducerPttOn(const TxCoordinator::Request& input);
+            void bindBridge(QObject* endpoint, std::function<void(const TxCoordinator::Context&)> publish);
+            void submitAudio(const TxCoordinator::Context& context);
             void requestProducerPttOff(const TxCoordinator::Request& input);
             void newReviewableAction(std::function<void()> continuation,
                                      const TxCoordinator::Producer& input = {});
@@ -52,6 +54,11 @@ class TxProducerTest(unittest.TestCase):
         self.assertNotIn("internalBookkeeping", manifest["producer_api"])
         self.assertIn("VoiceKeyer", manifest["activity_enum"])
         self.assertEqual(manifest["producers"][0]["calls"], ["newReviewableAction"])
+
+    def test_bridge_receiving_context_is_reviewable(self):
+        manifest = generate({"src/bridge.cpp": "model.bindBridge(endpoint, publish);"})
+        self.assertEqual(manifest["producers"][0]["calls"], ["bindBridge"])
+        self.assertNotIn("submitAudio", manifest["producer_api"])
 
     def test_voice_keyer_route_and_tuner_activity_change(self):
         voice = "src/core/VoiceKeyerTxRoute.cpp"

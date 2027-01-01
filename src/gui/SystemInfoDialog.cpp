@@ -216,9 +216,9 @@ QComboBox QAbstractItemView {
     selection-color: {{color.canon.onAccent}};
 }
 QPushButton#systemInfoLogLiveToggle:checked {
-    color: {{color.canon.aqua}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
     border-color: {{color.canon.aqua}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.keyOn|color.canon.nested}};
 }
 QLabel#systemInfoFilterLegend,
 QCheckBox[warningsOnly="true"] {
@@ -233,8 +233,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};

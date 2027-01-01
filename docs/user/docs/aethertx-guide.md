@@ -17,7 +17,7 @@ Transmit processing solves four separate problems:
 | Problem | What helps |
 |---|---|
 | The room is noisy | [RN2](./aethertx-tube.md#rn2-noise-reduction) |
-| Your voice sounds boomy, thin or uneven | [EQ](./aethertx-eq.md), [Multiband](./aethertx-multiband.md), [CFC](./aethertx-cfc.md), [Compressor](./aethertx-compressor.md) |
+| Your voice sounds boomy, thin or uneven | [EQ](./aethertx-eq.md), one of the [compressors](./aethertx-compression.md) |
 | You are hard to copy in noise | [AetherVoice](./aethertx-aethervoice.md) |
 | Peaks that are too high, or a signal that is too wide | [Final Output](./aethertx-final-output.md), [Linearity](./aethertx-linearity.md) |
 
@@ -35,23 +35,17 @@ If the audio path is wrong, AetherTX says so instead of opening. See [Requiremen
 
 ## Open AetherTX
 
-<picture><source srcset="/img/aethertx/open-menu.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/open-menu.webp" width="720" alt="The pointer clicks the menu button at the top left of the main window, opens Tools and chooses AetherTX. The AetherTX window opens over the panadapter." /></picture>
+<picture><source srcset="/img/aethertx/open-flag.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/open-flag.webp" width="720" alt="The pointer clicks DSP on the flag beside the frequency 14.200. A drawer opens with the buttons AetherRX and AetherTX. It clicks AetherTX, and the AetherTX window opens over the panadapter." /></picture>
 
-*Menu button → Tools → AetherTX...*
+*The flag beside your frequency → DSP → AetherTX.*
 
-1. Click the **☰** button at the top left. If your system shows a normal menu bar, go straight to it.
-2. Point at **Tools**.
-3. Click **AetherTX...**
+1. Find the flag of your slice, the small panel with the frequency on the panadapter.
+2. Click **DSP** on it. A drawer opens.
+3. Click **AetherTX**.
+
+It is also in the menu, under **Tools → AetherTX...**
 
 To close the window, click **✕**, or press **Esc**. Your settings are saved as you make them.
-
-There is also a small version in the applet panel. It shows the same chain:
-
-<picture><source srcset="/img/aethertx/open-applet.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/open-applet.webp" width="320" alt="The pointer clicks the arrow at the end of the applet buttons, which opens the drawer, and then VUDU. The Aetherial Audio applet appears with the transmit chain drawn as boxes: a green microphone, Tube, EQ, MB, CFC, Comp, EVO, Verb, Voice and TX." /></picture>
-
-*The arrow at the end of the applet buttons → VUDU.*
-
-In the applet, click a box to switch that stage on or off, double-click it to edit, and drag it to change the order.
 
 ## Find your way around
 
@@ -87,10 +81,10 @@ Allow ten minutes. You don't go on the air.
 1. Open AetherTX and check that **MIC** is green. Untick every stage.
 2. Press **REC**, say a few sentences as you would on the air, and press **REC** again. Your voice plays back. This is your starting point; remember how it sounds.
 3. Hear a fan, a computer or the street? Switch on [**RN2**](./aethertx-tube.md#rn2-noise-reduction) on the **Tube** page and record again.
-4. Boomy, muffled or thin? Fix it with the [**EQ**](./aethertx-eq.md). Cut first, boost second.
+4. Boomy, muffled or thin? Fix it with the [**EQ**](./aethertx-eq.md). Cut what is too much, then bring the level back with **OUT**.
 5. Now choose **one** way to get louder or steadier:
    - To be copied through noise: [**AetherVoice**](./aethertx-aethervoice.md). Leave the Compressor off.
-   - For an even, pleasant voice on good signals: a gentle [**Compressor**](./aethertx-compressor.md).
+   - For an even, pleasant voice on good signals: [**Multiband**](./aethertx-multiband.md) or a gentle [**Compressor**](./aethertx-compressor.md). [Compression Explained](./aethertx-compression.md) helps you choose.
 6. Open [**Final Output**](./aethertx-final-output.md) and check that your peaks stay under the line.
 7. Turn off the radio's own speech processor (**PROC**). One processor is enough. On a Hermes-Lite 2, **PROC** is AetherTX's own Compressor: leave it on if you chose the Compressor in step 5.
 8. Save it as a [profile](./aethertx-profiles.md).
@@ -104,7 +98,7 @@ Allow ten minutes. You don't go on the air.
 
 The order matters because each stage works on what the one before it made. An EQ after a compressor changes the tone of an even voice. An EQ before it also changes what the compressor reacts to: cut the boom first, and the compressor no longer ducks on every "b" and "p".
 
-The order you get is a sound one. Change it only for a reason. With the keyboard, move the focus to the dots and press **Up** or **Down**.
+The order you get is a sound one, but it is not the only one. [Compression Explained](./aethertx-compression.md#experiment-with-the-order) has two others worth trying. With the keyboard, move the focus to the dots and press **Up** or **Down**.
 
 Three things have a fixed place: **RN2** always runs first, **AetherVoice** always runs after all the other stages, and **Final Output** is always last.
 
@@ -123,15 +117,16 @@ Louder nearly always sounds better, so compare at the same loudness, or you will
 1. [Record and Listen](./aethertx-record.md)
 2. [RN2 and Tube](./aethertx-tube.md)
 3. [EQ](./aethertx-eq.md)
-4. [Multiband](./aethertx-multiband.md)
-5. [CFC](./aethertx-cfc.md)
-6. [Compressor](./aethertx-compressor.md)
-7. [Exciter](./aethertx-exciter.md)
-8. [Reverb](./aethertx-reverb.md)
-9. [AetherVoice](./aethertx-aethervoice.md)
-10. [Final Output and Quindar Tones](./aethertx-final-output.md)
-11. [Linearity](./aethertx-linearity.md)
-12. [Profiles](./aethertx-profiles.md)
+4. [Compression Explained](./aethertx-compression.md)
+5. [Multiband](./aethertx-multiband.md)
+6. [CFC](./aethertx-cfc.md)
+7. [Compressor](./aethertx-compressor.md)
+8. [Exciter](./aethertx-exciter.md)
+9. [Reverb](./aethertx-reverb.md)
+10. [AetherVoice](./aethertx-aethervoice.md)
+11. [Final Output and Quindar Tones](./aethertx-final-output.md)
+12. [Linearity](./aethertx-linearity.md)
+13. [Profiles](./aethertx-profiles.md)
 
 ## Troubleshooting
 

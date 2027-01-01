@@ -77,7 +77,7 @@ QString solarImageName(int typeIndex)
 }
 
 const QString kDialogStyle = QStringLiteral(
-    "QDialog { background: {{color.background.0}}; color: {{color.text.primary}}; }"
+    "QDialog { background: {{color.canon.glass.clear|color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel { background: transparent; border: none; }"
     "QToolTip { color: {{color.text.primary}}; background-color: {{color.background.1}};"
     " border: 1px solid {{color.border.strong}}; padding: 6px 8px; }");

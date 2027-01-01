@@ -132,6 +132,7 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.status.available` | `{color.gray.500}` | radio-link dot: discovered, idle |
 | `color.titlebar.status.inUse` | `{color.amber.500}` | radio-link dot: another station has it |
 | `color.titlebar.menu.background` | `#eb0f0f1a` | application (☰) menu panels: `background.0` at 0.92 alpha over the see-through rounded menu window |
+| `color.menu.glass`, `.edge`, `.ink`, `.selected`, `.separator` | AetherSDR 2027 only | the same menu panels as glass: fill (gradient, 0.98 alpha), outline, text, selected row (a gradient with cyan top and bottom edges) and divider. Without them a menu uses `color.titlebar.menu.background` |
 | `color.titlebar.otherTx.background` | `#ffffff` | "other station transmitting" badge fill, under `color.accent.danger` text |
 | `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar. The bar is light in Default Light, so its gear and connection light are dark there |
 | `color.titlebar.applet.glyph.hover` | `#ffffff` | the gear, hovered |
@@ -367,13 +368,15 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 | `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients). `.keyGreenEdge`, `.keyAmberEdge` and `.keyRedEdge` are their edges, and `.keyAmberInk` the text on amber |
 | `color.vfoFlag.pill` | the frequency beside a collapsed flag (gradient) |
 
-### AetherTX glass (scope `canon/aetherTx`)
+### Clear Obsidian glass (scopes `canon`, `dialog`, `canon/aetherTx`)
 
-AetherTX, its settings, its small editors and the linearity report are panes of
-Clear Obsidian glass where a theme's `canon/aetherTx` scope defines the tokens
-below. AetherSDR 2027 also gives that scope a sapphire palette; Default Light
-keeps its canon colors and only takes the glass; AetherSDR 2026 has neither.
-The tokens exist in that scope alone. A style sheet names them with a fallback,
+A window is a pane of Clear Obsidian glass where its scope defines the tokens
+below. AetherSDR 2027 defines them, with a sapphire palette, for every canon
+window (`canon`) and every older dialog (`dialog`); both scopes alias the
+`color.obsidian.*` primitives, so a color is written once. Default Light defines
+the glass for AetherTX alone (`canon/aetherTx`) and keeps its canon colors.
+AetherSDR 2026 has none of them. They are never defined in the root scope, which
+the panadapter and applets use. A style sheet names them with a fallback,
 `{{color.canon.key|color.canon.nested}}`, so a theme without them is unchanged.
 
 | Token | Role |
@@ -381,7 +384,9 @@ The tokens exist in that scope alone. A style sheet names them with a fallback,
 | `color.canon.glass.top`, `.mid`, `.bottom` | the pane, top to bottom. `glass.top` is what turns the glass on |
 | `color.canon.glass.light` | the light rising from the foot of the pane |
 | `color.canon.glass.glint`, `.rim` | the catchlight along the top edge and on a recess's lower lip, and the 1 px outline |
+| `color.canon.glass.clear` | fully clear: a body or content area that lets the pane behind it show |
 | `color.canon.key`, `.keyOn` | a button or drop-down at rest, and switched on (gradients) |
+| `color.canon.keyInk` | the label of a button at rest |
 | `color.canon.keyOnInk` | the label of a switched-on button, where cyan is too dark for `.keyOn` |
 | `color.canon.keyOnDark` | a switched-on button with a red or amber label (gradient) |
 | `color.canon.keyLit` | the selected AetherVoice mode (gradient) |

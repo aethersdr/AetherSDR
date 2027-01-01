@@ -231,13 +231,14 @@ int main(int argc, char** argv)
         EXPECT_TRUE(details && details->isHidden());
     }
 
-    // ---- a destructive button is drawn in color.canon.danger, in both
-    //      themes and while focused (autoDefault makes it :default), and in
+    // ---- a destructive button is drawn in color.canon.danger, in all
+    //      bundled themes and while focused (autoDefault makes it :default), and in
     //      the disabled danger ink while disabled ----
     {
         ThemeManager& tm = ThemeManager::instance();
         const QString before = tm.activeTheme();
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"), QStringLiteral("Default Dark"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             CanonMessageBox box(QStringLiteral("Restore the backup?"), QStringLiteral("Restore it?"));
             QPushButton* cancel = box.addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);

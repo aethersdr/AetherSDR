@@ -10,15 +10,15 @@ computer, independent of the radio's own DSP, and comes as two windows:
 - **AetherTX** — the transmit voice chain: RN2 noise reduction, tube preamp,
   EQ, multiband, CFC, compressor, exciter, reverb, AetherVoice and a brickwall
   limiter.
-  Open it from **Tools → AetherTX...**
+  Open it with the **AetherTX** button on the **DSP** tab of the VFO flag, or
+  from **Tools → AetherTX...**
 - **AetherRX** — the receive chain: [AGC](./aetherrx-agc.md), noise reduction,
-  gate, EQ, compressor, tube, exciter and an output meter. Open it from
-  **Tools → AetherRX...**
+  gate, EQ, compressor, tube, exciter and an output meter. Open it with the
+  **AetherRX** button on the same tab, or from **Tools → AetherRX...**
 
 The two chains keep completely separate settings, so you can shape your
 microphone for transmit and the band for listening without one disturbing the
-other. A docked **Aetherial Audio** applet in the applet panel gives you a
-compact view of both chains (see [Using the docked applet](#using-the-docked-applet)).
+other.
 
 > **Upgrading from an older version:**
 > - The old *Aetherial Audio Channel Strip* window is gone. Its transmit half
@@ -75,9 +75,7 @@ whenever the audio path is wrong:
   computer modulates), the first voice transmission in that state also shows
   the notice on the panadapter. It does not stop the transmission.
 
-While the path is wrong, the docked Aetherial Audio applet replaces its TX
-controls with the same guidance, and AetherTX and the TX stage editors refuse
-to open. Receive views stay available. Fixing the path restores the controls.
+While the path is wrong, AetherTX refuses to open. AetherRX stays available.
 
 DAX/TCI transmit audio (WSJT-X, fldigi and other digital-mode programs) and
 RADE digital voice never pass through AetherTX, so their tones reach the radio
@@ -186,8 +184,9 @@ sampler input. It needs a radio that can hear its own transmitter; see
 4. Stop transmitting. The recording plays by itself.
 
 The button names the input it listens to. The transmit antenna, such as **ANT1**,
-is the radio alone; a coupler behind the amplifier, such as on **RX_A**, includes
-the amplifier.
+is the radio alone, and works only on some radios; a coupler behind the amplifier,
+such as on **RX_A**, includes the amplifier. [Set up the sampler input](./aethertx-record.md#set-up-the-sampler-input)
+shows how.
 
 Both versions of the same words are kept. Turn **ON AIR** off and on, also
 during playback, to compare what AetherTX sent with what went out. They play
@@ -295,24 +294,6 @@ Loading a TX profile leaves the receive side alone, and the other way round.
 Individual settings live in AetherSDR's settings database; you can inspect
 them with **Settings → Settings Browser...** (see [Settings and Backups](./settings-and-backups.md)).
 
-## Using the docked applet
-
-The **Aetherial Audio** applet in the applet panel (button **VUDU**) is the
-compact companion to the two windows:
-
-<img src="/img/screens/txdsp-docked-applet.png" width="248" alt="Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, TUBE, EQ, MB, CFC, COMP, EVO, VERB, VOICE and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial Mic-PreAmp tile with its curve and knobs for Drive, Tone, Bias, Output and Mix." />
-
-*The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.*
-
-- **TX / RX** selects which chain is shown, and **BYPASS** bypasses that chain.
-- The chain strip shows each stage as a box. Single-click a box to switch the
-  stage on or off, double-click it to open that stage's editor, and drag it to
-  reorder. The delay used to tell a single click from a double click is
-  **Settings → Radio Setup... → Appearance & Behavior → Single-Click Delay**.
-- On the TX side, ⏺ / ▶ drive the same transmit monitor as AetherTX's
-  REC / PLAY.
-- Compact tiles for individual stages sit below the strip.
-
 ## Reference
 
 The ranges below are the knob ranges in the current windows.
@@ -394,7 +375,8 @@ Toolbar controls:
   not change the audio.
 - **Smoothing:** fractional-octave smoothing of the analyzer trace (display
   only).
-- **Peak Hold:** freezes the analyzer's peak trace.
+- **Peak Hold:** freezes the analyzer's peak trace at the highest level at each pitch.
+  Use it to [find the peaks and holes in your voice](./aethertx-eq.md#find-the-peaks-and-holes-in-your-voice).
 - Filter family for the high-pass and low-pass slopes: **Butterworth**,
   **Chebyshev**, **Bessel** or **Elliptic**.
 - **Reset** returns every band to its default.
@@ -403,15 +385,18 @@ When AetherTX's EQ is in use, leave the radio's own TX EQ flat.
 
 **Example: male voice, dynamic mic.** High-pass at 80 Hz to remove handling
 noise; −3 dB around 200 Hz to cut mud; −2 dB around 500 Hz to scoop
-boxiness; +3 dB at 2 kHz and +2 dB at 3.5 kHz for presence; low-pass at your
-SSB filter width (about 3 kHz). For a bright condenser mic, do the opposite:
-a little low-mid warmth, pull back 2–4 kHz, roll off above 4 kHz.
+boxiness; low-pass at your SSB filter width (about 3 kHz). Then raise **OUT**
+until you are as loud as before. Only if it still lacks presence, add +2 dB at
+2.5 kHz. For a bright condenser mic, pull back 2–4 kHz and roll off above 4 kHz.
 
 ### Multiband (AetherTX)
 
 Splits your voice into four broad parts and evens out each one by itself: a
 boomy word no longer pulls the rest of your voice down with it, and a sharp "s"
 is held back without dulling the vowels. Multiband ships **off**.
+
+[Compression Explained](./aethertx-compression.md) compares Multiband, CFC, the
+Compressor and the radio's **PROC**.
 
 **Multiband is a tone control.** It shapes how your voice sounds. It does not
 make you easier to copy in noise: tests of multiband compression on speech found
@@ -655,9 +640,7 @@ that suits contests better than rag-chews.
 Analog-style saturation for warmth and harmonic color: the mic preamp, first
 in AetherTX's default chain.
 
-In the compact **Tube** tile, Tab between **Drive**, **Tone**, **Bias**,
-**Output** and **Mix**. Each knob reports its name, value and range to a screen
-reader. Arrow keys adjust the focused knob, even with keyboard shortcuts on;
+Each knob reports its name, value and range to a screen reader. Arrow keys adjust the focused knob, even with keyboard shortcuts on;
 hold Shift for finer steps, use Page Up/Page Down for large steps, or use
 Home/End for its minimum/maximum. Value
 announcements wait until adjustments pause for 250 ms, and unchanged background
@@ -669,8 +652,16 @@ is removed before anything can amplify it, and it replaces the gate AetherTX
 used to have. Voice modes only, saved in the profile, and switched off by
 BYPASS.
 
-**Model:** **A** (symmetric, neutral warmth), **B** (hard clip into soft
-saturation, edgier) or **C** (asymmetric, even harmonics, warmest).
+**Model:** the kind of circuit it follows. None copies one particular tube.
+
+| Model | Circuit | What it adds |
+|---|---|---|
+| **A** | Push-pull amp: both halves of the wave rounded alike | Odd harmonics only, mostly the 3rd. Full and neutral |
+| **B** | Cranked amp: bends sooner, then a flat ceiling | Odd harmonics, the 3rd about 5 dB stronger than in A. Edgy |
+| **C** | Single-ended triode: the two halves treated differently | Odd and even harmonics, led by the 2nd. Warmest |
+
+This holds with **Bias** at 0. **Bias** adds even harmonics to A and B, and more of
+them to C. Above about 12 dB of **Drive** the three sound more and more alike.
 
 The picture shows what the tube is doing to your voice, or in AetherRX to the
 received audio:
@@ -749,7 +740,9 @@ which you will notice on quick overs.
 
 ### AetherVoice (AetherTX)
 
-Makes your voice easier to copy through noise, without raising your peak power.
+Makes your voice easier to copy through noise, at the same peak power. Your
+**average** power rises: by 2.4 to 3 dB, measured at the output of an amplifier, so
+the whole station runs hotter.
 It evens out the parts of speech that carry the words, then lifts the average
 level under the same peak. It is meant for SSB. Tick **AetherVoice** in the
 stage list to switch it on; it is off until you do.
@@ -794,6 +787,8 @@ While it is on:
 - It limits transmit audio to the range the page shows. The range follows the
   radio's transmit filter and the mode, from 215–2820 Hz with an ordinary SSB
   filter in Contest up to 6 kHz for **eSSB**.
+- For eSSB, leave it off, or use **Rag Chew** at 20 % or less. It is made for weak
+  signals, and costs you the natural sound that wide SSB is for.
 - With a transmit filter above 6.5 kHz, AetherVoice stands by and your audio
   keeps its full width. The page says so. To use it, bring the filter's high cut
   down to 6 kHz.

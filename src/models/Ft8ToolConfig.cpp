@@ -22,7 +22,7 @@ const QStringList kPalettes = {
     QStringLiteral("glacier"), QStringLiteral("grayscale"), QStringLiteral("plasma"),
     QStringLiteral("purple"),
 };
-const QStringList kMapShows = {QStringLiteral("all"), QStringLiteral("cq")};
+const QStringList kMapShows = {QStringLiteral("all"), QStringLiteral("highlighted"), QStringLiteral("cq")};
 const QStringList kLabelKinds = {
     QStringLiteral("all"), QStringLiteral("cqAndMe"), QStringLiteral("meOnly"),
 };
@@ -78,6 +78,107 @@ QString dateTimeText(const QDateTime& t)
     return t.isValid() ? t.toUTC().toString(Qt::ISODate) : QString();
 }
 
+QStringList stringListOr(const QJsonObject& o, const char* key)
+{
+    QStringList out;
+    for (const QJsonValue& v : o.value(QLatin1String(key)).toArray())
+        if (v.isString()) out.append(v.toString());
+    return out;
+}
+
+QJsonArray toJson(const QStringList& list)
+{
+    QJsonArray a;
+    for (const QString& s : list) a.append(s);
+    return a;
+}
+
+// A filter list as WSJT-X keeps its entries: trimmed, upper case, no empty or repeated entry.
+QStringList cleanList(const QStringList& raw)
+{
+    QStringList out;
+    for (const QString& e : raw) {
+        const QString t = e.trimmed().toUpper();
+        if (!t.isEmpty() && !out.contains(t)) out.append(t);
+        if (out.size() >= Ft8ToolConfig::Filters::kMaxEntries) break;
+    }
+    return out;
+}
+
+// "#rrggbb" in lower case, or empty for anything else.
+QString colorOrEmpty(const QString& raw)
+{
+    static const QRegularExpression re(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+    const QString t = raw.trimmed();
+    return re.match(t).hasMatch() ? t.toLower() : QString();
+}
+
+struct RuleName {
+    const char* key;
+    const char* name;
+};
+// WSJT-X's highlight_name() strings, in "Default 1" order.
+constexpr RuleName kRuleNames[] = {
+    {"myCall", "My Call in message"},
+    {"continent", "New Continent"},
+    {"continentBand", "New Continent on Band"},
+    {"cqZone", "New CQ Zone"},
+    {"cqZoneBand", "New CQ Zone on Band"},
+    {"ituZone", "New ITU Zone"},
+    {"ituZoneBand", "New ITU Zone on Band"},
+    {"dxcc", "New DXCC"},
+    {"dxccBand", "New DXCC on Band"},
+    {"grid", "New Grid"},
+    {"gridBand", "New Grid on Band"},
+    {"call", "New Call"},
+    {"callBand", "New Call on Band"},
+    {"lotw", "LoTW User"},
+    {"cq", "CQ in message"},
+    {"tx", "Transmitted message"},
+    // The Filters menu's highlight items (mainwindow.ui: "Highlight callsigns worked before
+    // on band", ...). The default schemes put them before WSJT-X's 16, so they win.
+    {"workedBand", "Worked before on band"},
+    {"worked", "Worked before on any band"},   // not in WSJT-X
+    {"workedToday", "Worked today or yesterday"},
+    {"ignored", "Callsign on the Ignore List"},
+    {"territory1", "Territory 1"},
+    {"territory2", "Territory 2"},
+    {"territory3", "Territory 3"},
+    {"territory4", "Territory 4"},
+    {"whitelist", "Whitelist entry"},
+};
+
+using Rule = Ft8ToolConfig::Highlight::Rule;
+
+QJsonArray rulesToJson(const QList<Rule>& rules)
+{
+    QJsonArray a;
+    for (const Rule& r : rules)
+        a.append(QJsonObject{{QStringLiteral("key"), r.key},
+                             {QStringLiteral("enabled"), r.enabled},
+                             {QStringLiteral("color"), r.color}});
+    return a;
+}
+
+// The stored list as it is, in its order; normalize() repairs it. A rule from
+// the two-color format (no "color") takes its background, else its foreground.
+QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
+{
+    if (a.isEmpty()) return fallback;
+    QList<Rule> out;
+    for (const QJsonValue& v : a) {
+        const QJsonObject o = v.toObject();
+        Rule r;
+        r.key = stringOr(o, "key", QString());
+        r.enabled = boolOr(o, "enabled", false);
+        r.color = colorOrEmpty(stringOr(o, "color", QString()));
+        if (r.color.isEmpty()) r.color = colorOrEmpty(stringOr(o, "background", QString()));
+        if (r.color.isEmpty()) r.color = colorOrEmpty(stringOr(o, "foreground", QString()));
+        out.append(r);
+    }
+    return out;
+}
+
 QString activeName(const QJsonObject& doc)
 {
     const QString a = doc.value(QStringLiteral("active")).toString();
@@ -86,7 +187,89 @@ QString activeName(const QJsonObject& doc)
 
 } // namespace
 
-// Each color is the WSJT-X background, or its foreground where there is none.
+const QStringList& Ft8ToolConfig::Highlight::ruleKeys()
+{
+    static const QStringList keys = [] {
+        QStringList k;
+        for (const RuleName& r : kRuleNames) k.append(QString::fromLatin1(r.key));
+        return k;
+    }();
+    return keys;
+}
+
+QString Ft8ToolConfig::Highlight::ruleName(const QString& key)
+{
+    for (const RuleName& r : kRuleNames)
+        if (key == QLatin1String(r.key)) return QObject::tr(r.name);
+    return key;
+}
+
+namespace {
+
+struct AlertCategory {
+    const char* key;
+    const char* name;   // WSJT-X's label (Configuration.ui)
+};
+
+const AlertCategory kAlertCategories[] = {
+    {"myCall", "My Call"},
+    {"wanted", "Wanted callsigns, grids, prefixes and directional calls"},
+    {"dxcc", "New DXCC"},
+    {"dxccBand", "New DXCC on Band"},
+    {"continent", "New Continent"},
+    {"continentBand", "New Continent on Band"},
+    {"cqZone", "New CQ Zone"},
+    {"cqZoneBand", "New CQ Zone on Band"},
+    {"ituZone", "New ITU Zone"},
+    {"ituZoneBand", "New ITU Zone on Band"},
+    {"grid", "New Grid"},
+    {"gridBand", "New Grid on Band"},
+    {"cq", "CQ in message"},
+};
+
+} // namespace
+
+const QStringList& Ft8ToolConfig::Alerts::categoryKeys()
+{
+    static const QStringList keys = [] {
+        QStringList k;
+        for (const AlertCategory& c : kAlertCategories) k.append(QString::fromLatin1(c.key));
+        return k;
+    }();
+    return keys;
+}
+
+QString Ft8ToolConfig::Alerts::categoryName(const QString& key)
+{
+    for (const AlertCategory& c : kAlertCategories)
+        if (key == QLatin1String(c.key)) return QObject::tr(c.name);
+    return key;
+}
+
+bool Ft8ToolConfig::Highlight::isFilterRule(const QString& key)
+{
+    static const QStringList keys = {
+        QStringLiteral("workedBand"), QStringLiteral("worked"), QStringLiteral("workedToday"), QStringLiteral("ignored"),
+        QStringLiteral("territory1"), QStringLiteral("territory2"), QStringLiteral("territory3"),
+        QStringLiteral("territory4"), QStringLiteral("whitelist")};
+    return keys.contains(key);
+}
+
+QString Ft8ToolConfig::Highlight::defaultColor(const QString& key)
+{
+    for (const Rule& r : scheme1())
+        if (r.key == key) return r.color;
+    return QString();
+}
+
+const QStringList& Ft8ToolConfig::Filters::continents()
+{
+    static const QStringList c = {QStringLiteral("EU"), QStringLiteral("NA"), QStringLiteral("SA"),
+                                  QStringLiteral("AS"), QStringLiteral("AF"), QStringLiteral("OC"),
+                                  QStringLiteral("AN")};
+    return c;
+}
+
 void Ft8ToolConfig::normalize()
 {
     station.myCall = station.myCall.trimmed().toUpper();
@@ -109,6 +292,59 @@ void Ft8ToolConfig::normalize()
     display.fontFamily = display.fontFamily.trimmed();
     display.fontPt = display.fontPt == 0 ? 0 : std::clamp(display.fontPt, 6, 48);
 
+    // The rule list: known ids only, each once, in the stored order; a rule the
+    // list lacks (a newer build's, or a damaged document) is appended at its
+    // "Default 1" setting.
+    {
+        QList<Rule> fixed;
+        QStringList seen;
+        for (Rule r : highlight.rules) {
+            if (!Highlight::ruleKeys().contains(r.key) || seen.contains(r.key)) continue;
+            seen.append(r.key);
+            r.color = colorOrEmpty(r.color);
+            if (r.color.isEmpty()) r.color = Highlight::defaultColor(r.key);
+            fixed.append(r);
+        }
+        // A missing Filters-menu rule goes to the front (they outrank decode
+        // highlighting, as in WSJT-X), just after the rule it follows in "Default 1" when
+        // the list has that one (a newer build's rule lands beside its kin); any other
+        // missing rule to the end.
+        int front = 0;
+        const QList<Rule> scheme = Highlight::scheme1();
+        for (int i = 0; i < scheme.size(); ++i) {
+            const Rule& r = scheme[i];
+            if (seen.contains(r.key)) continue;
+            if (Highlight::isFilterRule(r.key)) {
+                int at = -1;
+                if (i > 0 && Highlight::isFilterRule(scheme[i - 1].key))
+                    for (int j = 0; j < fixed.size(); ++j)
+                        if (fixed[j].key == scheme[i - 1].key) at = j + 1;
+                if (at < 0) at = front;
+                fixed.insert(at, r);
+                if (at <= front) ++front;
+            } else {
+                fixed.append(r);
+            }
+            seen.append(r.key);
+        }
+        highlight.rules = fixed;
+        highlight.lotwUrl = highlight.lotwUrl.trimmed();
+        if (highlight.lotwUrl.isEmpty()) highlight.lotwUrl = Highlight().lotwUrl;
+        highlight.lotwDays = std::clamp(highlight.lotwDays, 0, 9999);
+    }
+
+    {
+        Filters& f = filters;
+        f.hideList = cleanList(f.hideList);
+        f.showOnly = cleanList(f.showOnly);
+        f.alwaysPass = cleanList(f.alwaysPass);
+        f.ignoreList = cleanList(f.ignoreList);
+        QStringList continents;
+        for (const QString& c : Filters::continents())
+            if (f.hideContinents.contains(c.toUpper())) continents.append(c);
+        f.hideContinents = continents;
+    }
+
     // The working list: WSJT-X's isSane() rows only (a frequency, a region, a start before
     // the end), known modes, trimmed text, no repeated row.
     {
@@ -128,6 +364,21 @@ void Ft8ToolConfig::normalize()
     }
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
+
+    {
+        // Known categories only, once each, in priority order; wanted entries upper-cased.
+        QStringList categories;
+        for (const QString& key : Alerts::categoryKeys())
+            if (alerts.categories.contains(key)) categories.append(key);
+        alerts.categories = categories;
+        QStringList wanted;
+        for (const QString& e : alerts.wanted) {
+            const QString entry = e.trimmed().toUpper();
+            if (!entry.isEmpty() && !wanted.contains(entry) && wanted.size() < Alerts::kMaxWanted)
+                wanted.append(entry);
+        }
+        alerts.wanted = wanted;
+    }
 
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
@@ -170,6 +421,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     c.decoder.enableAp = boolOr(dc, "enableAp", c.decoder.enableAp);
     c.decoder.jt9Path = stringOr(dc, "jt9Path", c.decoder.jt9Path);
     c.decoder.hideAp = boolOr(dc, "hideAp", c.decoder.hideAp);
+    c.decoder.reduceFalseDecodes = boolOr(dc, "reduceFalseDecodes", c.decoder.reduceFalseDecodes);
     c.decoder.rxOffsetHz = intOr(dc, "rxOffsetHz", c.decoder.rxOffsetHz);
     c.decoder.rxGainDb = intOr(dc, "rxGainDb", c.decoder.rxGainDb);
     c.decoder.disableWaterfallClicks =
@@ -203,6 +455,41 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
     d.fontPt = intOr(dp, "fontPt", d.fontPt);
 
+    const QJsonObject hl = set.value(QStringLiteral("highlight")).toObject();
+    Highlight& h = c.highlight;
+    h.rules = rulesFromJson(hl.value(QStringLiteral("rules")).toArray(), h.rules);
+    h.byMode = boolOr(hl, "byMode", h.byMode);
+    h.includeWae = boolOr(hl, "includeWae", h.includeWae);
+    h.onlyFields = boolOr(hl, "onlyFields", h.onlyFields);
+    h.also73 = boolOr(hl, "also73", h.also73);
+    h.allFromStation = boolOr(hl, "allFromStation", h.allFromStation);
+    h.lotwUrl = stringOr(hl, "lotwUrl", h.lotwUrl);
+    h.lotwDays = intOr(hl, "lotwDays", h.lotwDays);
+
+    const QJsonObject fl = set.value(QStringLiteral("filters")).toObject();
+    Filters& f = c.filters;
+    f.hideListOn = boolOr(fl, "hideListOn", f.hideListOn);
+    f.hideList = stringListOr(fl, "hideList");
+    f.showOnlyOn = boolOr(fl, "showOnlyOn", f.showOnlyOn);
+    f.showOnly = stringListOr(fl, "showOnly");
+    f.alwaysPassOn = boolOr(fl, "alwaysPassOn", f.alwaysPassOn);
+    f.alwaysPass = stringListOr(fl, "alwaysPass");
+    f.callingOnly = boolOr(fl, "callingOnly", f.callingOnly);
+    f.twoDays = boolOr(fl, "twoDays", f.twoDays);
+    const QJsonArray terr = fl.value(QStringLiteral("territory")).toArray();
+    const QJsonArray hideTerr = fl.value(QStringLiteral("hideTerritory")).toArray();
+    for (int i = 0; i < 4; ++i) {
+        f.territory[size_t(i)] = terr.at(i).isString() ? terr.at(i).toString() : QString();
+        f.hideTerritory[size_t(i)] = hideTerr.at(i).isBool() && hideTerr.at(i).toBool();
+    }
+    f.hideWorkedBand = boolOr(fl, "hideWorkedBand", f.hideWorkedBand);
+    f.hideWorkedToday = boolOr(fl, "hideWorkedToday", f.hideWorkedToday);
+    f.hideIgnored = boolOr(fl, "hideIgnored", f.hideIgnored);
+    f.hideContinents = stringListOr(fl, "hideContinents");
+    f.ignoreList = stringListOr(fl, "ignoreList");
+    f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
+    f.bypass = boolOr(fl, "bypass", f.bypass);
+
     const QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
     if (fq.value(QStringLiteral("list")).isArray()) {   // absent: WSJT-X's list
         c.frequencies.list.clear();
@@ -232,6 +519,13 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     else if (splitMode == QLatin1String("disabled")) c.saving.allTxt = Saving::AllTxt::Disabled;
     c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
     c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
+
+    const QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
+    c.alerts.enabled = boolOr(al, "enabled", c.alerts.enabled);
+    for (const QJsonValue& v : al.value(QStringLiteral("categories")).toArray())
+        if (v.isString()) c.alerts.categories.append(v.toString());
+    for (const QJsonValue& v : al.value(QStringLiteral("wanted")).toArray())
+        if (v.isString()) c.alerts.wanted.append(v.toString());
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -290,6 +584,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dc.insert(QStringLiteral("enableAp"), c.decoder.enableAp);
     dc.insert(QStringLiteral("jt9Path"), c.decoder.jt9Path);
     dc.insert(QStringLiteral("hideAp"), c.decoder.hideAp);
+    dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
     dc.insert(QStringLiteral("rxGainDb"), c.decoder.rxGainDb);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
@@ -325,6 +620,44 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dp.insert(QStringLiteral("fontPt"), d.fontPt);
     set.insert(QStringLiteral("display"), dp);
 
+    const Highlight& h = c.highlight;
+    QJsonObject hl = set.value(QStringLiteral("highlight")).toObject();
+    hl.insert(QStringLiteral("rules"), rulesToJson(h.rules));
+    hl.insert(QStringLiteral("byMode"), h.byMode);
+    hl.insert(QStringLiteral("includeWae"), h.includeWae);
+    hl.insert(QStringLiteral("onlyFields"), h.onlyFields);
+    hl.insert(QStringLiteral("also73"), h.also73);
+    hl.insert(QStringLiteral("allFromStation"), h.allFromStation);
+    hl.insert(QStringLiteral("lotwUrl"), h.lotwUrl);
+    hl.insert(QStringLiteral("lotwDays"), h.lotwDays);
+    set.insert(QStringLiteral("highlight"), hl);
+
+    const Filters& f = c.filters;
+    QJsonObject fl = set.value(QStringLiteral("filters")).toObject();
+    fl.insert(QStringLiteral("hideListOn"), f.hideListOn);
+    fl.insert(QStringLiteral("hideList"), toJson(f.hideList));
+    fl.insert(QStringLiteral("showOnlyOn"), f.showOnlyOn);
+    fl.insert(QStringLiteral("showOnly"), toJson(f.showOnly));
+    fl.insert(QStringLiteral("alwaysPassOn"), f.alwaysPassOn);
+    fl.insert(QStringLiteral("alwaysPass"), toJson(f.alwaysPass));
+    fl.insert(QStringLiteral("callingOnly"), f.callingOnly);
+    fl.insert(QStringLiteral("twoDays"), f.twoDays);
+    QJsonArray terr, hideTerr;
+    for (size_t i = 0; i < 4; ++i) {
+        terr.append(f.territory[i]);
+        hideTerr.append(f.hideTerritory[i]);
+    }
+    fl.insert(QStringLiteral("territory"), terr);
+    fl.insert(QStringLiteral("hideTerritory"), hideTerr);
+    fl.insert(QStringLiteral("hideWorkedBand"), f.hideWorkedBand);
+    fl.insert(QStringLiteral("hideWorkedToday"), f.hideWorkedToday);
+    fl.insert(QStringLiteral("hideIgnored"), f.hideIgnored);
+    fl.insert(QStringLiteral("hideContinents"), toJson(f.hideContinents));
+    fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
+    fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
+    fl.insert(QStringLiteral("bypass"), f.bypass);
+    set.insert(QStringLiteral("filters"), fl);
+
     QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
     if (c.frequencies.list == Ft8FrequencyList::defaults()) {
         fq.remove(QStringLiteral("list"));   // stored only once edited
@@ -355,6 +688,12 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     sv.insert(QStringLiteral("saveDir"), c.saving.saveDir);
     sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
     set.insert(QStringLiteral("saving"), sv);
+
+    QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
+    al.insert(QStringLiteral("enabled"), c.alerts.enabled);
+    al.insert(QStringLiteral("categories"), QJsonArray::fromStringList(c.alerts.categories));
+    al.insert(QStringLiteral("wanted"), QJsonArray::fromStringList(c.alerts.wanted));
+    set.insert(QStringLiteral("alerts"), al);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

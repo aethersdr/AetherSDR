@@ -10,6 +10,7 @@
 #include <QTest>
 #include "models/BandSettings.h"
 #include "models/Ft8Decoder.h"
+#include "models/Ft8LotwUsers.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/RadioModel.h"
 
@@ -18,7 +19,10 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QThread>
 
 #include <cstdio>
@@ -83,6 +87,10 @@ int main(int argc, char** argv)
         c.station.myGrid = QStringLiteral("FN42");
         c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::Disabled;
         c.save();
+        // A fresh LoTW list, so that the window doesn't download one.
+        QFile lotw(Ft8LotwUsers::cachePath());
+        QDir().mkpath(QFileInfo(lotw.fileName()).absolutePath());
+        check(lotw.open(QIODevice::WriteOnly) && lotw.write("K1ABC,2026-01-01,00:00:00\n") > 0, "(LoTW list placed)");
     }
     DxccColorProvider dxcc;
     check(dxcc.loadCtyDat(QStringLiteral(AETHER_SOURCE_DIR "/resources/cty.dat")), "(cty.dat loads)");

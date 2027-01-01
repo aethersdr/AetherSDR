@@ -111,8 +111,8 @@ QString netSchedulerSheet()
             "QMenu { color: {{color.canon.inkSoft}}; background: {{color.canon.raised}};"
             " border: 1px solid {{color.canon.lineHi}}; }"
             "QMenu::item { padding: 4px 18px; }"
-            "QMenu::item:selected { color: {{color.canon.onAccent}};"
-            " background: {{color.canon.cyan}}; }"
+            "QMenu::item:selected { color: {{color.canon.keyOnInk|color.canon.onAccent}};"
+            " background: {{color.canon.tabOn|color.canon.cyan}}; }"
             "QMenu::item:disabled { color: {{color.control.unavailable}}; }"
             "QMenu::separator { height: 1px; margin: 4px 8px;"
             " background: {{color.canon.line}}; }");

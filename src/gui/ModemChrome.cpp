@@ -59,7 +59,7 @@ const Palette& palette(Look look)
         "{{color.canon.ink}}", "{{color.canon.control}}",
         {{"@radioFill@", "{{color.canon.control}}"}, {"@radioFillChecked@", "{{color.canon.nested}}"},
          {"@checkEdge@", "{{color.canon.lineHi}}"}, {"@checkFill@", "{{color.canon.control}}"},
-         {"@checkFillChecked@", "{{color.canon.cyan}}"}, {"@buttonText@", "{{color.canon.cyan}}"},
+         {"@checkFillChecked@", "{{color.canon.cyan}}"}, {"@buttonText@", "{{color.canon.keyInk|color.canon.cyan}}"},
          {"@buttonTop@", "{{color.canon.keyTop|color.canon.control}}"},
          {"@buttonBottom@", "{{color.canon.keyBottom|color.canon.control}}"},
          {"@buttonHoverEdge@", "{{color.canon.aqua}}"}, {"@disabledEdge@", "{{color.canon.line}}"},
