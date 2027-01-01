@@ -1,6 +1,10 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QWidget>
+
+#include <vector>
 
 class QTimer;
 
@@ -8,9 +12,11 @@ namespace AetherSDR {
 
 class AudioEngine;
 class ClientCompKnob;
+class ReverbView;
 
 // Floating editor for the client-side TX reverb.  Five 76×76 knobs in
-// a single row — Size, Decay, Damping, Pre-delay, Mix.  No preset
+// a single row — Size, Decay, Damping, Pre-delay, Mix — under a look into the
+// room they make.  No preset
 // picker (small room / hall / plate are a future iteration).
 // Geometry persists via AppSettings (`StripReverbPanelGeometry`).
 class StripReverbPanel : public QWidget {
@@ -39,6 +45,7 @@ protected:
     void hideEvent(QHideEvent* ev) override;
 
 private:
+    void refreshPicture();
     void saveGeometryToSettings();
     void restoreGeometryFromSettings();
 
@@ -48,7 +55,9 @@ private:
     ClientCompKnob* m_damping{nullptr};
     ClientCompKnob* m_preDly{nullptr};
     ClientCompKnob* m_mix{nullptr};
-    QWidget*        m_viz{nullptr};   // GridBox (defined in .cpp)
+    ReverbView*     m_view{nullptr};
+    std::vector<LightKnob*> m_lightKnobs;
+    QTimer*         m_stateTimer{nullptr};  // notices the stage's switch
     bool            m_restoring{false};
 };
 

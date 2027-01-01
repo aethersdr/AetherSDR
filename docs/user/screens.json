@@ -10,7 +10,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -85,7 +85,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -123,7 +123,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -355,6 +355,8 @@
     },
     {
       "id": "display-panel",
+      "radio": "demo",
+      "device_pixel_ratio": 2,
       "page": "panadapter-controls",
       "anchor_heading": "Display panel",
       "steps": [
@@ -387,8 +389,9 @@
           "_sleep": 0.8
         }
       ],
+      "capture_note": "Needs a new capture: the picture predates the 3D Tilt and 3D History sliders.",
       "caption": "The Display panel, opened from the Display button on the panadapter overlay menu.",
-      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colours and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and colour), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
+      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg and Link Rates off, FFT averaging, FPS, smoothing, de-comb, line and fill colors, floor and range), Waterfall (NB blanker, scrollback on at 20 minutes, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
     },
     {
       "id": "pan-band-panel",
@@ -689,6 +692,59 @@
       "alt": "Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom."
     },
     {
+      "id": "mini-pan-settings",
+      "page": "panadapter-controls",
+      "anchor_heading": "Mini-Pan settings",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 2,
+      "steps": [
+        {
+          "click_text": "▼",
+          "scope": "appletPanel",
+          "optional": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": true
+        },
+        {
+          "wait_visible": "MPAN"
+        },
+        {
+          "cmd": "invoke",
+          "target": "Open Mini-Pan settings",
+          "action": "click",
+          "_sleep": 1.0
+        },
+        {
+          "wait_visible": "miniPanSettingsDialog"
+        }
+      ],
+      "grab": {
+        "target": "miniPanSettingsDialog"
+      },
+      "cleanup": [
+        {
+          "close_windows": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": false,
+          "optional": true
+        },
+        {
+          "click_text": "▲",
+          "scope": "appletPanel",
+          "optional": true
+        }
+      ],
+      "caption": "Mini-Pan Settings, opened from the gear in the applet's title bar.",
+      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
+    },
+    {
       "id": "radio-vitals",
       "page": "meters",
       "anchor_heading": "Radio Vitals (MTR)",
@@ -978,7 +1034,7 @@
         }
       ],
       "caption": "The TCI Server applet with separate Line Out TX inclusion and PC Audio-off consent controls.",
-      "alt": "TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out with PC Audio off controls, a visible mutes radio outputs warning, port 50001, and a Disabled button."
+      "alt": "TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, a visible mutes radio outputs warning, port 50001, and a Disabled button."
     },
     {
       "id": "dax-applet",
@@ -3663,41 +3719,6 @@
       "alt": "Two VFO flags on 144.200 MHz. On the left, the diversity child slice D on the Loops antenna. To its right, the parent slice A on the 18XXX antenna has its audio tab open, with DIV and ESC lit green, a phase slider at 160° with a +180 button, a gain slider at 1.95, a polar display of the ESC phase and gain, and an ESC level meter."
     },
     {
-      "id": "rade-vfo-badge",
-      "page": "rade-digital-voice",
-      "anchor_heading": "Read sync and SNR",
-      "steps": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "RADE",
-          "_sleep": 6
-        }
-      ],
-      "grab": {
-        "target": "pan-visible",
-        "selector": "0"
-      },
-      "crop": {
-        "union": [
-          "VfoFlagShadow"
-        ],
-        "pad": 4
-      },
-      "cleanup": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "USB",
-          "_sleep": 2
-        }
-      ],
-      "caption": "A slice in RADE, before any RADE signal is decoded: the sync dot is hollow and the SNR reads ---.",
-      "alt": "VFO flag in RADE mode. A RADE label with a hollow sync dot sits left of the frequency 14.250.000, with --- below it in place of the SNR, a 1.5K filter width, and the mode tab reading DIGU."
-    },
-    {
       "id": "tnf-markers",
       "page": "tnf-tracking-notch-filters",
       "anchor_heading": "Creating a TNF",
@@ -4107,7 +4128,7 @@
       "cleanup": [
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         },
         {
@@ -4184,34 +4205,28 @@
       "alt": "Panadapter context menu: Add Spot at 14.288000 MHz..., Add TNF at 14.288000 MHz, Add Slice at 14.288000 MHz, Move capture away from DC, Center Lock Slice A, Waterfall Time Markers (submenu), Show Tune Guides, Extended Frequency Line, Extended Passband, Extended TNF and Pop out."
     },
     {
-      "id": "smeter-applet-menu",
+      "id": "smeter-settings",
       "page": "meters",
       "anchor_heading": "S-Meter applet (VU)",
+      "radio": "demo",
       "offscreen": true,
-      "settle": 1.0,
+      "settle": 3.0,
       "steps": [
         {
-          "cmd": "contextMenu",
-          "target": "SMeterWidget",
-          "_sleep": 1.5
+          "cmd": "invoke",
+          "target": "Open S-Meter settings",
+          "action": "click",
+          "_sleep": 1.0
         },
         {
-          "wait_visible": "QMenu"
+          "wait_visible": "sMeterSettingsDialog"
         }
       ],
       "grab": {
-        "target": "QMenu"
+        "target": "sMeterSettingsDialog"
       },
-      "cleanup": [
-        {
-          "cmd": "close",
-          "target": "QMenu",
-          "_allow_fail": true,
-          "_sleep": 0.5
-        }
-      ],
-      "caption": "The S-Meter applet's right-click menu.",
-      "alt": "S-Meter context menu with sections Face theme (Aether default ticked, Classic warm, Dark-room uplight, Graphite dark), TX Select (Power ticked, SWR, Level, Compression), RX Select (S-Meter ticked, S-Meter Peak), Peak Hold (Enabled), Decay speed (Fast, Medium ticked, Slow) and Reset Peak Hold."
+      "caption": "S-Meter Settings, with a preview under each choice.",
+      "alt": "S-Meter Settings window. Radio buttons, each over a small picture of the meter: Face theme (Aether default selected, Classic warm, Dark-room uplight, Graphite dark), Scales (Standard selected, Multi-scale, Multi-scale with all needles), RX Select (S-Meter selected, S-Meter Peak), TX Select (Power selected, SWR, Level, and Compression, ALC, Id and Vd, which are dimmed because the simulator doesn't report them), Peak Hold (Off selected, Enabled) and Decay speed (Fast, Medium selected, Slow), with a Reset Peak Hold button at the bottom right."
     },
     {
       "id": "menu-tools",
@@ -5302,7 +5317,7 @@
         },
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         }
       ],

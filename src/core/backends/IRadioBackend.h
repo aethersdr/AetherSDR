@@ -17,6 +17,7 @@
 
 #include <map>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <variant>
 
@@ -35,6 +36,7 @@
 #include "core/backends/AmpDelta.h"
 #include "core/backends/AudioControlRequest.h"
 #include "core/backends/DaxTxStream.h"
+#include "core/backends/TransmitDriveCeiling.h"
 #include "core/backends/GpsDelta.h"
 #include "core/backends/MemoryDelta.h"
 #include "core/backends/MeterDef.h"
@@ -46,6 +48,7 @@
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/CwTextRequest.h"
+#include "core/backends/CwxStatusDelta.h"
 #include "core/backends/RadioSetupRequest.h"
 #include "core/backends/TransmitServiceRequest.h"
 #include "core/backends/SpotRequest.h"
@@ -54,6 +57,7 @@
 #include "core/backends/ProfileRequest.h"
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
+#include "core/backends/WaveformSession.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -67,6 +71,9 @@
 #include "core/backends/TxAudioSource.h"
 
 namespace AetherSDR {
+
+class SpeakerFrameQueue;
+class DaxReceive;
 
 // Borrowed handle returned by autoRfGainControl(); see AutoRfGainControl.h.
 class IAutoRfGainControl;
@@ -140,8 +147,8 @@ struct MemoryRecallDetails {
 //     exception: FlexBackend::panStream() and SimBackend::panStream(), which
 //     RadioModel drives directly until #5262 M4 / #5554 §2.6. No new call site may
 //     join them, and every handler bound to them is generation-guarded per rule 5.
-//     Those backends' statusIngress() is not a worker: it lives on this thread
-//     and is the one way their wire lines reach the model (docs/agents/backends.md).
+//     FlexBackend::statusIngress() lives on this thread and is the only route
+//     from Flex wire status to the model (docs/agents/backends.md).
 //  4. SEAM PAYLOADS ARE DECLARED AND REGISTERED IN ONE PLACE. Every type crossing
 //     the seam (*Delta structs, MeterDef, LinkStats) has Q_DECLARE_METATYPE in
 //     its header AND qRegisterMetaType in RadioModel's constructor. Qt 6 queued
@@ -170,6 +177,22 @@ struct MemoryRecallDetails {
 // Owned by the model, borrowed by a backend. See backends/OfflineHealthSource.h.
 class IOfflineHealthSource;
 
+// Stable routing policy. Live counts, per-display write authority and
+// persistence remain separate from how a backend publishes its receivers.
+struct ReceiverTopology {
+    enum class Capacity { Backend, RadioReports };
+    enum class PanIds { Mapped, Published };
+    enum class SliceCreation { FirstDelta, Observation };
+    enum class Identity { ConnectedSerial, ChassisReport };
+    enum class Pacing { Local, Radio };
+
+    Capacity capacity{Capacity::Backend};
+    PanIds panIds{PanIds::Mapped};
+    SliceCreation sliceCreation{SliceCreation::FirstDelta};
+    Identity identity{Identity::ConnectedSerial};
+    Pacing pacing{Pacing::Local};
+};
+
 class IRadioBackend : public QObject {
     Q_OBJECT
 
@@ -191,6 +214,9 @@ public:
     virtual ReceiveDispatch requestTransmitControl(const TransmitControlRequest&,
                                                     TunePowerContext = TunePowerContext::Deferred)
     { return ReceiveDispatch::Unsupported; }
+    // Optional in-process per-channel receive plane, owned by this backend.
+    virtual DaxReceive* daxReceive() const { return nullptr; }
+
     // Requests selection of our audio stream, never a global source or PTT edit.
     // A dispatched command's acceptance does not confirm the observed TX bit.
     virtual ReceiveDispatch requestDaxTxOwnership(const DaxTxOwnershipRequest&,
@@ -321,6 +347,23 @@ public:
                                                const RadioControlCompletion& = {},
                                                const RadioControlFence& = {})
     { return ReceiveDispatch::Unsupported; }
+    // One step in the life of a waveform this client hosts. Gated by
+    // capabilities().waveformHost. Open's completion answers the registration;
+    // waveformSessionEvent reports everything after it, including Opened.
+    virtual ReceiveDispatch requestWaveformSession(const WaveformSessionRequest&,
+                                                   const RadioControlCompletion& = {},
+                                                   const RadioControlFence& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // Host audio for an open waveform, mono at WaveformSpec::kSampleRateHz: the
+    // decoded speech for the slice, or the modulated signal to transmit. Dropped
+    // when the waveform is not open, or for Transmit after a cancel.
+    virtual void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                                     const std::vector<float>& mono)
+    {
+        Q_UNUSED(name);
+        Q_UNUSED(path);
+        Q_UNUSED(mono);
+    }
     // One command toward the radio's NTP time source list. Gated by
     // capabilities().ntpSourceControl; ntpSourceChanged is the only confirmation.
     virtual ReceiveDispatch requestNtpSource(const NtpSourceRequest&,
@@ -379,12 +422,18 @@ public:
     // ---- identity & capability (feeds the protocol `welcome`, §4.1) ----
     virtual RadioCapabilities capabilities() const = 0;
 
-    // True when this backend delivers demodulated RX audio over the seam
-    // (audioFrameReady) rather than through a Flex PanadapterStream. The RX-audio
-    // wiring keys off this, never off a family name; answering wrong feeds the engine
-    // twice (#4490). Not "has no PanadapterStream": the sim has both and answers true
-    // because the seam is its real audio.
+    // The mixed speaker stream travels through audioFrameReady. Whether the
+    // radio requires a remote receive stream is a separate recording policy.
     virtual bool ownsRxAudio() const { return false; }
+
+    // The model has reconciled an allocation or restored status with this
+    // client's identity. Zero retires the selection, including queued samples.
+    virtual void selectReceiveAudioStream(quint32) {}
+
+    // A producer with its own clock can deliver to the bounded device queue
+    // independently of UI scheduling. True replaces model-relayed playback
+    // only. All backend signals still originate on the owner thread.
+    virtual bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue>) { return false; }
 
     // ---- connection lifecycle ----
     // Model-owned identity handoff for feature-document owners. A backend
@@ -419,7 +468,7 @@ public:
     virtual bool connectionClosing() const { return false; }
     virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
-    // A command transport can be selected before it has a session snapshot.
+    // A logical command plane can exist without a socket or live session.
     virtual bool hasCommandPlane() const { return false; }
     virtual bool acceptsClosedRegistration(quint64) const { return false; }
     virtual void setRadioReportedCapacity(int, int) {}
@@ -436,6 +485,11 @@ public:
 
     // Runs for every transport after the model accepts the handshake.
     virtual void onRadioSessionEstablished() {}
+
+    virtual ReceiverTopology receiverTopology() const { return {}; }
+    // Published displays with a local spectrum producer supply its numeric
+    // frame index. Radio-generated waterfalls have no such index.
+    virtual int publishedPanFrameIndex(const QString&) const { return -1; }
 
     // ---- intents DOWN: canonical core-profile verbs (grow per burndown) ----
     // The backend translates each to its vendor wire protocol.
@@ -812,6 +866,18 @@ public:
         Q_UNUSED(on);
     }
 
+    // Owner-thread routing only. These declarations confer no keying permission.
+    struct TxRoutingPolicy {
+        enum class StateSource { Backend, Interlock };
+        enum class TimeoutScope { All, LocalClient };
+        enum class DaxSelection { Unsupported, ClientStream };
+
+        StateSource stateSource{StateSource::Backend};
+        TimeoutScope timeoutScope{TimeoutScope::All};
+        DaxSelection daxSelection{DaxSelection::Unsupported};
+    };
+    virtual TxRoutingPolicy txRoutingPolicy() const { return {}; }
+
     // TX keying intent. The decision to allow keying is made ABOVE this seam by
     // the engine guard (RFC §6, single-holder lock + capability check); the
     // backend only translates an already-authorized intent to its mechanism
@@ -916,6 +982,12 @@ public:
     // Owner thread, like setTxPower(). Declaring
     // TransmitDriveControl::tunePowerAppliesLive promises it is implemented.
     virtual void setTunePower(int percent) { Q_UNUSED(percent); }
+
+    // A ceiling on every drive this backend writes, in watts at the radio's
+    // output (TransmitDriveCeiling.h). Owner thread. Declaring
+    // RadioCapabilities::transmitDriveCeiling promises it is honored on every
+    // drive path; the held percent comes back as TransmitDelta::driveCeiling*.
+    virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
 
     // The operator's CW pitch, in Hz (TransmitModel's range: 100..6000). A
     // host-demodulating backend needs it to place its passband: the marker sits on
@@ -1301,6 +1373,17 @@ public:
         QString localEndpoint;
     };
     virtual LinkStats linkStats() const { return {}; }
+    // Local receive management. The model supplies its complete owned display set.
+    // Range changes synchronously return the scale stamped on subsequent frames.
+    virtual void syncReceiveDisplays(const ReceiveDisplays&) {}
+    virtual SpectrumDecodeScale setReceiveRange(quint32, float, float, bool) { return {}; }
+    virtual void cancelReceiveRange(quint32) {}
+    virtual void setReceiveHeight(quint32, int) {}
+    virtual void setReceiveBufferBytes(int) {}
+    virtual void setReceiveConcealment(bool) {}
+    virtual std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const { return {}; }
+    virtual void resetReceiveOrphans() {}
+
     // Separate display/meter transport snapshots do not confirm a TCP ping.
     virtual std::optional<ReceiveTelemetry> receiveTelemetry() const { return {}; }
     // Revoke buffered and detached receive payloads before model/session teardown.
@@ -1534,6 +1617,14 @@ signals:
     // PRE-mute, PRE-gain and PRE-balance, like Flex DAX: muting a slice must not stop
     // a decoder on it. Flex does not emit this; its DAX channels are per-slice.
     void sliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+
+    // A hosted waveform (requestWaveformSession): its lifecycle and TX state,
+    // its received passband, and its transmit clock. A tick asks for `samples`
+    // of modulated audio; `synthesized` means the host is clocking out a tail
+    // after the radio stopped asking.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this
@@ -1619,6 +1710,9 @@ signals:
     // waterfall-status plane; RadioModel drives the pan's waterfall model state.
     void panWaterfallLineDurationChanged(const QString& panId, int ms);
 
+    // Radio-resident CW text keyer status (Flex CWX status, Icom 1A 02 memory keyer readback).
+    void cwxStatusObserved(const AetherSDR::CwxStatusDelta& delta);
+
     // Vendor-specific status data that is NOT part of the core profile — the
     // namespaced *extension* channel (aetherd RFC §5.5). A client that doesn't
     // understand `ns` ignores it; `kind` names the event within the namespace
@@ -1637,6 +1731,7 @@ signals:
     // two-argument connection. One emission owns spectrum + paced history.
     void spectrumFrameReady(int panId, const QByteArray& frame,
                             const AetherSDR::SpectrumCoverage& coverage = AetherSDR::SpectrumCoverage());
+    void receiveBufferChanged();
     void receiveSpectrumReady(const AetherSDR::ReceiveSpectrumFrame& frame);
     void receiveWaterfallReady(const AetherSDR::ReceiveWaterfallRow& row);
     void receiveMetersReady(const AetherSDR::ReceiveMeterBatch& batch);

@@ -643,6 +643,17 @@ int main(int argc, char** argv)
     };
     const QVector<float> physical(256, -104.0f);
     const DbmRangeTransition::Range original{-165, -35};
+    {
+        SpectrumWidget trace;
+        trace.setNoiseFloorEnable(false);
+        trace.advanceDbmRangeWireEpoch();
+        SpectrumOffscreenTestAccess::release(trace, original, {-120, -20}, 2);
+        check(SpectrumOffscreenTestAccess::releasePending(trace), "a released drag awaits its echo");
+        trace.advanceDbmRangeWireEpoch();
+        trace.setDbmRange(original.minDbm, original.maxDbm);
+        check(!SpectrumOffscreenTestAccess::releasePending(trace) && near(trace.refLevel(), original.maxDbm),
+              "a rewired pane accepts its initial levels without waiting for the previous edit");
+    }
     for (const DbmRangeTransition::Range target : {
              DbmRangeTransition::Range{-127.5f, 2.5f}, {-180, -50}, {-170, -90}}) {
         SpectrumWidget trace;

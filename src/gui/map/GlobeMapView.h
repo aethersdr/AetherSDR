@@ -67,6 +67,8 @@ public:
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);
     void setCityLightsWarmth(int percent);
+    void setForecastHeat(const QImage& image, const QRectF& bounds);
+    void setForecastRoute(const PathForecastRoute& route);
     void setRadarSites(const QVector<RadarSite>& sites, bool visible);
     void setDetailedAttributionVisible(bool visible);
     void setWeatherRadarVisible(bool visible);
@@ -90,6 +92,9 @@ public:
 signals:
     void imageOverlayViewChanged();
     void markerClicked(const GlobeMapView::Marker& marker);
+    // As in MapView. Clicks beside the globe do not count.
+    void mapClicked(double lat, double lon);
+    void mapDoubleClicked();
     void rendererUnavailable(const QString& reason);
     void weatherRadarProvidersChanged(int providers);
     void weatherRadarFrameLoaded(const QDateTime& frameTime);
@@ -163,6 +168,10 @@ private:
     void cancelTileRequests();
     void cleanupOpenGlResources();
     void drawCityLights(const QMatrix4x4& matrix);
+    void drawForecastHeat(const QMatrix4x4& matrix);
+    // Blends a texture over the whole near hemisphere with a bound program.
+    void drawSurfaceOverlay(QOpenGLShaderProgram& program, QOpenGLTexture& texture);
+    void paintForecastRoute(QPainter& painter);
     void drawRadarCoverage(const QMatrix4x4& matrix);
     void updateMapAttribution();
     void reportRendererUnavailable(const QString& reason,
@@ -214,6 +223,12 @@ private:
     float m_cityLightsOpacity{CityLightsShading::kDefaultBrightness / 100.0F};
     float m_cityLightsGamma{float(CityLightsShading::faintLightsGamma(CityLightsShading::kDefaultFaintLights))};
     float m_cityLightsWarmth{CityLightsShading::kDefaultWarmth / 100.0F};
+    QImage m_forecastHeat;
+    QRectF m_forecastHeatBounds;
+    std::unique_ptr<QOpenGLTexture> m_forecastHeatTexture;
+    std::unique_ptr<QOpenGLShaderProgram> m_forecastHeatProgram;
+    bool m_forecastHeatDirty{false};
+    PathForecastRoute m_forecastRoute;
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     std::unique_ptr<QOpenGLShaderProgram> m_radarProgram;
     std::unique_ptr<QOpenGLShaderProgram> m_radarCoverageProgram;

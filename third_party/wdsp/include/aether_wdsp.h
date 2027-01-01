@@ -50,6 +50,10 @@ int CloseChannel(int channel);
 // which is what makes it safe to tear down or reconfigure behind it; dmode 0
 // returns immediately. Returns the prior state, so callers can restore it.
 int SetChannelState(int channel, int state, int dmode);
+// Turn-on ramp length in seconds (channel.c). Takes csEXCH and rebuilds the
+// ramp tables (allocates); a ramp in progress is rescaled to the new length,
+// so set it while the channel is stopped. Refuses a time outside 0..10 s.
+int SetChannelTSlewUp(int channel, double time);
 // Local patch: synchronously discard TX rings/filter history and leave stopped.
 // Caller excludes exchange/control calls. Returns 0 for RX or a pending fade/flush.
 // Retains FFTW plans; flush_iobuffs refreshes its output semaphore.
@@ -413,6 +417,9 @@ void SetTXACFCOMPprofile(int channel, int nfreqs, double* F, double* G, double* 
 void SetTXACFCOMPPrecomp(int channel, double precomp);
 void SetTXACFCOMPPeqRun(int channel, int run);
 void SetTXACFCOMPPrePeq(int channel, double prepeq);
+// The CFC gain reduction at 1025 points from 0 Hz to Nyquist; *ready is 0
+// until a new analysis frame has been computed. Test seam only.
+void GetTXACFCOMPDisplayCompression(int channel, double* comp_values, int* ready);
 void SetTXACompressorRun(int channel, int run);
 void SetTXACompressorGain(int channel, double gain);
 // Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,

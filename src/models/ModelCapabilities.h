@@ -9,7 +9,7 @@ namespace AetherSDR {
 // RadioPlatform enum (Principle I — FlexLib is the protocol/model
 // authority).  The extended firmware DSP filters (NRL/NRS/RNN/NRF) are a
 // BigBend + DragonFire capability; the earlier Microburst/DeepEddy
-// 6000-series platforms don't expose them, which is why the UI hides
+// 6000-series platforms don't expose them, which is why the UI dims
 // those toggles there. (#2177)
 enum class RadioPlatform {
     Unknown,     // model not yet reported, or not in the table
@@ -58,7 +58,7 @@ struct ModelCapabilities {
     // Extended firmware DSP filters (NRL / NRS / RNN / NRF) exist on the
     // BigBend and DragonFire platforms.  Unknown (pre-discovery) and the
     // Microburst/DeepEddy 6000-series resolve to false so the toggles stay
-    // hidden rather than showing controls the firmware would no-op. (#2177)
+    // dimmed rather than sending commands the firmware would no-op. (#2177)
     bool hasExtendedDsp() const {
         return platform == RadioPlatform::BigBend
             || platform == RadioPlatform::DragonFire;

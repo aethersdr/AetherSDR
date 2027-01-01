@@ -69,6 +69,7 @@ void PanadapterModel::setOwnerHandle(quint32 handle)
         cancelIqBinding();
         ++m_controlRevision;
         ++m_ownershipRevision;
+        m_fftYPixels = -1;
         m_reportedCenterHz.reset();
         m_reportedBandwidthHz.reset();
         m_reportedRfGain.reset();
@@ -226,6 +227,7 @@ void PanadapterModel::recordGeometryObservation(double centerMhz, double bandwid
 
 void PanadapterModel::resetCenterKnownForReconnect()
 {
+    m_fftYPixels = -1;
     m_lifecyclePublished = false;
     cancelIqBinding();
     ++m_controlRevision;

@@ -98,6 +98,34 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window.renderedValue, 17, 500);
     }
 
+    // #7286: presenting to a hidden window blocked the GUI thread for over a second a frame.
+    void minimizedWindowIsNotDrawnUntilItIsBack()
+    {
+        UpdateWindow window;
+        WindowRepaintScheduler::watch(&window);   // any window, with or without a pan
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTest::qWait(50);
+
+        window.showMinimized();
+        QVERIFY(window.isMinimized());
+        const int before = window.deliveries;
+        for (window.value = 1; window.value < 10; ++window.value) {
+            window.update();
+            QTest::qWait(20);
+        }
+        QCOMPARE(window.deliveries, before);
+
+        window.showNormal();   // no further update(): the held one must come
+        QTRY_COMPARE_WITH_TIMEOUT(window.renderedValue, 10, 500);
+        const int shown = window.deliveries;
+        window.value = 11;
+        window.update();
+        QTRY_COMPARE_WITH_TIMEOUT(window.renderedValue, 11, 500);
+        QVERIFY(window.deliveries > shown);
+        QVERIFY(WindowRepaintScheduler::ensureFor(&window)->isEnabled());   // a pan still adds its pacing
+    }
+
     void processToggleAppliesToWindowsCreatedLater()
     {
         UpdateWindow first;

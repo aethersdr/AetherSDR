@@ -47,6 +47,10 @@ public:
             update();
         });
 
+        m_staleTimer.setSingleShot(true);
+        m_staleTimer.setInterval(kStaleLevelMs);
+        connect(&m_staleTimer, &QTimer::timeout, this, [this]() { setLevel(0.0f); });
+
         // Live re-theme: repaint when the user switches themes so the
         // background / level / accent tokens resolve to their new values.
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
@@ -90,9 +94,18 @@ public:
     // interpolates the displayed bar toward this target with the
     // shared MeterSmoother ballistics, so high-rate setLevel() calls
     // from the audio thread don't twitch the bar.
+    //
+    // The feeds report only while audio arrives: when an over ends or a client
+    // leaves there is no last zero (#8334). A level not renewed within
+    // kStaleLevelMs therefore falls to empty.
     void setLevel(float l) {
         if (!std::isfinite(l)) { l = 0.0f; }
         l = std::clamp(l, 0.0f, 1.0f);
+        if (l > 0.0f) {
+            m_staleTimer.start();
+        } else {
+            m_staleTimer.stop();
+        }
         m_smooth.setTarget(l);
         if (!m_smooth.needsAnimation()) {
             if (m_animTimer.isActive()) m_animTimer.stop();
@@ -276,11 +289,16 @@ private:
                                     dragValueText());
     }
 
+    // The slowest feed is DAX: one report per ten audio blocks, about 430 ms
+    // apart at PipeWire's usual largest quantum (2048 at 48 kHz).
+    static constexpr int kStaleLevelMs = 1000;
+
     float         m_gain{0.5f};
     bool          m_logarithmicLevel{false};
     MeterSmoother m_smooth;
     QTimer        m_animTimer;
     QElapsedTimer m_animElapsed;
+    QTimer        m_staleTimer;
     DragValueFormatter m_dragValueFormatter;
     DragValuePopup* m_dragValuePopup{nullptr};
     bool          m_dragValuePopupEnabled{true};

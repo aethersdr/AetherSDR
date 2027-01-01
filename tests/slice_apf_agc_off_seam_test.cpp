@@ -104,8 +104,6 @@ void testFlexWireTextUnchanged()
     backend.setSliceCommandSinkForTest([&sent](const QString& cmd) { sent << cmd; });
     QObject::connect(&s, &SliceModel::receiveDspRequested, &s,
                      [&](const SliceDspRequest& request) { backend.requestSliceDsp(3, request); });
-    QObject::connect(&s, &SliceModel::commandReady, &s,
-                     [&sent](const QString& cmd) { sent << cmd; });
     s.setApf(true);
     s.setApfLevel(42);
     s.setApf(false);

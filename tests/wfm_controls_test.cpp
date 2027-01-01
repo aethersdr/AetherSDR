@@ -173,12 +173,10 @@ private slots:
         QSignalSpy requested(&slice, &SliceModel::wfmDeemphasisRequested);
         QSignalSpy adopted(&slice, &SliceModel::wfmDeemphasisChanged);
         QSignalSpy status(&slice, &SliceModel::wfmStereoStatusChanged);
-        QSignalSpy wire(&slice, &SliceModel::commandReady);
         slice.setWfmDeemphasis(50);
         QCOMPARE(requested.count(), 1);
         QCOMPARE(slice.wfmDeemphasisUs(), 0);
         QVERIFY(adopted.isEmpty());
-        QVERIFY(wire.isEmpty());
         for (int invalid : {-1, 0, 51, 100}) { slice.setWfmDeemphasis(invalid); }
         QCOMPARE(requested.count(), 1);
         slice.applyChanges(initialWfm());

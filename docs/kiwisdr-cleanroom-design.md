@@ -808,8 +808,8 @@ packet remains whole until the audio timer processes it through its dedicated
 Kiwi NR2 path and appends it to that source's post-DSP FIFO. This keeps NR2
 adaptive state and output resampler state from interleaving Flex and Kiwi
 cadences, and from interleaving different Kiwi endpoints. The final speaker
-drain sample-mixes the post-DSP Flex FIFO, every post-DSP Kiwi FIFO, and
-decoded RADE speech so other slices remain audible without pushing Flex-only
+drain sample-mixes the post-DSP Flex FIFO and every post-DSP Kiwi FIFO,
+so other slices remain audible without pushing Flex-only
 or zero-muted radio frames through Kiwi's NR2 state.
 If the Kiwi FIFO runs dry, the client re-enters the Kiwi prebuffer state before
 playing more Kiwi audio. Enabling or disabling Kiwi Audio clears the current

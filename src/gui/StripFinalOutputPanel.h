@@ -13,11 +13,13 @@ namespace AetherSDR {
 
 class AudioEngine;
 class ClientCompKnob;
+class OutputView;
 
 // "Final Output Stage", the last strip tile (after PUDU / Reverb): a level meter
 // tapped post-final-limiter in AudioEngine (after every stage and PC mic gain,
 // i.e. what the radio receives), Enable + Ceiling for the ClientFinalLimiter
-// brickwall, and a LIMIT indicator lit while clamping.
+// brickwall, a LIMIT indicator lit while clamping, and an OutputView of the peaks
+// passing under the ceiling.
 class StripFinalOutputPanel : public QWidget {
     Q_OBJECT
 
@@ -35,7 +37,13 @@ public:
     // no polling.  `active` true == chip flashes; false == idle styling.
     void setQuindarActive(bool active);
 
+protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+
 private:
+    void updateMeterTimer();
+    void showEnabled(bool on);
     void applyEnable(bool on);
     void applyCeiling(float db);
     void applyTrim(float db);
@@ -57,7 +65,8 @@ private:
     bool            m_quinActive{false};  // signal-driven flash state
     ClientCompKnob* m_trim{nullptr};
     ClientCompKnob* m_lookahead{nullptr};
-    QWidget*        m_meter{nullptr};
+    QWidget*        m_meter{nullptr};      // the ceiling, on the output level
+    OutputView*     m_view{nullptr};
     QLabel*         m_pkValue{nullptr};
     QLabel*         m_rmsValue{nullptr};
     QLabel*         m_grValue{nullptr};
@@ -72,19 +81,19 @@ private:
     // Project-canonical MeterSmoother ballistics — 30 ms attack /
     // 180 ms release at 120 Hz polling.  Targets normalised to [0, 1]
     // via dbToRatio(); m_*Db members hold the post-smoother dB values
-    // for label readouts and HorizMeter rendering.
-    MeterSmoother m_inPeakSmooth;
+    // for label readouts and the meter.
     MeterSmoother m_outPeakSmooth;
     MeterSmoother m_outRmsSmooth;
     MeterSmoother m_grSmooth;        // GR is positive-going; target = -gr/30 clamped to [0, 1]
-    float    m_inPeakDb{-120.0f};
     float    m_outPeakDb{-120.0f};
     float    m_outRmsDb{-120.0f};
     float    m_grDb{0.0f};
     bool     m_active{false};
     quint64  m_lastClipCount{0};
     qint64   m_ovrLatchUntilMs{0};
-    bool     m_limitFlashOn{false};   // toggled each tick while active
+    bool     m_ovrLit{false};
+    bool     m_limitLit{false};
+    int      m_activityTier{0};
 
     // Throttle the numeric PK / RMS / GR / CRST text labels to the
     // project-canonical 10 Hz readout cadence (kMeterReadoutUpdateMs

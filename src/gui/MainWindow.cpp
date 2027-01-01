@@ -9,12 +9,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/CquamModel.h"
+#include "models/OnAirMonitor.h"
+#include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
 
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
+#include "StatusBarDateTimeWidget.h"
 #include "StatusBarLayout.h"
 #include "AgentControlBadge.h"
 #include "MixerControlAvailability.h"
@@ -22,6 +29,7 @@
 
 #include "models/Ctr2ProxyModel.h"
 #include "models/CwDecodeSettings.h"
+#include "core/TxVoiceModeGate.h"
 #include "core/TxOffDelaySettings.h"
 #include "RttyDecodeSettings.h"
 #include "DisplaySettings.h"
@@ -37,6 +45,8 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "CanonStatusBar.h"
+#include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
@@ -53,7 +63,6 @@
 #include "PanadapterStack.h"
 #include "PanSliceTitle.h"
 #include "gui/MiniPanApplet.h"
-#include "gui/MiniPanScope.h"
 #include "gui/MiniPanReslice.h"
 #include "PanLayoutDialog.h"
 #include "PanLayoutShrinkPolicy.h"
@@ -104,6 +113,8 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "AetherialAudioStrip.h"
 #include "StripFinalOutputPanel.h"
 #include "ClientChainApplet.h"
@@ -145,6 +156,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -277,10 +289,6 @@
 #include "core/AutomationServer.h"
 #include "core/SpotCommandPolicy.h"
 #include "core/SpotModeResolver.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#include "RadeApplet.h"
-#endif
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/IRadioBackend.h"   // seam: SimBackend::audioFrameReady wiring
 #include "core/backends/hl2/Hl2Backend.h"  // dynamic_cast for WDSP setup progress
@@ -331,9 +339,6 @@ constexpr int kPanadapterSliceCapacityStatusMs = 4000;
 // shared between the constructor timer setup here and MainWindow_SwrSweep.cpp.
 constexpr const char* kSuppressAudioDeviceNotificationsKey =
     "SuppressAudioDeviceNotifications";
-// statusBarCompactLabelStyle()/applyStatusBarCompactLabelStyle() live in
-// MainWindowHelpers, shared with MainWindow_Session.cpp's firmware verdict.
-
 int statusBarCompactTextWidth(const QStringList& samples, int horizontalPadding)
 {
     QFont font = QApplication::font();
@@ -923,25 +928,11 @@ void MainWindow::endWanReconnect(const QString& reason)
 // The mute holds while ANY owner wants it: the QSO recorder, the PUDU monitor
 // and a voice keyer preview are independent and can overlap, and the one that
 // finishes first must not unmute under the others.
-//
-// Flex mutes by dropping PanadapterStream::pcmFrameReady; a seam backend has no
-// such connection, so m_rxMutedForPlayback is what its relay consults. The
-// reconnect is skipped for a backend that supplies its own seam audio (the
-// demo, RFC #4288 Route A): it never had this connection, and Qt permits
-// duplicates, so re-adding it would stack another copy of the feed
-// wirePanStreamRxAudioSinks() deliberately skips.
 void MainWindow::setRxPlaybackMute(const QString& owner, bool mute)
 {
     const RxPlaybackMuteOwners::Edge edge = m_rxPlaybackMuters.set(owner, mute);
-    if (edge == RxPlaybackMuteOwners::Edge::None)
-        return;
-    m_rxMutedForPlayback = m_rxPlaybackMuters.muted();
-    if (edge == RxPlaybackMuteOwners::Edge::Mute) {
-        disconnect(m_radioModel.panStream(), &PanadapterStream::pcmFrameReady,
-                   m_audio, &AudioEngine::feedPcmFrame);
-    } else if (!backendFeedsEngineDirectly()) {
-        connect(m_radioModel.panStream(), &PanadapterStream::pcmFrameReady,
-                m_audio, &AudioEngine::feedPcmFrame, Qt::UniqueConnection);
+    if (edge != RxPlaybackMuteOwners::Edge::None && m_audio) {
+        m_audio->setSpeakerPlaybackMuted(m_rxPlaybackMuters.muted());
     }
 }
 
@@ -1121,9 +1112,10 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet
-    // rail / titlebar that the operator can directly retheme.  Declare its
-    // container here — statusBar() lazy-creates the QStatusBar on first
-    // call, so this is also the construction point.
+    // rail / titlebar that the operator can directly retheme.  Install the
+    // Canon Light painted status bar before statusBar() lazy-creates a plain one.
+    m_canonStatusBar = new CanonStatusBar(this);
+    setStatusBar(m_canonStatusBar);
     theme::setContainer(statusBar(), QStringLiteral("statusbar"));
 
     setWindowTitle(QString("AetherSDR v%1").arg(QCoreApplication::applicationVersion()));
@@ -1275,15 +1267,8 @@ MainWindow::MainWindow(QWidget* parent)
         setRxPlaybackMute(QStringLiteral("qso-recorder"), mute);
     });
 
-    // A backend that demodulates in-process (HL2, the sim) feeds the recorder
-    // over the seam and never uses `remote_audio_rx`, so the PC Audio guard
-    // below must not apply to it. Read live rather than cached — the sim in
-    // particular does NOT lock PC Audio on (it neither host-modulates nor
-    // transmits), so this is load-bearing, not belt-and-braces. See
-    // QsoRecordStartPolicy.h.
-    m_qsoRecorder->setBackendOwnsRxAudioProvider([this]() {
-        auto* backend = m_radioModel.backend();
-        return backend && backend->ownsRxAudio();
+    m_qsoRecorder->setCanRecordWithoutPcAudioProvider([this]() {
+        return m_radioModel.canRecordWithoutPcAudio();
     });
     // Radio-Side recording needs a radio-side recorder to reach; where there is
     // none, this recorder records instead (recordsOnClient(),
@@ -1380,6 +1365,8 @@ MainWindow::MainWindow(QWidget* parent)
         return QString();
     });
     m_radioModel.transmitModel().setTxOffDelayMs(TxOffDelaySettings::delayMs());
+    m_radioModel.transmitModel().setVoiceTailGetter(
+        [this] { return m_audio ? m_audio->txVoiceTailMs() : 0; });
     // QUIN chip flash via signal hop — see TransmitModel::quindarActiveChanged.
     // Strip is created lazily; the lambda checks for existence each fire so
     // we don't need to re-connect when the strip pops up.
@@ -1437,7 +1424,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_audio->setCwKeyDown(down);   // keys audible + recorder sidetone
     });
     // Monitor owns a dedicated QAudioSink in pull mode — no
-    // feedDecodedSpeech routing, no timer pacing.  Keeps playback
+    // RX-buffer routing, no timer pacing.  Keeps playback
     // glitch-free on macOS/Windows where QTimer jitter was starving
     // the shared RX sink.
     // Live RX leaves the sink while the monitor is recording or playing, so the
@@ -1460,6 +1447,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     buildMenuBar();
     buildUI();
+    wireTxLinearity();
     loadCenterLockSettings();
     loadViewLockSettings();
     registerShortcutActions();
@@ -1578,22 +1566,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Display overlay connections are now per-pan in wirePanadapter().
 
-    // ── Panadapter stream → audio engine ──────────────────────────────────
-    // All VITA-49 traffic arrives on the single client udpport socket owned by
-    // PanadapterStream, which strips IF-Data headers and emits pcmFrameReady().
-    // The QAudioSink feed is wired in one helper so a Flex-backend swap can
-    // rebind it (the stream is destroyed/rebuilt on a family change;
-    // pcmFrameReady carries Flex RX audio itself, so a missed rebind is
-    // silence rather than a degraded feature).
-    wirePanStreamRxAudioSinks();
-    // The taps that listen alongside the speaker — QSO recorder RX, CW and RTTY
-    // — ride RadioModel's normalized bus instead, so they are wired ONCE here
-    // and are never part of the rebind. RadioModel outlives the swap.
+    // The model's demodulator bus outlives backend swaps. Only the
+    // backend-specific bindings need to be re-established.
     wireRxDemodAudioSinks();
-    // Wire the backend-owned seam signals (RX audio + spectrum, used by the sim
-    // backend; Flex never emits them). Re-run on backendRebuilt(), the same
-    // signal that rebinds the PanadapterStream sinks: a backend swap (RFC #4288)
-    // needs both rewirings, so they share one signal.
     wireBackendSeam(m_radioModel.backend());
     connect(&m_radioModel, &RadioModel::backendRebuilt, this,
             [this] {
@@ -1922,14 +1897,6 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_appletPanel->rxApplet(), &RxApplet::muteAllToggled,
             this, &MainWindow::onMuteAllSlicesToggle);
 
-#ifdef HAVE_RADE
-    connect(m_appletPanel->rxApplet(), &RxApplet::radeActivated,
-            this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
-
     connect(m_appletPanel->rxApplet(), &RxApplet::wfmActivated,
             this, [this](bool on, int sliceId) {
         if (on) activateWFM(sliceId);
@@ -2144,6 +2111,13 @@ MainWindow::MainWindow(QWidget* parent)
     // anything else → Antenna Genius applet. On device lost, hide both.
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
+
+    // The View menu's Blink Status Indicator governs this light too.
+    ContainerStatusLight* const agLight = m_appletPanel->agStatusLight();
+    agLight->setBlinkEnabled(AppSettings::instance()
+        .value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged,
+            agLight, &ContainerStatusLight::setBlinkEnabled);
 
     // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
     QPushButton* const agSettings = m_appletPanel->agSettingsButton();
@@ -2453,74 +2427,26 @@ MainWindow::MainWindow(QWidget* parent)
         m_gpsStatusLabel->setToolTip(tooltip);
     };
 
-    // Frequency reference label from oscillator status (#478)
-    // Show radio oscillator state immediately; GPS status only adds details.
-    connect(&m_radioModel, &RadioModel::oscillatorChanged, this,
-            [this, updateFrequencyReferenceLabel] {
+    // GPSDO presence can arrive on either signal. Re-evaluate clock
+    // eligibility on lock loss even when no more GPS reports follow.
+    const auto updateGpsStatus = [this, normalizeOscillatorValue, updateFrequencyReferenceLabel] {
         updateFrequencyReferenceLabel();
-        // Optional GPSDO presence arrives after the connection capability
-        // event, so re-evaluate the unit-level GPS gate on live oscillator
-        // status rather than leaving the initial hidden state latched.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-    });
-    updateFrequencyReferenceLabel();
-
-    connect(&m_radioModel, &RadioModel::gpsStatusChanged,
-            this, [this, normalizeOscillatorValue, updateFrequencyReferenceLabel](
-                         const QString& /*status*/, int /*tracked*/, int /*visible*/,
-                         const QString& /*grid*/, const QString& /*alt*/,
-                         const QString& /*lat*/, const QString& /*lon*/,
-                         const QString& utcTime) {
-        updateFrequencyReferenceLabel();
-        // Some firmware establishes presence through the GPS status object
-        // rather than an oscillator flag.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-
-        // A locked frequency reference can persist without a valid GPS fix.
-        // Use independently usable GPS time or fall back to the computer clock.
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        applyCapabilitiesToUi(m_radioModel.isConnected(), caps);
+
         const bool usablePositionTime = caps.hasGpsLocation
             && !caps.hasGpsFrequencyReference
             && m_radioModel.gpsPositionValid();
-        if (!utcTime.isEmpty()
-            && m_radioModel.gpsTimeValid()
-            && (usablePositionTime
-                || (normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
-                    && m_radioModel.oscLocked()))) {
-            m_gpsTimeLabel->setText(utcTime);
-            m_useSystemClock = false;
-        } else {
-            m_useSystemClock = true;
-        }
-    });
+        const bool lockedGpsdo = normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
+            && m_radioModel.oscLocked();
+        const bool eligible = m_radioModel.gpsTimeValid() && (usablePositionTime || lockedGpsdo);
+        m_statusClock->setGpsTime(m_radioModel.gpsDate(), m_radioModel.gpsTime(), eligible);
+    };
+    connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
 
-    // System clock fallback when no GPS is installed
-    auto* clockTimer = new QTimer(this);
-    connect(clockTimer, &QTimer::timeout, this, [this] {
-        auto utc = QDateTime::currentDateTimeUtc();
-        // Show the (UTC) date in the operator's regional field order rather than
-        // a fixed ISO yyyy-MM-dd (#3511). Force a 4-digit year: the locale's
-        // short format is often 2-digit (e.g. 6/21/26), which loses precision
-        // and is easy to misread.
-        const QLocale loc = QLocale::system();
-        QString dateFmt = loc.dateFormat(QLocale::ShortFormat);
-        if (!dateFmt.contains(QLatin1String("yyyy")))
-            dateFmt.replace(QLatin1String("yy"), QLatin1String("yyyy"));
-        QDate displayDate = utc.date();
-        if (!m_useSystemClock) {
-            const QDate radioDate = QDate::fromString(m_radioModel.gpsDate(), Qt::ISODate);
-            if (radioDate.isValid()) {
-                displayDate = radioDate;
-            }
-        }
-        m_gpsDateLabel->setText(loc.toString(displayDate, dateFmt));
-        if (m_useSystemClock) {
-            m_gpsTimeLabel->setText(utc.toString("HH:mm:ssZ"));
-        }
-    });
-    clockTimer->start(1000);
+    wireSatellitePosition();
+    updateFrequencyReferenceLabel();
 
     // Start discovery — show amber indicator while waiting for connection
     if (m_titleBar) m_titleBar->setDiscovering(true);
@@ -2721,13 +2647,21 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
+    m_radioModel.transmitModel().setVoiceTailGetter({});
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif
     ShutdownTrace destructorTrace("main_window.destructor_body");
     qApp->removeEventFilter(this);
+    // Before the path forecast model it uses, which is an older child.
+    delete m_pskReporterMapDialog.data();
 
     // The Runtime Monitor reads m_memoryHistory, m_cpuHistory and
     // m_uiTickLagMeter, which are unique_ptr members and so are gone before
@@ -2780,10 +2714,14 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_onAirMonitor.reset();
+    m_txLinearity.reset();
     m_cquam->deactivate();
-#ifdef HAVE_RADE
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2) {
+        m_radeV2->teardown();
+        m_radeV2.reset();  // before the RadioModel it refers to
+    }
 #endif
     // Network diagnostics polls AudioEngine once per second. Destroy the
     // modeless dialog before the audio worker is torn down so no queued refresh
@@ -2805,6 +2743,10 @@ MainWindow::~MainWindow()
         delete m_ax25HfPacketDecodeDialog.data();
         m_ax25HfPacketDecodeDialog = nullptr;
     }
+
+    // Its pages read the AetherTX stages, also while they hide.
+    delete m_aetherialStrip;
+    m_aetherialStrip = nullptr;
 
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
@@ -3225,6 +3167,14 @@ void MainWindow::onTxChainStageEnabledChanged(
     } else if (stage == AudioEngine::TxChainStage::Reverb) {
         if (m_appletPanel->clientReverbApplet())
             m_appletPanel->clientReverbApplet()->refreshEnableFromEngine();
+    } else if (stage == AudioEngine::TxChainStage::Cfc) {
+        if (m_appletPanel->clientCfcApplet()) {
+            m_appletPanel->clientCfcApplet()->refreshEnableFromEngine();
+        }
+    } else if (stage == AudioEngine::TxChainStage::Multiband) {
+        if (m_appletPanel->clientMultibandApplet()) {
+            m_appletPanel->clientMultibandApplet()->syncFromEngine();
+        }
     }
     // Cross-paint: nudge whichever chain widget didn't initiate the
     // change.  Engine state is the source of truth — both widgets read
@@ -3714,7 +3664,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_passiveAmpModel);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4530,6 +4480,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
     m_lp500Conn.disconnect();
+    // The ACOM may also sit behind a shared ser2net proxy (#8300).
+    m_acomConn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -4687,14 +4639,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
     m_cquam->deactivate();
 
-#ifdef HAVE_RADE
-    // Deactivate RADE before disconnecting so the mute-restore command
-    // reaches the radio while the connection is still alive. Without this,
-    // the destructor's deactivateRADE() runs after disconnectFromRadio()
-    // has already closed the socket — audio_mute=1 is left stranded on
-    // the radio and the slice appears muted on the next session.
-    if (m_radeSliceId >= 0)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // Deactivate before disconnecting so `waveform remove` reaches the radio
+    // while the connection is still up. §7.1 N1 measured that teardown is
+    // clean even on an abrupt kill — the slice reverts and nothing is
+    // stranded — so unlike V1 this is tidiness rather than a rescue. Do it
+    // anyway: leaving a registration behind for the radio to garbage-collect
+    // is not a habit worth forming.
+    if (m_radeV2) { m_radeV2->teardown(); }
 #endif
 
     // Stop NR2 wisdom generation from starting another plan: the disconnect
@@ -5890,7 +5842,7 @@ void MainWindow::buildUI()
     m_connPanel->hide();
 
     // CWX panel — left of spectrum, hidden by default
-    m_cwxPanel = new CwxPanel(&m_radioModel.cwxModel(), splitter);
+    m_cwxPanel = new CwxPanel(m_radioModel, splitter);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -6253,8 +6205,11 @@ void MainWindow::buildUI()
     m_sizeGrip->raise();
     m_sizeGrip->setVisible(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(statusBar(), "QStatusBar { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(
+        statusBar(),
+        "QStatusBar { background: transparent; border: none; }"
         "QStatusBar::item { border: none; }"
+        "QWidget#statusBarContainer, QWidget#statusBarContainer > QWidget { background: transparent; }"
         "QLabel { background: transparent; }");
 
     const QString valStyle  = "QLabel { color: #8aa8c0; font-size: 21px; }";
@@ -6277,9 +6232,9 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
-    auto* hbox = new QHBoxLayout(m_statusBarContainer);
-    hbox->setContentsMargins(6, 0, 6, 0);
-    hbox->setSpacing(6);
+    m_statusBarContainer->setObjectName(QStringLiteral("statusBarContainer"));
+    auto* statusRow = new QHBoxLayout(m_statusBarContainer);
+    QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
     auto addSep = [&]() -> QLabel* {
         auto* sep = new QLabel(" · ");
@@ -6306,32 +6261,6 @@ void MainWindow::buildUI()
     // +PAN icon: jagged FFT-spectrum trace with multiple sharp peaks
     // (matching the SSDR visual language) plus a "+" overlay.
     {
-        QPixmap pm(36, 28);
-        pm.fill(Qt::transparent);
-        QPainter pp(&pm);
-        pp.setRenderHint(QPainter::Antialiasing);
-
-        const QColor stroke(255, 255, 255, 210);
-
-        // Polyline: noise floor at y=22, multiple peaks of varying height,
-        // with extra detail between peaks for the "real FFT" texture.
-        pp.setPen(QPen(stroke, 1.6));
-        const QPointF pts[] = {
-            { 0, 22}, { 1, 21}, { 2, 22}, { 3, 19}, { 4, 22},   // floor + small peak
-            { 5, 21}, { 6, 18}, { 7, 12}, { 8, 17}, { 9, 22},   // tall peak
-            {10, 21}, {11, 22}, {12, 16}, {13, 22},             // medium peak
-            {14, 21}, {15, 19}, {16, 22},                       // ripple
-            {17, 20}, {18, 12}, {19,  4}, {20, 11}, {21, 21},   // tallest peak
-            {22, 22}, {23, 21}, {24, 17}, {25, 22},             // medium peak
-            {26, 21}, {27, 22}, {28, 18}, {29, 22}, {30, 22}    // small peak + floor
-        };
-        pp.drawPolyline(pts, sizeof(pts) / sizeof(pts[0]));
-
-        // "+" sign in upper-right.
-        pp.setPen(QPen(stroke, 2.2));
-        pp.drawLine(30, 4, 30, 14);   // vertical
-        pp.drawLine(25, 9, 35, 9);    // horizontal
-        pp.end();
         // Band stack toggle: 3 vertically stacked circles
         {
             m_bandStackIndicator = new QLabel;
@@ -6349,7 +6278,19 @@ void MainWindow::buildUI()
         auto* addPanBtn = new QLabel;
         addPanBtn->setObjectName("addPanadapterButton");
         addPanBtn->setAccessibleName("Add Panadapter");
-        addPanBtn->setPixmap(pm);
+        auto updateAddPanIcon = [addPanBtn] {
+            QColor stroke = AetherSDR::ThemeManager::instance().color(
+                addPanBtn, QStringLiteral("color.text.primary"));
+            if (!stroke.isValid()) {
+                stroke = QColor(255, 255, 255);
+            }
+            stroke.setAlpha(225);
+            addPanBtn->setPixmap(buildAddPanadapterPixmap(stroke));
+        };
+        updateAddPanIcon();
+        connect(&AetherSDR::ThemeManager::instance(),
+                &AetherSDR::ThemeManager::themeChanged,
+                addPanBtn, updateAddPanIcon);
         addPanBtn->setCursor(Qt::PointingHandCursor);
         addPanBtn->setToolTip("Add Panadapter");
         addPanBtn->installEventFilter(this);
@@ -6471,6 +6412,9 @@ void MainWindow::buildUI()
     m_stationNickLabel->installEventFilter(this);
     hbox->addWidget(m_stationNickLabel);
     m_stationLabel = m_stationNickLabel;  // alias for existing references
+    if (m_canonStatusBar) {
+        m_canonStatusBar->setSpotlightAnchor(m_stationNickLabel);
+    }
 
     hbox->addStretch(1);
 
@@ -6871,30 +6815,8 @@ void MainWindow::buildUI()
 
     addSep();
 
-    // UTC date (top) + UTC time (bottom) stacked, right-aligned. Two-row
-    // layout matches all other telemetry stacks in the status bar (#1583).
-    auto* timeStack = new QWidget;
-    reserveTelemetryStack(timeStack, {
-        QStringLiteral("12/31/2026"),
-        QStringLiteral("31/12/2026"),
-        QStringLiteral("HH:mm:ssZ")
-    });
-    auto* timeVbox = new QVBoxLayout(timeStack);
-    timeVbox->setContentsMargins(0, 0, 0, 0);
-    timeVbox->setSpacing(0);
-    timeVbox->setAlignment(Qt::AlignVCenter);
-    m_gpsDateLabel = new QLabel("");
-    applyStatusBarCompactLabelStyle(m_gpsDateLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsDateLabel->setAlignment(Qt::AlignCenter);
-    m_gpsDateLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    m_gpsTimeLabel = new QLabel("");
-    m_gpsTimeLabel->setAccessibleName(tr("UTC time"));
-    applyStatusBarCompactLabelStyle(m_gpsTimeLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsTimeLabel->setAlignment(Qt::AlignCenter);
-    m_gpsTimeLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    timeVbox->addWidget(m_gpsDateLabel);
-    timeVbox->addWidget(m_gpsTimeLabel);
-    hbox->addWidget(timeStack);
+    m_statusClock = new StatusBarDateTimeWidget(m_statusBarContainer);
+    statusRow->addWidget(m_statusClock);
 
     statusBar()->addPermanentWidget(m_statusBarContainer, 1);
     wireStatusBarMessages();
@@ -7894,25 +7816,16 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
 {
     if (!backend)
         return;
-    // Connections to a PRIOR backend are already gone — Qt drops a connection when
-    // either endpoint is destroyed, and RadioModel destroys the old backend before
-    // building the new one (teardownBackend/setupBackend on a family switch).
-    //
-    // We still disconnect explicitly before each connect below, so this helper is
-    // idempotent even if called twice for the SAME live backend. That matters
-    // because doubling audioFrameReady → feedAudioData makes the engine consume at
-    // double rate — the audible scratchy buzz this branch already had to fix once —
-    // and Qt::UniqueConnection cannot protect the lambda connects at all.
+    // One device feed. Demo uses its direct connection. A backend with a
+    // dedicated playback queue replaces the model relay, preserving the
+    // model's separate pre-mute recorder and decoder taps.
     disconnect(backend, &IRadioBackend::audioFrameReady, m_audio, nullptr);
-
-    // Sim only: the sim delivers RX audio over the seam (24 kHz stereo
-    // float32). Other in-process backends (HL2) already reach the engine via
-    // RadioModel::backendAudioFrameReady (MainWindow_Session.cpp), so wiring
-    // them here too would double-feed the engine. Gate on "backend owns its RX
-    // audio", not on families that happen not to emit the signal.
     if (dynamic_cast<SimBackend*>(backend) != nullptr) {
+        m_relaySpeakerPlayback = false;
         connect(backend, &IRadioBackend::audioFrameReady,
                 m_audio, &AudioEngine::feedPcmFrame);
+    } else {
+        m_relaySpeakerPlayback = !backend->bindSpeakerPlayback(m_audio->speakerPlayback());
     }
 
     wirePureSignalApplet(backend);
@@ -7943,12 +7856,6 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
             audio->setMainSourceLegacyNr2(isDemo);
         }, Qt::QueuedConnection);
     }
-
-    // Demo ANF / NB / VFO / mode forwarding: no longer wired here. Both ends
-    // are SimBackend's own objects (its synthetic RadioConnection back into
-    // itself), so the wiring moved into SimBackend's constructor where the
-    // pair lives and dies together (M0, #5263) — this site used to rewire it
-    // per backend swap behind a dynamic_cast.
 
     // Spectrum seam (RFC #4288 Route A) is not rendered here:
     // RadioModel::onBackendSpectrumFrame re-emits it on the neutral panFeed path
@@ -8550,9 +8457,8 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
     }
 
-    // The 8-band graphic EQ is shown on every family: ClientEq implements it
-    // via wireHostModulatedVoiceChain() for backends without a Flex command
-    // plane, and applyGraphicEqToClientEq() excludes Flex so only one applies.
+    // Each graphic EQ path runs on the radio if it owns that path, or in
+    // ClientEq otherwise. The applet is available on every family.
     if (m_appletPanel) {
         m_appletPanel->setHardwareEqVisible(true);
     }
@@ -8649,12 +8555,18 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_cwxIndicator->setVisible(cwx);
     }
     if (m_cwxPanel) {
+        const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+            ? *caps.cwStoredMacrosControl
+            : CwStoredMacrosControl{};
         m_cwxPanel->configureTextKeyer(
             cwKeyerName,
             connected ? caps.cwTextMinWpm : 5,
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
-            !connected || caps.cwTextHasStoredMacros);
+            !connected || caps.cwTextHasStoredMacros,
+            macroCaps.slotCount,
+            connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
+            macroCaps.supportsSpeedStep);
     }
     if (!cwx) {
         // No keyer, so no panel to show or clear the mode: leave practice here,
@@ -9013,7 +8925,7 @@ MainWindow::BandStackPreselectResult MainWindow::preselectBandStackForTune(
     const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
     const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
     const auto admissibility =
-        XvtrPolicy::evaluateBandTune(m_radioModel.usesFlexCommandPlane(), targetBand, mhz,
+        XvtrPolicy::evaluateBandTune(backendCaps.radioBandStack.has_value(), targetBand, mhz,
                                      backendCaps.tuningMinHz, backendCaps.tuningMaxHz,
                                      xvtrs, m_radioModel.capabilities());
     if (!admissibility.supported) {
@@ -9518,7 +9430,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
             m_appletPanel->rxApplet()->syncStepFromSlice(s->stepHz(), s->stepList());
         }
 
-        // Switch active VFO widget display (NR2/RN2/RADE are wired permanently
+        // Switch active VFO widget display (NR2/RN2 are wired permanently
         // in wireVfoWidget, no disconnect/reconnect needed)
         sw->setActiveVfoWidget(sliceId);
     } else if (s->stepHz() > 0) {
@@ -9547,7 +9459,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
         m_bandSettings.setCurrentBand(BandSettings::bandForFrequency(s->frequency()));
 
 
-    // NOTE: RADE audio mode is now driven by the TX slice (in updateDaxTxMode),
+    // NOTE: RAD2's transmit audio follows the TX slice (RadeV2Controller),
     // not the active/selected slice. Switching which slice the user is looking at
     // should not change the TX audio routing.
 
@@ -9632,7 +9544,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
 }
 
 // Mini-pan applet: a pure view that creates no radio objects. It re-slices the
-// FFT bins of the active slice's pan to a ±5 or ±10 kHz window centred on the
+// FFT bins of the active slice's pan to a ±3, ±5 or ±10 kHz window centred on the
 // slice PASSBAND (MiniPan::passbandCenterOffsetHz). No dedicated pan and no
 // slice (a FLEX pan create auto-creates one); resolution is the main pan's bin
 // width (#4562).
@@ -9653,7 +9565,7 @@ void MainWindow::refreshMiniPanFollow()
     if (!s) {
         applet->setVfoMhz(0.0);
         applet->setPassbandHz(0, 0);
-        applet->scope()->updateSpectrum(QVector<float>{});
+        applet->clearTrace();
         return;
     }
     // Everything here is local: the readout and the passband shading are drawn
@@ -9684,11 +9596,11 @@ void MainWindow::teardownMiniPanFeed()
     disconnect(m_miniPanFreqConn);
     disconnect(m_miniPanFiltConn);
     if (auto* a = miniPanApplet())
-        a->scope()->updateSpectrum(QVector<float>{});
+        a->clearTrace();
 }
 
-// Re-slice one main-pan FFT frame down to the mini-pan's window. The mapping
-// itself lives in MiniPanReslice.h so it can be unit-tested without a radio.
+// Hand one main-pan FFT frame to the mini-pan, which shapes and cuts it with its
+// own settings (MiniPanTrace).
 void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
                                          const QVector<float>& bins)
 {
@@ -9700,65 +9612,28 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
     const double panBw = pan->bandwidthMhz();
     if (panBw <= 0.0) return;
 
-    const double span = applet->spanMhz();
-    // Floor for samples outside the pan: the frame's own minimum, so the gap
-    // sits at the bottom of the view instead of inventing a level.
-    const float floorDbm = *std::min_element(bins.cbegin(), bins.cend());
-
-    // Mirror the source pan's display settings so the mini-pan reads as a
-    // magnifier on the main trace rather than a differently-styled second
-    // opinion. Pulled per frame rather than wired signal-by-signal: the values
-    // are plain member reads, the setters are change-gated, and pulling cannot
-    // drift out of sync or miss a control we forgot to connect.
-    //
-    // FFT AVG and FFT FPS need nothing here — both are radio-side pan
-    // properties ("display pan set … average=", requestPanDisplayRates), so
-    // re-slicing this pan's frames already carries them.
-    auto* scope = applet->scope();
-    auto* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr;
-    if (sw) {
-        // The vertical window is the WIDGET's refLevel/dynamicRange, not the
-        // pan's min_dbm/max_dbm. FFT Floor slides refLevel client-side
-        // (applyNoiseFloorAutoAdjust) and only pushes a damped, thresholded
-        // min_dbm/max_dbm to the radio afterwards — so mirroring the model
-        // tracked the radio's lagging echo instead of the scale the main pan is
-        // actually drawing with, and the floor slider appeared to do nothing
-        // here. refLevel is the top of the display; the range hangs below it.
-        scope->setDbmRange(sw->refLevel() - sw->dynamicRange(), sw->refLevel());
-        scope->setTraceAppearance(sw->fftLineColor(), sw->fftFillColor(),
-                                  sw->fftFillAlpha(), sw->fftLineWidth());
-        scope->setHeatMap(sw->fftHeatMap());
-        scope->setShowGrid(sw->showGrid());
-    } else {
-        // No applet for this pan (it is not in the main stack): fall back to the
-        // radio-reported range, which is the best available answer.
-        scope->setDbmRange(pan->minDbm(), pan->maxDbm());
+    // Until it has settings of its own, the mini-pan starts from this pan's look.
+    MiniPanTrace::Frame frame{pan->panId(), bins, pan->centerMhz(), panBw, pan->minDbm(), pan->maxDbm()};
+    if (auto* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
+        MiniPanSettings::Display look;
+        look.heatMap = sw->fftHeatMap();
+        look.grid = sw->showGrid();
+        look.lineWidth = sw->fftLineWidth();
+        look.lineColor = sw->fftLineColor();
+        look.fillPercent = qRound(sw->fftFillAlpha() * 100.0f);
+        look.fillColor = sw->fftFillColor();
+        applet->adoptAppearance(look);
+        // The widget's scale, not the model's min/max dBm: FFT Floor slides
+        // refLevel here first, and the radio's range only follows it.
+        frame.minDbm = sw->refLevel() - sw->dynamicRange();
+        frame.maxDbm = sw->refLevel();
     }
 
-    // Centre the window on the PASSBAND centre, not the carrier: on SSB the
-    // carrier sits at the edge of the filter, so a carrier-centred cut spent
-    // half of an already narrow view on the rejected sideband. Re-derived from
-    // the slice here rather than read back off the applet, so the trace is cut
-    // from this frame's actual filter state; MiniPanScope places the hairline
+    // Centre on the PASSBAND, not the carrier. MiniPanScope places the hairline
     // and the passband wash with the same helper.
-    const double centerMhz =
-        s->frequency()
+    applet->feedFrame(frame, s->frequency()
         + AetherSDR::MiniPan::passbandCenterOffsetHz(s->filterLow(),
-                                                     s->filterHigh()) / 1.0e6;
-
-    // FFT Smooth and De-comb, shaped on the whole frame exactly as the main
-    // trace is, so the magnifier shows the same trace the main pan draws.
-    QVector<float> shaped = bins;
-    if (sw) {
-        sw->shapeFftTraceForMirror(shaped, panBw * 1.0e6);
-    }
-
-    scope->updateSpectrum(
-        AetherSDR::MiniPan::resliceWindow(
-            shaped,
-            pan->centerMhz() - panBw / 2.0, panBw,
-            centerMhz - span / 2.0, span,
-            AetherSDR::MiniPan::kResliceOutputBins, floorDbm));
+                                                     s->filterHigh()) / 1.0e6);
 }
 
 void MainWindow::updateFilterLimitsForMode(const QString& mode)
@@ -9858,6 +9733,9 @@ void MainWindow::disableSplit()
         if (!currentTx || currentTx->sliceId() == m_splitTxSliceId) { rxSlice->setTxSlice(true); }
     }
 
+    // A client may have taken up this same split.
+    m_radioModel.dropClientSplitsOn(m_radioModel.slice(m_splitTxSliceId));
+
     // Destroy the split TX slice, or close the pan split opened for it (#7669)
     m_radioModel.removeCreatedSlice(std::exchange(m_splitCreatedSlice, {}));
     closeSplitCreatedPan();
@@ -9890,58 +9768,57 @@ void MainWindow::closeSplitPan(const QPointer<PanadapterModel>& pan)
     m_radioModel.removePanadapter(pan->panId());
 }
 
+QList<AetherSDR::SplitPairs::Slice> MainWindow::splitPairSlices() const
+{
+    QList<AetherSDR::SplitPairs::Slice> slices;
+    for (const auto* s : m_radioModel.slices()) {
+        if (s) {
+            slices.append({s->sliceId(), s->panId(), s->isTxSlice(),
+                           s->diversity() && s->isDiversityChild()});
+        }
+    }
+    return slices;
+}
+
+QList<AetherSDR::SplitPairs::Request> MainWindow::liveSplitPairs() const
+{
+    QList<AetherSDR::SplitPairs::Request> requests;
+    if (m_splitActive && m_splitRxIdentity
+        && m_radioModel.slice(m_splitRxSliceId) == m_splitRxIdentity) {
+        requests.append({m_splitRxSliceId, m_splitTxSliceId, !m_splitCreatedPan.isNull(), false});
+    }
+    for (const auto& split : m_radioModel.clientSplits()) {
+        if (split.rx && split.tx && m_radioModel.slice(split.rx->sliceId()) == split.rx
+            && m_radioModel.slice(split.tx->sliceId()) == split.tx) {
+            requests.append({split.rx->sliceId(), split.tx->sliceId(), false, true});
+        }
+    }
+    return AetherSDR::SplitPairs::resolve(splitPairSlices(), requests);
+}
+
 void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                                    QHash<QString, SliceModel*>& rxByPan) const
 {
-    // Resolve, per pan, the TX slice and its RX partner.
+    // Resolve, per pan, the TX slice and its RX partner (SplitPairs.h).
     txByPan.clear();
     rxByPan.clear();
-    for (auto* s : m_radioModel.slices())
-        if (s && s->isTxSlice())
-            txByPan.insert(s->panId(), s);
-
-    for (auto* s : m_radioModel.slices()) {
-        if (!s || s->isTxSlice()) continue;       // RX candidates only
-        // Skip a diversity CHILD (#3980): it shares the parent's pan and would
-        // be badged SPLIT, and acting on that would transmit on the wrong
-        // slice. Not the parent, which can be a real split partner to a
-        // separate TX slice on the same pan (2-SCU radios).
-        if (s->diversity() && s->isDiversityChild()) continue;
-        if (!txByPan.contains(s->panId())) continue;  // need a distinct TX slice here
-        auto*& chosen = rxByPan[s->panId()];      // default-inserts nullptr
-        // Prefer the GUI-tracked RX (exact pairing for the SPLIT button), then the
-        // active slice, otherwise the first distinct RX slice found on the pan.
-        if (!chosen) chosen = s;
-        else if (chosen->sliceId() == m_splitRxSliceId) continue;  // already best
-        else if (s->sliceId() == m_splitRxSliceId) chosen = s;
-        else if (s->sliceId() == m_activeSliceId)  chosen = s;
-    }
-
-    // A split SPLIT opened on a second receiver (#7669) has its TX slice on a
-    // pan of its own. Pair it on both pans, so the badges, SWAP and Split Up
+    // A pair on two pans is indexed on both, so the badges, SWAP and Split Up
     // act on it as on a same-pan split.
-    if (m_splitActive && m_splitCreatedPan) {
-        SliceModel* rx = m_radioModel.slice(m_splitRxSliceId);
-        SliceModel* tx = m_radioModel.slice(m_splitTxSliceId);
-        if (rx && tx && rx == m_splitRxIdentity && tx->isTxSlice() && !rx->isTxSlice()
-            && rx->panId() != tx->panId() && !txByPan.contains(rx->panId())) {
-            txByPan.insert(rx->panId(), tx);
-            rxByPan.insert(rx->panId(), rx);
-            rxByPan.insert(tx->panId(), rx);
+    for (const auto& pair : liveSplitPairs()) {
+        SliceModel* rx = m_radioModel.slice(pair.rxId);
+        SliceModel* tx = m_radioModel.slice(pair.txId);
+        for (const QString& panId : {rx->panId(), tx->panId()}) {
+            txByPan.insert(panId, tx);
+            rxByPan.insert(panId, rx);
         }
     }
 }
 
 void MainWindow::updateSplitState()
 {
-    // Derive the split-pair visualization from model truth so the panadapter
-    // reflects split regardless of who initiated it — GUI button, rigctld, CAT,
-    // TCI, or front panel. A slice is "TX-in-split" when it is the TX slice and a
-    // distinct RX slice shares its panadapter; that RX slice is "RX-in-split".
-    // (#3726) This drops the rendering dependence on the GUI-only m_splitActive/
-    // m_splitTxSliceId/m_splitRxSliceId flags — those still drive the SWAP/teardown
-    // *actions*, which need the GUI-created TX slice id. Consistent with RFC #3715:
-    // consumers derive from the model, not per-consumer state.
+    // Show the splits somebody asked for: the SPLIT control, or a rigctld, CAT or
+    // TCI client (#3726). Two slices sharing a pan are not a split by themselves,
+    // so +RX lights nothing. The click handlers use the same pairs.
 
     QHash<QString, SliceModel*> txByPan;     // panId -> TX slice
     QHash<QString, SliceModel*> rxByPan;     // panId -> chosen RX partner
@@ -10015,22 +9892,11 @@ void MainWindow::onMuteAllSlicesToggle()
     // (foreign clients' slices are deleted from m_slices on client_handle).
     bool anyUnmuted = false;
     for (const SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        if (s && s->sliceId() == m_radeSliceId) continue;  // RADE owns its mute
-#endif
         if (kiwiOwnsSliceMute(s)) continue;  // Kiwi Audio owns its replaced slice
         if (s && !s->audioMute()) { anyUnmuted = true; break; }
     }
 
     for (SliceModel* s : slices) {
-#ifdef HAVE_RADE
-        // Skip the RADE-managed slice in both directions.
-        // Muting: the RADE slice is already forced muted by activateRADE();
-        //   setAudioMute(true) would no-op, but skipping is clearer intent.
-        // Unmuting: setAudioMute(false) would break RADE's audio gating and
-        //   corrupt m_radePrevMute's restore value on deactivateRADE().
-        if (s && s->sliceId() == m_radeSliceId) continue;
-#endif
         if (kiwiOwnsSliceMute(s)) continue;
         if (s) s->setAudioMute(anyUnmuted);
     }
@@ -10058,6 +9924,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10227,6 +10095,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
@@ -10747,11 +10616,6 @@ void MainWindow::setFramelessWindow(bool on)
     setEditorFramelessMode(m_clientGateEditor, on);
     setEditorFramelessMode(m_clientTubeEditor, on);
     setEditorFramelessMode(m_clientPuduEditor, on);
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        if (widget && widget->objectName() == "quindarToneEditor") {
-            setDialogFramelessMode(qobject_cast<QDialog*>(widget), on);
-        }
-    }
 }
 
 void MainWindow::toggleAetherialStrip()
@@ -10762,6 +10626,7 @@ void MainWindow::toggleAetherialStrip()
     if (!windowIsShowing(m_aetherialStrip) && showTxAudioPathErrorIfBlocked()) return;
     if (!m_aetherialStrip) {
         m_aetherialStrip = new AetherialAudioStrip(m_audio, this);
+        wireTxLinearity();
         // Seed the embedded EQ with the current TX filter cutoff values
         // so the dashed yellow guide lines render immediately rather than
         // waiting for the next txFilterCutoffChanged signal.
@@ -10774,32 +10639,29 @@ void MainWindow::toggleAetherialStrip()
                 this, &MainWindow::onEqCutoffsDragRequested);
         // A stage the HL2's own modulator runs shows as "In use by the radio".
         syncTxProcOwners();
+        connect(m_aetherialStrip, &AetherialAudioStrip::radioProcessorOffRequested, this, [this] {
+            if (m_radioModel.isConnected()) {
+                m_radioModel.transmitModel().setSpeechProcessorEnable(false);
+            }
+        });
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.
         connect(m_aetherialStrip, &AetherialAudioStrip::stageEnabledChanged,
                 this, &MainWindow::onTxChainStageEnabledChanged);
 
-        // PUDU monitor record / play — same toggle logic as the docked
-        // ClientChainApplet.
+        // PUDU monitor record / play — the same clicks as the docked
+        // ClientChainApplet's.
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorRecordClicked,
-                this, [this]() {
-            if (m_finalMonitor->isRecording()) {
-                m_finalMonitor->stopRecording();
-            } else {
-                if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-                m_finalMonitor->startRecording();
-            }
-        });
+                m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorPlayClicked,
-                this, [this]() {
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            else                            m_finalMonitor->startPlayback();
-        });
-        // Seed the strip with the monitor's current state.
-        m_aetherialStrip->setMonitorRecording(m_finalMonitor->isRecording());
-        m_aetherialStrip->setMonitorPlaying(m_finalMonitor->isPlaying());
-        m_aetherialStrip->setMonitorHasRecording(m_finalMonitor->hasRecording());
+                m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorOnAirClicked,
+                m_onAirMonitor.get(), &OnAirMonitor::setOnAir);
+        // The receiver is not kept waiting behind a closed window.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
+        refreshMonitorButtons();
         // Seed the chain's MIC-ready + TX-active indicators (reuse the
         // tx alias declared above for the EQ cutoff seeding).
         const bool ready = txMicChainReady();
@@ -11259,6 +11121,8 @@ void MainWindow::updateKeyerAvailability()
     // coverage the mirror needs. No TX slice (receive-only) parses as not-CW.
     if (m_audio) {
         m_audio->setTxModeCw(isCwMode(txMode));
+        m_audio->setTxVoiceMode(txAetherVoiceAllowed(
+            txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
     }
     // Both keyers AND a family capability into the availability that drives
     // enabled state, panel auto-hide and F1-F12 arming: the F-keys are

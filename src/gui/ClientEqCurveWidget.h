@@ -2,6 +2,8 @@
 
 #include <QElapsedTimer>
 #include <QFont>
+#include <QList>
+#include <QPointF>
 #include <QPixmap>
 #include <QString>
 #include <QStringList>
@@ -93,6 +95,8 @@ public:
     // Stable IDs for AppSettings persistence and combo-box wiring.  The
     // first entry is always "Off".
     static const QStringList& referenceCurveIds();
+    // The points of one, in Hz and dB; empty for "Off".
+    static QList<QPointF> referenceCurve(const QString& id);
 
     // Bridge-facing, production-light paint/cache counters. AutomationServer
     // invokes this by class name so core code does not depend on GUI headers.
@@ -116,6 +120,9 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* ev) override;
+    // For a subclass that paints for itself: counts one paint, and whether it
+    // redrew what it keeps, so that eqstatsSnapshot() stays true.
+    void countPaint(quint64 us, bool rebuilt);
 
     // Map Hz <-> x in the drawing rect (log scale, 20 Hz to 20 kHz).
     float freqToX(float hz) const;
@@ -133,6 +140,7 @@ protected:
     std::vector<float> m_peakHoldDbSmoothed;  // smoothed copy of peak-hold used for drawing
     bool               m_peakHoldFrozen{false};
     double             m_fftSampleRate{24000.0};
+    int                m_peakHoldFrameMs;    // longest step the trail decays by
     int                m_smoothingFraction{96};  // 96 = effectively off
     int                m_filterLowCutHz{0};      // 0 = don't draw
     int                m_filterHighCutHz{0};     // 0 = don't draw

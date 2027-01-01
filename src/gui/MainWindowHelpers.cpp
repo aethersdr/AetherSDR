@@ -14,7 +14,6 @@
 
 #include <QFileInfo>
 #include <QKeyEvent>
-#include <QLabel>
 #include <QLocale>
 #include <QMap>
 #include <QPainter>
@@ -552,6 +551,35 @@ QPixmap buildBandStackIndicatorPixmap(bool active)
     return pixmap;
 }
 
+QPixmap buildAddPanadapterPixmap(const QColor& stroke)
+{
+    QPixmap pm(36, 28);
+    pm.fill(Qt::transparent);
+    QPainter pp(&pm);
+    pp.setRenderHint(QPainter::Antialiasing);
+
+    // Polyline: noise floor at y=22, multiple peaks of varying height,
+    // with extra detail between peaks for the "real FFT" texture.
+    pp.setPen(QPen(stroke, 1.6));
+    const QPointF pts[] = {
+        { 0, 22}, { 1, 21}, { 2, 22}, { 3, 19}, { 4, 22},   // floor + small peak
+        { 5, 21}, { 6, 18}, { 7, 12}, { 8, 17}, { 9, 22},   // tall peak
+        {10, 21}, {11, 22}, {12, 16}, {13, 22},             // medium peak
+        {14, 21}, {15, 19}, {16, 22},                       // ripple
+        {17, 20}, {18, 12}, {19,  4}, {20, 11}, {21, 21},   // tallest peak
+        {22, 22}, {23, 21}, {24, 17}, {25, 22},             // medium peak
+        {26, 21}, {27, 22}, {28, 18}, {29, 22}, {30, 22}    // small peak + floor
+    };
+    pp.drawPolyline(pts, sizeof(pts) / sizeof(pts[0]));
+
+    // "+" sign in upper-right.
+    pp.setPen(QPen(stroke, 2.2));
+    pp.drawLine(30, 4, 30, 14);   // vertical
+    pp.drawLine(25, 9, 35, 9);    // horizontal
+    pp.end();
+    return pm;
+}
+
 // ─── Client connection parsing (discovery / multiFLEX) ──────────────────────
 
 QStringList splitClientField(const QString& raw)
@@ -647,26 +675,6 @@ QString clientConnectionStatusMessage(quint32 handle,
         return QObject::tr("New client connection from %1 (%2)").arg(from, detail);
 
     return QObject::tr("New client connection from %1").arg(from);
-}
-
-// ─── Status-bar compact labels ──────────────────────────────────────────────
-
-QString statusBarCompactLabelStyle(const QString& color, bool bold)
-{
-    return QStringLiteral(
-        "QLabel#statusBarCompactLabel { color: %1; font-size: 12px; font-weight: %2; "
-        "background: transparent; }")
-        .arg(color, bold ? QStringLiteral("bold") : QStringLiteral("normal"));
-}
-
-void applyStatusBarCompactLabelStyle(QLabel* label, const QString& color, bool bold)
-{
-    if (!label) {
-        return;
-    }
-
-    label->setObjectName(QStringLiteral("statusBarCompactLabel"));
-    ThemeManager::instance().applyStyleSheet(label, statusBarCompactLabelStyle(color, bold));
 }
 
 } // namespace AetherSDR

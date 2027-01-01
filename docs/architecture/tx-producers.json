@@ -85,6 +85,16 @@
       "activities": []
     },
     {
+      "path": "src/core/RadeV2Controller.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/core/RadioCertification.cpp",
       "creates": [
         "capture"
@@ -216,6 +226,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",
@@ -431,6 +442,16 @@
       ]
     },
     {
+      "path": "src/gui/MainWindow_Wiring.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Tune"
+      ]
+    },
+    {
       "path": "src/gui/MidiTxDispatch.h",
       "creates": [
         "capture"
@@ -489,8 +510,7 @@
         "prepareWsprTransmit",
         "releaseWsprTransmit",
         "requestProducerPttOff",
-        "requestProducerPttOn",
-        "setVoxEnable"
+        "requestProducerPttOn"
       ],
       "activities": [
         "Mox"
@@ -585,7 +605,9 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
-        "setProducerTransmit"
+        "requestTransmitStop",
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",
@@ -596,6 +618,14 @@
         "Rtty",
         "Tune"
       ]
+    },
+    {
+      "path": "src/models/RadioModel_AudioControls.cpp",
+      "creates": [],
+      "calls": [
+        "setVoxEnable"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/RadioModel_DaxTx.cpp",
@@ -657,6 +687,15 @@
       ]
     },
     {
+      "path": "src/models/TgxlTxController.cpp",
+      "creates": [],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/models/TxController.cpp",
       "creates": [
         "TxController constructor",
@@ -697,6 +736,20 @@
         "Rtty",
         "Tune",
         "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/TxLinearityModel.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Tune"
       ]
     },
     {

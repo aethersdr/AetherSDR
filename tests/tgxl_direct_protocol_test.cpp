@@ -143,6 +143,20 @@ int main(int argc, char** argv)
     model.setDirectConnection(&conn);
     QSignalSpy ports(&model, &TunerModel::portsChanged);
 
+    // Consecutive identical M| completion notices (before the delayed M| clear)
+    // emit alertReceived for every frame while alertChanged stays change-gated.
+    {
+        QSignalSpy modelAlertsChanged(&model, &TunerModel::alertChanged);
+        QSignalSpy modelAlertsReceived(&model, &TunerModel::alertReceived);
+        receive("M|Tuned SWR: 1.13:1\n");
+        receive("M|Tuned SWR: 1.13:1\n");
+        CHECK(modelAlertsChanged.count() == 1);
+        CHECK(modelAlertsReceived.count() == 2);
+        receive("M|\n");
+        CHECK(modelAlertsChanged.count() == 2);
+        CHECK(modelAlertsReceived.count() == 2);
+    }
+
     // `max` is a running maximum the tuner latches across transmissions, not a
     // rating: a live TGXL on firmware 1.2.17 was captured reporting max=0.00
     // on a freshly-opened session and 62.43 after a transmit. Nothing here
@@ -167,8 +181,52 @@ int main(int argc, char** argv)
     // The dead port: not live, and reporting a radio name it must not be
     // labelled with.
     CHECK(!model.portB().live);
+    CHECK(model.portB().mode == 0);
     CHECK(model.portB().source == QLatin1String("FLEX-8600"));
     CHECK(qFuzzyCompare(model.portB().freqKhz + 1.0, 1.0));
+
+    // Non-Flex band source (e.g. CAT/CI-V from an Icom transceiver): modeA is
+    // not 1, yet freqA carries a valid kHz frequency. Per-port bypass (bypassA)
+    // and active channel (active) must also be parsed accurately.
+    receive("S235|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=4 modeA=2 flexA=FLEX-8600 freqA=7185.500 "
+            "bypassA=1 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+    CHECK(model.portA().live);
+    CHECK(model.portA().mode == 2);
+    CHECK(qFuzzyCompare(model.portA().freqKhz, 7185.500));
+    CHECK(model.portA().bypassed);
+    CHECK(model.activePort() == 1);
+    CHECK(!model.portB().live);
+    CHECK(!model.portB().bypassed);
+
+    // Malformed or non-positive frequencies with modeA=0 must fail closed and
+    // never mark an inactive port live (Principle VII).
+    receive("S236|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=0 modeA=0 flexA=FLEX-8600 freqA=-14074.000 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB= freqB=nan "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+    CHECK(!model.portA().live);
+    CHECK(qFuzzyCompare(model.portA().freqKhz + 1.0, 1.0));
+    CHECK(!model.portB().live);
+    CHECK(qFuzzyCompare(model.portB().freqKhz + 1.0, 1.0));
+
+    // Restore the Flex capture frame for the poll-rate and meter checks below.
+    receive("S237|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=44 relayL=12 relayC2=8\n");
+    CHECK(model.portA().live);
+    CHECK(model.portA().mode == 1);
 
     // ── Poll rate follows the key ────────────────────────────────────
     //

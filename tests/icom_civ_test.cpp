@@ -1277,6 +1277,40 @@ static void testExtendedControlHelpers()
     check(decodeTransmitFrequency(std::array<std::uint8_t, 5>{0x00, 0x56, 0x42, 0x48, 0x04})
               == 448'425'600ULL,
           "1C 03 transmit frequency wrapper decodes exact 5-byte LE BCD");
+
+    // 1A 02 CW memory keyer read/write/decode.
+    check(bytesAre(cmdReadKeyerMemory(0x98, 1), {0xFE, 0xFE, 0x98, 0xE0, 0x1A, 0x02, 0x01, 0xFD}),
+          "1A 02 M1 read encodes slot 0x01");
+    check(bytesAre(cmdReadKeyerMemory(0x98, 8), {0xFE, 0xFE, 0x98, 0xE0, 0x1A, 0x02, 0x08, 0xFD}),
+          "1A 02 M8 read encodes slot 0x08");
+    check(cmdReadKeyerMemory(0x98, 0).empty() && cmdReadKeyerMemory(0x98, 9).empty(),
+          "1A 02 read rejects out-of-range slots");
+    const auto writeM1 = cmdWriteKeyerMemory(0x98, 1, "cq de k3sf^bt");
+    check(writeM1.has_value()
+              && bytesAre(*writeM1, {0xFE, 0xFE, 0x98, 0xE0, 0x1A, 0x02, 0x01,
+                                     'C', 'Q', ' ', 'D', 'E', ' ', 'K', '3', 'S', 'F', '^', 'B', 'T',
+                                     0xFD}),
+          "1A 02 write uppercases ASCII letters and keeps prosign ^");
+    const auto clearM2 = cmdWriteKeyerMemory(0x98, 2, "");
+    check(clearM2.has_value()
+              && bytesAre(*clearM2, {0xFE, 0xFE, 0x98, 0xE0, 0x1A, 0x02, 0x02, ' ', 0xFD}),
+          "1A 02 clear writes a single space");
+    check(!cmdWriteKeyerMemory(0x98, 0, "CQ").has_value()
+              && !cmdWriteKeyerMemory(0x98, 9, "CQ").has_value()
+              && !cmdWriteKeyerMemory(0x98, 1, "CQ!").has_value()
+              && !cmdWriteKeyerMemory(0x98, 1, std::string(71, 'A')).has_value(),
+          "1A 02 write rejects out-of-range slots, invalid chars, and >70 chars");
+    const auto decodedM1 = decodeKeyerMemory(
+        std::array<std::uint8_t, 8>{0x01, 'C', 'Q', ' ', 'D', 'X', ' ', ' '});
+    check(decodedM1.has_value() && decodedM1->slot == 1 && decodedM1->text == "CQ DX",
+          "1A 02 decode returns 1-based slot and trims trailing spaces");
+    const auto decodedEmpty = decodeKeyerMemory(std::array<std::uint8_t, 2>{0x08, ' '});
+    check(decodedEmpty.has_value() && decodedEmpty->slot == 8 && decodedEmpty->text.empty(),
+          "1A 02 space-only reply decodes as empty slot");
+    check(!decodeKeyerMemory(std::array<std::uint8_t, 1>{0x00}).has_value()
+              && !decodeKeyerMemory(std::array<std::uint8_t, 1>{0x09}).has_value()
+              && !decodeKeyerMemory(std::array<std::uint8_t, 2>{0x01, 0x0A}).has_value(),
+          "1A 02 decode rejects invalid slots and control bytes");
 }
 
 int main()

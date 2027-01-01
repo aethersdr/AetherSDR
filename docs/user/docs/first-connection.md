@@ -80,11 +80,6 @@ If your radio is on a different subnet or behind a VPN, discovery cannot see it.
 
 Choose **Accounts…** (SmartLink accounts) to reach a FlexRadio over the internet. See [SmartLink Setup](./smartlink-setup.md).
 
-## Known issues
-
-- On a FLEX-8600 on macOS, receive audio can stutter badly on the first connection until the radio is restarted ([#5700](https://github.com/aethersdr/AetherSDR/issues/5700)).
-- On Windows, a FLEX-6300 that SmartSDR finds on the network may not appear under **On This Network** ([#6221](https://github.com/aethersdr/AetherSDR/issues/6221)).
-
 ## Troubleshooting
 
 ### The radio does not appear in the list

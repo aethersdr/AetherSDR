@@ -12,7 +12,7 @@ applies_to: ["Hermes-Lite 2"]
 
 :::
 
-AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74 ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257)). **Windows is not yet certified**: no Windows `radiocert` run has been posted yet ([#5678](https://github.com/aethersdr/AetherSDR/issues/5678)). Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
+AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74. **Windows is not yet certified**: no Windows `radiocert` run has been posted on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678) yet. Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
 
 The HL2 has no on-board DSP, so AetherSDR does the demodulation, filtering, AGC, noise blanking, noise reduction and transmit modulation on your computer, using WDSP.
 
@@ -112,7 +112,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 ## Receive
 
 - **Panadapter centre:** panning stops at the supported centre range, 100 kHz to 38.4 MHz. At wide spans, the lower edge of the display stays at or above 0 Hz. Panning moves the receive window independently of the slice frequency.
-- **Latency:** outside CW the receive filter runs at minimum phase, so audio returns 44 ms after an unmute. In CW, onset is 85 ms; a notch or a passband under 100 Hz lengthens the filter.
+- **Latency:** after an unmute, receive audio fades in over 100 ms, so a strong signal just outside the passband doesn't burst through. Outside CW the receive filter runs at minimum phase, and audio is back to half level about 98 ms after the unmute; in CW, about 140 ms. A notch or a passband under 100 Hz lengthens the CW filter. A change that alters the filter's length (CW to voice, a CW passband crossing 100 Hz, or adding the first notch or removing the last) restarts the filter and fades audio back in more slowly: about 43 ms later than usual in voice modes and about 37 ms later in CW. This keeps a strong signal just outside the passband from bursting through while the new filter fills.
 - After you unkey, receive stays muted through the transmit/receive turnaround, so you don't hear the PA's own carrier.
 - **S-meter** reads WDSP's average level. It holds steady across key-down and unkey.
 - **AM and SAM** audio is DC-blocked and clean.
@@ -122,7 +122,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 
 > **Upgrading from an older version:** receive audio is about 12 dB quieter at every AF gain setting: on the speaker, the radio's own codec, TCI and the decoders. If you turned a slice's AF gain down (to about 25) to stop strong stations distorting, you can turn it back up. FM plays about 8 dB quieter again (a full-deviation 1 kHz tone, 1.08 → 0.43 of full scale); raise the slice's AF gain or your listening level if it is too quiet.
 
-> **Receive audio is mono (L = R) in every mode.** Anything that mixes left and right to one channel (TCI mono, the decoders, Linux DAX, RADE) now gets more level than before: about 3 dB in SSB, CW and data, and about 6 dB in DSB and in AM or SAM with the noise reduction or auto-notch on; if you set an application's input level (for example WSJT-X) against the old level, check it once.
+> **Receive audio is mono (L = R) in every mode.** Anything that mixes left and right to one channel (TCI mono, the decoders, Linux DAX) now gets more level than before: about 3 dB in SSB, CW and data, and about 6 dB in DSB and in AM or SAM with the noise reduction or auto-notch on; if you set an application's input level (for example WSJT-X) against the old level, check it once.
 
 ### Receive filters
 
@@ -205,6 +205,23 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 
 > **Upgrading from an older version:** the transmit queue adds about 43 ms of audio delay and can discard about 43 ms more audio when you release PTT. The shorter voice filter partly offsets the start delay: one HL2 tone measurement showed about 12 ms more leading silence overall. Allow the audio to finish before releasing PTT; external digital-mode timing must accommodate the queue delay.
 
+### Releasing PTT
+
+AetherSDR prepares an HL2's transmit audio on your computer, and with the PC mic
+that audio runs about 0.1 s behind your voice. When you release PTT, the radio
+unkeys at once and about the last 90 ms of your voice is not sent. This happens
+with AetherTX's [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) and
+[CFC](./aetherial-audio.md#cfc-aethertx) on or off: AetherSDR holds transmit
+longer while they are working, but that covers only the delay they add.
+
+If the end of your last word is cut, set **TX Off Delay (ms):** in
+**Settings → Radio Setup... → Transmit** to **100**. In a test with a simulated
+HL2, that kept the radio keyed long enough for the audio already in AetherSDR to
+go out, with those stages on and off. A microphone or sound system that adds its own
+delay can need more. Your PC mic stays live during the 100 ms. The setting
+applies to voice modes and to PTT that AetherSDR handles, and to every radio you
+use on this computer; see [TX off delay](./tx-controls.md#tx-off-delay).
+
 ## TX proc: the radio's voice stages
 
 The HL2's modulator has voice stages of its own. The **TX proc** applet appears in the applet panel when an HL2 is connected. Every stage is off until you switch it on, so an HL2 transmits as before until you do.
@@ -220,7 +237,9 @@ The rows are in the order the radio runs them:
 
 A gauge for the radio's EQ, leveler and CFC appears beside its row while that stage is on. It shows a reading only while you transmit. The compressor's reading is the P/CW applet's **Compression** gauge.
 
-**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW. TCI audio in USB counts as voice: digital modes sent over TCI (FT8 from WSJT-X, for example) get the radio's stages unless the rig is in DIGU or DIGL. The voice keyer and QSO playback never get them.
+**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, CFC, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. AetherTX's **Multiband** has no twin in the radio; with it on, leave the radio's **CFC** and **LVLR** off unless you want both. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW. TCI audio in USB counts as voice: digital modes sent over TCI (FT8 from WSJT-X, for example) get the radio's stages unless the rig is in DIGU or DIGL. The voice keyer and QSO playback never get them.
+
+AetherTX's [AetherVoice](./aetherial-audio.md#aethervoice-aethertx) counts as both the phase rotation and the compressor: while it is on, **ROT** and **COMP** stay off for your microphone. **EQ**, **LVLR** and **CFC** would still run after it and undo part of its work, so its page asks you to switch them off.
 
 The same answer shows in three other places:
 
@@ -286,42 +305,8 @@ AetherSDR remembers **PureSignal** on or off, **Auto**, **Auto-attenuate feedbac
 - The status-bar **CWX**, **DVK** and **FDX** toggles are hidden: the HL2 has no radio-side CW text keyer, voice keyer or full duplex. rigctld CW text is keyed by AetherSDR instead.
 - FM repeater duplex and CTCSS encode.
 - Line out and headphone controls: the **Line Out:** and **Headphone:** rows under **Settings → Radio Setup... → Audio → Radio Audio Outputs** are dimmed. A codec board's speaker level is under **HL2 Hardware**.
-- Transmit timings. The fields under **Settings → Radio Setup... → Transmit → Timings (in ms)** are dimmed: "Unavailable: this radio does not accept transmit timings from here. No delay or timeout set here is applied." The transmit time-out that applies is **Transmit time-out (this computer)** on the same page; see [Transmit time-out](./tx-controls.md#transmit-time-out).
+- Transmit timings. The fields under **Settings → Radio Setup... → Transmit → Timings (in ms)** (other than **TX Off Delay (ms):**, which AetherSDR applies itself) are dimmed: "Unavailable: this radio does not accept transmit timings from here. No delay or timeout set here is applied." The transmit time-out that applies is **Transmit time-out (this computer)** on the same page; see [Transmit time-out](./tx-controls.md#transmit-time-out).
 - Controls the HL2 cannot honor are dimmed with their reason, or refuse with a notice.
-
-## Known issues
-
-- RF1's output level against the RF power slider, and its harmonics, have not been measured ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257)). Start low and use a fixed attenuator before any receiver or analyzer.
-- Each over starts with keyed silence before your audio is transmitted: about 125 ms from the microphone and 175 to 195 ms from a TCI client, longer when the client's audio arrives unevenly ([#6052](https://github.com/aethersdr/AetherSDR/issues/6052)).
-- With no audio input device on the computer, a voice transmit still keys the HL2 but sends no RF. The AetherTX notice says so, and the first voice transmission in that state also shows the notice on the panadapter; CW, TUNE and TCI audio are not affected. See [Aetherial Audio](./aetherial-audio.md#requirements) ([#7078](https://github.com/aethersdr/AetherSDR/issues/7078)).
-- A CW key on the HL2's own key jack gives no sidetone on the computer: the radio makes the CW itself, the receiver is muted while it does, and the client sidetone follows only AetherSDR's own keyer ([#5909](https://github.com/aethersdr/AetherSDR/issues/5909)). An HL2+ with the AK4951 selected plays its own sidetone instead; see **Local Audio** above.
-- On an HL2+ (AK4951), CW keyed by AetherSDR (a paddle on the computer, CW text, or a TCI or CAT keyer) has no sidetone on the radio's headphone output ([#7651](https://github.com/aethersdr/AetherSDR/issues/7651)).
-- On an HL2+ (AK4951), AetherSDR sets the radio keyer's CW PTT delay to 0 and its hang time to the CW **Delay:** (1023 ms at most), replacing values another program may have set since the radio was powered on. A changed setting is sent only after the radio reports its keyer idle, so a change to **Speed:**, sidetone level, pitch or **Delay:** made while the radio is transmitting or within its hang time applies once the radio has dropped out of transmit. A key-down in the few milliseconds before that write reaches the radio can still hold the radio in transmit for about 5.5 s with no carrier before the first element goes out: the radio's keyer ends a delay only on an exact count, and a delay shortened under a running count waits for its counter to wrap. A shorter **Delay:** strands the hang the same way only if it reaches the radio more than one element, one space and the new hang time after that idle report; the radio then stays in transmit with no carrier for about 5.5 s after the last element. The keyer speed from the CW sidebar is sent the same way. A dot at the 60 WPM cap lasts 20 ms, so a speed change can only strand an element if it reaches the radio more than about 20 ms after that idle report; then a dah can stay keyed, with carrier, for about 5.5 s.
-- Paddle CW from AetherSDR's keyer goes on the air at least the **Edge lead:** after the sidetone (**HL2 Hardware → CW Timing**, 40 ms unless you change it), so that a busy computer does not change dit and dah lengths. If the app stalls for longer than that, the rest of that transmission goes out later by the stall, with the same element lengths, and the gap before it is that much longer. A stall of more than a quarter second beyond the edge lead stops the carrier until the transmission ends, and the panadapter shows a "TX failed" notice reading "CW keying fell too far behind" once for that transmission ([#5065](https://github.com/aethersdr/AetherSDR/issues/5065)).
-- The HL2+ (AK4951) **MIC** input has not yet been tested on the air or with a companion board. **Mic +20 dB Boost** has not been measured on a companion board either.
-- One user reports a row of evenly spaced peaks on the 10 m panadapter while transmitting FT8 at 28.074 MHz. It is not confirmed: a receive-only check of 10 m on another HL2 found none on a dummy load ([#6577](https://github.com/aethersdr/AetherSDR/issues/6577)).
-- One user reports that a transmission keyed over TCI on v26.11.2 drops out every few seconds. It is not reproduced: in 31 TCI overs into a dummy load on another HL2, on v26.11.2 and on main of 2026-11-12 (`50ed5fff2`), transmit and audio held for the whole over ([#7188](https://github.com/aethersdr/AetherSDR/issues/7188)).
-
-### What has not been tested
-
-This page was checked with one Hermes-Lite 2 (gateware 74) at one station. `radiocert` `tune`, `rx`, `tx`, `meters`, `persist` and `all` ran on macOS and on Linux; on Linux without a desktop and with null audio devices. Reports from other setups are welcome ([#5678](https://github.com/aethersdr/AetherSDR/issues/5678)).
-
-Field time continues after the Supported label: at least 20 hours on the air with a released build, from at least two stations (one of them not ON8ST's), over at least two weeks, with no open bug against the supported HL2 in that time. Each station posts its hours, modes, OS, version, gateware and board on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678).
-
-Not yet tested:
-
-- Windows: not yet certified. That waits for a Windows `radiocert` run posted on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678). Boards built on the HL2 are not tested either.
-- Transmitting into an antenna: every transmit test went into a dummy load.
-- Calibrated power: the forward power and SWR readings are not checked against a calibrated meter, so they are not calibrated watts.
-- Transmit linearity: intermodulation (IMD) has not been measured with a calibrated instrument.
-- CW sent with a key on the radio's own jack.
-- What the radio does when AetherSDR disconnects, hangs or crashes while transmitting. Refusing to transmit while the session is stopped is checked by automated tests only, not on a radio.
-- Receive audio in each mode, end to end on a radio. AGC, a manual notch, squelch, NR and ANF are checked by automated tests without a radio, in USB only (NR and ANF also in CW for the mode rule).
-- Receive on 10 m free of spurs from the radio itself.
-- A change made from a CAT or TCI program reaching both the on-screen control and the radio.
-- Modes, filters and bands coming back after a restart are checked by automated tests without a radio; saved filter presets are not covered.
-- Two HL2s used from one computer.
-- aetherd, the headless server: only connecting and receive controls have been checked, with one HL2. Its AGC threshold, noise blanker, noise reduction, RIT and RF gain controls are checked by automated tests only. aetherd does not transmit with an HL2.
 
 ## Troubleshooting
 

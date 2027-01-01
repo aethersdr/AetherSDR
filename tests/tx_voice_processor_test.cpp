@@ -1,4 +1,6 @@
+#include "core/ClientClarity.h"
 #include "core/ClientComp.h"
+#include "core/ClientCompOffState.h"
 #include "core/ClientEq.h"
 #include "core/ClientFinalLimiter.h"
 #include "core/ClientPudu.h"
@@ -8,12 +10,16 @@
 #include "core/ClientTxTestTone.h"
 #include "core/RNNoiseFilter.h"
 #include "core/Resampler.h"
+#include "core/ClientCfc.h"
+#include "core/ClientMultiband.h"
 #include "core/TxChainLayout.h"
+#include "core/TxProcessingPolicy.h"
 #include "core/TxVoiceProcessor.h"
 
 #include <QByteArray>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+using AetherSDR::ClientCfc;
+using AetherSDR::ClientMultiband;
 using AetherSDR::ClientTube;
 using AetherSDR::RNNoiseFilter;
 using AetherSDR::Resampler;
@@ -547,7 +555,7 @@ void testMicPathReachesEgressAsDuplicatedMono()
             reverb.setMix(0.42f);
             limiter.setEnabled(true);
             quindar.setEnabled(true);
-            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, &limiter, &tone, &quindar});
+            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, nullptr, &limiter, &tone, &quindar});
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
             processor.setMicGain(0.7f);
@@ -926,6 +934,67 @@ void testNinthSlotStageRuns()
            processed
                && processor.normalizedFloat48Stereo()
                       != processor.postChannelStripFloat48Stereo());
+}
+
+// CFC in its chain slot: on, it changes the audio and its FFT length joins
+// the reported latency; off, the strip passes the audio and the latency
+// drops it.
+void testCfcStageRunsAndBypasses()
+{
+    ClientCfc cfc;
+    cfc.setPrecompDb(12.0f);  // a quiet tone comes out 12 dB up
+    TxVoiceProcessor processor;
+    TxVoiceProcessor::Processors processors;
+    processors.cfc = &cfc;
+    processor.setProcessors(processors);
+    processor.setStageOrder(packedSingleStage(TxVoiceProcessor::Stage::Cfc));
+    processor.setMeasurementCaptureEnabled(true);
+    processor.prepare(48000, 1024);
+    const int baseLatency = processor.latencyFrames();
+
+    cfc.setEnabled(true);
+    bool changed = false;
+    for (int block = 0; block < 10; ++block) {
+        QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+        processor.processCapturedInt16(tone);
+        changed = changed
+                  || processor.normalizedFloat48Stereo() != processor.postChannelStripFloat48Stereo();
+    }
+    report("an enabled CFC changes the post-strip audio", changed);
+    report("its FFT length joins the reported latency",
+           processor.latencyFrames() == baseLatency + ClientCfc::kDefaultFftSize);
+
+    cfc.setEnabled(false);
+    QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+    processor.processCapturedInt16(tone);
+    report("a bypassed CFC leaves the post-strip audio alone",
+           processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo());
+    report("and leaves the latency", processor.latencyFrames() == baseLatency);
+}
+
+// Multiband in its chain slot: on, it changes the audio without delay; off, the
+// strip passes it bit for bit.
+void testMultibandStageRunsAndBypasses()
+{
+    ClientMultiband multiband;
+    multiband.setAmountPercent(100.0f);
+    TxVoiceProcessor processor;
+    TxVoiceProcessor::Processors processors;
+    processors.multiband = &multiband;
+    processor.setProcessors(processors);
+    processor.setStageOrder(packedSingleStage(TxVoiceProcessor::Stage::Multiband));
+    processor.setMeasurementCaptureEnabled(true);
+    processor.prepare(48000, 1024);
+    const int baseLatency = processor.latencyFrames();
+    const auto passes = [&processor] {
+        QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);
+        processor.processCapturedInt16(tone);
+        return processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo();
+    };
+    report("a bypassed Multiband leaves the audio bit-identical", passes());
+    multiband.setEnabled(true);
+    report("an enabled Multiband changes it", !passes());
+    report("and adds no latency", processor.latencyFrames() == baseLatency);
 }
 
 void testNonFiniteSamplesCannotPoisonEgressSrc()
@@ -1480,10 +1549,433 @@ void testRnnoiseResetRunsOnTheProcessingThread()
            cleared->isValid() && !clearedOut.isEmpty() && clearedOut == recreatedOut);
 }
 
+// ── The clarity stage ───────────────────────────────────────────────────
+// Three strips differ only in what the case sets: a compressor with its phase
+// rotator, drive and limiter, an EQ, and the final limiter behind them.
+struct ClarityRig {
+    AetherSDR::ClientEq eq;
+    AetherSDR::ClientComp comp;
+    AetherSDR::ClientFinalLimiter limiter;
+    AetherSDR::ClientClarity clarity;
+    TxVoiceProcessor processor;
+
+    explicit ClarityRig(bool withStage, bool enabled = false, int rotatorStages = 4)
+    {
+        using namespace AetherSDR;
+        ClientEq::BandParams band;
+        band.freqHz = 1500.0f;
+        band.gainDb = 6.0f;
+        band.type = ClientEq::FilterType::Peak;
+        eq.prepare(TxVoiceProcessor::kDspRate);
+        eq.setBand(0, band);
+        eq.setActiveBandCount(1);
+        eq.setEnabled(true);
+        comp.setEnabled(true);
+        comp.setPhaseRotatorStages(rotatorStages);
+        comp.setDriveDb(6.0f);
+        comp.setLimiterEnabled(true);
+        limiter.setEnabled(true);
+        if (withStage) {
+            loaded = clarity.loadWeights(QStringLiteral(CLARITY_FIXTURE_DIR "/small.bin"));
+            clarity.setEnabled(enabled);
+        }
+        TxVoiceProcessor::Processors p;
+        p.eq = &eq;
+        p.comp = &comp;
+        p.finalLimiter = &limiter;
+        p.clarity = withStage ? &clarity : nullptr;
+        processor.setProcessors(p);
+        prepared = processor.prepare(24000, 4096);
+        using Stage = TxVoiceProcessor::Stage;
+        uint64_t order = 0;
+        prepared = AetherSDR::TxChainLayout::pack(std::vector{Stage::Eq, Stage::Comp}, order)
+            && prepared;
+        processor.setStageOrder(order);
+    }
+
+    // One 20 ms block of a two-tone "voice" at `amplitude`, in place.
+    QByteArray run(int block, double amplitude = 0.3)
+    {
+        constexpr int kFrames = 480;
+        QByteArray audio(kFrames * 2 * static_cast<int>(sizeof(int16_t)), Qt::Uninitialized);
+        auto* s = reinterpret_cast<int16_t*>(audio.data());
+        for (int i = 0; i < kFrames; ++i) {
+            const double t = (block * kFrames + i) / 24000.0;
+            const double x = amplitude * (std::sin(2.0 * M_PI * 500.0 * t)
+                                          + std::sin(2.0 * M_PI * 1700.0 * t));
+            s[2 * i] = s[2 * i + 1] = static_cast<int16_t>(x * 32767.0);
+        }
+        processor.processCapturedInt16(audio);
+        return audio;
+    }
+
+    bool loaded{false};
+    bool prepared{false};
+};
+
+double int16Rms(const QByteArray& audio)
+{
+    const auto* s = reinterpret_cast<const int16_t*>(audio.constData());
+    const int n = audio.size() / static_cast<int>(sizeof(int16_t));
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) {
+        sum += static_cast<double>(s[i]) * s[i];
+    }
+    return n > 0 ? std::sqrt(sum / n) : 0.0;
+}
+
+// Off, the strip is the one without the stage: same bytes, same delay.
+void testClarityOffIsTheStripWithoutIt()
+{
+    ClarityRig without(false);
+    ClarityRig off(true, false);
+    bool same = off.loaded && without.prepared && off.prepared;
+    for (int i = 0; i < 50; ++i) {
+        same = same && without.run(i) == off.run(i);
+    }
+    report("clarity off: bytes identical to a strip without the stage", same);
+    report("clarity off: latency identical to a strip without the stage",
+           off.clarity.isReady()
+               && without.processor.latencyFrames() == off.processor.latencyFrames());
+    report("clarity off: the compressor's phase rotator still runs",
+           off.processor.lastStripFacts().ran(AetherSDR::TxVoiceFunction::PhaseRotator)
+               && !off.processor.lastStripFacts().ran(AetherSDR::TxVoiceFunction::Cessb));
+}
+
+// ── The Compressor's switch ─────────────────────────────────────────────
+// The strip with one compressor in it, float in and float out of the stages.
+struct CompRig {
+    AetherSDR::ClientComp comp;
+    TxVoiceProcessor processor;
+    bool prepared{false};
+
+    explicit CompRig(bool withStage = true)
+    {
+        TxVoiceProcessor::Processors p;
+        p.comp = withStage ? &comp : nullptr;
+        processor.setProcessors(p);
+        prepared = processor.prepare(TxVoiceProcessor::kDspRate, 4096);
+        processor.setMeasurementCaptureEnabled(true);
+        processor.setStageOrder(static_cast<uint64_t>(TxVoiceProcessor::Stage::Comp));
+    }
+    void set(const AetherSDR::ClientCompOffState& c)
+    {
+        comp.setEnabled(c.enabled);
+        comp.setRatio(c.ratio);
+        comp.setMakeupDb(c.makeupDb);
+        comp.setDriveDb(c.driveDb);
+        comp.setPhaseRotatorStages(c.phaseRotatorStages);
+        comp.setLimiterEnabled(c.limiterEnabled);
+        comp.setLimiterCeilingDb(c.limiterCeilingDb);
+    }
+    std::vector<float> run(const std::vector<float>& in)
+    {
+        QByteArray out;
+        prepared = processor.processFloat48(in.data(), static_cast<int>(in.size() / 2), out) && prepared;
+        const QByteArray& f = processor.postChannelStripFloat48Stereo();
+        const auto* s = reinterpret_cast<const float*>(f.constData());
+        return {s, s + f.size() / static_cast<int>(sizeof(float))};
+    }
+};
+
+// 10 ms of a lopsided voice-like sound: silence, quiet, and well over full scale.
+std::vector<float> compInput(int block)
+{
+    constexpr int kFrames = 480;
+    constexpr std::array<double, 5> kLevels{0.0, 0.05, 0.4, 1.4, 0.2};
+    const double level = kLevels[static_cast<std::size_t>(block / 4) % kLevels.size()];
+    std::vector<float> x(2 * kFrames);
+    for (int i = 0; i < kFrames; ++i) {
+        const double t = (block * kFrames + i) / 48000.0;
+        const double v = level * (0.6 * std::sin(2.0 * M_PI * 220.0 * t)
+                                  + 0.3 * std::sin(2.0 * M_PI * 440.0 * t + 0.9)
+                                  + 0.1 * std::sin(2.0 * M_PI * 1900.0 * t));
+        x[2 * static_cast<std::size_t>(i)] = static_cast<float>(v);
+        x[2 * static_cast<std::size_t>(i) + 1] = static_cast<float>(v);
+    }
+    return x;
+}
+
+void testCompOffIsTheStripWithoutIt()
+{
+    CompRig off;
+    CompRig without(false);
+    off.set({.enabled = false, .driveDb = 12.0f, .phaseRotatorStages = 4,
+             .limiterEnabled = true, .limiterCeilingDb = -20.0f});
+    bool same = true;
+    bool idle = true;
+    for (int i = 0; i < 40; ++i) {
+        const std::vector<float> in = compInput(i);
+        const std::vector<float> out = off.run(in);
+        same = same && out == in && out == without.run(in);
+        const AetherSDR::TxStripFacts facts = off.processor.lastStripFacts();
+        idle = idle && facts.passesStrip && facts.ranMask == 0 && facts.suppressedMask == 0;
+    }
+    report("compressor off: Drive, Phase and limiter are out of the audio too",
+           same && off.prepared && without.prepared);
+    report("compressor off: the facts name nothing of it", idle);
+}
+
+// Settings from before "off means off": the samples a stage that was off
+// made then, against those the same settings make now, as migrated.
+void testMigratedCompSoundsTheSame()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    bool sameAudio = true;
+    bool sameFacts = true;
+    int cases = 0;
+    for (const float drive : {0.0f, 0.5f, 6.0f, 18.0f}) {
+        for (const int phase : {0, 1, 4, 6}) {
+            for (const bool limiter : {false, true}) {
+                for (const float ceiling : {-1.0f, -9.5f}) {
+                    for (const unsigned held : {0u, 1u << AetherSDR::txIndex(F::PhaseRotator),
+                                                1u << AetherSDR::txIndex(F::Compressor)}) {
+                        AetherSDR::ClientCompOffState saved{
+                            .enabled = false, .ratio = 4.0f, .makeupDb = 9.0f, .driveDb = drive,
+                            .phaseRotatorStages = phase, .limiterEnabled = limiter,
+                            .limiterCeilingDb = ceiling};
+                        if (!saved.usedWhileOff()) {
+                            continue;
+                        }
+                        // What the strip did then with a stage that was off.
+                        CompRig then;
+                        then.set(saved);
+                        const bool rotator = phase > 0;
+                        const bool compression = drive > 0.0f && limiter;
+                        const bool skipRotator =
+                            rotator && (held >> AetherSDR::txIndex(F::PhaseRotator) & 1u);
+                        const bool skipCompression =
+                            compression && (held >> AetherSDR::txIndex(F::Compressor) & 1u);
+
+                        saved.keepSound();
+                        CompRig now;
+                        now.set(saved);
+                        now.processor.setRadioHeldFunctions(static_cast<std::uint8_t>(held));
+                        for (int i = 0; i < 24; ++i) {
+                            const std::vector<float> in = compInput(i);
+                            std::vector<float> before = in;
+                            then.comp.process(before.data(), 480, 2, skipRotator, skipCompression);
+                            const std::vector<float> after = now.run(in);
+                            sameAudio = sameAudio && now.prepared && after.size() == before.size()
+                                && std::memcmp(after.data(), before.data(),
+                                               before.size() * sizeof(float)) == 0;
+                            const AetherSDR::TxStripFacts f = now.processor.lastStripFacts();
+                            sameFacts = sameFacts
+                                && f.ran(F::PhaseRotator) == (rotator && !skipRotator)
+                                && f.suppressed(F::PhaseRotator) == skipRotator
+                                && f.ran(F::Compressor) == (compression && !skipCompression)
+                                && f.suppressed(F::Compressor) == skipCompression;
+                        }
+                        ++cases;
+                    }
+                }
+            }
+        }
+    }
+    report("a compressor that was off with Drive, Phase or a limiter: same samples as migrated",
+           sameAudio && cases > 100);
+    report("... and the same functions left to the radio", sameFacts);
+}
+
+void testCompSwitchDoesNotClick()
+{
+    CompRig rig;
+    const AetherSDR::ClientCompOffState settings{
+        .enabled = true, .ratio = 1.0f, .makeupDb = 12.0f, .driveDb = 0.0f,
+        .phaseRotatorStages = 0, .limiterEnabled = true, .limiterCeilingDb = -1.0f};
+    rig.set(settings);
+    // 100 Hz at 0.2: 0.0026 a sample at most, 0.0104 with the 12 dB.
+    const auto tone = [](int block) {
+        std::vector<float> x(2 * 128);
+        for (int i = 0; i < 128; ++i) {
+            const double t = (block * 128 + i) / 48000.0;
+            x[2 * static_cast<std::size_t>(i)] = x[2 * static_cast<std::size_t>(i) + 1] =
+                static_cast<float>(0.2 * std::cos(2.0 * M_PI * 100.0 * t));
+        }
+        return x;
+    };
+    double worst = 0.0;
+    double last = 0.0;
+    bool loudAtOnce = false;
+    bool passesWhenOff = false;
+    bool meterMoved = false;
+    bool meterRests = false;
+    for (int block = 0; block < 60; ++block) {
+        // Off at the crest of the tone, where a cut would be largest; then on.
+        if (block == 15) rig.comp.setEnabled(false);
+        if (block == 30) rig.comp.setEnabled(true);
+        const std::vector<float> in = tone(block);
+        const std::vector<float> out = rig.run(in);
+        if (block == 0) {
+            loudAtOnce = out[0] > 0.7f;  // nothing to fade from
+            last = static_cast<double>(out[0]);
+        }
+        for (std::size_t i = 0; i < out.size(); i += 2) {
+            worst = std::max(worst, std::abs(static_cast<double>(out[i]) - last));
+            last = static_cast<double>(out[i]);
+        }
+        if (block == 14) meterMoved = rig.comp.outputPeakDb() > -20.0f;
+        if (block == 20) {
+            passesWhenOff = out == in;
+            meterRests = rig.comp.outputPeakDb() <= -120.0f && rig.comp.inputPeakDb() <= -120.0f;
+        }
+    }
+    report("compressor switched while transmitting: no step in the audio", worst < 0.02,
+           QString::number(worst).toStdString());
+    report("... full strength from the first block of a stream", loudAtOnce);
+    report("... untouched audio once it is off", passesWhenOff);
+    report("... and its meters fall to rest", meterMoved && meterRests);
+
+    // On again it starts fresh: a limiter driven hard before would hold the
+    // level down for its release time.
+    CompRig hot;
+    hot.set(settings);
+    CompRig fresh;
+    fresh.set({.enabled = false, .ratio = 1.0f, .makeupDb = 12.0f});
+    for (int i = 0; i < 4; ++i) {
+        hot.run(std::vector<float>(2 * 480, 1.0f));
+    }
+    hot.comp.setEnabled(false);
+    const std::vector<float> quiet(2 * 480, 0.01f);
+    hot.run(quiet);
+    fresh.run(quiet);
+    hot.comp.setEnabled(true);
+    fresh.comp.setEnabled(true);
+    report("... and holds nothing from before", hot.run(quiet) == fresh.run(quiet));
+}
+
+void testClarityOnAddsItsDelayAndOwnsItsFunctions()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig on(true, true);
+    bool differs = false;
+    for (int i = 0; i < 50; ++i) {
+        differs = (off.run(i) != on.run(i)) || differs;
+    }
+    report("clarity on: it is in the audio", on.loaded && differs);
+    report("clarity on: latency grows by the stage's own delay",
+           on.clarity.latencyFrames() > 0
+               && on.processor.latencyFrames()
+                   == off.processor.latencyFrames() + on.clarity.latencyFrames());
+    const AetherSDR::TxStripFacts facts = on.processor.lastStripFacts();
+    report("clarity on: the facts name rotator, compressor and peak control",
+           facts.ran(F::PhaseRotator) && facts.ran(F::Compressor) && facts.ran(F::Cessb));
+
+    // One rotator: the compressor's setting makes no difference to the audio.
+    ClarityRig rotatorSet(true, true, 4);
+    ClarityRig rotatorUnset(true, true, 0);
+    bool same = true;
+    for (int i = 0; i < 50; ++i) {
+        same = same && rotatorSet.run(i) == rotatorUnset.run(i);
+    }
+    report("clarity on: the compressor's phase rotator does not run too", same);
+}
+
+// Outside a voice mode, or while the radio holds one of its functions, the
+// stage leaves the audio alone and resumes without sound from before.
+void testClarityStepsAside()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig digital(true, true);
+    digital.processor.setVoiceMode(false);
+    bool same = true;
+    for (int i = 0; i < 50; ++i) {
+        same = same && off.run(i) == digital.run(i);
+    }
+    report("clarity on, digital mode: bytes identical to off", same);
+    report("clarity on, digital mode: no delay, nothing owned, switch kept",
+           digital.processor.latencyFrames() == off.processor.latencyFrames()
+               && !digital.processor.lastStripFacts().ran(F::Cessb)
+               && digital.clarity.isEnabled());
+
+    ClarityRig heldOff(true, false);
+    ClarityRig held(true, true);
+    for (AetherSDR::TxVoiceFunction f : AetherSDR::kTxClarityFunctions) {
+        const auto bit = static_cast<std::uint8_t>(1u << AetherSDR::txIndex(f));
+        held.processor.reset();
+        heldOff.processor.reset();
+        held.processor.setRadioHeldFunctions(bit);
+        heldOff.processor.setRadioHeldFunctions(bit);
+        bool equal = true;
+        for (int i = 0; i < 20; ++i) {
+            equal = equal && heldOff.run(i) == held.run(i);
+        }
+        const AetherSDR::TxStripFacts facts = held.processor.lastStripFacts();
+        report("clarity on, function held by the radio: bytes identical to off, reported held",
+               equal && facts.suppressed(f) && !facts.ran(F::Cessb)
+                   && held.processor.latencyFrames() == heldOff.processor.latencyFrames());
+    }
+
+    // Loud audio, a hold, silence, then the hold ends: only silence may follow.
+    ClarityRig resumed(true, true);
+    for (int i = 0; i < 50; ++i) {
+        resumed.run(i);
+    }
+    resumed.processor.setRadioHeldFunctions(AetherSDR::kTxClarityMask);
+    for (int i = 50; i < 100; ++i) {
+        resumed.run(i, 0.0);
+    }
+    resumed.processor.setRadioHeldFunctions(0);
+    double loudest = 0.0;
+    for (int i = 100; i < 130; ++i) {
+        loudest = std::max(loudest, int16Rms(resumed.run(i, 0.0)));
+    }
+    report("clarity resumes after a hold without replaying old audio", loudest < 4.0,
+           "loudest block RMS " + std::to_string(loudest));
+}
+
+// A transmit filter wider than the stage can send: it stays out rather than
+// narrow the signal, also when the filter opens mid-transmission.
+void testClarityLeavesAWideFilterAlone()
+{
+    using F = AetherSDR::TxVoiceFunction;
+    ClarityRig off(true, false);
+    ClarityRig wide(true, true);
+    wide.clarity.setRadioFilter(50, 8000);
+    bool same = wide.loaded;
+    for (int i = 0; i < 50; ++i) {
+        same = same && off.run(i) == wide.run(i);
+    }
+    report("clarity on, wide filter: bytes identical to off", same);
+    report("clarity on, wide filter: no delay, nothing owned, switch kept",
+           wide.processor.latencyFrames() == off.processor.latencyFrames()
+               && !wide.processor.lastStripFacts().ran(F::Cessb) && wide.clarity.isEnabled());
+
+    wide.clarity.setRadioFilter(100, wide.clarity.outputBand().highHz);
+    bool differs = false;
+    for (int i = 50; i < 100; ++i) {
+        differs = (off.run(i) != wide.run(i)) || differs;
+    }
+    report("clarity on, filter narrowed while running: back in the audio",
+           differs && wide.processor.lastStripFacts().ran(F::Cessb));
+    wide.clarity.setRadioFilter(50, 7000);
+    wide.run(100);
+    report("clarity on, filter widened while running: out of the audio",
+           !wide.processor.lastStripFacts().ran(F::Cessb)
+               && wide.processor.latencyFrames() == off.processor.latencyFrames());
+
+    wide.clarity.setRadioFilter(50, 6000);
+    for (int i = 101; i < 120; ++i) {
+        wide.run(i);
+    }
+    report("clarity runs through a 6 kHz filter, following it",
+           wide.processor.lastStripFacts().ran(F::Cessb)
+               && wide.clarity.outputBand().highHz == 5920);
+}
+
 } // namespace
 
 int main()
 {
+    testCompOffIsTheStripWithoutIt();
+    testMigratedCompSoundsTheSame();
+    testCompSwitchDoesNotClick();
+    testClarityOffIsTheStripWithoutIt();
+    testClarityOnAddsItsDelayAndOwnsItsFunctions();
+    testClarityStepsAside();
+    testClarityLeavesAWideFilterAlone();
     testFixedRateContract();
     testVoiceSrcBandwidthAndAliasRejection();
     testCapturedRateSrcBandwidthAndAliasRejection();
@@ -1502,6 +1994,8 @@ int main()
     testChannelStripRunsAt48k();
     testVoiceControlsStayFixedWithinTheBlock();
     testNinthSlotStageRuns();
+    testCfcStageRunsAndBypasses();
+    testMultibandStageRunsAndBypasses();
     testNonFiniteSamplesCannotPoisonEgressSrc();
     testNonFiniteCapturedFloatCannotPoisonIngressSrc();
     testMeasurementCaptureCanBeDisabled();

@@ -26,10 +26,11 @@ public:
     explicit PooDooLogo(QWidget* parent = nullptr);
 
     void setPudu(ClientPudu* p);
-    // Override the rendered wordmark.  Default is "PooDoo™" (used by
-    // the docked applet + floating editor).  The strip panel sets it
-    // to "AetherVoice™" for the strip and the AetherRX page.
+    // Override the rendered wordmark.  Default is "PooDoo™" (used by the
+    // floating editor).  The docked applet, the AetherTX page and the
+    // AetherRX page set it to "Exciter".
     void setWordmark(const QString& mark);
+    [[nodiscard]] QString wordmark() const { return m_wordmark; }
 
 protected:
     void paintEvent(QPaintEvent* ev) override;

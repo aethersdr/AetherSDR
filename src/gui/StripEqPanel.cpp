@@ -6,7 +6,9 @@
 #include "ClientEqOutputFader.h"
 #include "ClientEqParamRow.h"
 #include "ComboStyle.h"
+#include "LightCombo.h"
 #include "EditorFramelessTitleBar.h"
+#include "EqView.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientEq.h"
@@ -34,6 +36,10 @@ namespace {
 constexpr int kDefaultWidth  = 900;
 constexpr int kDefaultHeight = 520;
 
+// Ticks after which a tap that never changes holds no audio, only the last of
+// it.
+constexpr int kStaleTaps = 300 / kPanelTickMs;
+
 constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
@@ -48,9 +54,10 @@ constexpr const char* kWindowStyle =
 // thing in their own tooltips.
 class ElidingLabel final : public QLabel {
 public:
-    explicit ElidingLabel(const QString& text, QWidget* parent = nullptr)
-        : QLabel(parent)
-        , m_full(text)
+    // Below `least` pixels it shows nothing rather than a stub.
+    explicit ElidingLabel(const QString& text, int least)
+        : m_full(text)
+        , m_least(least)
     {
         setToolTip(text);
         setAccessibleDescription(text);
@@ -71,7 +78,7 @@ protected:
 private:
     void applyElision()
     {
-        const QString shown =
+        const QString shown = width() < m_least ? QString() :
             fontMetrics().elidedText(m_full, Qt::ElideRight, width());
         // Only when it changed: setText() inside a resize otherwise posts a
         // layout request that resizes it again.
@@ -81,14 +88,16 @@ private:
     }
 
     QString m_full;
+    int m_least;
 };
 
 } // namespace
 
-StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
+StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
+    const bool light = look == StageLook::Light;
     setWindowTitle("Aetherial Parametric EQ");
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
@@ -112,24 +121,39 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
     // lives in the frameless title bar above instead.
     {
         auto* row = new QHBoxLayout;
-        row->setSpacing(8);
+        row->setSpacing(light ? 4 : 8);
         auto* hint = new ElidingLabel(QStringLiteral(
             "Drag peak/shelf = freq + gain · "
             "drag HP/LP = freq + Q · Shift + drag for Q · "
-            "click icon to cycle type"));
-        AetherSDR::ThemeManager::instance().applyStyleSheet(hint, "QLabel { color: {{color.background.3}}; font-size: 10px; }");
+            "click icon to cycle type"), light ? 140 : 0);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(hint, light
+            ? "QLabel { color: {{color.canon.muted}}; font-size: 10px; }"
+            : "QLabel { color: {{color.background.3}}; font-size: 10px; }");
         row->addWidget(hint, 1);
+
+        // The Light look's names and choices, a size smaller: the row is as
+        // wide as the smallest window lets it be.
+        const char* const nameStyle = light
+            ? "QLabel { color: {{color.canon.inkSoft}}; font-size: 10px; font-weight: 600; }"
+            : "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }";
+        const auto newCombo = [light]() -> QComboBox* {
+            if (light) {
+                return new LightCombo(nullptr, 10);
+            }
+            auto* combo = new QComboBox;
+            AetherSDR::applyComboStyle(combo);
+            return combo;
+        };
 
         // Reference curve overlay — paints one of several target curves
         // on the EQ canvas as a thin amber line.  Includes the AT&T 1959
         // Bell Labs presence-peak target plus digitised responses of
         // famous SSB microphones.  Persisted globally.
         auto* refLbl = new QLabel("Ref:");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(refLbl,
-            "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(refLbl, nameStyle);
         row->addWidget(refLbl);
 
-        auto* refCombo = new QComboBox;
+        auto* refCombo = newCombo();
         for (const QString& id : ClientEqCurveWidget::referenceCurveIds())
             refCombo->addItem(id, id);
         refCombo->setFixedHeight(24);
@@ -141,7 +165,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
             "• Shure 444 — broadcast-style desk mic, gentler boost\n"
             "• Heil HC-5 — modern dynamic SSB element\n"
             "Used as a visual target while you adjust EQ bands.");
-        AetherSDR::applyComboStyle(refCombo);
 
         const QString savedRef = AppSettings::instance()
             .value("ClientEqReferenceCurve", "Off").toString();
@@ -162,10 +185,10 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
         // Persisted globally (single user preference, shared between RX
         // and TX editors).
         auto* smoothingLbl = new QLabel("Smoothing:");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(smoothingLbl, "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(smoothingLbl, nameStyle);
         row->addWidget(smoothingLbl);
 
-        auto* smoothingCombo = new QComboBox;
+        auto* smoothingCombo = newCombo();
         smoothingCombo->addItem("Off (1/96)", 96);
         smoothingCombo->addItem("1/24",       24);
         smoothingCombo->addItem("1/12",       12);
@@ -176,7 +199,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
             "Fractional-octave smoothing applied to the analyzer trace.\n"
             "Lower fraction = smoother (1/3 = most, 1/96 = off).\n"
             "Affects display only — EQ math is unchanged.");
-        AetherSDR::applyComboStyle(smoothingCombo);
 
         const int savedFraction = AppSettings::instance()
             .value("ClientEqSmoothingFraction", "96").toInt();
@@ -222,6 +244,10 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
             "  border-color: {{color.meter.gainReduction}};"
             "}"
             "QPushButton:checked:hover { background: {{color.meter.gainReduction}}; }");
+        if (light) {
+            stagelight::styleChip(peakHoldBtn, QStringLiteral("color.meter.gainReductionText"));
+            peakHoldBtn->setMinimumWidth(58);
+        }
         connect(peakHoldBtn, &QPushButton::toggled, this, [this](bool on) {
             if (m_canvas) m_canvas->setPeakHoldFrozen(on);
         });
@@ -229,7 +255,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
 
         // Global filter-family selector — applies to HP/LP cascade math.
         // Shelves and peaks keep their native 2nd-order topology.
-        m_familyCombo = new QComboBox;
+        m_familyCombo = newCombo();
         m_familyCombo->addItem("Butterworth",
             static_cast<int>(ClientEq::FilterFamily::Butterworth));
         m_familyCombo->addItem("Chebyshev",
@@ -245,7 +271,6 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
             "• Chebyshev — steeper transition, 1 dB passband ripple\n"
             "• Bessel — linear phase, gentler rolloff\n"
             "• Elliptic — steepest transition, ripple in both bands");
-        AetherSDR::applyComboStyle(m_familyCombo);
         connect(m_familyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int idx) {
             ClientEq* eq = (m_path == ClientEqApplet::Path::Rx)
@@ -271,6 +296,12 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
             "}"
             "QPushButton:hover { background: {{color.background.1}}; }"
             "QPushButton:pressed { background: {{color.background.1}}; }");
+        if (light) {
+            stagelight::styleChip(resetBtn);
+            refCombo->setAccessibleName(tr("Reference curve"));
+            smoothingCombo->setAccessibleName(tr("Spectrum smoothing"));
+            m_familyCombo->setAccessibleName(tr("Low-pass and high-pass filter family"));
+        }
         connect(resetBtn, &QPushButton::clicked, this, [this]() {
             ClientEq* eq = (m_path == ClientEqApplet::Path::Rx)
                 ? m_audio->clientEqRx() : m_audio->clientEqTx();
@@ -331,7 +362,12 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
     // the only thing that grows: without this it swallows every pixel the
     // window has, and 15% of a tall graph buys nothing a shorter one does not
     // already show. The other 15 goes to a spacer at the foot of the column.
-    m_canvas = new ClientEqEditorCanvas;
+    if (light) {
+        m_view = new EqView;
+        m_canvas = m_view->canvas();
+    } else {
+        m_canvas = new ClientEqEditorCanvas;
+    }
     m_canvas->setObjectName(QStringLiteral("stripEqCanvas"));
     m_canvas->setAudioEngine(m_audio);
     // Apply the saved smoothing fraction now that the canvas exists.
@@ -347,7 +383,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
     // 4 px of air top and bottom, so the trace and the band dots are not drawn
     // hard against the icon row above or the band plan below.
     eqColumn->addSpacing(4);
-    eqColumn->addWidget(m_canvas, 1);
+    eqColumn->addWidget(light ? static_cast<QWidget*>(m_view) : m_canvas, 1);
     eqColumn->addSpacing(4);
     // Forward cutoff-line drag events as a path-tagged signal so MainWindow
     // can dispatch to TransmitModel (TX) or the active SliceModel (RX).
@@ -366,7 +402,7 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
     // beside, so the graph gets the window's whole width; the ~30 px it costs
     // in height is the cheaper axis here, and it comes out of the column's
     // slack rather than off the graph.
-    m_outFader = new ClientEqOutputFader;
+    m_outFader = light ? new LightEqOutputFader : new ClientEqOutputFader;
     m_outFader->setOrientation(Qt::Horizontal);
     connect(m_outFader, &ClientEqOutputFader::gainChanged,
             this, [this](float linear) {
@@ -419,7 +455,12 @@ StripEqPanel::StripEqPanel(AudioEngine* engine, QWidget* parent)
     m_fftTimer = new QTimer(this);
     m_fftTimer->setInterval(kPanelTickMs);
     connect(m_fftTimer, &QTimer::timeout,
-            this, &StripEqPanel::tickFftAnalyzer);
+            this, light ? &StripEqPanel::tickLight : &StripEqPanel::tickFftAnalyzer);
+    if (light) {
+        applyLightColors();
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+                this, &StripEqPanel::applyLightColors);
+    }
 
     restoreGeometryFromSettings();
 }
@@ -459,6 +500,42 @@ void StripEqPanel::tickFftAnalyzer()
     }
 }
 
+// The picture reads the EQ itself; what is left is the output meter, from the
+// same tap as ever, and the switch.
+void StripEqPanel::tickLight()
+{
+    ClientEq* eq = m_audio ? m_audio->clientEqTx() : nullptr;
+    if (!eq || !m_view) {
+        return;
+    }
+    m_view->setRunning(eq->isEnabled());
+    m_view->syncSettings();
+
+    std::vector<float> samples(ClientEqFftAnalyzer::kFftSize, 0.0f);
+    if (!m_audio->copyRecentClientEqTxSamples(samples.data(), ClientEqFftAnalyzer::kFftSize)) {
+        return;
+    }
+    m_sameTaps = samples == m_lastTap ? m_sameTaps + 1 : 0;
+    m_lastTap = std::move(samples);
+    if (m_sameTaps == 0) {
+        m_view->offerVoice(m_lastTap);
+    }
+    float peak = 0.0f;
+    if (m_sameTaps < kStaleTaps) {
+        for (const float s : m_lastTap) {
+            peak = std::max(peak, std::fabs(s));
+        }
+    }
+    m_outFader->setPeakLinear(peak);
+}
+
+void StripEqPanel::applyLightColors()
+{
+    const EqRowColors colors = EqView::rowColors(stagelight::paletteFor(this));
+    m_iconRow->setColors(colors);
+    m_paramRow->setColors(colors);
+}
+
 void StripEqPanel::syncBypassFromEq()
 {
     // No in-editor bypass control — bypass lives on the CHAIN widget.
@@ -489,7 +566,12 @@ void StripEqPanel::showForPath(ClientEqApplet::Path path)
 
     ClientEq* eq = (path == ClientEqApplet::Path::Rx)
         ? m_audio->clientEqRx() : m_audio->clientEqTx();
-    m_canvas->setEq(eq);
+    if (m_view) {
+        m_view->setEq(eq);
+        m_view->setRunning(eq && eq->isEnabled());
+    } else {
+        m_canvas->setEq(eq);
+    }
     if (m_iconRow)  m_iconRow->setEq(eq);
     if (m_paramRow) m_paramRow->setEq(eq);
     // Receive runs the EQ's master gain at unity and shows the strip as a meter
@@ -623,6 +705,10 @@ void StripEqPanel::refreshFromEngine()
         : (m_audio ? m_audio->clientEqTx() : nullptr);
     if (m_iconRow)  m_iconRow->refresh();
     if (m_canvas)   m_canvas->update();
+    if (m_view && eq) {
+        m_view->setRunning(eq->isEnabled());
+        m_view->syncSettings();
+    }
     if (m_paramRow) m_paramRow->refresh();
     if (eq && m_familyCombo) {
         QSignalBlocker b(m_familyCombo);
@@ -641,6 +727,10 @@ void StripEqPanel::showEvent(QShowEvent* ev)
 {
     QWidget::showEvent(ev);
     if (m_fftAnalyzer) m_fftAnalyzer->reset();
+    if (m_view) {
+        applyLightColors();
+        tickLight();
+    }
     if (m_fftTimer && !m_fftTimer->isActive()) m_fftTimer->start();
 }
 

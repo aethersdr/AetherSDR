@@ -15,6 +15,10 @@ public:
     // How long after release a PC mic may still reach the air. The tail in
     // flight clears within this; past it, speech would go out unintended.
     static constexpr int kAudioWindowMs = 300;
+    // The most the stages' own delay may add to a hold, whatever they report:
+    // room for the slowest there is, the CFC at its largest FFT with
+    // AetherVoice (341.3 + 55.9 ms).
+    static constexpr int kMaxVoiceTailMs = 400;
 
     // Milliseconds to keep transmitting after a phone-mode PTT release.
     // A missing, malformed or out-of-range stored value reads as 0 (off).

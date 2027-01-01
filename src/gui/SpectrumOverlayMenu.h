@@ -64,12 +64,14 @@ public:
                              int dssFloorDepth = 6,
                              int dssGain = 70,
                              const QColor& lineColor = QColor(0x00, 0xe5, 0xff),
-                             int dssRowSpan = 100);
+                             int dssRowSpan = 100,
+                             int dssTilt = 58,
+                             int dssHistory = 100);
     // Update only the radio-owned pan processing controls from live status.
     // Signal blockers keep status echoes from generating commands back to the
     // radio.
-    // Grey the 3D Span row out when the GPU mesh path is unavailable. The CPU
-    // image fallback ignores rowSpanFactor entirely, so the control would move,
+    // Grey the 3D Span and 3D History rows out when the GPU mesh path is unavailable. The CPU
+    // image fallback ignores both settings, so the controls would move,
     // label, and persist while nothing on screen changed.
     void setDssRowSpanSupported(bool supported);
     // The spectrum's top inset (a header lying over it): sub-panels opened
@@ -91,6 +93,8 @@ public:
                                   int freqScaleFontPt = 8,
                                   int fftSmoothing = 0,
                                   int fftDecombHz = 0);
+
+    void syncWaterfallScrollback(bool on, int minutes);
 
     // Set the panadapter ID this overlay belongs to (for +RX routing).
     void setPanId(const QString& id);
@@ -275,6 +279,8 @@ signals:
     void dssFloorDepthChanged(int dB);
     void dssGainChanged(int pct);
     void dssRowSpanChanged(int pct);
+    void dssTiltChanged(int pct);
+    void dssHistoryChanged(int pct);
     void noiseFloorPositionChanged(int pos);
     void noiseFloorEnableChanged(bool on);
     // Emitted when user selects a band from the sub-panel.  stackKeyHint is
@@ -318,8 +324,12 @@ signals:
     // NB Waterfall Blanker (#277)
     void wfBlankerEnabledChanged(bool on);
     void wfBlankerThresholdChanged(float threshold);
+    void wfScrollbackEnabledChanged(bool on);
+    // The slider applies on release: a shorter length discards history.
+    void wfScrollbackMinutesChanged(int minutes);
     void backgroundImageRequested();
     void backgroundImageCleared();
+    void silkWaveBackgroundRequested();
     // Right-click "Clear": turn the background off entirely (no image, just the
     // fill colour) and persist it.
     void backgroundImageDisabled();
@@ -545,6 +555,11 @@ private:
     QSlider*     m_dssRowSpanSlider{nullptr};  // 3DSS wedge close-in (0-100)
     QLabel*      m_dssRowSpanLabel{nullptr};
     QLabel*      m_dssRowSpanTitle{nullptr};
+    QSlider*     m_dssTiltSlider{nullptr};  // 3DSS back edge height (10-90)
+    QLabel*      m_dssTiltLabel{nullptr};
+    QSlider*     m_dssHistorySlider{nullptr};  // 3DSS depth in time (100-400)
+    QLabel*      m_dssHistoryLabel{nullptr};
+    QLabel*      m_dssHistoryTitle{nullptr};
     bool         m_dssRowSpanSupported{true};
     QComboBox*   m_gpuCombo{nullptr};   // render-GPU selector (multi-GPU only)
     QSlider*     m_rateSlider{nullptr};
@@ -554,6 +569,10 @@ private:
     QPushButton* m_wfBlankerBtn{nullptr};
     QSlider*     m_wfBlankerThreshSlider{nullptr};
     QLabel*      m_wfBlankerThreshLabel{nullptr};
+    QPushButton* m_wfScrollbackBtn{nullptr};
+    QSlider*     m_wfScrollbackSlider{nullptr};
+    QLabel*      m_wfScrollbackLabel{nullptr};
+    void showWfScrollbackState(bool on);
     QSlider*     m_floorSlider{nullptr};
     QLabel*      m_floorLabel{nullptr};
     QPushButton* m_floorEnableBtn{nullptr};

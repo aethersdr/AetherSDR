@@ -7,9 +7,11 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using AetherSDR::ClientTube;
+using AetherSDR::TubeLive;
 
 namespace {
 
@@ -391,6 +393,82 @@ void testReset()
            !anyNaNorInf(sil.data(), 512));
 }
 
+// The display's samples are the audio's own: the newest ones that went in and
+// what came out, before Output. With the tube off nothing new appears.
+void testLiveIsTheAudio(double rate)
+{
+    ClientTube t;
+    t.prepare(rate);
+    t.setEnabled(true);
+    t.setDriveDb(9.0f);
+    t.setTone(0.5f);
+    t.setBiasAmount(0.4f);
+    t.setOutputGainDb(-6.0f);
+    t.setEnvelopeAmount(0.6f);
+    TubeLive live;
+    const std::string at = " @ " + std::to_string(static_cast<int>(rate));
+    report(("live: nothing before audio" + at).c_str(), !t.readLive(live));
+
+    const int stride = static_cast<int>(rate) / TubeLive::kPointRate;
+    // Ends on an update: every 256 frames of 24 kHz is one.
+    const int block = 256 * stride;
+    const int frames = block * 12;
+    std::vector<float> in(static_cast<std::size_t>(frames) * 2);
+    for (int i = 0; i < frames; ++i) {
+        const auto k = static_cast<std::size_t>(i) * 2;
+        in[k] = 0.6f * std::sin(static_cast<float>(i) * 0.031f);
+        in[k + 1] = -in[k];
+    }
+    std::vector<float> out = in;
+    for (int f = 0; f < frames; f += block) t.process(out.data() + f * 2, block, 2);
+
+    const bool read = t.readLive(live);
+    const float trim = std::pow(10.0f, -6.0f / 20.0f);
+    float worst = 0.0f;
+    for (int i = 0; i < TubeLive::kPoints; ++i) {
+        const auto k = static_cast<std::size_t>(frames - (TubeLive::kPoints - i) * stride) * 2;
+        const auto j = static_cast<std::size_t>(i);
+        worst = std::max(worst, std::fabs(live.input[j] - in[k]));
+        worst = std::max(worst, std::fabs(live.output[j] * trim - out[k]));
+    }
+    report(("live: points are the audio's" + at).c_str(), read && worst < 1e-6f,
+           "worst=" + std::to_string(worst));
+    report(("live: drive includes Envelope" + at).c_str(),
+           std::fabs(live.driveDb - t.driveAppliedDb()) < 0.01f && live.driveDb > 10.0f,
+           "drive=" + std::to_string(live.driveDb));
+    report(("live: rate and count" + at).c_str(),
+           live.pointRate == static_cast<float>(TubeLive::kPointRate) && live.updates == 12
+               && t.liveUpdates() == 12);
+
+    t.setEnabled(false);
+    t.process(out.data(), block, 2);
+    report(("live: still when off" + at).c_str(), t.liveUpdates() == 12);
+}
+
+// The knob goes to 24 dB. Up to 20 dB, the envelope still stops at 20.
+void testDriveAboveTwenty()
+{
+    const auto render = [](float driveDb, float envelope) {
+        ClientTube tube;
+        tube.prepare(kSampleRate);
+        tube.setEnabled(true);
+        tube.setDriveDb(driveDb);
+        tube.setEnvelopeAmount(envelope);
+        std::vector<float> buf = makeTone(1000.0, kBlockSize * 40, 0.1f);
+        tube.process(buf.data(), static_cast<int>(buf.size() / 2), 2);
+        return std::pair{rmsStereo(buf.data(), static_cast<int>(buf.size() / 2)),
+                         tube.driveAppliedDb()};
+    };
+    const auto at20 = render(20.0f, 0.0f);
+    const auto at22 = render(22.0f, 0.0f);
+    const auto at24 = render(24.0f, 0.0f);
+    report("drive 22 and 24 dB each add drive",
+           at22.first > at20.first * 1.02f && at24.first > at22.first * 1.02f
+               && std::fabs(at24.second - 24.0f) < 0.01f);
+    report("the envelope does not push drive 20 dB past 20",
+           render(20.0f, 1.0f).second < 20.01f && render(18.0f, 1.0f).second < 20.01f);
+}
+
 } // namespace
 
 int main()
@@ -408,6 +486,9 @@ int main()
     testModelsDiffer();
     testTransientSanity();
     testReset();
+    testLiveIsTheAudio(24000.0);
+    testLiveIsTheAudio(48000.0);
+    testDriveAboveTwenty();
 
     std::printf("\n%s (%d failure%s)\n",
                 g_failed == 0 ? "ALL PASS" : "FAILED",

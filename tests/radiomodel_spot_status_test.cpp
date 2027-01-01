@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/backends/flex/CommandParser.h"
 #include "models/RadioModel.h"
@@ -49,7 +50,7 @@ int main(int argc, char** argv)
     const auto status = [&](const QString& body) {
         const ParsedMessage message = CommandParser::parseLine(
             QStringLiteral("S0|spot ") + body);
-        radio.handleStatusForTest(message.object, message.kvs);
+        FlexStatusTestPeer::status(radio, message.object, message.kvs);
     };
     status(QStringLiteral("42 callsign=W1AW rx_freq=14.025000 source=DXCluster"));
     check(spots.spots().contains(42) && added == 1 && triggered == 0,

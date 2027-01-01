@@ -34,8 +34,11 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
+#include "WaterfallPanFilter.h"
+#include "WaterfallScrollback.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
+#include "WaterfallValue.h"
 
 class QVariantAnimation;
 class QSoundEffect;
@@ -392,7 +395,12 @@ public:
     // persist to the next radio. See RadioCapabilities::radioOwnsDbmScale.
     // Each wirePanadapter() pass takes a new epoch; replies and timers armed
     // by an earlier pass compare theirs and stand down.
-    quint64 advanceDbmRangeWireEpoch() { return ++m_dbmRangeWireEpoch; }
+    quint64 advanceDbmRangeWireEpoch() {
+        if (m_pendingDbmRangeEcho) {
+            cancelPendingDbmRangeChange();
+        }
+        return ++m_dbmRangeWireEpoch;
+    }
     quint64 dbmRangeWireEpoch() const { return m_dbmRangeWireEpoch; }
     // Whether this session may command the pan's dBm range (it owns the pan).
     // Unset means yes, matching PanadapterModel::ownedByClient's fail-open.
@@ -695,6 +703,14 @@ public:
     bool  wfBlankerEnabled()   const { return m_wfBlankerEnabled; }
     float wfBlankerThreshold() const { return m_wfBlankerThreshold; }
     int   wfBlankerMode()      const { return m_wfBlankerMode; }
+
+    // Waterfall scrollback (#8077). On keeps history as 8-bit levels; off keeps
+    // only the screen, as 16-bit values, so black level, gain and palette apply
+    // to every visible row.
+    void setWfScrollbackEnabled(bool on);
+    void setWfScrollbackMinutes(int minutes);
+    bool wfScrollbackEnabled() const { return m_wfScrollback.enabled; }
+    int  wfScrollbackMinutes() const { return m_wfScrollback.minutes; }
     void setShowBandPlan(bool on) { setBandPlanFontSize(on ? 6 : 0); }
     void setBandPlanFontSize(int pt) {
         if (m_bandPlanFontSize == pt) return;
@@ -745,6 +761,8 @@ public:
     void setThreeDSliceDepth(bool on);
     bool threeDSliceDepth() const { return m_threeDSliceDepth; }
     void setFloating(bool on) { m_isFloating = on; }
+    // The bundled background for every theme, used until the operator picks one.
+    static constexpr const char* kDefaultBackground = ":/bg-2027.jpg";
     void setBackgroundImage(const QString& path);
     QString backgroundImagePath() const { return m_bgImagePath; }
     void setBackgroundOpacity(int pct) {
@@ -805,9 +823,6 @@ public:
     float fftLineWidth() const         { return m_fftLineWidth; }
     int   fftSmoothing() const         { return m_fftSmoothing; }
     int   fftDecombHz() const          { return m_fftDecombHz; }
-    // FFT Smooth + De-comb applied to a whole pan frame of `spanHz`, exactly as
-    // the main trace is shaped, so the mini-pan magnifies the same trace.
-    void shapeFftTraceForMirror(QVector<float>& bins, double spanHz) const;
     int   fftAverage() const           { return m_fftAverage; }
     int   fftFps() const               { return m_fftFps; }
     bool  fftWeightedAvg() const       { return m_fftWeightedAvg; }
@@ -866,10 +881,17 @@ public:
     // widest useful span. Capped by the offscreen spectrum the source provides.
     void setDssRowSpan(int pct);
     int  dssRowSpan() const { return m_dssRowSpanPct; }
+    // 3DSS tilt (10-90): height of the back edge as a percentage of the plot.
+    void setDssTilt(int pct);
+    int  dssTilt() const { return m_dssTiltPct; }
+    // 3DSS history (100-400): rows from front to back, in percent of the
+    // least the view shows. Kept in steps of 25.
+    void setDssHistory(int pct);
+    int  dssHistory() const { return m_dssHistoryPct; }
     // Re-read the owned 3D config object (profile recall re-applies it per pan).
     // legacyGain seeds 3D Gain when no object has been written yet.
     void loadDisplay3DSettings(int legacyGain = 70);
-    // Restore both 3D controls to defaults and persist the object as a unit.
+    // Restore the 3D controls to defaults and persist the object as a unit.
     void resetDisplay3DSettings();
     void resetWfTimeScale();
     int   wfColorGain() const          { return m_wfColorGain; }
@@ -1408,7 +1430,11 @@ private:
     void setVfoCursorOverride(Qt::CursorShape shape);
     void clearVfoCursorOverride();
     void applyActiveVfoZOrder();
-    void repositionVfoFlags(const QRect& specRect);  // #3617 — shared flag positioner
+    void repositionVfoFlags(const QRect& specRect);
+    void placeVfoFlags(const QRect& specRect);
+    // Where the flags sit, for the passband drawn around them.
+    QVector<QRect> m_vfoFlagAreas;
+    bool m_passbandCutByFlag{false};  // #3617 — shared flag positioner
     void setSpectrumCursor(Qt::CursorShape shape);
     void updateTrackedCursorState(const QPoint& localPos, bool insideWidget);
     void updateTnfHoverPopup();
@@ -1551,6 +1577,7 @@ private:
         QVector<double> visibleRowBwMhz;
         QVector<double> visibleSupplementalCenterMhz;
         QVector<double> visibleSupplementalBwMhz;
+        WaterfallValue::VisibleRows visibleValues;
         WaterfallHistoryBuffer waterfallHistory;
         WaterfallHistoryBuffer waterfallSupplementalHistory;
         QVector<qint64> historyTimestamps;
@@ -1561,6 +1588,7 @@ private:
         QVector<double> historyRowBwMhz;
         QVector<double> historySupplementalCenterMhz;
         QVector<double> historySupplementalBwMhz;
+        QVector<WaterfallValue::RowScale> historyRowScales;
         bool live{true};
         int rowsSinceRateChange{0};
         QVector<quint8> prevTileLevels;
@@ -1570,7 +1598,7 @@ private:
         double kiwiLastWaterfallCenterMhz{0.0};
         double kiwiLastWaterfallBandwidthMhz{0.0};
         bool kiwiLastWaterfallFrameValid{false};
-        // Heap-indirected (#4595): DssRenderer holds ~800KB of row buffers, too big
+        // Heap-indirected (#4595): DssRenderer holds ~1.6MB of row buffers, too big
         // for stack-local WaterfallStreamState copies. DeepCopyDssPtr (not shared_ptr)
         // keeps the type copy-constructible for QHash rehash/detach without aliasing
         // between profile states. Always non-null.
@@ -1610,6 +1638,8 @@ private:
     const WaterfallStreamState* activeKiwiWaterfallStateConst() const;
     bool beginWaterfallStreamWrite(bool kiwiStream);
     void endWaterfallStreamWrite(bool kiwiStream, bool visibleStream);
+    // Exactly one of intensityData and values.primary is set, matching
+    // m_wfScrollback.enabled.
     void appendHistoryRow(
         const quint8* intensityData,
         qint64 timestampMs,
@@ -1617,7 +1647,8 @@ private:
         double frameBandwidthMhz = -1.0,
         const quint8* supplementalIntensityData = nullptr,
         double supplementalCenterMhz = -1.0,
-        double supplementalBandwidthMhz = -1.0);
+        double supplementalBandwidthMhz = -1.0,
+        const WaterfallValue::RowSamples& values = {});
     void appendDssHistoryRow(const QVector<float>& binsDbm,
                              double frameCenterMhz = -1.0,
                              double frameBandwidthMhz = -1.0,
@@ -1672,7 +1703,22 @@ private:
         bool startScrollAnimation = true,
         const QRgb* supplementalRowData = nullptr,
         double supplementalCenterMhz = -1.0,
-        double supplementalBandwidthMhz = -1.0);
+        double supplementalBandwidthMhz = -1.0,
+        const WaterfallValue::RowSamples& values = {});
+    QString wfScrollbackSettingsKey() const;
+    void saveWfScrollback();
+    void applyWfScrollbackEnabled(bool on);
+    WaterfallHistoryBuffer::Format waterfallHistoryFormat() const;
+    int minimumWaterfallHistoryRows() const;
+    void trimWaterfallHistory();
+    void discardParkedWaterfallHistory();
+    // Redraw the 16-bit rows after a black level, gain or range change.
+    void refreshWaterfallValueLevels();
+    WaterfallValue::Controls waterfallValueControls() const;
+    WaterfallValue::CodeWindow waterfallValueWindow(
+        const WaterfallValue::RowScale& scale) const;
+    WaterfallValue::RowScale tileRowScale() const;
+    const QVector<QRgb>& waterfallValuePalette() const;
     QVector<WaterfallTimeMarker> visibleWaterfallTimeMarkers(qreal height) const;
     void prepareWaterfallTimeMarkerAtlas(const QVector<WaterfallTimeMarker>& markers);
     void drawWaterfallTimeMarkers(QPainter& painter, const QRect& rect);
@@ -1749,7 +1795,7 @@ private:
     bool captureNoiseFloorTargetFromCurrentScale(bool notify, bool persist);
     // ── Display3DSettings — the 3D view's owned configuration object ───────
     // Principle V: one self-contained, versioned, atomically-written object
-    // rather than loose flat keys. Holds the 3D Gain and 3D Span controls.
+    // rather than loose flat keys. Holds the 3D Gain, Span, Tilt and History controls.
     // (3D Floor is per-source and already owned by DisplaySourceTraceSettings.)
     QString display3DSettingsKey() const;
     // FFT Smooth + FFT De-comb: one owned object per pan (Principle V).
@@ -1807,8 +1853,9 @@ private:
     QRgb kiwiSdrLevelToRgb(float level) const;
     QRgb intensityToRgb(float intensity) const;  // for native waterfall tiles
     float dbmToWaterfallLevel(float dbm) const;
+    WaterfallLevelMap::Window kiwiSdrWaterfallRange() const;
     float kiwiSdrWaterfallLevel(float level) const;
-    float intensityToWaterfallLevel(float intensity) const;
+    float intensityToWaterfallLevel(float intensity, float radioBlackRaw) const;
     QRgb waterfallLevelToRgb(float level) const;
     // The colour a cleared / not-yet-painted waterfall pixel takes: the current
     // palette's floor, not Qt::black. Every preset through Purple is #000000 at
@@ -1834,6 +1881,8 @@ private:
                                       double frameBandwidthMhz = -1.0,
                                       bool updateLiveSurface = true);
     void resetDssUploadState();
+    void refreshDssSurfaceStyle();
+    void applyDssStyle(DssRenderer& dss) const;
     // Token folding the dbmToRgb() palette inputs so the 3DSS cache rebuilds
     // when the colour mapping (scheme/gain/floor) changes.
     quint64 dssPaletteToken() const;
@@ -2108,6 +2157,8 @@ private:
     // does not know to look gets the intended view. Do not flip this to 0
     // without also solving the discoverability side.
     int   m_dssRowSpanPct{100};
+    int   m_dssTiltPct{DssRenderer::kDefaultTiltPct};
+    int   m_dssHistoryPct{DssRenderer::kMinHistoryPct};
     float m_dssFloorAnchorDbm{-1000.0f};
     bool  m_dssFloorAnchorValid{false};
     DssZoomFloorSyncGate m_dssZoomFloorSync;
@@ -2167,6 +2218,12 @@ private:
     QVector<double> m_wfVisibleRowBwMhz;
     QVector<double> m_wfVisibleSupplementalCenterMhz;
     QVector<double> m_wfVisibleSupplementalBwMhz;
+    // The 16-bit form of the visible rows, at the same ring positions. Empty
+    // while scrollback is on.
+    WaterfallValue::VisibleRows m_wfVisibleValues;
+    mutable QVector<QRgb> m_wfValuePalette;
+    mutable quint64 m_wfValuePaletteToken{0};
+    WaterfallScrollback::Settings m_wfScrollback;
     WaterfallHistoryBuffer m_waterfallHistory;
     WaterfallHistoryBuffer m_waterfallSupplementalHistory;
     QTimer* m_resizeBufferSettleTimer{nullptr};
@@ -2183,26 +2240,30 @@ private:
     int    m_wfHistoryWriteRow{0};
     int    m_wfHistoryRowCount{0};
     int    m_wfHistoryOffsetRows{0};
+    // Rows kept to redraw the tallest waterfall this widget has had.
+    mutable int m_wfRedrawRows{0};
     // Per-row frequency frame: each history row records the center/bandwidth it
     // was captured at (parallel to m_wfHistoryTimestamps). Pixel history is a
-    // lazy, chunked 8-bit normalized-intensity ring rather than an eager RGB32
-    // image. rebuildWaterfallViewport remaps and colorizes only visible rows.
+    // lazy, chunked ring rather than an eager RGB32 image: 8-bit levels with
+    // scrollback on, 16-bit values (scaled by m_wfHistoryRowScales) with it off.
+    // rebuildWaterfallViewport remaps and colorizes only visible rows.
     QVector<double> m_wfHistoryRowCenterMhz;
     QVector<double> m_wfHistoryRowBwMhz;
     QVector<double> m_wfHistorySupplementalCenterMhz;
     QVector<double> m_wfHistorySupplementalBwMhz;
+    QVector<WaterfallValue::RowScale> m_wfHistoryRowScales;
     bool   m_wfLive{true};
     bool   m_draggingTimeScale{false};
     bool   m_draggingTimeScaleRate{false};
     int    m_timeScaleDragStartY{0};
     int    m_timeScaleDragStartOffsetRows{0};
     int    m_timeScaleDragStartRatePercent{1};
-    static constexpr qint64 kWaterfallHistoryMs = 20LL * 60LL * 1000LL;
 
     // True while native waterfall tile data (PCC 0x8004) is arriving on the
     // expected cadence.  RX uses paced FFT-derived rows only as a stale-native
     // fallback so slow requested waterfall rates do not look falsely timed out.
     bool m_hasNativeWaterfall{false};
+    WaterfallPanFilter m_wfPanFilter;
     qint64 m_lastNativeTileMs{0};    // timestamp of last native tile (for fallback)
     bool m_waterfallFallbackActive{false};
     qint64 m_nextFallbackWaterfallRowMs{0};
@@ -2404,6 +2465,9 @@ private:
     bool    m_extendedPassband{false};
     bool    m_extendedTnf{false};
     bool    m_threeDSliceDepth{false};
+    // AetherSDR 2027: the 3D surface is smooth and lit, without ridge outlines.
+    bool    m_dssSmoothSurface{false};
+    QColor  m_dssSheenColor;
     bool    m_isFloating{false};
     bool    m_tuneGuideVisible{false};
     QTimer* m_tuneGuideTimer{nullptr};
@@ -2438,6 +2502,9 @@ private:
     int   m_wfBlankerRingCount{0};
     QVector<quint8> m_wfLastGoodLevels;
     QVector<quint8> m_wfLastGoodSupplementalLevels;
+    QVector<quint16> m_wfLastGoodValues;
+    QVector<quint16> m_wfLastGoodSupplementalValues;
+    WaterfallValue::RowScale m_wfLastGoodScale;
     WaterfallBlankerFrameBundle m_wfLastGoodFrames;
     int  m_bandPlanFontSize{6};  // 0 = off
     bool m_bandPlanShowSpots{true};
@@ -2645,6 +2712,23 @@ private:
     double m_wfFrameReferenceCenterMhz{0.0};
     QVector<float> m_wfFrameUpload;  // RGBA32F staging, four floats per row
 
+    // 16-bit waterfall resources, built only while scrollback is off. They
+    // replace the color textures; the frame texture and UBO are shared.
+    QRhiGraphicsPipeline* m_wfValuePipeline{nullptr};
+    QRhiShaderResourceBindings* m_wfValueSrb{nullptr};
+    QRhiTexture* m_wfValueTex{nullptr};               // R16
+    QRhiTexture* m_wfSupplementalValueTex{nullptr};   // R16
+    QRhiTexture* m_wfValueWindowTex{nullptr};         // RGBA32F, 1 x rows
+    QRhiTexture* m_wfValuePaletteTex{nullptr};
+    QRhiSampler* m_wfValuePaletteSampler{nullptr};
+    QRhiTexture* m_wfValueSrbFrameTex{nullptr};  // frame texture m_wfValueSrb binds
+    quint64 m_wfValuePaletteTexToken{0};
+    bool m_wfValueWindowDirty{true};
+    bool m_wfValuePathActive{false};
+    bool m_wfValuePathFailed{false};
+    QString m_wfValueFallbackReason;
+    QVector<float> m_wfValueWindowUpload;
+
     // Overlay GPU resources (QPainter → QImage → texture). Screen-space
     // chrome and frequency-anchored markers use separate textures so only the
     // latter is remapped during a pan/zoom preview.
@@ -2703,16 +2787,30 @@ private:
     QRhiBuffer* m_dssMeshVbo{nullptr};       // batched curtain triangles, static
     QRhiBuffer* m_dssMeshLineVbo{nullptr};   // batched ridge ribbons, static
     QRhiBuffer* m_dssMeshUbo{nullptr};       // dynamic uniforms
+    // Smooth style only: the mesh drawn with 4x multisampling into its own
+    // image, then placed in the main pass. Built on first use, per pane size.
+    bool ensureDssSmoothTarget(const QSize& contentSize, bool resizePreview,
+                               QRhiResourceUpdateBatch* batch);
+    void releaseDssSmoothTarget();
+    QRhiRenderBuffer* m_dssSmoothSamples{nullptr};
+    QRhiTexture* m_dssSmoothTex{nullptr};
+    QRhiTextureRenderTarget* m_dssSmoothRt{nullptr};
+    QRhiRenderPassDescriptor* m_dssSmoothRpDesc{nullptr};
+    QRhiGraphicsPipeline* m_dssSmoothPipeline{nullptr};
+    QRhiShaderResourceBindings* m_dssSmoothSrb{nullptr};
+    QRhiBuffer* m_dssSmoothQuadVbo{nullptr};
+    QSize m_dssSmoothContentSize;  // drawn part of the image
+    bool m_dssSmoothTargetFailed{false};
     // std140 UBO float count — must match dss_mesh.{vert,frag}'s U block AND the
     // ubo writer in renderGpuFrame(): 21 scalars padded out to a vec4 boundary,
     // bgFill, eight slice band descriptors, eight slice styles, shadow metadata,
-    // and one frequency-frame vec4 for every live-ring age.
+    // one frequency-frame vec4 for every live-ring age, and the surface sheen.
     static constexpr int kDssMeshUboFloats =
-        96 + DssRenderer::kRows * 4;
+        96 + DssRenderer::kMaxRows * 4 + 4;
     static_assert(
-        DssRenderer::kRows == 104,
-        "dss_mesh.{vert,frag} declare rowFrames[104] and clamp frame ages "
-        "at 103; update both shaders with DssRenderer::kRows");
+        DssRenderer::kMaxRows == 392 && DssRenderer::kVisibleRows == 96,
+        "dss_mesh.{vert,frag} declare rowFrames[392] and space rows by 96; "
+        "update both shaders with DssRenderer");
     static constexpr int kDssMeshShadowSlices = 8;
     QRhiTexture* m_dssHeightTex{nullptr};    // RGBA16F dBm + coverage ring
     QRhiTexture* m_dssPaletteTex{nullptr};   // 256x1 RGBA8 floor->peak LUT
@@ -2723,6 +2821,8 @@ private:
     bool m_dssFallbackFailed{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
+    int  m_dssMeshRows{DssRenderer::kVisibleRows};  // depth rows of the built mesh
+    int  m_dssMeshCols{DssRenderer::kCols};  // height texture columns of the built mesh
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
     quint64 m_dssMeshRowGenUploaded{~0ull};  // DssRenderer rowGeneration uploaded
     quint64 m_dssLutToken{~0ull};            // token of the palette LUT last baked
@@ -2757,6 +2857,11 @@ private:
 
     bool initWaterfallPipeline();
     void releaseWaterfallFramePipelineResources();
+    void releaseWaterfallValueResources();
+    bool createWaterfallValueResources();
+    bool updateWaterfallValuePath();
+    void uploadWaterfallValueRows(QRhiResourceUpdateBatch* batch);
+    void uploadWaterfallValueMapping(QRhiResourceUpdateBatch* batch);
     void reportRhiFailure(const QString& reason);
     void clearRhiFailure();
     void initOverlayPipeline();

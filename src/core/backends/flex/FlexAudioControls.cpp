@@ -1,5 +1,5 @@
 #include "FlexBackend.h"
-#include "models/RadioStatusOwnership.h"
+#include "FlexCreateReply.h"
 
 #include <QPointer>
 #include <QThread>
@@ -63,7 +63,7 @@ ReceiveDispatch FlexBackend::requestAudioStream(const AudioStreamRequest& reques
         state->finished = true;
         quint32 id = request.streamId;
         if (code == 0 && request.action == AudioStreamAction::Create && body.size() <= 4096) {
-            id = RadioStatusOwnership::parseCreateResponseStreamId(body);
+            id = FlexCreateReply::parseCreateResponseStreamId(body);
         }
         RadioControlReply result{code == 0 ? RadioControlReply::Kind::Accepted : RadioControlReply::Kind::Failed, code, body};
         if (code == 0 && request.action == AudioStreamAction::Create && id == 0) {

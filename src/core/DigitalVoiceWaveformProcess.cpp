@@ -69,7 +69,7 @@ DigitalVoiceWaveformProcess::DigitalVoiceWaveformProcess(QObject* parent)
         if (m_state != State::Running
                 || !m_registrationVerified
                 || m_metrics.valid
-                || !DigitalVoiceModeRegistry::instance().activeClaim().has_value()) {
+                || DigitalVoiceModeRegistry::instance().activeSliceId(m_mode) < 0) {
             return;
         }
         setHealth(DigitalVoiceWaveformHealth::NoInput);
@@ -298,11 +298,7 @@ bool DigitalVoiceWaveformProcess::startForRadio(const QHostAddress& radioAddress
 #endif
 
     m_mode = mode;
-    QString ownershipError;
-    if (!DigitalVoiceModeRegistry::instance().activateMode(mode, &ownershipError)) {
-        fail(ownershipError);
-        return false;
-    }
+    DigitalVoiceModeRegistry::instance().activateMode(mode);
 
     const DigitalVoiceModeDescriptor& descriptor =
         DigitalVoiceModeRegistry::descriptor(mode);
@@ -744,7 +740,7 @@ void DigitalVoiceWaveformProcess::updateRxStartupWatchdog()
     const bool shouldWatch = m_state == State::Running
         && m_registrationVerified
         && !m_metrics.valid
-        && DigitalVoiceModeRegistry::instance().activeClaim().has_value();
+        && DigitalVoiceModeRegistry::instance().activeSliceId(m_mode) >= 0;
     if (shouldWatch) {
         m_rxStartupWatchdog.start();
     } else {

@@ -19,11 +19,11 @@ namespace AetherSDR {
 struct WdspSMeter final {
     // WDSP's signal-average meter is an EMA over the channel's own samples
     // with this time constant, fixed where RXA builds it (upstream RXA.c,
-    // create_meter's "averaging time constant" argument). Nothing flushes the
-    // average when a stage starts or stops feeding zeros (upstream meter.c:
-    // only flush_meter() touches `avg`, and it would set it to 0, i.e.
-    // -400 dB), so the average carries silence ACROSS a mute's release edge,
-    // and a fresh channel starts from that same zero.
+    // create_meter's "averaging time constant" argument). Only flush_meter()
+    // touches `avg` (upstream meter.c), setting it to 0, i.e. -400 dB. So the
+    // average carries silence ACROSS a mute's release edge, a fresh channel
+    // starts from that same zero, and a filter-length restart (patch 7's
+    // flush) resets it to zero too.
     static constexpr double kAverageTauSec = 0.100;
     // Three time constants: the average is then within
     // 10*log10(1 - e^-3) = 0.22 dB of its settled value, well inside one
@@ -32,7 +32,8 @@ struct WdspSMeter final {
     // a second the needle visibly lags the band coming back.
     static constexpr int kSettleTaus = 3;
 
-    // Blocks to swallow after the backend's own silence or a channel install.
+    // Blocks to swallow after the backend's own silence, a channel install or
+    // a filter-length restart.
     // Blocks, not milliseconds: the meter advances per processed block and
     // nothing else clocks it, so counting blocks measures the same clock the
     // average integrates on -- a wall clock would expire early on a stalled
@@ -63,9 +64,10 @@ struct WdspSMeter final {
     }
 };
 
-// The tap's gate, on the DSP thread. arm() on a channel install and on the
-// mute's release edge; tick() once per block WDSP actually completed on the
-// UNMUTED path, and read the meter only when it says so.
+// The tap's gate, on the DSP thread. arm() on a channel install, on the
+// mute's release edge and after a filter-length restart; tick() once per block
+// WDSP actually completed on the UNMUTED path, and read the meter only when it
+// says so.
 class WdspSMeterTap final {
 public:
     // Re-arms, never accumulates: a rate change arms this twice (install,

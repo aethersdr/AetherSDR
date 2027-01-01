@@ -20,7 +20,7 @@ bool RadioModel::controlSessionCurrent(const RadioControlSession& session) const
 }
 
 RadioSetupCompletion RadioModel::fencedSetupCompletion(
-    QObject* context, const RadioSetupCompletion& completion, bool requiresLiveSession)
+    QObject* context, const RadioSetupCompletion& completion, bool requiresLiveSession, int timeoutMs)
 {
     if (!completion) { return {}; }
     const QPointer<RadioModel> model(this);
@@ -50,7 +50,7 @@ RadioSetupCompletion RadioModel::fencedSetupCompletion(
                        QStringLiteral("the original radio session ended")});
             }
         });
-    QTimer::singleShot(30000, this, [reply] {
+    QTimer::singleShot(timeoutMs, this, [reply] {
         reply({RadioSetupReply::Kind::Failed, -1, QStringLiteral("no radio response")});
     });
     return reply;

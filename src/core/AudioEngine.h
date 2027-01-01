@@ -70,7 +70,11 @@ class ClientGate;
 class ClientTube;
 class ClientPudu;
 class ClientPuduMonitor;
+class ClientClarity;
+struct ClarityLive;
 class ClientReverb;
+class ClientCfc;
+class ClientMultiband;
 class ClientFinalLimiter;
 class ClientTxTestTone;
 class RxClientEffects;
@@ -82,6 +86,8 @@ class CwSidetoneGenerator;
 #ifdef __APPLE__
 class MacNRFilter;
 #endif
+
+class SpeakerFrameQueue;
 
 // AudioEngine handles audio playback (RX) and capture (TX).
 // RX: typed producer PCM reaches feedPcmFrame() at its declared 24/48 kHz rate
@@ -198,7 +204,7 @@ public:
     // still uses this as an output pan after stereo-preserving client DSP.
     void setRxPan(int panValue);
     int  rxPan() const { return m_rxPan.load(); }
-    void  setRxBufferCapMs(int ms) { m_rxBufferCapMs.store(qBound(50, ms, 1000)); }
+    void  setRxBufferCapMs(int ms);
     int   rxBufferCapMs() const { return m_rxBufferCapMs.load(); }
     void setReceiveJitterBuffer(int prefillMs, int bufferCapMs);
     void setReceivePresentationDelays(
@@ -301,6 +307,11 @@ public:
     int  txInputBytesPerSample() const { return txInputIsFloat32() ? 4 : 2; }
     bool txInputNormalizationTo48k() const;
     bool txRadeResamplingTo24k() const { return m_radeTxNeedsResample; }
+    bool rxRecordingFeedAvailable() const
+    {
+        return m_rxProcessingRunning.load(std::memory_order_acquire)
+            && !m_recordingFeedHeld.load(std::memory_order_acquire);
+    }
     bool rxOutputResamplingActive() const { return m_rxOutputRate.load() != m_rxProducerRate.load(); }
     QJsonArray audioEndpointDiagnostics() const;
     QJsonObject startAutomationAudioCapture(int durationMs,
@@ -347,7 +358,9 @@ public:
     QJsonObject daxTxFeedDiagnostics() const;
     // TciServer hands over its worker's counters so one read covers both layers.
     void setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters> counters);
-    void setTransmitting(bool tx);
+    // `byVox`: the voice itself keyed the radio, so the words before the key-down
+    // belong to the over.
+    void setTransmitting(bool tx, bool byVox = false);
     // Silences the mic ahead of the TX chain while still keyed (TX off delay
     // past its audio window). Quindar is generated later, so it still airs.
     void setTxMicHeld(bool held) { m_txMicHeld.store(held, std::memory_order_release); }
@@ -366,7 +379,8 @@ public:
     // the two never interleave on the one TX stream (#7827).
     void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
-    // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
+    // Plays audio decoded on this computer (C-QUAM; float32 stereo, 24 kHz)
+    // mixed over the radio's receive audio.
     void feedDecodedSpeech(const QByteArray& pcm);
 
     // Client-side NR2 (spectral noise reduction)
@@ -512,6 +526,65 @@ public:
     // Client-side TX reverb — Freeverb-based room/hall effect, final
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
+    ClientCfc* clientCfcTx() { return m_clientCfcTx.get(); }
+    ClientMultiband* clientMultibandTx() { return m_clientMultibandTx.get(); }
+
+    // AetherTX's AetherVoice stage (ClientClarity), after the chain and ahead
+    // of Final Output. The UI goes through these, not the stage's own header.
+    ClientClarity* clientClarityTx() { return m_clientClarityTx.get(); }
+    // The operator's switch, kept while the stage cannot run. Setters save.
+    bool clientClarityTxEnabled() const;
+    void setClientClarityTxEnabled(bool on);
+    int clientClarityTxPercent() const;            // 0 natural .. 100 pile-up
+    void setClientClarityTxPercent(int percent);
+    // How far down it sends (ClientClarity::Mode). Each mode has its own percent.
+    enum class VoiceMode { Contest, Dx, RagChew };
+    VoiceMode clientClarityTxMode() const;
+    void setClientClarityTxMode(VoiceMode mode);
+    struct AudioBand {
+        int lowHz{0};
+        int highHz{0};
+        bool operator==(const AudioBand&) const = default;
+    };
+    // The band it sends; 0, 0 while it cannot run.
+    AudioBand clientClarityTxBand() const;
+    // The radio's transmit filter in audio Hz (0, 0: unknown), and whether the
+    // stage can send all of it. While it cannot, it stays out of the audio
+    // rather than narrow it. Any change emits clientClarityStateChanged().
+    void setTxAudioPassband(int lowHz, int highHz);
+    AudioBand txAudioPassband() const;
+    bool clientClarityTxCoversPassband() const;
+    // Its delay while it runs, in ms; 0 while it cannot.
+    double clientClarityTxDelayMs() const;
+    // What the CFC and AetherVoice still hold when the operator stops talking:
+    // the delays of those that run, summed, in whole 10 ms, while microphone
+    // audio is going through them; otherwise 0 (off, standing by, held by the
+    // radio, RADE, DAX, no voice mode, no capture).
+    int txVoiceTailMs() const;
+    // The hold that a delay of `frames48` at 48 kHz asks for.
+    static int voiceTailMsFor(int frames48);
+    // Whether the transmit slice is in a voice mode
+    // (TxVoiceProcessor::setVoiceMode). Any thread.
+    void setTxVoiceMode(bool voice);
+    bool txVoiceMode() const;
+    // Would it run on microphone audio, before any radio hold?
+    bool clientClarityTxRuns() const;
+    // Is it running, and so the one phase rotator? No while the radio holds one
+    // of its functions for the rest of an over: the Compressor's runs then.
+    bool clientClarityTxHoldsPhase() const;
+    // What the stage is doing right now, for its page. False when there was no
+    // whole reading to be had; ask again next frame.
+    bool clientClarityTxLive(ClarityLive& live) const;
+    // The SSB envelope's highest point since the last call, in dB against the
+    // stage's ceiling. One caller: its page.
+    float takeClientClarityTxEnvelopeDb();
+    enum class ClarityData { Ready, Missing, Unusable };
+    ClarityData clientClarityTxData() const { return m_clientClarityData; }
+    // Loads the stage's data file; not on the audio thread. A failure is
+    // logged, leaves the stage out of the audio and shows in
+    // clientClarityTxData().
+    ClarityData loadClientClarityData(const QString& path = QString::fromLatin1(kClientClarityData));
+    static constexpr const char* kClientClarityData = ":/clarity/tx-clarity.bin";
 
     // Final brickwall limiter — sits at the very tail of the TX audio
     // path, after every user-configurable chain stage AND after PC mic
@@ -571,6 +644,8 @@ public:
         Tube   = 5,
         Enh    = 6,   // PUDU slot
         Reverb = 7,
+        Cfc    = 8,   // WDSP CFC (RFC #4836)
+        Multiband = 9,  // four-band compressor (RFC #4836)
     };
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
@@ -668,6 +743,9 @@ public:
     TxChainOrder txChainOrder() const;
 
     void loadClientCompSettings();
+    // Settings from before the Compressor's switch covered its Drive, Phase and
+    // limiter keep their sound, once (ClientCompOffState.h).
+    void migrateClientCompOffState();
     void loadClientCompRxSettings();
     void saveClientCompRxSettings() const;
     void saveClientCompSettings() const;
@@ -701,6 +779,18 @@ public:
     // floating editor) can refresh from a single notification path
     // instead of polling on a timer.
     void saveClientReverbSettings();
+    // The AetherVoice stage, one nested-JSON key (ClientClarityJson). Save
+    // emits clientClarityStateChanged().
+    void loadClientClaritySettings();
+    void saveClientClaritySettings();
+    // Client-side TX CFC, one nested-JSON key (ClientCfcJson). Save emits
+    // clientCfcStateChanged().
+    void loadClientCfcSettings();
+    void saveClientCfcSettings();
+    // Client-side TX Multiband, one nested-JSON key (ClientMultibandJson);
+    // solo is never stored. Save emits clientMultibandStateChanged().
+    void loadClientMultibandSettings();
+    void saveClientMultibandSettings();
     void loadClientFinalLimiterSettings();
     void saveClientFinalLimiterSettings() const;
     // Aetherial Tube Pre-Amp TX state — nested-JSON shape under one key
@@ -833,6 +923,12 @@ public:
         return m_tncRxTapEnabled.load(std::memory_order_relaxed);
     }
 
+    // Thread-safe input from the model owner. Device work stays on this
+    // object's thread and the delivery queue outlives a reentrant close.
+    std::weak_ptr<SpeakerFrameQueue> speakerPlayback() const { return m_speakerQueue; }
+    void postSpeakerFrame(const PcmFrame& frame);
+    void setSpeakerPlaybackMuted(bool muted);
+
 public slots:
     void setLineOutCaptureEnabled(bool enabled);
     // Legacy internal/playback ingress: native float32 stereo at 24 kHz.
@@ -916,7 +1012,7 @@ signals:
     // from the audio thread; receivers should connect via Qt::AutoConnection
     // (which becomes queued across threads) so feedAudio() lands on the
     // decoder's thread.  Format: 24 kHz stereo float32 — same as the
-    // RX panStream::pcmFrameReady() path so CwDecoder::feedAudio()
+    // RX demodulated mix so CwDecoder::feedAudio()
     // accepts it without a separate adapter.
     void txDecodeAudioReady(const QByteArray& pcm24kStereoFloat);
     // `channels` is carried explicitly (#4489) rather than left for a consumer
@@ -947,6 +1043,7 @@ signals:
                                              const QByteArray& pcmFloat,
                                              int sampleRate,
                                              int channels);
+    void rxRecordingPcmReady(const AetherSDR::PcmFrame& frame);
     void receivePresentationOutputAudioReady(const QString& source,
                                              const QString& sourceId,
                                              const QByteArray& pcmStereoFloat,
@@ -986,6 +1083,12 @@ signals:
     // changes — UI surfaces (strip panel + docked applet) listen and
     // refresh from a single notification path instead of polling.
     void clientReverbStateChanged();
+    // The AetherVoice stage's settings, voice mode or data changed.
+    void clientClarityStateChanged();
+    // Fired by saveClientCfcSettings(): the CFC panel and applet refresh.
+    void clientCfcStateChanged();
+    // Fired by saveClientMultibandSettings(), likewise.
+    void clientMultibandStateChanged();
 
 private slots:
     void onTxAudioReady();
@@ -1233,6 +1336,7 @@ private:
     std::atomic<int> m_rxDeviceChannels{2};
     std::atomic<bool> m_rxOutputOpen{false};
     void setRxOutputOpen(bool open);
+    bool m_rxSinkReopening{false};
     // RX was asked for and not deliberately stopped, so a device change
     // retries an open that failed (#7616).
     bool m_rxStreamWanted{false};
@@ -1315,6 +1419,8 @@ private:
     std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX
     std::atomic<bool>  m_txMicHeld{false};
+    std::atomic<bool>  m_keyedByVox{false};
+    quint32 m_voiceTxEdgeSeen{0};  // audio thread: m_micCaptureTxEdge at the last voice block
     std::atomic<bool>  m_radioTransmitting{false}; // true when radio is in TX (any owner)
     std::atomic<bool>  m_opusTxEnabled{false}; // Opus TX encoding for SmartLink
     std::unique_ptr<class OpusCodec> m_opusTxCodec; // lazy-init on first TX with Opus
@@ -1324,6 +1430,8 @@ private:
     QElapsedTimer m_opusTxPaceClock;
     QElapsedTimer m_opusTxDropLogTimer;
     quint64       m_opusTxDropsSinceLog{0};
+    qint64        m_opusTxLastTickMs{0};     // for the overflow warning: was this
+    qint64        m_opusTxLongestGapMs{0};   // thread late, or the microphone fast?
 
     // Client-side PC mic metering (accumulated over ~50ms window)
     float         m_pcMicPeak{0.0f};
@@ -1369,8 +1477,8 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // decoded-overlay 24k→device rate, left
-    std::unique_ptr<Resampler> m_radeRxResamplerR;  // ... right (C-QUAM stereo)
+    std::unique_ptr<Resampler> m_decodedRxResampler;   // decoded-overlay 24k→device rate, left
+    std::unique_ptr<Resampler> m_decodedRxResamplerR;  // ... right (C-QUAM stereo)
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump
@@ -1465,12 +1573,16 @@ private:
     QElapsedTimer m_lastDaxRadioChannelLog;
     std::unique_ptr<Resampler> m_txResampler;  // RADE e.g. 48k -> 24k (lazy init)
 
+    friend class RadeMicTestAccess;
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
     friend class AudioEngineMicCapturePeakTestAccess;
     void captureLineOutAudio(const QByteArray& pcm, int sampleRate);
     void resetLineOutCapture();
     PcmProducer m_lineOutProducer;
+    PcmProducer m_recordingProducer;
+    std::atomic<bool> m_rxProcessingRunning{false};
+    std::atomic<bool> m_recordingFeedHeld{false};
     bool m_lineOutCaptureEnabled{false};
     bool m_lineOutProducerStarted{false};
     int m_lineOutDeviceRate{0};
@@ -1485,7 +1597,13 @@ private:
     bool mainPcmSourceOwnsDisplay() const;
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
-    void resetMainPcmState(int producerRate, bool rebuildDsp = true);
+    int mainRxBufferCapMs() const;
+    int receiveJitterPrefillMs() const;
+    void updateSpeakerBudget();
+    void clearMainPcmQueues();
+    void resetMainPcmState(int producerRate);
+    void resetMainPcmDspHistory();
+    bool m_mainPcmResetPending{};
     void flushRxDevice();
     void setRxDeviceRate(int rate);
     bool prepareMainPcmDsp();
@@ -1582,6 +1700,12 @@ private:
     std::unique_ptr<ClientPudu> m_clientPuduRx;
     // Client-side TX reverb.
     std::unique_ptr<ClientReverb> m_clientReverbTx;
+    std::unique_ptr<ClientClarity> m_clientClarityTx;
+    ClarityData m_clientClarityData{ClarityData::Missing};
+    std::unique_ptr<ClientCfc> m_clientCfcTx;
+    std::unique_ptr<ClientMultiband> m_clientMultibandTx;
+    // Solo stays off the air (ClientMultiband::setOnAir).
+    void refreshMultibandOnAir();
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
@@ -1607,6 +1731,9 @@ private:
     // alongside the stages or RN2 keeps processing while every visible
     // stage is bypassed (#3054).
     bool m_txBypassSnapshotRn2{false};
+    // AetherVoice runs after the chain, outside TxChainStage, so BYPASS
+    // snapshots it beside RN2.
+    bool m_txBypassSnapshotClarity{false};
     bool m_txBypassActive{false};
     // RX chain — same packing convention.  RxChainStage::None terminates
     // the list.  Phase 0 dispatcher iterates this but every stage is a
@@ -1705,7 +1832,7 @@ private:
     std::deque<QByteArray> m_kiwiSdrRxPackets;  // whole Kiwi packets for NR2 packet-mode
     QByteArray    m_rxOutputBuffer;  // post-DSP speaker audio at output device rate
     QByteArray    m_kiwiSdrOutputBuffer;  // post-DSP Kiwi speaker audio at output device rate
-    QByteArray    m_radeRxBuffer;  // decoded RADE speech at output device rate
+    QByteArray    m_decodedRxBuffer;  // decoded overlay audio at output device rate
     std::atomic<bool> m_kiwiSdrAudioEnabled{false};
     bool m_legacyKiwiDspInitializationPending{false};
     QFutureSynchronizer<void> m_dspInitializationTasks;
@@ -1732,6 +1859,8 @@ private:
     std::atomic<qsizetype> m_rxBufferPeakBytes{0};
     std::atomic<double>    m_rxBufferMs{0.0};
     std::atomic<double>    m_rxBufferPeakMs{0.0};
+    // An empty speaker counts once, after playback and before the next write.
+    std::atomic<bool>      m_rxUnderrunArmed{false};
     std::atomic<quint64>   m_rxBufferUnderrunCount{0};
     std::atomic<int>       m_rxBufferSampleRate{DEFAULT_SAMPLE_RATE};
     std::atomic<int>       m_rxPlaybackQueuedMs{0};
@@ -1776,6 +1905,7 @@ private:
 private:
     // Per-consumer replay cursors for the two typed PCM ingress slots. Data,
     // not slots — kept out of the `private slots:` block above deliberately.
+    std::shared_ptr<SpeakerFrameQueue> m_speakerQueue;
     PcmFrameGate m_pcmIngress;
     PcmFrameGate m_kiwiPcmIngress;
 };

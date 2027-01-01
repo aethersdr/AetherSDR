@@ -14,6 +14,7 @@
 #include "StreamStatus.h"
 #include "AudioEngine.h"
 #include "AppSettings.h"
+#include "DigitalVoiceModeRegistry.h"
 #include <QScopeGuard>
 #include <QMutexLocker>
 #include "LogManager.h"
@@ -48,6 +49,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -231,6 +233,11 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     }
     m_io->setLineOutIncludeTx(m_lineOutIncludeTx);
     m_pcmIngress->worker = m_io.get();
+    if (m_model) {
+        connect(m_model, &RadioModel::daxReceiveChanged, this, &TciServer::bindDaxReceive);
+        connect(m_model, &RadioModel::daxStreamRetired, this, &TciServer::onDaxStreamUnregistered);
+        bindDaxReceive();
+    }
     connect(m_io.get(), &TciIoWorker::rxLevel, this, [this](int channel, float rms) {
         m_io->post([io = m_io.get(), channel] { io->acknowledgeLevel(channel); });
         emit rxLevel(channel, rms);
@@ -395,18 +402,9 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 this, &TciServer::scheduleTuneBroadcast);
     }
 
-    // Capture DAX RX stream creation responses so we can register them
-    // in PanadapterStream for VITA-49 routing (#1331).
     if (m_model) {
-        // Stream registration + radio-side-removal recovery now live in the
-        // centralized DAX channel manager (RadioModel::handleDaxRxStreamRegistry
-        // + PanadapterStream refcounting, #3305). The #3476 "profile load
-        // destroyed the stream, never came back" recreate is automatic there.
-        // TCI only keeps its channel→trx routing cache truthful (#3669/#3766).
-        // The PanadapterStream::daxStreamUnregistered → onDaxStreamUnregistered
-        // subscription is made by MainWindow's stream-sink helper (not here) so it
-        // is re-established after a backend/family swap destroys the stream (#4448).
-
+        // The backend owns DAX registration and recovery. TCI keeps its
+        // channel-to-receiver cache in sync through the model's retirement signal.
         // Re-run DAX setup on (re)connect or slice add: a client that requested audio
         // before the radio was connected or had slices got a silent no-op from
         // ensureDaxForTci() and would otherwise never get an RX stream (#3270).
@@ -438,6 +436,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 m_trxMap.clear();  // #4567: slices die with the connection
                 m_lastDdsCenterHz.clear();
                 m_routingState.reset();
+                scheduleClientSplitSync();
                 m_createdVfoBSlices.clear();
                 m_createdVfoBPans.clear();
                 dropOwedRoute();
@@ -583,6 +582,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
             }
             const bool removedTxRoute = sliceId == m_routingState.txSliceId();
             m_routingState.removeSlice(sliceId);
+            scheduleClientSplitSync();
             if (m_owedRouteFinish && (sliceId == m_owedRouteFinish->rxSliceId
                                       || sliceId == m_owedRouteFinish->createdSliceId)) {
                 giveUpOwedRoute();   // the route is gone; a held confirmation is now true
@@ -644,10 +644,10 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 }
             });
 
-            auto* ps = m_model ? m_model->panStream() : nullptr;
+            auto* ps = m_model ? m_model->daxReceive() : nullptr;
             if (!ps) return;
             for (int ch = 1; ch <= 8; ++ch) {
-                if (!ps->daxChannelHeldBy(ch, PanadapterStream::DaxConsumer::Tci))
+                if (!ps->daxChannelHeldBy(ch, DaxConsumer::Tci))
                     continue;
                 bool stillWanted = false;
                 for (auto* s : m_model->slices()) {
@@ -656,7 +656,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 if (!stillWanted) {
                     qCInfo(lcCat) << "TCI: releasing DAX channel" << ch
                                   << "after slice" << sliceId << "removal (#3305)";
-                    ps->releaseDaxChannel(ch, PanadapterStream::DaxConsumer::Tci);
+                    ps->releaseDaxChannel(ch, DaxConsumer::Tci, this);
                     m_channelTrx.remove(ch);
                     m_channelSlice.remove(ch);
                 }
@@ -733,11 +733,6 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
             wirePan(pan);
         }
 
-        // A status for a channel settles any create we had outstanding, whether
-        // it succeeded or not, so a later iq_start can re-arm. A create that
-        // iq_stop or a disconnect revoked is cleaned up by the model.
-        connect(&m_model->daxIqModel(), &DaxIqModel::streamChanged,
-                this, [this](int channel) { m_iqCreateInFlight.remove(channel); });
     }
 
     // Periodic status broadcast (200ms — S-meter, TX sensors, TX state)
@@ -841,6 +836,7 @@ TciServer::~TciServer()
         m_pcmIngress->worker = nullptr;
     }
     stop();
+    if (m_model) { m_model->clearClientSplit(this); }
 }
 
 bool TciServer::start(quint16 requestedPort)
@@ -1950,7 +1946,7 @@ void TciServer::onTextMessage(const QString& msg)
             m_announcedIqSampleRate = announcedRate;
             if (m_model && effectiveRate != 0) {
                 for (int channel : std::as_const(m_tciIqChannels)) {
-                    m_model->daxIqModel().setSampleRate(channel, effectiveRate);
+                    if (ownsIqChannel(channel)) { m_model->daxIqModel().setSampleRate(channel, effectiveRate); }
                 }
             }
             // Seed later clients with the effective rate, or the deferred
@@ -2129,21 +2125,18 @@ void TciServer::onTextMessage(const QString& msg)
             handleKeyerRequest(ws, *request);
         }
 
-        // If the command changed radio state, broadcast to all other clients
-        QString notification = client.protocol->pendingNotification();
+        // A SET that changed state is confirmed to every client, the sender
+        // included (docs/architecture/tci-routing-ordering.md).
+        const QString notification = client.protocol->pendingNotification();
         if (!notification.isEmpty()) {
-            for (auto& cs : m_clients) {
-                if (cs.socket != ws) {
-                    sendClientText(cs.socket, notification);
-                }
-            }
+            broadcast(notification);
         }
 
         // Master volume SET — TciProtocol owns only RadioModel, so it can't
         // touch AudioEngine directly. It stashes the requested level and we
         // forward to MainWindow via signal, mirroring the title bar slider's
-        // signal path. The notification (`volume:N;`) was already echoed
-        // above to the requesting client and broadcast to others.
+        // signal path. `volume:N;` goes to every client from there, through
+        // broadcastMasterVolume().
         int mvol = client.protocol->pendingMasterVolume();
         if (mvol >= 0) emit masterVolumeRequested(mvol);
 
@@ -2715,6 +2708,7 @@ void TciServer::giveUpOwedRoute()
     }
     const OwedRouteFinish owed = *m_owedRouteFinish;
     dropOwedRoute();
+    scheduleClientSplitSync();
     const bool routeKept = m_routingState.ownsRoute() && m_routingState.txSliceId() == owed.createdSliceId;
     qCWarning(lcCat) << "TCI: owed VFO-B teardown not finished; its pan is left for the operator";
     if (!owed.confirmation) {
@@ -2759,6 +2753,7 @@ void TciServer::reportVfoBRouteFailure(TciClient* client,
 
     if (rejectSplit) {
         m_routingState.setSplitRequested(false);
+        scheduleClientSplitSync();
         broadcast(QStringLiteral("split_enable:%1,false;").arg(request.trx));
     }
 
@@ -2891,6 +2886,7 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
     const bool changed = m_routingState.setSplitRequested(
         request.enabled, requester ? requester->sliceId() : -1);
     m_splitRequestClient = request.enabled ? client : nullptr;
+    scheduleClientSplitSync();
     const QString confirmation = QStringLiteral("split_enable:%1,%2;")
                                      .arg(request.trx)
                                      .arg(request.enabled ? "true" : "false");
@@ -3008,6 +3004,7 @@ void TciServer::finishRouteTransition(quint64 generation)
         return;
     }
     m_routeTransitionInFlight = false;
+    scheduleClientSplitSync();
     drainDeferredRoutingAndPtt();
 }
 
@@ -3074,27 +3071,34 @@ void TciServer::drainDeferredRoutingAndPtt()
     }
 }
 
+const SliceModel* TciServer::pttSliceSnapshot(TciClient* client, int trx) const
+{
+    const SliceModel* rxSlice = m_model ? sliceForTrxStrict(effectiveTrx(client, trx)) : nullptr;
+    if (!rxSlice) {
+        return nullptr;
+    }
+    // Resolve a copy so this snapshot does not change the live routing cache.
+    TciRoutingState route = m_routingState;
+    return m_model->slice(route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+}
+
 bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const
 {
     if (request.source == QStringLiteral("dax") || request.source == QStringLiteral("tci")) {
         return true;
     }
-    if (!request.source.isEmpty() || !m_model) {
-        return false;
-    }
-    const SliceModel* rxSlice = sliceForTrxStrict(effectiveTrx(client, request.trx));
-    if (!rxSlice) {
+    if (!request.source.isEmpty()) {
         return false;
     }
     // Classification belongs to the original input, before a route can wait.
-    // Resolve a copy so this snapshot does not change the live routing cache.
-    TciRoutingState route = m_routingState;
-    const SliceModel* txSlice = m_model->slice(
-        route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+    const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
     if (!txSlice) {
         return false;
     }
     const QString mode = txSlice->mode().trimmed().toUpper();
+    // RAD2 is left out on purpose: it sends the PC microphone, not a client's
+    // audio, so its trx is a plain key. A trx that names its own audio as the
+    // source is refused instead (see handleTrxRequest()).
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
         || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
@@ -3122,8 +3126,16 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
         // (an off released in handleTrxRequest()), or, in the Icom unkey
         // settle, the holder's own repeat, held only until the next unkey.
         m_model->noteTxKeyDownRefused(request);
-        m_model->requestProducerPttOff(request, wantsAudio ? TransmitModel::PttSource::Dax
-                                                        : TransmitModel::PttSource::TciHardware);
+        const TransmitModel::PttSource source = wantsAudio
+            ? TransmitModel::PttSource::Dax : TransmitModel::PttSource::TciHardware;
+        if (client->live()) {
+            m_model->requestProducerPttOff(request, source);
+        } else {
+            // A keyed client's repeated trx true can reach here after its socket
+            // closed, naming the key it holds. Losing the client is an abort, as
+            // in abortTciPtt(): no outro or end-of-over may delay the unkey.
+            m_model->abortProducerPtt(request, source);
+        }
     }
 }
 
@@ -3256,6 +3268,37 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         && !m_pendingTrxRequest->txRequest.sameRequest(txRequest)) {
         refuse();
         return;
+    }
+    // The client's audio cannot be sent here, and it would hold the microphone
+    // off: an over with no speech. Keying with the microphone instead would put
+    // the room on the air for a client that asked for its own audio. Before the
+    // DAX stream below, which a refused key must not create. A client that holds
+    // TCI PTT is answered below: refusing its repeat here would end its over.
+    if (request.transmitting && wantsAudio && m_tciPttClient != client) {
+        const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
+        if (txSlice
+            && DigitalVoiceModeRegistry::instance().sendsOnlyPcMicrophone(txSlice->mode())) {
+            const QString mode = txSlice->mode();
+            const QString name = clientDisplayName(client);
+            qCWarning(lcCat).noquote() << "TCI PTT: trx" << request.trx << "declined -" << mode
+                                       << "sends the PC microphone, and the client asked to send its own audio"
+                                       << QStringLiteral("peer=\"%1\"").arg(logFieldValue(name));
+            if (m_pendingTrxRequest && m_pendingTrxRequest->client == client) {
+                m_pendingTrxRequest.reset();
+            }
+            // As below for a radio keyed by something else: the reply states
+            // whether this receiver is on the air, not whether the key was taken.
+            const bool onAir = m_model->isRadioTransmitting()
+                && m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, request.trx);
+            retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
+            if (receiver) { emit clientAudioRefusedForMode(name, mode); }
+            return;
+        }
     }
     if (request.transmitting && wantsAudio) {
         if (m_model->backendCapabilities().hasDaxStreams && !daxPermit.permits()) {
@@ -4027,6 +4070,7 @@ bool TciServer::releaseSplitRequestOf(const TciClient* client)
         return false;
     }
     m_splitRequestClient = nullptr;
+    scheduleClientSplitSync();
     if (!m_routingState.splitRequested()) {
         return false;
     }
@@ -4077,6 +4121,32 @@ SliceModel* TciServer::mainVfoB() const
 bool TciServer::mainSplitActive() const
 {
     return splitRequestedForMain() || mainVfoB();
+}
+
+void TciServer::scheduleClientSplitSync()
+{
+    if (m_clientSplitSyncQueued) { return; }
+    m_clientSplitSyncQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_clientSplitSyncQueued = false;
+        syncClientSplit();
+    });
+}
+
+void TciServer::syncClientSplit()
+{
+    if (!m_model) { return; }
+    // A TX slice TCI created for a client's VFO B is a split even without
+    // split_enable (WSJT-X sets VFO B with split off).
+    if (!m_routingState.splitRequested() && !m_routingState.ownsRoute()) {
+        m_model->clearClientSplit(this);
+        return;
+    }
+    const int requester = m_routingState.splitRequested()
+        ? m_routingState.splitRequesterRxSliceId() : -1;
+    m_model->setClientSplit(this,
+        m_model->slice(requester >= 0 ? requester : m_routingState.rxSliceId()),
+        m_model->slice(m_routingState.txSliceId()));
 }
 
 void TciServer::publishMainSplit()
@@ -4157,11 +4227,35 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
         broadcastTxPermission(slice);
     });
 
-    connect(slice, &SliceModel::filterChanged, this, [this, slice](int lo, int hi) {
-        if (m_clients.isEmpty()) return;
-        const int trx = m_trxMap.trxForSlice(m_model,slice);
+    // The init burst covers late joiners. Keep the first report after an
+    // operator edit even when the radio clamps it back to the same edges.
+    struct FilterReport {
+        int trx;
+        int low;
+        int high;
+        quint64 epoch;
+        bool operator==(const FilterReport&) const = default;
+    };
+    std::optional<FilterReport> initialFilter;
+    if (m_clients.isEmpty()) {
+        initialFilter = FilterReport{m_trxMap.trxForSlice(m_model, slice), slice->filterLow(),
+                                     slice->filterHigh(), slice->userFilterEpoch()};
+    }
+    connect(slice, &SliceModel::filterChanged, this,
+            [this, slice, last = initialFilter](int lo, int hi) mutable {
+        const FilterReport current{m_trxMap.trxForSlice(m_model, slice), lo, hi, slice->userFilterEpoch()};
+        // Only radio-owned filter presets (Icom FIL slots) repeat on mode
+        // polls. Continuous filters such as Flex keep every confirmation.
+        if (last == current && m_model
+            && !m_model->radioFilterControl(slice->sliceId()).presets.isEmpty()) {
+            return;
+        }
+        last = current;
+        if (m_clients.isEmpty()) {
+            return;
+        }
         broadcast(QStringLiteral("rx_filter_band:%1,%2,%3;")
-                      .arg(trx).arg(lo).arg(hi));
+                      .arg(current.trx).arg(lo).arg(hi));
     });
 
     connect(slice, &SliceModel::txSliceChanged, this, [this, slice](bool tx) {
@@ -4172,6 +4266,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
         // leaves the cache pointing at the outgoing slice for the brief
         // band-change gap, which is the value drive should still use.
         if (tx) m_lastTxTrx = trx;
+        scheduleClientSplitSync();
         // The TX passband line names the TX trx, so a move re-sends it to
         // enabled clients. Either edge can be the last one applied; the
         // posted, rate-limited send reads the TX trx when it runs.
@@ -4268,7 +4363,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     }
 
     // DSP / squelch / RIT / XIT *_enable flags → per-slice broadcasts (#4161),
-    // including to the client that sent the SET (command echo skips the sender).
+    // so a change from the GUI or the radio reaches every client.
     // Each relay de-dups against a shared `last` baseline, because SliceModel
     // re-emits nb/nr/anf/squelch/rit/xit on every status refresh and
     // squelch/rit/xitChanged carry (flag, value); the value arg is dropped.
@@ -6117,11 +6212,9 @@ void TciServer::prepareTxAudio()
     m_txAudioPrepared = true;
 
     // TCI always uses the radio-native DAX TX route (dax=1, int16 mono).
-    // The legacy DaxTxLowLatency AppSettings key is retired — its only
-    // real consumer was RADE mode, which now controls the route itself
-    // via AudioEngine::setRadeMode().  Leaving TCI's route here unconditional
-    // guarantees every WSJT-X / digital-mode client keeps the path that
-    // works on firmware v4.1.5.
+    // The legacy DaxTxLowLatency AppSettings key is retired. Leaving TCI's
+    // route here unconditional guarantees every WSJT-X / digital-mode client
+    // keeps the path that works on firmware v4.1.5.
     m_txUseRadioRoute = true;
     // TCI has its own TX gain (decoupled from DaxTxGain) so users who split
     // DAX and TCI routing get independent slider control.  On first read,
@@ -6944,6 +7037,7 @@ void TciServer::onRadioTransmitConfirmed(bool transmitting)
 
 void TciServer::teardownTciRoute()
 {
+    scheduleClientSplitSync();
     const quint64 pendingCreate = m_pendingVfoBCreate ? m_pendingVfoBCreate->ticket : 0;
     m_pendingVfoBCreate.reset();
     ++m_routeTransitionGeneration;
@@ -7119,8 +7213,40 @@ void TciServer::onDaxStreamUnregistered(int channel, quint32 /*streamId*/)
     refreshRxBindings();
 }
 
-void TciServer::onIqDataReady(int channel, const QByteArray& rawPayload, int sampleRate)
+void TciServer::bindDaxReceive()
 {
+    disconnect(m_daxPcm);
+    disconnect(m_daxIq);
+    if (auto* source = m_model->daxReceive()) {
+        m_daxPcm = source->bindPcmQueue(this, daxPcmSink());
+        m_daxIq = source->subscribeIq(this, [this](const DaxIqFrame& frame) {
+            if (!frame.current() || !ownsIqChannel(frame.channel)) { return; }
+            const auto& stream = m_model->daxIqModel().stream(frame.channel);
+            const auto* pan = m_model->panadapter(m_iqPanChannel.key(frame.channel));
+            if (stream.streamId == frame.streamId && pan && pan->ownedByClient(m_model->ourClientHandle())
+                && (!stream.panId.isEmpty() || pan->daxiqChannel() == frame.channel)) {
+                onIqDataReady(frame.channel, frame.samples, frame.sampleRate);
+            }
+        });
+    }
+}
+
+bool TciServer::ownsIqChannel(int channel) const
+{
+    if (!m_model || !m_tciIqChannels.contains(channel) || !m_iqRevisions.contains(channel)) { return false; }
+    const DaxIqModel& iq = m_model->daxIqModel();
+    const auto& stream = iq.stream(channel);
+    if (iq.streamRevision(channel) != m_iqRevisions.value(channel)) { return false; }
+    const QString expected = m_iqPanChannel.key(channel);
+    if (expected.isEmpty()) { return false; }
+    if (stream.panId.isEmpty() || stream.panId.compare(expected, Qt::CaseInsensitive) == 0) { return true; }
+    const quint32 actualId = stream.panId.toUInt(nullptr, 16);
+    return actualId != 0 && actualId == expected.toUInt(nullptr, 16);
+}
+
+void TciServer::onIqDataReady(int channel, const QVector<float>& samples, int sampleRate)
+{
+    if (samples.isEmpty() || samples.size() % 2 != 0) { return; }
     // Which receivers does this channel feed? Normally one (receiver n ↔ channel
     // n+1), but two receivers whose slices share a panadapter share its channel
     // — and see the same spectrum, so both are served from this one payload,
@@ -7137,25 +7263,11 @@ void TciServer::onIqDataReady(int channel, const QByteArray& rawPayload, int sam
     if (receivers.isEmpty()) return;
     std::sort(receivers.begin(), receivers.end());
 
-    // dax_iq payloads are LITTLE-endian float32 (the radio reports
-    // payload_endian=little for this stream type, unlike pan/wf/meter/audio
-    // which are big-endian network order). Reading them big-endian byte-reverses
-    // every float into a denormal ≈ 0, so the skimmer (SDC / CW Skimmer) sees a
-    // dead, flat IQ stream. Read little-endian to native (a no-op on an LE host),
-    // matching DaxIqModel::feedRawIqPacket's handling of the same payload.
-    const int numFloats = rawPayload.size() / 4;
-    QByteArray swapped(rawPayload.size(), Qt::Uninitialized);
-    const quint32* src = reinterpret_cast<const quint32*>(rawPayload.constData());
-    quint32* dst = reinterpret_cast<quint32*>(swapped.data());
-    for (int i = 0; i < numFloats; ++i)
-        dst[i] = qFromLittleEndian(src[i]);
-
-    // Build TCI IQ binary frame (type=0, channels=2 for I/Q pair)
-    const int iqFrames = numFloats / 2;  // I/Q pairs
+    const int iqFrames = samples.size() / 2;
     for (int trx : std::as_const(receivers)) {
         const QByteArray frame = buildAudioFrame(
             trx, 0 /*IQ*/, sampleRate, 2,
-            reinterpret_cast<const float*>(swapped.constData()), iqFrames);
+            samples.constData(), iqFrames);
         for (auto& cs : m_clients) {
             if (cs.iqReceivers.contains(trx))
                 cs.socket->sendBinaryMessage(frame);
@@ -7233,11 +7345,11 @@ bool TciServer::ensureIqStream(int trx)
     // exactly one. If this receiver's pan already carries a TCI channel, share
     // it — re-binding would only steal it from the receiver that has it.
     const int shared = m_iqPanChannel.value(panId, 0);
-    if (shared != 0) {
+    if (shared != 0 && ownsIqChannel(shared)) {
         iq.setSampleRate(shared, rate);
         if (!iq.stream(shared).exists) {
             if (!iq.createStream(shared) && !iq.createPending(shared)) { return false; }
-            m_iqCreateInFlight.insert(shared);
+            m_iqRevisions.insert(shared, iq.streamRevision(shared));
         }
         return true;
     }
@@ -7249,7 +7361,8 @@ bool TciServer::ensureIqStream(int trx)
     // DAX IQ applet; binding it here would move the operator's pan off it (the
     // radio pushes daxiq_channel=0 to the displaced pan) and force our rate
     // onto their consumer, with nothing restoring either.
-    if (iq.stream(channel).exists && !m_tciIqChannels.contains(channel)) {
+    if ((iq.stream(channel).exists || (iq.createPending(channel) && !iq.retiringCreate(channel)))
+        && !ownsIqChannel(channel)) {
         qCWarning(lcCat) << "TCI: refusing IQ start for trx" << trx
                          << "— DAX IQ channel" << channel
                          << "belongs to the DAX IQ applet";
@@ -7262,7 +7375,7 @@ bool TciServer::ensureIqStream(int trx)
     // A pan that has since closed has no binding left to undo.
     if (!stalePan.isEmpty() && stalePan != panId) {
         PanadapterModel* stale = m_model->panadapter(stalePan);
-        if (stale && m_model->requestPanIqBinding(stale, 0) == ReceiveDispatch::Unsupported) { return false; }
+        if (stale && ownsIqChannel(channel) && m_model->requestPanIqBinding(stale, 0) == ReceiveDispatch::Unsupported) { return false; }
         m_iqPanChannel.remove(stalePan);
     }
 
@@ -7285,8 +7398,8 @@ bool TciServer::ensureIqStream(int trx)
             m_tciIqChannels.remove(channel);
             return false;
         }
-        m_iqCreateInFlight.insert(channel);
     }
+    m_iqRevisions.insert(channel, iq.streamRevision(channel));
     return true;
 }
 
@@ -7416,19 +7529,22 @@ void TciServer::releaseIqChannel(int channel)
     if (!m_model || !m_tciIqChannels.contains(channel)) {
         return;  // not ours to remove
     }
-    // Release the pan binding as well as the stream. Leaving it set ends a
-    // session with a panadapter routed at a channel nothing reads, which then
-    // blocks the DAX IQ applet from using that pan.
+    const bool matchesPan = ownsIqChannel(channel);
+    const bool current = m_iqRevisions.contains(channel);
+    const quint64 revision = m_iqRevisions.take(channel);
     const QString panId = m_iqPanChannel.key(channel, QString());
-    if (!panId.isEmpty()) {
-        m_model->requestPanIqBinding(m_model->panadapter(panId), 0);
-        m_iqPanChannel.remove(panId);
-    }
-    m_model->daxIqModel().removeStream(channel);
-    // An unanswered create is revoked by the model, which also removes its late
-    // ID, so nothing is left for the streamChanged reaper.
     m_tciIqChannels.remove(channel);
-    m_iqCreateInFlight.remove(channel);
+    if (!panId.isEmpty()) { m_iqPanChannel.remove(panId); }
+    // A late stop must never clear the replacement owner's pan or stream.
+    if (current) {
+        auto* pan = m_model->panadapter(panId);
+        if (matchesPan && pan && (pan->daxiqChannel() == channel || !pan->daxiqChannel())) {
+            m_model->requestPanIqBinding(pan, 0);
+        }
+        if (m_model && m_model->daxIqModel().streamRevision(channel) == revision) {
+            m_model->daxIqModel().removeStream(channel);
+        }
+    }
 }
 
 // The DaxIqModel mutations below are called DIRECTLY, not via
@@ -7470,9 +7586,9 @@ void TciServer::releaseAllIqStreams()
     // The same TciServer object is stopped and restarted by TciApplet (enable
     // toggle, port change), so a claim left behind here outlives the session
     // that made it.
-    m_iqCreateInFlight.clear();
     m_iqPanChannel.clear();
     m_tciIqChannels.clear();
+    m_iqRevisions.clear();
 }
 
 void TciServer::resetIqStreamBookkeeping()
@@ -7492,7 +7608,7 @@ void TciServer::resetIqStreamBookkeeping()
     m_hostIqRate = 0;
     m_hostIqDecimators.clear();
     m_tciIqChannels.clear();
-    m_iqCreateInFlight.clear();
+    m_iqRevisions.clear();
     m_iqPanChannel.clear();
 }
 
@@ -7604,7 +7720,7 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
 
 // ── DAX channel management for TCI audio (#1331) ─────────────────────────────
 //
-// TCI audio feeds from daxPcmReady (not pcmFrameReady) so that audio_mute
+// TCI receives pre-monitor DAX samples so that speaker mute
 // doesn't kill TCI audio. We auto-assign a DAX channel to each slice that
 // doesn't already have one, and release it when the last TCI audio client
 // disconnects.
@@ -7642,19 +7758,20 @@ void TciServer::ensureDaxForTci()
     if (!m_model || !m_model->isConnected()) return;
 
     // In-process backends feed the typed per-slice bus bound by TciServer;
-    // without a PanadapterStream there is no DAX channel to arrange.
-    if (!m_model->panStream()) return;
+    // only DAX-capable sources need channel assignments.
+    if (!m_model->daxReceive()) return;
 
     QSet<int> channelsNeeded;
 
     for (auto* s : m_model->slices()) {
+        if (!s || !m_model->sliceMayBelongToUs(s->sliceId())) { continue; }
         if (s->daxChannel() == 0) {
             // Slice has no DAX channel — auto-assign one
             if (const int ch = freeDaxChannelForTci(*m_model); ch > 0) {
                 qCInfo(lcCat) << "TCI: auto-assigning DAX channel" << ch
                               << "to slice" << s->sliceId() << "for TCI audio (#1331)";
                 s->setDaxChannel(ch);
-                m_tciDaxSlices.insert(s->sliceId());
+                m_tciDaxSlices.insert(s->sliceId(), ch);
                 channelsNeeded.insert(ch);
             }
         } else {
@@ -7665,14 +7782,14 @@ void TciServer::ensureDaxForTci()
     }
 
     // Acquire channels from the central manager (#3305): it creates the radio
-    // stream only for a channel's first holder (duplicates double daxPcmReady)
+    // stream only for a channel's first holder (duplicates double the sample rate)
     // and reuses existing ones; acquire is idempotent. Don't re-assert dax_clients
     // here: re-asserting live bindings triggers dax=0/dax=<ch> churn (#4009); the
     // #1439 re-assert is a one-shot in RadioModel on `stream create`.
-    if (m_model->panStream()) {
+    if (m_model->daxReceive()) {
         for (int ch : channelsNeeded) {
-            m_model->panStream()->acquireDaxChannel(
-                ch, PanadapterStream::DaxConsumer::Tci);
+            m_model->daxReceive()->acquireDaxChannel(
+                ch, DaxConsumer::Tci, this);
         }
     }
     // Every audio_start lands here; rebinding keeps RX routable however the
@@ -7748,23 +7865,24 @@ void TciServer::releaseDaxForTci()
 
     // Release TCI's hold on every channel. The centralized manager removes a
     // radio-side stream only when the LAST holder releases (after a grace
-    // window), so a channel the DAX bridge or RADE still uses survives — the
+    // window), so a channel the DAX bridge still uses survives — the
     // old "skip borrowed" bookkeeping, enforced structurally (#3305).
-    if (m_model->panStream()) {
-        m_model->panStream()->releaseAllDaxChannels(
-            PanadapterStream::DaxConsumer::Tci);
+    if (m_model->daxReceive()) {
+        m_model->daxReceive()->releaseAllDaxChannels(
+            DaxConsumer::Tci, this);
     }
     m_channelSlice.clear();
     m_channelTrx.clear();   // routing cache stale once the channel holds are dropped (#3669)
 
     // Release DAX channel assignments we made
-    for (int sliceId : m_tciDaxSlices) {
-        if (auto* s = m_model->slice(sliceId)) {
+    const auto assigned = std::exchange(m_tciDaxSlices, {});
+    for (auto [sliceId, channel] : assigned.asKeyValueRange()) {
+        if (auto* s = m_model->slice(sliceId);
+            s && s->daxChannel() == channel && m_model->sliceMayBelongToUs(sliceId)) {
             qCWarning(lcCat) << "TCI: releasing DAX channel from slice" << sliceId << "(#1331)";
             s->setDaxChannel(0);
         }
     }
-    m_tciDaxSlices.clear();
 }
 
 } // namespace AetherSDR

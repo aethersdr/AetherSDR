@@ -15,6 +15,8 @@ AetherSDR runs natively on macOS, with separate signed and notarized DMGs for Ap
 | **Panadapter rendering** | GPU (Metal) | CPU renderer, deliberately, because the GPU path misbehaves on older Metal/OpenGL hardware |
 | **Copy Assist (speech-to-text)** | Included, with Metal GPU acceleration | **Not included** in the DMG. Building from source on an Intel Mac still works. |
 
+Both DMGs include OpenSSL so AetherSDR can use TLS 1.3 for HTTPS connections when the server supports it. You don’t need to install OpenSSL separately.
+
 ## Setup
 
 ### Installing the DMG
@@ -68,14 +70,6 @@ This applies to the [Ulanzi Dial](./ulanzi-dial.md), the Stream Deck+ ([StreamDe
 | Crash reports | **Console → Crash Reports**, or `~/Library/Logs/DiagnosticReports/` |
 
 To use the settings command line, run the program inside the app bundle, for example `/Applications/AetherSDR.app/Contents/MacOS/AetherSDR --config path`. See [Settings and Backups](./settings-and-backups.md) and [Support and Logging](./support-and-logging.md).
-
-## Known issues
-
-- Selecting the **Audio** page in **Preferences** can push the Preferences window behind the main window ([#6277](https://github.com/aethersdr/AetherSDR/issues/6277)).
-- Without Input Monitoring permission, a Ulanzi Dial shows only "Disconnected", with no hint that a permission is missing ([#5247](https://github.com/aethersdr/AetherSDR/issues/5247)).
-- DAX transmit through the macOS DAX driver can send audio in bursts, and can stop sending until AetherSDR is restarted; TCI is not affected ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-- Receive audio can become distorted after several minutes on some external audio interfaces until **PC Audio** is toggled ([#6160](https://github.com/aethersdr/AetherSDR/issues/6160)).
-- An RTL-SDR Blog V4 dongle shows only noise, with no signals ([#6016](https://github.com/aethersdr/AetherSDR/issues/6016)).
 
 ## Troubleshooting
 
