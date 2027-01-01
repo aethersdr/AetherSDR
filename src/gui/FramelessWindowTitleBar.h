@@ -22,6 +22,9 @@ public:
     // (GlassGround paints the ground behind it).
     void setGlass(bool on);
 
+    // For a pop-up that is answered and gone: no Minimize or Maximize.
+    void setCloseOnly(bool on);
+
 protected:
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;

@@ -392,18 +392,22 @@ that both add one conflict with each other. Reviewers: do not ask for a
 
 Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
 `Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock).
-`macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
-never gave it a runner (cancelled with no steps); any other result fails it.
-`macos-runner-retry.yml` re-runs starved jobs, at most twice per run. For `main`
-and PRs by people with write access, the maintainers' Macs can start building
-without waiting for a runner shortage (`macos-backup.yml`). On PRs, `check-macos`
-checks the `macOS backup` status once at startup. If it verifies a successful
-backup run, it exits early with success. Otherwise it runs the full build and
-tests. If the backup run passes while `check-macos` still waits for a hosted Mac
-and the PR's other CI jobs are done, the maintainers' controller cancels the run
-and `macos-runner` runs again: it sends `check-macos` to Linux, where it accepts
-the verified pass and succeeds in seconds. If GitHub never assigns a runner,
-`macos-gate` can pass even when the backup build failed.
+For team PRs, `macos-farm` offers the merge to the controller in
+`aethersdr/aetherclaude` (`bin/mac_ci.py`) for 60 seconds. The controller
+checks write access, fork ownership and merge parents before dispatching
+`macos-backup.yml`. The farm waits for CI to select that exact run before
+checkout. `macos-gate` accepts its completed build and tests directly. A
+build or test failure blocks the PR. A missed pickup or a completed job
+without a verdict sends the build to `check-macos-hosted` on GitHub. A slow
+build or a lost API response after pickup cannot trigger a concurrent build.
+Other PRs and `main` use hosted Macs. While a hosted job of a team PR or `main`
+waits for a Mac, or if it never got one, the controller also sends the build to
+the maintainers' other Macs. If a PR passes there first, the controller cancels
+the waiting run, `macos-farm` runs again and accepts that pass, and no hosted Mac
+is needed. Only hosted jobs cancelled with no
+runner and no steps qualify for the starvation exception and automatic
+retry (at most twice). Keep the dispatch title and acknowledgement step
+names in sync across the two workflows.
 
 Signed commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI

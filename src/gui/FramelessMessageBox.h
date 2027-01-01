@@ -16,6 +16,9 @@ public:
 
     void setFramelessMode(bool on);
 
+    // Makes room for the title bar again after its height changed.
+    void refreshTitleBar();
+
     static StandardButton information(QWidget* parent, const QString& title,
                                       const QString& text,
                                       StandardButtons buttons = Ok,

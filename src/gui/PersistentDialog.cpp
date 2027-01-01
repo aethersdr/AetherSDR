@@ -23,7 +23,7 @@ PersistentDialog::PersistentDialog(const QString& title,
     setWindowTitle(title);
     theme::setContainer(this, QStringLiteral("dialog"));
     ThemeManager::instance().applyStyleSheet(
-        this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
+        this, "AetherSDR--PersistentDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
