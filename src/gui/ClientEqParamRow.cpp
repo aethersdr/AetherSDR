@@ -132,11 +132,11 @@ public:
                 [this] { commit(Field::Q); m_qEdit->clearFocus(); });
 
         connect(m_freqEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Freq); });
+                [this] { if (!waiting(m_freqEdit)) commit(Field::Freq); });
         connect(m_gainEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Gain); });
+                [this] { if (!waiting(m_gainEdit)) commit(Field::Gain); });
         connect(m_qEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Q); });
+                [this] { if (!waiting(m_qEdit)) commit(Field::Q); });
 
         applyStyle();
         refreshValues();
@@ -156,7 +156,7 @@ public:
         const auto bp = m_eq->band(m_bandIdx);
         // Don't fight an active edit — leave the focused field alone.
         auto safeSet = [this](QLineEdit* le, const QString& text) {
-            if (le->hasFocus()) return;
+            if (le->hasFocus() || waiting(le)) return;
             m_shown[static_cast<std::size_t>(fieldOf(le))] = text;
             QSignalBlocker b(le);
             le->setText(text);
@@ -204,6 +204,9 @@ protected:
             if (m_row) emit m_row->bandSelected(m_bandIdx);
             // Replace the formatted display with the bare number so the
             // user types just digits — no need to retype "kHz" / "dB".
+            if (le->isModified()) {
+                return QWidget::eventFilter(obj, ev);   // back in the window: type on
+            }
             QSignalBlocker b(le);
             if (m_eq) {
                 const auto bp = m_eq->band(m_bandIdx);
@@ -218,8 +221,7 @@ protected:
         } else if (ev->type() == QEvent::FocusOut) {
             // This runs before editingFinished, so a typed value is taken
             // here, before the formatted display replaces it.
-            if (le->isModified()
-                && static_cast<QFocusEvent*>(ev)->reason() != Qt::PopupFocusReason) {
+            if (le->isModified() && !waiting(le)) {
                 commit(fieldOf(le));
             }
             refreshValues();
@@ -268,6 +270,13 @@ private:
         return le == m_freqEdit ? Field::Freq : le == m_gainEdit ? Field::Gain : Field::Q;
     }
 
+    // Half typed when another window or a menu took the focus: the text stays
+    // for when it comes back.
+    bool waiting(const QLineEdit* le) const
+    {
+        return le->isModified() && !le->hasFocus() && window()->focusWidget() == le;
+    }
+
     void commit(Field field)
     {
         if (!m_eq) return;
@@ -279,10 +288,11 @@ private:
                        : (field == Field::Gain) ? m_gainEdit
                                                 : m_qEdit;
         // The display is rounded: taking it back would change the band.
-        if (le->text() == m_shown[static_cast<std::size_t>(field)]) {
+        if (!le->isModified() && le->text() == m_shown[static_cast<std::size_t>(field)]) {
             s_committing = false;
             return;
         }
+        le->setModified(false);   // taken once
         const auto bp = m_eq->band(m_bandIdx);
         const bool isSlope = (bp.type == ClientEq::FilterType::LowPass
                            || bp.type == ClientEq::FilterType::HighPass);
