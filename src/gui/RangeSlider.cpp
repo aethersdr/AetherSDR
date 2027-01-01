@@ -201,7 +201,8 @@ void RangeSlider::paintEvent(QPaintEvent*)
         if (hasFocus() && m_focused == h) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(0xff, 0xff, 0xff), 1, Qt::DotLine));
-            p.drawRoundedRect(hr.adjusted(-2, -2, 2, 2), 3, 3);
+            const double ring = glass ? hr.width() / 2.0 + 2.0 : 3.0;
+            p.drawRoundedRect(hr.adjusted(-2, -2, 2, 2), ring, ring);
         }
     };
     drawHandle(m_low,  Handle::Low);

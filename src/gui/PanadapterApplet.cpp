@@ -18,6 +18,7 @@
 #include "SliceLabel.h"
 #include "SpectrumWidget.h"
 #include "Theme.h"
+#include "TileGlass.h"
 #include "core/AppSettings.h"
 #include "core/CallsignUtils.h"
 #include "gui/CopyAssistSettings.h"
@@ -115,7 +116,11 @@ void dressDecodePanel(QWidget* panel)
     const auto apply = [panel] {
         ThemeManager::instance().applyStyleSheet(panel, GlassGround::bodyRules(panel) + QStringLiteral(
             "QWidget { background: {{color.tile.clear|color.background.0}};"
-            " border-top: 1px solid {{color.tile.clear|color.background.1}}; }"));
+            " border-top: 1px solid {{color.tile.clear|color.background.1}}; }")
+            // The chosen row has an edge, as in the menus.
+            + (tileglass::active(panel) ? QStringLiteral(
+                "QComboBox QAbstractItemView::item { border: 1px solid transparent; }"
+                "QComboBox QAbstractItemView::item:selected { border-color: {{color.tile.onEdge}}; }") : QString()));
     };
     apply();
     QObject::connect(&ThemeManager::instance(), &ThemeManager::themeChanged, panel, apply);
@@ -708,7 +713,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
         " font-family: monospace; font-size: 13px; font-weight: bold; }"
         "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
-        "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+        "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }");
     m_rttyText->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_rttyText->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -901,7 +906,7 @@ void PanadapterApplet::applyCwFont()
             "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
             " font-family: monospace; font-size: %1px; font-weight: bold; }"
             "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
-            "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+            "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
             .arg(m_cwFontPx));
 }
@@ -1666,6 +1671,16 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     };
     m_rttyTxBtn = addButton(tr("TX"), "rttyTxButton", tr("RTTY transmit"));
     m_rttyTxBtn->setCheckable(true);
+    // On the air it is MOX amber on glass, as the voice keyer's keys are.
+    const auto dressTx = [this, buttonStyle] {
+        ThemeManager::instance().applyStyleSheet(m_rttyTxBtn, tileglass::active(m_rttyPanel)
+            ? buttonStyle + QStringLiteral(
+                "QPushButton:checked, QPushButton:checked:hover { background: {{color.background.tx}};"
+                " color: {{color.tx.mox.text}}; border-color: {{color.tx.mox.border}}; }")
+            : buttonStyle);
+    };
+    dressTx();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_rttyTxBtn, dressTx);
     keys(m_rttyTxBtn, false);
     connect(m_rttyTxBtn, &QPushButton::clicked, this, [this] {
         m_rttyTxBtn->setChecked(m_rttyTxPhase != RttyTxPhase::Idle);   // the transmitter decides
