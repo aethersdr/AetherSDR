@@ -6415,7 +6415,7 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         dialog->setObjectName(QStringLiteral("connectionRemoveConfirmation"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         applyCanonSheet(dialog->bodyWidget(), [] {
-            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules();
+            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules(QStringLiteral("color.canon.lineHi"));
         });
         auto* layout = new QVBoxLayout(dialog->bodyWidget());
         layout->setContentsMargins(18, 14, 18, 14);

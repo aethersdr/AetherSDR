@@ -35,6 +35,9 @@ public:
         return !ThemeManager::instance().value(scope, QStringLiteral("color.canon.glass.top")).isEmpty();
     }
 
+    // Call before setting the window flags, including on a live frame change.
+    static void prepareWindow(QWidget* window, bool frameless);
+
     // The glass defaults for a dialog body, empty where the theme is not
     // glass. For a body that sets a sheet of its own: put these before it.
     static QString bodyRules(const QWidget* scope);

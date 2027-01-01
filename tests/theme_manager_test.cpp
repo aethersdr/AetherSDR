@@ -810,7 +810,10 @@ int main(int argc, char** argv)
                         EXPECT_TRUE(brush.gradient() != nullptr);
                     }
                     for (const char* ink : {"color.control.unavailable", "color.text.disabled"}) {
-                        for (const char* ground : {"color.canon.glass.top", "color.canon.nested", "color.canon.control"}) {
+                        EXPECT_TRUE(tm.color(&child, ink) != tm.color(&child, "color.canon.muted"));
+                        // Disabled keys are transparent, exposing the pane under them.
+                        for (const char* ground : {"color.canon.glass.top", "color.canon.glass.mid", "color.canon.glass.bottom",
+                                                   "color.canon.nested", "color.canon.control"}) {
                             EXPECT_TRUE(contrast(tm.color(&child, ink), tm.color(&child, ground)) >= 4.5);
                         }
                     }

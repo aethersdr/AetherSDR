@@ -316,7 +316,7 @@ NetworkDiagnosticsDialog::NetworkDiagnosticsDialog(RadioModel* model,
     applyCanonSheet(bodyWidget(), [this] {
         return QString::fromLatin1(kNetworkDiagnosticsStyle) + canonScrollBarRules() + canonIndicatorRules()
              + (GlassGround::active(this)
-                    ? QStringLiteral("QTreeWidget#networkDiagnosticsNavigation::item:selected { border: 1px solid {{color.canon.cyan}}; }")
+                    ? QStringLiteral("QTreeWidget#networkDiagnosticsNavigation::item:selected { border: 1px solid {{color.canon.cyan}}; padding: 2px 8px; }")
                     : QString());
     });
 

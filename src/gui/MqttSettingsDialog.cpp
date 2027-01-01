@@ -171,7 +171,7 @@ MqttSettingsDialog::MqttSettingsDialog(QWidget* parent)
              + canonSpinArrowRules()
              + canonItemCheckRules(QStringLiteral("QTableWidget"))
              + (GlassGround::active(this)
-                    ? QStringLiteral("QMenu::item:selected { border: 1px solid {{color.canon.cyan}}; }")
+                    ? QStringLiteral("QMenu::item:selected { border: 1px solid {{color.canon.cyan}}; padding: 3px 17px; }")
                     : QString());
     });
     buildUi();

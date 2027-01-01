@@ -56,6 +56,7 @@ void PersistentDialog::setFramelessMode(bool on)
     const QRect geom = geometry();
     const bool wasVisible = isVisible();
 
+    GlassGround::prepareWindow(this, on);
     Qt::WindowFlags flags = (windowFlags() & ~Qt::WindowType_Mask) | m_windowType;
     flags.setFlag(Qt::FramelessWindowHint, on);
     setWindowFlags(flags);

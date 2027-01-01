@@ -51,12 +51,19 @@ GlassGround::GlassGround(QWidget* window, QWidget* body, FramelessWindowTitleBar
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
-    if (active(window) && window->windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        window->setAttribute(Qt::WA_TranslucentBackground);
-    }
     window->installEventFilter(this);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &GlassGround::refresh);
     refresh();
+}
+
+void GlassGround::prepareWindow(QWidget* window, bool frameless)
+{
+    // Set the surface type before the window flags replace the native handle.
+    // A repeated request for the current frame must leave a live handle alone.
+    if (!window->testAttribute(Qt::WA_WState_Created)
+        || frameless != window->windowFlags().testFlag(Qt::FramelessWindowHint)) {
+        window->setAttribute(Qt::WA_TranslucentBackground, frameless && active(window));
+    }
 }
 
 void GlassGround::refresh()

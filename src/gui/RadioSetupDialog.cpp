@@ -1225,7 +1225,9 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
     applyCanonSheet(bodyWidget(), [this] {
         return QString::fromLatin1(kRadioSetupStyle) + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
              + (GlassGround::active(this)
-                    ? QStringLiteral("QTreeWidget#radioSetupNavigation::item:selected, QMenu::item:selected { border: 1px solid {{color.canon.cyan}}; }")
+                    ? QStringLiteral("QTreeWidget#radioSetupNavigation::item:selected { border: 1px solid {{color.canon.cyan}}; padding: 1px 8px; }"
+                                     "QMenu::item { border: 1px solid transparent; }"
+                                     "QMenu::item:selected { border-color: {{color.canon.cyan}}; }")
                     : QString());
     });
 

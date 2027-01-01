@@ -61,11 +61,10 @@ QPushButton#multiFlexEnableButton[multiFlexOn="false"]:disabled {
     border-color: {{color.canon.line}};
 }
 QPushButton#disconnectClientButton {
-    border-color: {{color.canon.danger}};
     padding: 4px 12px;
 }
-QPushButton#disconnectClientButton:hover {
-    background: {{color.canon.key|color.canon.nested}};
+QPushButton#disconnectClientButton:enabled:!hover:!pressed {
+    border-color: {{color.canon.danger}};
 }
 QPushButton#disconnectClientButton:disabled {
     color: {{color.button.danger.foreground.disabled}};
@@ -128,7 +127,7 @@ MultiFlexDialog::MultiFlexDialog(RadioModel* model, QWidget* parent)
     FramelessResizer::install(this);
     ThemeManager::instance().applyStyleSheet(
         bodyWidget(), QString::fromLatin1(kDialogStyle) + canonTableRules()
-                          + QString::fromLatin1(kDialogTableStyle) + canonDestructiveButtonRules());
+                          + QString::fromLatin1(kDialogTableStyle) + canonDestructiveButtonRules(QStringLiteral("color.canon.danger")));
 
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(14, 12, 14, 14);

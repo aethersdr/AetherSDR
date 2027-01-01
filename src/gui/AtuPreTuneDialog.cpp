@@ -329,6 +329,7 @@ void AtuPreTuneDialog::setFramelessMode(bool on)
 {
     const bool wasVisible = isVisible();
     const QRect g = geometry();
+    GlassGround::prepareWindow(this, on);
     if (on) {
         setWindowFlag(Qt::FramelessWindowHint, true);
         if (m_titleBar) m_titleBar->show();

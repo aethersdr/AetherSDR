@@ -160,7 +160,7 @@ static const QString kBtnGlyphDestructiveStyle =
     QStringLiteral("QPushButton { background: {{color.canon.key|color.canon.control}}; "
     "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; }")
-    + canonDestructiveButtonRules();
+    + canonDestructiveButtonRules(QStringLiteral("color.canon.lineHi"));
 
 MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* parent)
     : CanonWindow(QStringLiteral("MIDI Controller Mapping"), parent, Kind::Workspace),

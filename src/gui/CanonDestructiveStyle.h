@@ -15,15 +15,19 @@
 
 namespace AetherSDR {
 
-inline QString canonDestructiveButtonRules()
+inline QString canonDestructiveButtonRules(const QString& flatEdge = QStringLiteral("color.canon.aqua"))
 {
     return QStringLiteral(
         "QPushButton[role=\"destructive\"]:enabled { color: {{color.canon.danger}};"
         " background: {{color.canon.keyOnDark|color.canon.control}}; }"
         "QPushButton[role=\"destructive\"]:enabled:hover {"
-        " background: {{color.canon.keyOnDark|color.canon.nested}}; }"
+        " background: {{color.canon.keyOnDark|color.canon.nested}};"
+        " border-color: {{color.canon.keyOnInk|%1}}; }"
+        "QPushButton[role=\"destructive\"]:enabled:pressed {"
+        " background: {{color.canon.glass.bottom|color.canon.nested}};"
+        " border-color: {{color.canon.keyLit|%1}}; }"
         "QPushButton[role=\"destructive\"]:disabled {"
-        " color: {{color.button.danger.foreground.disabled}}; }");
+        " color: {{color.button.danger.foreground.disabled}}; }").arg(flatEdge);
 }
 
 inline void markCanonDestructive(QWidget* button)
