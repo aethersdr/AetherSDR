@@ -6,6 +6,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdlib>
+
 class QIODevice;
 class QPainter;
 class QPainterPath;
@@ -13,13 +15,14 @@ class QPainterPath;
 namespace AetherSDR {
 
 // Shared physical face materials used by both analog meter widgets. The
-// standard S-meter adds AetherDefault; the independent PWR meter uses the
-// three physical treatments only.
+// standard S-meter paints AetherDefault itself; the independent PWR meter uses
+// the physical treatments only.
 enum class AnalogMeterFaceTheme {
     AetherDefault,
     ClassicWarm,
     DarkRoomUplight,
     GraphiteDark,
+    CanonLight,
 };
 
 QString analogMeterFaceThemeId(AnalogMeterFaceTheme theme);
@@ -126,6 +129,14 @@ public:
         QColor maskText;
 
         bool operator==(const Palette&) const = default;
+
+        // Backing for a label in `text`: the mask colour farther from it in lightness.
+        QColor labelBacking() const
+        {
+            return std::abs(maskFill.lightness() - text.lightness())
+                    >= std::abs(maskText.lightness() - text.lightness())
+                ? maskFill : maskText;
+        }
     };
 
     static AnalogMeterFaceThemeCatalog loadResource(QString* error = nullptr);
@@ -151,9 +162,11 @@ public:
     FaceGradient classicGradient;
     UplightGradient uplightGradient;
     DarkGradient darkGradient;
+    DarkGradient canonLightGradient;
     Palette classicPalette;
     Palette uplightPalette;
     Palette darkPalette;
+    Palette canonLightPalette;
 };
 
 } // namespace AetherSDR

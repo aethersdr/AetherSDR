@@ -165,14 +165,14 @@ constexpr std::array<AttenStep, 8> kIc7851AttenuatorSteps{{
     {"OFF", 0}, {"3 dB", 3}, {"6 dB", 6}, {"9 dB", 9},
     {"12 dB", 12}, {"15 dB", 15}, {"18 dB", 18}, {"21 dB", 21},
 }};
-constexpr std::array<std::string_view, 9> kIc7300Mk2Modes{
-    "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
-constexpr std::array<std::string_view, 10> kIc705Modes{
-    "USB", "LSB", "CW", "CWL", "AM", "FM", "DFM", "WFM", "DIGU", "DIGL"};
+constexpr std::array<std::string_view, 12> kIc7300Mk2Modes{
+    "LSB", "USB", "CW", "CWL", "AM", "DAM", "FM", "DIGL", "DIGU", "DFM", "RTTY", "RTTYR"};
+constexpr std::array<std::string_view, 13> kIc705Modes{
+    "USB", "LSB", "CW", "CWL", "AM", "DAM", "FM", "DFM", "WFM", "DIGU", "DIGL", "RTTY", "RTTYR"};
 constexpr std::array<std::string_view, 1> kIc705ReceiveOnlyModes{"WFM"};
 
-constexpr std::array<std::string_view, 9> kIc9700Modes{
-    "USB", "LSB", "CW", "CWL", "AM", "FM", "DFM", "DIGU", "DIGL"};
+constexpr std::array<std::string_view, 12> kIc9700Modes{
+    "USB", "LSB", "CW", "CWL", "AM", "DAM", "FM", "DFM", "DIGU", "DIGL", "RTTY", "RTTYR"};
 constexpr std::array<std::string_view, 0> kIc9700ReceiveOnlyModes{};
 
 constexpr std::array<std::string_view, 8> kExtendedFmAccessModes{
@@ -196,7 +196,7 @@ constexpr std::array<FeatureEvidence, 6> kIc7110Evidence{{
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
 
-constexpr std::array<FeatureEvidence, 8> kDualReceiverEvidence{{
+constexpr std::array<FeatureEvidence, 9> kDualReceiverEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4; IC-7760 A7788-8EX-2, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -213,9 +213,11 @@ constexpr std::array<FeatureEvidence, 8> kDualReceiverEvidence{{
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 12/29 and antenna TYPE SET"},
+    {IcomFeature::DigitalPredistortion, EvidenceKind::OfficialGuide,
+     "IC-7610 A7380-7EX-4 p.4 (fw 1.41+) and IC-7760 A7788-8EX-2 p.5, command 16 67"},
 }};
-constexpr std::array<std::string_view, 9> kDualReceiverModes{
-    "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
+constexpr std::array<std::string_view, 12> kDualReceiverModes{
+    "LSB", "USB", "CW", "CWL", "AM", "DAM", "FM", "DIGL", "DIGU", "DFM", "RTTY", "RTTYR"};
 constexpr std::array<FeatureEvidence, 14> kIc785xEvidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
@@ -703,6 +705,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
                                        true},
         .cwTextKeyer = CwTextKeyerProfile{},
         .scope = ScopeCommandProfile{true, true, true, true, false, 4, ScopeEdgeTable::Ic9700, true},
+        // A quiet band can produce entire sweeps of zeros. Keep that trace above the plot edge.
+        .scopeFloorMarginDb = 5.0,
         .meters = MeterCalibrationProfile{
             .calibration = MeterCalibration::Ic9700,
             .currentFullScaleAmps = 20.0,
@@ -718,8 +722,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .modes = kIc9700Modes,
         .receiveOnlyModes = kIc9700ReceiveOnlyModes,
     };
-    static constexpr std::array<std::string_view, 8> kMk2SquelchModes{
-        "USB", "LSB", "CW", "CWU", "CWL", "AM", "DIGU", "DIGL"};
+    static constexpr std::array<std::string_view, 11> kMk2SquelchModes{
+        "USB", "LSB", "CW", "CWU", "CWL", "AM", "DAM", "DIGU", "DIGL", "RTTY", "RTTYR"};
     static const IcomModelProfile kIc7300Mk2Profile{
         .supportedBringup = true,
         .cwPitchStepHz = 5,
@@ -886,6 +890,7 @@ std::string_view featureName(IcomFeature feature) noexcept
     case IcomFeature::MemoryChannels:      return "memory-channels";
     case IcomFeature::AntennaTuner:        return "antenna-tuner";
     case IcomFeature::SelectedBandDualwatch: return "selected-band-dualwatch";
+    case IcomFeature::DigitalPredistortion: return "digital-predistortion";
     }
     return "unknown";
 }

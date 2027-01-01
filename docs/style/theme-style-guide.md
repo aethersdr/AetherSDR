@@ -41,7 +41,9 @@ Tokens can also be **scoped**: the theme JSON can override a token for
 a widget subtree (for example, the `applet/tx` scope turns the
 checked-toggle accent red where the root theme has it blue — scope
 paths are slash-joined, and a widget opts in by carrying the path in
-its `themeContainer` property). The `canon` scope does the same for
+its `themeContainer` property). The `dialog` scope gives older dialogs such
+as Panadapter Layout their 2027 glass colors. Network Diagnostics and
+Waveforms use `canon/networkDiag` and `canon/waveforms`. The `canon` scope does the same for
 whole windows: AetherRX, AetherTX, AetherModem, AetherMap, AetherGPS, SpotHub, FreeDV Reporter, AetherControl, the multiFLEX Dashboard, Radio Setup,
 TX Band Settings, Callsign Lookup, Connect to Radio, AGC-T Calibration, Icom RC-28 Button Mapping, FFTW Wisdom, MQTT Settings, Keyboard Shortcuts, Ulanzi Dial — Control Mapping, Net Scheduler, Memory Channels, Theme Editor, Support & Diagnostics, the Help guides, Runtime Monitor, What's New, Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping and Settings Browser sit under `canon/aetherRx`, `canon/aetherTx`, `canon/aetherModem`,
 `canon/aetherMap`, `canon/aetherGps`, `canon/spotHub`, `canon/freedvReporter`, `canon/aetherControl`, `canon/multiFlex`, `canon/radioSetup`, `canon/txBand`, `canon/callsignLookup`, `canon/connection`, `canon/agcCalibration`, `canon/rc28Mapping`, `canon/nr2Wisdom`, `canon/mqttSettings`, `canon/shortcuts`, `canon/ulanziDial`, `canon/netScheduler`, `canon/memory`, `canon/themeEditor`, `canon/support`, `canon/help`, `canon/runtimeMonitor`, `canon/whatsNew`, `canon/radioHealth`, `canon/profileManager`, `canon/profileIO`, `canon/midiMapping` and `canon/settingsBrowser`, and it maps the base tokens onto the canon palette
@@ -112,7 +114,7 @@ a token for a role it does not name.
 |---|---|
 | **Error / fault / danger / destructive action** | `color.accent.danger` (foreground); `color.button.danger.*.disabled` for a destructive button's disabled state. A canon window's enabled destructive button takes `color.canon.danger` (the maintainer's choice on #7120; see `aethersdr-style-guide.md`). Elsewhere, enabled-state button colours are not tokenised yet, so an enabled destructive button takes its colour from `color.accent.danger` |
 | **Warning / caution / approaching a limit** | `color.accent.warning` (foreground); `color.background.warning` (panel tint); `color.toggle.warning.*` (checked warning toggles) |
-| **A link that is down, not failed (a peripheral OFFLINE)** | `color.accent.offline` — orange, apart from the warning amber and from red, which reads as transmit |
+| **A link that is down, not failed (a peripheral OFFLINE)** | `color.accent.offline` — orange, apart from the warning amber and from red, which reads as transmit. The connection light in an applet's title bar is red instead (the maintainer's choice): `color.titlebar.applet.link.offline`, with `.direct` and `.relayed` |
 | **Success / OK / enabled-and-healthy** | `color.accent.success` (foreground); `color.background.success` (panel tint); `color.toggle.success.*` (checked success toggles) |
 | **Notification / message / attention ping** | `color.highlight.message`, with `color.highlight.fg` for text drawn on top |
 | **Transmit-active** | `color.background.tx` + `color.border.tx` (panel), `color.highlight.tx` (marker), `color.slice.tx` (slice flag), `color.tx.mox.*` (MOX button) |
@@ -289,7 +291,8 @@ no-literals rule above:
 **The exemption is not automatic in CI.** The ratchet in §6 counts every
 hex literal in any file outside `COLOUR_ALLOWLIST`
 (`tools/audit_colours.py`), which today lists only
-`src/core/ThemeManager.cpp` and `ThemeSeedGenerated.cpp` — so adding one
+`src/core/ThemeManager.cpp`, `ThemeSeedGenerated.cpp` and
+`src/models/Ft8HighlightSchemes.cpp` — so adding one
 swatch to `CompactColorPicker.cpp` fails the gate. If your colour is
 genuinely data, add the FILE to `COLOUR_ALLOWLIST` with a reason in the
 same PR.

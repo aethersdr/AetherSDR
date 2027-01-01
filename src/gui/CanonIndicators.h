@@ -30,6 +30,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -51,9 +52,18 @@ inline QString canonIndicatorPath(const QString& name, const QString& colourKey,
                            colourKey, QSize(18, 18), 3, paint);
 }
 
-inline QColor canonColour(const char* token)
+// The widget applyCanonSheet() is building a sheet for, whose theme scope the
+// painted images take when their rule names none. GUI thread only.
+inline const QWidget*& canonSheetWidget()
 {
-    return ThemeManager::instance().color(QStringLiteral("color.canon.") + QLatin1String(token));
+    static const QWidget* widget = nullptr;
+    return widget;
+}
+
+inline QColor canonColour(const QWidget* scope, const char* token)
+{
+    scope = scope ? scope : canonSheetWidget();
+    return ThemeManager::instance().color(scope, QStringLiteral("color.canon.") + QLatin1String(token));
 }
 
 // The eight indicator images, check boxes then radio buttons, each off, on,
@@ -64,15 +74,15 @@ struct CanonIndicatorImages {
 };
 
 // All eight, or none if any could not be written.
-inline std::optional<CanonIndicatorImages> canonIndicatorImages()
+inline std::optional<CanonIndicatorImages> canonIndicatorImages(const QWidget* scope = nullptr)
 {
-    const QColor control = canonColour("control");
-    const QColor lineHi  = canonColour("lineHi");
-    const QColor line    = canonColour("line");
-    const QColor cyan    = canonColour("cyan");
-    const QColor aqua    = canonColour("aqua");
-    const QColor onAccent = canonColour("onAccent");
-    const QColor muted   = canonColour("muted");
+    const QColor control = canonColour(scope, "control");
+    const QColor lineHi  = canonColour(scope, "lineHi");
+    const QColor line    = canonColour(scope, "line");
+    const QColor cyan    = canonColour(scope, "cyan");
+    const QColor aqua    = canonColour(scope, "aqua");
+    const QColor onAccent = canonColour(scope, "onAccent");
+    const QColor muted   = canonColour(scope, "muted");
     // Every colour painted below, so two themes never share a file.
     const QString key = QString(control.name(QColor::HexArgb) + lineHi.name(QColor::HexArgb)
                                 + line.name(QColor::HexArgb) + cyan.name(QColor::HexArgb)
@@ -139,9 +149,10 @@ inline std::optional<CanonIndicatorImages> canonIndicatorImages()
 
 } // namespace detail
 
-inline QString canonIndicatorRules()
+// Colors come from `scope`'s theme container.
+inline QString canonIndicatorRules(const QWidget* scope = nullptr)
 {
-    const std::optional<detail::CanonIndicatorImages> img = detail::canonIndicatorImages();
+    const std::optional<detail::CanonIndicatorImages> img = detail::canonIndicatorImages(scope);
     if (!img) {
         return {};
     }
@@ -187,7 +198,7 @@ inline QString canonItemCheckRules(const QString& view)
 // arrow could not be written, so the field keeps Qt's own.
 inline QString canonSpinArrowRules()
 {
-    const QColor color = ThemeManager::instance().color(QStringLiteral("color.canon.inkSoft"));
+    const QColor color = detail::canonColour(nullptr, "inkSoft");
     const QString key = color.name(QColor::HexRgb).remove(QLatin1Char('#'));
     auto arrow = [&](const QString& name, bool up) {
         return themedImagePath(QStringLiteral("spin-arrows"), name, key, QSize(8, 5), 1,
@@ -237,12 +248,14 @@ inline QString canonSpinArrowRules()
 // rebuild lands last.
 inline void applyCanonSheet(QWidget* widget, std::function<QString()> build)
 {
-    auto& tm = ThemeManager::instance();
-    tm.applyStyleSheet(widget, build());
-    QObject::connect(&tm, &ThemeManager::themeChanged, widget,
-                     [widget, build] {
-        ThemeManager::instance().applyStyleSheet(widget, build());
-    });
+    const auto apply = [widget, build = std::move(build)] {
+        detail::canonSheetWidget() = widget;
+        const QString sheet = build();
+        detail::canonSheetWidget() = nullptr;
+        ThemeManager::instance().applyStyleSheet(widget, sheet);
+    };
+    apply();
+    QObject::connect(&ThemeManager::instance(), &ThemeManager::themeChanged, widget, apply);
 }
 
 } // namespace AetherSDR

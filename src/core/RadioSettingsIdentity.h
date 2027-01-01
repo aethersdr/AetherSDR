@@ -11,6 +11,7 @@ namespace AetherSDR {
 struct RadioSerialIdentity {
     QString reportedSerial;
     bool indexLocator = false;
+    bool networkEndpoint = false; // A host and port cannot identify the attached hardware.
 };
 
 inline QString settingsRadioId(const QString& family, const QString& locator,

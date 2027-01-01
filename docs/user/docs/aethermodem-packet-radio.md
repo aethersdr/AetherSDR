@@ -14,7 +14,7 @@ applies_to: ["FlexRadio", "Hermes-Lite 2", "Networked Icom (IC-705 and IC-7300MK
 
 AetherModem is AetherSDR's built-in AX.25 packet modem. It decodes and transmits packet without an external TNC or a sound-card modem such as Dire Wolf, and on top of it sit an **APRS client**, a **WIDE1-1 fill-in digipeater**, a **KISS-over-TCP TNC** for other packet programs, an **AGWPE server** for Winlink programs such as Pat, a connected-mode **terminal** for calling a BBS, and a **personal mailbox** that other stations can connect to.
 
-AetherModem works on FlexRadio, on the [Hermes-Lite 2](./hermes-lite-2.md) and on [Networked Icom](./networked-icom.md) radios. On a FlexRadio it transmits through DAX TX: the modem keys PTT itself and restores your previous DAX state afterwards.
+AetherModem works on FlexRadio, on the [Hermes-Lite 2](./hermes-lite-2.md) and on [Networked Icom](./networked-icom.md) radios. On a FlexRadio it transmits through DAX TX: the modem keys PTT itself and restores your previous DAX state afterwards. It doesn't transmit while the TX slice is in [RAD2](./rade-digital-voice.md), which sends only the microphone.
 
 ## Setup
 
@@ -203,11 +203,6 @@ Use an idle modem dedicated to receive only. Before connecting, disable its CAT,
 ### MQTT
 
 Decoded frames are published on `aethersdr/ax25/rx`, and AetherModem transmits frames received on `aethersdr/ax25/tx`. See [MQTT Station Automation](./mqtt-station-automation.md).
-
-## Known issues
-
-- After a CAT or TCI program such as Pat tunes from a transverter band back to HF, the slice's TX antenna can stay on **XVTR** ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-- **300 baud (HF) has been tested only into a dummy load.** HF packet gateways are scarce, and none answered during testing. An independent receiver confirmed that AetherModem's first frame to a gateway is correct at 300 baud, but a full HF session has not been run. Full sessions, including sending and receiving mail, have been tested at 1200 baud on 2 m.
 
 ## Troubleshooting
 

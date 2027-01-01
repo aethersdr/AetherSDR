@@ -33,6 +33,8 @@ def generate(files):
         public:
             TxCoordinator::Producer registerTxProducer(QObject* owner);
             bool requestProducerPttOn(const TxCoordinator::Request& input);
+            void bindBridge(QObject* endpoint, std::function<void(const TxCoordinator::Context&)> publish);
+            void submitAudio(const TxCoordinator::Context& context);
             void requestProducerPttOff(const TxCoordinator::Request& input);
             void newReviewableAction(std::function<void()> continuation,
                                      const TxCoordinator::Producer& input = {});
@@ -52,6 +54,11 @@ class TxProducerTest(unittest.TestCase):
         self.assertNotIn("internalBookkeeping", manifest["producer_api"])
         self.assertIn("VoiceKeyer", manifest["activity_enum"])
         self.assertEqual(manifest["producers"][0]["calls"], ["newReviewableAction"])
+
+    def test_bridge_receiving_context_is_reviewable(self):
+        manifest = generate({"src/bridge.cpp": "model.bindBridge(endpoint, publish);"})
+        self.assertEqual(manifest["producers"][0]["calls"], ["bindBridge"])
+        self.assertNotIn("submitAudio", manifest["producer_api"])
 
     def test_voice_keyer_route_and_tuner_activity_change(self):
         voice = "src/core/VoiceKeyerTxRoute.cpp"
@@ -97,6 +104,23 @@ class TxProducerTest(unittest.TestCase):
     def test_transmission_intent_from_vox_is_recorded(self):
         row, = generate({"src/example.cpp": "model.transmitModel().requestVoxEnable(on);"})["producers"]
         self.assertEqual(row["calls"], ["requestVoxEnable"])
+
+    def test_model_member_pointers_keep_indirect_calls_in_the_manifest(self):
+        row, = generate({"src/example.cpp": '''
+            suspend(on, &TransmitModel::setVoxEnable, &Saved::vox);
+            restore(saved.vox, &AetherSDR::TransmitModel::setVoxEnable);
+            dispatch(&RadioModel :: requestProducerPttOff);
+        '''})["producers"]
+        self.assertEqual(row["calls"], ["requestProducerPttOff", "setVoxEnable"])
+
+    def test_unrelated_member_pointers_and_method_definitions_are_quiet(self):
+        rows = generate({"src/example.cpp": '''
+            // &TransmitModel::setVoxEnable
+            const char* doc = "&RadioModel::requestProducerPttOn";
+            void TransmitModel::setVoxEnable(bool enabled) {}
+            dispatch(&Other::setVoxEnable, &TransmitModel::setVoxEnableDelay);
+        '''})["producers"]
+        self.assertEqual(rows, [])
 
     def test_comments_literals_and_forwarded_inputs_are_quiet(self):
         rows = generate({"src/example.cpp": '''

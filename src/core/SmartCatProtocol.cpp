@@ -21,7 +21,8 @@ static constexpr int kRitMaxHz = 9999;
 //   00=LSB 01=USB 03=CWL 04=CWU(CW) 05=FM 06=AM 07=DIGU 09=DIGL
 //   10=SAM 11=NFM 12=DFM 20=FDV 30=RTTY 40=DSTR
 // SmartSDR 4.3 splits FDV into FDVU/FDVL (FlexLib v4.3.16 Slice.cs:799,825).
-// Both report ZZ 20, and the Kenwood digital code for their sideband.
+// Both report ZZ 20, and the Kenwood digital code for their sideband. So does
+// RAD2, FreeDV's RADE V2, which is upper sideband only.
 
 QString SmartCatProtocol::modeToKenwood(const QString& ssdrMode)
 {
@@ -31,14 +32,20 @@ QString SmartCatProtocol::modeToKenwood(const QString& ssdrMode)
     if (ssdrMode == "CWL")  return "3";
     if (ssdrMode == "FM")   return "4";
     if (ssdrMode == "NFM")  return "4";
+    if (ssdrMode == "DFM")  return "4";
+    if (ssdrMode == "WFM")  return "4";
+    if (ssdrMode == "WBFM") return "4";
     if (ssdrMode == "AM")   return "5";
     if (ssdrMode == "SAM")  return "5";
+    if (ssdrMode == "DAM")  return "5";
     if (ssdrMode == "DIGL") return "6";
     if (ssdrMode == "FDVL") return "6";
     if (ssdrMode == "RTTY") return "6";
     if (ssdrMode == "DIGU") return "9";
+    if (ssdrMode == "RTTYR") return "9";
     if (ssdrMode == "FDV")  return "9";
     if (ssdrMode == "FDVU") return "9";
+    if (ssdrMode == "RAD2") return "9";
     return "2";
 }
 
@@ -49,7 +56,10 @@ QString SmartCatProtocol::modeToZZ(const QString& ssdrMode)
     if (ssdrMode == "CWL")  return "03";
     if (ssdrMode == "CW")   return "04";
     if (ssdrMode == "FM")   return "05";
+    if (ssdrMode == "WFM")  return "05";
+    if (ssdrMode == "WBFM") return "05";
     if (ssdrMode == "AM")   return "06";
+    if (ssdrMode == "DAM")  return "06";
     if (ssdrMode == "DIGU") return "07";
     if (ssdrMode == "DIGL") return "09";
     if (ssdrMode == "SAM")  return "10";
@@ -58,7 +68,9 @@ QString SmartCatProtocol::modeToZZ(const QString& ssdrMode)
     if (ssdrMode == "FDV")  return "20";
     if (ssdrMode == "FDVU") return "20";
     if (ssdrMode == "FDVL") return "20";
+    if (ssdrMode == "RAD2") return "20";
     if (ssdrMode == "RTTY") return "30";
+    if (ssdrMode == "RTTYR") return "30";
     if (ssdrMode == "DSTR") return "40";
     return "01";
 }
@@ -101,7 +113,8 @@ QString SmartCatProtocol::freeDvModeFor(const QString& currentMode,
 {
     // ZZ 20 names FreeDV without a sideband. A slice already in a FreeDV mode
     // keeps it; otherwise use the token this radio's mode_list offers.
-    if (currentMode == "FDV" || currentMode == "FDVU" || currentMode == "FDVL")
+    if (currentMode == "FDV" || currentMode == "FDVU" || currentMode == "FDVL"
+        || currentMode == "RAD2")
         return currentMode;
     if (modeList.contains("FDV"))  return "FDV";
     if (modeList.contains("FDVU")) return "FDVU";
@@ -133,6 +146,7 @@ SmartCatProtocol::~SmartCatProtocol()
     // A split set up by the operator or another client must survive our disconnect.
     if (m_weEngagedSplit)
         teardownSplit();
+    if (m_model) { m_model->clearClientSplit(this); }
 }
 
 // ── Slice accessors ─────────────────────────────────────────────────────────
@@ -375,7 +389,7 @@ QString SmartCatProtocol::cmdMD(const QString& arg)
     QString mode = kenwoodToSSDR(arg[0]);
     // A FreeDV slice reports its sideband's digital code; the same code coming
     // back must not switch the slice out of FreeDV.
-    if (a->mode().startsWith("FDV") && modeToKenwood(a->mode()) == arg)
+    if ((a->mode().startsWith("FDV") || a->mode() == "RAD2") && modeToKenwood(a->mode()) == arg)
         mode = a->mode();
     a->setMode(mode);
     return {};
@@ -472,10 +486,19 @@ QString SmartCatProtocol::splitCommand(const QString& prefix, const QString& arg
 // ── Split mechanism (manager-free: reuse the operator's VFO B, else NOT_ENABLED) ─
 QString SmartCatProtocol::enableSplit()
 {
-    if (m_splitEnabled) return {};   // idempotent — already split for this client
     SliceModel* a = sliceA();
-    if (!a) return "?;";
     SliceModel* b = sliceB();
+    if (m_splitEnabled) {
+        if (a && b && a == m_splitRx && b == m_splitTx) {
+            return {};   // idempotent — already split for this client
+        }
+        // A slice of that split was closed or replaced, perhaps under the same
+        // ID. This explicit request engages the slices there are now.
+        m_splitEnabled = false;
+        if (b != m_splitTx) { m_weEngagedSplit = false; }
+        m_model->clearClientSplit(this);
+    }
+    if (!a) return "?;";
     // No usable VFO B slice → NOT_ENABLED, matching SmartSDR-for-Mac (covers both a
     // VFO B configured-but-absent and a genuine single-VFO port). SmartSDR-for-
     // Windows would create a dedicated TX slice here; that create-on-demand path is
@@ -494,6 +517,13 @@ QString SmartCatProtocol::enableSplit()
     // that echo. (Cross-consumer reconciliation — split changed via GUI/rigctld — is
     // RFC #3715 territory.)
     m_splitEnabled = true;
+    m_splitRx = a;
+    m_splitTx = b;
+    m_model->setClientSplit(this, a, b, [this] {
+        m_splitEnabled = false;   // the operator ended it
+        m_weEngagedSplit = false;
+        m_rxVfoB = false;
+    });
     return {};
 }
 
@@ -510,6 +540,7 @@ void SmartCatProtocol::teardownSplit()
     // No slice is removed — split never created one (reuse only).
     if (SliceModel* a = sliceA()) a->setTxSlice(true);
     m_splitEnabled = false;
+    if (m_model) { m_model->clearClientSplit(this); }
     m_weEngagedSplit = false;
     m_rxVfoB = false;   // clear the RX-VFO selector along with split
 }
@@ -1546,8 +1577,9 @@ QString SmartCatProtocol::cmdFW(const QString& arg)
 
     const QString mode = a->mode();
     const bool isCw   = (mode == "CW" || mode == "CWL");
-    const bool isFm   = (mode == "FM" || mode == "NFM" || mode == "DFM");
-    const bool isAm   = (mode == "AM" || mode == "SAM");
+    const bool isFm   = (mode == "FM" || mode == "NFM" || mode == "DFM"
+                      || mode == "WFM" || mode == "WBFM");
+    const bool isAm   = (mode == "AM" || mode == "SAM" || mode == "DAM");
 
     // SSB and digital modes: FW is not valid
     if (!isCw && !isFm && !isAm) return "?;";

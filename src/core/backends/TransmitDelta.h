@@ -20,6 +20,11 @@ struct TransmitDelta {
     // ── Core transmit ──
     std::optional<int>     rfPower;          // clamped 0..100
     std::optional<int>     tunePower;        // clamped 0..100
+    // The RF power level the radio reports while this client's TUNE carrier
+    // runs, for a backend that writes the tune power into the radio's one RF
+    // power level for the carrier (Icom). Kept apart from rfPower, which is the
+    // setting the radio returns to after TUNE. Clamped 0..100.
+    std::optional<int>     tuneCarrierPower;
     std::optional<bool>    tune;
     std::optional<bool>    mox;
     // The radio's own PTT/key input on its own, for a backend that declares
@@ -28,6 +33,10 @@ struct TransmitDelta {
     std::optional<bool>    radioPtt;
     std::optional<double>  transmitFreq;     // MHz
     std::optional<int>     maxPowerLevel;    // unclamped
+    // The drive ceiling the backend holds (IRadioBackend::setTransmitDriveCeiling)
+    // as its own percent and in watts; -1 percent: none held.
+    std::optional<int>     driveCeilingPercent;
+    std::optional<double>  driveCeilingWatts;
     std::optional<QString> tuneMode;
     std::optional<QString> txSliceMode;
     std::optional<bool>    showTxInWaterfall;

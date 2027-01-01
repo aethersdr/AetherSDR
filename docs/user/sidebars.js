@@ -63,6 +63,7 @@ const sidebars = {
         "tx-controls",
         "meters",
         "aetherial-audio",
+        "tx-linearity-check",
         "multi-slice-operation",
         "split-operation",
         "diversity-and-esc",
@@ -76,10 +77,31 @@ const sidebars = {
     },
     {
       "type": "category",
+      "label": "AetherTX Guide",
+      "items": [
+        "aethertx-guide",
+        "aethertx-record",
+        "aethertx-tube",
+        "aethertx-eq",
+        "aethertx-compression",
+        "aethertx-multiband",
+        "aethertx-cfc",
+        "aethertx-compressor",
+        "aethertx-exciter",
+        "aethertx-reverb",
+        "aethertx-aethervoice",
+        "aethertx-final-output",
+        "aethertx-linearity",
+        "aethertx-profiles"
+      ]
+    },
+    {
+      "type": "category",
       "label": "CW & Digital Modes",
       "items": [
         "cwx-panel",
         "cw-decoder",
+        "ft8-ft4",
         "dvk-panel",
         "rtty-operation",
         "rade-digital-voice",
@@ -110,6 +132,7 @@ const sidebars = {
         "aethersweep",
         "net-scheduler",
         "aetherclock-and-gps",
+        "satellite-passes",
         "callsign-lookup"
       ]
     },

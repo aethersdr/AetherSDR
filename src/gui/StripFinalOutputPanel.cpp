@@ -1,9 +1,12 @@
 #include "StripFinalOutputPanel.h"
 
+#include "CanonWindow.h"
 #include "ClientCompKnob.h"
 #include "EditorFramelessTitleBar.h"
-#include "FramelessMoveHelper.h"
 #include "MeterSmoother.h"
+#include "ModemChrome.h"
+#include "OutputView.h"
+#include "StageControls.h"
 #include "Theme.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
@@ -21,11 +24,9 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -65,37 +66,19 @@ constexpr float kCeilingCoarseStepDb = 1.0f;
 // HGauge, etc.).
 constexpr int   kMeterIntervalMs = kMeterSmootherIntervalMs;
 
-float dbToRatio(float db)
-{
-    if (db <= kMeterMinDb) return 0.0f;
-    if (db >= kMeterMaxDb) return 1.0f;
-    return (db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
-}
-
-// Inline horizontal level meter: green→amber→red gradient bar with
-// the post-limiter peak filled, the input peak shown as a darker
-// background bar, and the comp-style notch where the ceiling sits.
-class HorizMeter : public QWidget {
+// The output level beside the picture, on the picture's scale, with the
+// ceiling's handle on it.
+class CeilingMeter : public QWidget {
 public:
-    explicit HorizMeter(QWidget* parent = nullptr) : QWidget(parent) {
-        // 22 px header + 28 px bar + 22 px transparent footer.
-        // The footer is intentional padding so the WIDGET'S geometric
-        // centre lines up with the BAR'S centre — when the panel's
-        // row centres widgets vertically, the bar then sits at the
-        // row's centre (rather than getting pushed down by the
-        // header's weight).  Footer is left unpainted; parent bg
-        // shows through.
-        setMinimumHeight(72);
-        // Floor the meter at 180 px so it doesn't get squeezed to a
-        // sliver when the surrounding row's fixed widgets (knobs,
-        // readouts, indicators, rec buttons) exhaust available space.
-        setMinimumWidth(180);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    explicit CeilingMeter(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedWidth(56);
+        setMinimumHeight(84);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         setMouseTracking(true);
     }
 
     // Pluggable callback the panel installs so the meter can drive
-    // the engine's ceiling parameter directly without HorizMeter
+    // the engine's ceiling parameter directly without CeilingMeter
     // needing Q_OBJECT (it lives in an anonymous namespace).
     using CeilingSetter = std::function<void(float dbCeiling)>;
     void setCeilingSetter(CeilingSetter fn)
@@ -129,11 +112,8 @@ public:
         requestCeiling(m_ceilingDb + step * static_cast<float>(steps));
     }
 
-    void setLevels(float inPeakDb, float outPeakDb, float rawOutPeakDb,
-                   float grDb, float ceilingDb) {
-        m_inPeakDb  = inPeakDb;
+    void setLevels(float outPeakDb, float rawOutPeakDb, float ceilingDb) {
         m_outPeakDb = outPeakDb;
-        m_grDb      = grDb;
         // Peak-hold: track the highest *raw* engine block-peak in a
         // 1.5 s window via a millisecond timestamp.  Reading the raw
         // value (not the panel's smoothed display) catches single
@@ -148,7 +128,14 @@ public:
                 m_holdDb = rawOutPeakDb;  // expired — track current
             }
         }
-        update();
+        // Redrawn when it shows, and no faster than the picture beside it.
+        const int px = qRound(4.0 * yOf(static_cast<double>(m_outPeakDb)))
+                     + 100000 * qRound(4.0 * yOf(static_cast<double>(m_holdDb)));
+        if (px != m_drawnPx && nowMs - m_drawnMs >= StageView::kFrameMs) {
+            m_drawnPx = px;
+            m_drawnMs = nowMs;
+            update();
+        }
         setCeilingDb(ceilingDb);
     }
 
@@ -198,50 +185,28 @@ protected:
         }
     }
 
-    QRectF barRect() const {
-        // Bar lives in the bottom 28 px.  Top 22 px = numeric ceiling
-        // readout (~10 px) stacked over the drag triangle (~10 px).
-        return QRectF(rect().left() + 1, rect().top() + 22,
-                      rect().width() - 2, 28 - 2);
+    double yOf(double db) const {
+        const double top = OutputView::kFieldTop;
+        const double bottom = std::max(top + 1.0, double(height() - OutputView::kBottomInset));
+        return bottom - OutputView::heightOf(db) * (bottom - top);
     }
 
-    double ceilingX() const {
-        const QRectF r = barRect();
-        return r.left() + dbToRatio(m_ceilingDb) * r.width();
-    }
-
-    float xToCeilingDb(double x) const {
-        const QRectF r = barRect();
-        const double ratio = std::clamp((x - r.left()) / std::max(1.0, r.width()),
-                                        0.0, 1.0);
-        const float db = static_cast<float>(kMeterMinDb
-            + ratio * (kMeterMaxDb - kMeterMinDb));
-        // Limiter ceiling is clamped to [-12, 0] dB elsewhere; mirror
-        // that here so the handle can't be dragged into a region the
-        // engine would silently snap back from.
-        return std::clamp(db, kCeilingMinDb, kCeilingMaxDb);
+    float ceilingAt(double y) const {
+        const double top = OutputView::kFieldTop;
+        const double bottom = std::max(top + 1.0, double(height() - OutputView::kBottomInset));
+        const double height = std::clamp((bottom - y) / (bottom - top), 0.01, 1.0);
+        return static_cast<float>(std::clamp(OutputView::kTopDb + 40.0 * std::log10(height),
+                                             double(kCeilingMinDb), double(kCeilingMaxDb)));
     }
 
     bool isOverHandle(const QPoint& p) const {
-        const double cx = ceilingX();
-        const QRectF r = rect();
-        const QRectF bar = barRect();
-        // Top band (text + triangle): 22 px tall, ±8 px around cx.
-        const bool inHeader = std::fabs(p.x() - cx) < 8.0
-                           && p.y() < r.top() + 22;
-        // Dashed ceiling line column inside the bar — narrower hit
-        // zone (±5 px) since the line itself is 1 px wide and we
-        // don't want to steal cursor cues from the rest of the bar.
-        const bool inBarLine = std::fabs(p.x() - cx) < 5.0
-                            && p.y() >= bar.top()
-                            && p.y() <= bar.bottom();
-        return inHeader || inBarLine;
+        return std::fabs(p.y() - yOf(double(m_ceilingDb))) < 8.0;
     }
 
     void mousePressEvent(QMouseEvent* ev) override {
         if (ev->button() == Qt::LeftButton && m_setCeiling) {
             m_dragging = true;
-            requestCeiling(xToCeilingDb(ev->position().x()));
+            requestCeiling(ceilingAt(ev->position().y()));
             ev->accept();
             return;
         }
@@ -250,12 +215,12 @@ protected:
 
     void mouseMoveEvent(QMouseEvent* ev) override {
         if (m_dragging && (ev->buttons() & Qt::LeftButton) && m_setCeiling) {
-            requestCeiling(xToCeilingDb(ev->position().x()));
+            requestCeiling(ceilingAt(ev->position().y()));
             ev->accept();
             return;
         }
         // Update cursor when hovering the handle area without dragging.
-        setCursor(isOverHandle(ev->pos()) ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        setCursor(isOverHandle(ev->pos()) ? Qt::SizeVerCursor : Qt::ArrowCursor);
         QWidget::mouseMoveEvent(ev);
     }
 
@@ -280,160 +245,60 @@ protected:
     }
 
     void paintEvent(QPaintEvent*) override {
+        const stagelight::Palette c = stagelight::paletteFor(this);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r = barRect();
+        constexpr double kX = 14.0;
+        QFont small = font();
+        small.setPixelSize(9);
+        QFont strong = small;
+        strong.setWeight(QFont::DemiBold);
 
-        // Track background.
-        p.setPen(QPen(ThemeManager::instance().color(this, hasFocus()
-            ? QStringLiteral("color.accent") : QStringLiteral("color.background.1")), 1));
-        p.setBrush(ThemeManager::instance().color(this, "color.canvas.background"));
-        p.drawRoundedRect(r, 3, 3);
-
-        // Input-peak bar — drawn first so the (brighter) output bar
-        // sits on top of it.  Slightly muted so it reads as a "you
-        // sent this much in" backdrop versus the output reading.
-        const double inFill = dbToRatio(m_inPeakDb) * r.width();
-        if (inFill > 0.0) {
-            QRectF inR = r;
-            inR.setWidth(inFill);
-            p.setPen(Qt::NoPen);
-            p.setBrush(theme::withAlpha(this, "color.background.3", 110));
-            p.drawRoundedRect(inR, 3, 3);
+        p.setFont(small);
+        double last = -100.0;
+        for (const int db : {0, -6, -12, -24, -40}) {
+            if (yOf(db) - last < 10.0) {
+                continue;
+            }
+            last = yOf(db);
+            stagelight::drawTick(p, c, yOf(db), kX + 13.0, width() - kX - 13.0, Qt::AlignLeft,
+                                 QString::number(db), kX + 6.0, kX + 11.0);
         }
-
-        // Output bar — gradient green → amber → red across full track.
-        const double outFill = dbToRatio(m_outPeakDb) * r.width();
-        if (outFill > 0.0) {
-            QLinearGradient g(r.left(), 0, r.right(), 0);
-            g.setColorAt(0.00, ThemeManager::instance().color(this, "color.accent.success"));
-            g.setColorAt(dbToRatio(-12.0f), ThemeManager::instance().color(this, "color.accent.success"));
-            g.setColorAt(dbToRatio(-3.0f),  ThemeManager::instance().color(this, "color.accent.warning"));
-            g.setColorAt(1.00, ThemeManager::instance().color(this, "color.accent.danger"));
-            QRectF outR = r;
-            outR.setWidth(outFill);
-            p.setPen(Qt::NoPen);
-            p.setBrush(g);
-            p.drawRoundedRect(outR, 3, 3);
+        const double floor = yOf(-120.0);
+        p.setPen(QPen(stagelight::withAlpha(c.lineHi, 0.8), 3.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(kX, yOf(0.0)), QPointF(kX, floor));
+        const double level = yOf(double(m_outPeakDb));
+        if (m_outPeakDb > kMeterMinDb && floor - level > 0.5) {
+            stagelight::drawLightBar(p, QPointF(kX, floor), QPointF(kX, level), c.bright, 3.0);
         }
-
-        // Peak-hold hairline — bright cyan vertical line at the
-        // highest output peak in the last 1.5 s.  Drawn ahead of the
-        // ceiling so the latter still wins when they overlap.
-        if (m_holdDb > -100.0f) {
-            const double hx = r.left() + dbToRatio(m_holdDb) * r.width();
-            p.setPen(QPen(ThemeManager::instance().color(this, "color.accent.bright"), 2.0));
-            p.drawLine(QPointF(hx, r.top() + 1), QPointF(hx, r.bottom() - 1));
+        // The highest peak of the last 1.5 s.
+        if (m_holdDb > kMeterMinDb) {
+            const double y = yOf(double(m_holdDb));
+            p.setPen(QPen(c.peak, 2.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(kX - 5.0, y), QPointF(kX + 5.0, y));
         }
-
-        // GR overlay — translucent red fill from the right edge whose
-        // width tracks how many dB the limiter is currently cutting.
-        // Conservative scale: 1 dB GR = ~3.3% of the bar width so even
-        // a small clamp is visible.
-        if (m_grDb < -0.05f) {
-            const double grSpan = std::clamp(-m_grDb / 30.0, 0.0, 1.0)
-                                  * r.width();
-            QRectF grR = r;
-            grR.setX(r.right() - grSpan);
-            grR.setWidth(grSpan);
-            p.setPen(Qt::NoPen);
-            p.setBrush(theme::withAlpha(this, "color.accent.danger", 110));
-            p.drawRoundedRect(grR, 3, 3);
-        }
-
-        // Ceiling notch — vertical hairline marking where the limiter
-        // cuts in.  Amber matches the "limit" indicator's accent.
-        const double cx = r.left() + dbToRatio(m_ceilingDb) * r.width();
-        p.setPen(QPen(ThemeManager::instance().color(this, "color.meter.gainReduction"), 1.2, Qt::DashLine));
-        p.drawLine(QPointF(cx, r.top() + 1), QPointF(cx, r.bottom() - 1));
-
-        // dB scale — tick marks at every 12 dB step, drawn so they
-        // straddle the bar's bottom edge (visible against both the
-        // gradient fill above and the empty space below).  Each tick
-        // gets a numeric label in the footer band underneath.
-        QFont tickFont = p.font();
-        tickFont.setPointSize(7);
-        tickFont.setBold(true);
-        p.setFont(tickFont);
-        const QFontMetrics tickFm(tickFont);
-        for (int db = -60; db <= 0; db += 12) {
-            const double tickX = r.left() + dbToRatio(static_cast<float>(db)) * r.width();
-            // 4 px above + 4 px below the bar bottom edge — the upper
-            // half cuts into the gradient (bright contrast), the lower
-            // half drops into the footer band.
-            p.setPen(QPen(ThemeManager::instance().color(this, "color.text.secondary"), 1.2));
-            p.drawLine(QPointF(tickX, r.bottom() - 4),
-                       QPointF(tickX, r.bottom() + 4));
-            // Label centred under the tick.  Use "0" for the right
-            // edge instead of "-0" so the value reads cleanly.
-            const QString lbl = (db == 0) ? "0" : QString::number(db);
-            const int lblW = tickFm.horizontalAdvance(lbl);
-            // Centre the label on the tick, then clamp so the leftmost
-            // (-60) and rightmost (0) labels don't bleed off the
-            // widget when the tick sits flush with the bar edge.
-            double lblX = tickX - lblW / 2.0 - 1;
-            const double minX = rect().left() + 2;
-            const double maxX = rect().right() - 2 - (lblW + 2);
-            if (lblX < minX) lblX = minX;
-            if (lblX > maxX) lblX = maxX;
-            const QRectF labelR(lblX, r.bottom() + 5, lblW + 2, 12);
-            p.setPen(ThemeManager::instance().color(this, "color.text.secondary"));
-            p.drawText(labelR, Qt::AlignCenter, lbl);
-        }
-
-        // Ceiling drag handle — amber triangle pointing DOWN at the
-        // bar from above.  Vertex sits 1 px above the bar; base 8 px
-        // higher.  Hit-tested via isOverHandle() (entire top band).
-        QPainterPath handle;
-        const double hCx = cx;
-        const double hY  = r.top() - 1;
-        handle.moveTo(hCx,     hY);
-        handle.lineTo(hCx - 5, hY - 8);
-        handle.lineTo(hCx + 5, hY - 8);
-        handle.closeSubpath();
-        p.setPen(Qt::NoPen);
-        p.setBrush(ThemeManager::instance().color(this, "color.meter.gainReduction"));
-        p.drawPath(handle);
-
-        // Numeric readout centred horizontally on the triangle and
-        // stacked ABOVE it.  The marker visually reads "value pointing
-        // at the bar."  When the value would clip off the widget at
-        // the left or right edge, the rect is shifted inward.
-        QFont vf = p.font();
-        vf.setPointSize(8);
-        vf.setBold(true);
-        p.setFont(vf);
-        p.setPen(ThemeManager::instance().color(this, "color.meter.gainReduction"));
-        const QString txt = QString::number(m_ceilingDb, 'f', 1) + " dB";
-        const QFontMetrics fm(vf);
-        const int tw = fm.horizontalAdvance(txt);
-        // Centre over the triangle, then nudge inward if we'd clip
-        // off the widget on either edge.
-        double tx = hCx - tw / 2.0;
-        const double widgetLeft  = rect().left() + 2;
-        const double widgetRight = rect().right() - 2 - tw;
-        if (tx < widgetLeft)  tx = widgetLeft;
-        if (tx > widgetRight) tx = widgetRight;
-        // Text sits in the top 12 px of the 22 px header band — above
-        // the triangle (which occupies the next ~10 px down).
-        const QRectF textRect(tx, rect().top(), tw + 2, 12);
-        p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, txt);
+        stagelight::drawHandle(p, c, kX, yOf(double(m_ceilingDb)), hasFocus());
+        strong.setPixelSize(10);
+        p.setFont(strong);
+        p.setPen(c.accent);
+        p.drawText(QRectF(0.0, height() - 15.0, width(), 14.0), Qt::AlignLeft | Qt::AlignVCenter,
+                   QString::number(m_ceilingDb, 'f', 1) + " dB");
     }
 
 private:
-    float  m_inPeakDb{-120.0f};
     float  m_outPeakDb{-120.0f};
-    float  m_grDb{0.0f};
     float  m_ceilingDb{ClientFinalLimiter::kDefaultCeilingDb};
     float  m_holdDb{-120.0f};
     qint64 m_holdUntilMs{0};
     bool   m_dragging{false};
+    int    m_drawnPx{-1};
+    qint64 m_drawnMs{0};
     CeilingSetter m_setCeiling;
 };
 
-class HorizMeterAccessible final : public QAccessibleWidget, public QAccessibleValueInterface {
+class CeilingMeterAccessible final : public QAccessibleWidget, public QAccessibleValueInterface {
 public:
-    explicit HorizMeterAccessible(HorizMeter* meter)
+    explicit CeilingMeterAccessible(CeilingMeter* meter)
         : QAccessibleWidget(meter, QAccessible::Slider) {}
 
     void* interface_cast(QAccessible::InterfaceType type) override
@@ -490,13 +355,23 @@ public:
     }
 
 private:
-    HorizMeter* meter() const { return static_cast<HorizMeter*>(widget()); }
+    CeilingMeter* meter() const { return static_cast<CeilingMeter*>(widget()); }
 };
 
 QAccessibleInterface* finalOutputAccessibleFactory(const QString&, QObject* object)
 {
-    auto* meter = dynamic_cast<HorizMeter*>(object);
-    return meter ? new HorizMeterAccessible(meter) : nullptr;
+    auto* meter = dynamic_cast<CeilingMeter*>(object);
+    return meter ? new CeilingMeterAccessible(meter) : nullptr;
+}
+
+// The share of time LIM is at work: fine, a lot, nearly all of it.
+void styleActivity(QLabel* label, int tier)
+{
+    static constexpr const char* kTokens[] = {"color.canon.inkSoft", "color.meter.gainReductionText",
+                                              "color.canon.danger"};
+    ThemeManager::instance().applyStyleSheet(label, QStringLiteral(
+        "QLabel { background: transparent; color: {{%1}}; font-size: 10px; font-weight: 600;"
+        " padding: 1px; }").arg(QLatin1String(kTokens[tier])));
 }
 
 } // namespace
@@ -520,76 +395,47 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
     // panel reads as a clean row of controls instead of carrying a
     // duplicate title bar over the strip's own chrome.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
     root->addWidget(titleBar);
-    // 10 px breathing room between the title and the controls row
-    // — keeps the chip column tops from kissing the title text.
-    root->addSpacing(10);
 
-    // Single horizontal row: enable toggle | ceiling knob | meter | LIMIT LED
-    auto* row = new QHBoxLayout;
-    row->setSpacing(8);
+    // Switches and lamps above, the picture with its meter in the middle, the
+    // knobs and the readings at the foot.
+    auto* switches = new QHBoxLayout;
+    switches->setSpacing(4);
+    auto* foot = new QHBoxLayout;
+    foot->setSpacing(6);
 
-    // LIM / DC / TONE — three small toggles stacked vertically on
-    // the left.  Sized + styled to match the OVR / LIMIT indicator
-    // tiles in the right column so the panel reads as two columns
-    // of identical chip-style controls flanking the meter.
+    // LIM / DC / TONE / QUIN. The two that are heard on the air by themselves
+    // light in red.
     {
-        const QString amberStyle =
-            "QPushButton {"
-            "  background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-            "  border-radius: 3px; color: {{color.text.label}};"
-            "  font-size: 10px; font-weight: bold; padding: 1px;"
-            "}"
-            "QPushButton:hover { color: {{color.text.primary}}; }"
-            "QPushButton:checked {"
-            "  background: {{color.background.tx}}; color: {{color.meter.gainReduction}};"
-            "  border: 1px solid {{color.meter.gainReduction}};"
-            "}"
-            "QPushButton:checked:hover { background: {{color.background.warning}}; }";
-        const QString redCheckStyle =
-            "QPushButton {"
-            "  background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-            "  border-radius: 3px; color: {{color.text.label}};"
-            "  font-size: 10px; font-weight: bold; padding: 1px;"
-            "}"
-            "QPushButton:hover { color: {{color.text.primary}}; }"
-            "QPushButton:checked {"
-            "  background: {{color.toggle.footer.danger.background.checked}}; color: {{color.accent.danger}};"
-            "  border: 1px solid {{color.accent.danger}};"
-            "}"
-            "QPushButton:checked:hover { background: {{color.toggle.footer.danger.background.hover}}; }";
-
-        auto* col = new QVBoxLayout;
-        col->setContentsMargins(0, 0, 0, 0);
-        col->setSpacing(2);
+        const auto chip = [&](QPushButton* button, int width, const QString& on) {
+            button->setCheckable(true);
+            button->setFixedSize(width, 20);
+            stagelight::styleChip(button, on);
+            switches->addWidget(button);
+        };
+        const QString cyan = QStringLiteral("color.canon.cyan");
+        const QString red = QStringLiteral("color.canon.danger");
 
         m_enable = new QPushButton("LIM", this);
-        m_enable->setCheckable(true);
-        m_enable->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_enable, amberStyle);
+        chip(m_enable, 34, cyan);
         m_enable->setToolTip(tr("Final brickwall limiter at the tail of the "
                                 "TX chain: no 48 kHz sample leaves the limiter "
-                                "above the ceiling. Drag the amber handle on "
+                                "above the ceiling. Drag the handle on "
                                 "the meter to set the ceiling."));
         connect(m_enable, &QPushButton::toggled,
                 this, &StripFinalOutputPanel::applyEnable);
-        col->addWidget(m_enable);
 
         m_dcBtn = new QPushButton("DC", this);
-        m_dcBtn->setCheckable(true);
-        m_dcBtn->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_dcBtn, amberStyle);
+        chip(m_dcBtn, 30, cyan);
         m_dcBtn->setToolTip(tr("25 Hz high-pass filter at the chain tail "
                                "to strip any DC offset before transmit."));
         connect(m_dcBtn, &QPushButton::toggled,
                 this, &StripFinalOutputPanel::applyDcBlock);
-        col->addWidget(m_dcBtn);
 
         m_toneBtn = new QPushButton("TONE", this);
-        m_toneBtn->setCheckable(true);
-        m_toneBtn->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_toneBtn, redCheckStyle);
+        chip(m_toneBtn, 42, red);
         m_toneBtn->setToolTip(tr("1 kHz test tone injected at the head of "
                                  "the chain.  Right-click for the freq/"
                                  "level editor."));
@@ -598,16 +444,13 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
         m_toneBtn->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_toneBtn, &QPushButton::customContextMenuRequested,
                 this, [this](const QPoint&) { showToneEditor(); });
-        col->addWidget(m_toneBtn);
 
         // Quindar tones (#2262) — Apollo-era K / BK or 2525/2475 Hz
         // sine on PTT engage/disengage.  Same red-checked styling as
         // TONE since both make audible sound.  Right-click opens the
         // style/freq/WPM editor.
         m_quinBtn = new QPushButton("QUIN", this);
-        m_quinBtn->setCheckable(true);
-        m_quinBtn->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_quinBtn, redCheckStyle);
+        chip(m_quinBtn, 42, red);
         m_quinBtn->setToolTip(tr("Quindar tones on PTT engage/disengage. "
                                  "Right-click for the style/freq/WPM "
                                  "editor."));
@@ -616,49 +459,37 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
         m_quinBtn->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_quinBtn, &QPushButton::customContextMenuRequested,
                 this, [this](const QPoint&) { showQuindarEditor(); });
-        col->addWidget(m_quinBtn);
 
-        // Drop the trailing stretch — the OVR/LIMIT/% column on the
-        // far right doesn't have one, so its three chips distribute
-        // through the row's full height with extra space between them.
-        // Matching that behaviour here makes the two columns look
-        // visually identical.
-        row->addLayout(col);
+        switches->addStretch(1);
     }
 
-    // Ceiling control was a separate knob; it now lives as a draggable
-    // amber handle on the meter (mirroring the compressor's threshold
-    // triangle).  See HorizMeter + setCeilingSetter() below.
+    // The ceiling is the handle on the meter, and the line in the picture.
 
     // Trim — master output gain post-limiter.  Caps at +12 / −12 dB
     // so users can boost average loudness above what the ceiling
     // alone would allow without giving them enough rope to dig into
     // distortion territory.
-    m_trim = new ClientCompKnob;
-    m_trim->setLabel("Trim");
-    m_trim->setCenterLabelMode(true);
+    m_trim = new LightKnob(QStringLiteral("Trim"));
     m_trim->setRange(-12.0f, 12.0f);
     m_trim->setDefault(0.0f);
     m_trim->setLabelFormat([](float v) {
         return (v >= 0.0f ? "+" : "") + QString::number(v, 'f', 1) + " dB";
     });
-    m_trim->setFixedSize(76, 76);
+    m_trim->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(m_trim, &ClientCompKnob::valueChanged,
             this, &StripFinalOutputPanel::applyTrim);
-    row->addWidget(m_trim);
+    foot->addWidget(m_trim);
 
     // Look-ahead — how far ahead the limiter sees a peak coming, so it can
     // ramp down in time instead of clamping. It is also the delay LIM adds.
-    m_lookahead = new ClientCompKnob;
+    m_lookahead = new LightKnob(QStringLiteral("Look-ahead"));
     m_lookahead->setObjectName("aetherTxFinalLookahead");
-    m_lookahead->setLabel("Look-ahead");
-    m_lookahead->setCenterLabelMode(true);
     m_lookahead->setRange(0.0f, ClientFinalLimiter::kMaxLookaheadMs);
     m_lookahead->setDefault(ClientFinalLimiter::kDefaultLookaheadMs);
     m_lookahead->setLabelFormat([](float v) {
         return QString::number(v, 'f', 1) + " ms";
     });
-    m_lookahead->setFixedSize(76, 76);
+    m_lookahead->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_lookahead->setAccessibleName(tr("Limiter look-ahead"));
     m_lookahead->setToolTip(tr("How far ahead LIM sees a peak coming, 0 to "
                                "5 ms, so it ramps down in time instead of "
@@ -667,14 +498,14 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
                                "limit."));
     connect(m_lookahead, &ClientCompKnob::valueChanged,
             this, &StripFinalOutputPanel::applyLookahead);
-    row->addWidget(m_lookahead);
+    foot->addWidget(m_lookahead);
 
     static const bool accessibleFactoryInstalled = [] {
         QAccessible::installFactory(finalOutputAccessibleFactory);
         return true;
     }();
     Q_UNUSED(accessibleFactoryInstalled);
-    auto* meter = new HorizMeter(this);
+    auto* meter = new CeilingMeter(this);
     meter->setAccessibleName(tr("Limiter ceiling"));
     meter->setAccessibleDescription(tr("Use the arrow keys to adjust the ceiling. "
                                         "Home sets the minimum and End sets the maximum."));
@@ -682,81 +513,67 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
         meter->setCeilingSetter([this](float db) { applyCeiling(db); });
     }
     m_meter = meter;
-    row->addWidget(meter, 1);
+    m_view = new OutputView(this);
+    m_view->setAccessibleName(tr("Peaks under the ceiling"));
+    if (m_audio) {
+        m_view->setLimiter(m_audio->clientFinalLimiterTx());
+    }
+    connect(m_view, &OutputView::ceilingChanged, this, &StripFinalOutputPanel::applyCeiling);
+    auto* middle = new QHBoxLayout;
+    middle->setSpacing(8);
+    middle->addWidget(m_view, 1);
+    middle->addWidget(meter);
 
-    // Numeric readouts column — PK, RMS, GR, CRST.  Three-letter
-    // labels in muted blue, value text in series colour.  Matches
-    // the meter's gradient palette so the eye links bar to numbers.
+    // PK, RMS, GR and CRST, each number over its name.
     {
-        const QString labelCss =
-            "QLabel { color: {{color.text.label}}; font-size: 9px; font-weight: bold;"
-            " padding: 0; }";
-        const QString valCssCyan =
-            "QLabel { color: {{color.accent}}; font-size: 11px; font-weight: bold;"
-            " padding: 0; }";
-        const QString valCssGreen =
-            "QLabel { color: {{color.accent.success}}; font-size: 11px; font-weight: bold;"
-            " padding: 0; }";
-        const QString valCssAmber =
-            "QLabel { color: {{color.meter.gainReduction}}; font-size: 11px; font-weight: bold;"
-            " padding: 0; }";
-        const QString valCssWhite =
-            "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold;"
-            " padding: 0; }";
-
-        auto* readGrid = new QGridLayout;
-        readGrid->setHorizontalSpacing(4);
-        readGrid->setVerticalSpacing(0);
-        readGrid->setContentsMargins(0, 0, 0, 0);
-
-        auto addRow = [&](int r, const QString& tag, const QString& valCss,
-                          QLabel*& outVal) {
-            auto* lbl = new QLabel(tag, this);
-            AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, labelCss);
-            lbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-            outVal = new QLabel("--", this);
-            AetherSDR::ThemeManager::instance().applyStyleSheet(outVal, valCss);
-            outVal->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            outVal->setMinimumWidth(44);
-            readGrid->addWidget(lbl,    r, 0);
-            readGrid->addWidget(outVal, r, 1);
-        };
-        addRow(0, "PK",   valCssCyan,  m_pkValue);
-        addRow(1, "RMS",  valCssGreen, m_rmsValue);
-        addRow(2, "GR",   valCssAmber, m_grValue);
-        addRow(3, "CRST", valCssWhite, m_crestValue);
-
         auto* readWrap = new QWidget(this);
-        readWrap->setLayout(readGrid);
-        readWrap->setFixedWidth(80);
-        // Inherit the panel's background instead of getting the
-        // strip's wide `QWidget { background: ... }` rule painted on
-        // top — that produced a slightly darker stripe behind the
-        // readouts vs. the rest of the panel.
         readWrap->setAttribute(Qt::WA_StyledBackground, false);
         readWrap->setStyleSheet("background: transparent;");
-        row->addWidget(readWrap);
+        auto* grid = new QGridLayout(readWrap);
+        grid->setContentsMargins(0, 16, 0, 0);
+        grid->setHorizontalSpacing(2);
+        grid->setVerticalSpacing(1);
+        grid->setRowStretch(2, 1);
+        const auto addReading = [&](int col, const QString& tag, const QString& tip,
+                                    const QString& token, QLabel*& value) {
+            auto* name = new QLabel(tag, this);
+            ThemeManager::instance().applyStyleSheet(name,
+                "QLabel { color: {{color.canon.inkSoft}}; font-size: 10px; font-weight: 600; }");
+            name->setAlignment(Qt::AlignCenter);
+            name->setToolTip(tip);
+            value = new QLabel("--", this);
+            ThemeManager::instance().applyStyleSheet(value,
+                QStringLiteral("QLabel { color: {{%1}}; font-size: 15px; font-weight: 600; }").arg(token));
+            value->setAlignment(Qt::AlignCenter);
+            value->setMinimumWidth(48);
+            value->setToolTip(tip);
+            grid->addWidget(value, 0, col);
+            grid->addWidget(name, 1, col);
+            grid->setColumnStretch(col, 1);
+        };
+        addReading(0, "PK", tr("Peak level on its way to the radio, in dBFS"),
+                   QStringLiteral("color.canon.aqua"), m_pkValue);
+        addReading(1, "RMS", tr("Average level over the last third of a second, in dBFS"),
+                   QStringLiteral("color.canon.aqua"), m_rmsValue);
+        addReading(2, "GR", tr("Gain reduction: how far LIM turns the peaks down, in dB"),
+                   QStringLiteral("color.meter.gainReductionText"), m_grValue);
+        addReading(3, "CRST", tr("Crest: how far the peaks stand over the average, in dB"),
+                   QStringLiteral("color.canon.ink"), m_crestValue);
+        foot->addWidget(readWrap, 1);
     }
 
-    // Indicator stack — OVR latch on top, LIMIT in the middle, the
-    // trailing-window activity % at the bottom.
+    // Lamps: OVR, LIMIT and the share of the last seconds LIM was at work;
+    // then HOLD.
     {
-        auto* col = new QVBoxLayout;
-        col->setContentsMargins(0, 0, 0, 0);
-        col->setSpacing(2);
-
         // OVR latches red on a pre-limiter clip and self-clears
         // after 1.5 s; the panel can be clicked at any time to clear
         // immediately.  QPushButton over QLabel for the free clicked()
         // signal — the styling matches the LIMIT label below.
         auto* ovrBtn = new QPushButton("OVR", this);
-        ovrBtn->setFixedSize(56, 18);
+        ovrBtn->setFixedSize(38, 20);
         ovrBtn->setCursor(Qt::PointingHandCursor);
         ovrBtn->setFlat(true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(ovrBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.1}};"
-            " border-radius: 3px; color: {{color.background.3}}; font-size: 10px;"
-            " font-weight: bold; padding: 1px; }"
-            "QPushButton:hover { color: {{color.text.primary}}; }");
+        stagelight::styleLamp(ovrBtn, false, QStringLiteral("color.canon.danger"));
         ovrBtn->setToolTip(tr("Latches red on any sample that hits "
                               "0 dBFS BEFORE the limiter — i.e. the "
                               "limiter is the only thing that saved "
@@ -771,54 +588,46 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
             }
         });
         m_ovrLed = ovrBtn;
-        col->addWidget(ovrBtn);
+        switches->addWidget(ovrBtn);
 
         m_limitLed = new QLabel("LIMIT", this);
         m_limitLed->setAlignment(Qt::AlignCenter);
-        m_limitLed->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_limitLed, "QLabel { background: {{color.background.1}}; border: 1px solid {{color.background.1}};"
-            " border-radius: 3px; color: {{color.background.3}}; font-size: 10px;"
-            " font-weight: bold; padding: 1px; }");
-        col->addWidget(m_limitLed);
+        m_limitLed->setFixedSize(44, 20);
+        stagelight::styleLamp(m_limitLed, false, QStringLiteral("color.meter.gainReductionText"));
+        switches->addWidget(m_limitLed);
 
         m_activityLbl = new QLabel("Lim: 0%", this);
         m_activityLbl->setAlignment(Qt::AlignCenter);
-        m_activityLbl->setFixedSize(56, 18);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_activityLbl, "QLabel { background: transparent; color: {{color.background.3}};"
-            " font-size: 10px; font-weight: bold; padding: 1px; }");
+        m_activityLbl->setFixedSize(60, 20);
+        styleActivity(m_activityLbl, 0);
         m_activityLbl->setToolTip(tr(
             "Limiter activity — what percentage of the trailing 3 s of "
             "audio the brickwall limiter was actively clamping peaks.\n\n"
             "Greys at <50% (limiter mostly idle), ambers at 50–90% "
             "(working hard), reds above 90% (clamping nearly all the "
             "time — back off upstream gain)."));
-        col->addWidget(m_activityLbl);
+        switches->addWidget(m_activityLbl);
 
-        // Peak-hold toggle (#2887). When green, the PK/RMS/GR/CRST
+        // Peak-hold toggle (#2887). When lit, the PK/RMS/GR/CRST
         // numeric readouts track the worst-case value seen since hold
         // engaged so the operator can read off the max over a TX
         // burst without having to watch the live meter the whole time.
         // Click again to release; the held maxima reset on engage.
         m_holdBtn = new QPushButton("HOLD", this);
         m_holdBtn->setCheckable(true);
-        m_holdBtn->setFixedSize(56, 18);
+        m_holdBtn->setFixedSize(44, 20);
         m_holdBtn->setCursor(Qt::PointingHandCursor);
         m_holdBtn->setFlat(true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_holdBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.1}};"
-            " border-radius: 3px; color: {{color.background.3}}; font-size: 10px;"
-            " font-weight: bold; padding: 1px; }"
-            "QPushButton:hover { color: {{color.text.primary}}; }"
-            "QPushButton:checked { background: {{color.toggle.footer.success.background.checked}}; border: 1px solid {{color.accent.success}};"
-            " color: {{color.accent.success}}; }"
-            "QPushButton:checked:hover { color: {{color.text.primary}}; }");
+        stagelight::styleChip(m_holdBtn);
         m_holdBtn->setToolTip(tr(
-            "Peak-hold. When engaged (green), the PK / RMS / GR / CRST "
+            "Peak-hold. When engaged (lit), the PK / RMS / GR / CRST "
             "readouts latch their worst-case value since this button was "
             "clicked. Click again to release and reset.\n\n"
             "Use it to capture the peaks of a TX burst without staring "
             "at the live meter."));
         connect(m_holdBtn, &QPushButton::toggled, this, [this](bool on) {
             m_holdEnabled = on;
+            updateMeterTimer();
             // Engaging hold resets the latches to the current live
             // values; releasing leaves them at whatever they reached.
             if (on) {
@@ -828,12 +637,12 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
                 m_holdCrestDb = m_outPeakDb - m_outRmsDb;
             }
         });
-        col->addWidget(m_holdBtn);
-
-        row->addLayout(col);
+        switches->addWidget(m_holdBtn);
     }
 
-    root->addLayout(row);
+    root->addLayout(switches);
+    root->addLayout(middle, 1);
+    root->addLayout(foot);
 
     // Initial values from engine.
     syncControlsFromEngine();
@@ -844,10 +653,43 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
     connect(m_meterTimer, &QTimer::timeout,
             this, &StripFinalOutputPanel::tickMeters);
     m_animClock.start();
-    m_meterTimer->start();
+    updateMeterTimer();
 }
 
 StripFinalOutputPanel::~StripFinalOutputPanel() = default;
+
+// The meters rest while the page is hidden, except under HOLD, which catches
+// the peaks of an over also from behind another tab.
+void StripFinalOutputPanel::updateMeterTimer()
+{
+    if (!m_meterTimer) return;
+    if (isVisible() || m_holdEnabled) {
+        if (!m_meterTimer->isActive()) {
+            m_animClock.restart();
+            m_meterTimer->start();
+        }
+    } else {
+        m_meterTimer->stop();
+    }
+}
+
+void StripFinalOutputPanel::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // A clip from before the page was hidden is not news.
+    if (m_meterTimer && !m_meterTimer->isActive() && m_audio) {
+        if (auto* lim = m_audio->clientFinalLimiterTx()) {
+            m_lastClipCount = lim->clipPreLimiterCount();
+        }
+    }
+    updateMeterTimer();
+}
+
+void StripFinalOutputPanel::hideEvent(QHideEvent* event)
+{
+    QWidget::hideEvent(event);
+    updateMeterTimer();
+}
 
 void StripFinalOutputPanel::showForTx()
 {
@@ -873,9 +715,10 @@ void StripFinalOutputPanel::syncControlsFromEngine()
         QSignalBlocker b(m_lookahead);
         m_lookahead->setValue(lim->lookaheadMs());
     }
-    if (auto* meter = dynamic_cast<HorizMeter*>(m_meter)) {
+    if (auto* meter = dynamic_cast<CeilingMeter*>(m_meter)) {
         meter->setCeilingDb(lim->ceilingDb());
     }
+    showEnabled(lim->isEnabled());
     if (m_dcBtn) {
         QSignalBlocker b(m_dcBtn);
         m_dcBtn->setChecked(lim->dcBlockEnabled());
@@ -904,7 +747,16 @@ void StripFinalOutputPanel::applyEnable(bool on)
     if (auto* lim = m_audio->clientFinalLimiterTx()) {
         lim->setEnabled(on);
         m_audio->saveClientFinalLimiterSettings();
+        showEnabled(on);
     }
+}
+
+// With LIM off there is no ceiling to press against and no look-ahead; Trim,
+// DC and the meters go on.
+void StripFinalOutputPanel::showEnabled(bool on)
+{
+    if (m_view) m_view->setRunning(on);
+    if (m_lookahead) static_cast<LightKnob*>(m_lookahead)->setLit(on);
 }
 
 void StripFinalOutputPanel::applyCeiling(float db)
@@ -913,7 +765,7 @@ void StripFinalOutputPanel::applyCeiling(float db)
     if (auto* lim = m_audio->clientFinalLimiterTx()) {
         lim->setCeilingDb(db);
         m_audio->saveClientFinalLimiterSettings();
-        if (auto* meter = dynamic_cast<HorizMeter*>(m_meter)) {
+        if (auto* meter = dynamic_cast<CeilingMeter*>(m_meter)) {
             meter->setCeilingDb(lim->ceilingDb());
         }
     }
@@ -966,28 +818,49 @@ void StripFinalOutputPanel::applyTestToneLevel(float db)
     if (auto* tone = m_audio->clientTxTestTone()) tone->setLevelDb(db);
 }
 
+namespace {
+
+// A stage's small editor: a canon window whose body holds a column with the
+// title already in it.
+CanonWindow* openEditorWindow(QWidget* panel, const QString& title)
+{
+    auto* window = new CanonWindow(title, panel);
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    ThemeManager::instance().applyStyleSheet(window->bodyWidget(), QStringLiteral(
+        "QWidget#canonBody, QWidget#canonBody QWidget { background: transparent; }"
+        "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; }"));
+    auto* column = new QVBoxLayout(window->bodyWidget());
+    column->setContentsMargins(14, 12, 14, 14);
+    column->setSpacing(10);
+    column->addWidget(makeCanonHeader(title));
+    return window;
+}
+
+}  // namespace
+
 void StripFinalOutputPanel::showToneEditor()
 {
     if (!m_audio) return;
     auto* tone = m_audio->clientTxTestTone();
     if (!tone) return;
 
-    // Lightweight modal dialog — two sliders, live-updating.  Closed
-    // by hitting Escape or clicking outside.  Tone state stays where
-    // the user left it; the dialog is purely a setter UI.
-    auto* dlg = new QDialog(this);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setWindowTitle(tr("Test Tone"));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(dlg, "QDialog { background: {{color.background.0}}; }"
-        "QLabel  { color: {{color.text.primary}}; font-size: 11px; }");
-
-    auto* form = new QFormLayout(dlg);
-    form->setContentsMargins(12, 12, 12, 12);
+    // The modeless editor updates the tone live. Closing it keeps the settings.
+    if (m_toneEditor) {
+        m_reloadToneEditor();   // automation can have changed the tone
+        m_toneEditor->showAndActivate();
+        return;
+    }
+    CanonWindow* dlg = openEditorWindow(this, tr("Test Tone"));
+    m_toneEditor = dlg;
+    dlg->setObjectName(QStringLiteral("testToneEditor"));
+    auto* form = new QFormLayout;
+    form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(10);
+    static_cast<QVBoxLayout*>(dlg->bodyWidget()->layout())->addLayout(form);
 
     // Frequency: log mapping 50 Hz → 5 kHz across slider 0..1000.
     auto* freqSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(freqSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(freqSlider);
     freqSlider->setRange(0, 1000);
     auto freqToSlider = [](float hz) {
         const float n = std::log(std::clamp(hz, 50.0f, 5000.0f) / 50.0f)
@@ -998,7 +871,6 @@ void StripFinalOutputPanel::showToneEditor()
         const float n = static_cast<float>(v) / 1000.0f;
         return 50.0f * std::pow(100.0f, n);
     };
-    freqSlider->setValue(freqToSlider(tone->frequencyHz()));
 
     auto* freqLbl = new QLabel(dlg);
     freqLbl->setMinimumWidth(72);
@@ -1008,7 +880,6 @@ void StripFinalOutputPanel::showToneEditor()
             ? QString::number(hz / 1000.0f, 'f', 2) + " kHz"
             : QString::number(hz, 'f', 0) + " Hz";
     };
-    freqLbl->setText(fmtFreq(tone->frequencyHz()));
     connect(freqSlider, &QSlider::valueChanged, dlg,
             [this, freqLbl, sliderToFreq, fmtFreq](int v) {
         const float hz = sliderToFreq(v);
@@ -1022,13 +893,11 @@ void StripFinalOutputPanel::showToneEditor()
 
     // Level: linear -60..0 dBFS.
     auto* lvlSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(lvlSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(lvlSlider);
     lvlSlider->setRange(-60, 0);
-    lvlSlider->setValue(static_cast<int>(std::round(tone->levelDb())));
     auto* lvlLbl = new QLabel(dlg);
     lvlLbl->setMinimumWidth(72);
     lvlLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    lvlLbl->setText(QString::number(tone->levelDb(), 'f', 0) + " dBFS");
     connect(lvlSlider, &QSlider::valueChanged, dlg,
             [this, lvlLbl](int v) {
         applyTestToneLevel(static_cast<float>(v));
@@ -1039,7 +908,20 @@ void StripFinalOutputPanel::showToneEditor()
     lvlRow->addWidget(lvlLbl);
     form->addRow(tr("Level"), lvlRow);
 
-    dlg->resize(360, 120);
+    // Shows the tone as it is, without writing the sliders' rounding back.
+    m_reloadToneEditor = [this, freqSlider, freqLbl, lvlSlider, lvlLbl, freqToSlider, fmtFreq] {
+        const auto* current = m_audio ? m_audio->clientTxTestTone() : nullptr;
+        if (!current) return;
+        const QSignalBlocker freqBlock(freqSlider);
+        const QSignalBlocker levelBlock(lvlSlider);
+        freqSlider->setValue(freqToSlider(current->frequencyHz()));
+        freqLbl->setText(fmtFreq(current->frequencyHz()));
+        lvlSlider->setValue(static_cast<int>(std::round(current->levelDb())));
+        lvlLbl->setText(QString::number(current->levelDb(), 'f', 0) + " dBFS");
+    };
+    m_reloadToneEditor();
+
+    dlg->resize(380, dlg->sizeHint().height());
     dlg->show();
 }
 
@@ -1058,108 +940,18 @@ void StripFinalOutputPanel::showQuindarEditor()
     auto* q = m_audio->clientQuindarTone();
     if (!q) return;
 
-    auto* dlg = new QDialog(this);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setObjectName("quindarToneEditor");
-    const bool frameless = AppSettings::instance()
-                               .value("FramelessWindow", "True")
-                               .toString()
-                           == "True";
-    // Custom chrome uses the same draggable title bar as the rest of
-    // the strip's editors when frameless windows are enabled.
-    if (frameless) {
-        dlg->setWindowFlags(dlg->windowFlags() | Qt::FramelessWindowHint);
+    if (m_quindarEditor) {
+        m_quindarEditor->showAndActivate();
+        return;
     }
-    dlg->setWindowTitle(tr("Quindar Tones"));
-    AetherSDR::ThemeManager::instance().applyStyleSheet(dlg, "QDialog { background: {{color.background.0}}; }"
-        "QLabel  { color: {{color.text.primary}}; font-size: 11px; }"
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 3px;"
-        " padding: 4px 12px; font-size: 11px; }"
-        "QPushButton:hover { background: {{color.background.2}}; color: {{color.accent.warning}}; }"
-        "QPushButton:checked { background: {{color.background.tx}}; color: {{color.accent.warning}};"
-        " border: 1px solid {{color.accent.warning}}; }"
-        "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px;"
-        " padding: 1px 4px; font-size: 11px; }");
-
-    auto* dlgRoot = new QVBoxLayout(dlg);
-    dlgRoot->setContentsMargins(0, 0, 0, 0);
-    dlgRoot->setSpacing(0);
-
-    // Title bar — matches the AppletPanel ContainerTitleBar look used
-    // by TX Controls / RX Controls / etc. so the strip's editors
-    // visually align with the rest of the docked applet stack.
-    // Inline rather than reusing ContainerTitleBar directly because
-    // ContainerTitleBar has float/close signals tied to
-    // ContainerWidget lifecycle that don't apply to a modal dialog.
-    auto* titleBar = new QWidget(dlg);
-    titleBar->setObjectName("editorFramelessTitleBar");
-    titleBar->setFixedHeight(18);
-    titleBar->setVisible(frameless);
-    titleBar->setAttribute(Qt::WA_StyledBackground, true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(titleBar, "QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-        "stop:0 {{color.background.3}}, stop:0.5 {{color.background.2}}, stop:1 {{color.background.1}}); "
-        "border-bottom: 1px solid {{color.border.subtle}}; }");
-    titleBar->setCursor(Qt::OpenHandCursor);
-    auto* tbLayout = new QHBoxLayout(titleBar);
-    tbLayout->setContentsMargins(6, 0, 2, 0);
-    tbLayout->setSpacing(4);
-    auto* tbTitle = new QLabel(tr("Quindar Tones"), titleBar);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(tbTitle,
-        "QLabel { background: transparent; color: {{color.text.primary}};"
-        " font-size: 10px; font-weight: bold; }");
-    tbLayout->addWidget(tbTitle);
-    tbLayout->addStretch();
-    auto* tbCloseBtn = new QPushButton(QString::fromUtf8("\xc3\x97"), titleBar);
-    tbCloseBtn->setFixedSize(16, 16);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(tbCloseBtn, "QPushButton { background: transparent; border: none;"
-        " color: {{color.text.primary}}; font-size: 11px; font-weight: bold;"
-        " padding: 0px 4px; }"
-        "QPushButton:hover { color: {{color.text.primary}}; }");
-    tbCloseBtn->setCursor(Qt::ArrowCursor);
-    tbCloseBtn->setToolTip(tr("Close"));
-    connect(tbCloseBtn, &QPushButton::clicked, dlg, &QDialog::accept);
-    tbLayout->addWidget(tbCloseBtn);
-
-    // Drag-to-move via the shared frameless move helper.  Single inline
-    // event filter installed on the bar + label so a left-press anywhere
-    // on the title (not the close button) moves the dialog.
-    struct MoveFilter : public QObject {
-        QWidget* host;
-        explicit MoveFilter(QWidget* h) : QObject(h), host(h) {}
-        bool eventFilter(QObject* /*o*/, QEvent* ev) override {
-            if (ev->type() == QEvent::MouseMove) {
-                return FramelessMoveHelper::move(host, static_cast<QMouseEvent*>(ev));
-            }
-            if (ev->type() == QEvent::MouseButtonRelease) {
-                return FramelessMoveHelper::finish(host, static_cast<QMouseEvent*>(ev));
-            }
-            if (ev->type() == QEvent::MouseButtonPress) {
-                auto* me = static_cast<QMouseEvent*>(ev);
-                return FramelessMoveHelper::start(host, me);
-            }
-            return false;
-        }
-    };
-    auto* mf = new MoveFilter(titleBar);
-    titleBar->installEventFilter(mf);
-    tbTitle->installEventFilter(mf);
-
-    dlgRoot->addWidget(titleBar);
-
-    // Body host — all the editor controls below use `outer` so the
-    // existing layout code keeps working unchanged once this widget
-    // owns the QVBoxLayout that was previously on the dialog itself.
-    auto* bodyHost = new QWidget(dlg);
-    auto* outer = new QVBoxLayout(bodyHost);
-    outer->setContentsMargins(12, 12, 12, 12);
-    outer->setSpacing(10);
-    dlgRoot->addWidget(bodyHost);
+    CanonWindow* dlg = openEditorWindow(this, tr("Quindar Tones"));
+    m_quindarEditor = dlg;
+    dlg->setObjectName(QStringLiteral("quindarToneEditor"));
+    auto* outer = static_cast<QVBoxLayout*>(dlg->bodyWidget()->layout());
 
     // ── Style segmented control ──
     auto* styleRow = new QHBoxLayout;
-    styleRow->setSpacing(0);
+    styleRow->setSpacing(6);
     auto* styleLbl = new QLabel(tr("Style"), dlg);
     styleLbl->setMinimumWidth(48);
     auto* toneStyleBtn  = new QPushButton(tr("Tone"),  dlg);
@@ -1181,7 +973,7 @@ void StripFinalOutputPanel::showQuindarEditor()
 
     // Level
     auto* lvlSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(lvlSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(lvlSlider);
     lvlSlider->setRange(-20, 0);
     lvlSlider->setValue(static_cast<int>(std::round(q->levelDb())));
     auto* lvlLbl = new QLabel(dlg);
@@ -1224,7 +1016,7 @@ void StripFinalOutputPanel::showQuindarEditor()
     morseWpmSpin->setSuffix(" WPM");
     morseWpmSpin->setValue(q->morseWpm());
     auto* morsePitchSlider = new QSlider(Qt::Horizontal, dlg);
-    applyPrimarySliderStyle(morsePitchSlider, QStringLiteral("color.accent.warning"));
+    stagelight::styleSlider(morsePitchSlider);
     morsePitchSlider->setRange(400, 1200);
     morsePitchSlider->setValue(static_cast<int>(std::round(q->morsePitchHz())));
     auto* morsePitchLbl = new QLabel(dlg);
@@ -1237,6 +1029,11 @@ void StripFinalOutputPanel::showQuindarEditor()
     form->addRow(tr("WPM"),   morseWpmSpin);
     form->addRow(tr("Pitch"), morsePitchRow);
 
+    for (QWidget* field : {toneIntroSpin, toneOutroSpin, toneDurSpin, morseWpmSpin}) {
+        stagelight::styleField(field);
+        field->setMinimumHeight(24);
+    }
+    ModemChrome::insetSpinText(dlg, 6);
     outer->addLayout(form);
 
     // ── Test + Done row ──
@@ -1248,6 +1045,10 @@ void StripFinalOutputPanel::showQuindarEditor()
     testRow->addWidget(testIntroBtn);
     testRow->addWidget(testOutroBtn);
     testRow->addStretch();
+    for (QPushButton* button : {toneStyleBtn, morseStyleBtn, testIntroBtn, testOutroBtn, doneBtn}) {
+        stagelight::styleToggle(button);
+        button->setMinimumSize(64, 24);
+    }
     testRow->addWidget(doneBtn);
     outer->addLayout(testRow);
 
@@ -1331,27 +1132,12 @@ void StripFinalOutputPanel::showQuindarEditor()
     dlg->show();
 }
 
-namespace {
-// The meter tick restyles these indicators on every tick, but their state
-// changes rarely. Resolving a template is not free, so only re-apply when
-// it changed; ThemeManager re-resolves applied sheets itself on a theme
-// change.
-void applySheetIfChanged(QWidget* w, const QString& sheet)
-{
-    static const char* kAppliedSheet = "aetherAppliedSheet";
-    if (w->property(kAppliedSheet).toString() == sheet) return;
-    w->setProperty(kAppliedSheet, sheet);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(w, sheet);
-}
-} // namespace
-
 void StripFinalOutputPanel::tickMeters()
 {
     if (!m_audio) return;
     auto* lim = m_audio->clientFinalLimiterTx();
     if (!lim) return;
 
-    const float inPeak   = lim->inputPeakDb();
     const float outPeak  = lim->outputPeakDb();
     const float outRms   = lim->outputRmsDb();
     const float gr       = lim->gainReductionDb();
@@ -1364,25 +1150,22 @@ void StripFinalOutputPanel::tickMeters()
     // smoother's asymmetric attack/release does the right thing on
     // its own (matches ClientCompMeter, ClientCompApplet, etc.).
     // GR is mapped via -gr/30 so a 30 dB cut reads as a full bar
-    // (matches the existing red-fill overlay scale in HorizMeter).
+    // (matches the existing red-fill overlay scale in CeilingMeter).
     auto dbRatio = [](float db) {
         if (db <= kMeterMinDb) return 0.0f;
         if (db >= kMeterMaxDb) return 1.0f;
         return (db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
     };
-    m_inPeakSmooth.setTarget(dbRatio(inPeak));
     m_outPeakSmooth.setTarget(dbRatio(outPeak));
     m_outRmsSmooth.setTarget(dbRatio(outRms));
     m_grSmooth.setTarget(std::clamp(-gr / 30.0f, 0.0f, 1.0f));
 
     const qint64 dt = m_animClock.restart();
-    m_inPeakSmooth.tick(dt);
     m_outPeakSmooth.tick(dt);
     m_outRmsSmooth.tick(dt);
     m_grSmooth.tick(dt);
 
     constexpr float kRange = kMeterMaxDb - kMeterMinDb;
-    m_inPeakDb  = kMeterMinDb + m_inPeakSmooth.value()  * kRange;
     m_outPeakDb = kMeterMinDb + m_outPeakSmooth.value() * kRange;
     m_outRmsDb  = kMeterMinDb + m_outRmsSmooth.value()  * kRange;
     m_grDb      = -m_grSmooth.value() * 30.0f;
@@ -1427,61 +1210,35 @@ void StripFinalOutputPanel::tickMeters()
         m_lastReadoutUpdateMs = nowMs;
         if (m_pkValue)    m_pkValue->setText(fmtDb(showPk));
         if (m_rmsValue)   m_rmsValue->setText(fmtDb(showRms));
-        if (m_grValue)    m_grValue->setText(fmtDb(showGr));
+        if (m_grValue)    m_grValue->setText(fmtDb(showGr > -0.05f ? 0.0f : showGr));
         if (m_crestValue) m_crestValue->setText(QString::number(liveCrest, 'f', 1));
     }
 
-    // OVR + LIMIT styling.
-    if (m_ovrLed) {
-        applySheetIfChanged(m_ovrLed,
-            ovrActive
-                ? "QPushButton { background: {{color.toggle.footer.danger.background.checked}}; border: 1px solid {{color.accent.danger}};"
-                  " border-radius: 3px; color: {{color.accent.danger}}; font-size: 10px;"
-                  " font-weight: bold; padding: 1px; }"
-                  "QPushButton:hover { color: {{color.text.primary}}; }"
-                : "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-                  " border-radius: 3px; color: {{color.text.label}}; font-size: 10px;"
-                  " font-weight: bold; padding: 1px; }"
-                  "QPushButton:hover { color: {{color.text.primary}}; }");
+    // The lamps, restyled when they change.
+    if (m_ovrLed && ovrActive != m_ovrLit) {
+        m_ovrLit = ovrActive;
+        stagelight::styleLamp(m_ovrLed, ovrActive, QStringLiteral("color.canon.danger"));
     }
-
     if (m_activityLbl) {
         const int pct = static_cast<int>(std::clamp(activity, 0.0f, 1.0f) * 100.0f);
-        m_activityLbl->setText(QString("Lim: %1%").arg(pct));
-        const QString tint = pct > 90 ? "{{color.accent.danger}}"
-                           : pct > 50 ? "{{color.meter.gainReduction}}"
-                                      : "{{color.text.label}}";
-        applySheetIfChanged(m_activityLbl,
-            QString("QLabel { background: transparent; color: %1;"
-                    " font-size: 10px; font-weight: bold; padding: 1px; }")
-                .arg(tint));
+        const QString text = QString("Lim: %1%").arg(pct);
+        if (m_activityLbl->text() != text) m_activityLbl->setText(text);
+        const int tier = pct > 90 ? 2 : pct > 50 ? 1 : 0;
+        if (tier != m_activityTier) {
+            m_activityTier = tier;
+            styleActivity(m_activityLbl, tier);
+        }
     }
-
-    if (auto* hm = dynamic_cast<HorizMeter*>(m_meter)) {
-        // Raw engine peak (outPeak) feeds the hold marker so single-
-        // block clamps register; smoothed m_outPeakDb feeds the bar
-        // gradient so it doesn't jitter visually.
-        hm->setLevels(m_inPeakDb, m_outPeakDb, outPeak,
-                      m_grDb, lim->ceilingDb());
+    if (auto* meter = dynamic_cast<CeilingMeter*>(m_meter)) {
+        // The raw peak feeds the hold mark, so that one block's clamp shows.
+        meter->setLevels(m_outPeakDb, outPeak, lim->ceilingDb());
     }
-    if (m_limitLed) {
-        // Flash red when actively clamping — alternate bright/dim each
-        // tick so the eye picks it up at peripheral vision.
-        if (m_active) m_limitFlashOn = !m_limitFlashOn;
-        else          m_limitFlashOn = false;
-        const char* css =
-            !m_active
-                ? "QLabel { background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-                  " border-radius: 3px; color: {{color.text.label}}; font-size: 10px;"
-                  " font-weight: bold; padding: 1px; }"
-            : m_limitFlashOn
-                ? "QLabel { background: {{color.accent.danger}}; border: 1px solid {{color.accent.danger}};"
-                  " border-radius: 3px; color: #ffffff; font-size: 10px;"
-                  " font-weight: bold; padding: 1px; }"
-                : "QLabel { background: {{color.toggle.footer.danger.background.checked}}; border: 1px solid {{color.accent.danger}};"
-                  " border-radius: 3px; color: {{color.accent.danger}}; font-size: 10px;"
-                  " font-weight: bold; padding: 1px; }";
-        applySheetIfChanged(m_limitLed, css);
+    if (m_view) {
+        m_view->syncSettings();
+    }
+    if (m_limitLed && m_active != m_limitLit) {
+        m_limitLit = m_active;
+        stagelight::styleLamp(m_limitLed, m_active, QStringLiteral("color.meter.gainReductionText"));
     }
 }
 
@@ -1491,28 +1248,16 @@ void StripFinalOutputPanel::setQuindarActive(bool active)
     m_quinActive = active;
     if (!m_quinBtn) return;
 
-    // Signal-driven flash — only re-applies the stylesheet when the
-    // active state actually changes (twice per PTT: start of intro,
-    // end of intro = start of Live; same for outro).  No polling.
-    const QString css = active
-        ? "QPushButton {"
-          "  background: {{color.accent.danger}}; color: #ffffff;"
-          "  border: 1px solid {{color.accent.danger}};"
-          "  border-radius: 3px; font-size: 10px;"
-          "  font-weight: bold; padding: 1px;"
-          "}"
-        : "QPushButton {"
-          "  background: {{color.background.1}}; border: 1px solid {{color.border.strong}};"
-          "  border-radius: 3px; color: {{color.text.label}};"
-          "  font-size: 10px; font-weight: bold; padding: 1px;"
-          "}"
-          "QPushButton:hover { color: {{color.text.primary}}; }"
-          "QPushButton:checked {"
-          "  background: {{color.toggle.footer.danger.background.checked}}; color: {{color.accent.danger}};"
-          "  border: 1px solid {{color.accent.danger}};"
-          "}"
-          "QPushButton:checked:hover { background: {{color.toggle.footer.danger.background.hover}}; }";
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_quinBtn, css);
+    // Filled while a Quindar tone sounds. Only on a change, twice per PTT.
+    if (active) {
+        ThemeManager::instance().applyStyleSheet(m_quinBtn,
+            "QPushButton { background: {{color.canon.danger}}; color: {{color.canon.ground}};"
+            " border: 1px solid {{color.canon.danger}}; border-radius: 6px; font-size: 10px;"
+            " font-weight: 600; padding: 1px 3px; }"
+            "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 0px 2px; }");
+    } else {
+        stagelight::styleChip(m_quinBtn, QStringLiteral("color.canon.danger"));
+    }
 }
 
 } // namespace AetherSDR

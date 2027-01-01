@@ -125,12 +125,18 @@ int main(int argc, char** argv)
            !migratedSettings.contains(QStringLiteral("ExecutablePath")));
 
     DigitalVoiceModeRegistry& modeRegistry = DigitalVoiceModeRegistry::instance();
-    report("mode registry: exposes only the complete D-STAR engine",
-           DigitalVoiceModeRegistry::supportedModes().size() == 1
-               && DigitalVoiceModeRegistry::supportedModes().first().radioMode
-                   == QStringLiteral("DSTR"));
+    // D-STAR is the first entry and the only one that needs the ThumbDV
+    // helper. The count is no longer 1: RAD2 joins the registry when
+    // ENABLE_RADE_V2 is on (RFC §10.1), so assert D-STAR's own properties
+    // rather than the size of the list, which is not what this test is about.
+    report("mode registry: exposes the complete D-STAR engine",
+           DigitalVoiceModeRegistry::supportedModes().first().radioMode
+                   == QStringLiteral("DSTR")
+               && DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar)
+                      .requiresLocalHelper);
+    modeRegistry.activateMode(DigitalVoiceModeId::DStar);
     report("mode registry: activates D-STAR ThumbDV ownership",
-           modeRegistry.activateMode(DigitalVoiceModeId::DStar));
+           modeRegistry.isModeActive(DigitalVoiceModeId::DStar));
     report("mode registry: first slice obtains exclusive ownership",
            modeRegistry.claimSlice(DigitalVoiceModeId::DStar,
                                    1,
@@ -383,7 +389,7 @@ int main(int argc, char** argv)
                && duplicateTxReading.txVitaSequenceGapsPerSecond == 0.0);
 
     DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    process.stop();
+    process.stop(&app);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::resetTelemetry(process);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::armRxStartupWatchdog(process);
     DigitalVoiceWaveformMetrics txFirstMetrics;
@@ -407,13 +413,13 @@ int main(int argc, char** argv)
                && process.metrics().valid);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::resetTelemetry(process);
 
-    const bool started = process.startForRadio(QHostAddress());
+    const bool started = process.startForRadio(&app, AetherSDR::SessionCommandGuard::create(), QHostAddress(), {});
     report("startForRadio: null radio fails", !started);
     report("startForRadio: null radio sets failed state",
            process.state() == DigitalVoiceWaveformProcess::State::Failed);
     report("startForRadio: null radio stores useful error",
            process.lastError().contains(QStringLiteral("No connected radio address")));
-    process.stop();
+    process.stop(&app);
     report("stop: failed/not-running resets state",
            process.state() == DigitalVoiceWaveformProcess::State::Stopped);
 

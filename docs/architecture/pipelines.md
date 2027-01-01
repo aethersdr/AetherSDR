@@ -34,14 +34,14 @@ Multi-thread architecture — up to 15 threads depending on features enabled:
 - **DAX IQ thread**: DaxIqModel worker (byte-swap + pipe I/O)
 - **AX.25 TNC thread**: AetherAx25LibmodemShim worker (HDLC/AX.25 + AFSK decode, on-demand when the AetherModem/packet tab is active)
 - **Data2G receive thread** (`Data2gReceive`): Data2gReceiveModel worker for AetherModem's receive-only HF Data monitor (on-demand: runs only while Monitor is on, HAVE_DATA2G). The vendored core's own helper threads are switched off (decode pool of one, pocketfft threading compiled out), so this is the only thread the monitor adds.
-- **RADE thread**: RADEEngine neural encoder/decoder (on-demand, HAVE_RADE)
+- **RADE thread** (`RADEV2Engine`): RADE V2 codec (on-demand: runs while a slice is in RAD2, HAVE_RADE_V2)
 - **BNR**: NvidiaAfxFilter — in-process NVIDIA Maxine AFX GPU denoiser (runtime-loaded, HAVE_NVIDIA_AFX; runs inline on the audio thread, no dedicated thread)
 - **DXCC parse thread**: DxccColorProvider ADIF log parser (one-shot at startup)
 - **SystemInfoCollector thread**: per-thread CPU and process-memory sampler behind Tools → Runtime Monitor (#2554). On-demand: started when the dialog is shown, torn down when it is hidden. Every 1.5 s it takes one `ProcessMemorySnapshot::capture()` (emitted as `memorySampleReady` for the Memory tab, before the thread enumeration so a platform whose enumeration fails still gets a memory reading) and runs `SystemInfo::enumerateThreads()` off the GUI thread, emitting `sampleReady` / `thresholdExceeded` / `cpuSampleReady` (the process-level reading for the Overview tab: share of the whole machine from `SystemInfo::processCpuUsecs()` — the kernel's whole-process counter, so threads that exited between ticks still count — plus the busiest thread and the threads with a non-zero share this tick from the per-thread table) queued back to the dialog, so the sampler is not measured by the metric it gathers. The Overview's GUI tick-lag figure is NOT gathered here: it is read on the GUI thread from `UiTickLagMeter`, fed by MainWindow's 50 ms perf-heartbeat slot, when each CPU sample lands.
 
 Thread names: Qt propagates `QThread::objectName()` to the OS thread name when it starts a thread, which covers the workers above. The main thread names itself `AetherSDR-GUI` in `main.cpp` (Qt-side only on Linux, where the main thread is the thread-group leader and its kernel name is the process name — renaming it would rename the process for `ps` and `pgrep`); the raw `std::thread` workers (`IambicKeyer`, `CwxLocalKeyer`, `AsyncLogWriter`) and the RtMidi callback thread (`MidiIn`) name themselves through `src/core/ThreadName.h`, which is Qt-free so the keyers' pthread-only test targets stay that way.
 
-Thread QoS: the threads that carry audio and data streams — `AudioEngine`, `PanadapterStream`, `IcomSessionThread`, `TciIo`, `hl2-io`, `anan-io`, `DaxIq`, `RADEEngine` and the demo radio's `SimSignalSource` — plus `hl2-dsp-build` / `anan-dsp-build` (they hold the FFTW planner mutex the io threads take, so a lower class would be a priority inversion) start through `startStreamThread()` (`src/core/AppActivity.h`), which calls `QThread::setServiceLevel(QThread::QualityOfService::High)` before `start()`. On macOS that is `QOS_CLASS_USER_INTERACTIVE` (the GUI thread's class; P-cores); on Windows it opts the thread out of EcoQoS power throttling; on Linux Qt makes it a no-op. Never add `setPriority()` / `start(priority)` to these threads: on macOS an explicit priority silently cancels the QoS class. Process-wide, `keepAppActive()` (`src/core/AppActivity.h`, called once from `main.cpp`) holds for the app's lifetime a macOS `NSActivityUserInitiatedAllowingIdleSystemSleep` activity (no App Nap; idle sleep still allowed; the option set also disables sudden/automatic termination, so logout sends a normal quit) and on Windows a process power-throttling opt-out (HighQoS, timer resolution honoured while minimized and silent on Windows 11, where older Windows rejecting the timer bit is logged as expected and leaves the HighQoS opt-out in place; the second `SetProcessInformation` call carries both bits because each call replaces the control mask). It never blocks sleep. While a radio is connected, each `RadioModel` also holds a macOS `NSActivityLatencyCritical` activity (`LatencyCriticalHold`, taken in `onConnected()`, released in `onDisconnected()`, on backend teardown and on destruction), which asks macOS for its highest timer and I/O precision while the app is in the background; no in-app measurement yet shows a difference. It carries no sleep or App Nap bits and may increase energy use while held. It is a no-op on Windows and Linux. Idle sleep is governed on every OS by "Prevent system sleep while connected" (`InhibitSleepWhileConnected`, `SleepInhibitor`, #1420), on by default, held from connect to disconnect. It blocks sleep only, never the screen lock: on Linux it uses GNOME's `org.gnome.SessionManager` suspend inhibit, else KDE's `org.freedesktop.PowerManagement.Inhibit`, else a systemd-logind `sleep` block (which polkit grants to an active desktop session; a manual Sleep then needs admin).
+Thread QoS: the threads that carry audio and data streams — `AudioEngine`, `PanadapterStream`, `IcomSessionThread`, `TciIo`, `hl2-io`, `anan-io`, `DaxIq`, `RADEV2Engine` and the demo radio's `SimSignalSource` — plus `hl2-dsp-build` / `anan-dsp-build` (they hold the FFTW planner mutex the io threads take, so a lower class would be a priority inversion) start through `startStreamThread()` (`src/core/AppActivity.h`), which calls `QThread::setServiceLevel(QThread::QualityOfService::High)` before `start()`. On macOS that is `QOS_CLASS_USER_INTERACTIVE` (the GUI thread's class; P-cores); on Windows it opts the thread out of EcoQoS power throttling; on Linux Qt makes it a no-op. Never add `setPriority()` / `start(priority)` to these threads: on macOS an explicit priority silently cancels the QoS class. Process-wide, `keepAppActive()` (`src/core/AppActivity.h`, called once from `main.cpp`) holds for the app's lifetime a macOS `NSActivityUserInitiatedAllowingIdleSystemSleep` activity (no App Nap; idle sleep still allowed; the option set also disables sudden/automatic termination, so logout sends a normal quit) and on Windows a process power-throttling opt-out (HighQoS, timer resolution honoured while minimized and silent on Windows 11, where older Windows rejecting the timer bit is logged as expected and leaves the HighQoS opt-out in place; the second `SetProcessInformation` call carries both bits because each call replaces the control mask). It never blocks sleep. While a radio is connected, each `RadioModel` also holds a macOS `NSActivityLatencyCritical` activity (`LatencyCriticalHold`, taken in `onConnected()`, released in `onDisconnected()`, on backend teardown and on destruction), which asks macOS for its highest timer and I/O precision while the app is in the background; no in-app measurement yet shows a difference. It carries no sleep or App Nap bits and may increase energy use while held. It is a no-op on Windows and Linux. Idle sleep is governed on every OS by "Prevent system sleep while connected" (`InhibitSleepWhileConnected`, `SleepInhibitor`, #1420), on by default, held from connect to disconnect. It blocks sleep only, never the screen lock: on Linux it uses GNOME's `org.gnome.SessionManager` suspend inhibit, else KDE's `org.freedesktop.PowerManagement.Inhibit`, else a systemd-logind `sleep` block (which polkit grants to an active desktop session; a manual Sleep then needs admin).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -83,7 +83,7 @@ SpectrumWidget   SpectrumWidget  MeterModel     AudioEngine
                       │ DAX streams │
                       └──────┬──────┘
                              ▼ MAIN / TCI
-                     VirtualAudioBridge / PipeWireAudioBridge / TCI / RADE
+                     VirtualAudioBridge / PipeWireAudioBridge / TCI
                      (virtual devices, digital apps, modem paths;
                       TCI WebSocket send lives on the TciIo worker thread)
 
@@ -92,18 +92,18 @@ TX AUDIO ROUTING SUMMARY:                  ◄── AUDIO THREAD
                               │
               ┌───────────────┼────────────────┐
               ▼               ▼                ▼
-      PC mic voice TX     DAX TX mode       RADE mode
+      PC mic voice TX     DAX TX mode       RAD2 mode
               │               │                │
               │               │                ├─→ txRawPcmReady()
-              │               │                └─→ RADEEngine.feedTxAudio()
+              │               │                └─→ RADEV2Engine.feedTxAudio()
               │               │                       │
               │               │                       ▼
-              │               │                AudioEngine.sendModemTxAudio()
-              │               │                VITA PCC 0x03E3
+              │               │                RadioModel.submitWaveformAudio()
+              │               │                waveform data to the radio
               │               │
               │               └─ PC mic handler returns;
               │                  DAX/TCI enters AudioEngine.feedDaxTxAudio()
-              │                  and bypasses client voice DSP
+              │                  and reaches FlexTxAudio.dax() without voice DSP
               │                       │
               │                       ├─→ low-latency VITA PCC 0x03E3
               │                       └─→ radio-native VITA PCC 0x0123
@@ -117,7 +117,7 @@ TX AUDIO ROUTING SUMMARY:                  ◄── AUDIO THREAD
               ├─→ backend TX seam (HL2/Icom, 24 kHz Int16)
               │       └─→ backend-native conversion/modulation
               │
-              └─→ Flex Opus PCC 0x8005 / uncompressed PCC 0x03E3
+              └─→ FlexTxAudio.microphone() → Opus PCC 0x8005
                               └─→ [queued to NETWORK]
                                   PanadapterStream.sendToRadio()
                                       └─→ Radio UDP 4991
@@ -160,18 +160,18 @@ client, a band button or a profile load can move the slice in that window. The
 same staleness argument applies to the speech chain, which is additionally why
 a station that is merely *armed* keeps its own audio processing and VOX intact.
 
-TCP COMMAND PIPELINE (bidirectional):
-  GUI widget ──→ SliceModel.setXxx() ──→ emit commandReady("slice ...")  [MAIN]
-                 TransmitModel          ──→ emit commandReady("xmit ...")
-                 TunerModel             ──→ emit commandReady("tgxl ...")
-                 EqualizerModel         ──→ emit commandReady("eq ...")
-                 TnfModel               ──→ emit commandReady("tnf ...")
-                        │
-                        ▼
-                 RadioModel.sendCmd(cmd)                                  [MAIN]
-                   │ stores callback in m_pendingCallbacks
-                   │ allocates sequence number
-                   ▼ [QMetaObject::invokeMethod → queued to CONN thread]
+FLEX COMMAND PIPELINE
+  GUI widget ──→ model setter ──→ typed request                      [MAIN]
+                                       │
+                                       ▼
+                         RadioModel checks session and authority
+                                       │
+                                       ▼
+                         IRadioBackend → FlexBackend encodes
+                                       │
+                         Flex session selects LAN or SmartLink
+                   ┌───────────────────┘
+                   ▼
               ┌─────────────────┐
               │ RadioConnection  │  ◄── CONNECTION THREAD
               │ writeCommand()   │      heap-allocated, moveToThread
@@ -191,20 +191,20 @@ TCP COMMAND PIPELINE (bidirectional):
               │
               ▼ CONNECTION THREAD
         RadioConnection.processLine()
-              │ emits statusReceived, commandResponse
-              ▼ [auto-queued signal to MAIN]
-        RadioModel.onStatusReceived()                                    [MAIN]
+              │ emits lineReceived(line, epoch)
+              ▼ [one queued hop to MAIN]
+        FlexStatusIngress → FlexBackend → typed model receivers           [MAIN]
               │
-              ├─→ SliceModel.applyStatus()      ──→ GUI signals
-              ├─→ PanadapterModel.applyStatus()  ──→ SpectrumWidget
-              ├─→ TransmitModel.applyStatus()    ──→ TxApplet
-              ├─→ TunerModel.applyStatus()       ──→ TunerApplet
-              ├─→ EqualizerModel.applyStatus()   ──→ EqApplet
-              ├─→ MeterModel.registerMeter()     ──→ meter definitions
-              └─→ Multi-Flex client tracking     ──→ TitleBar badge
+              ├─→ SliceModel.applyChanges()            ──→ GUI signals
+              ├─→ PanadapterModel.applyDisplayValues() ──→ SpectrumWidget
+              ├─→ TransmitModel.applyChanges()         ──→ TxApplet
+              ├─→ TunerModel.applyChanges()            ──→ TunerApplet
+              ├─→ EqualizerModel.applyEqStatus()       ──→ EqApplet
+              ├─→ MeterModel.defineMeter()             ──→ meter definitions
+              └─→ Multi-Flex client tracking           ──→ TitleBar badge
 
-        RadioModel.onCommandResponse()                                   [MAIN]
-              │ looks up callback by sequence number
+        RadioConnection.commandResponse → FlexCommandSession              [MAIN]
+              │ matches the session and sequence number
               └─→ invokes callback on main thread (safe model access)
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD
@@ -242,7 +242,7 @@ SPOT PIPELINES:                             ◄── SPOT WORKER THREAD
 | **AX.25 TNC** | AetherAx25LibmodemShim worker | ~0% | moveToThread | HDLC/AX.25 + AFSK decode; on-demand when the packet tab is active |
 | **Data2G receive** | Data2gReceiveModel worker | not yet measured in-app | moveToThread | Receive-only HF Data monitor; exists only while Monitor is on |
 | **DXCC** | DxccColorProvider ADIF parser | ~0% | moveToThread | One-shot at startup |
-| **RADE** | RADEEngine neural encoder/decoder | ~0% | moveToThread | On-demand, HAVE_RADE |
+| **RADE** | RADEV2Engine codec | not yet measured in-app | moveToThread | Only while a slice is in RAD2, HAVE_RADE_V2 |
 | **BNR** | NvidiaAfxFilter in-process AFX denoiser | varies | audio thread | local NVIDIA GPU, HAVE_NVIDIA_AFX |
 
 **TCI controller/worker boundary:** `TciServer` stays with `RadioModel`.
@@ -275,11 +275,12 @@ model event loop. This split isolates Flex DAX audio and established TX chrono;
 it does not claim that every radio/control path survives a stalled GUI.
 
 **Cross-thread signals (auto-queued):**
-- Connection → Main: statusReceived, messageReceived, commandResponse, pingRttMeasured
+- Connection → Main: `lineReceived(line, epoch)` to `FlexStatusIngress`,
+  `commandResponse` to `FlexCommandSession`, `pingRttMeasured` to `FlexLanSession`
 - Main → Connection: writeCommand (via QMetaObject::invokeMethod), connectToRadio, disconnectFromRadio
 - Network → Main: spectrumReady, waterfallRowReady, meterDataReady, daxAudioReady
 - Network → Audio: audioDataReady
-- Audio → Network: txPacketReady (→ sendToRadio)
+- Audio → Network: FlexTxAudio::packetReady → guarded PanadapterStream::sendToRadio
 - Audio → Main: levelChanged, pcMicLevelChanged, nr2/rn2/bnrEnabledChanged
 - Audio → CwDecoder: feedAudio (lock-free ring buffer)
 - Main → Audio: setNr2/Rn2/BnrEnabled (via QMetaObject::invokeMethod)
@@ -299,7 +300,10 @@ The primary PCM playback queue also accepts backend-neutral transport timing
 through `RadioCapabilities::receiveAudioPlayout` and
 `AudioEngine::setReceiveJitterBuffer`. Its prefill is consumed during delivery
 gaps and restored after starvation; it is separate from Receive Sync's reserved
-presentation delay. Networked Icom LAN receive requests 200 ms prefill / 400 ms
+presentation delay. Flex requests up to 90 ms on LAN and SmartLink.
+With no transport cap override the target is limited to the configured
+cap minus one 10 ms drain interval. Networked Icom LAN receive requests
+200 ms prefill / 400 ms
 cap through this shared queue. Decoder taps retain their independent pre-monitor
 timeline.
 
@@ -342,6 +346,9 @@ dirty delivery reduced its paint throughput in profiling. Window pacing can
 still be enabled explicitly through the bridge for comparisons. VFO meter
 updates skip unchanged integer bar widths on both backends, without changing
 the numeric readout or smoother's state. No repaint timer runs while idle.
+While any window is minimized or not exposed, its update request is held and
+delivered once when it is back: presenting to a hidden window can block the GUI
+thread on Linux (#7286). Radio, audio and waterfall data continue meanwhile.
 
 **Key QRhi lesson:** `fract()` must be in the fragment shader, not vertex
 shader. Per-vertex `fract()` when UV spans 0→1 produces identical values

@@ -10,13 +10,17 @@
 #include "gui/RxApplet.h"
 #include "gui/FilterPassbandWidget.h"
 #include "gui/ReceiveCaptureAction.h"
+#include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFontDatabase>
 #include <QImage>
+#include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -87,6 +91,42 @@ QPushButton* button(QWidget& widget, const QString& text)
 class FmFilterControlsTest : public QObject {
     Q_OBJECT
 private slots:
+    // The badge and the tuning bar share the frequency row: one shows at a time.
+    void duplexBadgeReplacesTheTuningBarInCw()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        source->caps.vfoWideRepeaterDuplex =
+            RadioCapabilities::VfoWideRepeaterDuplex{QStringLiteral("test")};
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta delta;
+        delta.mode = QStringLiteral("CW");
+        delta.repeaterOffsetDir = QStringLiteral("up");
+        emit source->sliceChanged(3, delta);
+        QVERIFY(model.slice(3));
+        VfoWidget vfo;
+        vfo.setRadioModel(&model);
+        vfo.setSlice(model.slice(3));
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        TuningIndicatorModel::Reading reading;
+        reading.state = TuningIndicatorModel::State::Centered;
+        bar->setReading(reading);
+        QPushButton* badge = button(vfo, QStringLiteral("DUP+"));
+        QVERIFY(badge && !badge->isHidden());
+        QVERIFY(!bar->isShown());
+        vfo.show();
+        vfo.layout()->activate();
+        const QWidget* readout = vfo.freqLabel()->parentWidget();
+        QVERIFY(vfo.rect().contains(
+            QRect(readout->mapTo(&vfo, QPoint(0, 0)), readout->size())));
+
+        badge->click();
+        QCOMPARE(model.slice(3)->repeaterOffsetDir(), QStringLiteral("simplex"));
+        QVERIFY(badge->isHidden());
+        QVERIFY(bar->isShown());
+    }
+
     void receiveOnlyAntennaControlsUsePublishedPorts()
     {
         RadioModel model;
@@ -371,6 +411,31 @@ private slots:
         QTest::newRow("absent") << 0;
         QTest::newRow("legacy-all-modes") << 1;
         QTest::newRow("line-modes-not-exclusive") << 2;
+    }
+
+    void vfoAutoNotchesAgreeAfterModeChangeAndFullRefresh()
+    {
+        SliceModel slice(0);
+        VfoWidget vfo;
+        vfo.setSlice(&slice);
+        const auto checkNotches = [&](bool shown) {
+            for (const char* name : {"dspANFBtn", "dspANFLBtn", "dspANFTBtn"}) {
+                auto* notch = vfo.findChild<QPushButton*>(QString::fromLatin1(name));
+                QVERIFY2(notch && notch->isHidden() != shown, qPrintable(slice.mode() + " " + name));
+            }
+        };
+        for (const char* mode : {"DAM", "DRM", "DSTR", "FDVU", "RTTY", "RTTYR", "CW", "FM", "NFM", "DFM"}) {
+            setMode(slice, QString::fromLatin1(mode));
+            checkNotches(false);
+            vfo.syncFromSlice();
+            checkNotches(false);
+        }
+        for (const char* mode : {"USB", "LSB", "DSB", "AM", "SAM", "AME"}) {
+            setMode(slice, QString::fromLatin1(mode));
+            checkNotches(true);
+            vfo.syncFromSlice();
+            checkNotches(true);
+        }
     }
 
     void vfoApfFollowsTheControlActionRule()
@@ -765,6 +830,49 @@ private slots:
         QVERIFY(attachedFill->parentWidget()->isHidden());
     }
 
+    void lateRttyPassbandRefreshesToneControlsWithoutAFilterWrite()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta delta;
+        delta.mode = QStringLiteral("RTTY");
+        delta.rttyMark = 1775;
+        delta.rttyShift = 425;
+        emit source->sliceChanged(0, delta);
+        SliceModel* slice = model.slice(0);
+        QVERIFY(slice);
+        VfoWidget vfo;
+        vfo.setRadioModel(&model);
+        vfo.setSlice(slice);
+        QLabel* mark = nullptr;
+        QLabel* shift = nullptr;
+        for (QLabel* label : vfo.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("1775")) { mark = label; }
+            if (label->text() == QStringLiteral("425")) { shift = label; }
+        }
+        QVERIFY(mark && shift && mark->isEnabled() && shift->isEnabled());
+        QSignalSpy changes(slice, &SliceModel::rttyPassbandChanged);
+        QSignalSpy writes(slice, &SliceModel::filterCommandIssued);
+        QSignalSpy filterReports(slice, &SliceModel::filterChanged);
+        source->caps.rxFilterControl.rttyCarrierLowCutHz = 150;
+        emit model.capabilitiesChanged(true, source->caps);
+        emit model.capabilitiesChanged(true, source->caps);
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(!mark->isEnabled() && !shift->isEnabled());
+        QCOMPARE(mark->text(), QStringLiteral("—"));
+        QCOMPARE(shift->text(), QStringLiteral("—"));
+
+        source->caps.rxFilterControl.rttyCarrierLowCutHz.reset();
+        emit model.capabilitiesChanged(true, source->caps);
+        QCOMPARE(changes.size(), 2);
+        QVERIFY(mark->isEnabled() && shift->isEnabled());
+        QCOMPARE(mark->text(), QStringLiteral("1775"));
+        QCOMPARE(shift->text(), QStringLiteral("425"));
+        QVERIFY(writes.isEmpty() && filterReports.isEmpty());
+    }
+
     void rttyFloorFollowsShiftInBothWidgets()
     {
         const QString key = QStringLiteral("FilterPresets_RTTY");
@@ -863,6 +971,14 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    // Text widths must not depend on the host having a font installed.
+    for (const char* face : {"Regular", "Bold"}) {
+        if (QFontDatabase::addApplicationFont(QStringLiteral(
+                AETHER_SOURCE_DIR "/third_party/inter/Inter-%1.ttf").arg(QLatin1String(face))) < 0) {
+            return 1;
+        }
+    }
+    app.setFont(QFont(QStringLiteral("Inter")));
     AppSettings::instance().load();
     FmFilterControlsTest test;
     return QTest::qExec(&test, argc, argv);

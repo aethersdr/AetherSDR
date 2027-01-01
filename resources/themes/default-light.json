@@ -40,7 +40,25 @@
             "spectrum": "{color.gray.950}",
             "app":      "{color.gray.900}"
           },
-          "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8" },
+          "map": { "darkBackground": "#18212b", "darkDetail": "#c8d8e8",
+                   "snr": { "strong": "#2fb344", "good": "#8fcf2a", "fair": "#e8c81a", "weak": "#f08a24", "faint": "#e5484d" },
+                   "forecast": {
+                     "ramp": {
+                       "type": "linear-gradient",
+                       "angle": 90,
+                       "stops": [
+                         { "at": 0.00, "color": "#00dce8fa" },
+                         { "at": 0.05, "color": "#50b4d2fa" },
+                         { "at": 0.17, "color": "#a06eaaf0" },
+                         { "at": 0.33, "color": "#b41e78dc" },
+                         { "at": 0.53, "color": "#c00a968c" },
+                         { "at": 0.73, "color": "#cc2d8c32" },
+                         { "at": 1.00, "color": "#d8d27800" }
+                       ]
+                     },
+                     "route": "#1a2a3a",
+                     "destination": "#d27800"
+                   } },
           "canvas": {
             "background": "#7b7b7c",
             "dots":       "#501a2a3a"
@@ -48,7 +66,7 @@
           "accent":         "{color.blue.500}",
           "accent.bright":  "{color.blue.300}",
           "accent.dim":     "{color.blue.700}",
-          "accent.warning": "{color.amber.500}",
+          "accent.warning": "#8a5200",
           "accent.danger":  "{color.red.500}",
           "accent.offline": "{color.orange.500}",
           "accent.success": "{color.green.500}",
@@ -84,13 +102,133 @@
               "poor": "{color.red.500}",
               "off": "#8aa8c0"
           },
+          "vfoFlag": {
+            "glassTop":      "#d4203656",
+            "glassMid":      "#dc0c1930",
+            "glassBottom":   "#e6040914",
+            "chromeHigh":    "#f4faff",
+            "chromeMid":     "#9db6d2",
+            "chromeLow":     "#3c516d",
+            "chromeHorizon": "#0a1220",
+            "light":         "#2b88ff",
+            "lightHot":      "#cce6ff",
+            "over":          "#ff5463",
+            "tx":            "#ff3a28",
+            "txHot":         "#ffd2b8",
+            "wellTop":       "#01040a",
+            "wellBottom":    "#081428",
+            "digitTop":      "#ffffff",
+            "digitMid":      "#a9d2ff",
+            "digitBottom":   "#d8ecff",
+            "digitGhost":    "#148fc4ff",
+            "ink":           "#d8ecff",
+            "inkDim":        "#a3b8d1",
+            "inkHot":        "#ffffff",
+            "glint":         "#ffffff",
+            "shade":         "#000000",
+            "line":          "#5f9db6d2",
+            "lineDim":       "#289db6d2",
+            "rxAntenna":     "#8cc4ff",
+            "txAntenna":     "#ff8a7a",
+            "txGem":         "#cc1010",
+            "txGemHot":      "#ff2a1c",
+            "tabLine":       "#3d9cff",
+            "tabOnLine":     "#35c46a",
+            "tabOnInk":      "#6fe39a",
+            "keyHover":      "#4696beeb",
+            "keyOff":        "#168cb4e1",
+            "keyGreenEdge":  "#8ff0b4",
+            "keyAmberEdge":  "#ffc850",
+            "keyAmberInk":   "#ffd970",
+            "keyRedEdge":    "#ff9a8a",
+            "key": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#3e96beeb" },
+                { "at": 0.49, "color": "#225a82b4" },
+                { "at": 0.50, "color": "#3c142848" },
+                { "at": 1.00, "color": "#3e3c6eaf" }
+              ]
+            },
+            "keyGreen": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#2f9a58" },
+                { "at": 0.49, "color": "#1b7440" },
+                { "at": 0.50, "color": "#125c30" },
+                { "at": 1.00, "color": "#1f8048" }
+              ]
+            },
+            "keyBlue": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#3f8cf0" },
+                { "at": 0.49, "color": "#1f66cc" },
+                { "at": 0.50, "color": "#1552ac" },
+                { "at": 1.00, "color": "#2470d8" }
+              ]
+            },
+            "keyAmber": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#8a5e10" },
+                { "at": 0.49, "color": "#684400" },
+                { "at": 0.50, "color": "#533500" },
+                { "at": 1.00, "color": "#744c00" }
+              ]
+            },
+            "keyRed": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#a83434" },
+                { "at": 0.49, "color": "#7c1c1c" },
+                { "at": 0.50, "color": "#641212" },
+                { "at": 1.00, "color": "#8a2020" }
+              ]
+            },
+            "pill": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#e6243a5c" },
+                { "at": 0.49, "color": "#e6122038" },
+                { "at": 0.50, "color": "#eb0a1526" },
+                { "at": 1.00, "color": "#eb101f38" }
+              ]
+            }
+          },
           "titlebar": {
             "background":             "#ebf5f5f8",
             "border":                 "#4d506e8c",
+            "gradientTop":            "#eef3f9",
+            "gradientBottom":         "#e3ebf5",
+            "bloomBrand":             "#1c1c7aff",
+            "bloomTab":               "#180b6bc4",
+            "bloomTx":                "#24e04028",
+            "waveCore":               "#ff0b5ed7",
+            "waveHalo":               "#ff1f7cff",
+            "waveTxCore":             "#ffd84a28",
+            "waveTxHalo":             "#ffe04028",
+            "causticEdge":            "#ff1c7aff",
+            "causticEdgePeak":        "#ff0b5ed7",
+            "causticEdgeTx":          "#ffd84028",
+            "causticEdgeTxPeak":      "#ffff8c60",
             "tab": {
               "hover":            "#0f000000",
               "active.background": "#1a0088b0",
-              "active.border":     "#730088b0"
+              "active.border":     "#730088b0",
+              "active.top":        "#241c7aff",
+              "active.bottom":     "#140b5ed7",
+              "active.rimStart":   "#661f7cff",
+              "active.rimMid":     "#591c7aff",
+              "active.rimEnd":     "#550e68d4",
+              "active.innerGlow":  "#2e1f7cff",
+              "active.topGlint":   "#66ffffff"
             },
             "status": {
               "connected": "{color.green.500}",
@@ -104,12 +242,12 @@
               "background": "#ffffff"
             },
             "applet": {
-              "glyph":          "#c8d8e8",
-              "glyph.hover":    "#ffffff",
-              "glyph.disabled": "#5ac8d8e8",
-              "link.direct":    "#4dd87a",
-              "link.relayed":   "#ffb84d",
-              "link.offline":   "#ff8080"
+              "glyph":          "#3c546e",
+              "glyph.hover":    "#0f2436",
+              "glyph.disabled": "#5a3c546e",
+              "link.direct":    "#117a3c",
+              "link.relayed":   "#914d00",
+              "link.offline":   "#b31616"
             },
             "caption": {
               "glyph":       "{color.gray.100}",
@@ -126,8 +264,55 @@
               }
             }
           },
+          "statusbar": {
+            "gradientTop":       "#e6edf6",
+            "gradientBottom":    "#dde6f2",
+            "horizonCore":       "#201c7aff",
+            "horizonOuter":      "#120b5ed7",
+            "horizonTxCore":     "#28e04828",
+            "horizonTxOuter":    "#16d03820",
+            "causticEdge":       "#ff1c7aff",
+            "causticEdgePeak":   "#ff0b5ed7",
+            "causticEdgeTx":     "#ffd84028",
+            "causticEdgeTxPeak": "#ffff8c60"
+          },
+          "appletHeader": {
+            "gradientTop":    "#e6eef8",
+            "gradientMid":    "#dce6f4",
+            "gradientBottom": "#d2dfef",
+            "hoverTop":       "#dde8f6",
+            "hoverMid":       "#d3e0f1",
+            "hoverBottom":    "#c9d8ec",
+            "bloom":          "#101c7aff",
+            "topLineStart":   "#33ffffff",
+            "topLineMid":     "#80ffffff",
+            "topLineEnd":     "#33ffffff",
+            "bottomLine":     "#4d506e8c",
+            "title":          "#162c42",
+            "titleHover":     "#0a1b2c",
+            "grip":           "#524a627a",
+            "gripHover":      "#b8243b52",
+            "icon":           "#993c546e",
+            "iconHover":      "#0f2436",
+            "iconHoverBg":    "#201c7aff",
+            "pinChecked":     "#a86800"
+          },
           "brand": {
             "wordmark": "#0f2436",
+            "wavePrimary":   "#0b3d7a",
+            "waveSecondary": "#1f7cff",
+            "waveGlow":      "#401f7cff",
+            "peakGlow":      "#331f7cff",
+            "sdrGlow":       "#2e1f7cff",
+            "causticGradient": {
+              "type": "linear-gradient",
+              "angle": 100,
+              "stops": [
+                { "at": 0.00, "color": "#0b5ed7" },
+                { "at": 0.55, "color": "#0e82c4" },
+                { "at": 1.00, "color": "#1098a8" }
+              ]
+            },
             "gradient": {
               "type": "linear-gradient",
               "angle": 100,
@@ -211,9 +396,32 @@
             "thresh": "{color.amber.500}",
             "peak":   "{color.gray.50}",
             "gainReduction": "#a06010",
+            "gainReductionText": "#7a4a08",
             "pivot.fill": "#14181c",
             "pivot.rim":  "#3a4250",
             "pivot.glow": "#ff9a40",
+            "multiscale.ink": "#f2f2ee",
+            "multiscale.good": "#35c46a",
+            "multiscale.caution": "#e8d23a",
+            "multiscale.over": "#ff4a3d",
+            "multiscale.needle": "#ff2a20",
+            "multiscale.needlePower": "#ffa62b",
+            "multiscale.needleSwr": "#3fe07f",
+            "multiscale.needleCurrent": "#ff6ad5",
+            "multiscale.needleCompression": "#35c8ff",
+            "multiscale.needleAlc": "#ffffff",
+            "multiscale.needleVoltage": "#a98bff",
+            "multiscale.onLight.ink": "#1c1a17",
+            "multiscale.onLight.good": "#0f5226",
+            "multiscale.onLight.caution": "#6e4600",
+            "multiscale.onLight.over": "#8e1410",
+            "multiscale.onLight.needle": "#16130f",
+            "multiscale.onLight.needlePower": "#7d2e00",
+            "multiscale.onLight.needleSwr": "#0c4d20",
+            "multiscale.onLight.needleCurrent": "#820c60",
+            "multiscale.onLight.needleCompression": "#07426b",
+            "multiscale.onLight.needleAlc": "#16130f",
+            "multiscale.onLight.needleVoltage": "#46209a",
             "bar.fill": "{color.gray.700}",
             "bar.fillGradient": {
               "type": "linear-gradient",
@@ -445,6 +653,9 @@
             "subtle": 1,
             "strong": 2
           }
+        },
+        "style": {
+          "chrome": "2026"
         }
       },
       "scopes": {
@@ -467,6 +678,24 @@
             "color.slider.foreground": "#005f85"
           },
           "scopes": {
+            "aetherTx": {
+              "tokens": {
+                "color.canon.glass.top": "#ffffff",
+                "color.canon.glass.mid": "#f2f6fb",
+                "color.canon.glass.bottom": "#e4ecf4",
+                "color.canon.glass.light": "#2c0098c0",
+                "color.canon.glass.glint": "#ffffff",
+                "color.canon.glass.rim": "#5a7288",
+                "color.canon.keyTop": "#f6f9fc",
+                "color.canon.keyBottom": "#d5e0ea",
+                "color.canon.keyEdge": "#5a7288",
+                "color.canon.key": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#ffffff" }, { "at": 0.49, "color": "#edf2f7" }, { "at": 0.5, "color": "#dde6ee" }, { "at": 1.0, "color": "#edf3f8" }] },
+                "color.canon.keyOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#e6f4fa" }, { "at": 0.49, "color": "#cae5f0" }, { "at": 0.5, "color": "#bbdcea" }, { "at": 1.0, "color": "#d6ecf5" }] },
+                "color.canon.keyOnDark": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#ffffff" }, { "at": 0.49, "color": "#f4f7fa" }, { "at": 0.5, "color": "#eaf0f5" }, { "at": 1.0, "color": "#f4f8fb" }] },
+                "color.canon.tabOn": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#e6f4fa" }, { "at": 0.49, "color": "#cae5f0" }, { "at": 0.5, "color": "#bbdcea" }, { "at": 1.0, "color": "#d6ecf5" }] },
+                "color.canon.keyLit": { "type": "linear-gradient", "angle": 180, "stops": [{ "at": 0.0, "color": "#1f789d" }, { "at": 0.49, "color": "#0a688f" }, { "at": 0.5, "color": "#005a7e" }, { "at": 1.0, "color": "#10709a" }] }
+              }
+            },
             "aetherMap": {
               "tokens": {},
               "scopes": {
@@ -485,6 +714,28 @@
             "propDashboard": {
               "tokens": {
                 "color.accent.warning": "#a85a00"
+              }
+            }
+          }
+        },
+        "spectrum": {
+          "tokens": {},
+          "scopes": {
+            "vfo": {
+              "tokens": {
+                "color.accent.warning": "{color.amber.500}"
+              },
+              "scopes": {
+                "duplexBadge": {
+                  "tokens": {
+                    "color.accent.warning": "#8a5200"
+                  }
+                }
+              }
+            },
+            "tnfPopup": {
+              "tokens": {
+                "color.accent.warning": "{color.amber.500}"
               }
             }
           }

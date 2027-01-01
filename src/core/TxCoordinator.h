@@ -224,9 +224,8 @@ public:
         std::shared_ptr<RequestState> m_state;
     };
 
-    // Immutable provenance for a queued audio block. Continuous microphone
-    // media is explicitly granted for VOX/RX metering; other media must carry
-    // its original admitted operation. Neither kind can acquire or key TX.
+    // Queued audio carries its original operation, continuous microphone
+    // grant, or a radio-confirmed hardware DAX interval. None can key TX.
     class Context {
     public:
         [[nodiscard]] bool permitsDispatch(qint64 monotonicMs) const;
@@ -242,7 +241,8 @@ public:
         Operation m_operation;
         std::shared_ptr<const std::function<bool()>> m_mediaPermit;
         quint64 m_session{0};
-        bool m_continuous{false};
+        enum class Scope { Operation, ContinuousMicrophone, HardwareDax };
+        Scope m_scope{Scope::Operation};
     };
 
     struct ActorPolicy {
@@ -299,6 +299,14 @@ public:
     void setProducerAdmissionObserver(const Producer& producer, std::function<void()> observer);
     void notifyProducerAdmission(const Request& request);
     [[nodiscard]] Context mediaContext(const Producer& producer, const Operation& operation = {}) const;
+    // Only the model observing the physical key edge can grant bridge
+    // audio. Even the bridge cannot obtain an Operation from this context.
+    class HardwareDaxEdge {
+        friend class RadioModel;
+        HardwareDaxEdge() = default;
+    };
+    [[nodiscard]] Context hardwareDaxContext(HardwareDaxEdge, const Actor& actor,
+                                             const Producer& producer, std::function<bool()> live) const;
     [[nodiscard]] bool acceptsRequest(const Request& request) const;
     [[nodiscard]] bool hasForeignIntents(const Operation& operation, const Request* request,
                                          unsigned activities = 0) const;

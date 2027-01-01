@@ -66,6 +66,10 @@ void RadioModel::dispatchDvk(const DvkRequest& request, quint64 requestId)
     }
     TxCoordinator::Command command;
     if (request.operation == DvkRequest::Operation::PlaybackStart) {
+        if (const QString why = micOnlyModeRefusal(); !why.isEmpty()) {
+            refused(why);
+            return;
+        }
         if (!beginLocalTxActivity(TxActivity::VoiceKeyer)) {
             if (model) { refused(tr("Voice playback was not admitted for transmission.")); }
             return;
@@ -97,6 +101,10 @@ void RadioModel::dispatchNavtex(const NavtexRequest& request, quint64 requestId)
         [model, requestId](const TransmitServiceReply& result) {
             if (model) { model->m_navtexModel.handleSendResponse(requestId, result); }
         }, pending);
+    if (const QString why = micOnlyModeRefusal(); !why.isEmpty()) {
+        reply({TransmitServiceReply::Outcome::NotDispatched, 0, why});
+        return;
+    }
     if (!m_backend || !controlSessionCurrent(session) || !request.valid()
         || m_navtexModel.status() != NavtexStatus::Active || m_navtexTxRequest
         || !beginLocalTxActivity(TxActivity::Navtex)) {

@@ -356,6 +356,7 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     if (u == "LSB")  { return CivMode::Lsb; }
     if (u == "USB")  { return CivMode::Usb; }
     if (u == "AM")   { return CivMode::Am; }
+    if (u == "DAM")  { dataModeOut = true; return CivMode::Am; }
     if (u == "CW" || u == "CWU") { return CivMode::Cw; }
     if (u == "CWL" || u == "CWR") { return CivMode::CwR; }
     if (u == "FM" || u == "NFM") return CivMode::Fm;
@@ -363,7 +364,8 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     if (u == "DIGU") { dataModeOut = true; return CivMode::Usb; }
     if (u == "DIGL") { dataModeOut = true; return CivMode::Lsb; }
     if (u == "DFM")  { dataModeOut = true; return CivMode::Fm; }
-    if (u == "RTTY") return CivMode::Rtty;
+    if (u == "RTTY") { return CivMode::Rtty; }
+    if (u == "RTTYR" || u == "RTTY-R") { return CivMode::RttyR; }
 
     return std::nullopt;
 }
@@ -373,13 +375,13 @@ std::string modeToNeutral(CivMode mode, bool dataMode)
     switch (mode) {
     case CivMode::Lsb:  return dataMode ? "DIGL" : "LSB";
     case CivMode::Usb:  return dataMode ? "DIGU" : "USB";
-    case CivMode::Am:   return "AM";
+    case CivMode::Am:   return dataMode ? "DAM" : "AM";
     case CivMode::Cw:   return "CW";
     case CivMode::CwR:  return "CWL";
     case CivMode::Fm:   return dataMode ? "DFM" : "FM";
     case CivMode::Wfm:  return "WFM";
-    case CivMode::Rtty:  return "DIGL";
-    case CivMode::RttyR: return "DIGU";
+    case CivMode::Rtty:  return "RTTY";
+    case CivMode::RttyR: return "RTTYR";
     case CivMode::Dv:   return {};
     }
     return {};
@@ -407,10 +409,12 @@ FilterLadder ladderFor(const std::string& mode)
     if (u == "CW" || u == "CWU" || u == "CWL" || u == "CWR") {
         return {1200, 500, 250};
     }
-    if (u == "RTTY" || u == "RTTYR")
+    if (u == "RTTY" || u == "RTTYR") {
         return {2400, 500, 250};
-    if (u == "AM" || u == "SAM")
+    }
+    if (u == "AM" || u == "SAM" || u == "DAM") {
         return {9000, 6000, 3000};
+    }
     if (u == "FM" || u == "NFM" || u == "DFM")
         return {15000, 10000, 7000};
     if (u == "WFM")
@@ -428,7 +432,7 @@ bool isSingleSideband(const std::string& mode)
 bool isLowerSideband(const std::string& mode)
 {
     const std::string u = upperMode(mode);
-    return u == "LSB" || u == "DIGL" || u == "RTTY" || u == "RTTYR";
+    return u == "LSB" || u == "DIGL" || u == "RTTY";
 }
 
 }
@@ -491,7 +495,7 @@ std::pair<int, int> passbandForModeAndFilter(const std::string& mode, int filter
         return {-width / 2, width / 2};
 
     const int low = (u == "DIGL" || u == "DIGU" || u == "RTTY" || u == "RTTYR")
-                        ? 150 : 300;
+                        ? kDataPassbandLowCutHz : 300;
     const int high = low + width;
     return isLowerSideband(mode) ? std::pair<int, int>{-high, -low}
                                  : std::pair<int, int>{low, high};
@@ -536,8 +540,9 @@ WidthClass widthClassFor(const std::string& mode) noexcept
     const std::string u = upperMode(mode);
     if (u == "FM" || u == "NFM" || u == "DFM" || u == "WFM" || u == "DV" || u == "DSTAR")
         return WidthClass::Fixed;
-    if (u == "AM" || u == "SAM")
+    if (u == "AM" || u == "SAM" || u == "DAM") {
         return WidthClass::Am;
+    }
     if (u == "RTTY" || u == "RTTYR")
         return WidthClass::Rtty;
     return WidthClass::Ssb;
@@ -651,7 +656,7 @@ int passbandCentreHz(const std::string& mode, int widthHz) noexcept
     if (!isSingleSideband(mode))
         return 0;
     const int centre = (u == "RTTY" || u == "RTTYR")
-        ? 150 + std::max(0, widthHz) / 2
+        ? kDataPassbandLowCutHz + std::max(0, widthHz) / 2
         : 1500;
     return isLowerSideband(mode) ? -centre : centre;
 }
@@ -1040,6 +1045,21 @@ std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload)
         return std::nullopt;
     }
     return payload[0] != 0;
+}
+
+std::vector<std::uint8_t> cmdReadDpd(std::uint8_t to)
+{
+    return cmdReadFunction(to, func::kDpd);
+}
+
+std::vector<std::uint8_t> cmdSetDpd(std::uint8_t to, bool on)
+{
+    return cmdSetFunction(to, func::kDpd, on ? 1 : 0);
+}
+
+std::optional<bool> decodeDpd(std::span<const std::uint8_t> payload)
+{
+    return decodeBoolFunction(payload);
 }
 
 std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to)
@@ -1635,6 +1655,70 @@ std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uin
         static_cast<std::uint8_t>(negative ? 0x01 : 0x00),
     };
     return buildFrameSub(to, cmd::kScope, scope::kReference, body);
+}
+
+std::vector<std::uint8_t> cmdReadKeyerMemory(std::uint8_t to, int slot)
+{
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return {};
+    }
+    const std::array<std::uint8_t, 1> body{static_cast<std::uint8_t>(slot)};
+    return buildFrameSub(to, cmd::kSetting, settingSub::kKeyerMemory, body);
+}
+
+std::optional<std::vector<std::uint8_t>> cmdWriteKeyerMemory(
+    std::uint8_t to, int slot, std::string_view ascii)
+{
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return std::nullopt;
+    }
+    while (!ascii.empty() && ascii.back() == ' ') {
+        ascii.remove_suffix(1);
+    }
+    if (ascii.size() > kKeyerMemoryMaxChars) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> body;
+    body.reserve(1 + std::max<std::size_t>(1, ascii.size()));
+    body.push_back(static_cast<std::uint8_t>(slot));
+    if (ascii.empty()) {
+        // CI-V 1A 02 clears a keyer memory slot when written with one or more spaces.
+        body.push_back(static_cast<std::uint8_t>(' '));
+    } else {
+        for (char raw : ascii) {
+            const char upper = (raw >= 'a' && raw <= 'z')
+                ? static_cast<char>(raw - ('a' - 'A')) : raw;
+            if (kKeyerMemoryCharacters.find(raw) == std::string_view::npos) {
+                return std::nullopt;
+            }
+            body.push_back(static_cast<std::uint8_t>(upper));
+        }
+    }
+    return buildFrameSub(to, cmd::kSetting, settingSub::kKeyerMemory, body);
+}
+
+std::optional<KeyerMemoryContent> decodeKeyerMemory(std::span<const std::uint8_t> payload)
+{
+    if (payload.empty() || payload.size() > 1 + kKeyerMemoryMaxChars) {
+        return std::nullopt;
+    }
+    const int slot = static_cast<int>(payload[0]);
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return std::nullopt;
+    }
+    std::string text;
+    text.reserve(payload.size() - 1);
+    for (std::size_t i = 1; i < payload.size(); ++i) {
+        const std::uint8_t byte = payload[i];
+        if (byte < 0x20 || byte > 0x7e) {
+            return std::nullopt;
+        }
+        text.push_back(static_cast<char>(byte));
+    }
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+    return KeyerMemoryContent{slot, std::move(text)};
 }
 
 }

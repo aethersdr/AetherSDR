@@ -82,6 +82,16 @@ MapMarkerBatchItem::~MapMarkerBatchItem()
     }
 }
 
+void MapMarkerBatchItem::setLabelColors(const QColor& labelHalo, const QColor& labelText)
+{
+    if (labelHalo == m_labelHalo && labelText == m_labelText) {
+        return;
+    }
+    m_labelHalo = labelHalo;
+    m_labelText = labelText;
+    setMarkers(m_markers);   // the labels are part of the cached image
+}
+
 void MapMarkerBatchItem::setMarkers(
     const QVector<MapView::Marker>& markers)
 {
@@ -350,13 +360,15 @@ MapMarkerBatchItem::CacheResult MapMarkerBatchItem::renderCache(
             label.point.x() + radiusFor(marker) + kLabelGap,
             label.point.y() - metrics.height() / 2.0,
             metrics.horizontalAdvance(marker.label), metrics.height());
-        cachePainter.setPen(labelHalo);
-        for (const QPointF delta : {QPointF{1, 0}, QPointF{-1, 0},
-                                     QPointF{0, 1}, QPointF{0, -1}}) {
-            cachePainter.drawText(labelRect.translated(delta),
-                                  Qt::TextSingleLine, marker.label);
+        if (labelHalo.isValid()) {
+            cachePainter.setPen(labelHalo);
+            for (const QPointF delta : {QPointF{1, 0}, QPointF{-1, 0},
+                                         QPointF{0, 1}, QPointF{0, -1}}) {
+                cachePainter.drawText(labelRect.translated(delta),
+                                      Qt::TextSingleLine, marker.label);
+            }
         }
-        cachePainter.setPen(labelText);
+        cachePainter.setPen(labelText.isValid() ? labelText : marker.color);
         cachePainter.drawText(labelRect, Qt::TextSingleLine, marker.label);
     }
     cachePainter.end();

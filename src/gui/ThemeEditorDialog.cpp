@@ -189,8 +189,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -842,7 +842,7 @@ void ThemeEditorDialog::onDeleteThemeClicked()
         QStringLiteral("Delete theme"),
         QStringLiteral("Permanently delete \"%1\"?").arg(current),
         QStringLiteral("The theme file at %1 will be removed. "
-                       "The active theme will switch to Default Dark.")
+                       "The active theme will switch to AetherSDR 2027.")
             .arg(userThemesDir() + QDir::separator() + current + QStringLiteral(".json")),
         QStringLiteral("Delete"));
     if (!self || !confirmed) {
@@ -892,9 +892,13 @@ void ThemeEditorDialog::onSaveAsClicked()
         return;
     }
 
-    // Disallow overwriting a built-in (bundled :/themes/*.json) — that
-    // would silently shadow it from the user dir which is confusing.
-    // User-dir themes can be overwritten freely.
+    // Built-in names are reserved. User themes can be overwritten.
+    if (tm.isBuiltInTheme(name)) {
+        showNotice(this, QStringLiteral("Reserved name"),
+            QStringLiteral("\"%1\" is a built-in theme name and can't be used.")
+                .arg(name));
+        return;
+    }
     const QStringList existing = tm.availableThemes();
     if (existing.contains(name)) {
         const bool overwrite = confirmDestructive(this,

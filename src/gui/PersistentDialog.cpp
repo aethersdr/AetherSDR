@@ -1,7 +1,9 @@
 #include "PersistentDialog.h"
 #include "FramelessResizer.h"
 #include "FramelessWindowTitleBar.h"
+#include "GlassGround.h"
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 
 #include <QCloseEvent>
 #include <QMoveEvent>
@@ -19,6 +21,9 @@ PersistentDialog::PersistentDialog(const QString& title,
       m_windowType(toolWindow ? Qt::Tool : Qt::Dialog)
 {
     setWindowTitle(title);
+    theme::setContainer(this, QStringLiteral("dialog"));
+    ThemeManager::instance().applyStyleSheet(
+        this, "AetherSDR--PersistentDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -35,9 +40,13 @@ PersistentDialog::PersistentDialog(const QString& title,
     m_body = new QWidget(this);
     outer->addWidget(m_body, 1);
 
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &PersistentDialog::applyBodyLayoutMargins);
+
     FramelessResizer::install(this);
     setFramelessMode(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
+    new GlassGround(this, m_body, m_titleBar);
 }
 
 void PersistentDialog::setFramelessMode(bool on)
@@ -47,6 +56,7 @@ void PersistentDialog::setFramelessMode(bool on)
     const QRect geom = geometry();
     const bool wasVisible = isVisible();
 
+    GlassGround::prepareWindow(this, on);
     Qt::WindowFlags flags = (windowFlags() & ~Qt::WindowType_Mask) | m_windowType;
     flags.setFlag(Qt::FramelessWindowHint, on);
     setWindowFlags(flags);
@@ -70,8 +80,12 @@ void PersistentDialog::setFramelessMode(bool on)
 void PersistentDialog::applyBodyLayoutMargins()
 {
     if (m_body && m_body->layout()) {
-        m_body->layout()->setContentsMargins(
-            m_framelessOn ? m_framelessBodyMargins : m_framedBodyMargins);
+        QMargins margins = m_framelessOn ? m_framelessBodyMargins : m_framedBodyMargins;
+        if (m_framelessOn && GlassGround::active(this)) {
+            // In line with the glass header's title, clear of the round corners.
+            margins = margins | QMargins(16, 8, 16, 14);
+        }
+        m_body->layout()->setContentsMargins(margins);
     }
 }
 

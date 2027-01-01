@@ -106,7 +106,7 @@ private:
 // Why a block of transmit audio on the DAX path went no further than
 // AudioEngine. Each value is one early return in feedDaxBridgeTxAudio(),
 // feedDaxTxAudio(), feedDaxTxAudioInternal() or sendModemTxAudio(), or the
-// final permit check in emitDaxTxPacket().
+// final permit check before queuing a transport packet.
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
     RadeActive,            // DAX bridge audio while RADE owns transmit audio
@@ -117,7 +117,7 @@ enum class DaxTxFeedDrop {
     RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
     MicVoiceActive,        // radio DAX route: a microphone voice over owns TX
     InputRejected,         // the block was refused as oversized
-    PacketNotPermitted,    // built, then refused at the final stream permit
+    PacketNotPermitted,    // refused at delivery, including a retired writer
     Count
 };
 

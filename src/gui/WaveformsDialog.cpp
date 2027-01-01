@@ -400,8 +400,8 @@ QCheckBox {
 }
 QPushButton,
 QToolButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 7px 14px;
@@ -409,7 +409,7 @@ QToolButton {
 }
 QPushButton:hover,
 QToolButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus,
@@ -431,7 +431,7 @@ QToolButton#DStarAdvancedButton {
 }
 QToolButton#DStarAdvancedButton:hover {
     border-color: {{color.canon.line}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
 }
 QToolButton#ThumbDvDeviceMenu {
     padding: 0;
@@ -851,10 +851,10 @@ QProgressBar {
 }
 QProgressBar::chunk { background: {{color.brand.gradient}}; border-radius: 3px; }
 QPushButton {
-    color: {{color.canon.cyan}}; background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}}; background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 6px 16px; font-weight: bold;
 }
-QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }
+QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }
 QPushButton:focus { border-color: {{color.canon.aqua}}; }
 )";
 
@@ -904,7 +904,7 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     : CanonWindow(tr("Waveforms"), parent)
     , m_radioModel(model)
 {
-    theme::setContainer(this, QStringLiteral("dialog/waveforms"));
+    theme::setContainer(this, QStringLiteral("canon/waveforms"));
     setMinimumSize(900, 660);
     resize(980, 720);
     // A tool window that holds lists: keep it resizable from every edge, as
@@ -2341,16 +2341,12 @@ void WaveformsDialog::onDStarStartStopClicked()
         return;
     }
 
-    if (!saveDStarConfiguration()) {
-        return;
-    }
-
-    DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    if (process.isActive()) {
-        process.stop();
+    if (m_radioModel->dstarModel().serviceActive()) {
+        m_radioModel->stopDigitalVoice();
     } else {
-        if (!process.startForRadio(m_radioModel->radioAddress(), m_radioModel->callsign())
-                && process.lastError().contains(QStringLiteral("MYCALL"))) {
+        if (!saveDStarConfiguration()) { return; }
+        QString reason;
+        if (!m_radioModel->startDigitalVoice(&reason) && reason.contains(QStringLiteral("MYCALL"))) {
             m_dstarAdvancedBtn->setChecked(true);
             m_dstarMyCallEdit->setFocus();
             m_dstarMyCallEdit->selectAll();
@@ -2488,12 +2484,16 @@ void WaveformsDialog::refreshDStarStatus()
 void WaveformsDialog::updateDStarControls()
 {
     const DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    const bool active = process.isActive();
+    const bool active = m_radioModel->dstarModel().serviceActive();
     const bool stopping = process.state() == DigitalVoiceWaveformProcess::State::Stopping;
     m_dstarStartStopBtn->setText(active ? tr("Stop") : tr("Start"));
     m_dstarStartStopBtn->setEnabled(kLocalDigitalVoiceWaveformAvailable
                                     && !stopping
-                                    && (active || m_radioModel->isConnected()));
+                                    && (active || m_radioModel->canStartDigitalVoice()));
+    const QString startBlocked = m_dstarStartStopBtn->isEnabled() ? QString()
+        : tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    m_dstarStartStopBtn->setToolTip(startBlocked);
+    m_dstarStartStopBtn->setAccessibleDescription(startBlocked);
     m_dstarExecutableEdit->setEnabled(true);
     m_dstarExecutableEdit->setReadOnly(active || stopping);
     m_dstarBrowseBtn->setEnabled(!active && !stopping);

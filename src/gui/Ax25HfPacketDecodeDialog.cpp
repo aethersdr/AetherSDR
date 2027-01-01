@@ -222,15 +222,15 @@ QCheckBox {
     spacing: 9px;
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 7px;
     padding: 10px 18px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
@@ -252,12 +252,12 @@ QPushButton#TabButton {
 }
 QPushButton#TabButton:hover {
     color: {{color.canon.ink}};
-    background: {{color.canon.control}};
+    background: {{color.canon.key|color.canon.control}};
 }
 QPushButton#TabButton:checked {
-    color: {{color.canon.aqua}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
     border-color: {{color.canon.cyan}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.keyOn|color.canon.nested}};
 }
 QPushButton#TabButton:disabled {
     color: {{color.canon.muted}};
@@ -363,8 +363,8 @@ QLabel#TerminalFooterHint {
     font-size: 11px;
 }
 QPushButton#TerminalPill {
-    color: {{color.canon.muted}};
-    background: {{color.canon.nested}};
+    color: {{color.canon.keyInk|color.canon.muted}};
+    background: {{color.canon.key|color.canon.nested}};
     border: 1px solid {{color.canon.line}};
     border-radius: 5px;
     padding: 2px 8px;
@@ -377,13 +377,13 @@ QPushButton#TerminalPill:hover {
     border-color: {{color.canon.lineHi}};
 }
 QPushButton#TerminalPill:checked {
-    color: {{color.canon.aqua}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
+    background: {{color.canon.keyOn|color.canon.control}};
     border-color: {{color.canon.cyan}};
 }
 QPushButton#TerminalHelpPill {
-    color: {{color.canon.muted}};
-    background: {{color.canon.nested}};
+    color: {{color.canon.keyInk|color.canon.muted}};
+    background: {{color.canon.key|color.canon.nested}};
     border: 1px solid {{color.canon.line}};
     border-radius: 11px;
     padding: 0px;

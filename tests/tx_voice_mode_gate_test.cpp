@@ -4,6 +4,7 @@
 
 #include "core/TxVoiceModeGate.h"
 #include "core/backends/hl2/Hl2ModeVocabulary.h"
+#include "models/ModeVocabulary.h"
 
 #include <QMap>
 
@@ -86,9 +87,32 @@ int main()
             check(!txVoiceStagesAllowed(mode, s, true, known, rxOnlyTxa),
                   "unknown \"" + mode + "\" refused, source " + QString::number(int(s)));
     }
+    // An analog voice mode classed as DAX TX mutes the mic: carrier only.
+    for (const QString& mode : known) {
+        if (isAnalogVoiceMode(mode)) {
+            check(!isDaxTxMode(mode), mode + " transmits from the mic, not DAX");
+        }
+    }
+    for (const char* mode : {"DIGU", "DIGL", "RTTY", "DFM", "NT"}) {
+        check(isDaxTxMode(QString::fromLatin1(mode)), QString(mode) + " transmits from DAX");
+    }
+
     // A source added without a decision here is refused, not assumed voice.
     check(!txVoiceStagesAllowed("USB", static_cast<TxAudioSource>(99), true, known, rxOnlyTxa),
           "an unknown source is refused");
+
+    // AetherTX's AetherVoice stage: voice modes of every radio, nothing else.
+    for (const QString& mode : {QString("USB"), QString("LSB"), QString("DSB"), QString("AM"),
+                                QString("AME"), QString("FM"), QString("NFM"), QString("usb"),
+                                QString()}) {
+        check(txAetherVoiceAllowed(mode, rxOnlyTxa), "AetherVoice runs in \"" + mode + "\"");
+    }
+    for (const QString& mode : {QString("DIGU"), QString("DIGL"), QString("RTTY"), QString("CW"),
+                                QString("CWL"), QString("DFM"), QString("FDVU"), QString("FDVL"),
+                                QString("DSTR"), QString("RADE"), QString("digu"),
+                                QString("SAM")}) {  // SAM: receive-only here
+        check(!txAetherVoiceAllowed(mode, rxOnlyTxa), "AetherVoice stands by in " + mode);
+    }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

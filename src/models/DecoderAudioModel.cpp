@@ -30,7 +30,8 @@ struct DecoderAudioModel::Impl {
     };
     DecoderAudioModel* owner;
     QPointer<RadioModel> radio;
-    QPointer<SliceModel> slice;
+    QPointer<SliceModel> selected;
+    QPointer<SliceModel> slice; // the bound one: selected, or null while the radio does not hold it
     Consumer consumer;
     bool enabled = false;
     RouteStatus routeStatus = RouteStatus::Inactive;
@@ -51,6 +52,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Ax25: return "AX.25";
         case Consumer::NativeAsr: return "ASR";
         case Consumer::TuningIndicator: return "Tuning indicator";
+        case Consumer::Ft8: return "FT8";
         }
         return "Decoder";
     }
@@ -81,13 +83,14 @@ struct DecoderAudioModel::Impl {
         }
     }
 
-    PanadapterStream::DaxConsumer daxConsumer() const
+    DaxConsumer daxConsumer() const
     {
         switch (consumer) {
-        case Consumer::Cw: return PanadapterStream::DaxConsumer::CwDecoder;
-        case Consumer::Rtty: return PanadapterStream::DaxConsumer::RttyDecoder;
-        case Consumer::Ax25: return PanadapterStream::DaxConsumer::Ax25Decoder;
-        case Consumer::TuningIndicator: return PanadapterStream::DaxConsumer::TuningIndicator;
+        case Consumer::Cw: return DaxConsumer::CwDecoder;
+        case Consumer::Rtty: return DaxConsumer::RttyDecoder;
+        case Consumer::Ax25: return DaxConsumer::Ax25Decoder;
+        case Consumer::TuningIndicator: return DaxConsumer::TuningIndicator;
+        case Consumer::Ft8: return DaxConsumer::Ft8Decoder;
         case Consumer::NativeAsr: break; // Native-only consumers never acquire DAX.
         }
         Q_UNREACHABLE();
@@ -107,7 +110,7 @@ struct DecoderAudioModel::Impl {
     void releaseHold(int channel)
     {
         if (std::exchange(heldChannels[static_cast<std::size_t>(channel - 1)], false) && radio) {
-            radio->releaseDaxChannel(channel, daxConsumer());
+            radio->releaseDaxChannel(channel, daxConsumer(), owner);
         }
     }
 
@@ -238,7 +241,7 @@ struct DecoderAudioModel::Impl {
             // a nested rebind or destructor owns both channels and can release
             // either. Acquire first, then retire old holds below.
             heldChannels[static_cast<std::size_t>(wantedHold - 1)] = true;
-            acquired = radio->acquireDaxChannel(wantedHold, daxConsumer());
+            acquired = radio->acquireDaxChannel(wantedHold, daxConsumer(), owner);
             if (!guard || revision != bindingRevision) {
                 return;
             }
@@ -284,14 +287,13 @@ struct DecoderAudioModel::Impl {
                 }, Qt::DirectConnection);
         } else if (dax) {
             adapter.selectRoute(DecoderPcmAdapter::RouteLane::Dax, channel);
-            if (auto* stream = radio->panStream()) {
-                audioConnection = QObject::connect(stream, &PanadapterStream::daxPcmReady,
-                    owner, [box, channel](int incomingChannel, const PcmFrame& frame) {
-                        if (incomingChannel == channel
-                            && frame.stream().purpose == PcmPurpose::Auxiliary) {
+            if (auto* source = radio->daxReceive()) {
+                audioConnection = source->bindPcmQueue(owner,
+                    [box, channel](int incomingChannel, const PcmFrame& frame) {
+                        if (incomingChannel == channel && frame.stream().purpose == PcmPurpose::Auxiliary) {
                             enqueue(box, frame);
                         }
-                    }, Qt::DirectConnection);
+                    });
             }
         } else {
             const int id = slice->sliceId();
@@ -316,15 +318,23 @@ DecoderAudioModel::DecoderAudioModel(RadioModel& radio, Consumer consumer, QObje
     m_impl->consumer = consumer;
     connect(&radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {
-            setSlice(nullptr);
+            bindSlice(nullptr);
         } else {
             m_impl->rebind();
+        }
+    });
+    // A reconnect gives the selected slice its slot back without sliceAdded.
+    // Its reported values, the DAX channel included, are all applied by then.
+    connect(&radio, &RadioModel::slotOccupancyChanged, this, [this](int id) {
+        SliceModel* const slice = m_impl->selected;
+        if (slice && slice->sliceId() == id) {
+            setSlice(slice);
         }
     });
     connect(&radio, &RadioModel::backendRebuilt, this, [this] { setSlice(nullptr); });
     connect(&radio, &RadioModel::sliceRemoved, this, [this](int id) {
         m_impl->adapter.retireRoute(DecoderPcmAdapter::RouteLane::NativeSlice, id);
-        if (m_impl->slice && m_impl->slice->sliceId() == id) {
+        if (m_impl->selected && m_impl->selected->sliceId() == id) {
             setSlice(nullptr);
         }
     });
@@ -337,6 +347,17 @@ DecoderAudioModel::~DecoderAudioModel()
 }
 
 void DecoderAudioModel::setSlice(SliceModel* slice)
+{
+    m_impl->selected = slice;
+    // Only remembered until the radio reports the slice: one bound while
+    // disconnected, or before a reconnect gives it its slot back, would count
+    // as already bound then, and its route would never be set up.
+    const bool live = slice && m_impl->radio && m_impl->radio->isConnected()
+        && m_impl->radio->slice(slice->sliceId()) == slice;
+    bindSlice(live ? slice : nullptr);
+}
+
+void DecoderAudioModel::bindSlice(SliceModel* slice)
 {
     Impl& d = *m_impl;
     if (d.slice == slice) {

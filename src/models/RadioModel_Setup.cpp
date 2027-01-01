@@ -20,7 +20,7 @@ bool RadioModel::controlSessionCurrent(const RadioControlSession& session) const
 }
 
 RadioSetupCompletion RadioModel::fencedSetupCompletion(
-    QObject* context, const RadioSetupCompletion& completion, bool requiresLiveSession)
+    QObject* context, const RadioSetupCompletion& completion, bool requiresLiveSession, int timeoutMs)
 {
     if (!completion) { return {}; }
     const QPointer<RadioModel> model(this);
@@ -50,7 +50,7 @@ RadioSetupCompletion RadioModel::fencedSetupCompletion(
                        QStringLiteral("the original radio session ended")});
             }
         });
-    QTimer::singleShot(30000, this, [reply] {
+    QTimer::singleShot(timeoutMs, this, [reply] {
         reply({RadioSetupReply::Kind::Failed, -1, QStringLiteral("no radio response")});
     });
     return reply;
@@ -83,7 +83,8 @@ QString setupOperationLabel(const RadioSetupRequest& request)
     case Field::CalibrationFrequencyMhz: case Field::FrequencyCorrectionPpb:
     case Field::ReferenceSource: case Field::MuteLocalWhenRemote:
     case Field::BinauralReceive: case Field::SharpnessLevel: case Field::SharpnessAuto:
-    case Field::LowLatencyDigital: case Field::StartFrequencyCalibration: case Field::Count:
+    case Field::LowLatencyDigital: case Field::StartFrequencyCalibration:
+    case Field::RcaTxReqPolarity: case Field::AccTxReqPolarity: case Field::Count:
         return QStringLiteral("radio setup");
     }
     return QStringLiteral("radio setup");
@@ -190,6 +191,22 @@ ReceiveDispatch RadioModel::requestRadioSetup(const RadioSetupRequest& request,
                     value = std::get<SharpnessLevel>(request.value).level;
                 }
                 emit alive->infoChanged();
+            }
+            if (notify) { notify(result); }
+        });
+    }
+    if (request.field == Field::RcaTxReqPolarity || request.field == Field::AccTxReqPolarity) {
+        const bool accessory = request.field == Field::AccTxReqPolarity;
+        const bool activeHigh = std::get<bool>(request.value);
+        const quint64 status = m_transmitModel.txReqPolarityRevision();
+        const RadioSetupCompletion notify = reply;
+        // A FLEX-8600 on 4.3.19 echoes this write to its sender before the
+        // reply. Apply an accepted request where no status has arrived, for
+        // firmware that doesn't (#6913 is one such setting).
+        reply = fencedSetupCompletion(this, [alive, accessory, activeHigh, status, notify](const RadioSetupReply& result) {
+            if (alive && result.kind == RadioSetupReply::Kind::Accepted
+                && alive->m_transmitModel.txReqPolarityRevision() == status) {
+                alive->m_transmitModel.acceptTxReqPolarity(accessory, activeHigh);
             }
             if (notify) { notify(result); }
         });

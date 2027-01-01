@@ -44,11 +44,17 @@ void FramelessMessageBox::setFramelessMode(bool on)
 
 void FramelessMessageBox::applyTitleBarMargins()
 {
-    const int titleHeight = m_frameless ? m_titleBar->sizeHint().height() : 0;
+    const int titleHeight = m_frameless ? m_titleBar->height() : 0;
     layout()->setContentsMargins(m_originalMargins.left(),
                                  m_originalMargins.top() + titleHeight,
                                  m_originalMargins.right(),
                                  m_originalMargins.bottom());
+}
+
+void FramelessMessageBox::refreshTitleBar()
+{
+    applyTitleBarMargins();
+    positionTitleBar();
 }
 
 void FramelessMessageBox::resizeEvent(QResizeEvent* event)
@@ -73,7 +79,7 @@ void FramelessMessageBox::showEvent(QShowEvent* event)
 void FramelessMessageBox::positionTitleBar()
 {
     if (m_titleBar) {
-        m_titleBar->setGeometry(0, 0, width(), m_titleBar->sizeHint().height());
+        m_titleBar->setGeometry(0, 0, width(), m_titleBar->height());
         m_titleBar->raise();
     }
 }

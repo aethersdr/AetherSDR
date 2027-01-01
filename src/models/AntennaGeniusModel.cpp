@@ -118,6 +118,12 @@ AntennaGeniusModel::AntennaGeniusModel(QObject* parent)
     m_authTimer->setInterval(5000);
     connect(m_authTimer, &QTimer::timeout, this, &AntennaGeniusModel::onAuthTimeout);
 
+    m_greetingTimer = new QTimer(this);
+    m_greetingTimer->setObjectName(QStringLiteral("agGreetingTimer"));
+    m_greetingTimer->setSingleShot(true);
+    m_greetingTimer->setInterval(5000);
+    connect(m_greetingTimer, &QTimer::timeout, this, &AntennaGeniusModel::onGreetingTimeout);
+
     // Watchdog for `info get`: falls back to runInitSequence() if the device
     // accepts the TCP connection and sends a prologue but never responds to
     // info get (no body, no terminator). 5 seconds is generous for the real
@@ -497,6 +503,8 @@ void AntennaGeniusModel::beginAttempt()
     }
     ++m_authAttempt;
     m_authTimer->stop();
+    m_greetingTimer->stop();
+    m_sawNonGreetingLine = false;
     m_authPending = false;
     m_waitingForAuthCode = false;
     m_authCloseReported = false;
@@ -523,6 +531,23 @@ void AntennaGeniusModel::beginAttempt()
 void AntennaGeniusModel::onAuthTimeout()
 {
     failAuthentication("Authentication timed out", recordAuthFailure() >= 3);
+}
+
+void AntennaGeniusModel::onGreetingTimeout()
+{
+    // TCP succeeded, so this is neither a socket error nor an initialization
+    // failure: whatever answered never identified itself as an Antenna Genius.
+    // Not an authentication strike, so automatic reconnect stays available.
+    const QString reason = m_sawNonGreetingLine || !m_lineBuffer.isEmpty()
+        ? QStringLiteral("Reply was not an Antenna Genius greeting")
+        : QStringLiteral("No greeting from the Antenna Genius");
+    qCWarning(lcTuner) << "AntennaGenius:" << reason;
+    // Close before reporting: listeners read isConnecting() from the error
+    // signal and would otherwise keep showing "Connecting…".
+    if (m_tcpSocket) {
+        m_tcpSocket->abort();
+    }
+    failAuthentication(reason, false);
 }
 
 void AntennaGeniusModel::connectToAddress(const QHostAddress& ip, quint16 port)
@@ -562,6 +587,7 @@ void AntennaGeniusModel::disconnectFromDevice()
     m_operatorDisconnected = true;
     m_deliberateDisconnect = true;
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     const bool discardedCode = m_userAuthCode;
@@ -611,7 +637,9 @@ void AntennaGeniusModel::disconnectFromDevice()
 
 void AntennaGeniusModel::onTcpConnected()
 {
-    m_device.ip = m_tcpSocket->peerAddress();
+    if (m_tcpSocket) { // Absent under the injected test transport.
+        m_device.ip = m_tcpSocket->peerAddress();
+    }
     qCDebug(lcTuner) << "AntennaGenius: TCP connected to" << m_device.ip.toString();
 
     // Arduino WiFiServer::available() only returns a client once it has sent data.
@@ -625,6 +653,7 @@ void AntennaGeniusModel::onTcpConnected()
     }
 
     // Wait for prologue line ("V<version> AG") before sending commands.
+    m_greetingTimer->start();
 }
 
 void AntennaGeniusModel::onTcpDisconnected()
@@ -632,6 +661,7 @@ void AntennaGeniusModel::onTcpDisconnected()
     qCDebug(lcTuner) << "AntennaGenius: TCP disconnected";
     const bool rejectedDuringAuth = m_authPending;
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     m_portInitWatchdog->stop();
@@ -717,6 +747,7 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
         if (!m_gotPrologue) {
             if (line.startsWith('V') && line.contains("AG")) {
                 m_gotPrologue = true;
+                m_greetingTimer->stop();
                 // Extract version from "V4.0.22 AG"
                 auto parts = line.split(' ');
                 if (!parts.isEmpty())
@@ -746,6 +777,8 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
                     }
                     completePrologue();
                 }
+            } else {
+                m_sawNonGreetingLine = true;
             }
             continue;
         }
@@ -880,6 +913,7 @@ void AntennaGeniusModel::sendAuthentication()
 void AntennaGeniusModel::failAuthentication(const QString& reason, bool blockReconnect)
 {
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     if (blockReconnect && !m_attemptEndpoint.isEmpty()
@@ -1522,17 +1556,16 @@ bool AntennaGeniusModel::antennaInUseByOtherPort(int portId, int antennaId) cons
         || requested.rxAntenna == antennaId || requested.txAntenna == antennaId;
 }
 
-bool AntennaGeniusModel::refuseSelectionWhileTransmitting(int portId)
+bool AntennaGeniusModel::refuseSelectionWhileTransmitting(int portId, const QString& message)
 {
     if (!m_connected || (portId != 1 && portId != 2))
         return false;
     const auto& port = portId == 1 ? m_portA : m_portB;
     if (!port.transmitting)
         return false;
-    const QString message = tr("Antenna can't change while transmitting.");
-    qCWarning(lcTuner) << "AntennaGenius: antenna selection refused while port"
+    qCWarning(lcTuner) << "AntennaGenius: change refused while port"
                        << portId << "is transmitting";
-    emit antennaSelectionRefused(message);
+    emit antennaSelectionRefused(message.isEmpty() ? tr("Antenna can't change while transmitting.") : message);
     return true;
 }
 
@@ -1617,6 +1650,59 @@ void AntennaGeniusModel::setAutoMode(int portId, bool on)
     // The device refuses auto=1 without source=AUTO.
     const QString cmd = QStringLiteral("port set %1 %2")
         .arg(portId).arg(on ? QStringLiteral("auto=1 source=AUTO") : QStringLiteral("auto=0"));
+    qCDebug(lcTuner) << "AntennaGenius:" << cmd;
+    sendCommand(cmd);
+}
+
+bool AntennaGeniusModel::portStatusKnown(int portId) const
+{
+    return !m_initialStatusRequired || (portId == 1 ? m_initialPortAReady : m_initialPortBReady);
+}
+
+bool AntennaGeniusModel::refuseSteering(int portId, const QString& whileTransmitting)
+{
+    if (!m_connected || (portId != 1 && portId != 2)) {
+        return true;
+    }
+    // Until the device has reported the port, it could be transmitting.
+    if (!portStatusKnown(portId)) {
+        emit antennaSelectionRefused(tr("Port status not received yet. Try again in a moment."));
+        return true;
+    }
+    return refuseSelectionWhileTransmitting(portId, whileTransmitting);
+}
+
+void AntennaGeniusModel::setBandSource(int portId, const QString& source)
+{
+    if (refuseSteering(portId, tr("Band source can't change while transmitting."))) {
+        return;
+    }
+    if (source == QLatin1String("AUTO")) {
+        setAutoMode(portId, true);
+        return;
+    }
+    if (source == QLatin1String("MANUAL")) {
+        // Keep the band shown, which can be the radio's; None stays None. A
+        // radio band that Port B reports is Port B's: storing it for Port A too
+        // would put both ports on one band, and the device inhibits one.
+        const AgPortStatus& port = portId == 1 ? m_portA : m_portB;
+        const bool manual = !port.autoMode && port.source == QLatin1String("MANUAL");
+        const int band = effectiveBand(portId);
+        const bool otherPorts = port.band <= 0 && band == m_portB.band;
+        setManualBand(portId, manual || otherPorts ? port.band : band);
+        return;
+    }
+    const QString cmd = QStringLiteral("port set %1 auto=0 source=%2").arg(portId).arg(source);
+    qCDebug(lcTuner) << "AntennaGenius:" << cmd;
+    sendCommand(cmd);
+}
+
+void AntennaGeniusModel::setManualBand(int portId, int bandId)
+{
+    if (refuseSteering(portId, tr("Band can't change while transmitting."))) {
+        return;
+    }
+    const QString cmd = QStringLiteral("port set %1 auto=0 source=MANUAL band=%2").arg(portId).arg(bandId);
     qCDebug(lcTuner) << "AntennaGenius:" << cmd;
     sendCommand(cmd);
 }

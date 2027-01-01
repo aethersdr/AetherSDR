@@ -242,7 +242,7 @@ KNOWN_VENDOR_INCLUDE_BASELINE = {
     "src/gui/MainWindow_Wiring.cpp": ["KiwiSdrManager", "KiwiSdrProtocol"],
     "src/gui/MemoryDialog.cpp": ["MemoryCsvCompat"],
     "src/gui/ProfileImportExportDialog.h": ["ProfileTransfer"],
-    "src/gui/RadioSetupDialog.cpp": ["Hl2Discovery", "KiwiSdrManager", "PanadapterStream"],
+    "src/gui/RadioSetupDialog.cpp": ["Hl2Discovery", "KiwiSdrManager"],
     "src/gui/RxApplet.cpp": ["KiwiSdrManager", "KiwiSdrProtocol"],
     "src/gui/SMeterWidget.h": ["KiwiSdrProtocol"],
     "src/gui/SpectrumOverlayMenu.cpp": ["KiwiSdrManager"],
@@ -250,10 +250,9 @@ KNOWN_VENDOR_INCLUDE_BASELINE = {
     "src/gui/VfoWidget.cpp": ["KiwiSdrManager", "KiwiSdrProtocol"],
     "src/gui/VfoWidget.h": ["KiwiSdrProtocol"],
     "src/gui/WaveformsDialog.cpp": ["FlexWaveformModel", "WaveformInstaller"],
-    "src/models/RadioModel.cpp": ["CommandParser", "Hl2Backend", "RadioStatusOwnership", "SimBackend", "StreamStatus"],
-    "src/models/RadioModel.h": ["CommandParser", "DaxIqModel", "DaxTxPolicy", "FlexWaveformModel", "PanadapterStream", "RadioStatusOwnership"],
+    "src/models/RadioModel.cpp": ["Hl2Backend", "RadioStatusOwnership", "SimBackend", "StreamStatus"],
+    "src/models/RadioModel.h": ["DaxIqModel", "DaxTxPolicy", "FlexWaveformModel", "PanadapterStream", "RadioStatusOwnership"],
     "src/models/SliceModel.cpp": ["KiwiSdrProtocol"],
-    "src/models/TransmitInhibitPolicy.h": ["CommandParser"],
 }
 # Per-directory vacuity floor for the above-seam scan (EB3's analog of EB0):
 # if src/gui/ — the bulk of the baseline — is ever renamed/relocated, its files

@@ -18,7 +18,7 @@ class SliceModel;
 class DecoderAudioModel final : public QObject {
     Q_OBJECT
 public:
-    enum class Consumer { Cw, Rtty, Ax25, NativeAsr, TuningIndicator };
+    enum class Consumer { Cw, Rtty, Ax25, NativeAsr, TuningIndicator, Ft8 };
     // Bound means an input subscription exists, not that PCM has arrived.
     // SharedRxAudio is bound too: a DAX-capable radio with no channel assigned
     // to the selected slice decodes the radio's shared receive stream instead,
@@ -27,6 +27,8 @@ public:
     DecoderAudioModel(RadioModel& radio, Consumer consumer, QObject* parent = nullptr);
     ~DecoderAudioModel() override;
 
+    // The selection outlives a disconnect: a reconnect that brings the same
+    // slice object back binds it again without another call.
     void setSlice(SliceModel* slice);
     void setEnabled(bool enabled);
     RouteStatus routeStatus() const;
@@ -42,6 +44,8 @@ signals:
     void routeStatusChanged();
 
 private:
+    void bindSlice(SliceModel* slice);
+
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

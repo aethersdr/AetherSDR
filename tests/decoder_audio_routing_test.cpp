@@ -232,6 +232,16 @@ void daxHoldsAndAbsentRoute(QCoreApplication& app)
     check(stream.daxChannelHeldBy(8, Consumer::TuningIndicator)
           && stream.daxChannelSnapshot().front().holders.contains(QStringLiteral("tuning-indicator")),
           "the tuning indicator holds bit 7 and is named in the snapshot");
+    // The ninth consumer: an 8-bit mask would drop its hold.
+    stream.acquireDaxChannel(8, Consumer::Ft8Decoder);
+    check(stream.daxChannelHeldBy(8, Consumer::Ft8Decoder)
+          && stream.daxChannelSnapshot().front().holders.contains(QStringLiteral("ft8-decoder")),
+          "the FT8 decoder holds bit 8 and is named in the snapshot");
+    stream.releaseDaxChannel(8, Consumer::Ft8Decoder);
+    check(!stream.daxChannelHeldBy(8, Consumer::Ft8Decoder)
+          && stream.daxChannelHeldBy(8, Consumer::TuningIndicator)
+          && stream.daxChannelHeldBy(8, Consumer::Clock),
+          "FT8 release leaves the other holders");
     stream.releaseDaxChannel(8, Consumer::TuningIndicator);
     stream.acquireDaxChannel(5, Consumer::Tci);
     stream.acquireDaxChannel(8, Consumer::Tci);
@@ -272,7 +282,8 @@ void daxAvailabilityStatus(QCoreApplication& app)
     for (const auto& [consumer, holder] :
          {std::pair{DecoderAudioModel::Consumer::Cw, Holder::CwDecoder},
           std::pair{DecoderAudioModel::Consumer::Rtty, Holder::RttyDecoder},
-          std::pair{DecoderAudioModel::Consumer::TuningIndicator, Holder::TuningIndicator}}) {
+          std::pair{DecoderAudioModel::Consumer::TuningIndicator, Holder::TuningIndicator},
+          std::pair{DecoderAudioModel::Consumer::Ft8, Holder::Ft8Decoder}}) {
         Fixture fixture(true);
         PanadapterStream* stream = fixture.source->stream.get();
         DecoderAudioModel route(fixture.radio, consumer);
@@ -571,6 +582,25 @@ int main(int argc, char** argv)
     emit radio.connectionStateChanged(false);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
     check(delivered == 4, "disconnect withdraws pending receiver delivery");
+    // CONSTRUCTED: a reconnect without a second setSlice() call. The old
+    // session's stream ends with it; the new one starts its own.
+    const auto reconnect = [&] {
+        replacement.invalidate();
+        source->connectRadio({});
+        radio.stageSessionModelsForReconnectForTest();
+        emit radio.connectionStateChanged(true);
+        check(addSlice(radio, *source, 7) == b, "a reconnect brings the same slice object back");
+        replacement.start(PcmPurpose::Slice, 7);
+        emit source->sliceAudioFrameReady(7, *replacement.produce({0.6f, 0.6f}));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    };
+    reconnect();
+    check(delivered == 5, "the reclaimed slice feeds the decoder without being selected again");
+    source->disconnectRadio();
+    emit radio.connectionStateChanged(false);
+    route.setSlice(b);
+    reconnect();
+    check(delivered == 6, "a slice selected again while disconnected feeds the decoder after the reconnect");
 
     nestedRebind(app);
     deletionDuringNotifications(app, QStringLiteral("delete-on-rebind"));

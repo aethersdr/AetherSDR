@@ -239,9 +239,10 @@ contributors.
   page edits go in `docs/user/docs/`.
 - **Follow the Docs Style Guide** (`docs/user/docs/docs-style-guide.md`): fixed
   section order; where support varies by radio, the `status` / `applies_to`
-  front matter and the `:::info[Status]` callout, kept in step; *Known issues*
-  citing open GitHub issues; *Troubleshooting* as symptom → fix. State current
-  behaviour, never history. Use exact UI labels and menu paths from the source.
+  front matter and the `:::info[Status]` callout, kept in step; do not add
+  *Known issues* sections or track GitHub issues in docs (open issues live in
+  GitHub Issues); *Troubleshooting* as symptom → fix. State current behaviour,
+  never history. Use exact UI labels and menu paths from the source.
 - **New page?** Add it to `docs/user/sidebars.js`; link pages with relative
   `./slug.md` links.
 - **Generated pages** (`docs/user/docs/generated/`: shortcuts, MIDI and
@@ -394,9 +395,17 @@ Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
 `macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
 never gave it a runner (cancelled with no steps); any other result fails it.
 `macos-runner-retry.yml` re-runs starved jobs, at most twice per run. For `main`
-and PRs by people with write access, a starved job may also run on a backup Mac
-(`macos-backup.yml`); its `macOS backup` status is informational. Signed
-commits required, CODEOWNERS review required, conversations must be resolved,
+and PRs by people with write access, the maintainers' Macs can start building
+without waiting for a runner shortage (`macos-backup.yml`). On PRs, `check-macos`
+checks the `macOS backup` status once at startup. If it verifies a successful
+backup run, it exits early with success. Otherwise it runs the full build and
+tests. If the backup run passes while `check-macos` still waits for a hosted Mac
+and the PR's other CI jobs are done, the maintainers' controller cancels the run
+and `macos-runner` runs again: it sends `check-macos` to Linux, where it accepts
+the verified pass and succeeds in seconds. If GitHub never assigns a runner,
+`macos-gate` can pass even when the backup build failed.
+
+Signed commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
 `find_package(...)` needs its `-dev` package in `.github/docker/Dockerfile`.

@@ -91,6 +91,24 @@ LogManager::LogManager()
         {"aether.vita49",     "VITA-49",      "UDP packet routing: FFT, waterfall, meters, DAX"},
         {"aether.dsp",        "DSP",          "NR2, RN2, CW decoder processing"},
         {"aether.rade",       "RADE",         "FreeDV Radio Autoencoder digital voice"},
+        // RADE V2 (RAD2) — five categories, all event-level rather than
+        // per-packet, so none needs the separate high-rate treatment that
+        // "aether.hl2.tx" below does.
+        //
+        // These were declared and then invisible: applyFilterRules() emits a
+        // blanket "aether.*.debug=false", which matches them, and API rules set
+        // via setFilterRules() outrank QT_LOGGING_RULES — so the environment
+        // variable could not reach them either. An OTA session on 2026-07-29
+        // produced ZERO lines from aether.radev2.codec for exactly this reason,
+        // and the absence read as "the callsign was never set" rather than as
+        // "the category was filtered". Registering them is what makes the
+        // toggle exist at all; a category not in this list has no way to be
+        // turned on.
+        {"aether.flex.waveform", "Flex waveform",  "Waveform registration and control plane: waveform create/set/remove and the stream ids"},
+        {"aether.radev2.codec", "RADE V2 codec",   "Codec core: start-up geometry and end-of-over tail sizing"},
+        {"aether.radev2.text",  "RADE V2 text",    "Callsign channel: each text decoded, repeats included, and each text queued to send"},
+        {"aether.flex.waveform.rx", "Flex waveform RX", "Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps"},
+        {"aether.flex.waveform.tx", "Flex waveform TX", "Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey"},
         {"aether.smartlink",  "SmartLink",    "Auth0 login, TLS tunnel, WAN streaming"},
         // Label leads with TCI: TciServer.cpp owns most of this category's call sites.
         // Not split into aether.tci because filter rules and saved settings key off the
@@ -133,6 +151,9 @@ LogManager::LogManager()
         {"aether.network",    "External Services", "Failed requests to external services (update check, QRZ, maps, propagation, radar), once per service, host, error and HTTP status, with TLS errors and the TLS backend in use; URLs are logged as scheme://host only"},
         {"aether.qrz",        "QRZ Lookup",   "QRZ.com callsign lookups: session, cache, CW callsign spotting, photos"},
         {"aether.clock",      "AetherClock",  "WWV/WWVB time-signal decoder: state transitions, per-second alignment, frame decodes, voter verdicts"},
+        // Declared in several files; one toggle covers them all. Per-decode and per-stage lines
+        // are Debug, so they show only with the box ticked; start, stop and errors always appear.
+        {"aether.ft8ft4",     "FT8/FT4",      "FT8/FT4 tool: decoder start/stop and errors, per-decode and per-stage lines"},
         {"aether.hl2",        "Hermes-Lite 2", "HL2 backend: band changes, J16 companion-filter selection, LNA gain, and radio health telemetry"},
         // aether.hl2.tx: TX telemetry (radio DSIQ FIFO depth + underflow/overflow, the
         // signal that separates "audio wrong" from "audio never arrived") and, from

@@ -90,7 +90,7 @@ public:
     QString generateInitBurst();
 
     // After handleCommand(), if the command changed radio state,
-    // this returns a notification to broadcast to other clients.
+    // this returns a notification to broadcast to every client.
     // Returns empty if no broadcast needed.
     QString pendingNotification();
     std::optional<VfoRequest> takeVfoRequest();
@@ -118,6 +118,14 @@ public:
     void setMainSplitQuery(std::function<bool()> query)
     {
         m_mainSplitQuery = std::move(query);
+    }
+
+    // The trx number on the air, -1 in receive. TciServer owns the answer, so
+    // `trx:<n>;` GETs and the init burst name the number its broadcasts do
+    // (#8234). Unset (tests) = GETs answer whether the radio is transmitting.
+    void setOnAirTrxQuery(std::function<int()> query)
+    {
+        m_onAirTrxQuery = std::move(query);
     }
     std::optional<KeyerRequest> takeKeyerRequest();
 
@@ -240,6 +248,10 @@ public:
     // reject an unrecognised name rather than silently substitute USB has to
     // check `ok` — which is why it is not defaulted (#4523).
     static QString tciToSmartSDR(const QString& mode, bool* ok);
+    // The mode a slice in `current` takes when a client sends `mode`. A FreeDV
+    // slice (RAD2 included) reports as digu/digl; the same name coming back must
+    // not switch it out of FreeDV, as in rigctld and SmartSDR CAT.
+    static QString tciToSmartSDR(const QString& mode, const QString& current, bool* ok);
 
     // Slice display letter for `active_slice` (#4160), public for the same
     // reason. `index_letter` is radio-supplied, and a stray ',' or ';' in it
@@ -389,6 +401,7 @@ private:
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
     std::function<bool()> m_mainSplitQuery;
+    std::function<int()> m_onAirTrxQuery;
     std::optional<KeyerRequest> m_keyerRequest;
     // Set by this client's first keyer: release carrying a duration (TCI 2.1).
     bool        m_keyerReleasesCarryDuration{false};

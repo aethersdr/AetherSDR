@@ -31,7 +31,8 @@ The demo's name is its "not on the air" safety label, so it cannot be renamed.
 
 ## Using the Demo
 
-- One slice on one panadapter, with synthetic receive audio and spectrum. If you open a second panadapter, it draws the birdie and the RTTY stations around the first panadapter's center, so there they can appear away from their frequency.
+- Demo starts with one slice and one panadapter. You can open up to four panadapters. Each view has its own spectrum and waterfall, and all views share the same slice and receive audio.
+- Moving the center frequency in any view moves the other views with it so the simulated birdie and RTTY stations stay aligned. Each view keeps its own waterfall speed.
 - The panadapter header, adaptive RX filter, auto-squelch, center lock and band recall work as they do on a radio.
 - Simulated CW is proper Morse at 18 WPM and 700 Hz.
 - In RTTY mode the demo listens as a FLEX-8400 does: lower sideband with the dial on the 2125 Hz mark. The passband is drawn around the mark and space lines, but the demo does not filter its audio. **RTTY normal** and **RTTY reversed** are test stations for the RTTY decoder, heard in RTTY mode: **RTTY normal** sends mark on the higher RF frequency and space 170 Hz below it, with the mark on the dial; **RTTY reversed** swaps the two.
@@ -73,10 +74,10 @@ The **Fault Injection** row lets you see how AetherSDR handles trouble without r
 | Button | Effect |
 |--------|--------|
 | **High SWR** | Reports a high SWR |
-| **Drop Slice** | Removes the slice |
+| **Drop Slice** | Removes the slice and stops its audio until you reconnect |
 | **Stall Scope** | Stops the spectrum stream |
 | **Disconnect** | Drops the connection |
-| **Malformed** | Injects a malformed message |
+| **Malformed** | Reports an invalid frequency. The VFO stays put and the reported frequency is unknown until the next valid report. |
 | **Clear** | Clears injected faults |
 
 ## Troubleshooting

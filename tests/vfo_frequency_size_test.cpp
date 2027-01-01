@@ -2,7 +2,9 @@
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 #include "core/backends/SliceDelta.h"
+#include "gui/RxApplet.h"
 #include "gui/VfoDisplayDefaults.h"
+#include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
 #include "models/SliceModel.h"
 
@@ -10,6 +12,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -176,6 +179,29 @@ private slots:
         QVERIFY(flag.label()->sizeHint().width() <= flag.label()->width());
     }
 
+    void readoutFitsBesideTheTuningBar_data() { everyDigitFits_data(); }
+    void readoutFitsBesideTheTuningBar()
+    {
+        QFETCH(Size, size);
+        QFETCH(double, mhz);
+
+        QWidget pan;
+        pan.resize(kPanWidth, 600);
+        Flag flag(&pan);
+        flag.slice->setFrequency(mhz);
+        pan.show();
+        flag.vfo->setFrequencySize(size);
+        TuningIndicatorModel::Reading reading;
+        reading.state = TuningIndicatorModel::State::Centered;
+        flag.vfo->tuningIndicatorBar()->setReading(reading);
+        flag.vfo->layout()->activate();
+
+        const QRect stackInFlag(flag.stack()->mapTo(flag.vfo, QPoint(0, 0)), flag.stack()->size());
+        QVERIFY2(flag.vfo->rect().contains(stackInFlag),
+                 qPrintable(QStringLiteral("readout ends at %1 in a %2 px flag")
+                                .arg(stackInFlag.right() + 1).arg(flag.vfo->width())));
+    }
+
     void liveChangeReachesOpenAndLaterFlags()
     {
         QWidget pan;
@@ -213,6 +239,54 @@ private slots:
         left.vfo->setFrequencySize(Size::Small);
         QCOMPARE(left.vfo->width(), 252);
         QCOMPARE(left.stack()->height(), 30);
+    }
+
+    // #3807: Enter on an untouched entry box must not tune back.
+    void openEntryFollowsTheSliceUntilEdited()
+    {
+        QWidget pan;
+        pan.resize(kPanWidth, 600);
+        Flag flag(&pan);
+        flag.slice->setFrequency(14.200);
+        pan.show();
+
+        flag.vfo->beginDirectEntry();
+        flag.slice->setFrequency(14.250);
+        QCOMPARE(flag.edit()->text(), QStringLiteral("14.250000"));
+        QCOMPARE(flag.edit()->selectedText(), flag.edit()->text());
+
+        QTest::keyClicks(flag.edit(), QStringLiteral("7.1"));
+        flag.slice->setFrequency(14.300);
+        QCOMPARE(flag.edit()->text(), QStringLiteral("7.1"));
+    }
+
+    // #3807: the RX applet keeps its own entry box.
+    void openRxAppletEntryFollowsTheSliceUntilEdited()
+    {
+        SliceModel slice(0);
+        slice.setFrequency(14.200);
+        RxApplet rx;
+        rx.setSlice(&slice);
+        QLineEdit* edit = nullptr;
+        for (QLineEdit* candidate : rx.findChildren<QLineEdit*>()) {
+            if (candidate->accessibleName() == QStringLiteral("Frequency entry")) {
+                edit = candidate;
+            }
+        }
+        QVERIFY(edit);
+        auto* stack = qobject_cast<QStackedWidget*>(edit->parentWidget());
+        QVERIFY(stack);
+        QTest::mouseDClick(stack->widget(0), Qt::LeftButton);
+        QCOMPARE(stack->currentWidget(), edit);
+
+        slice.setFrequency(14.250);
+        QCOMPARE(edit->text(), QStringLiteral("14.250000"));
+        QCOMPARE(edit->selectedText(), edit->text());
+
+        QTest::keyClicks(edit, QStringLiteral("7.1"));
+        slice.setFrequency(14.300);
+        QCOMPARE(edit->text(), QStringLiteral("7.1"));
+        rx.setSlice(nullptr);
     }
 
     void sideButtonsFollowTheWiderFlag()

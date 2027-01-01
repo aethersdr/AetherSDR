@@ -9,26 +9,19 @@
 // BlockingQueuedConnection in a destructor turns into a wait cycle. A watchdog
 // converts a hang into a failure instead of a CI timeout.
 //
-// THE LOAD-BEARING CHECK IS THE INJECTED ONE (step 6). Racing the simulator's
-// own trailing status line caught the original defect, but only ~1 run in 6 —
-// nothing forces the stale event to be queued-but-undrained at the moment of
-// the switch. Step 6 forces it: it emits the status from the harvested
-// RadioConnection's own thread under a BlockingQueuedConnection, so the
-// QMetaCallEvent is provably in the main queue before the switch runs.
-// Measured against a build with the setupBackend() generation guards reverted:
-// step 5b's race fails 9 runs in 30, step 6 fails 10 in 10.
-//
-// No socket, no device, no radio: construction, teardown, and the in-process
-// synthetic wire only.
+// A joined emitter thread queues the old backend's typed events without
+// draining the main loop until after the replacement is installed.
 
 #include "TestSanitizerBuild.h"
 #include "TestSettingsProfile.h"
-#include "core/backends/flex/CommandParser.h"
-#include "core/backends/flex/RadioConnection.h"
+#include "core/backends/SliceObservation.h"
 #include "core/RadioDiscovery.h"
+#include "core/ReceiveData.h"
+#include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/sim/SimBackend.h"
+#include "models/MeterModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
@@ -48,6 +41,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <thread>
 
 using namespace AetherSDR;
@@ -157,6 +151,73 @@ SliceDelta seamSlice()
     return d;
 }
 
+void checkDemoMeters(RadioModel& model, double ratio)
+{
+    MeterModel& meters = model.meterModel();
+    QSignalSpy updates(&meters, &MeterModel::meterUpdated);
+    model.backend()->invokeExtension("sim", "swr", 0, ratio);
+    const int id = meters.findMeter("TX", "SWR");
+    check(id >= 0 && meters.value(id) == float(ratio) && updates.size() == 1,
+          "Demo SWR arrives once on the typed route");
+    if (id < 0 || !model.panStream()) {
+        check(false, "Demo provides the compatibility stream and meter definition");
+        return;
+    }
+
+    auto session = std::make_shared<ReceiveDataEpoch>();
+    auto definition = std::make_shared<ReceiveDataEpoch>();
+    definition->session = session;
+    ReceiveMeterBatch stale{{{quint16(id), 6.5f, definition}}, ReceiveReceipt::now(), session};
+    session->active.store(false);
+    emit model.backend()->receiveMetersReady(stale);
+    check(meters.value(id) == float(ratio) && updates.size() == 1,
+          "a retired receive lease cannot update Demo SWR");
+    PanadapterStream* stream = model.panStream();
+    check(QMetaObject::invokeMethod(stream, [stream, id] {
+        emit stream->meterDataReady({quint16(id)}, {512});
+    }, Qt::BlockingQueuedConnection), "raw batch posted from the worker");
+    QCoreApplication::sendPostedEvents(&model);
+    check(meters.value(id) == float(ratio) && updates.size() == 1,
+          "raw worker data cannot overwrite Demo SWR");
+    model.backend()->invokeExtension("sim", "clear", 0);
+    check(meters.value(id) == 1.1f && updates.size() == 2,
+          "clearing Demo SWR delivers one nominal reading");
+}
+
+void checkDaxRetirement()
+{
+    RadioModel model;
+    QSignalSpy rebuilt(&model, &RadioModel::backendRebuilt);
+    QSignalSpy retired(&model, &RadioModel::daxStreamRetired);
+    constexpr quint32 kStream = 0x04000008;
+    PanadapterStream* stream = model.panStream();
+    if (!stream || model.daxReceive() != stream) {
+        check(false, "default Flex backend exposes its control source");
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        stream->registerDaxStream(kStream, 2);
+        stream->unregisterDaxStream(kStream);
+    }
+    check(retired.size() == 2 && retired.last()[0].toInt() == 2
+          && retired.last()[1].toUInt() == kStream,
+          "one retirement per registration through the production binding");
+    stream->registerDaxStream(kStream, 2);
+    check(QMetaObject::invokeMethod(stream, [stream] {
+        stream->unregisterDaxStream(kStream);
+    }, Qt::BlockingQueuedConnection), "worker queued a retirement before teardown");
+    switchTo(model, QStringLiteral("sim"), rebuilt);
+    switchTo(model, QStringLiteral("hl2"), rebuilt);
+    switchTo(model, QStringLiteral("flex"), rebuilt);
+    QCoreApplication::sendPostedEvents(&model);
+    check(retired.size() == 2, "old worker retirement cannot reach a replacement");
+    if (auto* replacement = model.daxReceive()) {
+        replacement->registerDaxStream(kStream, 2);
+        replacement->unregisterDaxStream(kStream);
+    }
+    check(retired.size() == 3, "replacement delivers one retirement for the reused ID");
+}
+
 // How many capabilitiesChanged the model emits across ONE connect edge. The
 // #4599 defect class is a connection installed per backend whose sender AND
 // receiver both outlive it, so it gains a live copy per family switch and this
@@ -188,6 +249,7 @@ int main(int argc, char** argv)
     std::printf("-- sanitizer build: time budgets scaled %dx\n", kSlowdown);
 #endif
 
+    checkDaxRetirement();
     QElapsedTimer destroyTimer;
     {
         RadioModel model;
@@ -233,6 +295,7 @@ int main(int argc, char** argv)
         g_phase.store("connect sim");
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "live: simulator connected");
+        checkDemoMeters(model, 3.25);
         spin(500);                                    // let audio/spectrum stream
         switchTo(model, QStringLiteral("hl2"), rebuilt);
         spin(200);
@@ -244,6 +307,7 @@ int main(int argc, char** argv)
         g_phase.store("reconnect sim");
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "live: simulator reconnected");
+        checkDemoMeters(model, 4.5);
         g_phase.store("disconnect sim");
         {
             const int before = state.count();
@@ -282,41 +346,44 @@ int main(int argc, char** argv)
                   QStringLiteral("race: one seam sliceChanged -> one sliceAdded (%1)").arg(added.count()));
         }
 
-        // 6. THE DETERMINISTIC PIN. Post a trailing "slice 0 client_handle=…"
-        //    from the harvested RadioConnection's OWN thread under a blocking
-        //    invoke, so the QMetaCallEvent is guaranteed to be sitting in the
-        //    main queue when the switch tears that connection down. Without the
-        //    generation guard in setupBackend() the next session's handler runs
-        //    it, reads a foreign client's slice, and deletes the slice that
-        //    session just created.
-        //
-        //    Placement is load-bearing: the simulator must be LIVE (so the
-        //    harvested connection exists and is synthetic), and there must be no
-        //    spin() or disconnectFromRadio() between the injection and the
-        //    switch — either one drains the event into the old session, where it
-        //    is harmless and proves nothing.
+        // Queue retirement under the old session and replace the backend
+        // before the main thread can consume it.
         std::printf("-- deterministic stale-status injection\n");
         g_phase.store("inject");
+        quint64 outgoingEpoch = 0;
         model.connectToRadio(demoInfo());
         check(waitForConnected(model, true), "inject: simulator connected");
         spin(300);
         {
-            auto* sim = dynamic_cast<SimBackend*>(model.backend());
-            check(sim != nullptr, "inject: backend is the simulator");
-            RadioConnection* conn = sim ? sim->connection() : nullptr;
-            check(conn != nullptr, "inject: the simulator vends a RadioConnection");
-            check(conn && conn->thread() != QThread::currentThread(),
-                  "inject: that connection lives on its own thread");
-            if (conn) {
-                // A current-session line, so only the family switch can stop it.
-                QMetaObject::invokeMethod(conn, [conn] {
-                    emit conn->lineReceived(CommandParser::parseLine(QStringLiteral(
-                        "SDE300001|slice 0 client_handle=0xDE300001 RF_frequency=14.100000")),
-                        conn->lineEpoch());
-                }, Qt::BlockingQueuedConnection);
+            IRadioBackend* outgoing = model.backend();
+            const auto session = outgoing->connectionSession();
+            check(session && model.slice(0), "inject: the simulator has a live session and slice");
+            if (session) {
+                outgoingEpoch = session->epoch;
+                if (SliceModel* slice = model.slice(0)) {
+                    const double dial = slice->frequency();
+                    check(slice->frequencyReportedKnown(), "malformed: valid initial report");
+                    outgoing->invokeExtension("sim", "malformed", 1);
+                    check(model.slice(0) == slice && slice->frequency() == dial
+                          && !slice->frequencyReportedKnown(),
+                          "malformed: VFO unchanged and reported frequency unknown");
+                    outgoing->setSliceFrequency(0, 7'100'000);
+                    check(model.slice(0) == slice && slice->frequencyReportedKnown(),
+                          "malformed: valid report restores knowledge");
+                }
+                SliceObservation removed;
+                removed.sliceId = 0;
+                removed.ownerHandle = session->clientHandle;
+                removed.statusEpoch = session->epoch;
+                removed.values.inUse = false;
+                std::thread enqueue([outgoing, removed] { emit outgoing->sliceObserved(removed); });
+                enqueue.join();
             }
         }
         switchTo(model, QStringLiteral("hl2"), rebuilt);   // no spin in between
+        // Independent producers can reuse an epoch. Only the receiver
+        // generation can distinguish the queued removal in this case.
+        emit model.backend()->connectionSessionStarting(outgoingEpoch);
         {
             QSignalSpy added(&model, &RadioModel::sliceAdded);
             QSignalSpy removed(&model, &RadioModel::sliceRemoved);
@@ -348,8 +415,10 @@ int main(int argc, char** argv)
             switchTo(model, QStringLiteral("hl2"), rebuilt);
             spin(100);
             check(frames.isEmpty(), "stale spectrum cannot inherit replacement backend geometry");
+            check(model.dataLiveness().spectrumMs < 0, "stale spectrum cannot refresh replacement liveness");
             emit model.backend()->spectrumFrameReady(0, frame);
             check(frames.size() == 1, "current backend spectrum still reaches the feed");
+            check(model.dataLiveness().spectrumMs >= 0, "current spectrum refreshes liveness");
         }
 
         // 6b. The TX power latches do not survive a family switch (#5733).

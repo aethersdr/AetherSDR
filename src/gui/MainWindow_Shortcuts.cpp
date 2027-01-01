@@ -55,6 +55,7 @@
 #include "models/VoiceKeyerController.h"
 #include "models/SliceModel.h"
 #include "workspace/WorkspaceController.h"
+#include "WindowRepaintScheduler.h"
 
 #include <QAbstractSlider>
 #include <QJsonObject>
@@ -792,6 +793,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
     // still falls through as a click. Widgets whose drag means something else
     // (AppletPanel's applet drag-and-drop) opt out via _aetherNoTouchScroll.
     if (event->type() == QEvent::Show) {
+        // Any window can hold a map, a scope or a pan: none is drawn while minimized or hidden (#7286).
+        if (auto* window = qobject_cast<QWidget*>(obj); window && window->isWindow()) {
+            const Qt::WindowType type = window->windowType();
+            if (type == Qt::Window || type == Qt::Dialog || type == Qt::Tool) { WindowRepaintScheduler::watch(window); }
+        }
         if (auto* area = qobject_cast<QAbstractScrollArea*>(obj)) {
             if (!area->property("_aetherTouchScroll").toBool()
                 && !area->property("_aetherNoTouchScroll").toBool()) {
@@ -1308,6 +1314,9 @@ void MainWindow::toggleCwKeyerPanel()
     }
 
     m_cwxPanel->setVisible(show);
+    if (show) {
+        m_radioModel.requestCwStoredMacros(false);
+    }
     updateKeyerAvailability();
     if (show && m_splitter) {
         auto sizes = m_splitter->sizes();
@@ -1655,11 +1664,7 @@ void MainWindow::registerShortcutActions()
         });
     m_shortcutManager.registerAction("split_toggle", "Split Toggle", "Slice",
         QKeySequence(), [this]() {
-            if (!m_splitActive) {
-                if (SliceModel* source = activeSlice()) { enterSplit(source->sliceId()); }
-            } else {
-                disableSplit();
-            }
+            toggleSplit(m_activeSliceId);
         });
     // Monitor TX (Hold) is driven by the app-level event filter
     // (handleSplitMonitorShortcut) because QShortcut has no "released" signal.

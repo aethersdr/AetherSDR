@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free production bridge/model/backend/audio paths. Inject decoded
 // statuses and command replies; no firmware peer, device, listener or RF.
@@ -7,6 +8,7 @@
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/DaxTxChain.h"
 #include "core/DaxTxFeedCounters.h"
 #include "core/DeviceDiagnostics.h"
@@ -25,6 +27,7 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QTextStream>
+#include <QStringList>
 #include <QFile>
 #include <QDateTime>
 #include <QEvent>
@@ -54,6 +57,7 @@ public:
 };
 class DaxTxOwnershipTestAccess {
 public:
+    static TxCoordinator& coordinator(RadioModel& model) { return model.m_txCoordinator; }
     static void timeout(RadioModel& model)
     { if (model.m_daxTxOwnershipIntent) { model.expireDaxTxOwnership(model.m_daxTxOwnershipIntent->ticket); } }
     static void disconnect(RadioModel& model)
@@ -74,9 +78,14 @@ public:
 class AudioEngineRatesTestAccess {
 public:
     static void remote(AudioEngine& audio, const TxCoordinator::Context& context)
-    { audio.sendVoiceTxPacket(QByteArray(128 * 2 * sizeof(qint16), '\0'), 0x4b000001, context); }
+    {
+        audio.deliverMicrophoneAudio(QByteArray(240 * 2 * sizeof(qint16), '\0'), context);
+    }
     static void packet(AudioEngine& audio, const TxCoordinator::Context& context)
-    { audio.emitDaxTxPacket(QByteArray(28, '\0'), context); }
+    {
+        audio.deliverDaxAudio(QByteArray(128 * 2 * sizeof(float), '\0'), TxAudioOutput::Format::FloatStereo,
+                              TxAudioSource::Microphone, context);
+    }
 };
 }
 
@@ -104,6 +113,7 @@ struct Fixture {
     FlexBackend* backend{nullptr};
     std::vector<Write> writes;
     std::vector<DaxTxAudioPermit> packets;
+    std::shared_ptr<FlexTxAudio> output{std::make_shared<FlexTxAudio>(std::make_shared<ReceiveDataEpoch>(), nullptr)};
 
     Fixture()
     {
@@ -120,9 +130,10 @@ struct Fixture {
             writes.push_back({command, std::move(reply), guard});
             return true;
         });
+        audio.setTxAudioSession({output, {0x4b000001, std::make_shared<std::atomic_bool>(true)}});
         QObject::connect(&model, &RadioModel::daxTxAudioRouteChanged,
                          &audio, &AudioEngine::setDaxTxAudioRoute);
-        QObject::connect(&audio, &AudioEngine::txPacketReady, &audio,
+        QObject::connect(output.get(), &AetherSDR::FlexTxAudio::packetReady, &audio,
             [this](const QByteArray&, const TxCoordinator::Context&, const DaxTxAudioPermit& permit) {
                 packets.push_back(permit);
             });
@@ -149,20 +160,242 @@ struct Fixture {
         QMap<QString, QString> fields{{QStringLiteral("client_handle"), owner},
                                     {QStringLiteral("tx"), tx ? QStringLiteral("1") : QStringLiteral("0")}};
         if (!legacy) { fields.insert(QStringLiteral("type"), QStringLiteral("dax_tx")); }
-        model.handleStatusForTest(QStringLiteral("%1 0x%2")
+        FlexStatusTestPeer::status(model, QStringLiteral("%1 0x%2")
             .arg(legacy ? QStringLiteral("tx_audio_stream") : QStringLiteral("stream"))
             .arg(id, 0, 16), fields);
     }
     void partial(const QMap<QString, QString>& fields)
-    { model.handleStatusForTest(QStringLiteral("stream 0x4a000001"), fields); }
+    { FlexStatusTestPeer::status(model, QStringLiteral("stream 0x4a000001"), fields); }
     void removed()
-    { model.handleStatusForTest(QStringLiteral("stream 0x4a000001 removed"), {}); }
+    { FlexStatusTestPeer::status(model, QStringLiteral("stream 0x4a000001 removed"), {}); }
     void reply(size_t index, int code = 0)
     {
         const FlexBackend::CommandReply callback = writes.at(index).reply;
         callback(code, code ? QStringLiteral("refused") : QString());
     }
 };
+
+void hardwarePttBridge()
+{
+    Fixture f;
+    QObject endpoint;
+    TxCoordinator::Context media;
+    int grants = 0;
+    int localKeys = 0;
+    int keyCommands = 0;
+    f.backend->setTxCommandSinkForTest([&](const QString&, const TxCoordinator::Command& command) {
+        if (command.keying) { ++keyCommands; }
+        command.completion.finish();
+        return true;
+    });
+    const auto receive = [&](const TxCoordinator::Context& context) {
+        media = context;
+        ++grants;
+    };
+    f.model.bindDaxTxBridge(&endpoint, receive);
+    QObject::connect(&f.model, &RadioModel::localTransmitEngaged, &endpoint, [&] { ++localKeys; });
+    QObject::connect(&f.model, &RadioModel::radioTransmittingChanged, &endpoint,
+                     [&](bool tx) { f.audio.setRadioTransmitting(tx, true); });
+    f.audio.setDaxTxMode(true);
+    f.audio.setDaxTxUseRadioRoute(true);
+    f.stream(true);
+    using Fields = QMap<QString, QString>;
+    const auto interlock = [&](const Fields& fields) { FlexStatusTestPeer::status(f.model, "interlock", fields); };
+    const auto transmit = [&](const Fields& fields) { FlexStatusTestPeer::status(f.model, "transmit", fields); };
+    const auto rx = [&] { interlock({{"state", "READY"}}); };
+    const auto permitted = [&] { return media.permitsDispatch(TxCoordinator::monotonicMs()); };
+    const Fields mic{{"state", "TRANSMITTING"}, {"source", "MIC"},
+                     {"tx_client_handle", "0x12345678"}, {"tx_allowed", "1"}};
+    const auto key = [&](const QString& source = QStringLiteral("MIC")) {
+        rx();
+        Fields fields = mic;
+        fields["source"] = source;
+        interlock(fields);
+    };
+
+    transmit({{"dax", "1"}});
+    applyFlexSliceStatus(f.model, 0, {{"mode", "DIGL"}});
+    key();
+    transmit({{"ptt_mic_override", "0"}});
+    interlock(mic);
+    check(grants == 0, "absent or late PTT override report cannot authorize the current over");
+    transmit({{"ptt_mic_override", "1"}});
+    key();
+    transmit({{"ptt_mic_override", "0"}, {"dax", "0"}});
+    key();
+    transmit({{"dax", "1"}});
+    applyFlexSliceStatus(f.model, 0, {{"mode", "USB"}});
+    key();
+    applyFlexSliceStatus(f.model, 0, {{"mode", "DIGL"}});
+    for (const char* source : {"SW", "VOX", "MIC,SW", "MIC,VOX", ""}) {
+        key(source);
+    }
+    for (const QString& owner : QStringList{"0", "0xabcdef12", ""}) {
+        rx();
+        Fields fields = mic;
+        if (owner.isEmpty()) { fields.remove("tx_client_handle"); }
+        else { fields["tx_client_handle"] = owner; }
+        interlock(fields);
+    }
+    rx();
+    interlock({{"state", "PTT_REQUESTED"}, {"source", "MIC"}, {"tx_client_handle", "0x12345678"}});
+    interlock({{"state", "TRANSMITTING"}, {"tx_allowed", "1"}});
+    interlock(mic);
+    check(grants == 0, "override, mic route, voice mode and ambiguous or foreign TX all stay blocked");
+
+    rx();
+    Fields blocked = mic;
+    blocked["tx_allowed"] = "0";
+    interlock(blocked);
+    f.stream(false);
+    key();
+    f.stream(true);
+    interlock(mic);
+    check(grants == 0, "denied TX and stream selection after key-down cannot grant audio");
+
+    key();
+    interlock(mic);
+    interlock({{"tx_allowed", "1"}});
+    check(grants == 1 && permitted() && localKeys == 0 && f.writes.empty()
+          && !f.model.transmitOwnershipPending()
+          && !f.model.captureDaxTxMedia(f.model.registerTxProducer(&endpoint)).permitsDispatch(TxCoordinator::monotonicMs()),
+          "a local hardware edge grants only the bound bridge once, without claiming TX or selecting a stream");
+    const TxCoordinator::Context first = media;
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    const auto sent = [&] { return f.audio.daxTxFeedDiagnostics().value("packets_sent").toInt(); };
+    f.audio.feedDaxBridgeTxAudio(pcm, first);
+    check(sent() == 1, "physical mic PTT passes a bridge block through the radio DAX packetizer");
+    std::thread sender([&] { f.audio.feedDaxBridgeTxAudio(pcm, first); });
+    sender.join();
+    interlock({{"state", "UNKEY_REQUESTED"}});
+    check(!permitted(), "hardware DAX stops at unkey before the radio returns to READY");
+    key("ACC");
+    QCoreApplication::sendPostedEvents(&f.audio, QEvent::MetaCall);
+    check(sent() == 1 && permitted() && !first.sameContext(media)
+          && !first.permitsDispatch(TxCoordinator::monotonicMs()),
+          "queued media cannot cross into a new hardware over with the same stream ID");
+    f.audio.feedDaxBridgeTxAudio(pcm, media);
+    check(sent() == 2, "fresh ACC audio passes after rekey");
+    interlock({{"source", "ACC,SW"}});
+    check(!permitted(), "another latched PTT source retires the grant");
+    key("RCA");
+    check(permitted(), "RCA footswitch can start a fresh over");
+    interlock({{"tx_client_handle", "0"}});
+    check(!permitted(), "losing positive attribution stops media even without a state delta");
+    key();
+    transmit({{"ptt_mic_override", "1"}});
+    transmit({{"ptt_mic_override", "0"}});
+    check(!permitted(), "analog override retires the entire over");
+    key();
+    f.stream(false);
+    f.stream(true);
+    interlock(mic);
+    check(!permitted(), "stream reselection cannot revive hardware-keyed audio");
+    key();
+    applyFlexSliceStatus(f.model, 0, {{"mode", "DIGU"}});
+    check(!permitted(), "changing the TX target stops audio");
+    key();
+    check(permitted(), "new physical over permits the new digital target");
+    for (const Fields& delta : {Fields{{"tx_allowed", "0"}}, Fields{{"reason", "TX_INHIBIT"}},
+                                Fields{{"tx_client_handle", "0xabcdef12"}}}) {
+        interlock(delta);
+        check(!permitted(), "denial or foreign attribution stops hardware DAX immediately");
+        key();
+        check(permitted(), "a fresh local edge restores audio");
+    }
+    transmit({{"dax", "0"}});
+    check(!permitted(), "turning DAX off ends hardware audio");
+    transmit({{"dax", "1"}});
+    key();
+    check(permitted(), "hardware audio active before slice publication");
+    applyFlexSliceStatus(f.model, 1, {{"in_use", "1"}, {"client_handle", "0x12345678"},
+                                      {"tx", "1"}, {"mode", "DIGU"}, {"RF_frequency", "14.220000"}});
+    check(!permitted(), "a slice published with TX already set ends hardware audio");
+    applyFlexSliceStatus(f.model, 1, {{"tx", "0"}});
+    f.model.setPanTransmitInhibited("0x40000001", true, "RX only");
+    key();
+    check(permitted(), "inhibit on another pan allows hardware audio");
+    applyFlexSliceStatus(f.model, 0, {{"pan", "0x40000001"}});
+    check(!permitted(), "moving the TX slice onto an inhibited pan stops hardware audio");
+    f.model.setPanTransmitInhibited("0x40000001", false, {});
+    applyFlexSliceStatus(f.model, 0, {{"tx", "1"}});
+    key();
+    check(permitted(), "hardware audio active before rebinding");
+    QObject replacement;
+    f.model.bindDaxTxBridge(&replacement, receive);
+    interlock(mic);
+    check(!permitted(), "rebinding the virtual device does not inherit an over");
+    key();
+    check(permitted(), "replacement endpoint receives the next fresh grant");
+    f.model.cancelLocalTransmit();
+    interlock(mic);
+    check(!permitted(), "operator Stop fences audio even if physical PTT remains held");
+    key();
+    check(permitted(), "fresh physical PTT after release may supply audio again");
+    DaxTxOwnershipTestAccess::disconnect(f.model);
+    check(!permitted(), "teardown invalidates outstanding hardware audio");
+    f.backend->setTxCommandSinkForTest({});
+    check(keyCommands == 0, "hardware reports never send a key-down command");
+}
+
+void softwarePttBridge()
+{
+    Fixture f;
+    f.stream(true);
+    applyFlexSliceStatus(f.model, 0, {{"mode", "DIGU"}});
+    FlexStatusTestPeer::status(f.model, "transmit", {{"dax", "1"}, {"ptt_mic_override", "1"}});
+    QObject endpoint;
+    TxCoordinator::Context media;
+    f.model.bindDaxTxBridge(&endpoint, [&](const TxCoordinator::Context& context) { media = context; });
+    std::vector<TxCoordinator::Command> commands;
+    f.backend->setTxCommandSinkForTest([&](const QString&, const TxCoordinator::Command& command) {
+        commands.push_back(command);
+        return true;
+    });
+    f.model.setTransmit(true);
+    check(media.permitsDispatch(TxCoordinator::monotonicMs()),
+          "app MOX still supplies operation-bound bridge audio with analog PTT override enabled");
+    f.model.setTransmit(false);
+    f.backend->setTxCommandSinkForTest({});
+    check(commands.size() == 2 && commands.front().keying && !commands.back().keying,
+          "operator MOX publishes a balanced key and release");
+    for (const auto& command : commands) {
+        command.completion.finish();
+    }
+    check(!media.permitsDispatch(TxCoordinator::monotonicMs()),
+          "MOX release ends operation-bound bridge audio after command delivery");
+}
+
+void hardwarePttHandoff()
+{
+    Fixture f;
+    f.stream(true);
+    applyFlexSliceStatus(f.model, 0, {{"mode", "DIGU"}});
+    FlexStatusTestPeer::status(f.model, "transmit", {{"dax", "1"}, {"ptt_mic_override", "0"}});
+    QObject endpoint;
+    TxCoordinator::Context media;
+    f.model.bindDaxTxBridge(&endpoint, [&](const TxCoordinator::Context& context) { media = context; });
+    const auto key = [&] {
+        FlexStatusTestPeer::status(f.model, "interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(f.model, "interlock", {{"state", "TRANSMITTING"}, {"source", "MIC"},
+            {"tx_allowed", "1"}, {"tx_client_handle", "0x12345678"}});
+    };
+    key();
+    TxCoordinator& coordinator = DaxTxOwnershipTestAccess::coordinator(f.model);
+    const TxCoordinator::Actor other = coordinator.registerActor({true, 0});
+    const qint64 now = TxCoordinator::monotonicMs();
+    {
+        const TxCoordinator::Dispatch sending = media.beginDispatch(now);
+        check(sending && coordinator.acquire(other, now).refusal == TxCoordinator::Refusal::Recovering,
+              "a hardware audio write fences acquisition until dispatch returns");
+    }
+    const TxCoordinator::Admission next = coordinator.acquire(other, now);
+    check(next.accepted() && !media.beginDispatch(now), "new acquisition invalidates old hardware media");
+    key();
+    check(!media.permitsDispatch(now), "no hardware grant during another actor's operation");
+    coordinator.finishLocalIntents(next.operation);
+    check(!media.permitsDispatch(now), "operation completion cannot reopen the interrupted over");
+}
 
 void ordering(bool statusFirst)
 {
@@ -266,7 +499,12 @@ void mediaAndSourceFlags()
     f.audio.sendModemTxAudio(pcm, context);
     check(f.packets.size() == 1, "stream removal closes the production modem packetizer");
     AudioEngineRatesTestAccess::remote(f.audio, context);
-    check(f.packets.size() == 2 && f.packets.back().permits(), "remote PC-microphone packets retain their independent route");
+    f.output->tick(0);
+    if (OpusCodec{}.isValid()) {
+        check(f.packets.size() == 2 && f.packets.back().permits(), "remote PC-microphone packets retain their independent route");
+    } else {
+        check(f.packets.size() == 1, "missing Opus never redirects microphone audio to DAX");
+    }
     f.audio.setHostModulation(true);
     int seamFrames = 0;
     QObject::connect(&f.audio, &AudioEngine::txTransportPcmReady, &f.audio,
@@ -461,7 +699,7 @@ void createOrderingAndGuardRefresh()
     active.stream(false);
     active.action(QStringLiteral("take"));
     const DaxTxRequestGuard activeGuard = active.writes.front().guard;
-    active.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(active.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x87654321")}});
     check(!activeGuard.permits() && !active.snapshot().value("pending").toBool(),
@@ -510,7 +748,7 @@ void creationKeepsTheNotedRequests()
             if (!statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
             check(input.valid() && waiting.valid() && f.model.daxTxStreamReady()
                   && f.model.daxTxStreamId() == kStream + 1, "the stream is confirmed for the original requests");
-            f.model.handleStatusForTest(QStringLiteral("stream 0x4a000002 removed"), {});
+            FlexStatusTestPeer::status(f.model, QStringLiteral("stream 0x4a000002 removed"), {});
             check(!input.valid() && !waiting.valid(), "losing the stream still ends both");
             f.model.releaseWsprTransmit(input);
         }
@@ -523,12 +761,12 @@ void creationAndBusy()
     f.action(QStringLiteral("take"));
     const auto create = DaxTxOwnershipTestAccess::takeCreateReply(f.model);
     check(bool(create), "explicit take can request local stream creation without selecting a foreign stream");
-    f.model.handleStatusForTest(QStringLiteral("stream 0x4a000001 removed"), {});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("stream 0x4a000001 removed"), {});
     if (create) { create(0, QStringLiteral("0x4a000001")); }
     check(f.writes.empty() && !f.model.daxTxStreamReady(), "a create ACK after removal cannot republish or take the retired ID");
     Fixture busy;
     busy.stream(true);
-    busy.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(busy.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x87654321")}});
     check(!busy.action(QStringLiteral("release")).value("ok").toBool() && busy.writes.empty(),
@@ -883,7 +1121,7 @@ void packetRefusalsAndOversizedWarnings()
     qInstallMessageHandler(previous);
     check(oversizedWarnings == 1, "two oversized blocks produce one warning per episode");
 
-    QObject::connect(&f.audio, &AudioEngine::txPacketReady, &f.audio,
+    QObject::connect(f.output.get(), &AetherSDR::FlexTxAudio::packetReady, &f.audio,
         [](const QByteArray&, const TxCoordinator::Context&, const DaxTxAudioPermit& permit) {
             permit.revoke();
         }, Qt::DirectConnection);
@@ -1558,7 +1796,7 @@ void chainIsPublishedFromTheModel()
 
     // Keyed with transmit dax=0 on the engine's low-latency route: both
     // readers must pass the engine's route in, or the flag reads as a fault.
-    f.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(f.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
     const QJsonObject keyedState = f.model.daxTxChainState();
@@ -1578,7 +1816,7 @@ void chainIsPublishedFromTheModel()
                           .value("tx_chain").toObject()),
           "and so does the Slice Troubleshooting report");
 
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
     auto& tx = f.model.transmitModel();
     QObject::disconnect(&tx, &TransmitModel::controlRequested, nullptr, nullptr);
     quint64 ticket = 0;
@@ -1602,9 +1840,9 @@ void chainIsPublishedFromTheModel()
           "a rejected DAX request cannot become a radio-confirmed setting");
     check(!source(true).value("ok").toBool(true) && !source(false).value("ok").toBool(true),
           "both reports require the radio DAX flag for WSPR on a low-latency engine default");
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("1")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("1")}});
     check(source(true).value("ok").toBool(), "a radio DAX-on report satisfies WSPR's source stage");
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
     f.model.releaseTransmitDax(RadioModel::DaxTxFlagHolder::Wspr);
     check(source(true).value("ok").toBool(), "releasing the producer restores low-latency route diagnostics");
     DaxTxOwnershipTestAccess::disconnect(f.model);
@@ -1718,6 +1956,9 @@ int main(int argc, char** argv)
     qputenv("AETHER_AUTOMATION", "1");
     QCoreApplication app(argc, argv);
     check(settings.isValid(), "settings are isolated");
+    hardwarePttBridge();
+    softwarePttBridge();
+    hardwarePttHandoff();
     ordering(false); ordering(true);
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();

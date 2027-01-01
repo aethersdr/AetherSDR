@@ -1,6 +1,7 @@
 // TCI IQ from a backend with its own IQ (HL2): no DAX IQ plane, the backend's
 // per-slice tap instead. Socket-free: real RadioModel and TciServer, an
 // injected backend that records the taps and emits sliceIqFrameReady.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "core/AppSettings.h"
@@ -195,7 +196,7 @@ public:
         delta.mode = QStringLiteral("USB");
         delta.panId = QStringLiteral("0x40000000");
         beginFlexStatusSession(f.model);
-        f.model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(f.model, QStringLiteral(
             "S0|slice 3 in_use=1 RF_frequency=14.074 mode=USB pan=0x40000000"));
         check(f.model.slice(3) && f.model.slice(3)->panId() == *delta.panId,
               "Flex fixture publishes its slice through the production status ingress");
@@ -208,13 +209,8 @@ public:
               "Flex still refuses IQ rates beyond the identified model limit");
         f.server.clientStateFor(client)->iqReceivers.insert(0);
         f.server.m_iqPanChannel.insert(*delta.panId, 1);
-        QByteArray payload(16, Qt::Uninitialized);
-        const float input[] = {0.25f, -0.5f, -0.75f, 1.0f};
-        for (int n = 0; n < 4; ++n) {
-            quint32 bits;
-            std::memcpy(&bits, &input[n], sizeof(bits));
-            qToLittleEndian(bits, payload.data() + n * sizeof(bits));
-        }
+        const QVector<float> payload{0.25f, -0.5f, -0.75f, 1.0f};
+        const auto& input = payload;
         f.server.onIqDataReady(1, payload, 96000);
         check(f.binaryFrames == 1 && f.frames[client].isEmpty(),
               "Flex DAX IQ keeps the fatal binary path, never the droppable host path");
@@ -225,7 +221,8 @@ public:
                       && sample(packet, 2) == input[2] && sample(packet, 3) == input[3],
                   "Flex DAX frame rate and I/Q values are unchanged");
         }
-        f.server.onSliceIqReady(3, payload, 96000);
+        f.server.onSliceIqReady(3, QByteArray(reinterpret_cast<const char*>(payload.constData()),
+                                             payload.size() * sizeof(float)), 96000);
         check(f.binaryFrames == 1 && f.frames[client].isEmpty()
                   && f.server.m_hostIqSlices.isEmpty(),
               "an unsolicited host frame cannot enter the Flex IQ path");

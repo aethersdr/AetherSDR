@@ -56,6 +56,7 @@ public:
     bool hasHomePosition() const;
     double homeLat() const;
     double homeLon() const;
+    QString homeLabel() const { return m_homeLabel; }
 
     void setMarkers(const QVector<Marker>& markers);
     void clearMarkers();
@@ -68,11 +69,19 @@ public:
     void setDetailedAttributionVisible(bool visible);
     bool cityLightsVisible() const { return m_cityLightsVisible; }
     void setBasemapDarkEnabled(bool enabled);
+    // The flat map's marker labels in their markers' colors (MapView::setColoredMarkerLabels).
+    void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);
     void setCityLightsWarmth(int percent);
     int cityLightsBrightness() const { return m_cityLightsBrightness; }
+    // The path forecast. A null image removes the heat, a route without a
+    // destination the route.
+    void setForecastHeat(const QImage& image, const QRectF& bounds);
+    void setForecastRoute(const PathForecastRoute& route);
+    // A caption across the top left of either map. The map takes ownership.
+    void setCaption(QWidget* caption);
     void setRadarCoverageVisible(bool visible);
     void setRadarLegendVisible(bool visible);
     void setRadarLegendAtTop(bool atTop);
@@ -97,6 +106,10 @@ signals:
     void radarProviderStatusChanged(const QString& status);
     void cityLightsStatusChanged(const QString& status);
     void markerClicked(const MapDisplayWidget::Marker& marker);
+    // A single left click away from every marker, known once no second click
+    // has turned it into a zoom.
+    void mapClicked(double lat, double lon);
+    void homePositionChanged();
     void projectionModeChanged(ProjectionMode mode);
     void globeAvailabilityChanged(bool available, const QString& reason);
     void weatherRadarAnimationStateChanged(bool playing);
@@ -125,6 +138,7 @@ private:
     void refreshCityLightsView();
     void presentCityLights();
     void positionRadarLegend();
+    void beginMapClick(double lat, double lon);
 
     bool m_detailedAttributionVisible{true};
     CityLightsSource* m_cityLightsSource{nullptr};
@@ -157,6 +171,12 @@ private:
     WeatherRadarController* m_weatherRadar{nullptr};
     WeatherRadarLegend* m_radarLegend{nullptr};
     bool m_radarLegendAtTop{false};
+    QWidget* m_caption{nullptr};
+    QImage m_forecastHeat;
+    QRectF m_forecastHeatBounds;
+    PathForecastRoute m_forecastRoute;
+    QTimer* m_clickTimer{nullptr};
+    PathForecastPosition m_clickedPlace;
     bool m_flatViewDirty{false};
     bool m_globeViewDirty{false};
     bool m_globeAvailable{true};

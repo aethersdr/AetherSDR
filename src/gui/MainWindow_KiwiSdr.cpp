@@ -444,10 +444,7 @@ void restoreFlexPanadapterDisplayRange(RadioModel& radioModel,
     }
 
     if (PanadapterModel* pan = radioModel.panadapter(panId)) {
-        if (pan->panStreamId() && radioModel.panStream()) {
-            radioModel.panStream()->setDbmRange(
-                pan->panStreamId(), pan->minDbm(), pan->maxDbm());
-        }
+        radioModel.setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
         spectrum->setDbmRange(pan->minDbm(), pan->maxDbm());
     }
 
@@ -1088,19 +1085,25 @@ SliceModel* MainWindow::kiwiSdrDisplaySliceForPan(const QString& panId) const
         return nullptr;
     }
 
-    // Diversity pans have one visual source, and it follows the parent slice.
-    // If only the child is using Kiwi, keep the pan/FFT/waterfall on the
-    // parent's Flex source while the child contributes audio only.
+    // A diversity pan has one visual source, and it follows a parent slice.
+    // A pan can hold more than one pair: take the first parent using Kiwi.
+    // If only a child is using Kiwi, keep the pan/FFT/waterfall on the Flex
+    // source while the child contributes audio only.
+    bool hasDiversityParent = false;
     for (SliceModel* slice : m_radioModel.slices()) {
         if (!slice || slice->panId() != panId
             || !m_radioModel.sliceMayBelongToUs(slice->sliceId())
             || !slice->isDiversityParent()) {
             continue;
         }
-        return m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
-                   .isEmpty()
-            ? nullptr
-            : slice;
+        hasDiversityParent = true;
+        if (!m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
+                 .isEmpty()) {
+            return slice;
+        }
+    }
+    if (hasDiversityParent) {
+        return nullptr;
     }
 
     QVector<SliceModel*> candidates;
@@ -1452,7 +1455,8 @@ void MainWindow::syncKiwiSdrPanadapterUiState(const QString& panId)
             spectrum->fftLineWidth(), spectrum->wfAutoBlackRadioSide(),
             spectrum->spectrumRenderMode(), spectrum->dssFloorDepth(),
             spectrum->dssGain(), spectrum->fftLineColor(),
-            spectrum->dssRowSpan());
+            spectrum->dssRowSpan(), spectrum->dssTilt(),
+            spectrum->dssHistory());
     };
 
     // Capture the pre-sync display source: leaving kiwi display is the
@@ -1933,13 +1937,9 @@ bool MainWindow::kiwiSdrTransmitMuteRequired() const
     // other clients) — the latch masks it only during our own unkey tail.
     // The latch clause lives in KiwiSdrTxMutePolicy.h so the unit test
     // exercises the production predicate rather than a copy.
-    bool txActive = AetherSDR::kiwiSdrTxMuteRequiredForLatch(
+    return AetherSDR::kiwiSdrTxMuteRequiredForLatch(
         m_kiwiSdrTxMuteLatch, tx.isTransmitting() || tx.isTuning(),
         m_radioModel.isRadioTransmitting());
-#ifdef HAVE_RADE
-    txActive = txActive || m_radeEooPending;
-#endif
-    return txActive;
 }
 
 void MainWindow::syncKiwiSdrTransmitMute()

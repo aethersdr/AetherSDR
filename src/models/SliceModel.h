@@ -18,6 +18,8 @@
 
 namespace AetherSDR {
 
+struct RxFilterControl;
+
 // A "slice" in SmartSDR terminology is an independent receive channel.
 // Each slice has its own frequency, mode, filter, and audio settings.
 class SliceModel : public QObject {
@@ -48,6 +50,25 @@ public:
         bool operator==(const ReceiveObservation&) const = default;
     };
     const ReceiveObservation& receiveObservation() const { return m_receiveObservation; }
+    // Counts include same-value reports. A command may update the desktop
+    // getters optimistically, and the two filter edges can arrive separately.
+    struct ReceiveReportCounts {
+        quint64 mode = 0;
+        quint64 filterLow = 0;
+        quint64 filterHigh = 0;
+        bool lowReportedForMode = false;
+        bool highReportedForMode = false;
+        // Actual on/off reply at or after the latest mode report, independent
+        // of optimistic writes and the receive-audio replacement's local gate.
+        std::optional<bool> squelchOnForMode;
+
+        bool freshPassbandSince(const ReceiveReportCounts& before) const
+        {
+            return lowReportedForMode && highReportedForMode
+                && filterLow != before.filterLow && filterHigh != before.filterHigh;
+        }
+    };
+    ReceiveReportCounts receiveReportCounts() const { return m_receiveReportCounts; }
     // Records explicit filter intent without an optimistic value or a wire
     // write. Adaptive filtering must still recognize a daemon operator edit.
     void noteReceiveFilterIntent() { ++m_userFilterEpoch; }
@@ -63,6 +84,8 @@ public:
 
     // Getters
     int     sliceId()    const { return m_id; }
+    quint64 digitalVoiceInstance() const { return m_digitalVoiceInstance; }
+    void retireDigitalVoiceClaim();
     // Per-client display letter from the radio's `index_letter` status field.
     // In Multi-Flex sessions this is the letter as the radio assigns it to
     // *this* client (e.g. the second client's first slice is "A" even when
@@ -81,6 +104,9 @@ public:
     QString mode()       const { return m_mode; }
     // Radio-reported processing chain; empty means unknown, never inferred from mode.
     QString chainMode() const { return m_chainMode; }
+    // Radio-reported hardware DATA state (0 = off, 1..3 = DATA/D1..D3);
+    // nullopt when the backend does not observe a hardware DATA flag.
+    std::optional<int> hardwareDataMode() const { return m_hardwareDataMode; }
     QStringList modeList() const { return m_modeList; }
     int     filterLow()  const { return m_filterLow; }   // Hz offset
     int     filterHigh() const { return m_filterHigh; }
@@ -225,6 +251,7 @@ public:
         m_squelchOnKnown = false;
         m_squelchLevelKnown = false;
         m_squelchOnReportedForMode = false;
+        m_receiveReportCounts.squelchOnForMode.reset();
         setRestoreManualSquelchAfterMode(false);
         m_squelchRecoveryAwaitingModeReport = false;
         setDisplayAutoSquelch(false);
@@ -280,6 +307,8 @@ public:
     void    applyRecalledStepHz(int hz);
     QVector<int> stepList() const { return m_stepList; }
     int     daxChannel()  const { return m_daxChannel; }
+    std::optional<int> rttyCarrierLowCutHz() const { return m_rttyCarrierLowCutHz; }
+    bool rttyMarkRelative() const { return !m_rttyCarrierLowCutHz; }
     int     rttyMark()        const { return m_rttyMark; }
     int     rttyMarkDefault() const { return m_rttyMarkDefault; }
     int     rttyShift()   const { return m_rttyShift; }
@@ -627,6 +656,7 @@ signals:
     void daxChannelChanged(int ch);
     void rttyMarkChanged(int hz);
     void rttyShiftChanged(int hz);
+    void rttyPassbandChanged();
     void diglOffsetChanged(int hz);
     void diguOffsetChanged(int hz);
 
@@ -653,12 +683,10 @@ signals:
     void recordOnChanged(bool on);
     void playOnChanged(bool on);
     void playEnabledChanged(bool enabled);
-    // Legacy no-raw-command regression probe; no setter emits this signal.
-    void commandReady(const QString& cmd);
     // Mode dispatch precedes polarity normalization so synchronous backend
     // defaults win. RadioModel routes it through IRadioBackend::setSliceMode.
     void modeChangeRequested(const QString& mode);
-    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode);
+    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode, quint64 instance);
 
 public:
     // Filter polarity families (#3434): the single mode→family mapping every
@@ -683,7 +711,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
-    void setAdaptiveFilterAvailable(bool available);
+    void setRxFilterControl(const RxFilterControl& control);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -750,6 +778,7 @@ private:
     double  m_reportedFrequency{0.0};
     bool    m_frequencyReportedKnown{false};
     ReceiveObservation m_receiveObservation;
+    ReceiveReportCounts m_receiveReportCounts;
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};
@@ -757,6 +786,8 @@ private:
     bool    m_cquamPilotLocked{false};
     QString m_mode{"USB"};
     QString m_chainMode;
+    std::optional<int> m_hardwareDataMode;
+    quint64 m_digitalVoiceInstance;
     QString m_modeBeforeDigitalVoice;
     QStringList m_modeList;
     int     m_filterLow{-1500};
@@ -871,6 +902,7 @@ private:
     bool    m_ritCommandInFlight{false};
     bool    m_xitCommandInFlight{false};
     int     m_daxChannel{0};
+    std::optional<int> m_rttyCarrierLowCutHz;
     int     m_rttyMark{2125};
     int     m_rttyMarkDefault{2125};
     bool    m_rttyMarkUserOverride{false};

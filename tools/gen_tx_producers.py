@@ -17,7 +17,14 @@ CONTROLLER = "src/models/TxController.h"
 COORDINATOR = "src/core/TxCoordinator.h"
 # Keying intent whose declaration carries no producer, request or input.
 INTENT_VERBS = {"requestVoxEnable", "setVoxEnable", "beginLocalTxActivity"}
+# A helper can invoke a setter through a pointer without spelling the verb
+# at the call site. Keep its caller visible to reviewers.
+MODEL_MEMBER = re.compile(r"&\s*(?:::\s*)?(?:AetherSDR\s*::\s*)?"
+                          r"(?:RadioModel|TransmitModel)\s*::\s*(\w+)")
 ROLE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input|Operation)\b")
+# A callback receiving media authority is a producer binding. Ordinary
+# downstream packet consumers also take Context, but never publish it.
+MEDIA_SINK = re.compile(r"\bfunction\s*<[^>]*\bTxCoordinator\s*::\s*Context\b")
 OWNERSHIP_TYPE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input)\b")
 ACCESS = re.compile(r"(?m)^[ \t]*(public(?:[ \t]+slots)?|protected(?:[ \t]+slots)?|"
                     r"private(?:[ \t]+slots)?|signals|Q_SIGNALS)\s*:")
@@ -72,7 +79,7 @@ def vocabulary(get_code):
     for name, result, args in public_methods(get_code(RADIO), "RadioModel"):
         if OWNERSHIP_TYPE.search(result):
             creators.add(name)
-        elif ROLE.search(args):
+        elif ROLE.search(args) or MEDIA_SINK.search(args):
             verbs.add(name)
     for name, result, _ in public_methods(get_code(CONTROLLER), "TxController"):
         if name == "current":  # Reads the established input.
@@ -119,6 +126,7 @@ def make_manifest(paths, get_code):
         declaration_code = source + (get_code(sibling) if sibling != path and sibling in path_set else "")
         calls = {match[1] for match in verb_pattern.finditer(source)
                  if not re.search(r"\b(?:RadioModel|TransmitModel)\s*::\s*$", source[max(0, match.start() - 60):match.start()])}
+        calls.update(verbs.intersection(MODEL_MEMBER.findall(source)))
         captures = {match[1] for match in creator_pattern.finditer(source)
                     if match[1] != "capture" or re.search(r"\bTxController\b", declaration_code)}
         if CONSTRUCT_CONTROLLER.search(source):

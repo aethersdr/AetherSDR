@@ -1,0 +1,4 @@
+// Qt 6 dropped QRegExp. WSJT-X's files here only build one from a literal to search a string with.
+#pragma once
+#include <QRegularExpression>
+class QRegExp : public QRegularExpression {public: QRegExp (QString const& p) : QRegularExpression {p} {}};

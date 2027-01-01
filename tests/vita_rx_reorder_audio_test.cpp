@@ -1,12 +1,17 @@
 // Feed production VITA ingest directly. No init/start, socket, device peer or TX.
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/OpusCodec.h"
+#include "core/SpeakerFrameQueue.h"
+
+#include <memory>
 #include "core/PerfTelemetry.h"
 
 #include <QLoggingCategory>
 #include <QStringList>
 
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QtEndian>
 #include <QVector>
 #include <algorithm>
@@ -124,6 +129,190 @@ Run run(const std::vector<QByteArray>& packets, const std::vector<int>& order,
     return runAt(packets, arrivals, plc);
 }
 
+void selectedSpeaker(const std::vector<QByteArray>& packets, const std::vector<int>& order,
+                     const QVector<float>& expected)
+{
+    QObject owner;
+    QVector<float> samples;
+    int duplicates = 0;
+    auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
+        check(frame.stream().format == PcmFormat{} && frame.firstSample() == quint64(samples.size() / 2),
+              "the selected mix retains its decoder sample clock and format");
+        check(frame.discontinuity() == samples.isEmpty(), "only the initial block starts a new mix");
+        samples += frame.samples();
+    });
+    PanadapterStream stream(nullptr, {}, queue);
+    QObject::connect(&stream, &PanadapterStream::pcmFrameReady, [&] { ++duplicates; });
+    using Access = VitaSequenceLossLogTestAccess;
+    Access::feed(stream, packets.front(), 0);
+    stream.selectSpeakerStream(kStream + 1);
+    Access::feed(stream, packets.front(), 1);
+    stream.selectSpeakerStream(kStream);
+    Access::feed(stream, packets.front(), 2);
+    Access::feed(stream, packets[2], 3);  // held for reorder
+    check(queue->stats().accepted == 1, "unowned audio cannot queue or establish sequence history");
+    stream.selectSpeakerStream(0);
+    stream.selectSpeakerStream(kStream);
+    Access::flush(stream, 100);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(samples.isEmpty(), "same-ID replacement revokes pending and reordered audio");
+    qint64 now = 101;
+    for (int index : order) {
+        stream.selectSpeakerStream(kStream);
+        Access::feed(stream, packets[index], now);
+        now += 10;
+        QCoreApplication::sendPostedEvents(&owner);
+    }
+    Access::flush(stream, 100000);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(duplicates == 0 && samples == expected, "selected speaker matches decoder exactly, with no direct feed");
+    samples.clear();
+    stream.selectSpeakerStream(0);
+    stream.selectSpeakerStream(kStream);
+    const quint64 before = queue->stats().accepted;
+    Access::feed(stream, packets.front(), 100001);
+    check(queue->stats().accepted == before + 1, "old encoding queued before switching");
+    const quint32 previous = qFromBigEndian<quint32>(packets.front().constData() + 12);
+    const bool stereo = previous != 0x03e3;
+    Access::feed(stream, packet(0, stereo ? 0x03e3 : 0x0123, pcm(0, stereo)), 100002);
+    QCoreApplication::sendPostedEvents(&owner);
+    check(samples.size() == 480, "an encoding change discards the previous queued block");
+    check(Access::socketFree(stream), "speaker selection needs no socket");
+}
+
+void daxSubscriberLifetime()
+{
+    PanadapterStream stream;
+    DaxReceive& source = stream;
+    QObject first;
+    QObject second;
+    int creates = 0;
+    int removes = 0;
+    quint64 ticket = 0;
+    int retirements = 0;
+    int detachedCalls = 0;
+    auto active = source.bindControl(&first, [&](int, quint64 command) { ++creates; ticket = command; },
+                                     [&](quint32, int, quint64) { ++removes; },
+                                     [&](int, quint32) { ++retirements; });
+    auto detached = source.bindControl(&first, [&](int, quint64) { ++detachedCalls; },
+                                       [&](quint32, int, quint64) { ++detachedCalls; },
+                                       [&](int, quint32) { ++detachedCalls; });
+    int pcmCount = 0;
+    int iqCount = 0;
+    source.subscribePcm(&first, [&](int, const PcmFrame&) { ++pcmCount; });
+    source.subscribeIq(&first, [&](const DaxIqFrame&) { ++iqCount; });
+    source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &first);
+    source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &first);
+    source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &second);
+    check(detachedCalls == 1, "both control groups receive the initial create");
+    detached.disconnect();
+    detached.disconnect();
+    source.releaseDaxChannel(8, DaxConsumer::CwDecoder, &first);
+    check(creates == 1 && source.daxChannelHeldBy(8, DaxConsumer::CwDecoder),
+          "one subscriber leaving cannot release its peer or duplicate the stream");
+    const quint64 oldTicket = ticket;
+    stream.resetDaxChannelsForDisconnect();
+    source.acquireDaxChannel(8, DaxConsumer::CwDecoder, &second);
+    source.notifyDaxCreateFailed(8, oldTicket);
+    check(!source.currentDaxCommand(8, oldTicket) && source.currentDaxCommand(8, ticket),
+          "a previous session cannot fail the new pending allocation");
+    check(source.registerDaxStream(kStream + 8, 8), "the pending allocation is managed");
+    source.releaseDaxChannel(8, DaxConsumer::CwDecoder, &second);
+    check(!source.daxChannelHeldBy(8, DaxConsumer::CwDecoder), "idempotent subscription releases once");
+    stream.resetDaxChannelsForDisconnect();
+    stream.clearRegisteredStreams();
+    source.registerDaxStream(kStream + 8, 8);
+    check(!source.registerDaxStream(kStream, 1), "passive RX never acquires cleanup authority");
+    source.acquireDaxChannel(1, DaxConsumer::Bridge);
+    source.releaseDaxChannel(1, DaxConsumer::Bridge);
+    check(creates == 2 && removes == 0, "passive stream is shared without another create");
+
+    QEventLoop grace;
+    quint64 session = 0;
+    QObject::connect(&stream, &PanadapterStream::daxStreamRemoveNeeded, &grace,
+        [&](quint32, int channel, quint64 token) {
+            session = token;
+            source.acquireDaxChannel(channel, DaxConsumer::Bridge);
+            grace.quit();
+        });
+    source.acquireDaxChannel(3, DaxConsumer::Bridge);
+    source.registerDaxStream(kStream + 3, 3);
+    source.releaseDaxChannel(3, DaxConsumer::Bridge);
+    QTimer::singleShot(3000, &grace, &QEventLoop::quit);
+    grace.exec();
+    check(stream.daxStreamIdForChannel(8) == kStream + 8,
+          "a previous session's grace timer cannot remove a reused channel and ID");
+    check(session && source.currentDaxRemoval(kStream + 3, session),
+          "reacquire does not suppress removal of the retired stream");
+    stream.resetDaxChannelsForDisconnect();
+    check(!source.currentDaxRemoval(kStream + 3, session), "disconnect invalidates queued removal");
+
+    check(creates == 4 && removes == 1 && retirements == 1 && detachedCalls == 1,
+          "only the active group receives create, grace removal and retirement");
+    active.disconnect();
+    VitaSequenceLossLogTestAccess::feed(stream, packet(0, 0x03e3, pcm(0, true)), 0);
+    source.unregisterDaxStream(kStream);
+    source.registerDaxStream(kStream, 1);
+    VitaSequenceLossLogTestAccess::feed(stream, packet(1, 0x03e3, pcm(1, true)), 1);
+    QCoreApplication::processEvents();
+    check(pcmCount == 1, "retired PCM cannot cross same-ID replacement");
+    source.unregisterDaxStream(kStream);
+    source.registerIqStream(kStream, 4, "0x40000000", 96000);
+    VitaSequenceLossLogTestAccess::feed(stream,
+        packet(2, 0x02e5, QByteArray::fromHex("0000803e000000bf")), 2);
+    QCoreApplication::processEvents();
+    check(iqCount == 1 && retirements == 1 && detachedCalls == 1,
+          "control disconnect preserves PCM and IQ on the same context");
+}
+
+void daxIqDelivery()
+{
+    PanadapterStream stream;
+    DaxReceive& source = stream;
+    QObject consumer;
+    QVector<DaxIqFrame> received;
+    source.subscribeIq(&consumer, [&](const DaxIqFrame& frame) { received.append(frame); });
+    const QByteArray pair = QByteArray::fromHex("0000803e000000bf");
+    auto feed = [&](int index, quint16 code, const QByteArray& bytes) {
+        VitaSequenceLossLogTestAccess::feed(stream, packet(index, code, bytes), index);
+    };
+    source.registerIqStream(kStream, 4, "0x40000000", 96000);
+    feed(0, 0x02e5, pair);
+    source.registerIqStream(kStream, 4, "0x40000001", 96000);
+    feed(1, 0x02e4, pair);
+    feed(2, 0x02e5, pair);
+    source.registerIqStream(kStream, 4, "0x40000001", 96000);
+    feed(3, 0x02e5, pair + QByteArray(4, 'x'));
+    feed(4, 0x02e5, QByteArray::fromHex("0000807f00000000"));
+    feed(5, 0x02e5, pair);
+    QCoreApplication::processEvents();
+    check(received.size() == 2 && received.first().sampleRate == 96000 && received.first().channel == 4
+          && received.first().samples == QVector<float>{0.25f, -0.5f} && received.last().discontinuity,
+          "IQ retains native values, actual packet rate and gaps while dropping bad and retired blocks");
+    feed(6, 0x02e5, pair);
+    source.unregisterIqStream(kStream);
+    source.registerIqStream(kStream, 4, "0x40000001", 96000);
+    QCoreApplication::processEvents();
+    check(received.size() == 2 && !received.first().current(), "reused ID cannot revive an IQ lease");
+    QMetaObject::Connection once;
+    int delivered = 0;
+    once = source.subscribeIq(&consumer, [&](const DaxIqFrame&) {
+        ++delivered;
+        QObject::disconnect(once);
+    });
+    feed(7, 0x02e6, pair);
+    feed(8, 0x02e6, pair);
+    QCoreApplication::processEvents();
+    check(delivered == 1 && received.size() == 4 && received.back().sampleRate == 192000,
+          "disconnect inside a drain suppresses only that subscriber's queued tail");
+    for (int i = 0; i < 4200; ++i) { feed(i, 0x02e6, pair); }
+    check(source.deliveryDrops() >= 104, "stalled IQ subscriber has a finite pending block budget");
+    stream.stop();
+    QCoreApplication::processEvents();
+    check(received.size() == 4 && VitaSequenceLossLogTestAccess::socketFree(stream),
+          "UDP retirement drops queued samples without requiring a real socket");
+}
+
 // ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.
 void daxRetirementDuringSpeakerDecode()
 {
@@ -161,6 +350,8 @@ void daxRetirementDuringSpeakerDecode()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    daxSubscriberLifetime();
+    daxIqDelivery();
     daxRetirementDuringSpeakerDecode();
     std::vector<int> ordered;
     for (int i = 0; i < 120; ++i) {
@@ -201,6 +392,10 @@ int main(int argc, char** argv)
         }
         const Run clean = run(input, ordered);
         const Run reordered = run(input, swapped);
+        selectedSpeaker(input, swapped, clean.samples);
+        std::vector<int> gap = ordered;
+        gap.erase(gap.begin() + 4);
+        selectedSpeaker(input, gap, run(input, gap).samples);
         check(clean.samples.size() == 120 * 240 * 2, "ordered audio emits exactly the supplied frames");
         check(reordered.samples == clean.samples, "reordered audio is bit-identical to ordered decode, including Opus");
         check(reordered.losses == 0 && reordered.breaks == 0 && reordered.reordered == 4,

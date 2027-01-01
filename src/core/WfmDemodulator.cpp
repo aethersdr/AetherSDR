@@ -203,9 +203,21 @@ void WfmDemodulator::ensureDsp(int iqRateHz)
 // Slot handlers
 // ---------------------------------------------------------------------------
 
+bool WfmDemodulator::ownsIqRoute() const
+{
+    if (!m_daxIq || m_daxIq->streamRevision(DAX_CHANNEL) != m_iqRevision) { return false; }
+    const QString& pan = m_daxIq->stream(DAX_CHANNEL).panId;
+    if (pan.isEmpty() || m_panId.isEmpty() || pan.compare(m_panId, Qt::CaseInsensitive) == 0) { return true; }
+    const quint32 actualId = pan.toUInt(nullptr, 16);
+    return actualId != 0 && actualId == m_panId.toUInt(nullptr, 16);
+}
+
 void WfmDemodulator::onStreamChanged(int channel)
 {
-    if (!m_daxIq) { return; }
+    if (!m_daxIq || m_daxIq->streamRevision(DAX_CHANNEL) != m_iqRevision) { return; }
+    bool valid = false;
+    const quint32 pan = m_daxIq->stream(DAX_CHANNEL).panId.toUInt(&valid, 16);
+    if (!ownsIqRoute() && (!valid || pan != 0)) { return; }
     const auto& s = m_daxIq->stream(DAX_CHANNEL);
     if (channel != DAX_CHANNEL || m_panSent || m_panId.isEmpty()) return;
     if (!s.exists || s.streamId == 0) return;
@@ -214,7 +226,8 @@ void WfmDemodulator::onStreamChanged(int channel)
 
 void WfmDemodulator::onIqSamples(int channel, QVector<float> iq, int sampleRate)
 {
-    if (channel != DAX_CHANNEL || !m_active || !m_waveOut) return;
+    if (channel != DAX_CHANNEL || !m_active || !m_waveOut || !ownsIqRoute()) { return; }
+    if (!m_panId.isEmpty() && m_daxIq->stream(channel).panId.isEmpty()) { return; }
     ensureDsp(sampleRate > 0 ? sampleRate : AUDIO_RATE);
     processIqFloat(iq.constData(), iq.size() / 2);
 }

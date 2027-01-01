@@ -4,9 +4,28 @@
 #include <atomic>
 #include <cstdint>
 
+#include "core/dsp/LiveSnapshot.h"
+
 #include <QtGlobal>
 
 namespace AetherSDR {
+
+// What the limiter did over the last moments, for AetherTX's picture: peaks per
+// hop of kHopMs, after Trim.
+struct LimiterLive {
+    static constexpr int kHopMs = 5;
+    static constexpr int kHops = 48;
+
+    struct Hop {
+        float inputDb;    // into the limiter
+        float outputDb;   // out of it, later by the look-ahead
+        float gainDb;     // the deepest gain; 0 while the limiter is off
+        float ceilingDb;  // in force
+    };
+    std::array<Hop, kHops> recent;  // hop n at n % kHops
+    std::uint32_t hops;             // since the start
+    std::uint32_t limiting;         // whether the limiter is on
+};
 
 // Final nonlinear stage of the 48 kHz TX chain: after every user stage and PC mic
 // gain, before the 48->24 kHz egress SRC. A look-ahead brickwall: no 48 kHz
@@ -99,6 +118,9 @@ public:
     // on/off change while the limiter is working can need it.
     quint64 safetyClipCount() const noexcept;
 
+    // The picture's readings. False before the first hop.
+    bool readLive(LimiterLive& live) const noexcept { return m_live.read(live); }
+
     double sampleRate() const noexcept
     {
         return m_sampleRate.load(std::memory_order_relaxed);
@@ -142,6 +164,7 @@ private:
     };
 
     void recacheIfDirty() noexcept;
+    void finishLiveHop(bool enabled) noexcept;
     int  framesForMs(float ms, double rate) const noexcept;
     // Restart the gain path for a window of `window` samples, every slot
     // holding `gain`.
@@ -193,6 +216,18 @@ private:
     // tripped the limiter divided by total samples in the window.
     // Implemented as an exponential one-pole over per-block ratios.
     float m_activityAcc{0.0f};
+
+    // The picture's hop in progress, and the snapshot it goes into.
+    struct LiveHop {
+        float input{0.0f};
+        float output{0.0f};
+        float gain{1.0f};
+        int   frames{0};
+    };
+    LiveHop     m_liveHop;
+    int         m_liveHopFrames{120};
+    LimiterLive m_liveScratch{};
+    LiveSnapshot<LimiterLive> m_live;
 };
 
 } // namespace AetherSDR

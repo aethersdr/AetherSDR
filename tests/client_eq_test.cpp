@@ -13,6 +13,7 @@
 #include <vector>
 
 using AetherSDR::ClientEq;
+using AetherSDR::EqLive;
 
 namespace {
 
@@ -399,6 +400,59 @@ void testPerBandEnable()
 
 } // namespace
 
+// The display gets the samples before and after, over blocks that do not fit
+// its ring, and the audio is the same with a reader and without.
+void testLiveSamplesAreTheAudio()
+{
+    ClientEq eq;
+    ClientEq unread;
+    for (ClientEq* one : {&eq, &unread}) {
+        one->prepare(kSampleRate);
+        one->setActiveBandCount(1);
+        ClientEq::BandParams band;
+        band.freqHz = 900.0f;
+        band.gainDb = 9.0f;
+        one->setBand(0, band);
+        one->setMasterGain(0.5f);
+        one->setEnabled(true);
+    }
+    AetherSDR::EqLive live;
+    report("live: nothing before audio", !eq.readLive(live));
+    constexpr int kFrames = 6000;
+    std::vector<float> in(kFrames * 2);
+    for (int i = 0; i < kFrames; ++i) {
+        in[static_cast<size_t>(i) * 2] = 0.4f * std::sin(static_cast<float>(i) * 0.11f);
+        in[static_cast<size_t>(i) * 2 + 1] = 0.2f * std::cos(static_cast<float>(i) * 0.05f);
+    }
+    std::vector<float> out = in;
+    std::vector<float> plain = in;
+    int read = 0;
+    for (int at = 0; at < kFrames; at += 500) {
+        eq.process(out.data() + at * 2, 500, 2);
+        unread.process(plain.data() + at * 2, 500, 2);
+        read += eq.readLive(live) ? 1 : 0;
+    }
+    report("live: reading changes no sample", out == plain && read > 0);
+    bool same = live.frames > EqLive::kSamples && live.frames <= kFrames;
+    for (std::uint32_t f = live.frames - EqLive::kSamples; same && f < live.frames; ++f) {
+        const auto mono = [f](const std::vector<float>& audio) {
+            return 0.5f * (audio[f * 2] + audio[f * 2 + 1]);
+        };
+        same = live.input[f % EqLive::kSamples] == mono(in)
+            && live.output[f % EqLive::kSamples] == mono(out);
+    }
+    report("live: the samples are the audio's", same, "frames=" + std::to_string(live.frames));
+    // One block longer than the ring.
+    std::vector<float> longBlock(in.begin(), in.begin() + 5000 * 2);
+    const std::vector<float> before = longBlock;
+    eq.process(longBlock.data(), 5000, 2);
+    report("live: a long block leaves its end", eq.readLive(live)
+           && live.input[(live.frames - 1) % EqLive::kSamples]
+                  == 0.5f * (before[9998] + before[9999])
+           && live.output[(live.frames - 1) % EqLive::kSamples]
+                  == 0.5f * (longBlock[9998] + longBlock[9999]));
+}
+
 int main()
 {
     std::printf("ClientEq DSP test harness (fs=%.0f Hz, block=%d)\n\n",
@@ -413,6 +467,7 @@ int main()
     testSweepNoClick();
     testBandCascade();
     testPerBandEnable();
+    testLiveSamplesAreTheAudio();
 
     std::printf("\n%s\n",
                 g_failed == 0

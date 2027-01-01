@@ -1,5 +1,7 @@
 #include "CanonWindow.h"
 
+#include "CanonIndicators.h"
+#include "CanonScrollBarStyle.h"
 #include "FramelessMoveHelper.h"
 
 #include "core/AppSettings.h"
@@ -58,9 +60,22 @@ CanonWindow::CanonWindow(const QString& title, QWidget* parent, Kind kind)
 
     // The app stylesheet gives dialogs an opaque background, which would fill
     // the square behind the rounded corners. This window paints its own ground.
-    ThemeManager::instance().applyStyleSheet(
-        this, "AetherSDR--CanonWindow { background: transparent; border: none; }"
-              "QWidget#canonBody { background: transparent; }");
+    // On glass, a group's title takes the window's accent: the app stylesheet
+    // otherwise colors it with the accent outside the canon scope.
+    const QString inherited = ThemeManager::instance().containerPathFor(parent);
+    if (inherited != QStringLiteral("canon") && !inherited.startsWith(QStringLiteral("canon/"))) {
+        theme::setContainer(this, QStringLiteral("canon"));
+    }
+    applyCanonSheet(this, [this] {
+        const bool glass = !ThemeManager::instance().value(
+            this, QStringLiteral("color.canon.glass.top")).isEmpty();
+        return QStringLiteral("AetherSDR--CanonWindow { background: transparent; border: none; }"
+                              "QWidget#canonBody { background: transparent; }")
+            + (glass ? QStringLiteral("QGroupBox::title { color: {{color.canon.cyan}}; }"
+                                      "QAbstractItemView { alternate-background-color: {{color.canon.raised}}; }")
+                         + canonScrollBarRules()
+                     : QString());
+    });
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(kInset, kInset, kInset, kInset);
@@ -139,7 +154,7 @@ void CanonWindow::hideEvent(QHideEvent* event)
     // Move and resize saves are in memory; hiding flushes them to disk. Here,
     // not in closeEvent(): Escape and Ctrl+W go through QDialog::reject(),
     // which closes the window (WA_DeleteOnClose applies) without calling it.
-    if (!m_geometryKey.isEmpty() && m_placed) {
+    if (savesGeometry() && m_placed) {
         saveGeometryToSettings();
         AppSettings::instance().save();
     }
@@ -153,17 +168,23 @@ void CanonWindow::hideEvent(QHideEvent* event)
 // CanonWindow) is read once and replaced on the next save.
 void CanonWindow::saveGeometryToSettings()
 {
-    if (m_geometryKey.isEmpty()) {
+    if (!savesGeometry()) {
         return;
     }
     const QRect g = geometry();
-    AppSettings::instance().setValue(m_geometryKey, QStringLiteral("%1,%2,%3,%4")
-        .arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
+    const QString value = QStringLiteral("%1,%2,%3,%4")
+        .arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height());
+    if (m_storeGeometry) {
+        m_storeGeometry(value);
+    } else {
+        AppSettings::instance().setValue(m_geometryKey, value);
+    }
 }
 
 CanonWindow::Restored CanonWindow::restoreGeometryFromSettings()
 {
-    const QString saved = AppSettings::instance().value(m_geometryKey).toString();
+    const QString saved = m_loadGeometry
+        ? m_loadGeometry() : AppSettings::instance().value(m_geometryKey).toString();
     if (saved.isEmpty()) {
         return Restored::Nothing;
     }
@@ -204,7 +225,7 @@ void CanonWindow::showEvent(QShowEvent* event)
     // A saved geometry is applied before QDialog::showEvent(), as
     // PersistentDialog does, so the window maps at its saved size.
     Restored restored = Restored::Nothing;
-    if (!m_placed && !m_geometryKey.isEmpty()) {
+    if (!m_placed && savesGeometry()) {
         m_restoringGeometry = true;
         restored = restoreGeometryFromSettings();
         m_restoringGeometry = false;
@@ -281,6 +302,57 @@ void CanonWindow::paintEvent(QPaintEvent*)
     QPainter(this).drawPixmap(0, 0, m_ground);
 }
 
+namespace {
+
+// Clear Obsidian, as the glass VFO flag has it (VfoFlagGlass.cpp): smoked
+// glass, a quiet light rising from the foot, a catchlight along the top edge
+// and a sapphire rim. For a theme scope that defines color.canon.glass.*.
+void paintGlassGround(QPainter& p, const QWidget* scope, const QPainterPath& outline, const QRectF& r)
+{
+    const auto token = [scope](const char* name) {
+        return ThemeManager::instance().color(scope, QStringLiteral("color.canon.glass.") + QLatin1String(name));
+    };
+    const auto faded = [](QColor c, double share) {
+        c.setAlphaF(static_cast<float>(c.alphaF() * share));
+        return c;
+    };
+    QLinearGradient body(r.topLeft(), r.bottomLeft());
+    body.setColorAt(0.0, token("top"));
+    body.setColorAt(0.30, token("mid"));
+    body.setColorAt(1.0, token("bottom"));
+    p.fillRect(r, body);
+
+    const QColor light = token("light");
+    const auto bloom = [&](const QPointF& at, double rx, double ry) {
+        QRadialGradient g(QPointF(0.0, 0.0), 1.0);
+        g.setColorAt(0.0, light);
+        g.setColorAt(0.35, faded(light, 0.45));
+        g.setColorAt(0.7, faded(light, 0.10));
+        g.setColorAt(1.0, faded(light, 0.0));
+        p.save();
+        p.translate(at);
+        p.scale(rx, ry);
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0);
+        p.restore();
+    };
+    bloom({r.center().x(), r.bottom()}, r.width() * 0.58, std::min(150.0, r.height() * 0.45));
+
+    const QColor glint = token("glint");
+    QLinearGradient catchlight(r.topLeft(), r.topRight());
+    catchlight.setColorAt(0.0, faded(glint, 0.0));
+    catchlight.setColorAt(0.5, glint);
+    catchlight.setColorAt(1.0, faded(glint, 0.0));
+    p.setClipping(false);
+    p.setPen(QPen(token("rim"), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(outline);
+    p.fillRect(QRectF(r.left() + 10.0, r.top() + 0.5, r.width() - 20.0, 1.0), catchlight);
+}
+
+} // namespace
+
 void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius)
 {
     auto& tm = ThemeManager::instance();
@@ -305,6 +377,11 @@ void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qrea
     const QRectF r = shape.boundingRect();
     p.setClipPath(shape);
 
+    if (!tm.value(scope, QStringLiteral("color.canon.glass.top")).isEmpty()) {
+        paintGlassGround(p, scope, outline, r);
+        p.restore();
+        return;
+    }
     p.fillRect(r, tm.color(scope, QStringLiteral("color.canon.ground")));
 
     auto bloom = [&](const QPointF& centre, qreal reach, const QString& token) {

@@ -1,6 +1,5 @@
-// aetherd RFC 2.3 — MeterModel touchpoint: FlexBackend::decodeMeterStatus.
-// Pins the SmartSDR meter-status wire decode (definitions + removal) that moved
-// out of RadioModel::handleMeterStatus. (#4070: typed MeterDef payload.)
+// aetherd RFC 2.3. Verify that Flex meter status produces typed meter
+// definitions and removals (#4070).
 
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/MeterDef.h"

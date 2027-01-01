@@ -27,15 +27,19 @@ public:
 
     // Update the meter.  Both apply the same fast-attack / slow-release
     // smoothing as the EQ output fader so the visual feel matches.
-    void setPeakDb(float peakDb);
+    virtual void setPeakDb(float peakDb);
     void setPeakLinear(float peakLinear);
 
 protected:
     void paintEvent(QPaintEvent* ev) override;
 
-private:
     QString m_headerText{"OUT"};
     float   m_smoothedPeak{-120.0f};
+    void smoothPeak(float peakDb);
+    // The level in words, at reading pace.
+    QString readout();
+
+private:
 
     // Numeric readout throttling — re-format the dB text only at
     // kMeterReadoutUpdateMs (10 Hz) so the digits are eye-readable

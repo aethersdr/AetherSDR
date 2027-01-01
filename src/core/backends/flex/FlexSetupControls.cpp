@@ -94,6 +94,9 @@ ReceiveDispatch FlexBackend::requestRadioSetup(const RadioSetupRequest& request,
     case Field::Tx2DelayMs: command = QStringLiteral("interlock tx2_delay=") + integer(); break;
     case Field::Tx3DelayMs: command = QStringLiteral("interlock tx3_delay=") + integer(); break;
     case Field::TimeoutMs: command = QStringLiteral("interlock timeout=") + integer(); break;
+    // FlexLib Radio.cs: 1 = TX REQ is active high.
+    case Field::RcaTxReqPolarity: command = QStringLiteral("interlock rca_txreq_polarity=") + boolean(); break;
+    case Field::AccTxReqPolarity: command = QStringLiteral("interlock acc_txreq_polarity=") + boolean(); break;
     case Field::MaximumPowerPercent: command = QStringLiteral("transmit set max_power_level=") + integer(); break;
     case Field::ShowTxInWaterfall: command = QStringLiteral("transmit set show_tx_in_waterfall=") + boolean(); break;
     case Field::MeterDuringReceive: command = QStringLiteral("transmit set met_in_rx=") + boolean(); break;

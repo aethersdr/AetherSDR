@@ -2,6 +2,7 @@
 // agent automation bridge over an owner-only local socket (no radio transport).
 // #6437 regression: published FlexLib rates, production request
 // admission, applet restore and replacement. No firmware peer or RF operation.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "PanControlTestFixture.h"
 #include "core/AppSettings.h"
@@ -63,10 +64,10 @@ public:
         server.m_clients.append(cs);
         QObject::connect(&client, &TciClient::textMessageReceived,
                          &server, &TciServer::onTextMessage);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000000"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
         QSignalSpy commands(&model.daxIqModel(), &DaxIqModel::controlRequested);
         bool ok = true;
         const auto expect = [&ok](bool value, const char* phase) {
@@ -114,10 +115,10 @@ public:
     {
         changeModel(QStringLiteral("FLEX-6700"));
         TciServer server(&model);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000001"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000001"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000001"), {{"client_handle", "0x71"}});
         server.m_iqPanChannel.insert(QStringLiteral("0x4000000f"), 1);
         server.m_tciIqChannels.insert(1);
         (void)server.ensureIqStream(0);
@@ -147,6 +148,28 @@ public:
         return spared;
     }
 
+    static bool releaseAfterPanChange(RadioModel& model, const quint32& lastId, const QString& pan)
+    {
+        TciServer server(&model);
+        DaxIqModel& iq = model.daxIqModel();
+        server.wireSlice(0, model.slice(0));
+        if (!server.ensureIqStream(0)) { return false; }
+        const quint32 id = lastId;
+        iq.applyStreamDelta(iqStatus(id, {{"daxiq_channel", "1"}, {"pan", "0x40000001"}}));
+        if (!server.ownsIqChannel(1)) { return false; }
+        iq.applyStreamDelta(iqStatus(id, {{"pan", pan}}));
+        if (server.ownsIqChannel(1)) { return false; }
+        QSignalSpy requests(&iq, &DaxIqModel::controlRequested);
+        server.releaseIqChannel(1);
+        bool removed = false;
+        for (const QList<QVariant>& args : requests) {
+            const auto request = qvariant_cast<AudioStreamRequest>(args.first());
+            removed |= request.action == AudioStreamAction::Remove && request.streamId == id;
+        }
+        iq.handleStreamRemoved(id);
+        return removed && server.ensureIqStream(0) && lastId != id;
+    }
+
     static bool rateReplacement(RadioModel& model, const std::function<void(const QString&)>& changeModel)
     {
         TciServer server(&model);
@@ -161,10 +184,10 @@ public:
         server.m_clients.append(cs);
         QObject::connect(&client, &TciClient::textMessageReceived,
                          &server, &TciServer::onTextMessage);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000000"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
         emit client.textMessageReceived(QStringLiteral("iq_samplerate:192000;"));
         bool ok = server.m_iqSampleRate == 192000 && server.ensureIqStream(0);
         model.daxIqModel().handleDisconnect();
@@ -257,7 +280,7 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("dax-iq-rate-limits"));
     qputenv("XDG_RUNTIME_DIR", profile.path().toUtf8());
-    // Every new IQ stream builds a pipe, which loads module-pipe-source through
+    // Explicit desktop IQ output loads module-pipe-source through
     // pactl on the model's worker thread. Answer it here instead: no process is
     // launched from that thread, and the host's pactl never matters (#6726).
     static std::atomic<int> pactlCalls{0};
@@ -359,7 +382,12 @@ int main(int argc, char** argv)
     commands.clear();
     iq.setSampleRate(1,192000);
     check(commands.isEmpty(), "96 kHz model rejects pre-create 192 kHz request");
-    status(0x101,1,48000);
+    status(0x102,1,96000);
+    check(commands.isEmpty(), "a remembered preference cannot retune a passive stream");
+    iq.handleStreamRemoved(0x102);
+    check(iq.createStream(1), "an explicit owner requests IQ after reconnect");
+    commands.clear();
+    status(source->nextId,1,48000);
     check(commands.size() == 1 && qvariant_cast<AudioStreamRequest>(commands.at(0).at(0)).sampleRate == 96000,
           "new session clamps previously accepted 192 kHz intent before reapply");
     commands.clear();
@@ -392,6 +420,12 @@ int main(int argc, char** argv)
         source->model = name;
     }),
           "a closed pan's TCI IQ binding is dropped instead of blocking the channel");
+    for (const QString& pan : {QStringLiteral("0x0"), QStringLiteral("0x40000002")}) {
+        iq.handleDisconnect();
+        check(TciServerReviewTest::releaseAfterPanChange(model, source->nextId, pan),
+              "TCI rejects mismatched IQ delivery but releases and restarts its allocation");
+    }
+    iq.handleDisconnect();
     check(TciServerReviewTest::releaseBeforeStatusSparesLaterStream(model),
           "a TCI IQ release before the create status spares a later DAX IQ applet stream");
     iq.handleDisconnect();
@@ -455,6 +489,7 @@ int main(int argc, char** argv)
     check(rates.last().at(1).toInt() == 192000 && enables.size() == 2,
           "reconnect restores valid 192k selection");
 
+    RadioConnection replacementIdentity;
     RadioModel replacement;
     auto other = std::make_unique<RateBackend>();
     RateBackend* otherSource = other.get();
@@ -551,10 +586,13 @@ int main(int argc, char** argv)
     pendingApplet.setRadioModel(nullptr);
 
     // Profile recovery seeds the supported remembered rate before creating.
+    TxOperationIntegrationTestAccess::identity(replacement, replacementIdentity, otherSource);
+    const auto releaseReplacement = qScopeGuard([&] { TxOperationIntegrationTestAccess::release(replacement); });
+    replacementIq.enableOutputs();
     QSignalSpy recoveryCommands(&replacementIq, &DaxIqModel::controlRequested);
     replacementIq.setSampleRate(4, replacementIq.sampleRateForPreference(192000));
-    replacementIq.createStream(4);
-    replacementIq.applyStreamDelta(iqStatus(0x204, {{"daxiq_channel", "4"}, {"daxiq_rate", "48000"}}));
+    check(replacementIq.createStream(4), "profile recovery dispatches an owned stream create");
+    replacementIq.applyStreamDelta(iqStatus(otherSource->nextId, {{"daxiq_channel", "4"}, {"daxiq_rate", "48000"}}));
     bool recoveredAt96k = false;
     for (const QList<QVariant>& command : recoveryCommands) {
         recoveredAt96k = recoveredAt96k || qvariant_cast<AudioStreamRequest>(command.first()).sampleRate == 96000;

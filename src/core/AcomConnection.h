@@ -23,6 +23,7 @@ class AcomConnection : public QObject {
 
 public:
     explicit AcomConnection(QObject* parent = nullptr);
+    ~AcomConnection() override;
 
     bool isConnected() const { return m_connected; }
     QString description() const;  // "COM4" or "192.168.1.52:7000", for status display

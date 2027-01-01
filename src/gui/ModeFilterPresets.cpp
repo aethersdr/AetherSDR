@@ -1,6 +1,8 @@
 #include "ModeFilterPresets.h"
 
+#include "ModeFamily.h"
 #include "VoiceModeGate.h"   // isCwMode
+#include "models/ModeVocabulary.h"
 #include "core/backends/RadioCapabilities.h"
 
 #include <algorithm>
@@ -101,10 +103,10 @@ bool squelchAvailableInMode(const QString& mode, const SquelchLevelScale* scale,
             return scale->appliesTo(mode);
         }
     }
-    // Digital/RTTY feed decoders and SQL gates weak FSK (#2504); a radio holds
-    // CW squelch itself. Only an all-mode radio squelch lifts that rule.
+    // Preserve packet squelch where the radio allows it. CW and weak
+    // decoder signals retain the generic gate.
     return (modeIndependentSquelch && !externalReplacement)
-        || !(mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY" || isCwMode(mode));
+        || !(isDecoderDataMode(mode) || isCwMode(mode));
 }
 
 QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* control)
@@ -152,12 +154,15 @@ const QVector<int>& widthsForMode(const QString& mode)
     static const QVector<int> rtty{250, 300, 350, 400, 500, 1000, 1500, 3000};
     static const QVector<int> dfm{6000, 8000, 10000, 12000, 14000, 16000, 18000, 20000};
     static const QVector<int> fm{};
+    // The narrowest is the mode's own filter; anything less cuts the modem.
+    static const QVector<int> rad2{1400, 1600, 1800, 2000, 2400, 3000, 4000, 6000};
 
+    if (mode == "RAD2") return rad2;
     if (mode == "USB" || mode == "LSB") return usb;
-    if (mode == "AM" || mode == "SAM") return am;
+    if (isAmFamilyMode(mode)) return am;
     if (isCwMode(mode)) return cw;
-    if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return dig;
-    if (mode == "RTTY") return rtty;
+    if (AetherSDR::ModeFamily::isDigital(mode)) return dig;
+    if (isRttyMode(mode)) return rtty;
     if (mode == "DFM") return dfm;
     if (isFmMode(mode)) {
         return fm;
@@ -165,11 +170,24 @@ const QVector<int>& widthsForMode(const QString& mode)
     return usb;
 }
 
+Edges edgesForAudioCutoffs(const QString& mode, int low, int high, bool rttyMarkRelative)
+{
+    if (mode == "LSB" || mode == "DIGL" || mode == "FDVL"
+        || (mode == "RTTY" && !rttyMarkRelative)) {
+        return {-high, -low};
+    }
+    if (isCarrierStraddlingMode(mode)) {
+        return {-high, high};
+    }
+    return {low, high};
+}
+
 Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
 {
     int lo = 0, hi = 0;
 
-    if (mode == "DIGU") {
+    if (AetherSDR::ModeFamily::usesDiguOffsetPresets(mode)) {
+        // §10.4 G3 — RAD2 lands here too, for the same reason as RxApplet.
         // For widths < 3000 Hz, center the filter on the stored digu_offset.
         // SmartSDR behavior (fw v1.4.0.0): offset is the audio center frequency;
         // filter spans [offset - width/2, offset + width/2], clamped so lo >= 95.
@@ -177,6 +195,13 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // upward — preserve that behavior unchanged.
         if (widthHz < 3000) {
             int offset = ctx.diguOffset;
+            if (mode == "RAD2") {
+                // The modem's place in the audio is fixed, so every preset has
+                // to hold 800-2200 Hz, the filter the mode registers. The
+                // offset moves the passband only as far as that allows.
+                widthHz = std::max(widthHz, 1400);
+                offset = std::clamp(offset, 2200 - widthHz / 2, 800 + widthHz / 2);
+            }
             lo = offset - widthHz / 2;
             hi = offset + widthHz / 2;
             if (lo < 95) {
@@ -210,20 +235,14 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // passband equals the labeled width. Mirror of USB below the
         // carrier: edge nearest the carrier is -100 Hz. (#3292)
         hi = -100; lo = -100 - widthHz;
-    } else if (mode == "RTTY") {
-        // RTTY: RF_frequency = mark. Filter is relative to mark.
-        // Space is at -rttyShift. Passband should encompass both tones.
-        // Expand symmetrically around the midpoint between mark(0) and space(-shift).
-        int shift = ctx.rttyShift;
-        int mid = -shift / 2;
-        lo = mid - widthHz / 2;
-        hi = mid + widthHz / 2;
+    } else if (isRttyMode(mode)) {
+        const auto [low, high] = rttyPassbandEdges(mode, widthHz, ctx.rttyShift, ctx.rttyCarrierLowCutHz);
+        return {low, high};
     } else if (isCwMode(mode)) {
         // Carrier-relative on both sidebands; the receiver's BFO owns pitch.
         lo = -widthHz / 2;
         hi =  widthHz / 2;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB"
-               || isFmMode(mode) || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode)) {
         lo = -(widthHz / 2); hi = (widthHz / 2);
     } else if (mode == "NT") {
         lo = 95;

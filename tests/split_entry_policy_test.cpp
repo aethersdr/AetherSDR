@@ -191,7 +191,7 @@ int main()
     check(disable.indexOf("setTxSlice(true)") >= 0
               && disable.indexOf("setTxSlice(true)") < disable.indexOf("closeSplitCreatedPan()"),
           "TX moves back to the RX slice before the TX pan closes");
-    const QByteArray resolve = body(mainWindow, "void MainWindow::resolveSplitPairs(");
+    const QByteArray resolve = body(mainWindow, "MainWindow::liveSplitPairs(");
     check(resolve.contains("m_splitTxSliceId") && resolve.contains("m_splitRxSliceId"),
           "a split whose TX slice is on another pan is still a pair (badges, SWAP, Split Up)");
 

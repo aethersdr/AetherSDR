@@ -59,11 +59,12 @@ const Palette& palette(Look look)
         "{{color.canon.ink}}", "{{color.canon.control}}",
         {{"@radioFill@", "{{color.canon.control}}"}, {"@radioFillChecked@", "{{color.canon.nested}}"},
          {"@checkEdge@", "{{color.canon.lineHi}}"}, {"@checkFill@", "{{color.canon.control}}"},
-         {"@checkFillChecked@", "{{color.canon.cyan}}"}, {"@buttonText@", "{{color.canon.cyan}}"},
-         {"@buttonTop@", "{{color.canon.control}}"}, {"@buttonBottom@", "{{color.canon.control}}"},
+         {"@checkFillChecked@", "{{color.canon.cyan}}"}, {"@buttonText@", "{{color.canon.keyInk|color.canon.cyan}}"},
+         {"@buttonTop@", "{{color.canon.keyTop|color.canon.control}}"},
+         {"@buttonBottom@", "{{color.canon.keyBottom|color.canon.control}}"},
          {"@buttonHoverEdge@", "{{color.canon.aqua}}"}, {"@disabledEdge@", "{{color.canon.line}}"},
          {"@disabledFill@", "{{color.canon.control}}"}, {"@tabCheckedText@", "{{color.canon.aqua}}"},
-         {"@tabCheckedFill@", "{{color.canon.nested}}"}, {"@tabDisabledText@", "{{color.canon.muted}}"},
+         {"@tabCheckedFill@", "{{color.canon.tabOn|color.canon.nested}}"}, {"@tabDisabledText@", "{{color.canon.muted}}"},
          {"@inputFill@", "{{color.canon.control}}"}, {"@selection@", "{{color.canon.nested}}"},
          {"@selectionTextRule@", "selection-color: {{color.canon.ink}};"},
          {"@sliderHandleDisabled@", "{{color.canon.line}}"}, {"@sliderFillDisabled@", "{{color.canon.line}}"},
@@ -77,7 +78,7 @@ const Palette& palette(Look look)
 
 } // namespace
 
-QString styleSheet(Scale scale, Look look)
+QString styleSheet(Scale scale, Look look, const QWidget* scope)
 {
     const Palette& c = palette(look);
     const bool compact = (scale == Scale::Compact);
@@ -412,7 +413,7 @@ QScrollBar::sub-line:vertical {
         static const QRegularExpression ownIndicatorRules(QStringLiteral(
             R"((?:QCheckBox|QRadioButton)::indicator[^{]*\{(?:\{\{[^{}]*\}\}|[^{}])*\}\s*)"));
         sheet.remove(ownIndicatorRules);
-        sheet += canonIndicatorRules();
+        sheet += canonIndicatorRules(scope);
         sheet += QStringLiteral(
             "QComboBox:editable, QAbstractSpinBox {"
             " selection-background-color: {{color.canon.nested}};"

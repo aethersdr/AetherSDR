@@ -41,7 +41,7 @@ A live table of every AetherSDR thread with **Thread**, **TID**, **State**, **CP
 
 Windows does not report per-thread state, so the State column shows a dash there.
 
-<img src="/img/screens/runtime-monitor-threads.png" width="900" alt="Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR, SystemInfoCollector, AudioEngine, PanadapterStream and several data-loop threads." />
+<img src="/img/screens/runtime-monitor-threads.png" width="900" alt="Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads." />
 
 *The Runtime Monitor's Threads tab: every thread with its CPU use.*
 
@@ -109,6 +109,8 @@ Pages are grouped in a tree on the left:
 
 - The chart **Timeframe** offers 1 minute, 5 minutes, 15 minutes, 1 hour, 1 day and 1 week.
 - **Search diagnostics** (Ctrl+F, ⌘F on macOS) filters the pages by symptom, stream, protocol or measurement. Try *jitter*, *underrun*, *UDP*, *packet gaps*, *bitrate* or *WSJT-X*.
+
+Under **Audio Health**, **Playback Underruns** counts interruptions after speaker playback starts. A continuous gap counts once. Waiting for the first audio or clearing the speaker when a stream ends does not count.
 
 On Flex radios, a busy display skips superseded spectrum frames and discards old
 queued waterfall rows so it can return to current reception. Meter freshness

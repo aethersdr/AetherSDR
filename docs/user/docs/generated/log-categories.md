@@ -19,12 +19,18 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 |---|---|---|
 | Discovery | `aether.discovery` | UDP radio discovery broadcasts |
 | Connection / Commands | `aether.connection` | Raw TCP command channel lines: TX commands, RX responses, and socket state |
+| OM Power | `aether.ompower` | Amplifier TCP command, telemetry and CAT diagnostics |
 | Protocol / Status | `aether.protocol` | Parsed SmartSDR protocol handling and model status updates |
 | Audio | `aether.audio` | RX/TX audio, device negotiation, volume |
 | Audio Summary | `aether.audio.summary` | Default support log summaries for audio routing and sink/source negotiation |
 | VITA-49 | `aether.vita49` | UDP packet routing: FFT, waterfall, meters, DAX |
 | DSP | `aether.dsp` | NR2, RN2, CW decoder processing |
 | RADE | `aether.rade` | FreeDV Radio Autoencoder digital voice |
+| Flex waveform | `aether.flex.waveform` | Waveform registration and control plane: waveform create/set/remove and the stream ids |
+| RADE V2 codec | `aether.radev2.codec` | Codec core: start-up geometry and end-of-over tail sizing |
+| RADE V2 text | `aether.radev2.text` | Callsign channel: each text decoded, repeats included, and each text queued to send |
+| Flex waveform RX | `aether.flex.waveform.rx` | Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps |
+| Flex waveform TX | `aether.flex.waveform.tx` | Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey |
 | SmartLink | `aether.smartlink` | Auth0 login, TLS tunnel, WAN streaming |
 | TCI / CAT / rigctld | `aether.cat` | TCI server (slice and DAX arming, TX audio summary, TX\_CHRONO stall summary at debug: maxGap/latePolls/catch-up), rigctld TCP servers, PTY virtual serial ports |
 | DAX | `aether.dax` | Virtual audio bridge (PipeWire/CoreAudio) |
@@ -55,6 +61,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | External Services | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar), once per service, host, error and HTTP status, with TLS errors and the TLS backend in use; URLs are logged as scheme://host only |
 | QRZ Lookup | `aether.qrz` | QRZ.com callsign lookups: session, cache, CW callsign spotting, photos |
 | AetherClock | `aether.clock` | WWV/WWVB time-signal decoder: state transitions, per-second alignment, frame decodes, voter verdicts |
+| FT8/FT4 | `aether.ft8ft4` | FT8/FT4 tool: decoder start/stop and errors, per-decode and per-stage lines |
 | Hermes-Lite 2 | `aether.hl2` | HL2 backend: band changes, J16 companion-filter selection, LNA gain, and radio health telemetry |
 | Hermes-Lite 2 TX | `aether.hl2.tx` | HL2 transmit telemetry — TWO different instruments on one toggle, and the difference is the point. The RADIO’s DSIQ FIFO depth with its underflow/overflow flags and the forward/reflected power counts; AND the HOST queue’s own starvation lines, which are NOT that FIFO and which that FIFO cannot see. Separate toggle — ticking "Hermes-Lite 2" does NOT enable this (high-rate) |
 | Icom Session | `aether.icom.session` | Icom RS-BA1 session: handshake, token/auth, capabilities, keepalive |

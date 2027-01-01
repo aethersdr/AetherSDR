@@ -4,10 +4,12 @@
 #include <QString>
 #include <QVector>
 #include <QList>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
+#include "core/RadioMessageTypes.h"
 #include "core/backends/CwTextRequest.h"
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/CwxStatusDelta.h"
@@ -131,6 +133,20 @@ public:
     void sendMacro(int idx);             // 1-based (1=F1, 12=F12)
     void sendMacro(int idx, const TransmissionRoute& route);
     void saveMacro(int idx, const QString& text); // 0-based
+    void refreshMacros();
+    void clearMacros();
+    int storedMacroCount() const { return m_macroControl.slotCount; }
+    int maxMacroChars() const { return m_macroControl.maxMacroChars; }
+    bool lazyMacroLoad() const { return m_macroControl.lazyLoad; }
+    bool macroLoaded(int idx) const;
+    bool macrosLoaded() const;
+    QString macroReadOnlyReason(int idx) const;
+    std::optional<QString> resolveMacroForSend(int idx); // 0-based
+    void setMacroValidator(std::function<QString(const QString&)> validator)
+    {
+        m_macroValidator = std::move(validator);
+    }
+    void setStoredMacrosControl(CwStoredMacrosControl control);
     void erase(int numChars);
     void clearBuffer();
     // Abort any in-flight queue-drain watch and bump the epoch so replies for
@@ -179,12 +195,13 @@ signals:
     void controlRequested(const AetherSDR::CwTextRequest& request);
     void replyControlRequested(const AetherSDR::CwTextRequest& request, int epoch, int nChars);
     void speedChanged(int wpm);
-    void requestRejected(const QString& reason);
+    void requestRejected(const QString& reason, MessageSeverity severity = MessageSeverity::Warning);
     void speedStepChanged(int step);
     void delayChanged(int ms);
     void qskChanged(bool on);
     void charSent(int index);           // character at index was keyed
     void erased(int start, int stop);
+    void macrosCleared();
     void macroChanged(int idx, const QString& text);  // 0-based
     void dxCallChanged(const QString& call);
     void liveChanged(bool on);
@@ -206,6 +223,7 @@ signals:
 private:
     // What the radio's slot holds for a typed macro: speed marks and {CALL} removed.
     QString portableMacroText(const QString& typed) const;
+    QString macroName(int idx) const;
     // The text to show for a slot the radio reports: the saved typed text while
     // its portable form equals the report, else the report. Never removes the
     // saved text.
@@ -239,12 +257,20 @@ private:
     bool    m_live{false};
     bool    m_practice{false};
     bool    m_speedModifiersEnabled{true};
+    CwStoredMacrosControl m_macroControl;
     int     m_sentIndex{-1};
     quint64 m_nextBlock{1};
     int     m_cwxEndIndex{-1};   // radio_index to watch for; -1 = not tracking
     int     m_drainEpoch{0};     // bumped on ESC/clear/disconnect (#3949)
     const std::shared_ptr<std::atomic<quint64>> m_clearCount{std::make_shared<std::atomic<quint64>>(0)};
-    QString m_macros[12];
+    struct MacroSlot {
+        QString text;
+        bool loaded{false};
+        bool overLimit{false};
+        std::optional<QString> pendingSave;
+    };
+    std::array<MacroSlot, 12> m_macros;
+    std::function<QString(const QString&)> m_macroValidator;
     QString m_dxCall;
     MacroTemplateStore m_macroTemplates;
 };

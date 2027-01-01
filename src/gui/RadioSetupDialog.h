@@ -48,6 +48,7 @@ class Kxpa100Model;
 class LpMeterConnection;
 class Lp500Connection;
 class MicrohamTrioModel;
+class PassiveAmpModel;
 struct PeripheralDeviceUi;
 
 // Radio Setup: the searchable, category-based configuration window, a canon
@@ -73,6 +74,7 @@ public:
                               RfkitConnection* rfkit = nullptr,
                               MicrohamTrioModel* trio = nullptr,
                               Lp500Connection* lp500 = nullptr,
+                              PassiveAmpModel* passiveAmp = nullptr,
                               OmPowerConnection* omPower = nullptr);
     void selectTab(const QString& tabName);
     void done(int result) override;
@@ -252,6 +254,7 @@ private:
     void buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
                             const std::function<void()>& refresh);
     void buildOmPowerDevice(PeripheralDeviceUi& ui, QWidget* stackParent, const std::function<void()>& refresh);
+    void buildPassiveAmpDevice(PeripheralDeviceUi& ui, QWidget* stackParent);
     void buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                           const std::function<void()>& refresh);
     void buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -305,6 +308,7 @@ private:
     Kat500Model* m_kat500{nullptr};
     Kxpa100Model* m_kxpa100{nullptr};
     MicrohamTrioModel* m_trio{nullptr};
+    PassiveAmpModel* m_passiveAmp{nullptr};
     QTreeWidget* m_navigation{nullptr};
     QStackedWidget* m_pages{nullptr};
     QLabel* m_pageTitle{nullptr};

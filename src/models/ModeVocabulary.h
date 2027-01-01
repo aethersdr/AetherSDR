@@ -5,6 +5,11 @@
 #include <QStringList>
 #include <QStringView>
 
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <utility>
+
 namespace AetherSDR {
 
 // Canonical mode vocabulary: which slice modes count as voice, and which as
@@ -26,6 +31,80 @@ inline bool isAnalogVoiceMode(QStringView mode)
         || mode == u"WFM" || mode == u"WBFM";
 }
 
+// AM-envelope modes (voice and AM-data): share the AM passband ladder and
+// carrier-straddling polarity.
+inline bool isAmFamilyMode(QStringView mode)
+{
+    return mode == u"AM" || mode == u"SAM" || mode == u"AME" || mode == u"DAM";
+}
+
+// Wideband broadcast FM modes.
+inline bool isWideFmMode(QStringView mode)
+{
+    return mode == u"WFM" || mode == u"WBFM";
+}
+
+// Narrow and wideband FM modes, including FM data (DFM).
+inline bool isFmFamilyMode(QStringView mode)
+{
+    return mode == u"FM" || mode == u"NFM" || mode == u"FMN"
+        || mode == u"DFM" || isWideFmMode(mode);
+}
+
+// Modes whose passband straddles the carrier (0 Hz) rather than sitting on one
+// sideband. Shared by SliceModel polarity normalization, filter presets, and
+// protocol passband edge helpers.
+inline bool isCarrierStraddlingMode(QStringView mode)
+{
+    return isAmFamilyMode(mode) || isFmFamilyMode(mode)
+        || mode == u"DSB" || mode == u"DRM";
+}
+
+// Native FSK RTTY (normal and reverse sideband).
+inline bool isRttyMode(QStringView mode)
+{
+    return mode == u"RTTY" || mode == u"RTTYR";
+}
+
+// A carrier-relative receiver pins the inner edge on the selected sideband.
+// For a mark-relative receiver the width spans both mark and space.
+inline std::pair<int, int> rttyPassbandEdges(QStringView mode, int widthHz, int shiftHz,
+                                             std::optional<int> carrierLowCutHz)
+{
+    const bool reverse = mode == u"RTTYR";
+    if (carrierLowCutHz) {
+        const int low = std::clamp(*carrierLowCutHz, 0, std::numeric_limits<int>::max() / 2);
+        const int high = low + std::clamp(widthHz, 0, std::numeric_limits<int>::max() - 2 * low);
+        return reverse ? std::pair{low, high} : std::pair{-high, -low};
+    }
+    const int mid = reverse ? shiftHz / 2 : -(shiftHz / 2);
+    return {mid - widthHz / 2, mid + widthHz / 2};
+}
+
+// The generic squelch gate protects weak decoder signals. AM/FM packet
+// squelch follows the receiver's declared mode restrictions.
+inline bool isDecoderDataMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL" || mode == u"NT" || mode == u"RAD2"
+        || isRttyMode(mode);
+}
+
+// Modes that transmit a client's data audio. RAD2 stays out: it decodes like a
+// data mode but sends the PC microphone.
+inline bool isDataMode(QStringView mode)
+{
+    return (isDecoderDataMode(mode) && mode != u"RAD2")
+        || mode == u"DFM" || mode == u"DAM";
+}
+
+// Modes represented by a radio-side DATA flag on top of an analog base mode
+// (SSB-D, FM-D, AM-D). Native FSK RTTY/RTTYR carry DATA=0 on CI-V radios.
+inline bool isNativeDataFlagMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL"
+        || mode == u"DFM"  || mode == u"DAM";
+}
+
 // Voice modes carry intelligible speech: the shared analog-voice table.
 // Copy Assist follows the active slice; the voice keyer follows the TX slice
 // and additionally excludes the backend's receive-only modes below. CW, data
@@ -41,6 +120,13 @@ inline bool isVoiceMode(const QString& mode)
 inline bool isVoiceTransmitMode(const QString& mode, const QStringList& receiveOnlyModes)
 {
     return isVoiceMode(mode) && !receiveOnlyModes.contains(mode, Qt::CaseInsensitive);
+}
+
+// Modes whose transmit audio comes from the DAX stream rather than the mic.
+// NFM is analog voice and stays out; DFM is FM data.
+inline bool isDaxTxMode(QStringView mode)
+{
+    return isDataMode(mode);
 }
 
 // CW/CWU use the upper sideband; CWL/CWR explicitly use the reverse sideband.

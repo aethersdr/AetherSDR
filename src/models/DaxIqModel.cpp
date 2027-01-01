@@ -109,19 +109,47 @@ DaxIqModel::DaxIqModel(QObject* parent)
     for (int i = 0; i < NUM_CHANNELS; ++i)
         m_streams[i].channel = i + 1;
 
+}
+
+void DaxIqModel::enableOutputs()
+{
+    if (m_outputs) { return; }
+    m_outputs = true;
     m_worker = new DaxIqWorker;
     m_workerThread.setObjectName(QStringLiteral("DaxIq"));
     m_worker->moveToThread(&m_workerThread);
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
-    connect(m_worker, &DaxIqWorker::levelReady,   this, &DaxIqModel::iqLevelReady);
-    connect(m_worker, &DaxIqWorker::samplesReady, this, &DaxIqModel::relayIqSamples);
-    AetherSDR::startStreamThread(&m_workerThread);   // High QoS; see AppActivity.h
+    startStreamThread(&m_workerThread);
+    bindOutput();
+}
+
+void DaxIqModel::bindReceive(DaxReceive* source)
+{
+    disconnect(m_samples);
+    disconnect(m_pipe);
+    m_receive = source;
+    if (m_receive) {
+        m_samples = m_receive->subscribeIq(this, [this](const DaxIqFrame& frame) { receive(frame); });
+        bindOutput();
+    }
+}
+
+void DaxIqModel::bindOutput()
+{
+    if (m_receive && m_worker) {
+        m_pipe = m_receive->subscribeIq(m_worker, [worker = m_worker](const DaxIqFrame& frame) {
+            worker->writeFrame(frame);
+        });
+    }
 }
 
 DaxIqModel::~DaxIqModel()
 {
     for (const AudioControlGuard& guard : m_createGuards) { guard.revoke(); }
     ShutdownTrace trace("dax_iq.thread.join");
+    disconnect(m_pipe);
+    disconnect(m_samples);
+    if (!m_worker) { return; }
     m_workerThread.quit();
     m_workerThread.wait();
 }
@@ -134,18 +162,30 @@ const DaxIqModel::IqStream& DaxIqModel::stream(int channel) const
     return m_streams[idx];
 }
 
-void DaxIqModel::relayIqSamples(int channel, const QByteArray& iqBytes, int sampleRate)
+void DaxIqModel::receive(const DaxIqFrame& frame)
 {
-    // Convert to QVector<float> only when a software demodulator is actually
-    // connected — otherwise every IQ packet would heap-allocate a copy just
-    // to be dropped, taxing the level-meter path for all users.
-    static const QMetaMethod kSig = QMetaMethod::fromSignal(&DaxIqModel::iqSamplesReady);
-    if (!isSignalConnected(kSig)) return;
-
-    QVector<float> samples(iqBytes.size() / static_cast<int>(sizeof(float)));
-    std::memcpy(samples.data(), iqBytes.constData(),
-                static_cast<size_t>(samples.size()) * sizeof(float));
-    emit iqSamplesReady(channel, std::move(samples), sampleRate);
+    const int idx = channelIndex(frame.channel);
+    if (idx < 0 || idx >= NUM_CHANNELS || !frame.current()
+        || stream(frame.channel).streamId != frame.streamId) { return; }
+    Meter& meter = m_meters[idx];
+    if (frame.discontinuity || frame.active != meter.lease) { meter = {0, 0, frame.active}; }
+    for (float sample : frame.samples) {
+        meter.sumSq += static_cast<double>(sample) * sample;
+    }
+    meter.count += frame.samples.size() / 2;
+    if (meter.count >= 2400) {
+        const float rms = static_cast<float>(std::sqrt(meter.sumSq / meter.count));
+        meter = {0, 0, frame.active};
+        const QPointer<DaxIqModel> alive(this);
+        emit iqLevelReady(frame.channel, rms);
+        if (!alive || !frame.current()) { return; }
+    }
+    if (frame.discontinuity) {
+        const QPointer<DaxIqModel> alive(this);
+        emit iqGap(frame.channel);
+        if (!alive || !frame.current()) { return; }
+    }
+    emit iqSamplesReady(frame.channel, frame.samples, frame.sampleRate);
 }
 
 void DaxIqModel::setPactlRunnerForTest(PactlRunner runner)
@@ -224,56 +264,75 @@ quint64 DaxIqModel::streamRevision(int channel) const
     return channel >= 1 && channel <= NUM_CHANNELS ? m_streamRevisions[channel - 1] : 0;
 }
 
+bool DaxIqModel::retiringCreate(int channel) const
+{
+    return createPending(channel) && !m_wanted[channel - 1] && !m_createGuards[channel - 1].permits();
+}
+
 bool DaxIqModel::createStream(int channel)
 {
     if (QThread::currentThread() != thread() || channel < 1 || channel > NUM_CHANNELS
         || supportedSampleRates().isEmpty()) { return false; }
     const int idx = channelIndex(channel);
+    if (m_streams[idx].exists || (m_createPending[idx] && !retiringCreate(channel))) { return false; }
     m_intentKnown[idx] = true;
     m_wanted[idx] = true;
-    if (m_streams[idx].exists) { return false; }
+    ++m_streamRevisions[idx];
+    // One ownership revision can span a cancelled predecessor's cleanup and
+    // the new allocation. Never issue simultaneous creates on one channel.
     if (m_createPending[idx]) {
-        m_retryAfterCancel[idx] = !m_createGuards[idx].permits();
+        m_retryAfterCancel[idx] = true;
         return false;
     }
+    return issueCreate(channel);
+}
+
+bool DaxIqModel::issueCreate(int channel)
+{
+    const int idx = channelIndex(channel);
     m_createPending[idx] = true;
     m_createdIds[idx] = 0;
-    ++m_streamRevisions[idx];
     m_createGuards[idx] = AudioControlGuard::create(30000);
     const quint64 session = m_controlSession;
     const QPointer<DaxIqModel> alive(this);
-    const quint64 revision = m_streamRevisions[idx];
-    QTimer::singleShot(30000, this, [alive, idx, session, revision] {
-        if (alive && alive->m_controlSession == session && alive->m_streamRevisions[idx] == revision
+    const quint64 attempt = ++m_createAttempts[idx];
+    QTimer::singleShot(30000, this, [alive, idx, session, attempt] {
+        if (alive && alive->m_controlSession == session && alive->m_createAttempts[idx] == attempt
             && alive->m_createPending[idx]) {
             alive->removeStream(idx + 1);
+            if (!alive || alive->m_controlSession != session || alive->m_createAttempts[idx] != attempt) { return; }
             alive->m_createPending[idx] = false;
             emit alive->streamChanged(idx + 1);
         }
     });
     AudioStreamRequest request{AudioStreamKind::Iq, AudioStreamAction::Create, 0, channel};
     request.guard = m_createGuards[idx];
-    return dispatch(request, [alive, idx, session, revision, channel](const AudioStreamReply& reply) {
-        if (!alive || alive->m_controlSession != session || alive->m_streamRevisions[idx] != revision) { return; }
+    return dispatch(request, [alive, idx, session, attempt, channel](const AudioStreamReply& reply) {
+        if (!alive || alive->m_controlSession != session || alive->m_createAttempts[idx] != attempt
+            || !alive->m_createPending[idx]) { return; }
         if (reply.result.kind == RadioControlReply::Kind::Accepted) {
             alive->m_createdIds[idx] = reply.streamId;
+            return;
         }
-        if (reply.result.kind != RadioControlReply::Kind::Accepted) {
-            if (reply.streamId != 0) { alive->m_ignoredStreams.insert(reply.streamId); }
+        if (reply.streamId != 0) { alive->m_ignoredStreams.insert(reply.streamId); }
+        if (alive->m_wanted[idx] && std::exchange(alive->m_retryAfterCancel[idx], false)
+            && reply.result.kind == RadioControlReply::Kind::Cancelled) {
+            QTimer::singleShot(0, alive, [alive, idx, channel, session, attempt] {
+                if (!alive || alive->m_controlSession != session || alive->m_createAttempts[idx] != attempt
+                    || !alive->m_createPending[idx]) { return; }
+                if (alive->m_wanted[idx]) {
+                    alive->issueCreate(channel);
+                } else {
+                    alive->m_createPending[idx] = false;
+                    emit alive->streamChanged(channel);
+                }
+            });
+        } else {
             alive->m_createPending[idx] = false;
-            if (reply.result.kind == RadioControlReply::Kind::Failed) { alive->m_wanted[idx] = false; }
-            if (alive->m_wanted[idx] && std::exchange(alive->m_retryAfterCancel[idx], false)
-                && reply.result.kind == RadioControlReply::Kind::Cancelled) {
-                QTimer::singleShot(0, alive, [alive, channel, session, revision] {
-                    if (alive && alive->m_controlSession == session && alive->m_streamRevisions[channel - 1] == revision
-                        && alive->m_wanted[channel - 1]) {
-                        alive->createStream(channel);
-                    }
-                });
-            } else {
-                // Tell whoever is waiting for this stream that it is not coming.
-                emit alive->streamChanged(channel);
-            }
+            alive->m_wanted[idx] = false;
+            // Refusal has no allocation to retire. Future status is passive.
+            if (reply.result.kind == RadioControlReply::Kind::Refused) { alive->m_intentKnown[idx] = false; }
+            emit alive->streamChanged(channel);
         }
     }) == ReceiveDispatch::Dispatched;
 }
@@ -285,10 +344,17 @@ void DaxIqModel::removeStream(int channel)
     if (idx < 0 || idx >= NUM_CHANNELS) return;
     m_wanted[idx] = false;
     m_intentKnown[idx] = true;
+    m_retryAfterCancel[idx] = false;
     m_createGuards[idx].revoke();
     const quint32 id = m_streams[idx].exists ? m_streams[idx].streamId : m_createdIds[idx];
     if (id == 0) { return; }
-    if (!m_streams[idx].exists) { m_ignoredStreams.insert(id); }
+    if (!m_streams[idx].exists) {
+        // The create reply already supplied an ID. No outstanding reply can
+        // trigger a retry, even if its matching status never arrives.
+        m_ignoredStreams.insert(id);
+        m_createdIds[idx] = 0;
+        m_createPending[idx] = false;
+    }
     dispatch({AudioStreamKind::Iq, AudioStreamAction::Remove, id, channel});
 }
 
@@ -343,22 +409,13 @@ void DaxIqModel::applyStreamDelta(const AudioStreamDelta& delta)
 
     auto& s = m_streams[idx];
 
-    // Create the IQ pipe when the stream first appears (isNew), not only on a
-    // rate CHANGE. The default daxiq_rate=48000 equals IqStream::sampleRate{48000},
-    // so a fresh enable at the default rate produced no rate delta and the pipe
-    // was never built (no module-pipe-source, no /tmp/aethersdr-iq-N.pipe, no
-    // node for WS2 to name). Guard merged: fire on existence OR rate change, and
-    // keep it OUTSIDE the daxiq_rate-present check so a status message that
-    // establishes the stream without carrying daxiq_rate still triggers it.
-    // destroyPipe is idempotent (m_pipeFds[idx]>=0 guard), so destroy-then-create
-    // is safe even with no prior pipe.
-    {
-        const int newRate = delta.iqRate.value_or(s.sampleRate);
-        if (isNew || newRate != s.sampleRate) {
-            s.sampleRate = newRate;
-            QMetaObject::invokeMethod(m_worker, [this, ch = s.channel, newRate] {
-                m_worker->destroyPipe(ch);
-                m_worker->createPipe(ch, newRate);
+    const int newRate = delta.iqRate.value_or(s.sampleRate);
+    if (isNew || newRate != s.sampleRate) {
+        s.sampleRate = newRate;
+        if (m_worker && m_wanted[idx]) {
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, ch = s.channel, newRate, streamId] {
+                worker->destroyPipe(ch);
+                worker->createPipe(ch, newRate, streamId);
             });
         }
     }
@@ -367,10 +424,13 @@ void DaxIqModel::applyStreamDelta(const AudioStreamDelta& delta)
     // the stream at its 48k default; re-apply the desired rate now that it exists
     // (proven path: "stream set ... daxiq_rate="). The rate-change status it
     // produces flows back through the guard above and rebuilds the pipe at rate.
-    const int desiredRate = sampleRateForPreference(m_desiredRate[idx]);
+    const int desiredRate = m_wanted[idx] ? requestedSampleRate(s.channel) : 0;
     const bool reapplyPending = isNew && desiredRate != 0 && desiredRate != s.sampleRate;
     if (reapplyPending) {
+        const quint64 revision = m_streamRevisions[idx];
+        const QPointer<DaxIqModel> alive(this);
         dispatch({AudioStreamKind::Iq, AudioStreamAction::SetIqRate, s.streamId, s.channel, desiredRate});
+        if (!alive || revision != m_streamRevisions[idx] || !m_wanted[idx]) { return; }
     }
     // "Rate-settling" until the actual sampleRate reaches the desired rate (the
     // applet holds its combo meanwhile). Tracks the rate gap itself, not
@@ -397,13 +457,17 @@ void DaxIqModel::handleStreamRemoved(quint32 streamId)
     m_ignoredStreams.remove(streamId);
     for (int i = 0; i < NUM_CHANNELS; ++i) {
         if (m_streams[i].streamId == streamId) {
+            m_createdIds[i] = 0;
+            m_wanted[i] = false;
+            m_intentKnown[i] = false;
+            m_createGuards[i].revoke();
             ++m_streamRevisions[i];
             int ch = m_streams[i].channel;
             m_streams[i] = IqStream{};
             m_streams[i].channel = ch;
-            QMetaObject::invokeMethod(m_worker, [this, ch] {
-                m_worker->destroyPipe(ch);
-            });
+            if (m_worker) {
+                QMetaObject::invokeMethod(m_worker, [worker = m_worker, ch] { worker->destroyPipe(ch); });
+            }
             emit streamChanged(ch);
             qCDebug(lcProtocol) << "DaxIqModel: removed IQ stream ch" << ch;
             return;
@@ -437,47 +501,29 @@ void DaxIqModel::handleDisconnect()
         int ch = m_streams[i].channel;
         m_streams[i] = IqStream{};
         m_streams[i].channel = ch;
-        QMetaObject::invokeMethod(m_worker, [this, ch] {
-            m_worker->destroyPipe(ch);
-        });
+        if (m_worker) {
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, ch] { worker->destroyPipe(ch); });
+        }
         emit streamChanged(ch);
         qCDebug(lcProtocol) << "DaxIqModel: reset IQ stream ch" << ch << "on disconnect";
     }
 }
 
-void DaxIqModel::feedRawIqPacket(int channel, const QByteArray& rawPayload, int sampleRate)
-{
-    QMetaObject::invokeMethod(m_worker,
-        [this, channel, rawPayload, sampleRate] {
-            m_worker->processIqPacket(channel, rawPayload, sampleRate);
-        });
-}
-
-// ─── DaxIqWorker ─────────────────────────────────────────────────────────────
-
 DaxIqWorker::DaxIqWorker(QObject* parent)
     : QObject(parent)
 {
-    for (int i = 0; i < DaxIqModel::NUM_CHANNELS; ++i) {
-        m_pipeFds[i] = -1;
-        m_sampleCount[i] = 0;
-        m_sumSq[i] = 0.0;
-    }
 }
 
 DaxIqWorker::~DaxIqWorker()
 {
 #ifndef Q_OS_WIN
     for (int i = 0; i < DaxIqModel::NUM_CHANNELS; ++i) {
-        if (m_pipeFds[i] >= 0) {
-            ::close(m_pipeFds[i]);
-            m_pipeFds[i] = -1;
-        }
+        destroyPipe(i + 1);
     }
 #endif
 }
 
-void DaxIqWorker::createPipe(int channel, int sampleRate)
+void DaxIqWorker::createPipe(int channel, int sampleRate, quint32 streamId)
 {
 #ifndef Q_OS_WIN
     int idx = channel - 1;
@@ -535,10 +581,12 @@ void DaxIqWorker::createPipe(int channel, int sampleRate)
         return;
     }
     m_pipeFds[idx] = fd;
+    m_pipeStream[idx] = streamId;
+    m_pipeRate[idx] = sampleRate;
     qCDebug(lcAudio) << "DaxIqWorker: opened IQ pipe ch" << channel << "rate" << sampleRate
                      << "module" << modIdx << "path" << pipePath;
 #else
-    Q_UNUSED(channel); Q_UNUSED(sampleRate);
+    Q_UNUSED(channel); Q_UNUSED(sampleRate); Q_UNUSED(streamId);
 #endif
 }
 
@@ -547,6 +595,8 @@ void DaxIqWorker::destroyPipe(int channel)
 #ifndef Q_OS_WIN
     int idx = channel - 1;
     if (idx < 0 || idx >= DaxIqModel::NUM_CHANNELS) return;
+    if (m_pipeFds[idx] < 0 && m_pipeModuleIdx[idx] == 0) { return; }
+    m_pipeRate[idx] = 0;
     if (m_pipeFds[idx] >= 0) {
         ::close(m_pipeFds[idx]);
         m_pipeFds[idx] = -1;
@@ -565,55 +615,16 @@ void DaxIqWorker::destroyPipe(int channel)
 #endif
 }
 
-void DaxIqWorker::processIqPacket(int channel, const QByteArray& rawPayload, int sampleRate)
+void DaxIqWorker::writeFrame(const DaxIqFrame& frame)
 {
-    int idx = channel - 1;
-    if (idx < 0 || idx >= DaxIqModel::NUM_CHANNELS) return;
-
-    const int numFloats = rawPayload.size() / 4;
-    const int numSamples = numFloats / 2;  // I/Q pairs
-
-    // dax_iq payloads are LITTLE-endian float32 (the radio reports
-    // payload_endian=little for this stream type — unlike pan/wf/meter/audio
-    // which are big-endian network order). Reading them big-endian byte-reverses
-    // the floats into denormals ≈ 0, which flat-lines the RMS meter AND writes
-    // garbage to the format=float32le pipe. Read little-endian (a correct no-op
-    // on an LE host) so both the meter and the pipe carry real IQ.
-    QByteArray swapped(rawPayload.size(), Qt::Uninitialized);
-    const quint32* src = reinterpret_cast<const quint32*>(rawPayload.constData());
-    quint32* dst = reinterpret_cast<quint32*>(swapped.data());
-    for (int i = 0; i < numFloats; ++i)
-        dst[i] = qFromLittleEndian(src[i]);
-
-    // Compute RMS magnitude for metering (every ~100ms worth of samples)
-    const float* floats = reinterpret_cast<const float*>(swapped.constData());
-    for (int i = 0; i < numSamples; ++i) {
-        float I = floats[2 * i];
-        float Q = floats[2 * i + 1];
-        m_sumSq[idx] += static_cast<double>(I * I + Q * Q);
-    }
-    m_sampleCount[idx] += numSamples;
-
-    // Emit level every ~2400 samples (~100ms at 24k, ~50ms at 48k)
-    if (m_sampleCount[idx] >= 2400) {
-        float rms = static_cast<float>(std::sqrt(m_sumSq[idx] / m_sampleCount[idx]));
-        emit levelReady(channel, rms);
-        m_sampleCount[idx] = 0;
-        m_sumSq[idx] = 0.0;
-    }
-
-    // Relay byte-swapped samples for software demodulators (all platforms).
-    // QByteArray is implicitly shared: this refs the existing buffer, no
-    // copy — the float conversion happens in DaxIqModel::relayIqSamples and
-    // only when something is actually listening (i.e. WFM is active).
-    emit samplesReady(channel, swapped, sampleRate);
-
-    // Write to pipe (non-blocking, Linux/macOS only)
 #ifndef Q_OS_WIN
-    if (m_pipeFds[idx] >= 0) {
-        // Non-blocking FIFO: a block the reader has no room for is dropped.
-        [[maybe_unused]] const ssize_t written = ::write(m_pipeFds[idx], swapped.constData(), swapped.size());
-    }
+    const int idx = frame.channel - 1;
+    if (idx < 0 || idx >= DaxIqModel::NUM_CHANNELS || m_pipeFds[idx] < 0
+        || frame.streamId != m_pipeStream[idx] || frame.sampleRate != m_pipeRate[idx] || !frame.current()) { return; }
+    const qsizetype bytes = frame.samples.size() * sizeof(float);
+    [[maybe_unused]] const ssize_t written = ::write(m_pipeFds[idx], frame.samples.constData(), bytes);
+#else
+    Q_UNUSED(frame);
 #endif
 }
 

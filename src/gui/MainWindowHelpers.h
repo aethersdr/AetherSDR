@@ -20,7 +20,6 @@
 #include "SpotLabelPolicy.h"        // spot ID bases, isPassiveLocalSpotId()
 
 class QKeyEvent;
-class QLabel;
 
 namespace AetherSDR {
 
@@ -179,17 +178,10 @@ int panLocalSpectrumPointsFor(const SpectrumWidget* spectrum);
 int panYpixelsFor(const SpectrumWidget* spectrum);
 bool panPixelDimensionsReady(const SpectrumWidget* spectrum);
 
-// ─── Status-bar compact labels ──────────────────────────────────────────────
-
-// The small 12 px labels of the status bar's stacked rows (model, version, GPS,
-// CPU, …). `color` is a ThemeManager token or literal. Bold is carried in the
-// stylesheet rather than QFont so a width recalculation sees the wider text.
-QString statusBarCompactLabelStyle(const QString& color, bool bold = false);
-void applyStatusBarCompactLabelStyle(QLabel* label, const QString& color, bool bold = false);
-
 // ─── Misc UI ─────────────────────────────────────────────────────────────────
 
 QPixmap buildBandStackIndicatorPixmap(bool active);
+QPixmap buildAddPanadapterPixmap(const QColor& stroke);
 
 // ─── Client connection parsing (discovery / multiFLEX) ──────────────────────
 

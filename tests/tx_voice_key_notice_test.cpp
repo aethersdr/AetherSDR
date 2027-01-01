@@ -28,7 +28,10 @@ int main()
     check("WSPR is not a voice key", isMicVoiceKey(true, true, u"USB"), false);
     for (QStringView mode : {QStringView(u"CW"), QStringView(u"CWL"),
                              QStringView(u"cwu"), QStringView(u"DIGU"),
-                             QStringView(u"DIGL"), QStringView(u"digu")}) {
+                             QStringView(u"DIGL"), QStringView(u"digu"),
+                             QStringView(u"DFM"), QStringView(u"DAM"),
+                             QStringView(u"RTTY"), QStringView(u"RTTYR"),
+                             QStringView(u"NT")}) {
         check("CW and data modes are not voice keys", isMicVoiceKey(true, false, mode), false);
     }
     // RADE encodes the computer mic on a DIGU/DIGL slice.

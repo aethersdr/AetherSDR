@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
+#include <optional>
 #include <QMap>
 #include <QPointer>
 #include <functional>
@@ -41,10 +43,13 @@ public:
     void setExtendedMode(bool on) { m_extended = on; }
     bool extendedMode() const     { return m_extended; }
 
-    // Filter edges for a rigctld passband width in the slice's mode. RTTY
-    // edges are relative to mark and centred between mark and space.
+    // RTTY is mark-relative unless the receiver declares a carrier low cut.
     static std::pair<int, int> passbandEdges(const QString& mode, int passband,
-                                             int rttyShift = 170);
+                                             int rttyShift = 170,
+                                             std::optional<int> rttyCarrierLowCutHz = std::nullopt);
+    static QString smartsdrToHamlib(const QString& mode);
+    static QString hamlibToSmartSDR(const QString& token, const QString& current,
+                                    const QStringList& advertised);
 
 private:
     QString handleLineImpl(const QString& line);
@@ -131,6 +136,8 @@ private:
     // (m_createdTxSliceId): re-resolves by id at removal time and skips if it's
     // already gone. No-op when we promoted an existing (operator) slice.
     void removeCreatedTxSlice();
+    // Show this client's split in the GUI, and forget it if the operator ends it.
+    void recordClientSplit(SliceModel* rx, SliceModel* tx);
     // Ensure a distinct TX slice exists (promote a non-RX slice or create one,
     // promoted later); no-op if one exists. Used by set_split_vfo enable and
     // set_freq/set_mode VFOB (targetable_vfo, e.g. WSJT-X Rig split).
@@ -148,8 +155,7 @@ private:
     QString rprt(int code) const;
 
     // Mode conversion tables
-    static QString smartsdrToHamlib(const QString& mode);
-    static QString hamlibToSmartSDR(const QString& mode);
+    QStringList transmitModes() const;
     static int     hamlibModeFlag(const QString& mode);
 
     RadioModel* m_model;
@@ -177,7 +183,7 @@ private:
     // Stashed split freq/mode from commands that arrived before the new slice
     // existed (single-slice path).  Applied in tryPromoteTxSlice().
     double  m_pendingSplitFreqMHz{0.0};
-    QString m_pendingSplitMode;
+    QString m_pendingSplitMode; // Wire token, resolved against the eventual TX slice.
     struct SplitCreation {
         quint64 ticket{0};
         QPointer<SliceModel> originalRx;

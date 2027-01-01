@@ -28,6 +28,9 @@ FlexCommandSession::WriteResult FlexCommandSession::Write::run(
             result = writer();
         }
     }
+    if (options.cancelGuardOnFailure && result != WriteResult::Written) {
+        options.guard.cancel();
+    }
     state->store(result == WriteResult::Written ? State::Written
         : result == WriteResult::Unknown ? State::Unknown : State::NotWritten);
     return result;

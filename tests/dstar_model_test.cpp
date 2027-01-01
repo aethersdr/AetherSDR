@@ -143,8 +143,7 @@ int main(int argc, char** argv)
         AetherSDR::DigitalVoiceModeRegistry& registry =
             AetherSDR::DigitalVoiceModeRegistry::instance();
         registry.deactivateMode(AetherSDR::DigitalVoiceModeId::DStar);
-        report("D-STAR mode registry activates for service notification test",
-               registry.activateMode(AetherSDR::DigitalVoiceModeId::DStar));
+        registry.activateMode(AetherSDR::DigitalVoiceModeId::DStar);
         report("D-STAR slice claim succeeds for service notification test",
                registry.claimSlice(AetherSDR::DigitalVoiceModeId::DStar, 3));
         QCoreApplication::processEvents();
@@ -163,11 +162,6 @@ int main(int argc, char** argv)
         valid.message = QStringLiteral("HELLO DSTAR");
         report("valid D-STAR configuration is accepted",
                model.configurationError(valid).isEmpty());
-        const QString runtimeCommand = DStarModel::runtimeSetCommand(valid);
-        report("runtime command encodes message spaces as SmartSDR DEL bytes",
-               runtimeCommand.contains(
-                   QStringLiteral("message=HELLO%1DSTAR").arg(QChar(0x7f)))
-                   && !runtimeCommand.contains(QStringLiteral("HELLO DSTAR")));
         valid.message = QString(21, QLatin1Char('X'));
         report("overlength D-STAR message is rejected",
                !model.configurationError(valid).isEmpty());

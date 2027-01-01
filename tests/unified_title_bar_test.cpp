@@ -35,6 +35,7 @@
 #include "gui/WindowChrome.h"
 #include "core/ThemeManager.h"
 
+#include <QTimer>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QColor>
@@ -749,10 +750,19 @@ int main(int argc, char** argv)
 
     // The bar paints its own fill and bottom hairline, opaque, so a tab's
     // heartbeat repaint stops at the bar instead of repainting the window.
-    {
-        check(bar->testAttribute(Qt::WA_OpaquePaintEvent),
-              "bar paints opaquely so child repaints stop at the bar");
+    check(bar->testAttribute(Qt::WA_OpaquePaintEvent),
+          "bar paints opaquely so child repaints stop at the bar");
+    const QString startTheme = ThemeManager::instance().activeTheme();
+    for (const QString& theme : {QStringLiteral("AetherSDR 2026"), QStringLiteral("AetherSDR 2027")}) {
+        check(ThemeManager::instance().setActiveTheme(theme), "title bar theme loads");
         const QImage painted = bar->grab().toImage();
+        const qreal dpr = painted.devicePixelRatio();
+        // The bar without its children: what must show through every container.
+        QImage alone(painted.size(), QImage::Format_ARGB32_Premultiplied);
+        alone.setDevicePixelRatio(dpr);
+        alone.fill(Qt::transparent);
+        bar->render(&alone, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+
         const QColor app = ThemeManager::instance().color(bar, QStringLiteral("color.background.app"));
         // Sample inside the bar's 16 px left margin, where no child can sit.
         const QColor fill = painted.pixelColor(4, painted.height() / 2);
@@ -761,20 +771,22 @@ int main(int argc, char** argv)
         check(fill.rgb() != app.rgb(), "bar fill differs from the window background");
         check(edge.rgb() != fill.rgb(), "bar draws a bottom border distinct from its fill");
 
-        // No container inside the bar may repaint the window colour over it.
+        // No container inside the bar may paint its own ground over it.
         for (const char* name : {"titleBarDragGutter", "titleBarAudioCluster", "radioTabScroller"}) {
             QWidget* w = bar->findChild<QWidget*>(QLatin1String(name));
             check(w != nullptr, "bar container exists");
             if (!w || w->width() <= 0) continue;
-            const QPoint at = w->mapTo(bar, QPoint(w->width() / 2, 2));
-            const qreal dpr = painted.devicePixelRatio();
-            const QColor seen = painted.pixelColor(int(at.x() * dpr), int(at.y() * dpr));
-            if (seen.rgb() != fill.rgb()) {
-                std::fprintf(stderr, "  %s paints %s over the bar\n", name, qPrintable(seen.name()));
+            const QPoint at = w->mapTo(bar, QPoint(w->width() / 2, 2)) * dpr;
+            const QColor seen = painted.pixelColor(at);
+            const QColor ground = alone.pixelColor(at);
+            if (seen.rgb() != ground.rgb()) {
+                std::fprintf(stderr, "  %s: %s paints %s over the bar's %s\n", qPrintable(theme), name,
+                             qPrintable(seen.name()), qPrintable(ground.name()));
             }
-            check(seen.rgb() == fill.rgb(), "bar containers are transparent over the bar fill");
+            check(seen.rgb() == ground.rgb(), "bar containers are transparent over the bar fill");
         }
     }
+    ThemeManager::instance().setActiveTheme(startTheme);
 
     // ── Brand ───────────────────────────────────────────────────────────────
     const QVariantMap brand = state.value(QStringLiteral("brand")).toMap();
@@ -1294,6 +1306,29 @@ int main(int argc, char** argv)
         app.setStyleSheet(priorSheet);
         app.setFont(priorFont);
         ThemeManager::instance().setActiveTheme(QStringLiteral("Default Dark"));
+    }
+
+    // The 2027 wave does not wake the GUI thread while the window is minimized.
+    {
+        const QString before = ThemeManager::instance().activeTheme();
+        const auto waveRuns = [bar] {
+            for (const QTimer* timer : bar->findChildren<QTimer*>(Qt::FindDirectChildrenOnly)) {
+                if (timer->interval() == 50 && timer->isActive()) { return true; }
+            }
+            return false;
+        };
+        ThemeManager::instance().setActiveTheme(QStringLiteral("AetherSDR 2027"));
+        QWidget* top = bar->window();
+        top->showNormal();
+        QCoreApplication::processEvents();
+        check(waveRuns(), "the title bar wave runs while the window is shown");
+        top->showMinimized();
+        QCoreApplication::processEvents();
+        check(!waveRuns(), "the title bar wave stops while the window is minimized");
+        top->showNormal();
+        QCoreApplication::processEvents();
+        check(waveRuns(), "the title bar wave restarts with the window");
+        ThemeManager::instance().setActiveTheme(before);
     }
 
     // ── Discovered-radios popover ───────────────────────────────────────────
@@ -1901,8 +1936,10 @@ int main(int argc, char** argv)
         const QColor menuBg = ThemeManager::instance().color(appMenu, QStringLiteral("color.titlebar.menu.background"));
         const QString menuBgCss = QStringLiteral("background: rgba(%1, %2, %3, ")
             .arg(menuBg.red()).arg(menuBg.green()).arg(menuBg.blue());
+        // A theme with color.menu.glass (2027) draws that gradient instead.
+        const QString glass = ThemeManager::instance().cssFragment(appMenu, QStringLiteral("color.menu.glass"));
         check(appMenu && menuBg.alpha() < 255 && menuBg.alpha() > 200
-                  && appMenu->styleSheet().contains(menuBgCss),
+                  && appMenu->styleSheet().contains(glass.isEmpty() ? menuBgCss : glass),
               "menu panels use the slightly see-through menu background");
 
         QMenu* lateSubmenu = fileMenu->addMenu(QStringLiteral("Recent"));

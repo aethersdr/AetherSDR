@@ -129,6 +129,13 @@ int main(int argc, char** argv)
                 QStandardPaths::GenericConfigLocation)
             + QStringLiteral("/AetherSDR");
         QDir(sandboxAppDir).removeRecursively();
+        // Older builds ignored a user theme with a built-in's name. "Default
+        // Dark" was one, so a leftover file must not take over after an upgrade.
+        QDir().mkpath(sandboxAppDir + QStringLiteral("/themes"));
+        QFile stale(sandboxAppDir + QStringLiteral("/themes/stale.json"));
+        if (stale.open(QIODevice::WriteOnly)) {
+            stale.write(R"({"name":"Default Dark","schemaVersion":1,"tokens":{}})");
+        }
     }
 
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
@@ -163,14 +170,23 @@ int main(int argc, char** argv)
     // generated table matches the bundled JSON token-for-token, and the
     // theme-seed CI gate runs it on every PR touching either side.
 
-    // ── Default Dark loads from :/themes/ via setActiveTheme ──
-    // The shipped resource theme should be in availableThemes(); switching
-    // to it should leave color.accent at the canonical #00b4d8.
-    const QStringList themes = tm.availableThemes();
-    EXPECT_TRUE(themes.contains("Default Dark"));
+    // ── Bundled themes: AetherSDR 2027 (default for new users), AetherSDR 2026
+    //    (preserved former Default Dark), and Default Light ──
+    // A fresh install with no saved ActiveTheme starts on AetherSDR 2027.
+    EXPECT_EQ(tm.activeTheme(), QString("AetherSDR 2027"));
+    EXPECT_EQ(tm.value("style.chrome"), QString("2027"));
 
+    const QStringList themes = tm.availableThemes();
+    EXPECT_TRUE(themes.contains("AetherSDR 2027"));
+    EXPECT_TRUE(themes.contains("AetherSDR 2026"));
+    EXPECT_TRUE(themes.contains("Default Light"));
+
+    // Legacy "Default Dark" alias maps cleanly to "AetherSDR 2026".
+    EXPECT_TRUE(!tm.availableThemes().contains(QStringLiteral("Default Dark")));
+    EXPECT_TRUE(tm.isBuiltInTheme(QStringLiteral("Default Dark")));
     EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
-    EXPECT_EQ(tm.activeTheme(), QString("Default Dark"));
+    EXPECT_EQ(tm.activeTheme(), QString("AetherSDR 2026"));
+    EXPECT_EQ(tm.value("style.chrome"), QString("2026"));
     EXPECT_EQ(tm.color("color.accent").name().toLower(), QString("#00b4d8"));
     EXPECT_EQ(tm.color("color.background.0").name().toLower(), QString("#0f0f1a"));
     EXPECT_EQ(tm.color("color.text.primary").name().toLower(), QString("#c8d8e8"));
@@ -740,6 +756,113 @@ int main(int argc, char** argv)
         EXPECT_EQ(tokens[0], QString("color.accent"));
         EXPECT_EQ(tokens[1], QString("color.background.1"));
         EXPECT_EQ(tokens[2], QString("font.size.normal"));
+    }
+
+    // ── {{token|fallback}} and the Clear Obsidian glass ──
+    // The glass tokens exist only in window scopes (canon, and canon/aetherTx
+    // alone in Default Light), so an applet outside them keeps its colors, and a theme
+    // without them (2026, or a custom one saved earlier) keeps its own colors.
+    {
+        const QString sheet = QStringLiteral("{{color.canon.key|color.canon.nested}}");
+        EXPECT_EQ(ThemeManager::extractReferencedTokens(sheet),
+                  QStringList({"color.canon.key", "color.canon.nested"}));
+        QWidget outside;
+        AetherSDR::theme::setContainer(&outside, QStringLiteral("applet/rx"));
+        QWidget window;
+        AetherSDR::theme::setContainer(&window, QStringLiteral("canon/aetherTx"));
+        const auto contrast = [](const QColor& a, const QColor& b) {
+            const auto lum = [](const QColor& c) {
+                const auto lin = [](double v) {
+                    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                };
+                return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+            };
+            const double la = lum(a), lb = lum(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        const auto over = [](const QColor& ground, const QColor& c) {
+            const float a = c.alphaF();
+            return QColor::fromRgbF(ground.redF() + (c.redF() - ground.redF()) * a,
+                                    ground.greenF() + (c.greenF() - ground.greenF()) * a,
+                                    ground.blueF() + (c.blueF() - ground.blueF()) * a);
+        };
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"), QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
+            EXPECT_TRUE(tm.setActiveTheme(theme));
+            const bool glass = theme != QLatin1String("AetherSDR 2026");
+            const QString nested = tm.cssFragment(&window, "color.canon.nested");
+            EXPECT_EQ(tm.resolveFor(&outside, sheet), tm.cssFragment(&outside, "color.canon.nested"));
+            EXPECT_EQ(tm.resolveFor(&window, sheet) == nested, !glass);
+            EXPECT_EQ(tm.resolveFor(&window, QStringLiteral("{{ color.canon.key | color.canon.nested }}")),
+                      tm.resolveFor(&window, sheet));
+            EXPECT_EQ(tm.value(&window, "color.canon.glass.top").isEmpty(), !glass);
+            EXPECT_TRUE(tm.value(&outside, "color.canon.glass.top").isEmpty());
+            if (!glass) {
+                continue;
+            }
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                for (const QString& scope : {QStringLiteral("dialog/panLayout"), QStringLiteral("canon/radioSetup")}) {
+                    QWidget dialog;
+                    AetherSDR::theme::setContainer(&dialog, scope);
+                    QWidget child(&dialog);
+                    for (const char* key : {"color.canon.key", "color.canon.keyOn"}) {
+                        const QBrush brush = tm.brush(&child, key, QRect(0, 0, 40, 30));
+                        EXPECT_TRUE(brush.gradient() != nullptr);
+                    }
+                    for (const char* ink : {"color.control.unavailable", "color.text.disabled"}) {
+                        EXPECT_TRUE(tm.color(&child, ink) != tm.color(&child, "color.canon.muted"));
+                        // Disabled keys are transparent, exposing the pane under them.
+                        for (const char* ground : {"color.canon.glass.top", "color.canon.glass.mid", "color.canon.glass.bottom",
+                                                   "color.canon.nested", "color.canon.control"}) {
+                            EXPECT_TRUE(contrast(tm.color(&child, ink), tm.color(&child, ground)) >= 4.5);
+                        }
+                    }
+                }
+            }
+            // Text at 4.5:1 on every part of the glass, and on each key's gradient.
+            const auto readable = [&](const char* ink, const QColor& ground, const QString& where) {
+                const double r = contrast(tm.color(&window, ink), ground);
+                if (r < 4.5) {
+                    std::fprintf(stderr, "  %s: %s on %s is %.2f:1, floor 4.5:1\n",
+                                 qPrintable(theme), ink, qPrintable(where), r);
+                }
+                EXPECT_TRUE(r >= 4.5);
+            };
+            for (const char* pane : {"color.canon.glass.top", "color.canon.glass.mid",
+                                     "color.canon.glass.bottom"}) {
+                const QColor ground = tm.color(&window, pane);
+                for (const char* ink : {"color.canon.ink", "color.canon.inkSoft",
+                                        "color.canon.muted", "color.canon.cyan"}) {
+                    readable(ink, ground, QLatin1String(pane));
+                }
+            }
+            // The pairs AetherTX draws: a label can sit anywhere on its key, and a
+            // key anywhere on the pane.
+            const auto onKey = [&](const char* key, std::initializer_list<const char*> inks) {
+                EXPECT_TRUE(!tm.gradient(&window, key).stops.isEmpty());
+                for (const char* pane : {"color.canon.glass.top", "color.canon.glass.mid",
+                                         "color.canon.glass.bottom"}) {
+                    for (const auto& stop : tm.gradient(&window, key).stops) {
+                        for (const char* ink : inks) {
+                            readable(ink, over(tm.color(&window, pane), stop.color),
+                                     QStringLiteral("%1 at %2 over %3").arg(key).arg(stop.at).arg(pane));
+                        }
+                    }
+                }
+            };
+            const bool own = !tm.value(&window, "color.canon.keyOnInk").isEmpty();
+            onKey("color.canon.key", {"color.canon.ink", "color.canon.inkSoft"});
+            if (theme == QLatin1String("AetherSDR 2027")) {
+                onKey("color.canon.key", {"color.canon.keyInk"});
+            }
+            onKey("color.canon.keyOn", {"color.canon.ink", own ? "color.canon.keyOnInk" : "color.canon.cyan"});
+            onKey("color.canon.keyOnDark", {"color.canon.danger", "color.meter.gainReductionText"});
+            onKey("color.canon.tabOn", {"color.canon.aqua"});
+            onKey("color.canon.keyLit", {"color.background.0"});
+            for (const char* end : {"color.canon.keyTop", "color.canon.keyBottom"}) {
+                readable("color.canon.cyan", tm.color(&window, end), QLatin1String(end));
+            }
+        }
     }
 
     // ── v2 schema: primitives + {alias} resolution end-to-end ──
@@ -1515,7 +1638,9 @@ int main(int argc, char** argv)
             const double la = lum(a), lb = lum(b);
             return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             for (const QString& t : canonTokens) {
                 const QColor c = tm.factoryColor("color.canon." + t);
@@ -1567,7 +1692,7 @@ int main(int argc, char** argv)
                                              QRect(0, 0, 100, 10));
             EXPECT_TRUE(gradient.gradient() != nullptr);
             if (const QGradient* g = gradient.gradient()) {
-                const double floor = theme == QStringLiteral("Default Dark") ? 4.5 : 3.0;
+                const double floor = theme != QStringLiteral("Default Light") ? 4.5 : 3.0;
                 EXPECT_TRUE(g->stops().size() >= 2);
                 for (const QGradientStop& stop : g->stops()) {
                     const double r = contrast(canon("onAccent"), stop.second);
@@ -1577,6 +1702,50 @@ int main(int argc, char** argv)
                     }
                     EXPECT_TRUE(r >= floor);
                 }
+            }
+        }
+        EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
+    }
+
+    // ---- Default Light's status accents against the grounds they are drawn
+    //      on: warning is also text, so it takes 4.5:1 except on the two
+    //      control grounds; success and danger are held to 3:1, marks only.
+    //      Known text shortfalls, to be fixed separately: success on nested
+    //      (3.92) and control (3.26), danger on control (3.95) ----
+    {
+        auto contrast = [](const QColor& a, const QColor& b) {
+            auto lum = [](const QColor& c) {
+                auto lin = [](double v) {
+                    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                };
+                return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+            };
+            const double la = lum(a), lb = lum(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        EXPECT_TRUE(tm.setActiveTheme("Default Light"));
+        const struct { const char* ground; double warningFloor; } grounds[] = {
+            {"color.background.0", 4.5}, {"color.background.1", 4.5},
+            {"color.background.2", 3.0}, {"color.canon.ground", 4.5},
+            {"color.canon.raised", 4.5}, {"color.canon.nested", 4.5},
+            {"color.canon.control", 3.0},
+        };
+        for (const auto& g : grounds) {
+            const QColor ground = tm.factoryColor(g.ground);
+            const struct { const char* token; double floor; } accents[] = {
+                {"color.accent.warning", g.warningFloor},
+                {"color.accent.success", 3.0},
+                {"color.accent.danger", 3.0},
+            };
+            for (const auto& a : accents) {
+                const QColor accent = tm.factoryColor(a.token);
+                EXPECT_TRUE(accent.isValid() && ground.isValid());
+                const double r = contrast(accent, ground);
+                if (r < a.floor) {
+                    std::fprintf(stderr, "  Default Light: %s on %s is %.2f:1, floor %.1f:1\n",
+                                 a.token, g.ground, r, a.floor);
+                }
+                EXPECT_TRUE(r >= a.floor);
             }
         }
         EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
@@ -1600,7 +1769,9 @@ int main(int argc, char** argv)
         const QStringList logTokens = {
             "time", "category", "info", "protocol", "warning", "critical", "number",
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             const QColor ground = tm.factoryColor(QStringLiteral("color.canon.nested"));
             for (const QString& t : logTokens) {
@@ -1655,17 +1826,23 @@ int main(int argc, char** argv)
             {"color.knob.foreground", "cyan"}, {"color.slider.background", "control"},
             {"color.slider.foreground", "cyan"},
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             // The windows declare child containers; they inherit the scope.
             tm.registerDeclaredContainer(QStringLiteral("canon/aetherRx"));
             for (const auto& m : mapped) {
-                const QColor want = tm.color(QStringLiteral("color.canon.") + m.canon);
+                // 2027's slider fill is the deeper blue of AetherTX's traces.
+                const bool slider = theme == QLatin1String("AetherSDR 2027")
+                    && QLatin1String(m.token) == QLatin1String("color.slider.foreground");
+                const QString canon = QStringLiteral("color.canon.") + QLatin1String(slider ? "wave" : m.canon);
+                const QColor want = tm.colorAt(QStringLiteral("canon/aetherRx"), canon);
                 const QColor got = tm.colorAt(QStringLiteral("canon/aetherRx"), m.token);
                 if (got.rgba() != want.rgba()) {
-                    std::fprintf(stderr, "  %s: %s under canon/aetherRx is %s, color.canon.%s is %s\n",
+                    std::fprintf(stderr, "  %s: %s under canon/aetherRx is %s, %s is %s\n",
                                  qPrintable(theme), m.token, qPrintable(got.name(QColor::HexArgb)),
-                                 m.canon, qPrintable(want.name(QColor::HexArgb)));
+                                 qPrintable(canon), qPrintable(want.name(QColor::HexArgb)));
                 }
                 EXPECT_TRUE(got.rgba() == want.rgba());
             }
@@ -1762,6 +1939,13 @@ int main(int argc, char** argv)
         EXPECT_TRUE(!tm.renameTheme(QStringLiteral("Nigel's Theme (v2)"),
                                     QStringLiteral("../escaped")));
         EXPECT_TRUE(tm.availableThemes().contains(QStringLiteral("Nigel's Theme (v2)")));
+
+        // Built-in names, the old "Default Dark" included, are reserved in both.
+        for (const char* reserved : {"Default Dark", "AetherSDR 2026"}) {
+            EXPECT_TRUE(!tm.saveCurrentThemeAs(QString::fromLatin1(reserved)));
+            EXPECT_TRUE(!tm.renameTheme(QStringLiteral("Nigel's Theme (v2)"),
+                                        QString::fromLatin1(reserved)));
+        }
 
         // The rest of the "typed name becomes a filename" class, rejected on
         // every platform because a theme file is portable — the name is typed

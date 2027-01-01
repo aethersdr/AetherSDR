@@ -9,6 +9,9 @@
 
 #include "MainWindow.h"
 #include "models/CwDecodeSettings.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "AetherBuildIdentity.h"   // generated at build time (#5804)
 
 #include "workspace/WorkspaceController.h"
@@ -50,6 +53,7 @@
 #include "TxBandDialog.h"
 #include "TxApplet.h"
 #include "UlanziDialMapperDialog.h"
+#include "VfoFlagGlass.h"
 #include "VfoWidget.h"
 #include "WaveformsDialog.h"
 #include "WhatsNewDialog.h"
@@ -796,14 +800,15 @@ void MainWindow::buildMenuBar()
                 this, [this](const QString& msg) {
             QMetaObject::invokeMethod(m_freedvClient, [this, msg] { m_freedvClient->updateMessage(msg); });
         });
-#ifdef HAVE_RADE
+#ifdef AETHER_ENABLE_RADE_V2
         connect(dlg, &DxClusterDialog::freedvReportingToggled,
                 this, [this](bool on) {
-                    if (on) {
-                        if (m_radeEngine)
-                            startFreeDvReporting(m_radeSliceId);
-                    } else {
-                        stopFreeDvReporting(m_radeSliceId);
+                    if (!on) {
+                        stopFreeDvReporting(m_freedvReportSliceId);
+                        return;
+                    }
+                    if (m_radeV2 && m_radeV2->sliceId() >= 0) {
+                        startFreeDvReporting(m_radeV2->sliceId());
                     }
                 });
 #endif
@@ -1097,11 +1102,6 @@ void MainWindow::buildMenuBar()
     });
 #endif
 
-    // "Low-Latency DAX (FreeDV)" menu retired in v0.8.19 — the toggle
-    // it used to drive is now applied automatically by RADE mode, since
-    // RADE was the only consumer that ever actually wanted that route.
-    // See AudioEngine::setRadeMode().
-
     // ── Profiles menu ──────────────────────────────────────────────────────
     m_profilesMenu = menuBar()->addMenu("&Profiles");
     auto* profileMgrAct = m_profilesMenu->addAction("Profile Manager...");
@@ -1338,7 +1338,7 @@ void MainWindow::buildMenuBar()
     auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
     vfoFontGroup->setExclusive(true);
     connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
-        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        const int size = static_cast<int>(VfoWidget::defaultFrequencySize());
         for (auto* action : vfoFontGroup->actions()) {
             action->setChecked(action->data().toInt() == size);
         }
@@ -1352,7 +1352,7 @@ void MainWindow::buildMenuBar()
         action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
         action->setCheckable(true);
         action->setData(static_cast<int>(option.second));
-        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        action->setChecked(option.second == VfoWidget::defaultFrequencySize());
         vfoFontGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, size = option.second] {
             VfoDisplayDefaults::setFrequencySize(size);
@@ -1361,6 +1361,47 @@ void MainWindow::buildMenuBar()
             }
         });
     }
+
+    auto* vfoStyleMenu = viewMenu->addMenu("VFO Flag Style");
+    auto* vfoStyleGroup = new QActionGroup(vfoStyleMenu);
+    vfoStyleGroup->setExclusive(true);
+    connect(vfoStyleMenu, &QMenu::aboutToShow, this, [vfoStyleGroup] {
+        const int current = static_cast<int>(VfoDisplayDefaults::flagStyle());
+        for (auto* action : vfoStyleGroup->actions()) {
+            action->setChecked(action->data().toInt() == current);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FlagStyle>{
+                 "Chrome Prism", VfoDisplayDefaults::FlagStyle::ChromePrism},
+             {"Clear Obsidian", VfoDisplayDefaults::FlagStyle::ClearObsidian},
+             {"Frosted Obsidian", VfoDisplayDefaults::FlagStyle::FrostedObsidian},
+             {"Anchored Edge Glass", VfoDisplayDefaults::FlagStyle::AnchoredEdgeGlass},
+             {"Adaptive Frost", VfoDisplayDefaults::FlagStyle::AdaptiveFrost}}) {
+        auto* action = vfoStyleMenu->addAction(option.first);
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::flagStyle());
+        vfoStyleGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, style = option.second] {
+            VfoDisplayDefaults::setFlagStyle(style);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFlagStyle(style);
+            }
+        });
+    }
+
+    // The styles are ways to draw the glass flag, which only some themes have.
+    const auto syncVfoStyleMenu = [vfoStyleMenu] {
+        const bool glass = vfoglass::isEnabled(nullptr);
+        vfoStyleMenu->menuAction()->setEnabled(glass);
+        const QString reason = glass ? QString() : tr("Requires the AetherSDR 2027 theme.");
+        vfoStyleMenu->menuAction()->setToolTip(reason);
+        vfoStyleMenu->menuAction()->setStatusTip(reason);
+    };
+    vfoStyleMenu->menuAction()->setObjectName(QStringLiteral("vfoFlagStyleMenu"));
+    syncVfoStyleMenu();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, vfoStyleMenu, syncVfoStyleMenu);
 
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);
@@ -1648,6 +1689,9 @@ void MainWindow::buildMenuBar()
 
     viewMenu->removeAction(packetDecoderAction);
     toolsMenu->addAction(packetDecoderAction);
+    auto* ft8Action = toolsMenu->addAction("FT8/FT4...");
+    ft8Action->setMenuRole(QAction::NoRole);
+    connect(ft8Action, &QAction::triggered, this, &MainWindow::showFt8Window);
     auto* kiwiAction = toolsMenu->addAction("Configure KiwiSDR...");
     kiwiAction->setMenuRole(QAction::NoRole);
     connect(kiwiAction, &QAction::triggered, this, [this] {
@@ -2017,10 +2061,10 @@ void MainWindow::buildMenuBar()
         logbookButton->setCursor(Qt::PointingHandCursor);
         tm.applyStyleSheet(
             logbookButton,
-            "QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+            "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
             "border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 7px 18px; "
             "font-weight: bold; font-size: 12px; }"
-            "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }"
+            "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border-color: {{color.canon.sparkGold}}; }");
         // The logbook is where contributors are recognised: the gold spark
         // circles the button, as it circles the award cards there.
@@ -2085,7 +2129,7 @@ void MainWindow::buildMenuBar()
         auto* okBtn = new QPushButton(QStringLiteral("OK"));
         okBtn->setDefault(true);
         tm.applyStyleSheet(okBtn,
-            "QPushButton { background: {{color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
+            "QPushButton { background: {{color.canon.keyLit|color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
             "font-size: 12px; border: 1px solid transparent; border-radius: 4px; padding: 6px 30px; }"
             "QPushButton:hover { border-color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border: 2px solid {{color.canon.aqua}}; padding: 5px 29px; }");

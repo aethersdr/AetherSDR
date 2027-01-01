@@ -7,6 +7,7 @@
 #include "core/ThemeManager.h"
 
 #include <QAccessible>
+#include <QApplication>
 #include <QEvent>
 #include <QLabel>
 #include <QStackedLayout>
@@ -52,6 +53,12 @@ MapDisplayWidget::MapDisplayWidget(QWidget* parent)
     m_stack->addWidget(m_flatView);
     connect(m_flatView, &MapView::markerClicked,
             this, &MapDisplayWidget::markerClicked);
+    connect(m_flatView, &MapView::mapClicked, this, &MapDisplayWidget::beginMapClick);
+    m_clickTimer = new QTimer(this);
+    m_clickTimer->setSingleShot(true);
+    connect(m_clickTimer, &QTimer::timeout, this,
+            [this] { emit mapClicked(m_clickedPlace.lat, m_clickedPlace.lon); });
+    connect(m_flatView, &MapView::mapDoubleClicked, m_clickTimer, &QTimer::stop);
     m_weatherRadar = new WeatherRadarController(m_flatView, this);
     m_radarLegend = new WeatherRadarLegend(this);
     m_radarLegend->installEventFilter(this);
@@ -114,6 +121,7 @@ void MapDisplayWidget::setHomePosition(double lat, double lon,
         m_flatView->setHomePosition(lat, lon, label, showMarker);
         m_globeViewDirty = m_globeView != nullptr;
     }
+    emit homePositionChanged();
 }
 
 void MapDisplayWidget::setHomeSpanDegrees(double spanDegrees)
@@ -241,6 +249,48 @@ void MapDisplayWidget::setCityLightsFaintLights(int percent)
     }
 }
 
+void MapDisplayWidget::setForecastHeat(const QImage& image, const QRectF& bounds)
+{
+    m_forecastHeat = image;
+    m_forecastHeatBounds = bounds;
+    m_flatView->setForecastHeat(image, bounds);
+    if (m_globeView != nullptr) {
+        m_globeView->setForecastHeat(image, bounds);
+    }
+}
+
+void MapDisplayWidget::setForecastRoute(const PathForecastRoute& route)
+{
+    if (m_forecastRoute == route) {
+        return;
+    }
+    m_forecastRoute = route;
+    m_flatView->setForecastRoute(route);
+    if (m_globeView != nullptr) {
+        m_globeView->setForecastRoute(route);
+    }
+}
+
+void MapDisplayWidget::setCaption(QWidget* caption)
+{
+    m_caption = caption;
+    caption->setParent(this);
+    caption->installEventFilter(this);
+    positionRadarLegend();
+    caption->raise();
+}
+
+void MapDisplayWidget::beginMapClick(double lat, double lon)
+{
+    m_clickedPlace = {lat, lon};
+    m_clickTimer->start(QApplication::doubleClickInterval());
+}
+
+void MapDisplayWidget::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
+{
+    m_flatView->setColoredMarkerLabels(colored, homeLabel);
+}
+
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapDarkEnabled = enabled;
@@ -325,14 +375,25 @@ bool MapDisplayWidget::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_radarLegend && event->type() == QEvent::Resize) {
         positionRadarLegend();
+    } else if (watched == m_caption
+               && (event->type() == QEvent::Show || event->type() == QEvent::Hide)) {
+        positionRadarLegend();
     }
     return QWidget::eventFilter(watched, event);
 }
 
 void MapDisplayWidget::positionRadarLegend()
 {
+    int top = 12;
+    if (m_caption != nullptr) {
+        // Clear of the zoom buttons on the right.
+        m_caption->setGeometry(12, top, std::max(1, width() - 70), m_caption->sizeHint().height());
+        if (!m_caption->isHidden()) {
+            top += m_caption->height() + 6;
+        }
+    }
     if (m_radarLegend) {
-        m_radarLegend->move(12, m_radarLegendAtTop ? 12
+        m_radarLegend->move(12, m_radarLegendAtTop ? top
             : std::max(12, height() - m_radarLegend->height() - 12));
     }
 }
@@ -427,6 +488,10 @@ void MapDisplayWidget::ensureGlobeView()
     }
     m_globeView->setPathsVisible(m_pathsVisible);
     m_globeView->setDayNightTerminatorVisible(m_terminatorVisible);
+    connect(m_globeView, &GlobeMapView::mapClicked, this, &MapDisplayWidget::beginMapClick);
+    connect(m_globeView, &GlobeMapView::mapDoubleClicked, m_clickTimer, &QTimer::stop);
+    m_globeView->setForecastHeat(m_forecastHeat, m_forecastHeatBounds);
+    m_globeView->setForecastRoute(m_forecastRoute);
     m_weatherRadar->synchronizeRenderer(true);
     m_globeView->setLegend(m_legendEntries);
     m_globeView->setMarkers(m_markers);
@@ -495,6 +560,9 @@ void MapDisplayWidget::setProjectionMode(ProjectionMode mode)
                                   : static_cast<QWidget*>(m_flatView));
     m_weatherRadar->setGlobeActive(mode == ProjectionMode::Globe);
     m_radarLegend->raise();
+    if (m_caption != nullptr) {
+        m_caption->raise();
+    }
     // Flat view uses CPU processing; the globe shades the original on the GPU.
     m_cityLightsSource->setNightOnly(m_terminatorVisible && mode == ProjectionMode::Flat);
     m_cityLightsSource->setFaintLights(mode == ProjectionMode::Flat ? m_cityLightsFaintLights : 0);

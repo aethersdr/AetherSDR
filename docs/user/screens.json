@@ -10,7 +10,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -85,7 +85,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -123,7 +123,7 @@
     },
     {
       "cmd": "invoke",
-      "target": "Default Dark",
+      "target": "AetherSDR 2026",
       "action": "trigger",
       "_allow_fail": true
     },
@@ -355,6 +355,8 @@
     },
     {
       "id": "display-panel",
+      "radio": "demo",
+      "device_pixel_ratio": 2,
       "page": "panadapter-controls",
       "anchor_heading": "Display panel",
       "steps": [
@@ -387,8 +389,9 @@
           "_sleep": 0.8
         }
       ],
+      "capture_note": "Needs a new capture: the picture predates the 3D Tilt and 3D History sliders.",
       "caption": "The Display panel, opened from the Display button on the panadapter overlay menu.",
-      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colours and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and colour), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
+      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg and Link Rates off, FFT averaging, FPS, smoothing, de-comb, line and fill colors, floor and range), Waterfall (NB blanker, scrollback on at 20 minutes, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
     },
     {
       "id": "pan-band-panel",
@@ -516,7 +519,7 @@
         "target": "FavoritesPickerDialog"
       },
       "caption": "Customize Button Bar: choose which applet buttons are favourites and which go in the drawer.",
-      "alt": "Customize Button Bar dialog. A note explains that the top five active buttons fill the row and the rest live in the drawer, while hidden buttons and their applets are disabled. The Active list holds VU, PWR, RX, TX and P/CW, a Favorites divider, then LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, SS, MQTT and CTR2. The Hidden list is empty, with arrow buttons between the lists and OK and Cancel at the bottom."
+      "alt": "Customize Button Bar dialog with Active and Hidden lists. The Favorites divider separates the first five buttons from the drawer buttons. Arrows move buttons between lists and change their order."
     },
     {
       "id": "applet-button-bar-drawer",
@@ -547,7 +550,7 @@
         }
       ],
       "caption": "The applet button bar with its drawer open. Lit buttons are applets that are showing.",
-      "alt": "The top of the applet panel. The first row holds VU, PWR, RX, TX, P/CW and the drawer button, now an up arrow. The open drawer below lists LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, MQTT, CTR2, CLK, MINI, KSDR, RADE, HLTH, GHE, AG and TUN, with VU, RX, TX, P/CW, PHN, EQ and WAV lit."
+      "alt": "Applet panel with the drawer expanded beneath VU, PWR, RX, TX and P/CW. The up arrow closes the drawer. VU, RX, TX, P/CW, PHN, EQ and WAV are lit."
     },
     {
       "id": "rx-applet",
@@ -689,6 +692,59 @@
       "alt": "Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom."
     },
     {
+      "id": "mini-pan-settings",
+      "page": "panadapter-controls",
+      "anchor_heading": "Mini-Pan settings",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 2,
+      "steps": [
+        {
+          "click_text": "▼",
+          "scope": "appletPanel",
+          "optional": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": true
+        },
+        {
+          "wait_visible": "MPAN"
+        },
+        {
+          "cmd": "invoke",
+          "target": "Open Mini-Pan settings",
+          "action": "click",
+          "_sleep": 1.0
+        },
+        {
+          "wait_visible": "miniPanSettingsDialog"
+        }
+      ],
+      "grab": {
+        "target": "miniPanSettingsDialog"
+      },
+      "cleanup": [
+        {
+          "close_windows": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": false,
+          "optional": true
+        },
+        {
+          "click_text": "▲",
+          "scope": "appletPanel",
+          "optional": true
+        }
+      ],
+      "caption": "Mini-Pan Settings, opened from the gear in the applet's title bar.",
+      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
+    },
+    {
       "id": "radio-vitals",
       "page": "meters",
       "anchor_heading": "Radio Vitals (MTR)",
@@ -826,58 +882,6 @@
       "alt": "AetherClock applet. An empty display reads no signal, above a status row with placeholder time fields. Below are Enable, Settings (expanded) and a DAX 1 selector, then the settings drawer with Station: WWV 10 MHz, a Tune slice → WWV 10 MHz button, the note dial 9.999 MHz USB, 1 kHz below carrier, and a Debug expander."
     },
     {
-      "id": "txdsp-docked-applet",
-      "page": "aetherial-audio",
-      "anchor_heading": "Using the docked applet",
-      "settle": 1.5,
-      "steps": [
-        {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
-        },
-        {
-          "click_text": "VUDU",
-          "scope": "appletPanel",
-          "checked": true
-        },
-        {
-          "wait_visible": "tx_dsp"
-        }
-      ],
-      "grab": {
-        "target": "tx_dsp"
-      },
-      "crop": {
-        "box": [
-          0,
-          0,
-          0,
-          345
-        ]
-      },
-      "cleanup": [
-        {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
-        },
-        {
-          "click_text": "VUDU",
-          "scope": "appletPanel",
-          "checked": false,
-          "optional": true
-        },
-        {
-          "click_text": "▲",
-          "scope": "appletPanel",
-          "optional": true
-        }
-      ],
-      "caption": "The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.",
-      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabelled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor."
-    },
-    {
       "id": "cat-applet",
       "page": "cat-control",
       "anchor_heading": "intro",
@@ -978,7 +982,7 @@
         }
       ],
       "caption": "The TCI Server applet with separate Line Out TX inclusion and PC Audio-off consent controls.",
-      "alt": "TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out with PC Audio off controls, a visible mutes radio outputs warning, port 50001, and a Disabled button."
+      "alt": "TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, a visible mutes radio outputs warning, port 50001, and a Disabled button."
     },
     {
       "id": "dax-applet",
@@ -1845,7 +1849,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.",
-      "alt": "AetherTX window. The left column lists the transmit chain stages Gate (selected), EQ, De-esser, Compressor, Tube, Exciter, Reverb and Final Output, with MIC and TX indicators, REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the gate's level graph with View (Level, Curve), Mode (Gate, Expander), RN2 and Peek controls, and six knobs: Thresh, Return, Hold, Release, Floor and Ratio."
+      "alt": "AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent."
     },
     {
       "id": "aethertx-compressor",
@@ -1872,7 +1876,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the Compressor stage selected.",
-      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the centre, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
+      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
     },
     {
       "id": "aethertx-eq",
@@ -1899,7 +1903,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the EQ stage selected.",
-      "alt": "AetherTX window with EQ selected in the stage column. Ref:, Smoothing, Peak Hold and Reset controls run along the top, above a row of filter-shape buttons. The main area plots the live microphone spectrum with ten band handles on a flat line, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges marked, and the band frequencies and gains listed beneath. An output level meter runs along the bottom."
+      "alt": "AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle."
     },
     {
       "id": "spothub",
@@ -2299,7 +2303,7 @@
         "target": "ProfileManagerDialog"
       },
       "caption": "The Profile Manager, listing the global profiles stored in the radio.",
-      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles: 20m CW, 20m Phone, 40m Phone, 80m Phone, BCSO, macOS_default_Profile, NIRG, SO2RDefault and VHF."
+      "alt": "Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles, holding SO2RDefault."
     },
     {
       "id": "profile-import-export",
@@ -2341,7 +2345,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Overview tab after a few minutes of running.",
-      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes."
+      "alt": "Runtime Monitor window on the Overview tab, with a 5 minutes timeframe. Four summary cards show CPU Total, Max Thread, Memory and GUI Tick Lag. Below are line charts of CPU (process and busiest thread), Memory (resident and peak), Top threads and GUI tick lag, each over the last 5 minutes.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "network-diagnostics",
@@ -2915,7 +2921,9 @@
         "target": "SystemInfoDialog"
       },
       "caption": "The Runtime Monitor's Threads tab: every thread with its CPU use.",
-      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR, SystemInfoCollector, AudioEngine, PanadapterStream and several data-loop threads."
+      "alt": "Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads.",
+      "radio": "demo",
+      "offscreen": true
     },
     {
       "id": "vfo-meter-selector",
@@ -3663,41 +3671,6 @@
       "alt": "Two VFO flags on 144.200 MHz. On the left, the diversity child slice D on the Loops antenna. To its right, the parent slice A on the 18XXX antenna has its audio tab open, with DIV and ESC lit green, a phase slider at 160° with a +180 button, a gain slider at 1.95, a polar display of the ESC phase and gain, and an ESC level meter."
     },
     {
-      "id": "rade-vfo-badge",
-      "page": "rade-digital-voice",
-      "anchor_heading": "Read sync and SNR",
-      "steps": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "RADE",
-          "_sleep": 6
-        }
-      ],
-      "grab": {
-        "target": "pan-visible",
-        "selector": "0"
-      },
-      "crop": {
-        "union": [
-          "VfoFlagShadow"
-        ],
-        "pad": 4
-      },
-      "cleanup": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "USB",
-          "_sleep": 2
-        }
-      ],
-      "caption": "A slice in RADE, before any RADE signal is decoded: the sync dot is hollow and the SNR reads ---.",
-      "alt": "VFO flag in RADE mode. A RADE label with a hollow sync dot sits left of the frequency 14.250.000, with --- below it in place of the SNR, a 1.5K filter width, and the mode tab reading DIGU."
-    },
-    {
       "id": "tnf-markers",
       "page": "tnf-tracking-notch-filters",
       "anchor_heading": "Creating a TNF",
@@ -4107,7 +4080,7 @@
       "cleanup": [
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         },
         {
@@ -4184,34 +4157,28 @@
       "alt": "Panadapter context menu: Add Spot at 14.288000 MHz..., Add TNF at 14.288000 MHz, Add Slice at 14.288000 MHz, Move capture away from DC, Center Lock Slice A, Waterfall Time Markers (submenu), Show Tune Guides, Extended Frequency Line, Extended Passband, Extended TNF and Pop out."
     },
     {
-      "id": "smeter-applet-menu",
+      "id": "smeter-settings",
       "page": "meters",
       "anchor_heading": "S-Meter applet (VU)",
+      "radio": "demo",
       "offscreen": true,
-      "settle": 1.0,
+      "settle": 3.0,
       "steps": [
         {
-          "cmd": "contextMenu",
-          "target": "SMeterWidget",
-          "_sleep": 1.5
+          "cmd": "invoke",
+          "target": "Open S-Meter settings",
+          "action": "click",
+          "_sleep": 1.0
         },
         {
-          "wait_visible": "QMenu"
+          "wait_visible": "sMeterSettingsDialog"
         }
       ],
       "grab": {
-        "target": "QMenu"
+        "target": "sMeterSettingsDialog"
       },
-      "cleanup": [
-        {
-          "cmd": "close",
-          "target": "QMenu",
-          "_allow_fail": true,
-          "_sleep": 0.5
-        }
-      ],
-      "caption": "The S-Meter applet's right-click menu.",
-      "alt": "S-Meter context menu with sections Face theme (Aether default ticked, Classic warm, Dark-room uplight, Graphite dark), TX Select (Power ticked, SWR, Level, Compression), RX Select (S-Meter ticked, S-Meter Peak), Peak Hold (Enabled), Decay speed (Fast, Medium ticked, Slow) and Reset Peak Hold."
+      "caption": "S-Meter Settings, with a preview under each choice.",
+      "alt": "S-Meter Settings window. Radio buttons, each over a small picture of the meter: Face theme (Aether default selected, Classic warm, Dark-room uplight, Graphite dark), Scales (Standard selected, Multi-scale, Multi-scale with all needles), RX Select (S-Meter selected, S-Meter Peak), TX Select (Power selected, SWR, Level, and Compression, ALC, Id and Vd, which are dimmed because the simulator doesn't report them), Peak Hold (Off selected, Enabled) and Decay speed (Fast, Medium selected, Slow), with a Reset Peak Hold button at the bottom right."
     },
     {
       "id": "menu-tools",
@@ -4274,6 +4241,37 @@
       ],
       "caption": "The Help menu.",
       "alt": "Help menu: Getting Started..., AetherSDR Help..., What's New...; Understanding Noise Cancellation..., Configuring AetherSDR Controls..., Configuring Data Modes...; AetherSDR Website, Donate to AetherSDR, Submit your Idea... (with a light-bulb icon), File an Issue..., Contributing to AetherSDR...; Support & Diagnostics..., Slice Troubleshooting..., Check for Updates...; and About AetherSDR."
+    },
+    {
+      "id": "whats-new",
+      "page": "menu-reference",
+      "anchor_heading": "Help",
+      "settle": 1.0,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "What's New...",
+          "action": "trigger"
+        },
+        {
+          "wait_visible": "WhatsNewDialog"
+        },
+        {
+          "sleep": 8
+        }
+      ],
+      "grab": {
+        "target": "WhatsNewDialog"
+      },
+      "cleanup": [
+        {
+          "cmd": "close",
+          "target": "WhatsNewDialog",
+          "_allow_fail": true
+        }
+      ],
+      "caption": "The What's New window. Example: the notes of v26.12.4.",
+      "alt": "What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right."
     },
     {
       "id": "split-badge-menu",
@@ -5302,7 +5300,7 @@
         },
         {
           "cmd": "invoke",
-          "target": "Default Dark",
+          "target": "AetherSDR 2026",
           "action": "trigger"
         }
       ],

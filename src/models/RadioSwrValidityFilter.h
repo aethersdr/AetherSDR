@@ -17,6 +17,8 @@ public:
         float minimumForwardWatts{0.05f};
         bool held{false};
         bool hasReading{false};
+        // The radio reported over-range; displayedSwr is then the caller's maximum.
+        bool overRange{false};
     };
 
     Result update(float forwardPowerInstant, float rawSwr,
@@ -40,6 +42,7 @@ private:
     qint64 m_lowPowerRecoveryStartedAtMs{-1};
     qint64 m_belowUnityStartedAtMs{-1};
     bool m_hasReading{false};
+    bool m_overRange{false};
     int m_lowSwrCandidateSamples{0};
 };
 

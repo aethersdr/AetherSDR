@@ -42,6 +42,8 @@ public:
     // microphone-peak meter at all — the face would be permanently at its floor
     // and read as a fault rather than as an absence.
     void setMicLevelMeterState(MicMeterSessionState session, bool available);
+    // Empties the mic-level gauge and drops its peak marker: no reading.
+    void resetLevelMeter();
     void setDaxVisible(bool visible);
     void setCompressionMaximumDb(float maximum);
     void setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
@@ -81,6 +83,8 @@ public:
     // reason line. PROC itself stays live (it drives AetherTX's compressor).
     // `shown` false hides the line, as on every radio but an HL2.
     void setCompressorSource(TxFunctionOwner owner, bool shown);
+    // Which of AetherTX's stages compress now, for that line's words.
+    void setAetherTxCompression(bool compressor, bool aetherVoice);
 
 signals:
     void micLevelChanged(int level);  // slider value 0-100
@@ -133,7 +137,6 @@ private:
     void syncCwFromModel();
     void syncApfFromSlice();
     void applyLevelMeterReceiveGate();
-    void resetLevelMeter();
 
     TransmitModel* m_model{nullptr};
     // QPointer, not a raw pointer: MainWindow calls setSlice(nullptr) from
@@ -168,6 +171,8 @@ private:
     QLabel* m_procSourceAetherTx{nullptr};
     QLabel* m_procSourceReason{nullptr};
     TxFunctionOwner m_procSourceOwner{TxFunctionOwner::Off};
+    bool m_aetherTxCompressor{true};
+    bool m_aetherTxAetherVoice{false};
     bool m_procSourceShown{false};
 
     QComboBox* m_micProfileCombo{nullptr};

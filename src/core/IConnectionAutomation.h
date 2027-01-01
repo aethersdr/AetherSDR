@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QJsonObject>
 
 #include "core/RadioDiscovery.h"  // RadioInfo
@@ -30,6 +31,11 @@ public:
     virtual bool automationConnectByIp(const QString& hostOrIp,
                                        const QString& family = QString(),
                                        QString* error = nullptr) = 0;
+    // Radio types automationConnectByIp() accepts in this build.
+    virtual QStringList automationConnectFamilies() const
+    {
+        return {QStringLiteral("flex"), QStringLiteral("hl2"), QStringLiteral("icom")};
+    }
     virtual bool automationDisconnect(QString* error = nullptr) = 0;
     virtual QJsonObject automationConnectionProfiles() const { return {}; }
     virtual bool automationSelectConnectionProfile(const QString&, const QString&, QString* error)

@@ -2,6 +2,8 @@
 
 #include <QMutexLocker>
 
+#include <utility>
+
 namespace AetherSDR {
 
 namespace {
@@ -13,8 +15,28 @@ const QList<DigitalVoiceModeDescriptor> kSupportedModes {
         QStringLiteral("D-STAR"),
         QStringLiteral("DSTR"),
         QStringLiteral("DFM"),
-        QStringLiteral("AetherDStar")
-    }
+        QStringLiteral("AetherDStar"),
+        /*requiresLocalHelper=*/true      // the ThumbDV vocoder helper
+    },
+#ifdef AETHER_ENABLE_RADE_V2
+    {
+        DigitalVoiceModeId::RadeV2,
+        QStringLiteral("RadeV2"),
+        QStringLiteral("RADE V2"),
+        QStringLiteral("RAD2"),
+        // DIGU, not USB (RFC §10.1, corrected 2026-07-26): DIGU on every band,
+        // and there is deliberately no DIGL variant — the modem is not
+        // sideband-symmetric and §10.11 established upper sideband is correct.
+        QStringLiteral("DIGU"),
+        // The name RAD2 registers under (RadeV2Controller builds its
+        // WaveformSpec from this entry).
+        QStringLiteral("AetherRADEv2"),
+        // In-process codec — no helper. See the field's comment: this is the
+        // difference between RAD2 appearing in the mode list and vanishing from
+        // it silently on a build without the D-STAR helper.
+        /*requiresLocalHelper=*/false
+    },
+#endif
 };
 
 } // namespace
@@ -52,40 +74,27 @@ std::optional<DigitalVoiceModeId> DigitalVoiceModeRegistry::modeForRadioMode(
     return std::nullopt;
 }
 
-bool DigitalVoiceModeRegistry::activateMode(DigitalVoiceModeId id, QString* error)
+void DigitalVoiceModeRegistry::activateMode(DigitalVoiceModeId id)
 {
     QMutexLocker locker(&m_mutex);
-    if (m_activeMode.has_value() && m_activeMode.value() != id) {
-        if (error) {
-            *error = QStringLiteral("Another digital-voice mode already owns the ThumbDV");
-        }
-        return false;
+    if (!m_activeModes.contains(id)) {
+        m_activeModes.append(id);
     }
-    m_activeMode = id;
-    return true;
 }
 
 std::optional<DigitalVoiceSliceClaim> DigitalVoiceModeRegistry::deactivateMode(
     DigitalVoiceModeId id)
 {
     std::optional<DigitalVoiceSliceClaim> claim;
-    bool releasedSlice = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (!m_activeMode.has_value() || m_activeMode.value() != id) {
+        m_activeModes.removeAll(id);
+        if (!m_claim.has_value() || m_claim->mode != id) {
             return std::nullopt;
         }
-        if (m_activeSliceId >= 0) {
-            claim = DigitalVoiceSliceClaim{id, m_activeSliceId, m_previousMode};
-            releasedSlice = true;
-        }
-        m_activeMode.reset();
-        m_activeSliceId = -1;
-        m_previousMode.clear();
+        claim = std::exchange(m_claim, std::nullopt);
     }
-    if (releasedSlice) {
-        emit activeSliceChanged(-1);
-    }
+    emit activeSliceChanged(-1);
     return claim;
 }
 
@@ -99,9 +108,9 @@ bool DigitalVoiceModeRegistry::claimSlice(DigitalVoiceModeId id,
 bool DigitalVoiceModeRegistry::claimSlice(DigitalVoiceModeId id,
                                           int sliceId,
                                           const QString& previousMode,
-                                          QString* error)
+                                          QString* error, quint64 instance)
 {
-    return transferSlice(id, sliceId, previousMode, nullptr, error);
+    return transferSlice(id, sliceId, previousMode, nullptr, error, instance);
 }
 
 bool DigitalVoiceModeRegistry::transferSlice(
@@ -109,85 +118,93 @@ bool DigitalVoiceModeRegistry::transferSlice(
     int sliceId,
     const QString& previousMode,
     std::optional<DigitalVoiceSliceClaim>* displaced,
-    QString* error)
+    QString* error, quint64 instance)
 {
-    bool changedSlice = false;
+    bool changed = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (!m_activeMode.has_value() || m_activeMode.value() != id) {
+        if (!m_activeModes.contains(id)) {
+            locker.unlock();
+            emit inactiveModeRequested(id);
             if (error) {
                 *error = QStringLiteral("The requested digital-voice mode is not running");
             }
             return false;
         }
-        if (m_activeSliceId >= 0 && m_activeSliceId != sliceId) {
-            if (displaced == nullptr) {
-                if (error) {
-                    *error = QStringLiteral("Digital voice is already active on slice %1")
-                        .arg(m_activeSliceId);
-                }
-                return false;
+        const bool moved = m_claim && (m_claim->sliceId != sliceId || m_claim->instance != instance);
+        if (moved && displaced == nullptr) {
+            if (error) {
+                *error = QStringLiteral("Digital voice is already active on slice %1")
+                    .arg(m_claim->sliceId);
             }
-            *displaced = DigitalVoiceSliceClaim{id, m_activeSliceId, m_previousMode};
-        } else if (displaced != nullptr) {
-            displaced->reset();
+            return false;
+        }
+        if (displaced != nullptr) {
+            *displaced = moved ? m_claim : std::nullopt;
         }
         QString restoreMode = previousMode.trimmed().toUpper();
         if (restoreMode.isEmpty() || modeForRadioMode(restoreMode).has_value()) {
             restoreMode = descriptor(id).underlyingMode;
         }
-        const bool moved = m_activeSliceId >= 0 && m_activeSliceId != sliceId;
-        changedSlice = m_activeSliceId != sliceId;
-        m_activeSliceId = sliceId;
-        if (m_previousMode.isEmpty() || moved) {
-            m_previousMode = restoreMode;
+        // A slice going from one digital-voice mode to another keeps the mode it
+        // had before the first.
+        if (m_claim.has_value() && !moved && !m_claim->previousMode.isEmpty()) {
+            restoreMode = m_claim->previousMode;
         }
+        changed = !m_claim.has_value() || moved || m_claim->mode != id;
+        m_claim = DigitalVoiceSliceClaim{id, sliceId, restoreMode, instance};
     }
-    if (changedSlice) {
+    if (changed) {
         emit activeSliceChanged(sliceId);
     }
     return true;
 }
 
-void DigitalVoiceModeRegistry::releaseSlice(int sliceId)
+void DigitalVoiceModeRegistry::releaseSlice(int sliceId, quint64 instance)
 {
-    bool releasedSlice = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (m_activeSliceId == sliceId) {
-            m_activeSliceId = -1;
-            m_previousMode.clear();
-            releasedSlice = true;
+        if (!m_claim || m_claim->sliceId != sliceId || m_claim->instance != instance) {
+            return;
         }
+        m_claim.reset();
     }
-    if (releasedSlice) {
-        emit activeSliceChanged(-1);
-    }
+    emit activeSliceChanged(-1);
 }
 
-std::optional<DigitalVoiceModeId> DigitalVoiceModeRegistry::activeMode() const
+bool DigitalVoiceModeRegistry::isModeActive(DigitalVoiceModeId id) const
 {
     QMutexLocker locker(&m_mutex);
-    return m_activeMode;
+    return m_activeModes.contains(id);
+}
+
+bool DigitalVoiceModeRegistry::sendsOnlyPcMicrophone(const QString& radioMode) const
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    return modeForRadioMode(radioMode) == DigitalVoiceModeId::RadeV2
+        && isModeActive(DigitalVoiceModeId::RadeV2);
+#else
+    Q_UNUSED(radioMode);
+    return false;
+#endif
 }
 
 int DigitalVoiceModeRegistry::activeSliceId() const
 {
     QMutexLocker locker(&m_mutex);
-    return m_activeSliceId;
+    return m_claim.has_value() ? m_claim->sliceId : -1;
+}
+
+int DigitalVoiceModeRegistry::activeSliceId(DigitalVoiceModeId id) const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_claim.has_value() && m_claim->mode == id ? m_claim->sliceId : -1;
 }
 
 std::optional<DigitalVoiceSliceClaim> DigitalVoiceModeRegistry::activeClaim() const
 {
     QMutexLocker locker(&m_mutex);
-    if (!m_activeMode.has_value() || m_activeSliceId < 0) {
-        return std::nullopt;
-    }
-    return DigitalVoiceSliceClaim{
-        m_activeMode.value(),
-        m_activeSliceId,
-        m_previousMode,
-    };
+    return m_claim;
 }
 
 } // namespace AetherSDR

@@ -104,8 +104,8 @@ public:
     // handshake needs a username and password before the radio will answer with
     // anything useful, which is why the manual page grows credential fields.
     static constexpr const char* kFamilyIcom = "icom";
-    // RTL-SDR USB dongles (RTL2832U / R820T). USB-addressed (device index +
-    // serial), not network. Receive-only (Principle VI).
+    // RTL-SDR dongles. A USB one is discovered and addressed by serial; a
+    // network one is an rtl_tcp server reached by host and port. Receive-only.
     static constexpr const char* kFamilyRtl  = "rtl";
     // A remote aetherd engine (docs/aetherd-remote-backend.md); never a manual-IP choice.
     static constexpr const char* kFamilyAetherd = "aetherd";
@@ -113,6 +113,7 @@ public:
     // IConnectionAutomation — engine-facing connect/disconnect/dialog hook.
     QList<RadioInfo> automationLocalRadios() const override;
     bool automationConnectLocalSerial(const QString& serial, QString* error = nullptr) override;
+    QStringList automationConnectFamilies() const override;
     bool automationConnectByIp(const QString& hostOrIp,
                                const QString& family = QString(),
                                QString* error = nullptr) override;
@@ -269,7 +270,12 @@ private:
         NoAnswer,      // nothing replied within the deadline; caller owns the message
         NotAttempted,  // never got to ask — bind, resolve or send failed; reported here
     };
-    Hl2ProbeResult probeHermesLite2(const QString& ip, const RadioBindSettings& bindSettings);
+    Hl2ProbeResult probeHermesLite2(const QString& ip, const RadioBindSettings& bindSettings,
+                                    quint16 port);
+    // Tests stand in for the probe's socket here; unset in the application.
+    std::function<Hl2ProbeResult(const QString&, const RadioBindSettings&, quint16)> m_hl2ProbeForTest;
+    // The HL2 UDP port shown on the page: 1024 unless a relay or forward listens elsewhere.
+    quint16 selectedHl2Port() const;
     // Directed (unicast) openHPSDR Protocol 2 discovery against one host.
     // Same three-outcome shape as Hl2ProbeResult and for the same reason —
     // a separate enum rather than reusing Hl2ProbeResult, since an
@@ -290,11 +296,21 @@ private:
     // Session authentication failures and broadcast discovery are separate paths.
     // Interactive/automation attempts are silent once the startup probe ends.
     void reportStartupProbeFailure(const QString& reason, bool needsInput = false);
-    void handleHl2ProbeResult(Hl2ProbeResult probe, const QString& ip);
+    // An rtl_tcp server admits one client, so the connect is the probe.
+    void selectRtlServerSettings(const QJsonObject& rtl);
+    // `saved` with the rate last used with that server. Saved connections name
+    // a server by host and port; only the per-address profile holds its rate.
+    static QJsonObject withLastRtlRate(const QString& host, QJsonObject saved);
+    // The rate last used with the entered server, unless the operator has
+    // already chosen one for this connection.
+    void recallRtlRate();
+    void connectRtlServer(const QString& host, const RadioBindSettings& bindSettings);
+    void handleHl2ProbeResult(Hl2ProbeResult probe, const QString& ip, quint16 port);
     void finishManualProbe(const RadioInfo& info, bool routedOnly = false,
                            std::optional<quint64> generation = std::nullopt);
     friend struct ConnectionPanelStartupTestAccess;
     friend struct ConnectionPanelWorkspaceTestAccess;
+    friend struct ConnectionPanelHl2PortTestAccess;
     void resetManualConnectButton();
     // Re-activate the body layout after a page change. The overlap this used to
     // guard against — the Advanced section expanding, or the result line
@@ -469,6 +485,15 @@ private:
     QComboBox*   m_ic7110Market{nullptr};
     QWidget*     m_ic7110MarketRow{nullptr};
     QWidget*     m_manualIcomCivRow{nullptr};
+    // The rtl_tcp server's TCP port. Shown only for family "rtl".
+    QWidget*     m_manualRtlPortRow{nullptr};
+    QSpinBox*    m_manualRtlPortSpin{nullptr};
+    QWidget*     m_manualRtlRateRow{nullptr};
+    // The HL2's UDP port. Shown only for family "hl2".
+    QWidget*     m_manualHl2PortRow{nullptr};
+    QSpinBox*    m_manualHl2PortSpin{nullptr};
+    QComboBox*   m_manualRtlRateCombo{nullptr};
+    bool         m_manualRtlRateChosen{false};
     // The hex entry's own row, shown only for "Custom...". Separate from the
     // combo's row so the two can be hidden independently — the label column is
     // measured across hidden rows too, so revealing this one does not move the
