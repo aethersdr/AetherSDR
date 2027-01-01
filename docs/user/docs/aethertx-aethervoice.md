@@ -18,7 +18,7 @@ It has a cost: turned up, it sounds hard, and on a strong signal that is unpleas
 
 ## Your average power goes up
 
-Measured at the output of an amplifier, AetherVoice raised the average power by **2.4 to 3 dB**, at the same peak. 3 dB is **twice** the average power. That is much of why it works, and your station feels it:
+In the maintainer’s test, switching on AetherVoice raised average power at the amplifier output by **2.4 to 3 dB** at the same peak power. Your results depend on your voice and station. 3 dB is **twice** the average power. That is much of why it works, and your station feels it:
 
 - A wattmeter that shows average power reads much higher. A peak-reading one doesn't change.
 - The transmitter, amplifier, power supply, tuner and antenna parts all run hotter, as they do with a digital mode. Check that they are rated for it, above all on long overs.
@@ -68,7 +68,7 @@ If the other station is loud and clear, turn it down. They will thank you.
 
 **For wide SSB (eSSB), leave AetherVoice off,** or use **Rag Chew** at 20 % or less. People run wide SSB for a full, natural sound on a strong signal. AetherVoice gives up some of that sound to get through noise, and there it has nothing to win. Use the [EQ](./aethertx-eq.md) and one gentle [compressor](./aethertx-compression.md) instead.
 
-If the transmit filter's **high cut** is above 6.5 kHz, AetherVoice stands by and says so.
+If the transmit filter's **high cut** exceeds the model’s limit, AetherVoice stands by. The panel shows how far to lower the high cut to use AetherVoice.
 
 ## Good to know
 

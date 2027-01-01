@@ -67,7 +67,7 @@ The stage imitates that. It is for **character**, not for being copied in noise.
 
 Each model behaves like a classic kind of amplifier. They are not copies of one particular tube or brand. What sets them apart is which harmonics they add, and you can hear it.
 
-**A: the push-pull amp.** Two tubes share the work: one pushes, the other pulls. Both halves of the wave are rounded in the same way, as in a good studio preamp or a well-behaved guitar amp. That leaves only odd harmonics, mostly the third. Your voice gets fuller and a little firmer, and still sounds like you. Start here.
+**A: the push-pull amp.** Two tubes share the work: one pushes, the other pulls. Both halves of the wave are rounded in the same way, as in a good studio preamp or a well-behaved guitar amp. With **Bias** at zero, that leaves only odd harmonics, mostly the third. Raising **Bias** adds even harmonics. Your voice gets fuller and a little firmer, and still sounds like you. Start here.
 
 **B: the cranked amp.** This one has run out of room. The wave bends sooner and then hits a flat ceiling, like an amplifier turned up past the point its designer had in mind. At a medium level the third harmonic is about 5 dB stronger than in A, and you hear it as bite. It can wake up a dull microphone. It is also the first to sound rough, so use less **Drive** and a lower **Dry/Wet**.
 
