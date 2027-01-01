@@ -163,6 +163,9 @@ private:
         Frame f;
         f.level = m_level;
         if (scale.valid()) {
+            // A range alone cannot calibrate pixel-encoded bins. Headless
+            // startup may still be using the decoder's fallback height.
+            if (m_pan->fftYPixels() <= 0) { f.level = Level::Unspecified; }
             f.scaleGeneration = scale.generation;
             f.minDbm = scale.minDbm;
             f.maxDbm = scale.maxDbm;

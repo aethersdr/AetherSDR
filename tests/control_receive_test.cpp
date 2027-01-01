@@ -2,6 +2,13 @@
 #include "TestSettingsProfile.h"
 #include "core/control/ControlService.h"
 #include "core/control/LocalControlServer.h"
+#include "core/control/LocalDisplay.h"
+#include "core/control/LocalDisplayService.h"
+#include "core/control/DisplayMapping.h"
+#include "core/SpectrumDecodeScale.h"
+#include <QTemporaryDir>
+#include <algorithm>
+#include <array>
 #include "core/control/RadioResourceAdapter.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -1521,11 +1528,119 @@ void radioSpeakerVerb()
     }
 }
 
+void localDisplayBindings()
+{
+    using namespace display;
+    if (!Mapping::supported()) { return; }
+    Fixture f;
+    QTemporaryDir dir;
+    ControlService service(&f.store);
+    const auto factory = makeLocalDisplays(f.radio, f.store, dir.filePath("fixture"));
+    if (!dir.isValid() || !service.bindLocalDisplays(factory)) {
+        check(false, "display source available");
+        return;
+    }
+    ControlSession observer(&f.store, 262144, SessionAuthorization::Observer);
+    ControlSession second(&f.store, 262144, SessionAuthorization::Observer);
+    for (auto* session : {&observer, &second}) {
+        check(call(service, *session, "hello", {{"versions", QJsonArray{1}}}).contains("result"),
+              "local display observer negotiated");
+    }
+    PanadapterModel* pan = f.radio.panadapter(f.pan);
+    pan->setWaterfallId({});
+    const auto params = [&] {
+        return QJsonObject{{"radioSession", "radio-1"}, {"panadapter", f.pan}, {"version", 1},
+            {"revision", qint64(f.store.get(f.panAddress)->revision)}, {"spectrumBins", 65535},
+            {"spectrumHz", 60}, {"waterfallBins", 65535}, {"waterfallHz", 60}};
+    };
+    const auto open = [&] { return call(service, observer, "display.local.open", params()); };
+    const auto ready = [&](ControlSession& session, const QJsonObject& descriptor) {
+        return call(service, session, "display.local.ready",
+                    {{"binding", descriptor.value("binding")}, {"nonce", descriptor.value("nonce")}});
+    };
+    const auto close = [&](const QJsonObject& descriptor) {
+        return call(service, observer, "display.local.close", {{"binding", descriptor.value("binding")}});
+    };
+    auto invalid = params();
+    invalid.insert("revision", 1.5);
+    check(error(call(service, observer, "display.local.open", invalid)) == "request.invalid_params",
+          "no fractional revisions");
+    invalid.insert("revision", invalid.value("revision").toInt() + 1000000);
+    check(error(call(service, observer, "display.local.open", invalid)) == "request.conflict",
+          "no stale snapshots");
+    check(error(call(f.service, f.controller, "display.local.open", params())) == "capability.unavailable",
+          "an unbound host offers no local display");
+    const auto pending = open().value("result").toObject();
+    Reader reader;
+    if (!reader.attach(pending)) {
+        check(false, "mapped pending display");
+        return;
+    }
+    check(error(open()) == "request.conflict" && error(ready(second, pending)) == "resource.not_found",
+          "one pending open and no cross-session ready");
+    auto forged = pending;
+    forged.insert("nonce", "stale");
+    check(error(ready(observer, forged)) == "request.conflict" && reader.state() == State::Retired,
+          "wrong nonce rolls back the reservation");
+    reader.detach();
+    const auto bound = open().value("result").toObject();
+    if (!reader.attach(bound) || !ready(observer, bound).contains("result")) {
+        check(false, "activate a real model binding");
+        return;
+    }
+    check(error(ready(observer, bound)) == "request.conflict" && reader.state() == State::Live,
+          "duplicate ready cannot replace a live reader");
+    const QVector<float> bins{-121, -33, -100, -46, -112};
+    const SpectrumDecodeScale scale{-145, -20, 17};
+    f.radio.panFeedSpectrumReady(pan->panStreamId() + 1, bins, 101, scale);
+    f.radio.panFeedWaterfallRowReady(1234, bins, -0.5, 0.5, 0, 102);
+    check(!reader.read(Plane::Spectrum) && !reader.read(Plane::Waterfall), "wrong and unpaired streams ignored");
+    f.radio.panFeedSpectrumReady(pan->panStreamId(), bins, 103, scale);
+    auto trace = reader.read(Plane::Spectrum);
+    check(trace && trace->frame().emittedNs == 103 && trace->frame().scaleGeneration == 17
+              && trace->frame().level == Level::Unspecified && trace->frame().boundsKnown
+              && std::ranges::equal(trace->frame().samples, bins),
+          "complete spectrum and scale delivered without a waterfall");
+    pan->setWaterfallId("1234");
+    f.radio.panFeedWaterfallAutoBlackLevel(1234, 0);
+    f.radio.panFeedWaterfallRowReady(1234, bins, -0.5, 0.5, 0xffffffff, 104);
+    auto row = reader.read(Plane::Waterfall);
+    check(row && row->frame().black == 0 && row->frame().level == Level::Intensity
+              && row->frame().lowMhz == -0.5 && row->frame().timecode == 0xffffffff
+              && std::ranges::equal(row->frame().samples, bins), "late pairing, zero level and signed overhang");
+    pan->setCenterBandwidth(14.226, .192);
+    pan->setCenterBandwidth(14.225, .192);
+    check(trace && row && !trace->current() && !row->current(), "geometry ABA invalidates held views");
+    f.radio.panFeedWaterfallAutoBlackLevel(1234, 420);
+    pan->setWaterfallId("1235");
+    check(reader.state() == State::Retired && error(close(bound)) == "resource.not_found",
+          "waterfall replacement between callbacks retires the binding");
+    reader.detach();
+
+    std::array<Reader, 4> readers;
+    std::array<QJsonObject, 4> bindings;
+    for (size_t i = 0; i < readers.size(); ++i) {
+        bindings[i] = open().value("result").toObject();
+        check(readers[i].attach(bindings[i]) && ready(observer, bindings[i]).contains("result"),
+              "admit a full-width reader inside the budget");
+    }
+    check(error(open()) == "transport.limit_exceeded", "aggregate throughput cap precedes mapping");
+    check(close(bindings[0]).contains("result") && error(close(bindings[0])) == "resource.not_found"
+              && readers[0].state() == State::Retired && readers[1].state() == State::Live,
+          "repeated close does not retire another binding");
+    check(open().contains("result"), "recovered capacity is immediately reusable");
+    pan->setClientHandle("0x1234");
+    check(readers[1].state() == State::Retired && readers[2].state() == State::Retired
+              && readers[3].state() == State::Retired && error(open()) == "resource.not_found",
+          "ownership loss retires all readers without waiting for another frame");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("control-receive"));
     if (!profile.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
+    localDisplayBindings();
     schemaAndAuthorization();
     dispatchAndReadback();
     modeAndFilterOrdering();
