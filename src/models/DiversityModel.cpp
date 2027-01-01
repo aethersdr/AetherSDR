@@ -78,6 +78,7 @@ public:
         m_pair.feed(antenna, timeNs, rate, iq.constData(), static_cast<std::size_t>(iq.size() / 2));
         const DiversityIqPair::Block block = m_pair.take();
         const bool wereAligned = std::exchange(m_aligned, m_pair.aligned());
+        if (wereAligned && !m_aligned) { m_pilot->interrupted(); }
         if (block.restarted && m_flowed && wereAligned) {
             // Samples were lost: the phase between the streams is void. Lined
             // up for the first time, there was none yet: starting over would
@@ -163,6 +164,16 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     connect(&m_leftovers, &QTimer::timeout, this, &DiversityModel::giveBackLeftovers);
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (connected) { m_leftovers.start(); } else { m_leftovers.stop(); }
+    });
+    // While the radio can still be told.
+    connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] { setOn(false); });
+    connect(&m_radio, &RadioModel::panBandAboutToDispatch, this, [this](const QString& panId) {
+        // The radio keeps the mute with the band it leaves.
+        if (!m_secondAlone || !m_pan || m_pan->panId() != panId) { return; }
+        m_testing = false;
+        m_kept.second = false;
+        playSecond(false);
+        beginSpot();
     });
     m_clock.start();
     m_thread.start();
@@ -260,6 +271,14 @@ int DiversityModel::rateFor(double widest) const
     return 0;
 }
 
+bool DiversityModel::externalReceiverOn(const QString& panId) const
+{
+    const QList<SliceModel*> slices = m_radio.slices();
+    return std::any_of(slices.cbegin(), slices.cend(), [&panId](const SliceModel* slice) {
+        return slice && slice->panId() == panId && slice->externalReceiveReplacementActive();
+    });
+}
+
 QString DiversityModel::reasonForRadio() const
 {
     if (!m_radio.isConnected()) { return tr("Connect a radio first."); }
@@ -286,6 +305,7 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
     if (!second) { return tr("Turn on DIV first."); }
     const PanadapterModel* pan = m_radio.panadapter(slice->panId());
     if (!pan) { return tr("The slice has no panadapter."); }
+    if (externalReceiverOn(slice->panId())) { return tr("A KiwiSDR plays on this panadapter."); }
     if (pan->rxAntenna() == second->rxAntenna()) { return tr("Both receivers are on %1.").arg(pan->rxAntenna()); }
     if (pan->daxiqChannel() != 0) {
         return tr("DAX IQ %1 is in use on this panadapter.").arg(pan->daxiqChannel());
@@ -448,7 +468,8 @@ void DiversityModel::start(SliceModel* slice)
 void DiversityModel::borrowSecond()
 {
     // With the gain it has: the radio keeps one per band and antenna.
-    const AntennaIqRequest request{m_centerMhz, kSecondWidthMhz, m_second->rxAntenna(),
+    m_askedMhz = m_centerMhz;
+    const AntennaIqRequest request{m_askedMhz, kSecondWidthMhz, m_second->rxAntenna(),
                                    static_cast<int>(std::lround(m_second->rfGain())), m_channels[1]};
     const QPointer<DiversityModel> alive(this);
     const auto ready = [alive, run = m_run](const RadioControlReply& reply, const QString& sourceId) {
@@ -476,6 +497,8 @@ void DiversityModel::secondReady(const QString& sourceId)
         m_slice->setEscEnabled(true);
         m_writing = false;
     }
+    // Moved meanwhile.
+    if (m_askedMhz != m_centerMhz) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
     if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); } else { beginSpot(); }
     emit changed();
 }
@@ -537,6 +560,10 @@ void DiversityModel::tick()
     }
     if (!m_slice->isDiversityParent() || m_slice->panId() != m_pan->panId()) {
         letGo(tr("DIV was turned off."));
+        return;
+    }
+    if (externalReceiverOn(m_slice->panId())) {
+        letGo(tr("A KiwiSDR plays on this panadapter."));
         return;
     }
     if (m_secondHeld && m_slice->escEnabled() == m_secondAlone) {
@@ -626,7 +653,7 @@ void DiversityModel::setComparing(bool on)
 
 void DiversityModel::playSecond(bool on)
 {
-    if (on == m_secondAlone || !m_slice || !m_second || !m_radio.isConnected()) { return; }
+    if (on == m_secondAlone || !m_slice || (on && !m_second) || !m_radio.isConnected()) { return; }
     const QPointer<SliceModel> main = m_slice;
     const QPointer<SliceModel> second = m_second;
     m_writing = true;
@@ -639,8 +666,10 @@ void DiversityModel::playSecond(bool on)
         if (main) { main->setEscEnabled(false); }
     } else {
         m_secondAlone = false;
-        if (second) { second->setAudioMute(true); }
-        if (main && main->isDiversityParent()) { main->setEscEnabled(true); }
+        // With a KiwiSDR ESC stays off, and its sound is not ours to mute.
+        const bool external = externalReceiverOn(main->panId());
+        if (second && !second->externalReceiveReplacementActive()) { second->setAudioMute(true); }
+        if (main && second && main->isDiversityParent() && !external) { main->setEscEnabled(true); }
         if (main) { main->setAudioMute(m_soundMuted); }
         if (main) { correctOnce(main); }
         noteBorrowed();
@@ -676,6 +705,7 @@ void DiversityModel::keepSound()
     if (m_writing || !m_on || !m_secondAlone || !m_slice || !m_second) { return; }
     const QPointer<SliceModel> main = m_slice;
     const QPointer<SliceModel> second = m_second;
+    if (externalReceiverOn(main->panId())) { return; }  // the next tick lets go
     if (m_clock.elapsed() >= m_soundUntilMs) {
         if (!main->audioMute()) {
             m_soundMuted = false;
@@ -712,7 +742,15 @@ void DiversityModel::stop()
 {
     if (!m_on) { return; }
     // A setting that was only a test doesn't stay.
-    if (m_testing && m_slice && m_radio.isConnected()) { apply(m_kept, false); }
+    // Also while transmitting: nothing comes after this. A profile that is
+    // loading brings its own.
+    if (m_testing && m_slice && m_radio.isConnected() && !m_radio.profileLoadRadioStateWritesHeld()) {
+        m_writing = true;
+        const QPointer<SliceModel> slice = m_slice;
+        slice->setEscPhaseShift(static_cast<float>(m_kept.phaseRad));
+        if (slice) { slice->setEscGain(static_cast<float>(m_kept.gain)); }
+        m_writing = false;
+    }
     playSecond(false);
     storeLearned();
     m_recalled = false;
@@ -720,6 +758,8 @@ void DiversityModel::stop()
     ++m_run;
     m_tick.stop();
     delete std::exchange(m_links, nullptr);
+    // Unless the operator has put it on another channel meanwhile.
+    const bool oursOnPan = m_pan && (m_pan->daxiqChannel() == 0 || m_pan->daxiqChannel() == m_channels[0]);
     for (int i = 0; i < 2; ++i) {
         if (m_leases[i]) {
             m_leases[i]->release();
@@ -729,7 +769,7 @@ void DiversityModel::stop()
         m_channels[i] = 0;
     }
     if (m_radio.backend()) { m_radio.backend()->releaseAntennaIq(); }
-    if (m_pan && m_radio.isConnected()) { m_radio.requestPanIqBinding(m_pan, 0); }
+    if (oursOnPan && m_radio.isConnected()) { m_radio.requestPanIqBinding(m_pan, 0); }
     // Cut off, nothing went back: the note stays for the next connection.
     if (m_radio.isConnected()) { forgetBorrowed(); }
     m_latest.reset();

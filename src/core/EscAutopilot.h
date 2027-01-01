@@ -59,6 +59,9 @@ public:
     // Whether the samples of both antennas are known to belong together. If
     // not, they can't be combined, but still be chosen from.
     void setComparable(bool comparable);
+    // Samples were lost. Lined up again, the phase is what it was; only what
+    // was being measured is void.
+    void interrupted();
     // Whether the second antenna can be played alone. Off unless set.
     void setSecondAllowed(bool allowed);
 
@@ -119,6 +122,7 @@ private:
     double m_setAt{0.0};     // when ESC last changed
     double m_steeredAt{0.0};
     double m_checkedFrom{0.0};
+    double m_apartFrom{0.0};  // since when not comparable
     std::size_t m_untilStep{0};
     int m_stage{0};
     double m_testGain{1.0};

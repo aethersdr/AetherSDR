@@ -93,6 +93,9 @@ private:
     };
     [[nodiscard]] SliceModel* partner(const SliceModel& slice) const;
     [[nodiscard]] QString reasonForRadio() const;
+    // A KiwiSDR in place of a slice there: its sound has nothing to do with the
+    // antennas, and ESC is kept off.
+    [[nodiscard]] bool externalReceiverOn(const QString& panId) const;
     [[nodiscard]] QString reasonFor(const SliceModel* slice) const;
     [[nodiscard]] QList<int> freeChannels() const;
     [[nodiscard]] int rateFor(double offsetHz) const;  // 0: too far away
@@ -156,6 +159,7 @@ private:
     int m_rate{0};
     int m_run{0};
     double m_centerMhz{0.0};
+    double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QString m_place;
     bool m_recalled{false};

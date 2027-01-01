@@ -18,6 +18,7 @@ constexpr double kNeighborWidthHz = 2400.0;
 constexpr double kSideMarginDb = 1.0;
 constexpr double kMeterSkirtHz = 3000.0;
 constexpr double kLeastTestGain = 0.25;
+constexpr double kApartSeconds = 10.0;  // no longer lined up: then only chosen from
 } // namespace
 
 void EscAutopilot::resetEngines()
@@ -98,7 +99,22 @@ void EscAutopilot::setComparable(bool comparable)
 {
     // Lined up at last: no need to sit out the wait.
     if (comparable && !m_comparable && m_state == State::NoSignal) { m_since = m_now - m_retry; }
+    if (comparable != m_comparable) {
+        m_apartFrom = m_now;
+        // Nothing is worked out from both kinds of samples.
+        if (comparable && m_fit) { resetEngines(); }
+    }
     m_comparable = comparable;
+}
+
+void EscAutopilot::interrupted()
+{
+    m_readings.clear();
+    m_checkedFrom = m_now;
+    if (m_state != State::Measuring) { return; }
+    set(m_before);
+    m_state = State::Settling;
+    m_since = m_now;
 }
 
 void EscAutopilot::setSecondAllowed(bool allowed)
@@ -209,6 +225,7 @@ void EscAutopilot::step()
     case State::NoSignal:
         if (!m_compare && passed >= (m_state == State::Settling ? kStillSeconds : m_retry)) {
             if (!m_comparable) {
+                m_fit.reset();
                 m_state = State::NoSignal;
                 m_since = m_now;
                 return;
@@ -239,6 +256,14 @@ void EscAutopilot::step()
         steer();
         return;
     case State::Steering:
+        if (!m_comparable) {
+            if (m_now - m_apartFrom >= kApartSeconds) {
+                m_fit.reset();
+                m_state = State::NoSignal;
+                m_since = m_now;
+            }
+            return;
+        }
         if (m_now - m_steeredAt >= kSteerSeconds) { steer(); }
         return;
     }
