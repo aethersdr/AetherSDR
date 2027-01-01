@@ -80,7 +80,8 @@ void WcpAgc::setThresholdDb(double dbfs)
     if (!std::isfinite(dbfs)) {
         return;
     }
-    m_thresholdDb = std::clamp(dbfs, -120.0, -1.0);
+    // Low enough for a signal the radio's volume has turned far down.
+    m_thresholdDb = std::clamp(dbfs, -240.0, -1.0);
     if (m_block) {
         setMaxGain_wcpagc(m_block->agc, maxGain());
     }
@@ -91,7 +92,7 @@ void WcpAgc::setOutputDb(double dbfs)
     if (!std::isfinite(dbfs)) {
         return;
     }
-    m_outputDb = std::clamp(dbfs, -80.0, 0.0);
+    m_outputDb = std::clamp(dbfs, -140.0, 0.0);
     m_outputGain = static_cast<float>(linear(m_outputDb));
 }
 

@@ -1005,6 +1005,9 @@ struct RadioCapabilities {
         double dbPerStep = 1.0;
     };
     std::optional<AgcGainScale> agcGainScale;
+    // What the slice volume (0..100) does to the audio before it arrives here:
+    // gain = (volume / 100) ^ exponent. 1 is in proportion.
+    double sliceVolumeExponent = 1.0;
     // Modes the implemented selector can honor. A native OFF time-constant
     // editor is a different contract from selecting a fast/medium/slow bank.
     QStringList agcModes{QStringLiteral("off"), QStringLiteral("slow"),

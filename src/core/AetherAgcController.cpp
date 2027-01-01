@@ -37,12 +37,12 @@ WcpAgc::Speed speedOf(const QString& speed)
 }
 
 // The slice volume over the one AetherAGC was set up at. The audio arrives
-// scaled by it: in proportion on the radios demodulated here (HL2, RTL). On a
-// FLEX the same is assumed, its audio_level curve has not been measured.
+// scaled by it, by the radio's own curve.
 constexpr double kReferenceVolume = 50.0;
-double volumeDb(float volume)
+double volumeDb(const RadioModel& radio, float volume)
 {
-    return 20.0 * std::log10(std::clamp(static_cast<double>(volume), 1.0, 100.0) / kReferenceVolume);
+    return 20.0 * radio.backendCapabilities().sliceVolumeExponent
+        * std::log10(std::clamp(static_cast<double>(volume), 1.0, 100.0) / kReferenceVolume);
 }
 
 bool audible(const SliceModel& slice)
@@ -197,7 +197,7 @@ void AetherAgcController::followVolume()
 {
     // Otherwise the AGC would turn up what the operator turned down.
     if (m_audio && m_handoff.slice()) {
-        m_audio->setAetherAgcVolumeDb(volumeDb(m_handoff.slice()->audioGain()));
+        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, m_handoff.slice()->audioGain()));
     }
 }
 
@@ -238,7 +238,7 @@ bool AetherAgcController::takeOver()
         setMark(band, before);  // first: a crash may follow
     }
     if (m_audio) {
-        m_audio->setAetherAgcVolumeDb(volumeDb(slice->audioGain()));
+        m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, slice->audioGain()));
         m_audio->setAetherAgcSpeed(speedOf(m_speed));
         m_audio->setAetherAgcThresholdDb(m_thresholdDb);
     }

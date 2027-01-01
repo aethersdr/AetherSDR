@@ -48,6 +48,7 @@ private:
     int m_rate{0};
     int m_frames{0};
     float m_peak{0.0f};
+    double m_silence{1.0e-7};               // -140 dBFS, moved by shift()
     int m_skip{0};                          // pieces to let pass
     bool m_holding{false};
     double m_marginDb{kDefaultMarginDb};

@@ -10,7 +10,6 @@ namespace {
 // Of the last seconds, this share is taken to be between words. Low, because a
 // talker leaves few gaps; not the minimum, which one dropout would set.
 constexpr double kQuietShare = 0.10;
-constexpr float kSilence = 1.0e-7f;  // -140 dBFS
 constexpr int kRecoverPieces = 5;    // after transmitting
 // Slow, so that the gain never seems to move. Slower up than down: what raises
 // the quietest moments is often a station that doesn't pause.
@@ -62,6 +61,7 @@ void AutoAgcThreshold::shift(double db)
     for (float& level : m_levels) {
         level += static_cast<float>(db);
     }
+    m_silence *= std::pow(10.0, db / 20.0);
     if (m_noiseDb) { *m_noiseDb += db; }
     if (m_thresholdDb) { *m_thresholdDb += db; }
 }
@@ -96,7 +96,7 @@ void AutoAgcThreshold::endPiece()
         --m_skip;
         return;
     }
-    if (m_peak < kSilence) {
+    if (m_peak < m_silence) {
         return;
     }
     m_levels[static_cast<std::size_t>(m_next)] = 20.0f * std::log10(m_peak);
