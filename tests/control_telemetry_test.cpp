@@ -117,6 +117,39 @@ void freshnessAndDefinitions()
     check(!f.sample(0).value("known").toBool(), "new connection never imports the former connection's retained sample");
 }
 
+void steadyObservations()
+{
+    Fixture f;
+    f.radio.meterModel().defineMeter({7, "RAD", 0, "+13.8A", "Volts", 0, 16, "Supply"});
+    const ResourceAddress address{"meter", "radio-1", "7"};
+    const auto observe = [&] {
+        f.radio.meterModel().updateValues({7}, {3456});
+        f.adapter->flush();
+        return f.store.get(address)->revision;
+    };
+    const quint64 first = observe();
+    f.clock = 100;
+    const quint64 second = observe();
+    check(second > first, "a new identical value at the same publication phase is observable");
+    f.adapter->flush();
+    check(f.store.get(address)->revision == second, "a repeat flush does not produce a sample");
+    const qint64 observation = f.sample(7).value("observation").toInteger();
+    f.clock = 2100;
+    f.adapter->flush();
+    check(f.sample(7).value("valid").toBool() && observation > 0
+        && f.sample(7).value("observation").toInteger() == observation,
+        "age-only updates retain observation identity through 2000 ms");
+    ++f.clock;
+    f.adapter->flush();
+    check(!f.sample(7).value("valid").toBool() && f.sample(7).value("value").isNull(),
+          "a stopped source expires at 2001 ms");
+    f.radio.meterModel().removeMeter(7);
+    f.radio.meterModel().defineMeter({7, "RAD", 0, "+13.8A", "Volts", 0, 16, "Supply"});
+    observe();
+    check(f.sample(7).value("observation").toInteger() > observation,
+          "reused IDs have distinct observations");
+}
+
 void receiptFreshness()
 {
     Fixture f;
@@ -344,6 +377,7 @@ int main(int argc, char** argv)
     if (!profile.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
     freshnessAndDefinitions();
+    steadyObservations();
     receiptFreshness();
     coalescingBoundsAndRevisions();
     snapshotRefusalIsAtomic();

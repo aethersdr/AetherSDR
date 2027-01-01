@@ -39,6 +39,7 @@ private:
         std::optional<float> sample;
         qint64 sampledAt{0};
         bool swr{false};
+        qint64 observation{};
     };
     void define(int index);
     void fillVacancies();
@@ -55,6 +56,7 @@ private:
     QElapsedTimer m_clock;
     std::function<qint64()> m_clockMs;
     QMap<int, Meter> m_meters;
+    qint64 m_observation{};
     std::optional<bool> m_confirmedTransmit;
     bool m_limited{false};
     bool m_canTransmit{false};
