@@ -77,8 +77,10 @@ void FlexAntennaIqSource::created(const RadioControlReply& result)
     if (m_state != State::Creating && m_state != State::Stopping) { return; }
     const QString id = result.kind == RadioControlReply::Kind::Accepted
         ? FlexCreateReply::parsePanafallCreatePanId(result.message) : QString();
-    // Without a name it is the one that came meanwhile, if one did.
-    const QString ours = id.isEmpty() ? m_guess : id;
+    // Without a name it is the one that came meanwhile, if one did. Refused,
+    // there is none, and what came is somebody else's.
+    const bool refused = result.kind == RadioControlReply::Kind::Refused;
+    const QString ours = id.isEmpty() && !refused ? m_guess : id;
     if (!ours.isEmpty()) { claim(ours); }
     if (m_state == State::Off) { return; }  // removed again already
     if (m_panId.isEmpty()) {

@@ -981,11 +981,12 @@ bool DiversityModel::noteBorrowed()
     if (!scope.hasRadioIdentity() || !m_second || !m_slice || !m_pan) { return true; }
     int schema = 0;
     scope.featureExact(kFeature, &schema);
-    m_noted = borrowed();
-    if (schema > kSchema || !scope.setFeature(kFeature, kSchema, m_noted)) {  // a newer version's, or read-only
+    const QJsonObject note = borrowed();
+    if (schema > kSchema || !scope.setFeature(kFeature, kSchema, note)) {  // a newer version's, or read-only
         qCWarning(lcProtocol) << "Auto ESC: could not store what it borrows from the radio";
         return false;
     }
+    m_noted = note;
     AppSettings::instance().save();
     return true;
 }

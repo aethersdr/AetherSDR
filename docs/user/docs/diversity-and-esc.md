@@ -113,7 +113,9 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
-Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
+Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It also turns itself off, and says why, when the radio's IQ comes without time stamps or the sample rate of one of its DAX IQ channels is changed elsewhere. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
+
+**After a crash** AetherSDR gives back what Auto ESC had borrowed, about 4 seconds after the next connection: it removes the leftover panadapter, frees the DAX IQ channel and unmutes the main slice. Anything you have changed since then stays as it is. Until that is done, **Auto ESC** is dimmed and the page says "One moment". AetherSDR makes a note for this before it borrows anything; if it can't write its settings, Auto ESC doesn't start.
 
 <img src="/img/aetherrx/diversity.png" width="720" alt="AetherRX window on the Diversity page. At the top the buttons DIV and Auto ESC are lit, next to Compare and Show ANT2. A round map is gold on its left half and bright blue on its right half, with the dot in the brightest part at 60°. To its right stands +4.8 dB against ANT2, estimated, over a graph of the last minute in which the line Heard runs above the lines of ANT1 and ANT2. Below are the knobs Phase at 60° and Gain at 1.35, and the text Following, both antennas combined." />
 
