@@ -1,5 +1,6 @@
 #include "ClientCompCurveWidget.h"
 #include "core/ClientComp.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -19,13 +20,13 @@ namespace {
 constexpr float kBallSmoothAlpha = 0.30f;  // per-tick; ~8 ticks to settle
 
 inline QColor kBgColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
-inline QColor kGridColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kGridMajorColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kAxisLabelColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.label"); }
-inline QColor kIdentityColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kCurveColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.dim"); }
-inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }
-inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }  // dBFS ticks for the grid (both axes).
+inline QColor kGridColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kGridMajorColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kAxisLabelColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "muted", AetherSDR::ThemeManager::instance().color(w, "color.text.label")); }
+inline QColor kIdentityColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kCurveColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }
+inline QColor kBallGlowColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.warning")); }
+inline QColor kBallCoreColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }  // dBFS ticks for the grid (both axes).
 const float kMajorTicks[] = { 0.0f, -12.0f, -24.0f, -36.0f, -48.0f, -60.0f };
 const float kMinorTicks[] = { -6.0f, -18.0f, -30.0f, -42.0f, -54.0f };
 
@@ -117,7 +118,9 @@ void ClientCompCurveWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF r = rect();
-    p.fillRect(r, kBgColor(this));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, kBgColor(this));
+    }
     drawGrid(p, r);
     drawCurve(p, r);
     if (m_comp) drawBall(p, r);
@@ -215,8 +218,12 @@ void ClientCompCurveWidget::drawCurve(QPainter& p, const QRectF& /* r */) const
     QPen curvePen(kCurveColor(this), m_compact ? 1.5 : 2.0);
     curvePen.setJoinStyle(Qt::RoundJoin);
     curvePen.setCapStyle(Qt::RoundCap);
-    p.setPen(curvePen);
-    p.drawPath(path);
+    if (tileglass::active(this)) {
+        tileglass::drawLight(p, path, kCurveColor(this), curvePen.widthF());
+    } else {
+        p.setPen(curvePen);
+        p.drawPath(path);
+    }
 
     // Threshold tick on the curve — small filled dot at the knee centre
     // so the user's eye finds the threshold point even at a glance.

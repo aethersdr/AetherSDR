@@ -43,8 +43,8 @@ static constexpr float kAlcGainGaugeMaxDb = 40.0f;
 // ── Style constants ──────────────────────────────────────────────────────────
 
 static const QString kBlueActive =
-    "QPushButton:checked { background-color: #0070c0; color: #ffffff; "
-    "border: 1px solid #0090e0; }"
+    "QPushButton:checked { background-color: {{color.tile.on|#0070c0}}; color: {{color.tile.onInk|#ffffff}}; "
+    "border: 1px solid {{color.tile.onEdge|#0090e0}}; }"
     // "Checked but holding nothing" is a real state for the Hold Delay toggle
     // (the preference persists across a disconnect, the held delay does not —
     // #5288), so it must not look identical to "checked and protecting".
@@ -58,18 +58,18 @@ static const QString kBlueActive =
     "border: 1px dashed rgba(0, 144, 224, 0.5); }";
 
 static const QString kGreenActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88; "
-    "border: 1px solid #00a060; }";
+    "QPushButton:checked { background-color: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
+    "border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 static constexpr const char* kButtonBase =
-    "QPushButton { background: #1a3a5a; border: 1px solid #205070; "
-    "border-radius: 3px; color: #c8d8e8; font-size: 10px; font-weight: bold; }"
+    "QPushButton { background: {{color.tile.key|#1a3a5a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; "
+    "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; }"
     "QPushButton[continuousCompressor=\"true\"] { font-size: 11px; font-weight: normal; }"
-    "QPushButton:hover { background: #204060; }";
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 static const QString kStepBtnStyle =
-    "QPushButton { background-color: #1a2a3a; color: #c8d8e8; "
-    "border: 1px solid #205070; border-radius: 2px; font-size: 11px; "
+    "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 2px; font-size: 11px; "
     "font-weight: bold; padding: 0px; }";
 
 static constexpr const char* kLabelStyle =
@@ -79,9 +79,9 @@ static constexpr const char* kDimLabelStyle =
     "QLabel { color: {{color.text.secondary}}; font-size: 10px; }";
 
 static constexpr const char* kInsetEditStyle =
-    "QLineEdit { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e; "
-    "border-radius: 3px; padding: 1px 2px; color: #c8d8e8; }"
-    "QLineEdit:focus { border: 1px solid #00b4d8; }";
+    "QLineEdit { font-size: 10px; background: {{color.tile.well|#0a0a18}}; border: 1px solid {{color.tile.line|#1e2e3e}}; "
+    "border-radius: 3px; padding: 1px 2px; color: {{color.tile.ink|#c8d8e8}}; }"
+    "QLineEdit:focus { border: 1px solid {{color.tile.accent|#00b4d8}}; }";
 
 static constexpr float kAlcGaugeFloorDbfs = -20.0f;
 static constexpr float kLevelGaugeFloorDbfs = -40.0f;
@@ -407,7 +407,7 @@ void PhoneCwApplet::buildPhonePanel()
         m_accBtn->setFixedWidth(48);
         m_accBtn->setAccessibleName("Accessory mic input");
         m_accBtn->setAccessibleDescription("Enable accessory microphone input");
-        m_accBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(m_accBtn, QString(kButtonBase) + kGreenActive);
         row->addWidget(m_accBtn);
 
         connect(m_micLevelSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -449,7 +449,7 @@ void PhoneCwApplet::buildPhonePanel()
         m_procBtn->setFixedWidth(48);
         m_procBtn->setAccessibleName("Speech processor");
         m_procBtn->setAccessibleDescription("Toggle speech processor for compression");
-        m_procBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(m_procBtn, QString(kButtonBase) + kGreenActive);
         row->addWidget(m_procBtn);
 
         // 3-position slider with NOR / DX / DX+ labels
@@ -509,7 +509,7 @@ void PhoneCwApplet::buildPhonePanel()
         m_daxBtn->setFixedWidth(48);
         m_daxBtn->setAccessibleName("DAX digital audio");
         m_daxBtn->setAccessibleDescription("Toggle DAX digital audio exchange");
-        m_daxBtn->setStyleSheet(QString(kButtonBase) + kBlueActive);
+        ThemeManager::instance().applyStyleSheet(m_daxBtn, QString(kButtonBase) + kBlueActive);
         row->addWidget(m_daxBtn);
 
         connect(m_procBtn, &QPushButton::toggled, this, [this](bool on) {
@@ -588,7 +588,7 @@ void PhoneCwApplet::buildPhonePanel()
         m_monBtn->setFixedWidth(48);
         m_monBtn->setAccessibleName("TX monitor");
         m_monBtn->setAccessibleDescription("Toggle sidetone monitor of transmitted audio");
-        m_monBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(m_monBtn, QString(kButtonBase) + kGreenActive);
         row->addWidget(m_monBtn);
 
         m_monSlider = new GuardedSlider(Qt::Horizontal);
@@ -1096,7 +1096,7 @@ void PhoneCwApplet::buildCwPanel()
         // ratchet (tools/audit_colours.py) counts call sites, so a per-button
         // line would trip it even while reusing the same constants.
         for (auto* blueToggle : { m_iambicBtn, m_holdDelayBtn }) {
-            blueToggle->setStyleSheet(QString(kButtonBase) + kBlueActive);
+            ThemeManager::instance().applyStyleSheet(blueToggle, QString(kButtonBase) + kBlueActive);
         }
 
         connect(m_breakinBtn, &QPushButton::toggled, this, [this](bool on) {
@@ -1207,9 +1207,9 @@ void PhoneCwApplet::buildCwPanel()
     // kDimLabelStyle; m_iambicBtn is styled with m_holdDelayBtn in
     // buildCwPanel()'s kBlueActive loop.
     for (QPushButton* btn : {m_sidetoneBtn, m_breakinBtn, m_apfBtn})
-        btn->setStyleSheet(QString(kButtonBase) + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(btn, QString(kButtonBase) + kGreenActive);
     for (QLineEdit* edit : {m_delayEdit, m_speedEdit, m_pitchEdit, m_sidetoneEdit, m_apfEdit})
-        edit->setStyleSheet(kInsetEditStyle);
+        ThemeManager::instance().applyStyleSheet(edit, kInsetEditStyle);
 
     // No slice is bound until AppletPanel::setSlice runs, so start the row
     // inert rather than showing controls that would silently go nowhere.

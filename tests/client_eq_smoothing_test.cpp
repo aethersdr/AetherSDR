@@ -3,6 +3,7 @@
 // The smoothing function is exposed as a free static method, and the
 // cache assertions render a real widget through Qt's offscreen platform.
 
+#include "TestSettingsProfile.h"
 #include "core/ClientEq.h"
 #include "gui/ClientEqCurveWidget.h"
 
@@ -356,6 +357,7 @@ void testPaintCaches()
 
 int main(int argc, char* argv[])
 {
+    const TestSettingsProfile profile(QStringLiteral("client-eq-smoothing-test"));
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     qputenv("QT_SCALE_FACTOR", QByteArrayLiteral("2"));
     QApplication app(argc, argv);

@@ -19,7 +19,7 @@ ClientEqApplet::ClientEqApplet(Path path, QWidget* parent)
 
 void ClientEqApplet::buildUI()
 {
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);

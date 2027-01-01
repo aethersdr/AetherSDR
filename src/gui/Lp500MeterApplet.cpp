@@ -33,18 +33,18 @@ constexpr const char* kInfoDimStyle =
 // and NO DATA draw the toggle tokens (#7939). OFFLINE is the link state, not a
 // disabled control, so it draws the primary text colour (#7955).
 constexpr const char* kPillFlowing =
-    "QLabel { background: {{color.toggle.success.background.checked}}; "
-    "color: {{color.toggle.success.foreground.checked}}; "
-    "border: 1px solid {{color.toggle.success.border.checked}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.tile.good|color.toggle.success.background.checked}}; "
+    "color: {{color.tile.goodInk|color.toggle.success.foreground.checked}}; "
+    "border: 1px solid {{color.tile.goodEdge|color.toggle.success.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillStalled =
-    "QLabel { background: {{color.toggle.warning.background.checked}}; "
-    "color: {{color.toggle.warning.foreground.checked}}; "
-    "border: 1px solid {{color.toggle.warning.border.checked}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.tile.warn|color.toggle.warning.background.checked}}; "
+    "color: {{color.tile.warnInk|color.toggle.warning.foreground.checked}}; "
+    "border: 1px solid {{color.tile.warnEdge|color.toggle.warning.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillOffline =
-    "QLabel { background: {{color.background.2}}; color: {{color.text.primary}}; "
-    "border: 1px solid {{color.border.subtle}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.tile.key|color.background.2}}; color: {{color.tile.keyInk|color.text.primary}}; "
+    "border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 
 // Same SWR axis as LpMeterApplet: amber from 2.0, red from 3.0.
@@ -131,7 +131,8 @@ QPushButton* makeStepButton(const QString& text, QWidget* parent)
     auto* btn = new QPushButton(text, parent);
     btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     ThemeManager::instance().applyStyleSheet(btn,
-        ampNeutralBtnStyle() + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; }"));
+        ampNeutralBtnStyle() + QStringLiteral("QPushButton:disabled { background: {{color.tile.clear|color.background.2}}; "
+                                               "border-color: {{color.tile.line|color.background.2}}; color: {{color.tile.off|color.text.disabled}}; }"));
     return btn;
 }
 

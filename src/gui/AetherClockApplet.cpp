@@ -87,9 +87,9 @@ void applyStageStyle(QLabel* cell, StageState st)
         color = kLedAcquiring;
         border = "#806000";
     }
-    cell->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(cell,
         QStringLiteral("QLabel { font-size: 9px; font-weight: bold;"
-                       " background: #0a0a18; border: 1px solid %1;"
+                       " background: {{color.tile.well|#0a0a18}}; border: 1px solid %1;"
                        " border-radius: 3px; padding: 1px 2px; color: %2; }")
             .arg(QLatin1String(border), QLatin1String(color)));
 }
@@ -98,24 +98,24 @@ void applyStageStyle(QLabel* cell, StageState st)
 // button: compact, bold, token-driven so it live-re-themes).
 const QString& kButtonBase()
 {
-    static const QString s = ThemeManager::instance().resolve(
-        "QPushButton { background: {{color.background.1}};"
-        " border: 1px solid {{color.background.2}};"
-        " border-radius: 3px; color: {{color.text.primary}};"
+    static const QString s = QStringLiteral(
+        "QPushButton { background: {{color.tile.key|color.background.1}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.2}};"
+        " border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}};"
         " font-size: 10px; font-weight: bold; padding: 2px 4px; }"
-        "QPushButton:hover { background: {{color.background.2}}; }");
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
     return s;
 }
 
 // Green "active" checked state — style guide's activate/running family
 // (background #006040, text #00ff88, border #00a060).
 const QString kStartActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88;"
-    " border: 1px solid #00a060; }";
+    "QPushButton:checked { background-color: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}};"
+    " border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 const QString kDisabledBtn =
-    "QPushButton:disabled { background-color: #1a1a2a; color: #556070;"
-    " border: 1px solid #2a3040; }";
+    "QPushButton:disabled { background-color: {{color.tile.clear|#1a1a2a}}; color: {{color.tile.off|#556070}};"
+    " border: 1px solid {{color.tile.line|#2a3040}}; }";
 
 QLabel* makeSettingLabel(const QString& text, QWidget* parent)
 {
@@ -134,10 +134,10 @@ QLabel* makeInsetReadout(QWidget* parent, int minWidth)
     auto* label = new QLabel(parent);
     label->setAlignment(Qt::AlignCenter);
     label->setMinimumWidth(minWidth);
-    label->setStyleSheet(QStringLiteral(
-        "QLabel { font-size: 11px; background: #0a0a18;"
-        " border: 1px solid #1e2e3e; border-radius: 3px;"
-        " padding: 1px 4px; color: #c8d8e8; }"));
+    ThemeManager::instance().applyStyleSheet(label, QStringLiteral(
+        "QLabel { font-size: 11px; background: {{color.tile.well|#0a0a18}};"
+        " border: 1px solid {{color.tile.line|#1e2e3e}}; border-radius: 3px;"
+        " padding: 1px 4px; color: {{color.tile.ink|#c8d8e8}}; }"));
     return label;
 }
 
@@ -176,7 +176,7 @@ void applyLockLed(QLabel* led, ClockLockState state)
         colour = kLedNoSignal;
         break;
     }
-    led->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(led,
         QStringLiteral("QLabel { background-color: %1; border-radius: 5px; }")
             .arg(QLatin1String(colour)));
 }
@@ -444,7 +444,7 @@ void AetherClockApplet::buildUi()
         QStringLiteral("Bound slice has no DAX channel — no audio"), this);
     m_daxWarning->setObjectName(QStringLiteral("clockDaxWarning"));
     m_daxWarning->setWordWrap(true);
-    m_daxWarning->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_daxWarning,
         QStringLiteral("QLabel { color: #ffb800; font-size: 10px; }"));
     m_daxWarning->setVisible(false);
     layout->addWidget(m_daxWarning);
@@ -455,7 +455,7 @@ void AetherClockApplet::buildUi()
     m_tuneWarning = new QLabel(this);
     m_tuneWarning->setObjectName(QStringLiteral("clockTuneWarning"));
     m_tuneWarning->setWordWrap(true);
-    m_tuneWarning->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_tuneWarning,
         QStringLiteral("QLabel { color: #ffb800; font-size: 10px; }"));
     m_tuneWarning->setVisible(false);
     layout->addWidget(m_tuneWarning);
@@ -473,7 +473,7 @@ void AetherClockApplet::buildUi()
         m_startStopButton->setObjectName(QStringLiteral("clockEnable"));
         m_startStopButton->setAccessibleName(QStringLiteral("AetherClock enable"));
         m_startStopButton->setCheckable(true);
-        m_startStopButton->setStyleSheet(kButtonBase() + kStartActive + kDisabledBtn);
+        ThemeManager::instance().applyStyleSheet(m_startStopButton, kButtonBase() + kStartActive + kDisabledBtn);
         m_startStopButton->setFixedHeight(20);
         m_startStopButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(m_startStopButton, &QPushButton::clicked, this, [this]() {
@@ -499,7 +499,7 @@ void AetherClockApplet::buildUi()
         controlRow->addWidget(m_startStopButton, 1);
 
         m_drawerToggle = new QPushButton(this);
-        m_drawerToggle->setStyleSheet(kButtonBase());
+        ThemeManager::instance().applyStyleSheet(m_drawerToggle, kButtonBase());
         m_drawerToggle->setFixedHeight(20);
         m_drawerToggle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(m_drawerToggle, &QPushButton::clicked, this, [this]() {
@@ -593,7 +593,7 @@ void AetherClockApplet::buildSettingsDrawer()
 
     // Tune slice → <preset>.
     m_tuneButton = new QPushButton(m_settingsDrawer);
-    m_tuneButton->setStyleSheet(kButtonBase() + kDisabledBtn);
+    ThemeManager::instance().applyStyleSheet(m_tuneButton, kButtonBase() + kDisabledBtn);
     m_tuneButton->setFixedHeight(20);
     m_tuneButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(m_tuneButton, &QPushButton::clicked, this,
@@ -617,7 +617,7 @@ void AetherClockApplet::buildSettingsDrawer()
     m_debugToggle = new QPushButton(m_settingsDrawer);
     m_debugToggle->setObjectName(QStringLiteral("clockDebugToggle"));
     m_debugToggle->setAccessibleName(QStringLiteral("AetherClock debug log"));
-    m_debugToggle->setStyleSheet(kButtonBase());
+    ThemeManager::instance().applyStyleSheet(m_debugToggle, kButtonBase());
     m_debugToggle->setFixedHeight(20);
     m_debugToggle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(m_debugToggle, &QPushButton::clicked, this, [this]() {

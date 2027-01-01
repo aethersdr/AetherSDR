@@ -3104,6 +3104,13 @@ add_executable(client_eq_smoothing_test
     tests/client_eq_smoothing_test.cpp
     src/gui/ClientEqCurveWidget.cpp
     src/core/ClientEq.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(client_eq_smoothing_test PRIVATE src)
 target_link_libraries(client_eq_smoothing_test PRIVATE Qt6::Widgets)
@@ -8282,6 +8289,12 @@ set_tests_properties(s_meter_geometry_test PROPERTIES
 add_executable(hgauge_range_test
     tests/hgauge_range_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(hgauge_range_test PRIVATE src src/gui)
 target_link_libraries(hgauge_range_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
@@ -8299,6 +8312,12 @@ set_tests_properties(hgauge_range_test PROPERTIES
 add_executable(hgauge_hover_popup_test
     tests/hgauge_hover_popup_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(hgauge_hover_popup_test PRIVATE src src/gui)
 target_link_libraries(hgauge_hover_popup_test PRIVATE
@@ -8311,6 +8330,12 @@ set_tests_properties(hgauge_hover_popup_test PROPERTIES
 add_executable(hgauge_a11y_test
     tests/hgauge_a11y_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(hgauge_a11y_test PRIVATE src)
 target_link_libraries(hgauge_a11y_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
@@ -8362,6 +8387,12 @@ add_executable(relay_bar_a11y_test
     tests/relay_bar_a11y_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/gui/HGauge.h
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(relay_bar_a11y_test PRIVATE src)
 target_link_libraries(relay_bar_a11y_test PRIVATE
@@ -13639,7 +13670,15 @@ add_test(NAME filter_passband_math_test COMMAND filter_passband_math_test)
 # while advertised limits still reach the production widget (PR #5363).
 add_executable(filter_passband_widget_test
     tests/filter_passband_widget_test.cpp
-    src/gui/FilterPassbandWidget.cpp)
+    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
 target_include_directories(filter_passband_widget_test PRIVATE src)
 target_link_libraries(filter_passband_widget_test PRIVATE Qt6::Widgets)
 add_test(NAME filter_passband_widget_test COMMAND filter_passband_widget_test)
@@ -15518,6 +15557,12 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_chain_settings_test
     aether_rx_profiles_test
     theme_manager_test
+    hgauge_a11y_test
+    client_eq_smoothing_test
+    hgauge_hover_popup_test
+    relay_bar_a11y_test
+    hgauge_range_test
+    filter_passband_widget_test
     canon_window_test
     callsign_lookup_dialog_test
     radio_health_dialog_test

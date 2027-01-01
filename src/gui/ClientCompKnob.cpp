@@ -16,12 +16,16 @@
 #include <QPaintEvent>
 #include <QPen>
 #include <QPixmap>
+#include <QRadialGradient>
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QVariant>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
+#include "StageLight.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
@@ -174,16 +178,17 @@ ClientCompKnob::ClientCompKnob(QWidget* parent) : QWidget(parent)
     m_valueEdit = new QLineEdit(this);
     m_valueEdit->setAlignment(Qt::AlignHCenter);
     m_valueEdit->setFrame(false);
-    m_valueEdit->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_valueEdit, QStringLiteral(
         // No frame normally — looks identical to a painted label.  On
         // focus, a subtle dark inset + cyan border indicates edit mode.
-        "QLineEdit { background: transparent; color: #e8e8e8;"
+        "QLineEdit { background: transparent; color: {{color.tile.ink|#e8e8e8}};"
         " border: 1px solid transparent; border-radius: 2px;"
-        " padding: 0; selection-background-color: #0070c0; }"
-        "QLineEdit:focus { background: #0a0a18;"
-        " border: 1px solid #00b4d8; }");
+        " padding: 0; selection-background-color: {{color.tile.accent|#0070c0}}; }"
+        "QLineEdit:focus { background: {{color.tile.well|#0a0a18}};"
+        " border: 1px solid {{color.tile.accent|#00b4d8}}; }"));
     m_valueEdit->installEventFilter(this);  // wheel forward + Escape cancel
     refreshValueEditDisplay();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &ClientCompKnob::layoutValueEditor);
 
     connect(m_valueEdit, &QLineEdit::returnPressed, this, [this]() {
         commitValueEdit();
@@ -482,10 +487,16 @@ void ClientCompKnob::layoutValueEditor()
     const QRect r = valueRect();
     // Slight horizontal inset so the editor isn't full-width — keeps
     // the visual match with the painted text the old paint path drew.
-    const int inset = std::max(2, r.width() / 8);
+    const bool glass = tileglass::active(this);
+    const int inset = glass ? 0 : std::max(2, r.width() / 8);
     m_valueEdit->setGeometry(r.adjusted(inset, 0, -inset, 0));
     QFont f = m_valueEdit->font();
     f.setPixelSize(11);
+    // The line edit keeps 3 px free at each end.
+    while (glass && f.pixelSize() > 8
+           && QFontMetrics(f).horizontalAdvance(m_valueEdit->text()) > r.width() - 6) {
+        f.setPixelSize(f.pixelSize() - 1);
+    }
     m_valueEdit->setFont(f);
 }
 
@@ -500,6 +511,7 @@ void ClientCompKnob::refreshValueEditDisplay()
     }
     QSignalBlocker b(m_valueEdit);
     m_valueEdit->setText(text);
+    layoutValueEditor();
 }
 
 void ClientCompKnob::commitValueEdit()
@@ -538,8 +550,113 @@ void ClientCompKnob::commitValueEdit()
     s_committing = false;
 }
 
+void ClientCompKnob::paintLight(bool lit, bool main)
+{
+    using namespace stagelight;
+    const Palette c = paletteFor(this);
+    lit = lit && isEnabled();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    // The ring keeps the classic knob's place, whose value stands in its gap.
+    const double diameter = std::min(width() - 4, height() - 4);
+    const QPointF center(width() / 2.0, diameter / 2.0);
+    const bool small = diameter < 44.0;     // docked: the ring takes the width there is
+    const double radius = diameter / 2.0 - (main ? 10.0 : small ? 3.6 : 6.5);
+    const QRectF ring(center.x() - radius, center.y() - radius, 2.0 * radius, 2.0 * radius);
+    constexpr double kFrom = 225.0;
+    constexpr double kSweep = 270.0;
+    const auto degreesAt = [](double norm) { return kFrom - kSweep * norm; };
+    const auto stroke = [&](double from, double to, const QBrush& brush, double width) {
+        p.setPen(QPen(brush, width, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(ring, qRound(from * 16.0), qRound((to - from) * 16.0));
+    };
+    const double thick = main ? 1.7 : small ? 0.8 : 1.0;
+    stroke(degreesAt(0.0), degreesAt(1.0), withAlpha(c.lineHi, 0.75), 2.4 * thick);
+
+    // Light from the start, or from 0 on a range that has it inside.
+    const double origin = static_cast<double>(originNorm());
+    const double value = static_cast<double>(norm());
+    const double from = degreesAt(origin);
+    const double to = degreesAt(value);
+    const QColor sweep = lit ? c.accent : c.muted;
+    if (std::abs(from - to) > 0.5) {
+        if (lit) {
+            stroke(from, to, withAlpha(sweep, 0.12), 10.0 * thick);
+            stroke(from, to, withAlpha(sweep, 0.25), 6.0 * thick);
+        }
+        stroke(from, to, withAlpha(sweep, lit ? 1.0 : 0.6), 2.4 * thick);
+    }
+    if (origin > 0.0) {
+        const double a = from * std::numbers::pi / 180.0;
+        const QPointF way(std::cos(a), -std::sin(a));
+        p.setPen(QPen(c.soft, 1.2));
+        p.drawLine(center + way * (radius - 6.0), center + way * (radius - 3.0));
+    }
+
+    const double a = to * std::numbers::pi / 180.0;
+    const QPointF thumb = center + QPointF(std::cos(a), -std::sin(a)) * radius;
+    if (lit) {
+        QRadialGradient glow(thumb, 8.0 * thick);
+        glow.setColorAt(0.0, withAlpha(c.accent, 0.7));
+        glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(thumb, 8.0 * thick, 8.0 * thick);
+    }
+    p.setPen(QPen(sweep, 1.6));
+    p.setBrush(lit ? c.hot : c.ground);
+    p.drawEllipse(thumb, 3.6 * thick, 3.6 * thick);
+    p.setBrush(Qt::NoBrush);
+    if (hasFocus()) {
+        p.setPen(QPen(c.ink, 2.0));
+        p.drawEllipse(thumb, 7.5 * thick, 7.5 * thick);
+    }
+
+    if (main) {
+        p.setFont(sized(this, 12, QFont::DemiBold));
+        p.setPen(lit ? c.soft : c.muted);
+        p.drawText(QRectF(0.0, center.y() + 0.86 * radius - 8.0, width(), 16.0), Qt::AlignCenter, label());
+        return;
+    }
+
+    // The name: one size for a row of knobs, less only where it would touch
+    // the ring.
+    QFont name = sized(this, radius < 24.0 ? 9 : 11, QFont::Medium);
+    while (name.pixelSize() > 9
+           && QFontMetricsF(name).horizontalAdvance(label()) > 2.0 * radius - 8.0) {
+        name.setPixelSize(name.pixelSize() - 1);
+    }
+    // No smaller than that: a long name on a small knob is drawn narrower.
+    const double room = 2.0 * radius - (small ? 4.0 : 6.0);
+    if (const double wide = QFontMetricsF(name).horizontalAdvance(label()); wide > room) {
+        if (small) {
+            name.setPixelSize(8);
+        }
+        name.setStretch(std::max(75, qFloor(100.0 * room / wide)));
+    }
+    p.setFont(name);
+    p.setPen(lit ? c.soft : c.muted);
+    p.drawText(ring, Qt::AlignCenter, label());
+
+    if (!isInlineEditEnabled()) {
+        QFont number = sized(this, 11, QFont::Normal);  // as an editable one's
+        while (number.pixelSize() > 8
+               && QFontMetricsF(number).horizontalAdvance(formatValue()) > width() - 2.0) {
+            number.setPixelSize(number.pixelSize() - 1);
+        }
+        p.setFont(number);
+        p.setPen(isEnabled() ? c.ink : c.muted);
+        p.drawText(valueRect(), Qt::AlignCenter, formatValue());
+    }
+}
+
 void ClientCompKnob::paintEvent(QPaintEvent*)
 {
+    if (tileglass::active(this)) {
+        paintLight(true, false);
+        return;
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 

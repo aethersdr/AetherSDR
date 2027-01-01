@@ -10,7 +10,7 @@ namespace AetherSDR {
 ClientRxDspApplet::ClientRxDspApplet(QWidget* parent) : QWidget(parent)
 {
     theme::setContainer(this, QStringLiteral("applet/rxdsp"));
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
     // Cap horizontal width so the embedded AetherDspWidget can't push the
     // PooDoo container wider than its 280 px slot — sliders + tab bar
     // shrink to fit instead of clipping.

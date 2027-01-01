@@ -1,6 +1,7 @@
 #include "ClientGateLevelView.h"
 #include "PanelTick.h"
 #include "core/ClientGate.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -19,10 +20,10 @@ constexpr int kPollMs       = kPanelTickMs;
 
 inline QColor kBgColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
 inline QColor kFrameColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kGridColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
-inline QColor kAxisLabel(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.label"); }
+inline QColor kGridColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kAxisLabel(const QWidget* w) { return AetherSDR::tileglass::color(w, "muted", AetherSDR::ThemeManager::instance().color(w, "color.text.label")); }
 inline QColor kInputColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }  // white input outline
-inline QColor kAudibleColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }  // amber — audio that passes through
+inline QColor kAudibleColor(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.warning")); }  // amber — audio that passes through
 inline QColor kReduceColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }  // dark gray reduction overlay
 inline QColor kThreshColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.dim"); }  // cyan threshold lines
 inline QColor kPeakColor(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }  // amber peak bar

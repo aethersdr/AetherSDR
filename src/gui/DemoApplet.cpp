@@ -1,6 +1,8 @@
+#include "core/ThemeManager.h"
 #include "DemoApplet.h"
 
 #include "FlowLayout.h"
+#include "Theme.h"
 #include "core/backends/sim/NoiseMixer.h"
 
 #include <QGridLayout>
@@ -70,7 +72,8 @@ void DemoApplet::buildUI()
     root->setSpacing(6);
 
     auto* title = new QLabel(QStringLiteral("Demo Noise"), this);
-    title->setStyleSheet(QStringLiteral("color:#5cf;font-weight:bold;"));
+    const QString accent = QStringLiteral("color:{{color.tile.accent|#5cf}};");
+    ThemeManager::instance().applyStyleSheet(title, accent + QStringLiteral("font-weight:bold;"));
     root->addWidget(title);
 
     // ── scene presets ──────────────────────────────────────────────────────
@@ -82,10 +85,10 @@ void DemoApplet::buildUI()
     auto* presetRow = new FlowLayout(0, 4, 4);
     for (const QString& p : NoiseMixer::allPresetNames()) {
         auto* b = new QPushButton(p, this);
-        b->setStyleSheet(QStringLiteral(
-            "QPushButton{background:#234;color:#bdf;border:1px solid #456;"
+        ThemeManager::instance().applyStyleSheet(b, QStringLiteral(
+            "QPushButton{background:{{color.tile.key|#234}};color:{{color.tile.keyInk|#bdf}};border:1px solid {{color.tile.keyEdge|#456}};"
             "border-radius:4px;padding:3px 7px;font-size:11px;}"
-            "QPushButton:hover{background:#2a4a6a;}"));
+            "QPushButton:hover{background:{{color.tile.keyHover|#2a4a6a}};}"));
         connect(b, &QPushButton::clicked, this, [this, p]() {
             emit demoPresetRequested(p);
             applyPresetToControls(p);
@@ -108,20 +111,21 @@ void DemoApplet::buildUI()
         row.toggle->setCheckable(true);
         row.toggle->setChecked(spec.defaultOn);
         row.toggle->setToolTip(QString::fromUtf8(spec.tip));
-        row.toggle->setStyleSheet(QStringLiteral(
-            "QPushButton{text-align:left;padding:2px 6px;border:1px solid #345;"
-            "border-radius:3px;background:#1a2332;color:#bcd;font-size:12px;}"
-            "QPushButton:checked{background:#1a5;color:#fff;}"));
+        ThemeManager::instance().applyStyleSheet(row.toggle, QStringLiteral(
+            "QPushButton{text-align:left;padding:2px 6px;border:1px solid {{color.tile.keyEdge|#345}};"
+            "border-radius:3px;background:{{color.tile.key|#1a2332}};color:{{color.tile.keyInk|#bcd}};font-size:12px;}"
+            "QPushButton:checked{background:{{color.tile.good|#1a5}};color:{{color.tile.goodInk|#fff}};}"));
         connect(row.toggle, &QPushButton::toggled, this,
                 [this, name = row.name](bool on) { emit demoNoiseToggled(name, on); });
         grid->addWidget(row.toggle, r, 0);
 
         row.level = new QSlider(Qt::Horizontal, this);
+        applyPrimarySliderStyle(row.level);
         row.level->setRange(-60, 0);
         row.level->setValue(spec.defaultLevel);
         row.level->setToolTip(QString::fromUtf8(spec.tip));
         row.levelLabel = new QLabel(QString::number(spec.defaultLevel), this);
-        row.levelLabel->setStyleSheet(QStringLiteral("color:#5cf;font-family:monospace;"));
+        ThemeManager::instance().applyStyleSheet(row.levelLabel, accent + QStringLiteral("font-family:monospace;"));
         row.levelLabel->setMinimumWidth(28);
         connect(row.level, &QSlider::valueChanged, this,
                 [this, name = row.name, lbl = row.levelLabel](int v) {
@@ -133,11 +137,12 @@ void DemoApplet::buildUI()
 
         if (!row.knob.isEmpty()) {
             row.knobSlider = new QSlider(Qt::Horizontal, this);
+            applyPrimarySliderStyle(row.knobSlider);
             row.knobSlider->setRange(spec.knobMin, spec.knobMax);
             row.knobSlider->setValue(spec.knobDefault);
             row.knobSlider->setMaximumWidth(64);
             row.knobLabel = new QLabel(QString::number(spec.knobDefault), this);
-            row.knobLabel->setStyleSheet(QStringLiteral("color:#8cf;font-family:monospace;"));
+            ThemeManager::instance().applyStyleSheet(row.knobLabel, QStringLiteral("color:{{color.tile.accent|#8cf}};font-family:monospace;"));
             row.knobLabel->setMinimumWidth(30);
             connect(row.knobSlider, &QSlider::valueChanged, this,
                     [this, name = row.name, knob = row.knob, lbl = row.knobLabel](int v) {
@@ -162,7 +167,7 @@ void DemoApplet::buildUI()
     // backend->invokeExtension("sim", …). Lets the demo show AE degrading safely
     // (frozen scope, dropped slice, forced disconnect) on a click.
     auto* faultTitle = new QLabel(QStringLiteral("Fault Injection"), this);
-    faultTitle->setStyleSheet(QStringLiteral("color:#f96;font-weight:bold;"));
+    ThemeManager::instance().applyStyleSheet(faultTitle, QStringLiteral("color:#f96;font-weight:bold;"));
     root->addWidget(faultTitle);
 
     // {label, fault-verb, optional arg}. Distinct amber styling from the noise
@@ -181,13 +186,13 @@ void DemoApplet::buildUI()
     for (const FaultBtn& fb : kFaultBtns) {
         auto* b = new QPushButton(QString::fromLatin1(fb.label), this);
         const bool isClear = QLatin1String(fb.fault) == QLatin1String("clear");
-        b->setStyleSheet(isClear
-            ? QStringLiteral("QPushButton{background:#243;color:#bfb;border:1px solid #465;"
+        ThemeManager::instance().applyStyleSheet(b, isClear
+            ? QStringLiteral("QPushButton{background:{{color.tile.key|#243}};color:{{color.tile.ink|#bfb}};border:1px solid {{color.tile.keyEdge|#465}};"
                              "border-radius:4px;padding:3px 7px;font-size:11px;}"
-                             "QPushButton:hover{background:#2a5a2a;}")
-            : QStringLiteral("QPushButton{background:#432;color:#fdb;border:1px solid #654;"
+                             "QPushButton:hover{background:{{color.tile.keyHover|#2a5a2a}};}")
+            : QStringLiteral("QPushButton{background:{{color.tile.key|#432}};color:{{color.tile.warnInk|#fdb}};border:1px solid {{color.tile.keyEdge|#654}};"
                              "border-radius:4px;padding:3px 7px;font-size:11px;}"
-                             "QPushButton:hover{background:#6a4a2a;}"));
+                             "QPushButton:hover{background:{{color.tile.keyHover|#6a4a2a}};}"));
         const QString fault = QString::fromLatin1(fb.fault);
         const QString arg = QString::fromLatin1(fb.arg);
         connect(b, &QPushButton::clicked, this, [this, fault, arg]() {

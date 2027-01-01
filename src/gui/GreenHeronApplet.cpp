@@ -48,26 +48,26 @@ constexpr int kNoteTimeoutMs = 5000;
 // tokens.md — a checked row means "this antenna is connected", which is the
 // enable/activate semantic, not a generic mode selector.
 const QString kPortButtonStyle = QStringLiteral(
-    "QPushButton { background: {{color.toggle.background}}; "
-    "border: 1px solid {{color.toggle.border}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
+    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; "
     "padding: 3px 4px; font-size: 10px; "
-    "color: {{color.toggle.foreground}}; text-align: left; }"
-    "QPushButton:hover { background: {{color.background.2}}; }"
-    "QPushButton:disabled { color: {{color.toggle.foreground.disabled}}; "
-    "background: {{color.toggle.background.disabled}}; "
-    "border: 1px solid {{color.toggle.border.disabled}}; font-style: italic; }"
+    "color: {{color.tile.keyInk|color.toggle.foreground}}; text-align: left; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+    "QPushButton:disabled { color: {{color.tile.off|color.toggle.foreground.disabled}}; "
+    "background: {{color.tile.clear|color.toggle.background.disabled}}; "
+    "border: 1px solid {{color.tile.line|color.toggle.border.disabled}}; font-style: italic; }"
     "QPushButton:checked { "
-    "background-color: {{color.toggle.success.background.checked}}; "
-    "color: {{color.toggle.success.foreground.checked}}; "
-    "border: 1px solid {{color.toggle.success.border.checked}}; "
+    "background-color: {{color.tile.good|color.toggle.success.background.checked}}; "
+    "color: {{color.tile.goodInk|color.toggle.success.foreground.checked}}; "
+    "border: 1px solid {{color.tile.goodEdge|color.toggle.success.border.checked}}; "
     "font-weight: bold; }");
 
 const QString kConnectButtonStyle = QStringLiteral(
-    "QPushButton { background: {{color.toggle.background}}; "
-    "border: 1px solid {{color.toggle.border}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
+    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; "
     "padding: 2px 2px; font-size: 10px; font-weight: bold; "
-    "color: {{color.toggle.foreground}}; text-align: center; }"
-    "QPushButton:hover { background: {{color.background.2}}; }");
+    "color: {{color.tile.keyInk|color.toggle.foreground}}; text-align: center; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
 
 const QString kLabelStyle = QStringLiteral(
     "color: {{color.text.label}}; font-size: 10px; font-weight: bold;");

@@ -25,16 +25,16 @@
 namespace AetherSDR {
 
 static const QString kBtnOff =
-    "QPushButton { background: #1a2a3a; color: #8090a0; "
-    "border: 1px solid #205070; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.muted|#8090a0}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
 static const QString kBtnOn =
-    "QPushButton { background: #00b4d8; color: #0f0f1a; font-weight: bold; "
-    "border: 1px solid #008ba8; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "QPushButton { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; font-weight: bold; "
+    "border: 1px solid {{color.tile.onEdge|#008ba8}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
 static const QString kPubBtn =
-    "QPushButton { background: #1a2a3a; color: #c8d8e8; "
-    "border: 1px solid #306080; padding: 4px 6px; border-radius: 3px; font-size: 10px; }"
-    "QPushButton:hover { background: #203850; }"
-    "QPushButton:pressed { background: #00b4d8; color: #0f0f1a; }";
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
+    "border: 1px solid {{color.tile.keyEdge|#306080}}; padding: 4px 6px; border-radius: 3px; font-size: 10px; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#203850}}; }"
+    "QPushButton:pressed { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; }";
 
 MqttApplet::MqttApplet(QWidget* parent)
     : QWidget(parent)
@@ -59,9 +59,9 @@ void MqttApplet::buildUI()
 
     auto* settingsBtn = new QPushButton("Settings...");
     settingsBtn->setFixedHeight(18);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(settingsBtn, "QPushButton { background: transparent; color: {{color.text.secondary}}; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(settingsBtn, "QPushButton { background: transparent; color: {{color.tile.keyInk|color.text.secondary}}; "
         "border: none; font-size: 9px; padding: 0 4px; }"
-        "QPushButton:hover { color: {{color.text.primary}}; }");
+        "QPushButton:hover { color: {{color.tile.keyInk|color.text.primary}}; }");
     headerRow->addWidget(settingsBtn);
     vbox->addLayout(headerRow);
 
@@ -76,7 +76,7 @@ void MqttApplet::buildUI()
     ctrlRow->setSpacing(4);
     m_enableBtn = new QPushButton("Off");
     m_enableBtn->setFixedWidth(36);
-    m_enableBtn->setStyleSheet(kBtnOff);
+    ThemeManager::instance().applyStyleSheet(m_enableBtn, kBtnOff);
     ctrlRow->addWidget(m_enableBtn);
 
     m_statusLabel = new QLabel("Disconnected");
@@ -146,7 +146,7 @@ void MqttApplet::showEnabled(bool on)
         return;
     }
     m_enableBtn->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
-    m_enableBtn->setStyleSheet(on ? kBtnOn : kBtnOff);
+    ThemeManager::instance().applyStyleSheet(m_enableBtn, on ? kBtnOn : kBtnOff);
 }
 
 void MqttApplet::setMqttClient(MqttClient* client)
@@ -225,9 +225,9 @@ void MqttApplet::updateStatus(const QString& text, bool ok)
     // The label wraps into a narrow column, so keep the full broker message
     // reachable on hover.
     m_statusLabel->setToolTip(text);
-    m_statusLabel->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_statusLabel,
         ok ? "QLabel { color: #00c040; font-size: 10px; }"
-           : "QLabel { color: #8aa8c0; font-size: 10px; }");
+           : "QLabel { color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 10px; }");
 }
 
 void MqttApplet::updatePlaintextWarning(const QString& warning)
@@ -276,7 +276,7 @@ void MqttApplet::rebuildButtons()
 
     for (int i = 0; i < m_buttonDefs.size(); ++i) {
         auto* btn = new QPushButton(m_buttonDefs[i].label);
-        btn->setStyleSheet(kPubBtn);
+        ThemeManager::instance().applyStyleSheet(btn, kPubBtn);
         btn->setToolTip(QString("%1 -> %2")
                             .arg(m_buttonDefs[i].topic, m_buttonDefs[i].payload));
         connect(btn, &QPushButton::clicked, this, [this, i] {

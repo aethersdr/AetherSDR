@@ -12,6 +12,7 @@
 //
 // Modelled on tests/s_meter_geometry_test.cpp::testAccessibilityAnnouncements().
 
+#include "TestSettingsProfile.h"
 #include "gui/HGauge.h"
 #include "TestWindowActivation.h"
 
@@ -68,6 +69,7 @@ constexpr int kPastInterval  = 150;
 
 int main(int argc, char** argv)
 {
+    const TestSettingsProfile profile(QStringLiteral("relay-bar-a11y-test"));
     QApplication app(argc, argv);
 
     QVector<QString> announcements;

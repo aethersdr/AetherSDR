@@ -548,16 +548,21 @@ int main(int argc, char** argv)
     applet.setRadioModel(nullptr);
 
     auto* enable = applet.findChild<QPushButton*>("daxIqEnable2");
+    const auto background = [enable](const char* tokens) {
+        return ThemeManager::instance().resolveFor(enable, QStringLiteral("background: {{%1}};").arg(QLatin1String(tokens)));
+    };
+    const QString onBackground = background("color.tile.on|#00b4d8");
+    const QString offBackground = background("color.tile.key|#1a2a3a");
     applet.setRadioModel(&replacement);
-    check(enable->styleSheet().contains(QStringLiteral("background: #00b4d8;")),
+    check(enable->styleSheet().contains(onBackground),
           "late-bound On stream retains the On background");
     replacementIq.handleStreamRemoved(0x202);
     check(enable->text() == "Off"
-              && enable->styleSheet().contains(QStringLiteral("background: #1a2a3a;")),
+              && enable->styleSheet().contains(offBackground),
           "On to Off updates the rendered background after availability refresh");
     replacementIq.applyStreamDelta(iqStatus(0x202, {{"daxiq_channel", "2"}, {"daxiq_rate", "24000"}}));
     check(enable->text() == "On"
-              && enable->styleSheet().contains(QStringLiteral("background: #00b4d8;")),
+              && enable->styleSheet().contains(onBackground),
           "Off to On updates the rendered background after availability refresh");
     applet.setRadioModel(nullptr);
 

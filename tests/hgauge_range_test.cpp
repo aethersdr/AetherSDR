@@ -10,6 +10,7 @@
 // value/min/max all read correct while the fill is wrong; that divergence IS
 // the defect.
 
+#include "TestSettingsProfile.h"
 #include "HGauge.h"
 
 #include <QApplication>
@@ -38,6 +39,7 @@ QVector<HGauge::Tick> noTicks() { return {}; }
 
 int main(int argc, char** argv)
 {
+    const TestSettingsProfile profile(QStringLiteral("hgauge-range-test"));
     // publishAutomationState() caches the gate in a function-local static on
     // first use, and the first use is the first HGauge constructor — so this
     // has to happen before any gauge exists. Set here rather than as a CMake

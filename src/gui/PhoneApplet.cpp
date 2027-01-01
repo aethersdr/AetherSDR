@@ -29,10 +29,10 @@ public:
     {
         setFlat(false);
         setFixedSize(22, 22);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.1}}; "
             "border-radius: 3px; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
-            "QPushButton:hover { background: {{color.background.1}}; }"
-            "QPushButton:pressed { background: {{color.accent}}; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+            "QPushButton:pressed { background: {{color.tile.on|color.accent}}; }");
     }
 protected:
     void paintEvent(QPaintEvent* ev) override {
@@ -63,22 +63,22 @@ static QString percentText(int value)
 }
 
 static const QString kGreenActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88; "
-    "border: 1px solid #00a060; }";
+    "QPushButton:checked { background-color: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
+    "border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 static const QString kBlueActive =
-    "QPushButton:checked { background-color: #0070c0; color: #ffffff; "
-    "border: 1px solid #0090e0; }";
+    "QPushButton:checked { background-color: {{color.tile.on|#0070c0}}; color: {{color.tile.onInk|#ffffff}}; "
+    "border: 1px solid {{color.tile.onEdge|#0090e0}}; }";
 
 static const QString kBtnBase =
-    "QPushButton { background-color: #1a2a3a; color: #c8d8e8; "
-    "border: 1px solid #205070; border-radius: 3px; font-size: 11px; "
+    "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px; font-size: 11px; "
     "font-weight: bold; padding: 2px 4px; }";
 
 // Small step button style (< > for filter cut)
 static const QString kStepBtnStyle =
-    "QPushButton { background-color: #1a2a3a; color: #c8d8e8; "
-    "border: 1px solid #205070; border-radius: 2px; font-size: 11px; "
+    "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 2px; font-size: 11px; "
     "font-weight: bold; padding: 0px; }";
 
 // ── PhoneApplet ──────────────────────────────────────────────────────────────
@@ -201,7 +201,7 @@ void PhoneApplet::buildUI()
         m_voxBtn->setFixedSize(52, 22);
         m_voxBtn->setAccessibleName("VOX voice-operated transmit");
         m_voxBtn->setAccessibleDescription("Toggle voice-activated transmit");
-        m_voxBtn->setStyleSheet(kBtnBase + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(m_voxBtn, kBtnBase + kGreenActive);
         connect(m_voxBtn, &QPushButton::toggled, this, [this](bool on) {
             if (!m_updatingFromModel && m_model) m_model->setVoxEnable(on);
         });
@@ -309,7 +309,7 @@ void PhoneApplet::buildUI()
         m_dexpBtn->setFixedSize(52, 22);
         m_dexpBtn->setAccessibleName("Downward expander");
         m_dexpBtn->setAccessibleDescription("Toggle downward expander noise gate");
-        m_dexpBtn->setStyleSheet(kBtnBase + kBlueActive);
+        ThemeManager::instance().applyStyleSheet(m_dexpBtn, kBtnBase + kBlueActive);
         connect(m_dexpBtn, &QPushButton::toggled, this, [this](bool on) {
             if (!m_updatingFromModel && m_model) {
                 m_model->setDexp(on);

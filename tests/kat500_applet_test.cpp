@@ -588,6 +588,8 @@ int main(int argc, char** argv)
         QTest::qWait(30);
         CHECK(widget.grab().save(capture + "/applet-history.png"));
     }
+    // Lit keys are gradients on AetherSDR 2027; the fill is compared on the flat theme.
+    CHECK(AetherSDR::ThemeManager::instance().setActiveTheme("AetherSDR 2026"));
     for (int condition = 0; condition < 3; ++condition) {
         AetherSDR::Kat500ModelTest::blocked(model, condition);
         auto* selectedMode = widget.findChild<QPushButton*>("katAuto");

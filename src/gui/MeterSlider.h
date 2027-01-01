@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TileGlass.h"
 #include "DragValuePopup.h"
 #include "MeterSmoother.h"
 #include "core/ThemeManager.h"
@@ -134,14 +135,16 @@ protected:
         // these.  Alpha-modulated forms preserve the original level-fill
         // translucency that lets the underlying gain fill show through.
         auto& tm = ThemeManager::instance();
-        const QColor bgColour     = tm.color("color.background.0");
-        const QColor borderColour = tm.color("color.background.1");
-        const QColor accent       = tm.color("color.accent");
+        const QColor bgColour     = tm.color(this, "color.background.0");
+        const QColor borderColour = tm.color(this, "color.background.1");
+        const QColor accent       = tm.color(this, "color.accent");
 
         // Background
-        p.fillRect(rect(), bgColour);
-        p.setPen(borderColour);
-        p.drawRect(rect().adjusted(0, 0, -1, -1));
+        if (!tileglass::drawWell(p, this, rect(), 3.0)) {
+            p.fillRect(rect(), bgColour);
+            p.setPen(borderColour);
+            p.drawRect(rect().adjusted(0, 0, -1, -1));
+        }
 
         const float lvl = m_logarithmicLevel ? level() : m_smooth.value() * m_gain;
         if (lvl > 0.0f) {
@@ -150,11 +153,11 @@ protected:
             // warning yellow approaching peak, danger red at clip.
             QColor fillColor;
             if (lvl < 0.7f) {
-                fillColor = tm.color("color.accent.dim");
+                fillColor = tm.color(this, "color.accent.dim");
             } else if (lvl < 0.9f) {
-                fillColor = tm.color("color.accent.warning");
+                fillColor = tm.color(this, "color.accent.warning");
             } else {
-                fillColor = tm.color("color.accent.danger");
+                fillColor = tm.color(this, "color.accent.danger");
             }
             fillColor.setAlpha(120);
             p.fillRect(margin, margin, fillW, barH, fillColor);

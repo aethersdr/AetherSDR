@@ -81,7 +81,7 @@ QLabel* makeValueLabel(QWidget* parent)
     auto* lbl = new QLabel(parent);
     lbl->setFixedWidth(46);
     lbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    lbl->setStyleSheet("QLabel { color: #c8d8e8; font-size: 11px; font-weight: bold; }");
+    ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.tile.ink|#c8d8e8}}; font-size: 11px; font-weight: bold; }");
     return lbl;
 }
 
@@ -126,9 +126,9 @@ AcomApplet::AcomApplet(QWidget* parent)
     // the grid stay a clean 3-cells-per-row layout (temp/HV/Id, band/carrier/
     // uptime) instead of splitting a field across a shared cell.
     m_sourceLabel = new QLabel("● —", this);
-    m_sourceLabel->setStyleSheet("QLabel { color: #00b4d8; font-size: 9px; }");
+    ThemeManager::instance().applyStyleSheet(m_sourceLabel, "QLabel { color: {{color.tile.accent|#00b4d8}}; font-size: 9px; }");
     m_statusPill = new QLabel(modePillText(m_mode), this);
-    m_statusPill->setStyleSheet(modePillStyle(m_mode));
+    ThemeManager::instance().applyStyleSheet(m_statusPill, modePillStyle(m_mode));
     m_statusPill->setAlignment(Qt::AlignCenter);
     auto* headerRow = new QHBoxLayout;
     headerRow->addWidget(m_sourceLabel);
@@ -177,7 +177,7 @@ AcomApplet::AcomApplet(QWidget* parent)
     vbox->addSpacing(4);
 
     // ── Info grid: temp / HV / Id / band / carrier / uptime / source ───────
-    static const char* kTelStyle = "QLabel { color: #c8d8e8; font-size: 10px; }";
+    static const char* kTelStyle = "QLabel { color: {{color.tile.ink|#c8d8e8}}; font-size: 10px; }";
 
     m_tempFahrenheit = readTempFahrenheit();
     m_tempBtn = new QPushButton(this);
@@ -189,9 +189,9 @@ AcomApplet::AcomApplet(QWidget* parent)
     m_tempBtn->setAccessibleDescription("Toggles amplifier temperature between Celsius and Fahrenheit");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_tempBtn,
         "QPushButton { background: transparent; border: 1px solid transparent; "
-        "color: #c8d8e8; font-size: 10px; text-align: left; padding: 0 2px; }"
-        "QPushButton:hover { border-color: #203040; color: #ffffff; }"
-        "QPushButton:focus { border-color: #00b4d8; }");
+        "color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; text-align: left; padding: 0 2px; }"
+        "QPushButton:hover { border-color: {{color.tile.keyEdge|#203040}}; color: {{color.tile.keyInk|#ffffff}}; }"
+        "QPushButton:focus { border-color: {{color.tile.accent|#00b4d8}}; }");
     connect(m_tempBtn, &QPushButton::clicked, this, [this]() {
         m_tempFahrenheit = !m_tempFahrenheit;
         writeTempFahrenheit(m_tempFahrenheit);
@@ -200,14 +200,14 @@ AcomApplet::AcomApplet(QWidget* parent)
     updateTempLabel();
 
     m_hvLabel = new QLabel("HV  — V", this);
-    m_hvLabel->setStyleSheet(kTelStyle);
+    ThemeManager::instance().applyStyleSheet(m_hvLabel, kTelStyle);
     m_idLabel = new QLabel("Id  — A", this);
-    m_idLabel->setStyleSheet(kTelStyle);
+    ThemeManager::instance().applyStyleSheet(m_idLabel, kTelStyle);
     m_bandLabel = new QLabel(this);
-    m_bandLabel->setStyleSheet(kTelStyle);
+    ThemeManager::instance().applyStyleSheet(m_bandLabel, kTelStyle);
     m_bandLabel->hide();
     m_uptimeLabel = new QLabel(this);
-    m_uptimeLabel->setStyleSheet(kTelStyle);
+    ThemeManager::instance().applyStyleSheet(m_uptimeLabel, kTelStyle);
     m_uptimeLabel->hide();
 
     // Compact — sized to sit inline in the info grid rather than the full
@@ -241,16 +241,16 @@ AcomApplet::AcomApplet(QWidget* parent)
     // ── Fault banner (own row, full width, only shown when active) ─────────
     m_faultLabel = new QLabel(this);
     m_faultLabel->setWordWrap(true);
-    m_faultLabel->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_faultLabel,
         "QLabel { color: #ff8080; font-size: 10px; font-weight: bold; }");
     m_faultLabel->hide();
     vbox->addWidget(m_faultLabel);
 
     // ── Button row: STANDBY / OPERATE / OFF ─────────────────────────────────
     static const char* kBtnStyle =
-        "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
-        "QPushButton:hover { background: {{color.background.1}}; }";
+        "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }";
 
     auto* btnRow = new QHBoxLayout;
     btnRow->setSpacing(6);
@@ -377,7 +377,7 @@ void AcomApplet::setMode(Acom::Mode mode)
 {
     m_mode = mode;
     m_statusPill->setText(modePillText(mode));
-    m_statusPill->setStyleSheet(modePillStyle(mode));
+    ThemeManager::instance().applyStyleSheet(m_statusPill, modePillStyle(mode));
 
     const bool isStandby = (mode == Acom::Mode::Standby);
     const bool isOperate = (mode == Acom::Mode::OperateTx || mode == Acom::Mode::OperateRx);
@@ -385,11 +385,11 @@ void AcomApplet::setMode(Acom::Mode mode)
 
     auto& theme = AetherSDR::ThemeManager::instance();
     theme.applyStyleSheet(m_standbyBtn,
-        isStandby ? ampActiveBtnStyle("#12222e", "#2a5a70") : ampNeutralBtnStyle());
+        isStandby ? ampActiveBtnStyle("{{color.tile.on|#12222e}}", "{{color.tile.onEdge|#2a5a70}}") : ampNeutralBtnStyle());
     theme.applyStyleSheet(m_operateBtn,
         isOperate ? ampOperateActiveBtnStyle() : ampNeutralBtnStyle());
     theme.applyStyleSheet(m_offBtn,
-        isOff ? ampActiveBtnStyle("#3a2a2a", "#5a3a3a") : ampNeutralBtnStyle());
+        isOff ? ampActiveBtnStyle("{{color.tile.key|#3a2a2a}}", "{{color.tile.dangerEdge|#5a3a3a}}") : ampNeutralBtnStyle());
 }
 
 void AcomApplet::setFaultText(const QString& text)

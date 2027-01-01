@@ -1,3 +1,4 @@
+#include "TestSettingsProfile.h"
 #include "gui/HGauge.h"
 #include "TestWindowActivation.h"
 
@@ -45,6 +46,7 @@ void waitForEvents(int milliseconds)
 
 int main(int argc, char** argv)
 {
+    const TestSettingsProfile profile(QStringLiteral("hgauge-a11y-test"));
     QApplication app(argc, argv);
     QWidget host;
     QVBoxLayout layout(&host);

@@ -258,10 +258,10 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
                                               "radio and for AetherTX alike"));
         m_eqOpen->setFixedHeight(20);
         ThemeManager::instance().applyStyleSheet(m_eqOpen,
-            "QPushButton { background: {{color.background.1}};"
-            " border: 1px solid {{color.border.subtle}}; border-radius: 3px;"
-            " color: {{color.text.primary}}; font-size: 10px; padding: 1px 6px; }"
-            "QPushButton:hover { background: {{color.background.2}}; }");
+            "QPushButton { background: {{color.tile.key|color.background.1}};"
+            " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px;"
+            " color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; padding: 1px 6px; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
         connect(m_eqOpen, &QPushButton::clicked, this, &TxProcApplet::openEqAppletRequested);
         row->addWidget(m_eqOpen);
         root->addLayout(row);
@@ -365,10 +365,10 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
     m_settingsToggle->setCheckable(true);
     m_settingsToggle->setAccessibleName(tr("TX processing settings"));
     ThemeManager::instance().applyStyleSheet(m_settingsToggle,
-        "QPushButton { background: {{color.background.1}};"
-        " border: 1px solid {{color.border.subtle}}; border-radius: 3px;"
-        " color: {{color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
-        "QPushButton:hover { background: {{color.background.2}}; }");
+        "QPushButton { background: {{color.tile.key|color.background.1}};"
+        " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px;"
+        " color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
     root->addWidget(m_settingsToggle);
     m_settingsDrawer = new QFrame(this);
     m_settingsDrawer->setObjectName(QStringLiteral("txProcSettingsDrawer"));

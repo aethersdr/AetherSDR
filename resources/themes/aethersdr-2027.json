@@ -24,6 +24,8 @@
     "color.gray.900":  "#0f0f1a",
     "color.gray.950":  "#000000",
     "color.obsidian.ground": "#040914",
+    "color.obsidian.well": "#050b17",
+    "color.obsidian.keyLine": "#2c4364",
     "color.obsidian.raised": "#0a1730",
     "color.obsidian.nested": "#0e1e3a",
     "color.obsidian.control": "#16294a",
@@ -50,6 +52,41 @@
     "color.obsidian.keyTop": "#253b5b",
     "color.obsidian.keyBottom": "#142a4c",
     "color.obsidian.keyEdge": "#5f9db6d2",
+    "color.obsidian.keyHover": "#4696beeb",
+    "color.obsidian.keyGreen": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        { "at": 0.00, "color": "#2f9a58" },
+        { "at": 0.49, "color": "#1b7440" },
+        { "at": 0.50, "color": "#125c30" },
+        { "at": 1.00, "color": "#1f8048" }
+      ]
+    },
+    "color.obsidian.keyGreenEdge": "#8ff0b4",
+    "color.obsidian.keyAmber": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        { "at": 0.00, "color": "#8a5e10" },
+        { "at": 0.49, "color": "#684400" },
+        { "at": 0.50, "color": "#533500" },
+        { "at": 1.00, "color": "#744c00" }
+      ]
+    },
+    "color.obsidian.keyAmberInk": "#ffd970",
+    "color.obsidian.keyAmberEdge": "#ffc850",
+    "color.obsidian.keyRed": {
+      "type": "linear-gradient",
+      "angle": 180,
+      "stops": [
+        { "at": 0.00, "color": "#a83434" },
+        { "at": 0.49, "color": "#7c1c1c" },
+        { "at": 0.50, "color": "#641212" },
+        { "at": 1.00, "color": "#8a2020" }
+      ]
+    },
+    "color.obsidian.keyRedEdge": "#ff9a8a",
     "color.obsidian.key": {
       "type": "linear-gradient",
       "angle": 180,
@@ -273,12 +310,12 @@
             "tabLine":       "#3d9cff",
             "tabOnLine":     "#35c46a",
             "tabOnInk":      "#6fe39a",
-            "keyHover":      "#4696beeb",
+            "keyHover":      "{color.obsidian.keyHover}",
             "keyOff":        "#168cb4e1",
-            "keyGreenEdge":  "#8ff0b4",
-            "keyAmberEdge":  "#ffc850",
-            "keyAmberInk":   "#ffd970",
-            "keyRedEdge":    "#ff9a8a",
+            "keyGreenEdge":  "{color.obsidian.keyGreenEdge}",
+            "keyAmberEdge":  "{color.obsidian.keyAmberEdge}",
+            "keyAmberInk":   "{color.obsidian.keyAmberInk}",
+            "keyRedEdge":    "{color.obsidian.keyRedEdge}",
             "key": {
               "type": "linear-gradient",
               "angle": 180,
@@ -289,16 +326,7 @@
                 { "at": 1.00, "color": "#3e3c6eaf" }
               ]
             },
-            "keyGreen": {
-              "type": "linear-gradient",
-              "angle": 180,
-              "stops": [
-                { "at": 0.00, "color": "#2f9a58" },
-                { "at": 0.49, "color": "#1b7440" },
-                { "at": 0.50, "color": "#125c30" },
-                { "at": 1.00, "color": "#1f8048" }
-              ]
-            },
+            "keyGreen": "{color.obsidian.keyGreen}",
             "keyBlue": {
               "type": "linear-gradient",
               "angle": 180,
@@ -309,26 +337,8 @@
                 { "at": 1.00, "color": "#2470d8" }
               ]
             },
-            "keyAmber": {
-              "type": "linear-gradient",
-              "angle": 180,
-              "stops": [
-                { "at": 0.00, "color": "#8a5e10" },
-                { "at": 0.49, "color": "#684400" },
-                { "at": 0.50, "color": "#533500" },
-                { "at": 1.00, "color": "#744c00" }
-              ]
-            },
-            "keyRed": {
-              "type": "linear-gradient",
-              "angle": 180,
-              "stops": [
-                { "at": 0.00, "color": "#a83434" },
-                { "at": 0.49, "color": "#7c1c1c" },
-                { "at": 0.50, "color": "#641212" },
-                { "at": 1.00, "color": "#8a2020" }
-              ]
-            },
+            "keyAmber": "{color.obsidian.keyAmber}",
+            "keyRed": "{color.obsidian.keyRed}",
             "pill": {
               "type": "linear-gradient",
               "angle": 180,
@@ -966,30 +976,224 @@
             "color.canon.keyLit": "{color.obsidian.keyLit}",
             "color.canon.glass.clear": "{color.obsidian.glass.clear}",
             "color.canon.keyInk": "{color.obsidian.keyInk}"
+          },
+          "scopes": {
+            "applet": {
+              "tokens": {
+                "color.tile.clear": "{color.obsidian.glass.clear}",
+                "color.tile.well": "{color.obsidian.well}",
+                "color.tile.field": "{color.obsidian.nested}",
+                "color.tile.ink": "{color.obsidian.ink}",
+                "color.tile.inkSoft": "{color.obsidian.inkSoft}",
+                "color.tile.muted": "{color.obsidian.muted}",
+                "color.tile.off": "{color.obsidian.unavailable}",
+                "color.tile.line": "{color.obsidian.line}",
+                "color.tile.lineHi": "{color.obsidian.lineHi}",
+                "color.tile.accent": "{color.obsidian.cyan}",
+                "color.tile.key": "{color.obsidian.key}",
+                "color.tile.keyInk": "{color.obsidian.keyInk}",
+                "color.tile.keyEdge": "{color.obsidian.lineHi}",
+                "color.tile.keyHover": "{color.obsidian.keyHover}",
+                "color.tile.on": "{color.obsidian.keyOn}",
+                "color.tile.onInk": "{color.obsidian.keyOnInk}",
+                "color.tile.onEdge": "{color.obsidian.cyan}",
+                "color.tile.toggle": "{color.obsidian.keyOn}",
+                "color.tile.toggleInk": "{color.obsidian.keyOnInk}",
+                "color.tile.toggleEdge": "{color.obsidian.cyan}",
+                "color.tile.goodHover": {
+                  "type": "linear-gradient",
+                  "angle": 180,
+                  "stops": [
+                    { "at": 0.00, "color": "#2f9a58" },
+                    { "at": 0.49, "color": "#1b7440" },
+                    { "at": 0.50, "color": "#166a38" },
+                    { "at": 1.00, "color": "#239250" }
+                  ]
+                },
+                "color.tile.warnHover": {
+                  "type": "linear-gradient",
+                  "angle": 180,
+                  "stops": [
+                    { "at": 0.00, "color": "#8a5e10" },
+                    { "at": 0.49, "color": "#684400" },
+                    { "at": 0.50, "color": "#704900" },
+                    { "at": 1.00, "color": "#8f6000" }
+                  ]
+                },
+                "color.tile.dangerHover": {
+                  "type": "linear-gradient",
+                  "angle": 180,
+                  "stops": [
+                    { "at": 0.00, "color": "#c63d3d" },
+                    { "at": 0.49, "color": "#922121" },
+                    { "at": 0.50, "color": "#761515" },
+                    { "at": 1.00, "color": "#a22525" }
+                  ]
+                },
+                "color.tile.good": "{color.obsidian.keyGreen}",
+                "color.tile.goodInk": "#ffffff",
+                "color.tile.goodEdge": "{color.obsidian.keyGreenEdge}",
+                "color.tile.warn": "{color.obsidian.keyAmber}",
+                "color.tile.warnInk": "{color.obsidian.keyAmberInk}",
+                "color.tile.warnEdge": "{color.obsidian.keyAmberEdge}",
+                "color.tile.danger": "{color.obsidian.keyRed}",
+                "color.tile.dangerInk": "#ffffff",
+                "color.tile.dangerEdge": "{color.obsidian.keyRedEdge}"
+              }
+            }
           }
         },
         "applet": {
-          "tokens": {},
+          "tokens": {
+            "color.canon.ground": "{color.obsidian.ground}",
+            "color.canon.raised": "{color.obsidian.raised}",
+            "color.canon.nested": "{color.obsidian.nested}",
+            "color.canon.control": "{color.obsidian.control}",
+            "color.canon.ink": "{color.obsidian.ink}",
+            "color.canon.inkSoft": "{color.obsidian.inkSoft}",
+            "color.canon.muted": "{color.obsidian.muted}",
+            "color.canon.line": "{color.obsidian.line}",
+            "color.canon.lineHi": "{color.obsidian.lineHi}",
+            "color.canon.cyan": "{color.obsidian.cyan}",
+            "color.canon.aqua": "{color.obsidian.aqua}",
+            "color.canon.onAccent": "{color.obsidian.onAccent}",
+            "color.canon.sparkHot": "{color.obsidian.sparkHot}",
+            "color.canon.grid": "{color.obsidian.grid}",
+            "color.canon.glass.top": "{color.obsidian.glass.top}",
+            "color.canon.glass.mid": "{color.obsidian.glass.mid}",
+            "color.canon.glass.bottom": "{color.obsidian.glass.bottom}",
+            "color.canon.glass.light": "{color.obsidian.glass.light}",
+            "color.canon.glass.glint": "{color.obsidian.glass.glint}",
+            "color.canon.glass.rim": "{color.obsidian.glass.rim}",
+            "color.canon.wave": "{color.obsidian.wave}",
+            "color.canon.waveRms": "{color.obsidian.waveRms}",
+            "color.canon.keyOnInk": "{color.obsidian.keyOnInk}",
+            "color.canon.keyTop": "{color.obsidian.keyTop}",
+            "color.canon.keyBottom": "{color.obsidian.keyBottom}",
+            "color.canon.keyEdge": "{color.obsidian.keyEdge}",
+            "color.background.0": "{color.obsidian.well}",
+            "color.background.1": "{color.obsidian.nested}",
+            "color.background.2": "{color.obsidian.keyLine}",
+            "color.background.3": "{color.obsidian.muted}",
+            "color.text.primary": "{color.obsidian.ink}",
+            "color.text.secondary": "{color.obsidian.inkSoft}",
+            "color.text.label": "{color.obsidian.muted}",
+            "color.border.subtle": "{color.obsidian.line}",
+            "color.border.strong": "{color.obsidian.lineHi}",
+            "color.accent": "{color.obsidian.cyan}",
+            "color.accent.bright": "{color.obsidian.aqua}",
+            "color.knob.background": "{color.obsidian.lineHi}",
+            "color.knob.foreground": "{color.obsidian.cyan}",
+            "color.slider.background": "{color.obsidian.control}",
+            "color.slider.foreground": "{color.obsidian.wave}",
+            "color.slider.handle": "#e4f1ff",
+            "color.canon.key": "{color.obsidian.key}",
+            "color.canon.keyOn": "{color.obsidian.keyOn}",
+            "color.canon.keyOnDark": "{color.obsidian.keyOnDark}",
+            "color.canon.tabOn": "{color.obsidian.tabOn}",
+            "color.canon.keyLit": "{color.obsidian.keyLit}",
+            "color.canon.glass.clear": "{color.obsidian.glass.clear}",
+            "color.canon.keyInk": "{color.obsidian.keyInk}",
+            "color.border.accent": "{color.obsidian.cyan}",
+            "color.accent.dim": "{color.obsidian.wave}",
+            "color.control.unavailable": "{color.obsidian.unavailable}",
+            "color.text.disabled": "{color.obsidian.unavailable}",
+            "color.knob.handle": "{color.obsidian.ink}",
+            "color.toggle.background": "{color.obsidian.control}",
+            "color.toggle.foreground": "{color.obsidian.keyInk}",
+            "color.toggle.border": "{color.obsidian.lineHi}",
+            "color.toggle.background.disabled": "{color.obsidian.ground}",
+            "color.toggle.foreground.disabled": "{color.obsidian.unavailable}",
+            "color.toggle.border.disabled": "{color.obsidian.line}",
+            "color.toggle.accent.foreground.checked": "{color.obsidian.keyOnInk}",
+            "color.toggle.accent.border.checked": "{color.obsidian.cyan}",
+            "color.slider.background.disabled": "{color.obsidian.nested}",
+            "color.slider.foreground.disabled": "{color.obsidian.keyLine}",
+            "color.slider.handle.disabled": "{color.obsidian.unavailable}",
+            "color.tile.clear": "{color.obsidian.glass.clear}",
+            "color.tile.well": "{color.obsidian.well}",
+            "color.tile.field": "{color.obsidian.nested}",
+            "color.tile.ink": "{color.obsidian.ink}",
+            "color.tile.inkSoft": "{color.obsidian.inkSoft}",
+            "color.tile.muted": "{color.obsidian.muted}",
+            "color.tile.off": "{color.obsidian.unavailable}",
+            "color.tile.line": "{color.obsidian.line}",
+            "color.tile.lineHi": "{color.obsidian.lineHi}",
+            "color.tile.accent": "{color.obsidian.cyan}",
+            "color.tile.key": "{color.obsidian.key}",
+            "color.tile.keyInk": "{color.obsidian.keyInk}",
+            "color.tile.keyEdge": "{color.obsidian.lineHi}",
+            "color.tile.keyHover": "{color.obsidian.keyHover}",
+            "color.tile.on": "{color.obsidian.keyOn}",
+            "color.tile.onInk": "{color.obsidian.keyOnInk}",
+            "color.tile.onEdge": "{color.obsidian.cyan}",
+            "color.tile.toggle": "{color.obsidian.keyOn}",
+            "color.tile.toggleInk": "{color.obsidian.keyOnInk}",
+            "color.tile.toggleEdge": "{color.obsidian.cyan}",
+            "color.tile.goodHover": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#2f9a58" },
+                { "at": 0.49, "color": "#1b7440" },
+                { "at": 0.50, "color": "#166a38" },
+                { "at": 1.00, "color": "#239250" }
+              ]
+            },
+            "color.tile.warnHover": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#8a5e10" },
+                { "at": 0.49, "color": "#684400" },
+                { "at": 0.50, "color": "#704900" },
+                { "at": 1.00, "color": "#8f6000" }
+              ]
+            },
+            "color.tile.dangerHover": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.00, "color": "#c63d3d" },
+                { "at": 0.49, "color": "#922121" },
+                { "at": 0.50, "color": "#761515" },
+                { "at": 1.00, "color": "#a22525" }
+              ]
+            },
+            "color.tile.good": "{color.obsidian.keyGreen}",
+            "color.tile.goodInk": "#ffffff",
+            "color.tile.goodEdge": "{color.obsidian.keyGreenEdge}",
+            "color.tile.warn": "{color.obsidian.keyAmber}",
+            "color.tile.warnInk": "{color.obsidian.keyAmberInk}",
+            "color.tile.warnEdge": "{color.obsidian.keyAmberEdge}",
+            "color.tile.danger": "{color.obsidian.keyRed}",
+            "color.tile.dangerInk": "#ffffff",
+            "color.tile.dangerEdge": "{color.obsidian.keyRedEdge}"
+          },
           "scopes": {
             "tx": {
               "tokens": {
-                "color.slider.foreground":                "{color.red.500}",
-                "color.knob.foreground":                  "{color.red.500}",
-                "color.toggle.accent.background.checked": "{color.red.500}"
+                "color.slider.foreground": "{color.obsidian.wave}",
+                "color.knob.foreground": "{color.red.500}",
+                "color.toggle.accent.background.checked": "{color.red.500}",
+                "color.tile.toggle": "{color.obsidian.keyRed}",
+                "color.tile.toggleInk": "#ffffff",
+                "color.tile.toggleEdge": "{color.obsidian.keyRedEdge}"
               }
             },
             "rx": {
               "tokens": {
-                "color.slider.foreground":                "{color.green.500}",
-                "color.knob.foreground":                  "{color.green.500}",
-                "color.toggle.accent.background.checked": "{color.green.500}"
+                "color.slider.foreground": "{color.obsidian.wave}",
+                "color.knob.foreground": "{color.green.500}",
+                "color.toggle.accent.background.checked": "{color.green.500}",
+                "color.tile.toggle": "{color.obsidian.keyGreen}",
+                "color.tile.toggleInk": "#e9fff2",
+                "color.tile.toggleEdge": "{color.obsidian.keyGreenEdge}"
               }
             },
             "comp": {
               "tokens": {
-                "color.slider.foreground":                "{color.amber.500}",
-                "color.knob.foreground":                  "{color.amber.500}",
-                "color.toggle.accent.background.checked": "{color.amber.500}"
+                "color.slider.foreground": "{color.obsidian.wave}"
               }
             }
           }

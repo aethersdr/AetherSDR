@@ -11,7 +11,7 @@
 namespace AetherSDR {
 
 static const char* kRowLabelStyle =
-    "QLabel { color: #8090a0; font-size: 10px; font-weight: bold; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 10px; font-weight: bold; }";
 
 namespace {
 
@@ -69,7 +69,7 @@ ProfileSwitcherApplet::ProfileSwitcherApplet(QWidget* parent)
     auto makeRow = [&](int row, const QString& text, const QString& accessible,
                        const char* objName) -> QComboBox* {
         auto* lbl = new QLabel(text, this);
-        lbl->setStyleSheet(QString::fromLatin1(kRowLabelStyle));
+        ThemeManager::instance().applyStyleSheet(lbl, QString::fromLatin1(kRowLabelStyle));
         auto* combo = new QComboBox(this);
         combo->setObjectName(QString::fromLatin1(objName));
         combo->setAccessibleName(accessible);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TileGlass.h"
 #include "DragValuePopup.h"
 #include "MeterExtremes.h"
 #include "MeterSmoother.h"
@@ -476,9 +477,15 @@ protected:
         const int barW = w;
 
         // Background
-        p.fillRect(barX, barY, barW, barH, QColor(0x0a, 0x0a, 0x18));
-        p.setPen(QColor(0x20, 0x30, 0x40));
-        p.drawRect(barX, barY, barW - 1, barH - 1);
+        const bool glass = AetherSDR::tileglass::drawWell(p, this, QRectF(barX, barY, barW, barH), 3.0);
+        if (!glass) {
+            p.fillRect(barX, barY, barW, barH, QColor(0x0a, 0x0a, 0x18));
+            p.setPen(QColor(0x20, 0x30, 0x40));
+            p.drawRect(barX, barY, barW - 1, barH - 1);
+        }
+        const auto bar = [glass, barY, barH](const QColor& color) {
+            return glass ? AetherSDR::tileglass::barBrush(color, QRectF(0, barY, 1, barH)) : QBrush(color);
+        };
 
         // Filled portion (animated)
         int fillW = static_cast<int>(m_smooth.value() * barW);
@@ -488,7 +495,7 @@ protected:
             // frac=1 (max) means empty, frac=0 (min) means full bar.
             int revFillW = barW - fillW;
             if (revFillW > 0)
-                p.fillRect(barX + fillW + 1, barY + 1, revFillW - 2, barH - 2, QColor(0xff, 0x44, 0x44));
+                p.fillRect(barX + fillW + 1, barY + 1, revFillW - 2, barH - 2, bar(QColor(0xff, 0x44, 0x44)));
         } else if (m_fillFromRight) {
             // Mirrored fill — same min=empty/max=full mapping as the
             // normal mode, but the bar grows from the right edge inward.
@@ -496,7 +503,7 @@ protected:
             // cleanly to this orientation.
             if (fillW > 0)
                 p.fillRect(barX + barW - fillW + 1, barY + 1, fillW - 2, barH - 2,
-                           QColor(0xcc, 0x33, 0x33));
+                           bar(QColor(0xcc, 0x33, 0x33)));
         } else {
             // Normal: three zones cyan → yellow → red
             int yellowX = static_cast<int>(((m_yellowStart - m_min) / (m_max - m_min)) * barW);
@@ -506,27 +513,27 @@ protected:
                 // Green portion (below yellow zone)
                 int greenW = qMin(fillW, yellowX);
                 if (greenW > 0)
-                    p.fillRect(barX + 1, barY + 1, greenW, barH - 2, QColor(0x1a, 0x90, 0x30));
+                    p.fillRect(barX + 1, barY + 1, greenW, barH - 2, bar(QColor(0x1a, 0x90, 0x30)));
 
                 // Dirty yellow portion (between yellow and red zones)
                 if (fillW > yellowX && yellowX < redX) {
                     int yw = qMin(fillW, redX) - yellowX;
                     if (yw > 0)
-                        p.fillRect(barX + yellowX + 1, barY + 1, yw, barH - 2, m_cautionColor);
+                        p.fillRect(barX + yellowX + 1, barY + 1, yw, barH - 2, bar(m_cautionColor));
                 }
 
                 if (m_extraZoneColor.isValid()) {
                     int extraX = static_cast<int>(((m_extraZoneStart - m_min) / (m_max - m_min)) * barW);
                     int extraW = qMin(fillW, redX) - extraX;
                     if (extraW > 0) {
-                        p.fillRect(barX + extraX + 1, barY + 1, extraW, barH - 2, m_extraZoneColor);
+                        p.fillRect(barX + extraX + 1, barY + 1, extraW, barH - 2, bar(m_extraZoneColor));
                     }
                 }
 
                 // Red portion (above red zone)
                 if (fillW > redX) {
                     int rw = fillW - redX;
-                    p.fillRect(barX + redX + 1, barY + 1, rw, barH - 2, QColor(0xcc, 0x33, 0x33));
+                    p.fillRect(barX + redX + 1, barY + 1, rw, barH - 2, bar(QColor(0xcc, 0x33, 0x33)));
                 }
             }
         }
@@ -1056,15 +1063,18 @@ protected:
         p.drawText(0, barY + barH / 2 + QFontMetrics(f).ascent() / 2, m_label);
 
         // Bar background
-        p.fillRect(barX, barY, barW, barH, QColor(0x0a, 0x0a, 0x18));
-        p.setPen(QColor(0x20, 0x30, 0x40));
-        p.drawRect(barX, barY, barW - 1, barH - 1);
+        if (!AetherSDR::tileglass::drawWell(p, this, QRectF(barX, barY, barW, barH), 3.0)) {
+            p.fillRect(barX, barY, barW, barH, QColor(0x0a, 0x0a, 0x18));
+            p.setPen(QColor(0x20, 0x30, 0x40));
+            p.drawRect(barX, barY, barW - 1, barH - 1);
+        }
 
         // Filled portion
         float frac = qBound(0.0f, m_value / 255.0f, 1.0f);
         int fillW = static_cast<int>(frac * (barW - 2));
         if (fillW > 0)
-            p.fillRect(barX + 1, barY + 1, fillW, barH - 2, QColor(0x00, 0xb4, 0xd8));
+            p.fillRect(barX + 1, barY + 1, fillW, barH - 2,
+                       AetherSDR::tileglass::color(this, "accent", QColor(0x00, 0xb4, 0xd8)));
 
         // Value text
         p.setPen(QColor(0xc8, 0xd8, 0xe8));

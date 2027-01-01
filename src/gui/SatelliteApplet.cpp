@@ -1,4 +1,5 @@
 #include "SatelliteApplet.h"
+#include "TileGlass.h"
 
 #include "core/LogManager.h"
 #include "core/SatelliteSettings.h"
@@ -102,8 +103,12 @@ protected:
                 path.lineTo(place(point));
             }
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(color("color.accent"), 2));
-            p.drawPath(path);
+            if (tileglass::active(this)) {
+                tileglass::drawLight(p, path, color("color.accent"), 1.6);
+            } else {
+                p.setPen(QPen(color("color.accent"), 2));
+                p.drawPath(path);
+            }
             // Open circle where it rises.
             p.setPen(QPen(color("color.accent"), 1.5));
             p.drawEllipse(place(m_track.first()), 3, 3);
@@ -179,20 +184,21 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
 {
     setCloseButtonVisible(false);   // the applet panel shows and hides it
     // The canon scope: the base tokens below resolve to the canon palette.
-    theme::setContainer(this, QStringLiteral("canon/satellite"));
+    theme::setContainer(this, QStringLiteral("canon/applet"));
     QWidget* const body = bodyWidget();
     auto& theme = ThemeManager::instance();
     const QString secondary =
         QStringLiteral("QLabel { color: {{color.text.secondary}}; font-size: 10px; }");
     const QString button = QStringLiteral(
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.border.strong}}; border-radius: 3px; font-size: 10px; "
+        "QPushButton { background: {{color.tile.key|color.background.1}}; "
+        "color: {{color.tile.keyInk|color.text.primary}}; "
+        "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 3px; font-size: 10px; "
         "padding: 3px 6px; }"
-        "QPushButton:hover { background: {{color.background.2}}; }"
-        "QPushButton:disabled { color: {{color.text.label}}; }");
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+        "QPushButton:disabled { color: {{color.tile.off|color.text.label}}; }");
     const QString field = QStringLiteral(
-        "QLineEdit, QSpinBox { background: {{color.background.0}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.border.strong}}; border-radius: 3px; font-size: 10px; "
+        "QLineEdit, QSpinBox { background: {{color.tile.well|color.background.0}}; color: {{color.text.primary}}; "
+        "border: 1px solid {{color.tile.line|color.border.strong}}; border-radius: 3px; font-size: 10px; "
         "padding: 2px 4px; }");
 
     // Every pass reaches the horizon height, so a lower setting would do nothing.
@@ -258,14 +264,15 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
         box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         box->setFixedHeight(34);
         theme.applyStyleSheet(box, QStringLiteral(
-            "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}}; "
-            "border: 1px solid {{color.border.strong}}; border-radius: 3px; font-size: 10px; "
+            "QPushButton { background: {{color.tile.key|color.background.1}}; "
+            "color: {{color.tile.inkSoft|color.text.secondary}}; "
+            "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 3px; font-size: 10px; "
             "padding: 1px 2px; }"
-            "QPushButton:hover { background: {{color.background.2}}; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             // The chosen box is not told apart by colour alone: its text is
             // bold and carries a mark (see updateDisplay).
-            "QPushButton:checked { background: {{color.background.2}}; "
-            "color: {{color.text.primary}}; border-color: {{color.accent}}; font-weight: bold; }"));
+            "QPushButton:checked { background: {{color.tile.on|color.background.2}}; "
+            "color: {{color.tile.onInk|color.text.primary}}; border-color: {{color.tile.onEdge|color.accent}}; font-weight: bold; }"));
         connect(box, &QPushButton::clicked, this, [this, i]() { selectPass(i); });
         boxes->addWidget(box, 1);
         m_passButtons[i] = box;

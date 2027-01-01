@@ -87,12 +87,12 @@ namespace {
 
 const QString kEnableStyle =
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #205070; border-radius: 3px;"
-    "  color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 10px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; padding: 2px 10px;"
     "}"
-    "QPushButton:hover { background: #204060; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
     "QPushButton:checked {"
-    "  background: #006040; color: #00ff88; border: 1px solid #00a060;"
+    "  background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; border: 1px solid {{color.tile.goodEdge|#00a060}};"
     "}";
 
 } // namespace
@@ -119,7 +119,7 @@ void ClientGateApplet::saveGateSettings() const
 
 void ClientGateApplet::buildUI()
 {
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);

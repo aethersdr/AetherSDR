@@ -34,14 +34,6 @@ constexpr const char* kValueStyle =
 
 constexpr double kFloorDb = -60.0;
 
-QFont sized(const QWidget* w, int px, QFont::Weight weight = QFont::Normal)
-{
-    QFont font = w->font();
-    font.setPixelSize(px);
-    font.setWeight(weight);
-    return font;
-}
-
 // One vertical level: a thin track, the level as a line of light from `bottom`,
 // which for a reduction is the upper end.
 void drawLevel(QPainter& p, const Palette& c, double x, double top, double bottom, double levelY,
@@ -183,93 +175,7 @@ void LightKnob::setMain()
 
 void LightKnob::paintEvent(QPaintEvent*)
 {
-    const Palette c = paletteFor(this);
-    const bool lit = m_lit && isEnabled();
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-
-    // The ring keeps ClientCompKnob's place, whose value stands in its gap.
-    const double diameter = std::min(width() - 4, height() - 4);
-    const QPointF center(width() / 2.0, diameter / 2.0);
-    const double radius = diameter / 2.0 - (m_main ? 10.0 : 6.5);
-    const QRectF ring(center.x() - radius, center.y() - radius, 2.0 * radius, 2.0 * radius);
-    constexpr double kFrom = 225.0;
-    constexpr double kSweep = 270.0;
-    const auto degreesAt = [](double norm) { return kFrom - kSweep * norm; };
-    const auto stroke = [&](double from, double to, const QBrush& brush, double width) {
-        p.setPen(QPen(brush, width, Qt::SolidLine, Qt::RoundCap));
-        p.drawArc(ring, qRound(from * 16.0), qRound((to - from) * 16.0));
-    };
-    const double thick = m_main ? 1.7 : 1.0;
-    stroke(degreesAt(0.0), degreesAt(1.0), withAlpha(c.lineHi, 0.75), 2.4 * thick);
-
-    // Light from the start, or from 0 on a range that has it inside.
-    const double origin = static_cast<double>(originNorm());
-    const double value = static_cast<double>(norm());
-    const double from = degreesAt(origin);
-    const double to = degreesAt(value);
-    const QColor sweep = lit ? c.accent : c.muted;
-    if (std::abs(from - to) > 0.5) {
-        if (lit) {
-            stroke(from, to, withAlpha(sweep, 0.12), 10.0 * thick);
-            stroke(from, to, withAlpha(sweep, 0.25), 6.0 * thick);
-        }
-        stroke(from, to, withAlpha(sweep, lit ? 1.0 : 0.6), 2.4 * thick);
-    }
-    if (origin > 0.0) {
-        const double a = from * std::numbers::pi / 180.0;
-        const QPointF way(std::cos(a), -std::sin(a));
-        p.setPen(QPen(c.soft, 1.2));
-        p.drawLine(center + way * (radius - 6.0), center + way * (radius - 3.0));
-    }
-
-    const double a = to * std::numbers::pi / 180.0;
-    const QPointF thumb = center + QPointF(std::cos(a), -std::sin(a)) * radius;
-    if (lit) {
-        QRadialGradient glow(thumb, 8.0 * thick);
-        glow.setColorAt(0.0, withAlpha(c.accent, 0.7));
-        glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
-        p.setPen(Qt::NoPen);
-        p.setBrush(glow);
-        p.drawEllipse(thumb, 8.0 * thick, 8.0 * thick);
-    }
-    p.setPen(QPen(sweep, 1.6));
-    p.setBrush(lit ? c.hot : c.ground);
-    p.drawEllipse(thumb, 3.6 * thick, 3.6 * thick);
-    p.setBrush(Qt::NoBrush);
-    if (hasFocus()) {
-        p.setPen(QPen(c.ink, 2.0));
-        p.drawEllipse(thumb, 7.5 * thick, 7.5 * thick);
-    }
-
-    if (m_main) {
-        p.setFont(sized(this, 12, QFont::DemiBold));
-        p.setPen(lit ? c.soft : c.muted);
-        p.drawText(QRectF(0.0, center.y() + 0.86 * radius - 8.0, width(), 16.0), Qt::AlignCenter, label());
-        return;
-    }
-
-    // The name: one size for a row of knobs, less only where it would touch
-    // the ring.
-    QFont name = sized(this, radius < 24.0 ? 9 : 11, QFont::Medium);
-    while (name.pixelSize() > 9
-           && QFontMetricsF(name).horizontalAdvance(label()) > 2.0 * radius - 8.0) {
-        name.setPixelSize(name.pixelSize() - 1);
-    }
-    // No smaller than that: a long name on a small knob is drawn narrower.
-    const double room = 2.0 * radius - 6.0;
-    if (const double wide = QFontMetricsF(name).horizontalAdvance(label()); wide > room) {
-        name.setStretch(std::max(75, qFloor(100.0 * room / wide)));
-    }
-    p.setFont(name);
-    p.setPen(lit ? c.soft : c.muted);
-    p.drawText(ring, Qt::AlignCenter, label());
-
-    if (!isInlineEditEnabled()) {
-        p.setFont(sized(this, 11, QFont::Normal));  // as an editable one's
-        p.setPen(isEnabled() ? c.ink : c.muted);
-        p.drawText(valueRect(), Qt::AlignCenter, formatValue());
-    }
+    paintLight(m_lit, m_main);
 }
 
 void LightKnob::resizeEvent(QResizeEvent* event)
