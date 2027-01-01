@@ -24,6 +24,65 @@ void check(bool condition, const char* message)
     failures += !condition;
 }
 
+QJsonObject reading(int id, double value = -72, int age = 0, qint64 observation = 1)
+{
+    return {{"id", QString::number(id)},
+            {"definition", QJsonObject{{"source", "SLC"}, {"sourceIndex", 0}, {"name", "LEVEL"},
+                {"unit", "dBm"}, {"minimum", -160}, {"maximum", 20}, {"description", "Receive"}}},
+            {"sample", QJsonObject{{"known", true}, {"fresh", true}, {"valid", true},
+                {"observation", observation}, {"ageMs", age}, {"value", value}}}};
+}
+
+void telemetryMapping()
+{
+    check(canonicalMeterId("0") == 0 && canonicalMeterId("65535") == 65535
+        && !canonicalMeterId("00") && !canonicalMeterId("+1") && !canonicalMeterId("65536"),
+        "only canonical uint16 meter indices");
+    QJsonObject resource = reading(0, 0);
+    const auto level = remoteMeterFrom(0, resource);
+    check(level && level->value == 0 && !remoteMeterFrom(1, resource), "zero is real and id must match");
+    QJsonObject def = resource.value("definition").toObject();
+    const auto accepts = [&](const QString& field, QJsonValue value) {
+        QJsonObject changed = def;
+        changed.insert(field, value);
+        resource.insert("definition", changed);
+        return remoteMeterFrom(0, resource).has_value();
+    };
+    check(accepts("unit", "dBFS") && !accepts("unit", "dB") && !accepts("sourceIndex", -1)
+        && !accepts("sourceIndex", 4294967295LL) && !accepts("sourceIndex", 0.5)
+        && !accepts("minimum", 21) && !accepts("description", QString(129, 'a'))
+        && !accepts("description", QString(QChar(0x200b)))
+        && !accepts("description", QString(QChar(0xd800))), "invalid slice identity, units, bounds and text");
+    def["source"] = "TX-";
+    def["name"] = "PATEMP";
+    def["unit"] = "degC";
+    def["sourceIndex"] = 4294967295LL;
+    check(accepts("source", "RAD") && !accepts("source", "AMP") && !accepts("unit", "degF")
+        && !accepts("name", "FWDPWR") && !accepts("sourceIndex", 4294967296LL)
+        && accepts("source", "TX-") && remoteMeterFrom(0, resource)->definition.publishedSourceIndex() == 4294967295LL,
+        "PA temperature retains the full source handle and excludes other instruments");
+    QJsonObject sample = resource.value("sample").toObject();
+    const auto sampleAccepted = [&](const QString& field, QJsonValue value) {
+        QJsonObject changed = sample;
+        changed.insert(field, value);
+        resource.insert("sample", changed);
+        return remoteMeterFrom(0, resource).has_value();
+    };
+    check(!sampleAccepted("ageMs", -1) && !sampleAccepted("ageMs", 2001)
+        && !sampleAccepted("known", 1) && !sampleAccepted("valid", false)
+        && !sampleAccepted("value", QJsonValue::Null) && !sampleAccepted("value", 1e100)
+        && !sampleAccepted("observation", 0) && sampleAccepted("observation", QJsonValue::Undefined),
+        "sample consistency and legacy observations");
+    QJsonObject overload{{"autoGain", QJsonObject{{"armed", true}, {"offsetDb", 4}}}};
+    for (const QString& name : QStringList{"unobserved", "clean", "marginal", "hot", "atFloor"}) {
+        overload["level"] = name;
+        const auto state = overloadFrom(overload);
+        check(state && state->autoArmed && state->autoOffsetDb == 4, "overload observation");
+    }
+    overload["autoGain"] = QJsonObject{{"armed", true}, {"offsetDb", -1}};
+    check(!overloadFrom(overload) && !overloadFrom({}), "malformed overload is never clean");
+}
+
 void bucketSize()
 {
     const auto limits = RemoteEngineScheduler::clientLimits(
@@ -223,6 +282,7 @@ void tailnetAdmission()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    telemetryMapping();
     bucketSize();
     bucketCharges();
     latestWins();
