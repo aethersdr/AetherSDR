@@ -21,8 +21,9 @@ QString GlassGround::bodyRules(const QWidget* scope)
         // A right-click menu inherits this sheet but has no ground below it.
         "QMenu { background: {{color.canon.raised}}; color: {{color.canon.ink}};"
         " border: 1px solid {{color.canon.lineHi}}; }"
-        "QMenu::item { background: transparent; padding: 4px 18px; }"
-        "QMenu::item:selected { background: {{color.canon.tabOn|color.canon.control}}; color: {{color.canon.aqua}}; }"
+        "QMenu::item { background: transparent; padding: 3px 17px; border: 1px solid transparent; }"
+        "QMenu::item:selected { background: {{color.canon.tabOn|color.canon.control}};"
+        " color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
         "QMenu::item:disabled { color: {{color.control.unavailable}}; }"
         "QMenu::separator { height: 1px; margin: 4px 8px; background: {{color.canon.line}}; }"
         "QGroupBox { border: 1px solid {{color.canon.line}}; border-radius: 8px; }"

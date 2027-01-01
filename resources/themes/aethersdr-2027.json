@@ -361,7 +361,20 @@
             },
             "edge": "{color.obsidian.glass.rim}",
             "ink": "{color.obsidian.ink}",
-            "selected": "{color.obsidian.tabOn}",
+            "selected": {
+              "type": "linear-gradient",
+              "angle": 180,
+              "stops": [
+                { "at": 0.0,   "color": "#5aabff" },
+                { "at": 0.18,  "color": "#5aabff" },
+                { "at": 0.181, "color": "#4a3d9cff" },
+                { "at": 0.49,  "color": "#2e2b88ff" },
+                { "at": 0.5,   "color": "#261552ac" },
+                { "at": 0.819, "color": "#5a2470d8" },
+                { "at": 0.82,  "color": "#5aabff" },
+                { "at": 1.0,   "color": "#5aabff" }
+              ]
+            },
             "separator": "{color.obsidian.lineHi}"
           },
           "titlebar": {
