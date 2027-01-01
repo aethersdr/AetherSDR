@@ -109,8 +109,10 @@ define, and the far engine's `capabilities` decide what is offered.
 two paths. On `wss://` it checks the presented certificate's SHA-256 against
 the stored fingerprint (any mismatch fails closed, with the reason shown, and
 nothing is sent); on `ws://` it applies the WireGuard check above. It then sends
-`hello` with the token, and subscribes to `radioSession`, `slice` and
-`panadapter`.
+`hello` with the token, and subscribes to `radioSession`, `slice`, `panadapter`,
+`meter` and `frontEndOverload` in one snapshot. If an earlier engine rejects a
+telemetry selector or the complete baseline is too large, retry without
+overload, then without meters. Other errors end the connection.
 
 **The token on the connect path.** `RadioModel::populateFamilyParams()` is
 synchronous, because the auto-reconnect timer calls it, while a keychain read
@@ -182,6 +184,24 @@ a test, see *Tests*):
   `displayObserved`. `DisplayObservation` is the Flex-shaped report, and
   RadioModel applies it only inside an observation session open for its status
   epoch (`docs/agents/backends.md`, *Display status observations*).
+
+- **meter** supplies at most 64 observations. Project SLC LEVEL by slice
+  (dBm or relative dBFS), RAD +13.8A in Volts and RAD or TX- PATEMP in degC.
+  An ambiguous route has no reading. A limited catalogue can omit instruments.
+  Publish `meterDefined` before the first leased `receiveMetersReady` batch.
+  Revoke the lease and emit `meterRemoved` on expiry, replacement or withdrawal.
+  Instrument support is separate from sample freshness.
+- **frontEndOverload** carries the converter level and automatic gain status
+  through `frontEndOverloadChanged`. This offers no gain controls or transmit
+  authority. The desktop's automatic gain indicator requires gain control.
+
+The desktop subtracts the sample age from local receipt time and requires
+age below 1,500 ms. The engine considers a sample fresh through 2,000 ms.
+The optional `sample.observation` distinguishes steady input from cached
+data. Without it an unchanged reading can expire until a different value
+arrives. A repeated observation never extends the deadline. No polling is
+needed. One-way network delay and a radio replacement that produces no
+observable identity or lifecycle change cannot be inferred from v1 events.
 
 Seam verbs become protocol methods:
 
