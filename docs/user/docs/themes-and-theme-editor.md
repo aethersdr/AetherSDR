@@ -92,6 +92,21 @@ Built-in themes are protected, so the editor saved your changes to a copy named 
 1. Pick the copy from **View → Theme** to use it.
 2. Rename it with **Theme actions → Rename theme…** if you like.
 
+### A panel ignores colors you set in your own theme
+
+Some panels now read their colors from a different scope, so colors a custom theme set in the old scope no longer reach them:
+
+| Part of the app | Old scope | New scope |
+|---|---|---|
+| CWX panel | `panel/cwx` | `applet/cwx` |
+| Band stack | `panel/bandStack` | `applet/bandStack` |
+| Station name in the status bar | `statusbar` | `applet/station` |
+| Buttons on messages over the panadapter | `spectrum` | `applet/message` |
+
+1. Pick your theme from **View → Theme**, then open **View → Theme Editor…**.
+2. In **Scope**, choose the old scope and note the colors you changed.
+3. Choose the new scope and set the same colors there.
+
 ## See also
 
 - [Slice Colors](./slice-colors.md)
