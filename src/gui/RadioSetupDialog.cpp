@@ -615,13 +615,13 @@ protected:
         }
 
         const auto& theme = ThemeManager::instance();
-        QColor stroke = theme.color(QStringLiteral("color.canon.muted"));
+        QColor stroke = theme.color(this, QStringLiteral("color.canon.muted"));
         if (!hasCopyableValue) {
-            stroke = theme.color(QStringLiteral("color.canon.line"));
+            stroke = theme.color(this, QStringLiteral("color.canon.line"));
         } else if (isDown()) {
-            stroke = theme.color(QStringLiteral("color.canon.cyan"));
+            stroke = theme.color(this, QStringLiteral("color.canon.cyan"));
         } else if (underMouse() || hasFocus()) {
-            stroke = theme.color(QStringLiteral("color.canon.ink"));
+            stroke = theme.color(this, QStringLiteral("color.canon.ink"));
         }
 
         painter.setPen(QPen(stroke, 1.25));
@@ -633,7 +633,7 @@ protected:
         const QRectF front(left + 5.5, top + 4.0, 8.5, 11.0);
 
         painter.drawRoundedRect(back, 1.5, 1.5);
-        painter.fillRect(front.adjusted(0.8, 0.8, -0.8, -0.8), theme.color(QStringLiteral("color.canon.raised")));
+        painter.fillRect(front.adjusted(0.8, 0.8, -0.8, -0.8), theme.color(this, QStringLiteral("color.canon.raised")));
         painter.drawRoundedRect(front, 1.5, 1.5);
     }
 
@@ -957,8 +957,8 @@ QTreeWidget#radioSetupNavigation::item {
     border-radius: 6px;
 }
 QTreeWidget#radioSetupNavigation::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QTreeWidget#radioSetupNavigation::item:hover:!selected {
     color: {{color.canon.ink}};
@@ -987,15 +987,15 @@ QGroupBox QGroupBox {
     background: {{color.canon.nested}};
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 4px 10px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
@@ -1007,8 +1007,8 @@ QPushButton:checked {
     border-color: {{color.toggle.success.border.checked}};
 }
 QPushButton[rsButton="select"]:checked {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.keyOn|color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
 QPushButton[rsButton="mute"]:checked {
@@ -1083,8 +1083,8 @@ QMenu {
     selection-color: {{color.canon.onAccent}};
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -9071,7 +9071,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
 
     // ── Populate cable list from model ──────────────────────────────────
     // A cable's color says whether it is enabled and plugged in.
-    auto colorItem = [cableModel](QListWidgetItem* item) {
+    auto colorItem = [this, cableModel](QListWidgetItem* item) {
         const auto& cables = cableModel->cables();
         const auto it = cables.constFind(item->data(Qt::UserRole).toString());
         if (it == cables.constEnd()) {
@@ -9083,7 +9083,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         else if (it->enabled)
             item->setForeground(theme.color(QStringLiteral("color.accent.warning")));
         else
-            item->setForeground(theme.color(QStringLiteral("color.canon.muted")));
+            item->setForeground(theme.color(this, QStringLiteral("color.canon.muted")));
     };
     auto refreshList = [cableList, cableModel, colorItem]() {
         QString prevSn;

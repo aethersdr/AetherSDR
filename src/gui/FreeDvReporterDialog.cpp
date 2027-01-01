@@ -140,8 +140,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -152,23 +152,23 @@ QMenu::separator {
     background: {{color.canon.line}};
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 3px 8px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
     border-color: {{color.canon.aqua}};
 }
 QPushButton:checked {
-    color: {{color.canon.aqua}};
-    background: {{color.canon.nested}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
+    background: {{color.canon.keyOn|color.canon.nested}};
     border-color: {{color.canon.aqua}};
 }
 QPushButton:disabled {

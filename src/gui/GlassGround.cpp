@@ -1,0 +1,109 @@
+#include "GlassGround.h"
+
+#include "CanonIndicators.h"
+#include "CanonScrollBarStyle.h"
+#include "CanonWindow.h"
+#include "FramelessWindowTitleBar.h"
+
+#include <QEvent>
+#include <QPainter>
+
+namespace AetherSDR {
+
+QString GlassGround::bodyRules(const QWidget* scope)
+{
+    if (!active(scope)) {
+        return {};
+    }
+    return QStringLiteral(
+        "QWidget { background: transparent; color: {{color.canon.inkSoft}}; }"
+        "QGroupBox { border: 1px solid {{color.canon.line}}; border-radius: 8px; }"
+        "QGroupBox::title { color: {{color.canon.cyan}}; }"
+        "QPushButton, QToolButton { background: {{color.canon.key}}; color: {{color.canon.keyInk}};"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 10px; }"
+        "QPushButton:hover, QToolButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton:pressed, QPushButton:checked, QToolButton:checked { background: {{color.canon.keyOn}};"
+        " color: {{color.canon.keyOnInk}}; border-color: {{color.canon.cyan}}; }"
+        "QPushButton:disabled, QToolButton:disabled { background: transparent;"
+        " color: {{color.control.unavailable}}; border-color: {{color.canon.line}}; }"
+        "QPushButton:focus { border: 1px solid {{color.canon.ink}}; }"
+        "QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit, QTextBrowser, QAbstractItemView {"
+        " background: {{color.canon.nested}}; color: {{color.canon.ink}};"
+        " border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
+        // Lists and trees leave their selection to the palette (Theme.h).
+        "QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QTextBrowser {"
+        " selection-background-color: {{color.canon.cyan}}; selection-color: {{color.canon.onAccent}}; }"
+        "QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: {{color.canon.cyan}}; }"
+        "QTabWidget::pane { border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
+        "QTabBar::tab { background: transparent; color: {{color.canon.muted}}; padding: 6px 14px;"
+        " border: 1px solid transparent; border-radius: 6px; }"
+        "QTabBar::tab:selected { background: {{color.canon.tabOn}}; color: {{color.canon.aqua}};"
+        " border-color: {{color.canon.cyan}}; }"
+        "QHeaderView::section { background: {{color.canon.raised}}; color: {{color.canon.cyan}};"
+        " border: none; border-bottom: 1px solid {{color.canon.line}}; padding: 3px 6px; }")
+        + canonScrollBarRules() + canonIndicatorRules(scope);
+}
+
+GlassGround::GlassGround(QWidget* window, QWidget* body, FramelessWindowTitleBar* titleBar)
+    : QWidget(window), m_body(body), m_titleBar(titleBar)
+{
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    if (active(window)) {
+        window->setAttribute(Qt::WA_TranslucentBackground);
+    }
+    window->installEventFilter(this);
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &GlassGround::refresh);
+    refresh();
+}
+
+void GlassGround::refresh()
+{
+    const bool on = active(parentWidget());
+    m_ground = QPixmap();
+    setGeometry(parentWidget()->rect());
+    setVisible(on || parentWidget()->testAttribute(Qt::WA_TranslucentBackground));
+    lower();
+    if (m_titleBar) {
+        m_titleBar->setGlass(on);
+    }
+    if (m_body && m_body->styleSheet() == m_bodySheet) {
+        ThemeManager::instance().applyStyleSheet(m_body, bodyRules(m_body));
+        m_bodySheet = m_body->styleSheet();
+    }
+    update();
+}
+
+bool GlassGround::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == parentWidget() && event->type() == QEvent::Resize) {
+        setGeometry(parentWidget()->rect());
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void GlassGround::paintEvent(QPaintEvent*)
+{
+    const QWidget* top = parentWidget();
+    if (!active(top)) {
+        // Opened on glass, now on a theme without it: nothing else paints the
+        // ground of a translucent window.
+        QPainter(this).fillRect(rect(), ThemeManager::instance().color(top, QStringLiteral("color.background.0")));
+        return;
+    }
+    const bool rounded = top->testAttribute(Qt::WA_TranslucentBackground)
+        && top->windowFlags().testFlag(Qt::FramelessWindowHint);
+    const qreal radius = rounded ? CanonWindow::kRadius : 0.0;
+    const qreal dpr = devicePixelRatioF();
+    if (m_ground.size() != size() * dpr || !qFuzzyCompare(m_radius + 1.0, radius + 1.0)) {
+        m_radius = radius;
+        m_ground = QPixmap(size() * dpr);
+        m_ground.setDevicePixelRatio(dpr);
+        m_ground.fill(Qt::transparent);
+        QPainter p(&m_ground);
+        paintCanonGround(p, top, size(), radius);
+    }
+    QPainter(this).drawPixmap(0, 0, m_ground);
+}
+
+}  // namespace AetherSDR

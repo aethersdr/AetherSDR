@@ -57,7 +57,7 @@ constexpr const char* kFt8Style =
     "QComboBox QAbstractItemView { color: {{color.canon.inkSoft}}; background: {{color.canon.nested}};"
     " border: 1px solid {{color.canon.lineHi}}; selection-background-color: {{color.canon.cyan}};"
     " selection-color: {{color.canon.onAccent}}; }"
-    "QPushButton#fsApply { background: {{color.brand.gradient}}; color: {{color.canon.onAccent}};"
+    "QPushButton#fsApply { background: {{color.canon.keyLit|color.brand.gradient}}; color: {{color.canon.onAccent}};"
     " border: 1px solid transparent; border-radius: 4px; padding: 6px 30px;"
     " font-size: 12px; font-weight: bold; }"
     "QPushButton#fsApply:hover { border-color: {{color.canon.aqua}}; }"

@@ -28,8 +28,8 @@ QLabel {
     color: {{color.canon.inkSoft}};
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 6px;
     padding: 6px 20px;
@@ -65,7 +65,7 @@ QPushButton#disconnectClientButton {
     padding: 4px 12px;
 }
 QPushButton#disconnectClientButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
 }
 QPushButton#disconnectClientButton:disabled {
     color: {{color.button.danger.foreground.disabled}};

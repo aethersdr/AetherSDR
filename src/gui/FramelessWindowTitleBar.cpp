@@ -23,6 +23,8 @@ namespace {
 
 constexpr int kBarHeightPx   = 20;
 constexpr int kGripReservePx = 15;   // left margin + painted 2x3 grip dots
+constexpr int kGlassHeightPx = 40;   // a CanonWindow header's
+constexpr int kGlassMarginPx = 16;
 
 QIcon buildBarActionIcon(const QColor& stroke, auto drawGlyph)
 {
@@ -137,6 +139,19 @@ FramelessWindowTitleBar::FramelessWindowTitleBar(const QString& title, QWidget* 
     refreshTheme();
 }
 
+void FramelessWindowTitleBar::setGlass(bool on)
+{
+    if (m_glass == on) {
+        return;
+    }
+    m_glass = on;
+    // Under glass the bar paints only its hairline, over the ground below it.
+    setAttribute(Qt::WA_OpaquePaintEvent, !on);
+    setFixedHeight(on ? kGlassHeightPx : kBarHeightPx);
+    layout()->setContentsMargins(on ? kGlassMarginPx : kGripReservePx, 0, on ? kGlassMarginPx - 4 : 4, 0);
+    refreshTheme();
+}
+
 void FramelessWindowTitleBar::refreshTheme()
 {
     auto& tm = ThemeManager::instance();
@@ -145,7 +160,7 @@ void FramelessWindowTitleBar::refreshTheme()
     const QString titleToken = m_hovered
         ? QStringLiteral("{{color.appletHeader.titleHover}}")
         : QStringLiteral("{{color.appletHeader.title}}");
-    const int titlePx = is2027 ? 12 : 10;
+    const int titlePx = m_glass ? 16 : is2027 ? 12 : 10;
     const int titleWeight = is2027 ? 600 : 700;
     tm.applyStyleSheet(
         m_titleLabel,
@@ -214,6 +229,12 @@ void FramelessWindowTitleBar::paintEvent(QPaintEvent* event)
 
     const qreal w = width();
     const qreal h = height();
+
+    if (m_glass) {
+        p.fillRect(QRectF(kGlassMarginPx, h - 1.0, w - 2.0 * kGlassMarginPx, 1.0),
+                   tm.color(parentWidget(), QStringLiteral("color.canon.line")));
+        return;
+    }
 
     // 1. Frosted Obsidian sapphire-glass 3-stop sheen (matches ContainerTitleBar).
     QLinearGradient bg(0.0, 0.0, 0.0, h);

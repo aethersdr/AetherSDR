@@ -136,8 +136,8 @@ QTreeWidget#networkDiagnosticsNavigation::item {
     border-radius: 6px;
 }
 QTreeWidget#networkDiagnosticsNavigation::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QTreeWidget#networkDiagnosticsNavigation::item:hover:!selected {
     color: {{color.canon.ink}};
@@ -162,24 +162,24 @@ QLabel#networkDiagnosticsPageTitle {
     font-weight: 700;
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 7px 14px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
     border-color: {{color.canon.aqua}};
 }
 QPushButton:checked {
-    color: {{color.canon.aqua}};
+    color: {{color.canon.keyOnInk|color.canon.aqua}};
     border-color: {{color.canon.aqua}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.keyOn|color.canon.nested}};
 }
 QPushButton:disabled {
     color: {{color.canon.muted}};
@@ -301,7 +301,7 @@ NetworkDiagnosticsDialog::NetworkDiagnosticsDialog(RadioModel* model,
     : CanonWindow(QStringLiteral("Network Diagnostics"), parent),
       m_model(model), m_audio(audio), m_history(history), m_tci(tci)
 {
-    theme::setContainer(this, QStringLiteral("dialog/networkDiag"));
+    theme::setContainer(this, QStringLiteral("canon/networkDiag"));
     // A workspace tool on the style guide's CanonWindow: unlike About it keeps
     // its size and position (the key it used as a PersistentDialog, so saved
     // geometry carries over), and it resizes from every edge.
@@ -405,7 +405,7 @@ NetworkDiagnosticsDialog::NetworkDiagnosticsDialog(RadioModel* model,
     // QSS rule sets no colour, so this per-item foreground is honoured for the
     // non-selected header rows.
     const QColor categoryTextColor =
-        AetherSDR::ThemeManager::instance().color("color.canon.muted");
+        AetherSDR::ThemeManager::instance().color(this, "color.canon.muted");
     auto addCategory = [navigation, categoryTextColor](const QString& name) {
         auto* item = new QTreeWidgetItem(navigation, {name});
         item->setFlags(Qt::ItemIsEnabled);

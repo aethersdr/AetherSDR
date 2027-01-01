@@ -7,6 +7,7 @@
 // (docs/style/aethersdr-style-guide.md). Mark the button with
 // markCanonDestructive() and append canonDestructiveButtonRules() after the
 // rules that color the other buttons, which it outranks by coming last.
+// On glass its key is the dark one, since the red is under 4.5:1 on the others.
 // Template text for ThemeManager::applyStyleSheet() or applyCanonSheet().
 
 #include <QString>
@@ -17,7 +18,8 @@ namespace AetherSDR {
 inline QString canonDestructiveButtonRules()
 {
     return QStringLiteral(
-        "QPushButton[role=\"destructive\"] { color: {{color.canon.danger}}; }"
+        "QPushButton[role=\"destructive\"] { color: {{color.canon.danger}};"
+        " background: {{color.canon.keyOnDark|color.canon.control}}; }"
         "QPushButton[role=\"destructive\"]:disabled {"
         " color: {{color.button.danger.foreground.disabled}}; }");
 }

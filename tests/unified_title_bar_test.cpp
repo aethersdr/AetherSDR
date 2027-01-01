@@ -1936,8 +1936,10 @@ int main(int argc, char** argv)
         const QColor menuBg = ThemeManager::instance().color(appMenu, QStringLiteral("color.titlebar.menu.background"));
         const QString menuBgCss = QStringLiteral("background: rgba(%1, %2, %3, ")
             .arg(menuBg.red()).arg(menuBg.green()).arg(menuBg.blue());
+        // A theme with color.menu.glass (2027) draws that gradient instead.
+        const QString glass = ThemeManager::instance().cssFragment(appMenu, QStringLiteral("color.menu.glass"));
         check(appMenu && menuBg.alpha() < 255 && menuBg.alpha() > 200
-                  && appMenu->styleSheet().contains(menuBgCss),
+                  && appMenu->styleSheet().contains(glass.isEmpty() ? menuBgCss : glass),
               "menu panels use the slightly see-through menu background");
 
         QMenu* lateSubmenu = fileMenu->addMenu(QStringLiteral("Recent"));

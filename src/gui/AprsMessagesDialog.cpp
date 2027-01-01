@@ -1,5 +1,6 @@
 #include "AprsMessagesDialog.h"
 
+#include "GlassGround.h"
 #include "core/ThemeManager.h"
 #include "core/aprs/AprsMessenger.h"
 
@@ -86,7 +87,9 @@ AprsMessagesDialog::AprsMessagesDialog(AprsMessenger* messenger, QWidget* parent
 {
     theme::setContainer(this, QStringLiteral("dialog/ax25Decode"));
     setMinimumSize(620, 320);
-    bodyWidget()->setStyleSheet(QString::fromLatin1(kMessagesStyle));
+    if (!GlassGround::active(this)) {
+        bodyWidget()->setStyleSheet(QString::fromLatin1(kMessagesStyle));
+    }
 
     auto* root = new QVBoxLayout(bodyWidget());
     m_table = new QTableWidget(bodyWidget());

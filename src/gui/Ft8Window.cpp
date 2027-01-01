@@ -401,12 +401,12 @@ QHeaderView::section { padding: 3px 6px; font-size: 11px; }
 QTableView QHeaderView::section:horizontal { border-right: 1px solid {{color.canon.muted}}; }
 QToolButton[chip="true"] {
     color: {{color.canon.inkSoft}};
-    background: {{color.canon.control}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 10px;
     padding: 1px 10px;
 }
-QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}}; }
+QToolButton[chip="true"]:checked { color: {{color.canon.keyOnInk|color.canon.onAccent}}; background: {{color.canon.keyOn|color.canon.cyan}}; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
 QPushButton[compact="true"] { padding: 1px 6px; }
 /* A plain drop-down list, not the Mac's menu-style popup: under this sheet the Mac popup opened as a 7 px strip

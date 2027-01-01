@@ -1,6 +1,7 @@
 #include "AtuPreTuneDialog.h"
 #include "AtuPreTuneCenters.h"
 #include "FramelessWindowTitleBar.h"
+#include "GlassGround.h"
 #include "FramelessResizer.h"
 #include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
@@ -158,6 +159,8 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
       m_bandPlan(bandPlan)
 {
     theme::setContainer(this, QStringLiteral("dialog/atuPreTune"));
+    ThemeManager::instance().applyStyleSheet(
+        this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
     setWindowTitle(m_externalTuner ? tr("KAT500 Band Pre-Tune Sweep") : tr("ATU Band Pre-Tune Sweep"));
     setModal(false);
     resize(560, 640);
@@ -215,6 +218,7 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
     m_pages = new QStackedWidget(body);
     m_bodyLayout->addWidget(m_pages, 1);
     outer->addWidget(body, 1);
+    new GlassGround(this, body, titleBar);
 
     buildConfigPage();
     buildSweepPage();

@@ -1,4 +1,5 @@
 #include "MqttSettingsDialog.h"
+#include "GlassGround.h"
 #include "CanonIndicators.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
@@ -111,8 +112,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -342,6 +343,12 @@ void MqttSettingsDialog::buildUi()
     auto* dialogButtons = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
     root->addWidget(dialogButtons);
+    if (GlassGround::active(this)) {
+        // Glass keys carry a label alone, not the desktop's icons.
+        for (QAbstractButton* button : dialogButtons->buttons()) {
+            button->setIcon(QIcon());
+        }
+    }
 
     connect(dialogButtons, &QDialogButtonBox::accepted, this, [this] {
         saveSettings();

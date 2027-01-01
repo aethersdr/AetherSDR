@@ -19,13 +19,13 @@ QString sheet()
         " letter-spacing: 1.5px; }"
         "QLabel#canonPromptText { color: {{color.canon.ink}}; font-size: 14px; }"
         "QPushButton { border-radius: 10px; padding: 9px 16px; font-weight: 600; }"
-        "QPushButton#canonPromptCancel { background: {{color.canon.control}}; color: {{color.canon.cyan}};"
+        "QPushButton#canonPromptCancel { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}};"
         " border: 1px solid {{color.canon.lineHi}}; }"
-        "QPushButton#canonPromptCancel:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }"
+        "QPushButton#canonPromptCancel:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
         "QPushButton#canonPromptCancel:focus { border-color: {{color.canon.aqua}}; }"
         "QPushButton#canonPromptConfirm { background: transparent; color: {{color.accent.warning}};"
         " border: 1px solid {{color.accent.warning}}; }"
-        "QPushButton#canonPromptConfirm:hover { background: {{color.canon.nested}}; }"
+        "QPushButton#canonPromptConfirm:hover { background: {{color.canon.key|color.canon.nested}}; }"
         "QPushButton#canonPromptConfirm:focus { border-width: 2px; padding: 8px 15px; }");
 }
 

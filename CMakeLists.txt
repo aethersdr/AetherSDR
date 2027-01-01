@@ -1986,6 +1986,7 @@ set(GUI_SOURCES
     src/gui/RadeApplet.cpp
     src/gui/HealthApplet.cpp
     src/gui/PersistentDialog.cpp
+    src/gui/GlassGround.cpp
     src/gui/AetherLabWidget.cpp
     src/gui/CanonWindow.cpp
     src/gui/CanonMessageBox.cpp
