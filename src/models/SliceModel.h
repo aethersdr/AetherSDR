@@ -366,6 +366,8 @@ public:
     void setAudioGain(float gain);
     void setRfGain(float gain);
     void setAudioPan(int pan);
+    // The radio's pan too while a KiwiSDR plays instead of it.
+    void centerAudioPan();
     void setAudioMute(bool mute);
     // Audio decoded on this computer (C-QUAM) stands in for the radio's. While
     // active the radio stays muted, and audioMute()/setAudioMute() are the

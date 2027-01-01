@@ -1958,6 +1958,17 @@ void SliceModel::setAudioPan(int pan)
                          [this, pan] { emit receiveAudioRequested({SliceAudioRequest::Field::Pan, pan}); });
 }
 
+void SliceModel::centerAudioPan()
+{
+    constexpr int kCenter = 50;
+    if (refuseOffThread(__func__)) { return; }
+    const QPointer<SliceModel> alive(this);
+    setAudioPan(kCenter);
+    if (!alive || !m_externalReceiveAudioReplacement || m_audioPan == kCenter) { return; }
+    m_audioPan = kCenter;
+    emit receiveAudioRequested({SliceAudioRequest::Field::Pan, kCenter});
+}
+
 // ─── Status updates from radio ────────────────────────────────────────────────
 
 void SliceModel::emitLetterRefresh()

@@ -2605,6 +2605,11 @@ private:
     QHash<int, quint64> m_activeSliceObservations;
     // Created by a slice report that has not yet announced it (value: reclaimed).
     QHash<int, std::pair<QPointer<SliceModel>, bool>> m_unpublishedSlices;
+    // The slice a diversity pair left behind, while the radio's reports about
+    // the split can still arrive. See centerPanAfterDiversity().
+    QPointer<SliceModel> m_diversityLeftover;
+    QElapsedTimer m_diversityLeftoverSince;
+    void centerPanAfterDiversity(SliceModel* slice, bool wasPaired, const SliceDelta& values);
     PanadapterModel* resolveBackendPan(const QString& backendPanId);
     // Remaining selection bindings and initial global lock observation.
     // Both helpers must be called at every SliceModel construction site.

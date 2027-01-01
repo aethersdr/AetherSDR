@@ -40,6 +40,32 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
     if (!keepForeign && (retired || foreignRemoved)) { emit slotOccupancyChanged(id); }
 }
 
+// Turning diversity on, a Flex pans the pair hard left and hard right. Turning
+// it off, it can leave the remaining slice there. Its reports come in a short
+// burst that disagrees with itself (FLEX-8600: 50 then 0, 0 then 50, or 0
+// throughout), so each one that is off center is answered until the burst is over.
+// Keyed on the radio's own parent and child flags: our DIV button changes only
+// diversity(), before the radio has acted.
+void RadioModel::centerPanAfterDiversity(SliceModel* slice, bool wasPaired, const SliceDelta& values)
+{
+    constexpr qint64 kBurstMs = 1000;
+    if (slice->isDiversityParent() || slice->isDiversityChild()) {
+        if (m_diversityLeftover == slice) { m_diversityLeftover.clear(); }
+        return;
+    }
+    if (wasPaired) {
+        m_diversityLeftover = slice;
+        m_diversityLeftoverSince.start();
+    }
+    if (m_diversityLeftover != slice || !values.audioPan) { return; }
+    // A profile being loaded brings its own pan.
+    if (m_diversityLeftoverSince.elapsed() > kBurstMs || profileLoadRadioStateWritesHeld()) {
+        m_diversityLeftover.clear();
+        return;
+    }
+    slice->centerAudioPan();
+}
+
 void RadioModel::applySliceObservation(const SliceObservation& observation, bool fenced)
 {
     const auto sessionCurrent = [&] { return !fenced || observationSessionCurrent(observation.statusEpoch); };
@@ -168,7 +194,10 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
     const auto currentSlice = [&] { return current() && s && slice(id) == s; };
     s->setControlPolicy(m_backend ? m_backend->receiveControlPolicy() : ReceiveControlPolicy::Optimistic);
     if (!currentSlice()) { return; }   // a newer report for this slice ran meanwhile
+    const bool wasPaired = s->isDiversityParent() || s->isDiversityChild();
     s->applyChanges(values);
+    if (!currentSlice()) { return; }
+    centerPanAfterDiversity(s, wasPaired, values);
     if (!currentSlice()) { return; }
     selectSoleValidTxAntennaIfNeeded(s, values.txAntenna.has_value());
     if (!currentSlice()) { return; }
