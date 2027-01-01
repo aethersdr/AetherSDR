@@ -5,6 +5,9 @@
 #include <QFileInfo>
 #include <QMetaObject>
 
+#include <memory>
+#include <utility>
+
 namespace AetherSDR {
 
 DxccColorProvider::DxccColorProvider(QObject* parent)
@@ -81,6 +84,7 @@ bool DxccColorProvider::loadCtyDat(const QString& resourcePath)
 
 void DxccColorProvider::importAdifFile(const QString& path)
 {
+    m_importPath = path;
     emit importStarted();
     QMetaObject::invokeMethod(m_parser, "parseFileAsync",
                               Qt::QueuedConnection,
@@ -109,12 +113,37 @@ void DxccColorProvider::setAutoReload(bool on, const QString& path)
     }
 }
 
+void DxccColorProvider::enableWorkedBefore()
+{
+    if (m_workedBeforeEnabled) {
+        return;
+    }
+    m_workedBeforeEnabled = true;
+    if (!m_importPath.isEmpty()) {
+        importAdifFile(m_importPath);
+    }
+}
+
 void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
 {
     // DXCC prefixes are now pre-resolved on the worker thread by
     // parseFileAsync(), so we only need the cheap hash-insert pass.
-    m_workedStatus.load(records);
-    emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    if (!m_workedBeforeEnabled) {
+        m_workedStatus.load(records);
+        emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+        return;
+    }
+    // The worked-before index is slow to build, so the parse thread does it. That thread takes
+    // imports in order, so the newest one's index always lands last.
+    QMetaObject::invokeMethod(m_parser, [this, records] {
+        auto index = std::make_shared<WorkedBefore>();
+        index->load(records, &m_ctyParser);
+        QMetaObject::invokeMethod(this, [this, records, index] {
+            m_workedStatus.load(records);
+            m_workedBefore = std::move(*index);
+            emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
 }
 
 void DxccColorProvider::onParseFailed(const QString& /*path*/)

@@ -2,6 +2,7 @@
 
 #include "CtyDatParser.h"
 #include "DxccWorkedStatus.h"
+#include "WorkedBefore.h"
 
 #include <QObject>
 #include <QColor>
@@ -58,6 +59,12 @@ public:
     // prefix-fallback contact cards so cty.dat is parsed exactly once.
     const CtyDatParser* ctyParser() const { return &m_ctyParser; }
 
+    // What the FT8/FT4 window asks of the log: calls, grids, entities, continents and zones. It costs
+    // memory and time, so nothing is built until the window is first opened and calls this. The log is
+    // then read again, and importFinished follows when the answers are ready.
+    void enableWorkedBefore();
+    const WorkedBefore& workedBefore() const { return m_workedBefore; }
+
     // Configurable colors (loaded/saved via AppSettings externally)
     QColor colorNewDxcc{0xFF, 0x30, 0x30};   // bright red
     QColor colorNewBand{0xFF, 0x8C, 0x00};   // orange
@@ -80,6 +87,9 @@ private:
 
     CtyDatParser    m_ctyParser;
     DxccWorkedStatus m_workedStatus;
+    WorkedBefore     m_workedBefore;
+    bool             m_workedBeforeEnabled{false};
+    QString          m_importPath;
     bool             m_enabled{false};
 
     // Worker thread for async ADIF parsing

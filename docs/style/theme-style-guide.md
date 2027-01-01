@@ -289,7 +289,8 @@ no-literals rule above:
 **The exemption is not automatic in CI.** The ratchet in §6 counts every
 hex literal in any file outside `COLOUR_ALLOWLIST`
 (`tools/audit_colours.py`), which today lists only
-`src/core/ThemeManager.cpp` and `ThemeSeedGenerated.cpp` — so adding one
+`src/core/ThemeManager.cpp`, `ThemeSeedGenerated.cpp` and
+`src/models/Ft8HighlightSchemes.cpp` — so adding one
 swatch to `CompactColorPicker.cpp` fails the gate. If your colour is
 genuinely data, add the FILE to `COLOUR_ALLOWLIST` with a reason in the
 same PR.

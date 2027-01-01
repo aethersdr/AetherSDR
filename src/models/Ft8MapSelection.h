@@ -4,7 +4,7 @@
 #pragma once
 // FT8/FT4 tool: which of the heard stations the map shows. A station leaves
 // the map `ageMinutes` after its last decode; the Display panel's "Show" then narrows what is left
-// to those whose last message was a CQ. Pure, so the
+// to the stations a color rule matched, or to those whose last message was a CQ. Pure, so the
 // rule is testable without the window.
 
 #include <QString>
@@ -21,9 +21,10 @@ inline bool expired(qint64 heardMs, qint64 nowMs, int ageMinutes)
     return heardMs < nowMs - windowMs(ageMinutes);
 }
 
-// `show` is Ft8ToolConfig::Map::show: "all" or "cq".
-inline bool shown(const QString& show, bool lastWasCq)
+// `show` is Ft8ToolConfig::Map::show: "all", "highlighted" or "cq".
+inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
 {
+    if (show == QLatin1String("highlighted")) return highlighted;
     if (show == QLatin1String("cq")) return lastWasCq;
     return true;
 }

@@ -9,11 +9,18 @@
 // the input level and the slot clock. Receive only.
 
 #include "CanonWindow.h"
+#include "models/Ft8Alerts.h"
+#include "models/Ft8DecodeFilter.h"
+#include "models/Ft8FalseDecodeFilter.h"
+#include "models/Ft8Highlighter.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8ToolConfig.h"
 
+#include <QColor>
 #include <QHash>
 #include <QVector>
+
+#include <limits>
 
 class QAction;
 class QCheckBox;
@@ -36,6 +43,8 @@ namespace AetherSDR {
 
 class CtyDatParser;
 class DxccColorProvider;
+class Ft8AlertPlayer;
+class Ft8LotwUsers;
 class Ft8SlotClock;
 class Ft8InputMeter;
 class Ft8WaterfallWidget;
@@ -48,6 +57,10 @@ class Ft8Window : public CanonWindow {
 public:
     Ft8Window(Ft8ReceiveModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
     ~Ft8Window() override;
+
+    // A map marker's and path's color: the rule's, made readable on the dark basemap; with no rule, the decode
+    // tables' text color, as on the waterfall.
+    static QColor mapMarkerColor(const QColor& ruleColor);
 
     void refreshSlice();
     void showWarning(const QString& text);
@@ -109,6 +122,7 @@ private:
     void onRxGainMoved(int db);
     QToolButton* m_qsoClearChip{nullptr};   // the RX/QSO card's own Clear
     void showRxGain();
+    void syncFilterChips();
     void updateBandOffList();
     void onDisplayChanged();
     void applyWaterfallConfig(const Ft8ToolConfig& cfg);
@@ -147,11 +161,30 @@ private:
     int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header,
                bool follow = true);
     QStringList decodeCells(const Ft8Decode& d, const Ft8Message& msg) const;
+    // The Colors page: one classifier for the tables, the map and the waterfall labels.
+    Ft8HighlightContext highlightContext(const Ft8Decode& d) const;
+    Ft8Highlight highlightFor(const Ft8Decode& d) const;
+    void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
+    // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
+    void playAlert(const QString& category);
     void trimActivity();
-    void noteDecode(const Ft8Decode& d, const Ft8Message& msg, bool toMe);
+    // The Filters page: a hidden decode stays out of Band activity, the map and the waterfall labels (not the
+    // Rx Frequency pane, but for the three lists). As in WSJT-X, filters, colors and the log apply to decodes as
+    // they arrive: a row already shown is never drawn again for a change of them.
+    bool filteredOut(const Ft8Decode& d) const;
+    bool listDropped(const Ft8Decode& d) const;
+    Ft8FilterContext filterContext(const Ft8Decode& d) const;
+    Ft8FalseDecodeFilter::Context fdrContext(const Ft8Decode& d) const;
+    void noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
 
     Ft8ReceiveModel* m_model{nullptr};
+    DxccColorProvider* m_dxcc{nullptr};   // cty.dat and what the log has worked
     const CtyDatParser* m_cty{nullptr};
+    Ft8LotwUsers* m_lotw{nullptr};
+    Ft8FalseDecodeFilter m_fdr;           // "Reduce false decodes"
+    Ft8AlertGate m_alertGate;
+    Ft8AlertPlayer* m_alertPlayer{nullptr};     // on the default output
+    QVector<QPair<QString, QColor>> m_legend;   // what the map's legend shows now
 
     QComboBox* m_band{nullptr};       // the band selector
     QList<Ft8FrequencyItem> m_bandEntries;   // what the selector offers, in its order
@@ -200,6 +233,8 @@ private:
     int m_qsoHeaderSlot = -1;         // the slot of the pane's newest separator row
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
+    QToolButton* m_cqChip{nullptr};   // "CQ only" / "CQ/73" (WSJT-X's cbCQonly)
+    QToolButton* m_bpChip{nullptr};   // bypass the filters (WSJT-X's cbBypass)
     QString m_lastBand;               // for "Erase decodes after band change"
     qint64 m_msErase = 0;             // the last Clear click, for the double-click
     int m_topSlot = -1;               // the newest slot with a header, for "decodes at top"
@@ -230,7 +265,10 @@ private:
     struct Station {
         double lat = 0, lon = 0;
         qint64 heardMs = 0;    // slot start of the last decode
-        QString lastMessage;
+        static constexpr int kNoRule = std::numeric_limits<int>::max();
+        int priority = kNoRule;   // the best highlight rule's index in the list; kNoRule: none applies
+        QString rule;             // its key
+        QColor color;             // its marker color (invalid: the plain marker)
         bool cq = false;       // its last message was a CQ
         int snr = 0;
         QString band;          // the band of its last decode: the map shows the slice's band only
