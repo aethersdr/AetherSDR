@@ -456,6 +456,8 @@ public:
     void atuClearMemories();
     void loadProfile(const QString& name);
     void setApdEnabled(bool on);
+    void setConfirmPredistortion(bool confirmed) { m_confirmPredistortion = confirmed; }
+    bool confirmsPredistortion() const { return m_confirmPredistortion; }
     void setApdSamplerPort(const QString& txAnt, const QString& port);
     void resetApdEqualizer();
 
@@ -755,6 +757,7 @@ private:
 
     // APD state
     bool m_apdEnabled{false};
+    bool m_confirmPredistortion{false};
     bool m_apdConfigurable{false};
     bool m_apdEqActive{false};
     std::optional<ApdLifecycleState> m_apdLifecycle;

@@ -27,14 +27,22 @@ These controls operate the radio. External Elecraft tuners have their own applet
 - **MOX** — manual transmit
 - **ATU** — run the antenna tuner
 - **MEM** — use ATU memory
-- **APD** — Adaptive Pre-Distortion (Active/Cal/Avail indicators).
-  **Active** lights when the radio reports a correction on air for the
-  transmit slice's antenna, frequency and power; on firmware 4.3 and later,
-  that means the radio's APD state is active or hold. On
+- **APD / DPD** — Adaptive Pre-Distortion on FlexRadio (Active/Cal/Avail
+  indicators), or **DPD** (Digital Pre-Distortion) on supported networked Icom
+  transceivers (IC-7610 with firmware 1.41 or later, and IC-7760).
+  On FlexRadio, **Active** lights when the radio reports a correction on air
+  for the transmit slice's antenna, frequency and power; on firmware 4.3 and
+  later, that means the radio's APD state is active or hold. On
   FLEX-8000-series radios running fw 4.2.18+, APD also supports
   **External APD**: pick a sampler-port input via the sub-menu so the radio
   can train its predistortion against the output of an external linear
   amplifier rather than its own PA.
+  On supported Icom radios, **DPD** shows the last enable state the radio
+  confirmed. **Active**, **Cal** and **Avail** stay dimmed because the radio
+  does not report calibration or active correction status. The **External APD**
+  setup page is unavailable. DPD works in SSB, SSB-D, AM and AM-D. The radio
+  can turn DPD off in other modes, on unadjusted bands or outside the
+  adjusted frequency range.
 
 Hover **RF Pwr** or **SWR** for a floating badge with the exact value
 (for example `12 W` or `1.12:1`). Forward power drops to zero as soon as you

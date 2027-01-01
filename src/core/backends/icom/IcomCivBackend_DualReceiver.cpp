@@ -360,6 +360,10 @@ void IcomCivBackend::sendDualConnectReadBurst()
     if (profile.supports(IcomFeature::TxFrequencyCheck)) {
         readMaint(cmdReadTransmitFrequencyCheck(address));
     }
+    if (m_model->hasTransmit && profile.supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport != DpdSupportState::Unavailable) {
+        readMaint(cmdReadDpd(address));
+    }
     pumpCiv(nowMs());
 }
 
@@ -412,6 +416,7 @@ void IcomCivBackend::applyDualReceiverFrequency(int receiver, std::uint64_t repo
         m_frequencyHz = state.frequencyHz;
         confirmState(QStringLiteral("frequency"),
                      QVariant::fromValue<qulonglong>(state.frequencyHz));
+        refreshDpdForTxContext();
     }
     publishDualReceiver(receiver);
 }
@@ -576,6 +581,13 @@ void IcomCivBackend::handleDualTransceiveFrame(const CivFrame& frame)
 void IcomCivBackend::pollDualReceivers()
 {
     if (!m_session || !m_connected || m_dualRestoring) { return; }
+    // The connect burst consumes the first poll. Count completed polls
+    // here so global DPD readback stays independent of the receiver slots.
+    if (m_dualControlPollPhase % 3 == 1 && m_model->hasTransmit
+        && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport != DpdSupportState::Unavailable) {
+        queueRead(cmdReadDpd(m_session->civAddress()), "dpd", IcomCivScheduler::Priority::Maintenance);
+    }
     const std::uint8_t address = m_session->civAddress();
     const qint64 now = nowMs();
     const int phase = ++m_dualControlPollPhase;
@@ -995,6 +1007,23 @@ void IcomCivBackend::syncDualTransmit()
         emit sliceChanged(receiver, delta);
     }
     checkModInput();
+    refreshDpdForTxContext();
+}
+
+void IcomCivBackend::refreshDpdForTxContext()
+{
+    // The radio can turn DPD off by itself when the transmit frequency, mode
+    // or DATA level changes. Frequency reports update the shared transmit
+    // fields first, so compare against a context kept only for DPD.
+    const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+    const DpdTxContext context{tx.frequencyHz, tx.mode, tx.data};
+    if (std::exchange(m_dpdTxContext, context) == context) { return; }
+    if (m_session && m_connected && !m_dualRestoring && m_model && m_model->hasTransmit
+        && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport == DpdSupportState::Confirmed) {
+        queueRead(cmdReadDpd(m_session->civAddress()), "dpd",
+                  IcomCivScheduler::Priority::Maintenance);
+    }
 }
 
 void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter,

@@ -1052,6 +1052,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.radioBandStack = RadioCapabilities::RadioBandStack{};
     caps.txMonitorControl = RadioCapabilities::TxMonitorControl{};
     caps.lineoutControl = RadioCapabilities::LineoutControl{};
+    caps.predistortionControl = std::nullopt;
     // The radio stores "Show TX in Waterfall" and echoes it in transmit status.
     caps.txWaterfallClientFlag = std::nullopt;
 

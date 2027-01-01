@@ -352,6 +352,13 @@ constexpr std::array kSpecs = {
                 "", "", false,
                 "STUB: 00 wide, 01 mid, 02 narrow. No seam verb carries a notch "
                 "width, so the operator's own choice on the radio is left alone."},
+    ControlSpec{"dpd", 0x16, 0x67, true, "Digital pre-distortion",
+                Plane::Transmit, Encoding::OnOff, Wiring::Both,
+                0, 1, "on/off", 0, 1,
+                "requestTransmitControl", "txApdBtn", true,
+                "IC-7610 (fw 1.41+) and IC-7760 radio-side DPD enable/readback. "
+                "Radio-owned; unsupported modes or unadjusted bands can force it OFF.",
+                IcomFeature::DigitalPredistortion},
 
     ControlSpec{"atten", 0x11, 0, false, "Attenuator",
                 Plane::Pan, Encoding::BcdByte, Wiring::Both,
