@@ -399,6 +399,110 @@ private slots:
         QVERIFY(!r.model.isSecondShown() && r.gaveBack());
     }
 
+    void endingGivesTheMainSliceItsSoundBack_data()
+    {
+        QTest::addColumn<QString>("end");
+        for (const char* e : {"linkedGone", "disconnect", "band", "kiwi", "kiwiNext"}) { QTest::newRow(e) << QString::fromLatin1(e); }
+    }
+    void endingGivesTheMainSliceItsSoundBack()
+    {
+        QFETCH(QString, end);
+        Radio r;
+        r.firstPoor = true;
+        r.lend();
+        for (int i = 0; i < 60 && !r.model.isSecondAlone(); ++i) { r.play(0.2); }
+        QVERIFY(r.model.isSecondAlone() && r.parent()->audioMute());
+        r.clear();
+        if (end == "linkedGone") {
+            r.status(QStringLiteral("slice 3"), {{"in_use", "0"}});
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QTRY_VERIFY(!r.model.isOn());
+            QVERIFY(!r.parent()->audioMute());
+            QVERIFY(!r.sent(QStringLiteral("esc=on")));
+        } else if (end == "disconnect") {
+            emit r.radio.aboutToDisconnect();
+            QVERIFY(!r.model.isOn() && !r.parent()->audioMute() && r.gaveBack());
+        } else if (end == "band") {
+            emit r.radio.panBandAboutToDispatch(kPan);
+            QVERIFY(r.model.isOn() && !r.parent()->audioMute() && r.parent()->escEnabled());
+            QTest::qWait(300);
+            QVERIFY(r.model.isOn());
+        } else if (end == "kiwiNext") {
+            r.model.makeWayForExternalReceiver(kPan);  // before it saves the mute
+            QVERIFY(!r.model.isOn() && !r.parent()->audioMute() && r.gaveBack());
+        } else {
+            r.radio.slice(3)->setExternalReceiveAudioReplacementMute(true);
+            QTRY_VERIFY(!r.model.isOn());
+            QVERIFY(!r.parent()->audioMute() && !r.parent()->escEnabled());
+            QVERIFY(!r.radio.slice(3)->audioMute());
+            QVERIFY(r.model.reasonAgainst().contains("Kiwi"));
+        }
+    }
+    void offWhileTransmittingATestSettingGoesToo()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        r.play(0.3);
+        QVERIFY(r.parent()->escGain() != 0.5f);
+        r.status(QStringLiteral("interlock"), {{"tx_client_handle", "0x71"}, {"source", "MIC"}, {"state", "TRANSMITTING"}, {"tx_allowed", "1"}});
+        QVERIFY(r.radio.isRadioTransmitting());
+        r.model.setOn(false);
+        QCOMPARE(r.parent()->escGain(), 0.5f);
+        QCOMPARE(r.parent()->escPhaseShift(), 1.0f);
+    }
+    void movedWhileItStartsTheSecondFollows()
+    {
+        Radio r;
+        r.model.setOn(true);
+        r.accept(QStringLiteral("stream create type=dax_iq daxiq_channel=4"), QStringLiteral("0x20000000"));
+        r.stream(4, 0x20000000, kPan);
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{"center", "7.21"}});
+        r.status(QStringLiteral("display pan %1").arg(kHidden), {{"client_handle", "0x71"}, {"center", "7.2"}});
+        r.status(QStringLiteral("display waterfall 0x42000001"), {{"client_handle", "0x71"}, {"panadapter", kHidden}});
+        r.accept(QStringLiteral("display panafall create"), kHidden + QStringLiteral(",0x42000001"));
+        for (const char* set : {"rxant=ANT2", "center=", "rfgain=8", "fps=", "daxiq_channel=3"}) {
+            r.accept(QStringLiteral("display pan set %1 %2").arg(kHidden, QLatin1String(set)));
+        }
+        QVERIFY(r.sent(QStringLiteral("display pan set %1 center=7.210000").arg(kHidden)));
+    }
+    void aChannelTheOperatorPicksStays()
+    {
+        Radio r;
+        r.lend();
+        r.clear();
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{"daxiq_channel", "1"}});
+        r.model.setOn(false);
+        QVERIFY(!r.sent(QStringLiteral("display pan set %1 daxiq_channel=0").arg(kPan)));
+    }
+    void lostSamplesDontSpoilTheMeasurement_data()
+    {
+        QTest::addColumn<bool>("measuring");
+        QTest::newRow("measuring") << true;
+        QTest::newRow("steering") << false;
+    }
+    void lostSamplesDontSpoilTheMeasurement()
+    {
+        QFETCH(bool, measuring);
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        if (!measuring) { QVERIFY(r.until(Activity::Steering, 5)); r.play(1.0); } else { r.play(0.3); }
+        r.t += 0.5;  // lost
+        r.play(0.2);
+        if (measuring) {
+            r.play(1.0);
+            QCOMPARE(r.model.activity(), Activity::Settling);
+            QVERIFY(r.until(Activity::Measuring, 5));
+            QVERIFY(r.until(Activity::Steering, 5));
+        } else {
+            for (int i = 0; i < 15; ++i) { r.play(0.2); QCOMPARE(r.model.activity(), Activity::Steering); }
+        }
+        r.play(2.0);
+        const Cplx w = std::polar<double>(r.parent()->escGain(), r.offset - r.parent()->escPhaseShift());
+        QVERIFY(20.0 * std::log10(std::abs(1.0 + w * Cplx(0.0, 0.7))) < -12.0);
+    }
+
     void unmutingTheMainSliceEndsIt()
     {
         Radio r;

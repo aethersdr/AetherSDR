@@ -233,6 +233,27 @@ int main()
         report("once they are lined up it measures at once", r.pilot.state() == State::Measuring);
     }
     {
+        Radio r;  // samples lost while steering
+        r.run(12.0);
+        r.forget();
+        r.run(5.0);
+        report("it steers before samples are lost", r.pilot.state() == State::Steering && r.betterDb() > 6.0);
+        const int changes = r.changes;
+        r.pilot.setComparable(false);
+        r.run(3.0);
+        report("it holds still until they are lined up", r.changes == changes && r.pilot.state() == State::Steering);
+        r.pilot.setComparable(true);
+        r.run(1.0); r.forget(); r.run(10.0);
+        report("and goes on without measuring", r.pilot.state() == State::Steering && r.betterDb() > 6.0);
+        r.pilot.setComparable(false);
+        r.run(12.0);
+        report("apart for long, it only chooses an antenna", r.pilot.state() == State::NoSignal);
+        r.pilot.setComparable(true);
+        r.run(0.3);
+        r.run(12.0); r.forget(); r.run(5.0);
+        report("and measures again once they are lined up", r.pilot.state() == State::Steering && r.betterDb() > 6.0);
+    }
+    {
         Radio r;  // the second antenna can't be played alone
         r.pilot.setSecondAllowed(false);
         r.pilot.setComparable(false);
