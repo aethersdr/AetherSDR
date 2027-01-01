@@ -180,6 +180,11 @@ void DaxIqModel::receive(const DaxIqFrame& frame)
         emit iqLevelReady(frame.channel, rms);
         if (!alive || !frame.current()) { return; }
     }
+    if (frame.discontinuity) {
+        const QPointer<DaxIqModel> alive(this);
+        emit iqGap(frame.channel);
+        if (!alive || !frame.current()) { return; }
+    }
     emit iqSamplesReady(frame.channel, frame.samples, frame.sampleRate);
 }
 

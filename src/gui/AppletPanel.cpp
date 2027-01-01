@@ -32,6 +32,7 @@
 #include "AetherClockApplet.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxLinearityPanel.h"
 #include "TxProcApplet.h"
 #include "MiniPanApplet.h"
 #include "MiniPanSettingsDialog.h"
@@ -42,6 +43,8 @@
 #include "ClientTubeApplet.h"
 #include "ClientPuduApplet.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "ClientRxDspApplet.h"
 #include "ClientChainApplet.h"
 #include "CatControlApplet.h"
@@ -173,7 +176,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -780,6 +783,12 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
 
+    // A second view of AetherTX's Linearity tab. Off until opened: showing it
+    // is what starts the measurement.
+    m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
+    m_appletOrder.append(makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
+                                   m_drawer, m_drawerLayout));
+
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
     // setAmpVisible once the hardware reports its presence.  Until
@@ -1083,6 +1092,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_clientPuduApplet   = new ClientPuduApplet(ClientPuduApplet::Side::Tx);
     m_clientPuduRxApplet = new ClientPuduApplet(ClientPuduApplet::Side::Rx);
     m_clientReverbApplet = new ClientReverbApplet;
+    m_clientCfcApplet    = new ClientCfcApplet;
+    m_clientMultibandApplet = new ClientMultibandApplet;
     m_clientRxDspApplet  = new ClientRxDspApplet;
     m_clientChainApplet = new ClientChainApplet;
 
@@ -1118,6 +1129,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     makeChildContainer("pudu",    QStringLiteral("Aetherial TX Voice Processor"), m_clientPuduApplet,   -1);
     makeChildContainer("pudu-rx", QString::fromUtf8("Aetherial RX Poodoo\xe2\x84\xa2"), m_clientPuduRxApplet, -1);
     makeChildContainer("reverb",  "Aetherial FreeVerb",       m_clientReverbApplet, -1);
+    makeChildContainer("cfc",     "Aetherial CFC",            m_clientCfcApplet,    -1);
+    makeChildContainer("multiband", "Aetherial Multiband",    m_clientMultibandApplet, -1);
     makeChildContainer("dsp-rx",  "Aetherial Noise Reduction", m_clientRxDspApplet, -1);
 
     // One-shot settings migration (#1713 Phase 4b): carry over the
@@ -1619,6 +1632,8 @@ void AppletPanel::setPooDooActiveSide(PooDooSide side)
         QStringLiteral("tube"),
         QStringLiteral("pudu"),
         QStringLiteral("reverb"),
+        QStringLiteral("cfc"),
+        QStringLiteral("multiband"),
     };
     static const QStringList kRxOnly{
         QStringLiteral("ceq-rx"),
@@ -2101,6 +2116,8 @@ void AppletPanel::setTxDspChainOrder(
             case AudioEngine::TxChainStage::Tube:   return "tube";
             case AudioEngine::TxChainStage::Enh:    return "pudu";
             case AudioEngine::TxChainStage::Reverb: return "reverb";
+            case AudioEngine::TxChainStage::Cfc:    return "cfc";
+            case AudioEngine::TxChainStage::Multiband: return "multiband";
             case AudioEngine::TxChainStage::None:   return {};
         }
         return {};

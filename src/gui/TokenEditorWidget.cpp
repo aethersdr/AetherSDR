@@ -559,10 +559,16 @@ void TokenEditorWidget::buildButtonRow(QVBoxLayout* root)
     // construction + signal wiring of all three buttons in one place.
     m_resetBtn = new QPushButton(QStringLiteral("Reset to default"), this);
     m_resetBtn->setEnabled(false);
-    m_resetBtn->setToolTip(QStringLiteral(
-        "Restore this token's controls to its canonical value from the "
-        "bundled Default Dark theme.  Buffered locally — click OK to "
-        "commit, Cancel to back out."));
+    auto updateResetTooltip = [this] {
+        m_resetBtn->setToolTip(QStringLiteral(
+            "Restore this token's controls to its canonical value from the "
+            "bundled %1 theme.  Buffered locally — click OK to "
+            "commit, Cancel to back out.")
+            .arg(ThemeManager::instance().activeThemeBase()));
+    };
+    updateResetTooltip();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, updateResetTooltip);
     m_cancelBtn = new QPushButton(QStringLiteral("Cancel"), this);
     m_okBtn     = new QPushButton(QStringLiteral("OK"),     this);
     m_okBtn->setDefault(true);
@@ -1276,7 +1282,7 @@ void TokenEditorWidget::onOkClicked()
 {
     if (m_currentToken.isEmpty() || !m_dirty) return;
 
-    // Built-in bundled themes ("Default Dark" / "Default Light") are
+    // Built-in bundled themes are
     // read-only — overwriting them would silently shadow the bundled
     // copy from the user dir.  Defer the commit, hand the dialog a
     // chance to run Save As, and let it call back into

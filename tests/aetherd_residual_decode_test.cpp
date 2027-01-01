@@ -1,8 +1,6 @@
-// aetherd RFC 2.3 (RadioModel residual) — FlexBackend GPS / memory / profile
-// decode. Pins the wire → typed delta translation that moved out of
-// RadioModel::handleGpsStatus / handleMemoryStatus / handleProfileStatus(Raw):
-// '#'-tokenised GPS, memory-slot kv-set + removal, and the "profile <type> …"
-// list/current + importing/exporting flags.
+// aetherd RFC 2.3. Verify the Flex backend's typed deltas for '#' separated
+// GPS fields, memory updates and removals, profile lists and selections,
+// and database import and export flags.
 
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/GpsDelta.h"

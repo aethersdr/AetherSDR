@@ -1,6 +1,7 @@
 #include "StripPuduPanel.h"
 #include "ClientCompKnob.h"
 #include "EditorFramelessTitleBar.h"
+#include "ExciterView.h"
 #include "PooDooLogo.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
@@ -18,6 +19,7 @@
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
 #include "core/ThemeManager.h"
@@ -44,8 +46,13 @@ const QString kModeStyle = QStringLiteral(
     "  background: {{color.background.tx}}; color: {{color.meter.gainReduction}}; border: 1px solid {{color.meter.gainReduction}};"
     "}");
 
+constexpr const char* kLightRule = "QFrame { color: {{color.canon.lineHi}}; }";
+
+// How often the Light look checks whether the stage was switched.
+constexpr int kStateMs = 100;
+
 // "|─── text ───|" group label: horizontal line, centred text, horizontal line.
-QWidget* makeBracketLabel(const QString& text)
+QWidget* makeBracketLabel(const QString& text, bool light)
 {
     auto* w = new QWidget;
     // The label inside is a QLabel, whose vertical policy is Preferred with no
@@ -53,6 +60,9 @@ QWidget* makeBracketLabel(const QString& text)
     // floating in the middle of an empty box with its rules drawn across the
     // centreline. It needs only the height of its own text.
     w->setMaximumHeight(20);
+    if (light) {
+        ThemeManager::instance().applyStyleSheet(w, "QWidget { background: transparent; }");
+    }
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(6);
@@ -60,17 +70,19 @@ QWidget* makeBracketLabel(const QString& text)
     auto* leftLine = new QFrame;
     leftLine->setFrameShape(QFrame::HLine);
     leftLine->setFrameShadow(QFrame::Plain);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(leftLine, "QFrame { color: {{color.border.strong}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(leftLine, light ? kLightRule : "QFrame { color: {{color.border.strong}}; }");
 
     auto* lbl = new QLabel(text);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.text.primary}}; font-weight: bold; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, light
+        ? "QLabel { color: {{color.canon.inkSoft}}; font-weight: 600; font-size: 11px; }"
+        : "QLabel { color: {{color.text.primary}}; font-weight: bold; "
                        "font-size: 13px; letter-spacing: 2px; }");
     lbl->setAlignment(Qt::AlignCenter);
 
     auto* rightLine = new QFrame;
     rightLine->setFrameShape(QFrame::HLine);
     rightLine->setFrameShadow(QFrame::Plain);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(rightLine, "QFrame { color: {{color.border.strong}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(rightLine, light ? kLightRule : "QFrame { color: {{color.border.strong}}; }");
 
     h->addWidget(leftLine, 1);
     h->addWidget(lbl);
@@ -80,10 +92,11 @@ QWidget* makeBracketLabel(const QString& text)
 
 } // namespace
 
-StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
+StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
 {
+    const bool light = look == StageLook::Light;
     setWindowTitle(QStringLiteral("Aetherial Voice Processor"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(this, kWindowStyle);
     resize(kDefaultWidth, kDefaultHeight);
@@ -97,27 +110,38 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
     root->addWidget(titleBar);
 
     // ── Logo (big in the editor) ────────────────────────────────
-    m_logo = new PooDooLogo;
-    // The tab calls this stage what it is — an Exciter — and the mark keeps
-    // the name the product goes by. They are not in competition: one says
-    // where you are in the chain, the other is the badge on the panel.
-    m_logo->setWordmark(QString::fromUtf8("AetherVoice\xe2\x84\xa2"));
-    m_logo->setMinimumHeight(80);
-    // ...and a ceiling. Nothing else in this column can grow — the mode
-    // buttons and the knobs are all fixed — so without one the logo took
-    // every pixel the page had spare and drew itself at two and a half times
-    // its designed size.
-    m_logo->setMaximumHeight(200);
-    // Two equal stretches: one above the logo, one at the very foot of the
-    // column (added after the knob grid below). Whatever height is left over
-    // once the logo reaches its ceiling is split evenly between them, rather
-    // than being handed to whichever widget happens to lack a maximum.
-    root->addStretch(1);
-    // A stretch factor far above the buffers' own, so the logo takes height
-    // first and only what it cannot use — because it has hit the ceiling
-    // above — reaches them. Give it the same factor as the buffers and it
-    // shares the surplus three ways instead, landing well short of 200.
-    root->addWidget(m_logo, 100);
+    if (light) {
+        m_view = new ExciterView;
+        m_view->setAccessibleName(tr("What the Exciter adds to your voice"));
+        root->addWidget(m_view, 1);
+        // Through the knobs, so that both show the same and save alike.
+        connect(m_view, &ExciterView::bodyTuneChanged, this,
+                [this](float hz) { m_pooTune->setValue(hz); applyPooTune(hz); });
+        connect(m_view, &ExciterView::clarityTuneChanged, this,
+                [this](float hz) { m_dooTune->setValue(hz); applyDooTune(hz); });
+        m_stateTimer = new QTimer(this);
+        m_stateTimer->setInterval(kStateMs);
+        connect(m_stateTimer, &QTimer::timeout, this, &StripPuduPanel::refreshPicture);
+    } else {
+        m_logo = new PooDooLogo;
+        m_logo->setWordmark(tr("Exciter"));
+        m_logo->setMinimumHeight(80);
+        // ...and a ceiling. Nothing else in this column can grow — the mode
+        // buttons and the knobs are all fixed — so without one the logo took
+        // every pixel the page had spare and drew itself at two and a half times
+        // its designed size.
+        m_logo->setMaximumHeight(200);
+        // Two equal stretches: one above the logo, one at the very foot of the
+        // column (added after the knob grid below). Whatever height is left over
+        // once the logo reaches its ceiling is split evenly between them, rather
+        // than being handed to whichever widget happens to lack a maximum.
+        root->addStretch(1);
+        // A stretch factor far above the buffers' own, so the logo takes height
+        // first and only what it cannot use — because it has hit the ceiling
+        // above — reaches them. Give it the same factor as the buffers and it
+        // shares the surplus three ways instead, landing well short of 200.
+        root->addWidget(m_logo, 100);
+    }
 
     // ── Even / Odd mode toggle — centred in the gap between the
     // PooDoo™ wordmark and the Poo/Doo knob row.  Aphex generates
@@ -133,7 +157,11 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
         group->setExclusive(true);
         m_modeA = new QPushButton("Even");
         m_modeA->setCheckable(true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_modeA, kModeStyle);
+        if (light) {
+            stagelight::styleToggle(m_modeA);
+        } else {
+            AetherSDR::ThemeManager::instance().applyStyleSheet(m_modeA, kModeStyle);
+        }
         m_modeA->setFixedHeight(24);
         m_modeA->setToolTip(
             "Aphex-lineage asymmetric shaping — predominantly even "
@@ -144,7 +172,11 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
 
         m_modeB = new QPushButton("Odd");
         m_modeB->setCheckable(true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_modeB, kModeStyle);
+        if (light) {
+            stagelight::styleToggle(m_modeB);
+        } else {
+            AetherSDR::ThemeManager::instance().applyStyleSheet(m_modeB, kModeStyle);
+        }
         m_modeB->setFixedHeight(24);
         m_modeB->setToolTip(
             "Behringer-lineage symmetric tanh shaping — pure odd "
@@ -174,14 +206,19 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
     {
         auto* grid = new QGridLayout;
         grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(12);
+        grid->setHorizontalSpacing(light ? 4 : 12);
         grid->setVerticalSpacing(4);
-        grid->setColumnMinimumWidth(3, 32);   // gap between Poo and Doo
+        grid->setColumnMinimumWidth(3, light ? 12 : 32);   // gap between Poo and Doo
 
-        grid->addWidget(makeBracketLabel("Body"),    0, 0, 1, 3);
-        grid->addWidget(makeBracketLabel("Clarity"), 0, 4, 1, 3);
+        grid->addWidget(makeBracketLabel("Body", light),    0, 0, 1, 3);
+        grid->addWidget(makeBracketLabel("Clarity", light), 0, 4, 1, 3);
 
-        auto makeKnob = [](const QString& label) {
+        auto makeKnob = [this, light](const QString& label) -> ClientCompKnob* {
+            if (light) {
+                auto* k = new LightKnob(label);
+                m_lightKnobs.push_back(k);
+                return k;
+            }
             auto* k = new ClientCompKnob;
             k->setLabel(label);
             k->setCenterLabelMode(true);
@@ -283,11 +320,11 @@ StripPuduPanel::StripPuduPanel(AudioEngine* engine, QWidget* parent)
     // panel asks for — the strip cell still sizes to the natural content
     // height it always did. It only decides where surplus goes when a host
     // gives the panel more room than that, which is the AetherRX page.
-    root->addStretch(1);
-
-    if (m_audio && pudu()) {
-        m_logo->setPudu(pudu());
+    if (!light) {
+        root->addStretch(1);
     }
+
+    bindPicture();
 
     syncControlsFromEngine();
 }
@@ -301,6 +338,21 @@ ClientPudu* StripPuduPanel::pudu() const
                               : m_audio->clientPuduTx();
 }
 
+void StripPuduPanel::bindPicture()
+{
+    if (!m_audio || !pudu()) return;
+    if (m_logo) m_logo->setPudu(pudu());
+    if (m_view) m_view->setExciter(pudu());
+}
+
+void StripPuduPanel::refreshPicture()
+{
+    if (!m_view || !m_audio || !pudu()) return;
+    m_view->setRunning(pudu()->isEnabled());
+    m_view->syncSettings();
+    for (LightKnob* knob : m_lightKnobs) knob->setLit(pudu()->isEnabled());
+}
+
 void StripPuduPanel::savePuduSettings() const
 {
     if (!m_audio) return;
@@ -311,7 +363,7 @@ void StripPuduPanel::savePuduSettings() const
 void StripPuduPanel::showForTx()
 {
     m_side = Side::Tx;
-    if (m_logo && pudu()) m_logo->setPudu(pudu());
+    bindPicture();
     const QString title = QString::fromUtf8(
         "Aetherial Voice Processor \xe2\x80\x94 TX");
     if (m_titleBar)
@@ -327,7 +379,7 @@ void StripPuduPanel::showForTx()
 void StripPuduPanel::showForRx()
 {
     m_side = Side::Rx;
-    if (m_logo && pudu()) m_logo->setPudu(pudu());
+    bindPicture();
     const QString title = QString::fromUtf8(
         "Aetherial Voice Processor \xe2\x80\x94 RX");
     if (m_titleBar)
@@ -361,6 +413,7 @@ void StripPuduPanel::syncControlsFromEngine()
     { QSignalBlocker b(m_dooMix);       m_dooMix->setValue(p->dooMix()); }
 
     m_restoring = false;
+    refreshPicture();
 }
 
 void StripPuduPanel::onModeToggled(int id)
@@ -434,8 +487,18 @@ void StripPuduPanel::moveEvent(QMoveEvent* ev)
 void StripPuduPanel::resizeEvent(QResizeEvent* ev)
 { saveGeometryToSettings(); QWidget::resizeEvent(ev); }
 void StripPuduPanel::showEvent(QShowEvent* ev)
-{ QWidget::showEvent(ev); }
+{
+    QWidget::showEvent(ev);
+    if (m_stateTimer) {
+        refreshPicture();
+        m_stateTimer->start();
+    }
+}
 void StripPuduPanel::hideEvent(QHideEvent* ev)
-{ saveGeometryToSettings(); QWidget::hideEvent(ev); }
+{
+    saveGeometryToSettings();
+    QWidget::hideEvent(ev);
+    if (m_stateTimer) m_stateTimer->stop();
+}
 
 } // namespace AetherSDR

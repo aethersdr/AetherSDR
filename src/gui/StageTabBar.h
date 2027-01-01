@@ -19,6 +19,7 @@ namespace AetherSDR {
 // a page tab and an enable checkbox. Audio-agnostic; the host declares stages
 // and answers enabled/order queries. Non-chain rows (NR ahead, output meter
 // after) have no grip, optionally no checkbox, and keep their declared position.
+// Neighboring ones share a pair of bars where the grips would be.
 class StageTabBar : public QFrame {
     Q_OBJECT
 
@@ -103,6 +104,17 @@ public:
     void setStageNote(int id, const QString& note, const QString& reason,
                       const QString& boxHint);
     [[nodiscard]] QString stageNote(int id) const;
+    // What the stage does, in a line, where the label does not say it: the
+    // tab's tooltip, and its accessible description while no note stands.
+    void setStageHint(int id, const QString& hint);
+    // Dim and lock a stage's enable box. Its reason goes in setStageNote().
+    void setStageAvailable(int id, bool available);
+
+    // Keep `entries` stage rows and the footer inside the column at any height:
+    // where it is too short for rows of the usual height they become lower, all
+    // alike. Counts more than are declared, to leave room for a stage to come.
+    // Without it, rows keep their height.
+    void fitRows(int entries);
 
     void setCurrentStage(int id);
     int  currentStage() const;
@@ -118,12 +130,17 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    bool event(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void beginFooter();
     void dropStageAt(int movedId, int y);
     void moveStageBy(int id, int direction);
     void relayoutRows();
+    [[nodiscard]] QString sheet() const;
+    void refitRows();
 
     QString       m_prefix;
     // Drag payload type, private to this window -- see stageMimeFor().
@@ -134,6 +151,11 @@ private:
     QVBoxLayout*  m_rows{nullptr};
     // The most recent toggle row's layout, for the gear to join.
     QHBoxLayout*  m_lastToggleRow{nullptr};
+    QPushButton*  m_gear{nullptr};
+    QVector<QWidget*> m_footerWidgets;
+    int           m_toggleRows{0};
+    int           m_fitEntries{0};    // 0: rows keep their height
+    int           m_rowHeight{0};     // 0: as the chrome sheet has it
 
     struct Row {
         int        id{-1};
@@ -143,6 +165,7 @@ private:
         QWidget*   indent{nullptr};   // stands in for an absent grip
         QString    label;
         QString    note;
+        QString    hint;
     };
     QVector<Row> m_stages;
     QVector<int> m_laidOut;

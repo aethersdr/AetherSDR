@@ -44,12 +44,10 @@ int main(int argc, char** argv)
     {
         SliceModel s(1);
         QSignalSpy requests(&s, &SliceModel::receiveSquelchRequested);
-        QSignalSpy rawCommands(&s, &SliceModel::commandReady);
         s.setManualSquelch(true, 45);
         EXPECT_EQ(s.squelchLevel(), 45);
         EXPECT_EQ(s.manualSquelchLevel(), 45);
         EXPECT_EQ(requests.size(), 1);
-        EXPECT_EQ(rawCommands.size(), 0);
         if (!requests.isEmpty()) {
             const SliceSquelchRequest request = qvariant_cast<SliceSquelchRequest>(requests.at(0).at(0));
             EXPECT_EQ(request.enabled, true);

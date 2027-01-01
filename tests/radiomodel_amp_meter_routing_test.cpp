@@ -2,6 +2,7 @@
 // AMP meters are the ones whose source index is that handle (FlexLib
 // Radio.FindMetersByAmplifier) and a second amplifier's meters stay off it.
 
+#include "FlexStatusTestSupport.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
 
@@ -44,7 +45,7 @@ int main(int argc, char** argv)
     meters.defineMeter(ampIdMeter(15, kPgxlHandle));
     meters.defineMeter(ampIdMeter(22, kOtherAmpHandle));   // defined last
 
-    model.handleStatusForTest(QStringLiteral("amplifier 0x16C58EE4"),
+    FlexStatusTestPeer::status(model, QStringLiteral("amplifier 0x16C58EE4"),
                               {{"model", "PowerGeniusXL"}, {"ip", "192.168.1.50"},
                                {"state", "IDLE"}});
     check(model.amplifier().handle() == QStringLiteral("0x16C58EE4"),
@@ -76,15 +77,15 @@ int main(int argc, char** argv)
         m.defineMeter(fwd(31, 0x2B000001));
         const qint16 fortyDbm = qint16(40 * 128);
 
-        tgxl.handleLineForTest(QStringLiteral("S00000000|atu 0x12345678 status=TUNE_SUCCESSFUL atu_enabled=1"));
+        FlexStatusTestPeer::line(tgxl, QStringLiteral("S00000000|atu 0x12345678 status=TUNE_SUCCESSFUL atu_enabled=1"));
         m.updateValues({30}, {fortyDbm});
         check(m.tgxlFwdPower() == 0.0f, "an atu status leaves the TGXL meter handle alone");
 
-        tgxl.handleLineForTest(QStringLiteral("S00000000|amplifier 0x2B000001 model=TunerGeniusXL operate=1"));
+        FlexStatusTestPeer::line(tgxl, QStringLiteral("S00000000|amplifier 0x2B000001 model=TunerGeniusXL operate=1"));
         m.updateValues({31}, {fortyDbm});
         check(m.tgxlFwdPower() > 0.0f, "a TunerGeniusXL status gives the TGXL meters its handle");
 
-        tgxl.handleLineForTest(QStringLiteral("S00000000|amplifier 0x2B000001 operate=0"));
+        FlexStatusTestPeer::line(tgxl, QStringLiteral("S00000000|amplifier 0x2B000001 operate=0"));
         check(tgxl.tunerModel().handle() == QStringLiteral("0x2B000001") && !tgxl.tunerModel().isOperate(),
               "a later status without model= still reaches the tuner");
     }

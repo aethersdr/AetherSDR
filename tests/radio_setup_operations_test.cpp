@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
@@ -417,7 +418,7 @@ private slots:
         RadioModel radio;
         RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
         RadioSetupControlTestAccess::band(radio, 9);
-        radio.handleStatusForTest(QStringLiteral("transmit band 9"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit band 9"),
             {{QStringLiteral("hwalc_enabled"), QStringLiteral("1")}});
         TxBandDialog dialog(&radio);
         dialog.show();
@@ -454,15 +455,15 @@ private slots:
         // place until the radio echoes it; the radio's own later report moves
         // the box without writing it back.
         backend->commands.clear();
-        radio.handleStatusForTest(QStringLiteral("transmit band 9"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit band 9"),
             {{QStringLiteral("rfpower"), QStringLiteral("37")}});
         QCoreApplication::processEvents();
         QVERIFY(toggles[0]->isChecked());
-        radio.handleStatusForTest(QStringLiteral("transmit band 9"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit band 9"),
             {{QStringLiteral("inhibit"), QStringLiteral("1")}});
         QCoreApplication::processEvents();
         QVERIFY(toggles[0]->isChecked());
-        radio.handleStatusForTest(QStringLiteral("transmit band 9"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit band 9"),
             {{QStringLiteral("inhibit"), QStringLiteral("0")}});
         QCoreApplication::processEvents();
         QVERIFY(!toggles[0]->isChecked());

@@ -22,7 +22,7 @@ public:
 
     // Feed the latest input peak (dBFS).  Peak-follower smoothing is
     // applied internally so the bar doesn't flicker on silent frames.
-    void setInputPeakDb(float db);
+    virtual void setInputPeakDb(float db);
 
 signals:
     void thresholdChanged(float db);
@@ -36,15 +36,12 @@ protected:
     void wheelEvent(QWheelEvent* ev) override;
     bool eventFilter(QObject* obj, QEvent* ev) override;
 
-private:
-    void refreshValueLabel();
-    void commitValueEdit();
-    void setThresholdFromY(int y);
-
-    QLineEdit* m_valueEdit{nullptr};
-    float   m_thresholdDb{-18.0f};
+    // The strip the mouse maps to, set by paintEvent().
+    int m_stripTop{0};
+    int m_stripH{0};
     float   m_smoothedPeakDb{-120.0f};
-    bool    m_dragging{false};
+    void smoothInputPeak(float db);
+
 
     static constexpr float kMeterMinDb = -60.0f;
     static constexpr float kMeterMaxDb =   0.0f;
@@ -60,8 +57,14 @@ private:
     static constexpr int kStripTopPad    = 4;
     static constexpr int kStripBottomPad = 4;
 
-    int m_stripTop{0};
-    int m_stripH{0};
+private:
+    void refreshValueLabel();
+    void commitValueEdit();
+    void setThresholdFromY(int y);
+
+    QLineEdit* m_valueEdit{nullptr};
+    float   m_thresholdDb{-18.0f};
+    bool    m_dragging{false};
 };
 
 } // namespace AetherSDR

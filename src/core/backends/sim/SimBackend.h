@@ -40,6 +40,19 @@ public:
     void disconnectRadio(const RadioDisconnectRequest& request) override;
     std::optional<ConnectionSession> connectionSession() const override;
     bool hasCommandPlane() const override { return true; }
+    ReceiverTopology receiverTopology() const override
+    {
+        ReceiverTopology topology;
+        // Display identities are published, but normalized slice deltas
+        // can still initialize or reclaim the single receiver.
+        topology.panIds = ReceiverTopology::PanIds::Published;
+        return topology;
+    }
+    int publishedPanFrameIndex(const QString& id) const override
+    {
+        const int index = wirePanIndexOf(id);
+        return index >= 0 && id == wirePanIdFor(index) && m_session.pans.value(index) ? index : -1;
+    }
     ReceiveTransportResult startReceiveTransport(bool rebind = false) override;
     bool isConnected() const override;
     void setSliceFrequency(int sliceId, double hz) override;

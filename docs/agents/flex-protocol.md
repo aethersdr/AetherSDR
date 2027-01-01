@@ -53,15 +53,11 @@ audio payload, meter data — see `docs/architecture/vita49-format.md`.
 
 ## GUI↔Radio Sync (No Feedback Loops)
 
-> **The `commandReady` plane is FROZEN and is being removed** (#5262 M4).
-> It is described here because most of the tree still uses it, not as the
-> pattern for new work: the wire text is Flex-only and silently dropped on
-> HL2/Icom/ANAN/RTL. A new control emits a **typed intent** through
-> `IRadioBackend` instead (see [backends.md](backends.md), command-plane
-> freeze).
+Model setters issue typed requests through `RadioModel` and `IRadioBackend`.
+The Flex backend encodes the commands. Do not add raw model command signals
+or branch on a radio family to select a control (#5262 M4).
+Backend observations update models without issuing a second request.
 
-- Model setters emit `commandReady(cmd)` → `RadioModel` sends to radio
-- Radio status pushes update models via `applyStatus(kvs)`
 - Use `m_updatingFromModel` guard or `QSignalBlocker` to prevent echo loops
 
 **First M4 receive group (#5904).** Frequency, mode, filter and AGC now use

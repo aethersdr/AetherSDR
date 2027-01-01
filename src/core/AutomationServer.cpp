@@ -285,6 +285,17 @@ public:
     }
 };
 
+// The value of a knob, fader or gain handle of our own: a control the keyboard
+// reaches. A gauge has a value too, but is not one.
+QAccessibleValueInterface* ownValueControl(const QWidget* w)
+{
+    if (w->focusPolicy() == Qt::NoFocus) {
+        return nullptr;
+    }
+    QAccessibleInterface* a = QAccessible::queryAccessibleInterface(const_cast<QWidget*>(w));
+    return a ? a->valueInterface() : nullptr;
+}
+
 QString widgetValue(const QWidget* w, bool* truncated = nullptr)
 {
     if (auto* s = qobject_cast<const QAbstractSlider*>(w))
@@ -333,6 +344,10 @@ QString widgetValue(const QWidget* w, bool* truncated = nullptr)
         return QString::number(pb->value());
     if (auto* lb = qobject_cast<const QLabel*>(w))
         return lb->text();
+    // The number a screen reader is told.
+    if (QAccessibleValueInterface* v = ownValueControl(w)) {
+        return QString::number(v->currentValue().toDouble());
+    }
     return QString();  // null -> omitted from snapshot
 }
 
@@ -4991,6 +5006,11 @@ QJsonObject AutomationServer::doInvoke(const QString& target, const QString& act
             bool okD = false; const double d = effValue.toDouble(&okD);
             if (!okD) return err(QStringLiteral("setValue needs a number"));
             ds->setValue(d); done = true;
+        } else if (QAccessibleValueInterface* v = ownValueControl(w)) {
+            // What a screen reader sets.
+            bool okD = false; const double d = effValue.toDouble(&okD);
+            if (!okD) return err(QStringLiteral("setValue needs a number"));
+            v->setCurrentValue(d); done = true;
         }
     } else if (action == QLatin1String("wheel")) {
         bool okNum = false;

@@ -1476,9 +1476,9 @@ void testStop()
 
 int main(int argc, char** argv)
 {
+    // Preserve completed checks in the log even if a later check crashes.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     QCoreApplication app(argc, argv);
-    // Line by line, so the checks before a crash are still in the log.
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
     testRequests();
     testCookie();

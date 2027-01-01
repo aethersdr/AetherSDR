@@ -160,18 +160,18 @@ client, a band button or a profile load can move the slice in that window. The
 same staleness argument applies to the speech chain, which is additionally why
 a station that is merely *armed* keeps its own audio processing and VOX intact.
 
-TCP COMMAND PIPELINE (bidirectional):
-  GUI widget ──→ SliceModel.setXxx() ──→ emit commandReady("slice ...")  [MAIN]
-                 TransmitModel          ──→ emit commandReady("xmit ...")
-                 TunerModel             ──→ emit commandReady("tgxl ...")
-                 EqualizerModel         ──→ emit commandReady("eq ...")
-                 TnfModel               ──→ emit commandReady("tnf ...")
-                        │
-                        ▼
-                 RadioModel.sendCmd(cmd)                                  [MAIN]
-                   │ stores callback in m_pendingCallbacks
-                   │ allocates sequence number
-                   ▼ [QMetaObject::invokeMethod → queued to CONN thread]
+FLEX COMMAND PIPELINE
+  GUI widget ──→ model setter ──→ typed request                      [MAIN]
+                                       │
+                                       ▼
+                         RadioModel checks session and authority
+                                       │
+                                       ▼
+                         IRadioBackend → FlexBackend encodes
+                                       │
+                         Flex session selects LAN or SmartLink
+                   ┌───────────────────┘
+                   ▼
               ┌─────────────────┐
               │ RadioConnection  │  ◄── CONNECTION THREAD
               │ writeCommand()   │      heap-allocated, moveToThread
@@ -191,20 +191,20 @@ TCP COMMAND PIPELINE (bidirectional):
               │
               ▼ CONNECTION THREAD
         RadioConnection.processLine()
-              │ emits statusReceived, commandResponse
-              ▼ [auto-queued signal to MAIN]
-        RadioModel.onStatusReceived()                                    [MAIN]
+              │ emits lineReceived(line, epoch)
+              ▼ [one queued hop to MAIN]
+        FlexStatusIngress → FlexBackend → typed model receivers           [MAIN]
               │
-              ├─→ SliceModel.applyStatus()      ──→ GUI signals
-              ├─→ PanadapterModel.applyStatus()  ──→ SpectrumWidget
-              ├─→ TransmitModel.applyStatus()    ──→ TxApplet
-              ├─→ TunerModel.applyStatus()       ──→ TunerApplet
-              ├─→ EqualizerModel.applyStatus()   ──→ EqApplet
-              ├─→ MeterModel.registerMeter()     ──→ meter definitions
-              └─→ Multi-Flex client tracking     ──→ TitleBar badge
+              ├─→ SliceModel.applyChanges()            ──→ GUI signals
+              ├─→ PanadapterModel.applyDisplayValues() ──→ SpectrumWidget
+              ├─→ TransmitModel.applyChanges()         ──→ TxApplet
+              ├─→ TunerModel.applyChanges()            ──→ TunerApplet
+              ├─→ EqualizerModel.applyEqStatus()       ──→ EqApplet
+              ├─→ MeterModel.defineMeter()             ──→ meter definitions
+              └─→ Multi-Flex client tracking           ──→ TitleBar badge
 
-        RadioModel.onCommandResponse()                                   [MAIN]
-              │ looks up callback by sequence number
+        RadioConnection.commandResponse → FlexCommandSession              [MAIN]
+              │ matches the session and sequence number
               └─→ invokes callback on main thread (safe model access)
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD
@@ -275,7 +275,8 @@ model event loop. This split isolates Flex DAX audio and established TX chrono;
 it does not claim that every radio/control path survives a stalled GUI.
 
 **Cross-thread signals (auto-queued):**
-- Connection → Main: statusReceived, messageReceived, commandResponse, pingRttMeasured
+- Connection → Main: `lineReceived(line, epoch)` to `FlexStatusIngress`,
+  `commandResponse` to `FlexCommandSession`, `pingRttMeasured` to `FlexLanSession`
 - Main → Connection: writeCommand (via QMetaObject::invokeMethod), connectToRadio, disconnectFromRadio
 - Network → Main: spectrumReady, waterfallRowReady, meterDataReady, daxAudioReady
 - Network → Audio: audioDataReady
@@ -345,6 +346,9 @@ dirty delivery reduced its paint throughput in profiling. Window pacing can
 still be enabled explicitly through the bridge for comparisons. VFO meter
 updates skip unchanged integer bar widths on both backends, without changing
 the numeric readout or smoother's state. No repaint timer runs while idle.
+While any window is minimized or not exposed, its update request is held and
+delivered once when it is back: presenting to a hidden window can block the GUI
+thread on Linux (#7286). Radio, audio and waterfall data continue meanwhile.
 
 **Key QRhi lesson:** `fract()` must be in the fragment shader, not vertex
 shader. Per-vertex `fract()` when UV spans 0→1 produces identical values

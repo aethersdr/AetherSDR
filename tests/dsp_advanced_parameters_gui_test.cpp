@@ -1,5 +1,5 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
 // Production widgets, bridge dispatcher and Flex command sink; no firmware peer.
 #include "TestSettingsProfile.h"
 #include "core/AutomationServer.h"
@@ -69,7 +69,7 @@ public:
     static void reclaim(RadioModel& radio)
     {
         radio.stageSessionModelsForReconnect();
-        radio.beginStatusSession();
+        FlexStatusTestPeer::beginSession(radio);
         startCommands(radio);
         identity(radio, "FLEX-8600", "4.3.16.42034");
         own(radio, true);

@@ -31,7 +31,7 @@ const QStringList& decayItems()
 const QStringList& faceThemeItems()
 {
     static const QStringList items{
-        kAetherTheme, kClassicTheme, kUplightTheme, kDarkTheme};
+        kAetherTheme, kClassicTheme, kUplightTheme, kDarkTheme, kCanonLightTheme};
     return items;
 }
 

@@ -53,6 +53,7 @@
 #include "TxBandDialog.h"
 #include "TxApplet.h"
 #include "UlanziDialMapperDialog.h"
+#include "VfoFlagGlass.h"
 #include "VfoWidget.h"
 #include "WaveformsDialog.h"
 #include "WhatsNewDialog.h"
@@ -1337,7 +1338,7 @@ void MainWindow::buildMenuBar()
     auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
     vfoFontGroup->setExclusive(true);
     connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
-        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        const int size = static_cast<int>(VfoWidget::defaultFrequencySize());
         for (auto* action : vfoFontGroup->actions()) {
             action->setChecked(action->data().toInt() == size);
         }
@@ -1351,7 +1352,7 @@ void MainWindow::buildMenuBar()
         action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
         action->setCheckable(true);
         action->setData(static_cast<int>(option.second));
-        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        action->setChecked(option.second == VfoWidget::defaultFrequencySize());
         vfoFontGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, size = option.second] {
             VfoDisplayDefaults::setFrequencySize(size);
@@ -1360,6 +1361,47 @@ void MainWindow::buildMenuBar()
             }
         });
     }
+
+    auto* vfoStyleMenu = viewMenu->addMenu("VFO Flag Style");
+    auto* vfoStyleGroup = new QActionGroup(vfoStyleMenu);
+    vfoStyleGroup->setExclusive(true);
+    connect(vfoStyleMenu, &QMenu::aboutToShow, this, [vfoStyleGroup] {
+        const int current = static_cast<int>(VfoDisplayDefaults::flagStyle());
+        for (auto* action : vfoStyleGroup->actions()) {
+            action->setChecked(action->data().toInt() == current);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FlagStyle>{
+                 "Chrome Prism", VfoDisplayDefaults::FlagStyle::ChromePrism},
+             {"Clear Obsidian", VfoDisplayDefaults::FlagStyle::ClearObsidian},
+             {"Frosted Obsidian", VfoDisplayDefaults::FlagStyle::FrostedObsidian},
+             {"Anchored Edge Glass", VfoDisplayDefaults::FlagStyle::AnchoredEdgeGlass},
+             {"Adaptive Frost", VfoDisplayDefaults::FlagStyle::AdaptiveFrost}}) {
+        auto* action = vfoStyleMenu->addAction(option.first);
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::flagStyle());
+        vfoStyleGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, style = option.second] {
+            VfoDisplayDefaults::setFlagStyle(style);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFlagStyle(style);
+            }
+        });
+    }
+
+    // The styles are ways to draw the glass flag, which only some themes have.
+    const auto syncVfoStyleMenu = [vfoStyleMenu] {
+        const bool glass = vfoglass::isEnabled(nullptr);
+        vfoStyleMenu->menuAction()->setEnabled(glass);
+        const QString reason = glass ? QString() : tr("Requires the AetherSDR 2027 theme.");
+        vfoStyleMenu->menuAction()->setToolTip(reason);
+        vfoStyleMenu->menuAction()->setStatusTip(reason);
+    };
+    vfoStyleMenu->menuAction()->setObjectName(QStringLiteral("vfoFlagStyleMenu"));
+    syncVfoStyleMenu();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, vfoStyleMenu, syncVfoStyleMenu);
 
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);

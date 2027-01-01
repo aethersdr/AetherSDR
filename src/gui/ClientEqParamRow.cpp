@@ -1,4 +1,5 @@
 #include "ClientEqParamRow.h"
+#include "core/ThemeManager.h"
 #include "ClientEqCurveWidget.h"
 
 #include <QDoubleValidator>
@@ -10,6 +11,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
@@ -78,7 +80,7 @@ public:
         // Equal-stretch column — width is set by the parent row splitting
         // its canvas-width across all 8 slots so icon column i aligns
         // with the param column below it.
-        setMinimumWidth(70);
+        setMinimumWidth(row->m_colors ? 30 : 70);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         // The host panel's open `QWidget { background }` rule
@@ -89,7 +91,11 @@ public:
         setStyleSheet("background: transparent;");
 
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(4, 2, 4, 2);
+        if (row->m_colors) {
+            layout->setContentsMargins(0, 0, 0, 0);
+        } else {
+            layout->setContentsMargins(4, 2, 4, 2);
+        }
         layout->setSpacing(0);
 
         m_freqEdit = new QLineEdit;
@@ -100,6 +106,10 @@ public:
         m_qEdit->setAccessibleName(ClientEqParamRow::tr("Band %1 Q").arg(bandIdx + 1));
         for (auto* le : { m_freqEdit, m_gainEdit, m_qEdit }) {
             le->setAlignment(Qt::AlignCenter);
+            if (row->m_colors) {
+                le->setMinimumWidth(0);
+                le->setTextMargins(-2, 0, -2, 0);
+            }
             le->setFrame(false);
             le->installEventFilter(this);
         }
@@ -149,8 +159,13 @@ public:
             QSignalBlocker b(le);
             le->setText(text);
         };
-        safeSet(m_freqEdit, formatFreq(bp.freqHz));
-        safeSet(m_gainEdit, formatGain(bp.gainDb));
+        // Where the column is too narrow for the units, without them.
+        const bool narrow = m_row->m_narrow;
+        safeSet(m_freqEdit, narrow && bp.freqHz >= 1000.0f
+                ? QString::number(static_cast<double>(bp.freqHz) / 1000.0, 'f', 1) + QLatin1Char('k')
+                : narrow ? QString::number(qRound(bp.freqHz)) : formatFreq(bp.freqHz));
+        safeSet(m_gainEdit, narrow ? QString::asprintf("%+.1f", static_cast<double>(bp.gainDb))
+                                   : formatGain(bp.gainDb));
         safeSet(m_qEdit,    formatQ(bp.q));
         m_bandEnabled = bp.enabled;
         // HP/LP slope bands have no gain — fade the gain edit and make
@@ -224,7 +239,9 @@ protected:
         if (!m_selected) return;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        QColor accent = ClientEqCurveWidget::bandColor(m_bandIdx);
+        const QColor accent = m_row->m_colors
+            ? m_row->m_colors->band[static_cast<std::size_t>(m_bandIdx)]
+            : ClientEqCurveWidget::bandColor(m_bandIdx);
         QPen pen(accent);
         pen.setWidthF(1.2);
         p.setPen(pen);
@@ -304,33 +321,54 @@ private:
             accent.setAlphaF(0.35f);
             qCol.setAlphaF(0.35f);
         }
+        // What a value looks like while it is edited, and marked.
+        const ThemeManager& theme = ThemeManager::instance();
+        QString editing = QStringLiteral("background: %1; border: 1px solid %2;")
+                              .arg(theme.color(this, QStringLiteral("color.background.0")).name(),
+                                   theme.color(this, QStringLiteral("color.accent")).name());
+        QString marking = QStringLiteral("selection-background-color: %1;")
+                              .arg(theme.color(this, QStringLiteral("color.accent.dim")).name());
+        if (const std::optional<EqRowColors>& colors = m_row->m_colors) {
+            accent = m_bandEnabled ? colors->band[static_cast<std::size_t>(m_bandIdx)]
+                                   : colors->off;
+            qCol = m_bandEnabled ? colors->ink : colors->off;
+            editing = QStringLiteral("color: %1; background: %2; border: 1px solid %3;")
+                          .arg(colors->ink.name(), colors->field.name(), colors->focus.name());
+            marking = QStringLiteral("selection-background-color: %1; selection-color: %2;")
+                          .arg(colors->focus.name(), colors->field.name());
+        }
         const QString accentName = accent.name(QColor::HexArgb);
         const QString qColName   = qCol.name(QColor::HexArgb);
         // Borderless line edits that look exactly like the previous
         // QLabels until focused; subtle dark inset + cyan border on
         // focus to indicate edit mode (matches ClientCompKnob).
-        const QString freqStyle = QString(
+        QString freqStyle = QString(
             "QLineEdit { color: %1; font-size: 10px; font-weight: bold;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            ).arg(accentName);
-        const QString gainStyle = QString(
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            ).arg(accentName, editing, marking);
+        QString gainStyle = QString(
             "QLineEdit { color: %1; font-size: 12px; font-weight: bold;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 1px 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            "QLineEdit:read-only { color: %2; }"
-            ).arg(accentName, accentName);
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            "QLineEdit:read-only { color: %1; }"
+            ).arg(accentName, editing, marking);
         const QString qStyle = QString(
             "QLineEdit { color: %1; font-size: 10px;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            ).arg(qColName);
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            ).arg(qColName, editing, marking);
+        if (m_row->m_colors) {
+            freqStyle.replace(QLatin1String("font-size: 10px"), QLatin1String("font-size: 9px"));
+            gainStyle.replace(QLatin1String("font-size: 12px"), QLatin1String("font-size: 11px"));
+            gainStyle.replace(QLatin1String("padding: 1px 0"), QLatin1String("padding: 0"));
+        }
         m_freqEdit->setStyleSheet(freqStyle);
         m_gainEdit->setStyleSheet(gainStyle);
         m_qEdit->setStyleSheet(qStyle);
@@ -376,6 +414,34 @@ void ClientEqParamRow::setEq(ClientEq* eq)
     refresh();
 }
 
+void ClientEqParamRow::setColors(const EqRowColors& colors)
+{
+    if (m_colors != colors) {
+        m_colors = colors;
+        // Under the icons, cell for cell, at any width.
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(4);
+        refresh();
+        updateNarrow();
+    }
+}
+
+void ClientEqParamRow::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateNarrow();
+}
+
+void ClientEqParamRow::updateNarrow()
+{
+    constexpr int kUnitsWidth = 43;
+    const bool narrow = m_colors && m_eq && width() < m_eq->activeBandCount() * kUnitsWidth;
+    if (m_narrow != narrow) {
+        m_narrow = narrow;
+        refreshValues();
+    }
+}
+
 void ClientEqParamRow::setSelectedBand(int idx)
 {
     if (idx == m_selectedBand) return;
@@ -417,6 +483,7 @@ void ClientEqParamRow::rebuild()
     }
 
     if (!m_eq) return;
+    updateNarrow();
 
     // Full-width row with N equal-stretch columns — no side stretches.
     // Column i occupies the same horizontal slot as IconRow icon i so

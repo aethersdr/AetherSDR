@@ -111,6 +111,9 @@ PR in `Static checks` and emits inline diff annotations; it is warning-only.
 - **Meter smoothing — use `MeterSmoother`.** Every meter / level-bar / GR
   readout drives its display value through `MeterSmoother`
   (`src/gui/MeterSmoother.h`). Don't write new envelope-follower code.
+  Exception (#8331): live pictures (`StageView`) and the transmit power bar
+  (`TxPowerBar`) follow the audio with their own motion. See "Live pictures"
+  in `docs/style/aethersdr-style-guide.md`.
 - **User-facing names match the on-screen labels.** In prose (issue comments,
   README, What's-New strings, error toasts, support requests) call a control
   by the label the user sees — e.g. the **CAT applet** (class `CatControlApplet`),

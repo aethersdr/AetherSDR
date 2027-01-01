@@ -655,8 +655,6 @@ signals:
     void recordOnChanged(bool on);
     void playOnChanged(bool on);
     void playEnabledChanged(bool enabled);
-    // Legacy no-raw-command regression probe; no setter emits this signal.
-    void commandReady(const QString& cmd);
     // Mode dispatch precedes polarity normalization so synchronous backend
     // defaults win. RadioModel routes it through IRadioBackend::setSliceMode.
     void modeChangeRequested(const QString& mode);

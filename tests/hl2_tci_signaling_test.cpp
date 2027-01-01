@@ -635,22 +635,20 @@ static void testTciTuneRequestIsConfirmed()
 }
 #endif
 
-// ── Which command plane the radio speaks ──────────────────────────────────
-static void testCommandPlanePredicate()
+static void testBackendControlCapabilities()
 {
     RadioModel model;
-    check(model.usesFlexCommandPlane(),
-          "a default (Flex) model speaks the Flex command plane");
-
     model.connectToRadio(hl2Info());
-    check(!model.usesFlexCommandPlane(),
-          "HL2 does not speak the Flex command plane");
+    const auto hl2 = model.backendCapabilities();
+    check(!hl2.radioBandStack && !hl2.radioGraphicEqControl,
+          "HL2 uses direct tuning and host graphic EQ");
     check(model.panStream() == nullptr,
           "HL2 has no PanadapterStream, hence no DAX data plane");
 
     model.connectToRadio(flexInfo());
-    check(model.usesFlexCommandPlane(),
-          "round-trip: Flex speaks the Flex command plane again");
+    const auto flex = model.backendCapabilities();
+    check(flex.radioBandStack && flex.radioGraphicEqControl && flex.speechProcessorControl,
+          "switching to Flex restores band-stack, graphic EQ and processor support");
 }
 
 #ifdef HAVE_WEBSOCKETS
@@ -1101,7 +1099,7 @@ int main(int argc, char** argv)
     AetherSDR::testMoxPathPublishesTheSameEdge();
     AetherSDR::testTunePathPublishesTheSameEdge();
     AetherSDR::testFlexEdgeStaysInterlockOwned();
-    AetherSDR::testCommandPlanePredicate();
+    AetherSDR::testBackendControlCapabilities();
 #ifdef HAVE_WEBSOCKETS
     AetherSDR::testTciSeesHostModulation();
     AetherSDR::testSeamBackendCannotWedgeOnVfoB();

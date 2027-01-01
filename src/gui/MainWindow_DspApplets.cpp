@@ -9,6 +9,9 @@
 #include "AetherDspWidget.h"
 #include "AppletPanel.h"
 #include "AetherialAudioStrip.h"
+#include "TxLinearityPanel.h"
+#include "models/OnAirMonitor.h"
+#include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
 #include "ClientEqApplet.h"
@@ -18,6 +21,8 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "ClientRxDspApplet.h"
 #include "ClientTubeApplet.h"
 #include "ClientTubeEditor.h"
@@ -37,12 +42,17 @@
 #include "core/AetherDspModePolicy.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
+#include "core/ClientMultiband.h"
+#include "core/ClientPudu.h"
+#include "core/ClientReverb.h"
+#include "core/ClientTube.h"
 #include "core/HostVoiceChainPolicy.h"
-#include "core/TxProcessingOwnerView.h"
 #include "core/LogManager.h"
 #include "core/OsInputVolume.h"
+#include "core/TxProcessingOwnerView.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/VoiceKeyer.h"
@@ -53,6 +63,7 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QStatusBar>
 #include <QTimer>
 
@@ -164,8 +175,12 @@ void MainWindow::updateTxAudioPathNotice()
         }
     }
 
+    // A blocked microphone path comes first: nothing is recorded without it.
+    if (detail.isEmpty() && !m_onAirNotice.isEmpty()) {
+        detail = compact = m_onAirNotice;
+    }
     if (m_aetherialStrip) {
-        m_aetherialStrip->setAudioPathNotice(detail, warning);
+        m_aetherialStrip->setAudioPathNotice(detail, warning || detail == m_onAirNotice);
     }
     if (m_appletPanel && m_appletPanel->clientChainApplet()) {
         m_appletPanel->clientChainApplet()->setTxAudioPathNotice(compact, warning);
@@ -207,6 +222,169 @@ void MainWindow::refreshTxMicReadyIndicators()
         m_aetherialStrip->setMicInputReady(ready);
         m_aetherialStrip->setTxActive(txActive);
     }
+}
+
+// Runs whenever a view may have appeared; each call wires what is new.
+void MainWindow::wireTxLinearity()
+{
+    if (!m_txLinearity) {
+        m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
+        m_txLinearity->setBandPlan(m_bandPlanMgr);
+        wireTxLinearityPower();
+        // What a run was recorded with, in the order of the chain's defaults.
+        m_txLinearity->setChainProvider([this] {
+            QStringList on;
+            if (!m_audio) {
+                return on;
+            }
+            const auto add = [&on](auto* stage, const QString& name) {
+                if (stage && stage->isEnabled()) { on << name; }
+            };
+            add(m_audio->clientTubeTx(), tr("Tube"));
+            add(m_audio->clientEqTx(), tr("EQ"));
+            add(m_audio->clientMultibandTx(), tr("Multiband"));
+            add(m_audio->clientCfcTx(), tr("CFC"));
+            add(m_audio->clientCompTx(), tr("Compressor"));
+            add(m_audio->clientPuduTx(), tr("Exciter"));
+            add(m_audio->clientReverbTx(), tr("Reverb"));
+            if (m_audio->clientClarityTxRuns()) {
+                on << tr("AetherVoice %1 %").arg(m_audio->clientClarityTxPercent());
+            }
+            return on;
+        });
+        m_onAirMonitor = std::make_unique<OnAirMonitor>(*m_finalMonitor, *m_txLinearity);
+        connect(m_onAirMonitor.get(), &OnAirMonitor::changed, this, &MainWindow::refreshMonitorButtons);
+        if (m_appletPanel && m_appletPanel->clientChainApplet()) {
+            auto* chain = m_appletPanel->clientChainApplet();
+            connect(chain, &ClientChainApplet::monitorRecordClicked,
+                    m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
+            connect(chain, &ClientChainApplet::monitorPlayClicked,
+                    m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        }
+        refreshMonitorButtons();
+    }
+    if (m_appletPanel) {
+        m_appletPanel->txLinearityApplet()->setModel(m_txLinearity.get());
+    }
+    if (m_aetherialStrip && !m_aetherialStrip->findChild<TxLinearityPanel*>()) {
+        auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
+        page->setModel(m_txLinearity.get());
+        m_aetherialStrip->setLinearityPage(page);
+    }
+}
+
+// REC, PLAY and ON AIR show what is so, in both windows.
+void MainWindow::refreshMonitorButtons()
+{
+    using State = OnAirMonitor::State;
+    const State state = m_onAirMonitor->state();
+    const bool waiting = state == State::Preparing || state == State::Waiting;
+    const auto show = [&](auto* view) {
+        view->setMonitorRecording(m_finalMonitor->isRecording());
+        view->setMonitorPlaying(m_finalMonitor->isPlaying());
+        view->setMonitorHasRecording(m_finalMonitor->hasRecording());
+    };
+    if (m_appletPanel && m_appletPanel->clientChainApplet()) {
+        show(m_appletPanel->clientChainApplet());
+        m_appletPanel->clientChainApplet()->setMonitorWaiting(waiting);
+    }
+    if (m_aetherialStrip) {
+        show(m_aetherialStrip);
+        m_aetherialStrip->setMonitorOnAir(m_onAirMonitor->available(), m_onAirMonitor->onAir(),
+                                          waiting, state == State::Waiting,
+                                          m_onAirMonitor->input());
+    }
+    if (std::exchange(m_onAirNotice, m_onAirMonitor->notice()) != m_onAirMonitor->notice()) {
+        updateTxAudioPathNotice();
+    }
+}
+
+// The meters and amplifiers this app talks to itself. The radio, and the Genius
+// devices, are the model's own.
+//
+// A device is listed by what it sends, not by its link: a serial port opens
+// with nothing on it.
+void MainWindow::wireTxLinearityPower()
+{
+    using Kind = TxLinearityModel::PowerKind;
+    TxLinearityModel* model = m_txLinearity.get();
+    const auto dropWith = [model](auto* link, auto gone, const QString& id) {
+        connect(link, gone, model, [=] { model->removePowerDevice(id); });
+    };
+    const auto dropWhenSilent = [model](auto* link, auto answers, const QString& id) {
+        connect(link, answers, model, [=](bool on) {
+            if (!on) { model->removePowerDevice(id); }
+        });
+    };
+    const QString lp100 = QStringLiteral("lp100a");
+    connect(&m_lpMeterConn, &LpMeterConnection::readingUpdated, model, [=, this](const LpMeter::Reading& r) {
+        model->setPowerDevice({lp100, QStringLiteral("LP-100A"), Kind::Wattmeter});
+        model->reportPower(lp100, r.powerW, m_lpMeterConn.gaugeCeilingW());
+    });
+    dropWith(&m_lpMeterConn, &LpMeterConnection::disconnected, lp100);
+    dropWhenSilent(&m_lpMeterConn, &LpMeterConnection::dataFlowingChanged, lp100);
+    const QString lp500 = QStringLiteral("lp500");
+    connect(&m_lp500Conn, &Lp500Connection::readingUpdated, model, [=, this](const Lp500::Reading& r) {
+        // "LP-500" or "LP-700", as the meter calls itself.
+        const QString product = m_lp500Conn.description().section(QStringLiteral(" \u00b7 "), 0, 0);
+        model->setPowerDevice({lp500, product.isEmpty() ? QStringLiteral("LP-500") : product, Kind::Wattmeter});
+        model->reportPower(lp500, r.avgW, r.fullScaleW, r.peakW);
+    });
+    dropWith(&m_lp500Conn, &Lp500Connection::disconnected, lp500);
+    dropWhenSilent(&m_lp500Conn, &Lp500Connection::dataFlowingChanged, lp500);
+
+    const QString acom = QStringLiteral("acom");
+    connect(&m_acomConn, &AcomConnection::telemetryUpdated, model, [=](const Acom::Telemetry& t) {
+        model->setPowerDevice({acom, QStringLiteral("ACOM"), Kind::Amplifier});
+        model->reportPower(acom, t.forwardPowerW);
+    });
+    dropWith(&m_acomConn, &AcomConnection::disconnected, acom);
+    const QString spe = QStringLiteral("spe");
+    connect(&m_speConn, &SpeConnection::statusUpdated, model, [=](const Spe::Status& s) {
+        // modelSpec() answers for an id it doesn't know as well.
+        const QString type = Spe::modelIds().contains(s.id) ? Spe::modelSpec(s.id).displayName : QString();
+        model->setPowerDevice({spe, QStringLiteral("SPE %1").arg(type).trimmed(), Kind::Amplifier});
+        model->reportPower(spe, s.outputPowerW);
+    });
+    dropWith(&m_speConn, &SpeConnection::disconnected, spe);
+    dropWhenSilent(&m_speConn, &SpeConnection::respondingChanged, spe);
+    const QString vkamp = QStringLiteral("vkamp");
+    const auto vkampSeen = [=] { model->setPowerDevice({vkamp, QStringLiteral("VK3AMP"), Kind::Amplifier}); };
+    connect(&m_vkampConn, &VkampConnection::statusUpdated, model, vkampSeen);
+    connect(&m_vkampConn, &VkampConnection::telemetryUpdated, model, [=](const Vkamp::Telemetry& t) {
+        vkampSeen();
+        model->reportPower(vkamp, t.outputWatts());
+    });
+    dropWith(&m_vkampConn, &VkampConnection::disconnected, vkamp);
+    const QString kpa1500 = QStringLiteral("kpa1500");
+    connect(&m_kpa1500Conn, &Kpa1500Connection::statusUpdated, model, [=, this](const Kpa1500::Status& s) {
+        if (!m_kpa1500Conn.isConnected()) { return; }   // it also reports its reset
+        model->setPowerDevice({kpa1500, QStringLiteral("KPA1500"), Kind::Amplifier});
+        if (s.forwardWatts) { model->reportPower(kpa1500, *s.forwardWatts, 1500.0); }
+    });
+    dropWith(&m_kpa1500Conn, &Kpa1500Connection::disconnected, kpa1500);
+    const QString kpa500 = QStringLiteral("kpa500");
+    connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, model, [=, this](const Kpa500::Status& s) {
+        if (!m_kpa500Conn.isDetected() || !m_kpa500Conn.isResponding()) { return; }
+        model->setPowerDevice({kpa500, QStringLiteral("KPA500"), Kind::Amplifier});
+        if (s.forwardPowerW) { model->reportPower(kpa500, *s.forwardPowerW, 500.0); }
+    });
+    dropWith(&m_kpa500Conn, &Kpa500Connection::disconnected, kpa500);
+    dropWhenSilent(&m_kpa500Conn, &Kpa500Connection::respondingChanged, kpa500);
+    const QString rfkit = QStringLiteral("rfkit");
+    connect(&m_rfkitConn, &RfkitConnection::statusUpdated, model, [=, this](const Rfkit::Status& s) {
+        if (!m_rfkitConn.isConnected()) { return; }
+        model->setPowerDevice({rfkit, QStringLiteral("RF-KIT"), Kind::Amplifier});
+        if (s.power) { model->reportPower(rfkit, s.power->forward.value); }
+    });
+    dropWith(&m_rfkitConn, &RfkitConnection::disconnected, rfkit);
+    const QString kxpa100 = QStringLiteral("kxpa100");
+    connect(&m_kxpa100Model, &Kxpa100Model::statusUpdated, model, [=, this](const Kxpa100::Status& s) {
+        if (!m_kxpa100Model.isDetected()) { return; }
+        model->setPowerDevice({kxpa100, QStringLiteral("KXPA100"), Kind::Amplifier});
+        if (s.forwardWatts) { model->reportPower(kxpa100, *s.forwardWatts, 100.0); }
+    });
+    dropWhenSilent(&m_kxpa100Model, &Kxpa100Model::detectedChanged, kxpa100);
 }
 
 // Advisory only: the key has already been accepted and is left alone.
@@ -806,6 +984,8 @@ void MainWindow::wireDspApplets()
             m_clientEqEditor->setTxFilterCutoffs(lo, hi);
         if (m_aetherialStrip)
             m_aetherialStrip->setTxFilterCutoffs(lo, hi);
+        if (m_audio)
+            m_audio->setTxAudioPassband(lo, hi);  // audio Hz on every radio
     };
     {
         const auto& tx = m_radioModel.transmitModel();
@@ -860,6 +1040,8 @@ void MainWindow::wireDspApplets()
 
     // ── Client Reverb applet: TX reverb (Freeverb) ─
     m_appletPanel->clientReverbApplet()->setAudioEngine(m_audio);
+    m_appletPanel->clientCfcApplet()->setAudioEngine(m_audio);
+    m_appletPanel->clientMultibandApplet()->setAudioEngine(m_audio);
 
     // ── RX-side AetherDSP applet — same controls as the Settings menu
     // dialog, embedded as a docked tile in PooDoo Audio (RX).  Parameter
@@ -935,8 +1117,8 @@ void MainWindow::wireDspApplets()
     });
 
     // ── PUDU monitor wiring ─────────────────────────────────────
+    // REC and PLAY go through OnAirMonitor; see wireTxLinearity().
     auto* chainApplet = m_appletPanel->clientChainApplet();
-    chainApplet->setMonitorHasRecording(m_finalMonitor->hasRecording());
 
     // Easter-egg nub on the chain applet → toggle the Aetherial Audio
     // Channel Strip.  Stubbed in step 1 of the strip plan (#2301);
@@ -944,69 +1126,6 @@ void MainWindow::wireDspApplets()
     connect(chainApplet, &ClientChainApplet::aetherialStripToggleRequested,
             this, &MainWindow::toggleAetherialStrip);
 
-    // User-click → start/stop based on current monitor state.  The
-    // monitor's own signals drive the button visuals back.
-    connect(chainApplet, &ClientChainApplet::monitorRecordClicked,
-            this, [this]() {
-        if (m_finalMonitor->isRecording()) {
-            m_finalMonitor->stopRecording();
-        } else {
-            // Don't record while playing — button shouldn't be
-            // enabled in that state, but guard anyway.
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            m_finalMonitor->startRecording();
-        }
-    });
-    connect(chainApplet, &ClientChainApplet::monitorPlayClicked,
-            this, [this]() {
-        if (m_finalMonitor->isPlaying()) {
-            m_finalMonitor->stopPlayback();
-        } else {
-            m_finalMonitor->startPlayback();
-        }
-    });
-
-    // Monitor state → UI updates.  RX audio gating is handled
-    // separately via the muteRxRequested wiring above.  State is
-    // forwarded both to the docked ClientChainApplet AND to the
-    // AetherialAudioStrip's mirrored buttons (when the strip exists).
-    connect(m_finalMonitor, &ClientPuduMonitor::recordingStarted,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorRecording(true);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorRecording(true);
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::recordingStopped,
-            this, [this](int /*durationMs*/) {
-        if (m_appletPanel && m_appletPanel->clientChainApplet()) {
-            auto* a = m_appletPanel->clientChainApplet();
-            a->setMonitorRecording(false);
-            a->setMonitorHasRecording(true);
-        }
-        if (m_aetherialStrip) {
-            m_aetherialStrip->setMonitorRecording(false);
-            m_aetherialStrip->setMonitorHasRecording(true);
-        }
-        // Auto-start playback — the mute stays installed across the
-        // transition because the monitor only emits muteRxRequested
-        // (false) at stopPlayback().
-        m_finalMonitor->startPlayback();
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::playbackStarted,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorPlaying(true);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorPlaying(true);
-    });
-    connect(m_finalMonitor, &ClientPuduMonitor::playbackStopped,
-            this, [this]() {
-        if (m_appletPanel && m_appletPanel->clientChainApplet())
-            m_appletPanel->clientChainApplet()->setMonitorPlaying(false);
-        if (m_aetherialStrip)
-            m_aetherialStrip->setMonitorPlaying(false);
-    });
     // TX chain applet visibility is independent of bypass state — the
     // user controls show/hide via the applet header ✕ and toolbar
     // toggles, persisted via Applet_<ID>.  Bypassing a stage just
@@ -1134,14 +1253,6 @@ void MainWindow::wireDspApplets()
     });
 }
 
-// Speech processor on a host-modulating backend. PROC and NOR/DX/DX+ map to
-// `transmit set speech_processor_*`, which reach nothing without a Flex command
-// plane, so they drive the ClientComp already in AudioEngine's TX chain — the
-// same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only
-// when the operator's level differs from the one last applied
-// (procCompressorStep).
-
 bool MainWindow::hostModulatesTxAudio() const
 {
     // The same capability pair MainWindow_Session.cpp tests before opening the
@@ -1183,15 +1294,12 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
     }
     m_procAppliedLevel = step.appliedLevel;
 
-    // OPERATOR INTENT ONLY claims the shared compressor.
-    //
-    // The observe path reaches here too, from the 20 Hz mirror below reporting a
-    // STRIP-originated enable. That must not count: claiming ownership from it
-    // would arm the family-swap unwind against settings this code never made, so
-    // the operator's own strip compressor would be switched off the next time
-    // they connected a Flex. See core/HostVoiceChainPolicy.h.
-    if (operatorIntent)
-        m_hostVoiceChainOwned = true;
+    // Only an explicit PROC edit claims the shared compressor. The 20 Hz
+    // mirror also sees changes made in the strip, which must survive a
+    // switch to a radio with its own speech processor.
+    if (operatorIntent) {
+        m_hostCompressorOwned = true;
+    }
 
     // The strip's own compressor tile reads its checked state from the engine,
     // so it has to be told the object underneath it changed.
@@ -1199,68 +1307,88 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         m_appletPanel->clientCompTxApplet()->refreshEnableFromEngine();
 }
 
-// 8-band graphic EQ on a host-modulating backend: drives ClientEq (TX via
-// TxVoiceProcessor, RX via processMixedRxAudioData) since `eq TXsc/RXsc` has no
-// receiver. Bands use ClientEq slots 0..7, shared with the Aetherial strip, so
-// this writes only on an actual EQ-applet change. Q 1.4 = one octave between
-// -3 dB points, matching the 63/125/250… spacing.
 void MainWindow::applyGraphicEqToClientEq(bool transmit)
 {
-    // Flex is excluded: there the sliders reach the radio's own 8-band hardware
-    // EQ through the command plane, and mapping them onto ClientEq as well would
-    // equalize twice for one slider movement.
-    if (!m_audio || m_radioModel.usesFlexCommandPlane())
-        return;
+    if (!m_audio) { return; }
+    using Path = GraphicEqRequest::Path;
+    const auto path = transmit ? Path::Transmit : Path::Receive;
     ClientEq* eq = transmit ? m_audio->clientEqTx() : m_audio->clientEqRx();
-    if (!eq)
-        return;
+    if (!eq || !m_radioModel.applyClientGraphicEq(path, *eq)) { return; }
 
-    const auto& model = m_radioModel.equalizerModel();
-    const bool enabled = transmit ? model.txEnabled() : model.rxEnabled();
-
-    // Centres in Hz, matching EqualizerModel::Band order exactly. Kept here as
-    // numbers rather than parsed from bandKey() so a protocol-string change
-    // cannot silently retune the filters.
-    static constexpr float kCentresHz[EqualizerModel::BandCount] = {
-        63.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f
-    };
-
-    for (int i = 0; i < EqualizerModel::BandCount; ++i) {
-        const auto band = static_cast<EqualizerModel::Band>(i);
-        const int gainDb = transmit ? model.txBand(band) : model.rxBand(band);
-        ClientEq::BandParams p;
-        p.freqHz = kCentresHz[i];
-        p.gainDb = static_cast<float>(gainDb);
-        p.q = 1.4f;
-        p.type = ClientEq::FilterType::Peak;
-        // A 0 dB band still runs, and must: leaving it disabled would make the
-        // slider's return to centre a different operation from never having
-        // moved it, and the two have to sound identical.
-        p.enabled = true;
-        eq->setBand(i, p);
-    }
-    if (eq->activeBandCount() < EqualizerModel::BandCount)
-        eq->setActiveBandCount(EqualizerModel::BandCount);
-    eq->setEnabled(enabled);
-
-    // The graphic EQ now owns slots 0..7 of a shared object. Both the
-    // connect-time re-push and the family-swap unwind key off this — see
-    // core/HostVoiceChainPolicy.h for why neither may act without it.
-    //
-    // Unconditional here, unlike the compressor's operator-intent gate above:
-    // every path into this function is already operator intent. On a
-    // host-modulating backend EqualizerModel only moves when a slider does
-    // (there is no `eq` status to observe), and the one caller that is not a
-    // slider — the connect edge — is itself gated on this flag.
-    m_hostVoiceChainOwned = true;
+    auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+    binding.owned = true;
+    binding.pending = false;
 
     // The strip's own EQ tile reads its checked state from the engine.
     if (m_appletPanel) {
         auto* tile = transmit ? m_appletPanel->clientEqTxApplet()
                               : m_appletPanel->clientEqRxApplet();
-        if (tile)
-            tile->refreshEnableFromEngine();
+        if (tile) { tile->refreshEnableFromEngine(); }
     }
+}
+
+void MainWindow::saveHostGraphicEq()
+{
+    const auto caps = m_radioModel.backendCapabilities();
+    const bool connected = m_radioModel.isConnected();
+    const bool host = caps.hostModulates && caps.canTransmit;
+    using Path = GraphicEqRequest::Path;
+    const bool tx = graphicEqPersistAllowed(connected, host, m_txGraphicEq.fromRadio)
+        && !caps.ownsGraphicEq(Path::Transmit);
+    const bool rx = graphicEqPersistAllowed(connected, host, m_rxGraphicEq.fromRadio)
+        && !caps.ownsGraphicEq(Path::Receive);
+    if (!tx && !rx) { return; }
+    auto state = m_radioModel.equalizerModel().state();
+    if (!tx || !rx) {
+        // Preserve the other half of a mixed radio/client layout.
+        const bool preserveTx = !tx;
+        state.copyPath(EqualizerModel::loadPersistedState(), preserveTx);
+    }
+    EqualizerModel::savePersistedState(state);
+}
+
+void MainWindow::syncGraphicEqOwnership(const RadioCapabilities& caps)
+{
+    using Path = GraphicEqRequest::Path;
+    const bool host = caps.hostModulates && caps.canTransmit;
+    auto& model = m_radioModel.equalizerModel();
+    auto state = model.state();
+    bool reload = false;
+    bool repush = false;
+    for (bool transmit : {false, true}) {
+        auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (caps.ownsGraphicEq(transmit ? Path::Transmit : Path::Receive)) {
+            binding.fromRadio = true;
+            binding.pending = false;
+            if (binding.owned && m_audio) {
+                ClientEq* eq = transmit ? m_audio->clientEqTx() : m_audio->clientEqRx();
+                if (eq) { eq->setEnabled(false); }
+                binding.owned = false;
+                if (m_appletPanel) {
+                    auto* tile = transmit ? m_appletPanel->clientEqTxApplet()
+                                          : m_appletPanel->clientEqRxApplet();
+                    if (tile) { tile->refreshEnableFromEngine(); }
+                }
+            }
+        } else if (graphicEqReloadRequired(true, host, binding.fromRadio)) {
+            state.copyPath(EqualizerModel::loadPersistedState(), transmit);
+            binding.fromRadio = false;
+            binding.pending = state.hasLayout(transmit);
+            reload = true;
+        }
+    }
+    if (reload) {
+        QScopedValueRollback<bool> guard(m_graphicEqReloading, true);
+        model.restoreState(state);
+    }
+    for (bool transmit : {false, true}) {
+        auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (!binding.fromRadio && hostVoiceChainRepushAllowed(true, host, binding.owned || binding.pending)) {
+            applyGraphicEqToClientEq(transmit);
+            repush = true;
+        }
+    }
+    if (repush) { saveHostGraphicEq(); }
 }
 
 void MainWindow::wireHostModulatedVoiceChain()
@@ -1272,8 +1400,8 @@ void MainWindow::wireHostModulatedVoiceChain()
     {
         const EqualizerModel::State restored = EqualizerModel::loadPersistedState();
         m_radioModel.equalizerModel().restoreState(restored);
-        m_restoredGraphicEqPending = restoredGraphicEqHoldsLayout(
-            restored.anyBandNonZero(), restored.anyEnabled());
+        m_txGraphicEq.pending = restored.hasLayout(true);
+        m_rxGraphicEq.pending = restored.hasLayout(false);
     }
 
     // The graphic EQ. Bound on BOTH state signals rather than on a capability
@@ -1290,17 +1418,16 @@ void MainWindow::wireHostModulatedVoiceChain()
             applyGraphicEqToClientEq(false);
     });
 
-    // Operator -> settings, in the EqApplet object and never in the strip's
-    // ClientEq keys. Not on a Flex, whose EQ the radio keeps, nor while the
-    // model still holds a Flex's values.
-    connect(&m_radioModel.equalizerModel(), &EqualizerModel::operatorEdited,
-            this, [this] {
-        if (graphicEqPersistAllowed(m_radioModel.isConnected(),
-                                    hostModulatesTxAudio(),
-                                    m_graphicEqFromRadio)) {
-            EqualizerModel::savePersistedState(m_radioModel.equalizerModel().state());
-        }
+    // An offline edit stays pending until its state signal writes ClientEq.
+    // An idle radio can still own the path, so keep its settings separate.
+    connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested,
+            this, [this](const GraphicEqRequest& edit) {
+        if (m_radioModel.isConnected()) { return; }
+        auto& binding = edit.path == GraphicEqRequest::Path::Transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (!binding.fromRadio) { binding.pending = true; }
     });
+    connect(&m_radioModel.equalizerModel(), &EqualizerModel::operatorEdited,
+            this, &MainWindow::saveHostGraphicEq);
 
     // Operator -> DSP.
     //
@@ -1315,48 +1442,28 @@ void MainWindow::wireHostModulatedVoiceChain()
             [this] { applySpeechProcessorToClientComp(true); });
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
             this, [this] { applySpeechProcessorToClientComp(false); });
+    // PROC state for AetherTX's AetherVoice page, and a radio that comes or goes.
+    connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
+            this, &MainWindow::syncTxProcOwners);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged,
+            this, &MainWindow::syncTxProcOwners);
 
     // ── Connection edges ────────────────────────────────────────────────────
     connect(&m_radioModel, &RadioModel::connectionStateChanged,
             this, [this](bool connected) {
-        const bool hostModulates = hostModulatesTxAudio();
-
+        const auto caps = m_radioModel.backendCapabilities();
+        const bool hostModulates = caps.hostModulates && caps.canTransmit;
+        if (connected) { syncGraphicEqOwnership(caps); }
         if (connected && hostModulates) {
-            // After a Flex the model holds the radio's EQ: the saved layout comes
-            // back silently first, and licenses the re-push as at startup.
-            if (graphicEqReloadRequired(connected, hostModulates,
-                                        m_graphicEqFromRadio)) {
-                const EqualizerModel::State saved = EqualizerModel::loadPersistedState();
-                m_graphicEqReloading = true;
-                m_radioModel.equalizerModel().restoreState(saved);
-                m_graphicEqReloading = false;
-                m_restoredGraphicEqPending = restoredGraphicEqHoldsLayout(
-                    saved.anyBandNonZero(), saved.anyEnabled());
-                m_graphicEqFromRadio = false;
-            }
-            // Re-push on connect, since the capability was unknown before. Only
-            // what the operator set or what was restored
-            // (hostVoiceChainRepushAllowed; core/HostVoiceChainPolicy.h): an
-            // unconditional push would overwrite the saved strip with defaults.
-            const bool restoredEq = m_restoredGraphicEqPending;
-            m_restoredGraphicEqPending = false;
             // PROC does not persist: a restored graphic EQ alone must leave the
             // strip's compressor as the operator saved it.
             const ProcConnectStep procStep = procOnConnect(
-                connected, hostModulates, m_hostVoiceChainOwned, m_procMovedWhileAway,
+                connected, hostModulates, m_hostCompressorOwned, m_procMovedWhileAway,
                 m_radioModel.transmitModel().speechProcessorLevel(), m_procAppliedLevel);
             m_procMovedWhileAway = false;
             m_procAppliedLevel = procStep.appliedLevel;
             if (procStep.repush) {
                 applySpeechProcessorToClientComp(true);
-            }
-            if (hostVoiceChainRepushAllowed(connected, hostModulates,
-                                            m_hostVoiceChainOwned || restoredEq)) {
-                applyGraphicEqToClientEq(true);
-                applyGraphicEqToClientEq(false);
-                // Sliders moved while disconnected are saved once they apply.
-                EqualizerModel::savePersistedState(
-                    m_radioModel.equalizerModel().state());
             }
             m_hostVoiceChainTimer.start();
             return;
@@ -1369,34 +1476,12 @@ void MainWindow::wireHostModulatedVoiceChain()
             m_procMovedWhileAway = false;   // that radio takes the move
         }
 
-        // A Flex writes its own EQ into the model, so the layout restored from
-        // settings is no longer what the model holds: it must not be re-pushed.
-        if (connected && m_radioModel.usesFlexCommandPlane()) {
-            m_restoredGraphicEqPending = false;
-            m_graphicEqFromRadio = true;
-        }
-
-        // Unwind on a family swap: after host-modulated EQ/PROC on an HL2, a
-        // later Flex session's applies all return early, but ClientEq/ClientComp
-        // stay ENABLED, double-equalizing with the radio's hardware EQ. Bounded
-        // by ownership (m_hostVoiceChainOwned) so a plain Flex session never
-        // loses the operator's strip. Bypass, not clear, so settings survive.
-        // Fires once per HL2→Flex transition; a deliberate re-enable mid-Flex
-        // session is left alone.
-        if (m_audio
-            && hostVoiceChainUnwindRequired(connected, hostModulates,
-                                            m_radioModel.usesFlexCommandPlane(),
-                                            m_hostVoiceChainOwned)) {
-            if (auto* eqTx = m_audio->clientEqTx())   eqTx->setEnabled(false);
-            if (auto* eqRx = m_audio->clientEqRx())   eqRx->setEnabled(false);
-            if (auto* comp = m_audio->clientCompTx()) comp->setEnabled(false);
-            // Out of circuit and no longer ours: a second Flex connect must not
-            // disable them again after the operator has switched them back on.
-            m_hostVoiceChainOwned = false;
-            if (m_appletPanel) {
-                if (auto* t = m_appletPanel->clientEqTxApplet())   t->refreshEnableFromEngine();
-                if (auto* t = m_appletPanel->clientEqRxApplet())   t->refreshEnableFromEngine();
-                if (auto* t = m_appletPanel->clientCompTxApplet()) t->refreshEnableFromEngine();
+        if (m_audio && hostVoiceChainUnwindRequired(connected, hostModulates,
+                caps.speechProcessorControl.has_value(), m_hostCompressorOwned)) {
+            if (auto* comp = m_audio->clientCompTx()) { comp->setEnabled(false); }
+            m_hostCompressorOwned = false;
+            if (m_appletPanel && m_appletPanel->clientCompTxApplet()) {
+                m_appletPanel->clientCompTxApplet()->refreshEnableFromEngine();
             }
         }
     });
@@ -1409,31 +1494,30 @@ void MainWindow::wireHostModulatedVoiceChain()
     // connection edge above rather than running for the process lifetime.
     m_hostVoiceChainTimer.setInterval(50);
     connect(&m_hostVoiceChainTimer, &QTimer::timeout, this, [this] {
-        if (!m_audio || !hostModulatesTxAudio())
-            return;
+        if (!m_audio || !m_radioModel.isConnected()) { return; }
+        const auto caps = m_radioModel.backendCapabilities();
+        if (!caps.hostModulates || !caps.canTransmit) { return; }
 
         // Mirror the shared ClientEq enables back onto the graphic EQ, so an
         // EQ toggled in the Aetherial strip, the chain tiles or the CEQ applet
         // does not leave the EQ applet's ON button lying. Only while the
         // graphic EQ may own the ClientEq bands; the reload guard keeps the
         // silent restore from writing the bands back into ClientEq.
-        if (graphicEqMirrorAllowed(hostModulatesTxAudio(), m_hostVoiceChainOwned)) {
-            EqualizerModel& eqModel = m_radioModel.equalizerModel();
-            EqualizerModel::State mirrored = eqModel.state();
-            if (const ClientEq* eqTx = m_audio->clientEqTx())
-                mirrored.txEnabled = eqTx->isEnabled();
-            if (const ClientEq* eqRx = m_audio->clientEqRx())
-                mirrored.rxEnabled = eqRx->isEnabled();
-            if (mirrored != eqModel.state()) {
-                m_graphicEqReloading = true;
-                eqModel.restoreState(mirrored);
-                m_graphicEqReloading = false;
-                if (graphicEqPersistAllowed(m_radioModel.isConnected(),
-                                            hostModulatesTxAudio(),
-                                            m_graphicEqFromRadio)) {
-                    EqualizerModel::savePersistedState(mirrored);
-                }
-            }
+        using Path = GraphicEqRequest::Path;
+        EqualizerModel& eqModel = m_radioModel.equalizerModel();
+        auto mirrored = eqModel.state();
+        if (graphicEqMirrorAllowed(caps.hostModulates, m_txGraphicEq.owned,
+                                   caps.ownsGraphicEq(Path::Transmit))) {
+            if (const ClientEq* tx = m_audio->clientEqTx()) { mirrored.txEnabled = tx->isEnabled(); }
+        }
+        if (graphicEqMirrorAllowed(caps.hostModulates, m_rxGraphicEq.owned,
+                                   caps.ownsGraphicEq(Path::Receive))) {
+            if (const ClientEq* rx = m_audio->clientEqRx()) { mirrored.rxEnabled = rx->isEnabled(); }
+        }
+        if (mirrored != eqModel.state()) {
+            QScopedValueRollback<bool> guard(m_graphicEqReloading, true);
+            eqModel.restoreState(mirrored);
+            saveHostGraphicEq();
         }
 
         ClientComp* comp = m_audio->clientCompTx();
@@ -1444,9 +1528,16 @@ void MainWindow::wireHostModulatedVoiceChain()
         // (TxProcessingOwnerView.h). ClientComp has no change signal either.
         if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
             const ClientEq* eqTx = m_audio->clientEqTx();
-            txp->setAetherTxRunning(aetherTxRunningMask(
-                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
-                comp->driveDb(), comp->limiterEnabled()));
+            const ClientCfc* cfcTx = m_audio->clientCfcTx();
+            const AetherTxCompSwitches compSwitches{
+                comp->isEnabled(), comp->ratio(), comp->driveDb(), comp->makeupDb(),
+                comp->limiterEnabled(), comp->phaseRotatorStages()};
+            const quint8 chain = aetherTxRunningMask(
+                eqTx && eqTx->isEnabled(), compSwitches, cfcTx && cfcTx->isEnabled());
+            const bool aetherVoice = m_audio->clientClarityTxRuns();
+            m_appletPanel->phoneCwApplet()->setAetherTxCompression(
+                compSwitches.compressionRuns(), aetherVoice);
+            txp->setAetherTxRunning(static_cast<quint8>(chain | (aetherVoice ? kTxClarityMask : 0u)));
         }
 
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
@@ -1513,11 +1604,46 @@ void MainWindow::syncTxProcOwners()
                  "stage is off. Switch it on here to hand the function to AetherTX from the "
                  "next over.")
             : QString());
+        const bool cfcRadio = hl2 && owners.mic(TxVoiceFunction::Cfc) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Cfc, cfcRadio
+            ? tr("The Hermes-Lite 2 runs its own CFC (CFC on in TX proc), so this stage is "
+                 "off. Switch it on here to hand the function to AetherTX from the next over.")
+            : QString());
         m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Comp, compRadio
             ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
                  "so this stage is off. Switch it on here to hand the function to AetherTX "
                  "from the next over.")
             : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::AetherVoice, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "so this stage is off. Switch it on here to hand compression to AetherTX from "
+                 "the next over.")
+            : QString());
+
+        // Voice stages the radio runs itself come after AetherTX. On a
+        // host-modulating radio PROC is the strip's Compressor, ahead of
+        // AetherVoice, and TX proc's stages are the radio's.
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        QStringList stages;
+        QString processor;
+        if (hl2) {
+            if (eqRadio) {
+                stages << QStringLiteral("EQ");
+            }
+            if (owners.mic(TxVoiceFunction::Leveler) == TxFunctionOwner::Radio) {
+                stages << QStringLiteral("LVLR");
+            }
+            if (owners.mic(TxVoiceFunction::Cfc) == TxFunctionOwner::Radio) {
+                stages << QStringLiteral("CFC");
+            }
+        } else if (m_radioModel.isConnected() && caps.speechProcessorControl
+                   && !hostModulatesTxAudio()
+                   && m_radioModel.transmitModel().speechProcessorEnable()) {
+            processor = caps.speechProcessorControl->label;
+            stages << processor;
+        }
+        m_aetherialStrip->setRadioVoiceStages(stages.join(QStringLiteral(", ")),
+                                              hl2 ? tr("TX proc") : tr("Phone/CW"), processor);
     }
 }
 

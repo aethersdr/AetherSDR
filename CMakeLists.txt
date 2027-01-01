@@ -1327,6 +1327,18 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlAudioMixer.cpp
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
+    src/core/TxLinearitySettings.cpp # owned config object, "TxLinearity" root key
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/TwoToneEnvelope.cpp
+    src/core/txlinearity/ReferenceLimits.cpp
+    src/core/txlinearity/IqStreamCapture.cpp
+    src/core/txlinearity/LiveAnalyzer.cpp
+    src/core/txlinearity/LiveMonitor.cpp
+    src/core/txlinearity/OnAirRecorder.cpp
+    src/core/txlinearity/TxLinearityController.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
@@ -1368,6 +1380,13 @@ set(CORE_SOURCES
     src/core/ClientPudu.cpp
     src/core/ClientPuduMonitor.cpp
     src/core/ClientReverb.cpp
+    src/core/ClientClarity.cpp  # network-steered clarity stage ahead of Final Output
+    src/core/ClientClarityJson.cpp
+    src/core/dsp/ClarityEngine.cpp
+    src/core/ClientCfc.cpp  # WDSP CFC multiband compressor stage (RFC #4836)
+    src/core/ClientCfcJson.cpp
+    src/core/ClientMultiband.cpp  # four-band compressor stage (RFC #4836)
+    src/core/ClientMultibandJson.cpp
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
@@ -1652,6 +1671,11 @@ set(CORE_SOURCES
     src/core/aprs/AprsSettings.cpp
     src/core/aprs/AprsFillInDigipeater.cpp
 )
+# ClarityEngine runs on the TX audio thread every 8 ms. GCC's -O2 cost model
+# leaves its matrix and filter loops scalar, which doubles the time per hop;
+# -O3 reassociates nothing, so the output is the same.
+set_source_files_properties(src/core/dsp/ClarityEngine.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 if(APPLE)
     list(APPEND CORE_SOURCES src/core/VirtualAudioBridge.cpp src/core/MacMicPermission.mm
@@ -1739,6 +1763,9 @@ set(MODEL_SOURCES
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
+    src/models/TxLinearityModel.cpp
+    src/models/OnAirMonitor.cpp
+    src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
@@ -1773,6 +1800,12 @@ add_subdirectory(third_party/QGeoView/lib EXCLUDE_FROM_ALL)
 
 set(GUI_SOURCES
     src/gui/ControlAvailabilityRegistry.cpp
+    src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
+    src/gui/TxLinearityReportView.cpp
+    src/gui/TxPowerBar.cpp
+    src/gui/TxLinearityLiveView.cpp
+    src/gui/TxLinearitySpectrumView.cpp
     src/gui/MainWindow.cpp
     src/gui/MainWindowHelpers.cpp
     src/gui/WindowGeometryRestore.cpp
@@ -1849,6 +1882,7 @@ set(GUI_SOURCES
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
+    src/gui/VfoFlagGlass.cpp
     src/gui/DspAdvancedControls.cpp
     src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
@@ -1983,6 +2017,7 @@ set(GUI_SOURCES
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp
+    src/gui/NewInstallDefaults.cpp
     src/gui/TunerApplet.cpp
     src/gui/AccessoryPanelWidgets.cpp
     src/gui/TxApplet.cpp
@@ -2044,12 +2079,32 @@ set(GUI_SOURCES
     src/gui/ClientTubeApplet.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientTubeEditor.cpp
+    src/gui/CfcView.cpp
+    src/gui/CompView.cpp
+    src/gui/OutputView.cpp
+    src/gui/EqView.cpp
+    src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
+    src/gui/MultibandView.cpp
+    src/gui/ReverbView.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
     src/gui/StripTubePanel.cpp
     src/gui/ClientPuduApplet.cpp
     src/gui/ClientPuduEditor.cpp
     src/gui/StripPuduPanel.cpp
     src/gui/ClientReverbApplet.cpp
     src/gui/StripReverbPanel.cpp
+    src/gui/AetherVoiceDial.cpp
+    src/gui/StripAetherVoicePanel.cpp
+    src/gui/ClientCfcApplet.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/ClientMultibandApplet.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/StripWaveformPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/AetherialAudioStrip.cpp
@@ -2076,6 +2131,7 @@ set(GUI_SOURCES
     src/gui/SatelliteApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
+    src/gui/CanonStatusBar.cpp
     src/gui/RoundedMenu.cpp
     src/gui/StatusIndicator.cpp
     src/gui/BrandMark.cpp

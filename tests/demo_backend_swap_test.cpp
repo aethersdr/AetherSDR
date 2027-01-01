@@ -23,12 +23,16 @@
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 #include "core/RadioDiscovery.h"
+#include "core/backends/IRadioBackend.h"
 #include "core/backends/sim/SimBackend.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QSignalSpy>
+#include <QString>
 #include <QTimer>
+#include <QVector>
 
 #include <cstdio>
 
@@ -127,6 +131,79 @@ int main(int argc, char** argv)
         for (const SliceModel* s : model.slices())
             check(!s->panId().isEmpty() && model.panadapter(s->panId()) != nullptr,
                   "R4: the demo slice points at a panadapter that exists");
+    }
+
+    check(model.maxSlices() == 1 && model.maxPanadapters() == 4,
+          "Demo has one receiver and four display slots");
+    // Spectrum and waterfall must stay paired even with a different view active.
+    if (model.activePanadapter() && model.backend()->createPanadapter()) {
+        PanadapterModel* primary = model.panadapter(QStringLiteral("0x40000000"));
+        PanadapterModel* second = model.panadapter(QStringLiteral("0x40000001"));
+        check(primary && second && model.slices().size() == 1, "two Demo views share one slice");
+        if (primary && second) {
+            model.setActivePanId(primary->panId());
+            primary->setDisplayRates(0, 1);
+            second->setDisplayRates(0, 100);
+            QSignalSpy fft(&model, &RadioModel::panFeedSpectrumReady);
+            QSignalSpy rows(&model, &RadioModel::panFeedWaterfallRowReady);
+            const float sample = -112.0f;
+            const QByteArray bins(reinterpret_cast<const char*>(&sample), sizeof(sample));
+            model.backend()->spectrumFrameReady(1, bins);
+            model.backend()->spectrumFrameReady(1, bins);
+            check(fft.size() == 2 && fft.first().at(0).toUInt() == second->panStreamId(),
+                  "secondary spectrum uses the secondary display");
+            check(rows.size() == 2 && rows.first().at(0).toUInt() == second->wfStreamId()
+                      && rows.last().at(0).toUInt() == second->wfStreamId(),
+                  "secondary waterfall uses its own stream and ungated rate");
+            model.setActivePanId(second->panId());
+            primary->setDisplayRates(0, 100);
+            model.backend()->spectrumFrameReady(0, bins);
+            check(!rows.isEmpty() && rows.last().at(0).toUInt() == primary->wfStreamId(),
+                  "primary waterfall stays with its display after focus changes");
+            check(model.backend()->createPanadapter() && model.backend()->createPanadapter()
+                      && model.panadapters().size() == 4, "Demo publishes all four views");
+            model.backend()->setPanCenter(second->panId(), 7'150'000.0,
+                                          IRadioBackend::PanCenterIntent::Drag);
+            for (const auto* view : model.panadapters()) {
+                check(view->centerMhz() == 7.15, "every view reports the shared Demo center");
+            }
+            for (int i = 0; i < 4; ++i) {
+                auto* view = model.panadapter(QStringLiteral("0x4000000%1").arg(i));
+                check(view != nullptr, "published view has its expected ID");
+                if (!view) { continue; }
+                const float value = -90.0f - static_cast<float>(i);
+                const QByteArray payload(reinterpret_cast<const char*>(&value), sizeof(value));
+                view->setDisplayRates(0, 100);
+                fft.clear();
+                rows.clear();
+                model.backend()->spectrumFrameReady(i, payload);
+                check(fft.size() == 1 && fft.first().at(0).toUInt() == view->panStreamId()
+                          && rows.size() == 1 && rows.first().at(0).toUInt() == view->wfStreamId()
+                          && rows.first().at(1).value<QVector<float>>() == QVector<float>{value},
+                      "each Demo source delivers its own bins to its paired streams");
+            }
+            const QString retired = second->panId();
+            check(model.backend()->removePanadapter(retired), "retire the second view");
+            rows.clear();
+            fft.clear();
+            model.backend()->spectrumFrameReady(1, bins);
+            check(fft.isEmpty() && rows.isEmpty(), "a retired frame cannot fall back to the active view");
+            model.backend()->setPanCenter(retired, 7'200'000.0, IRadioBackend::PanCenterIntent::Drag);
+            check(primary->centerMhz() == 7.15, "a retired view cannot move the shared scene");
+            check(model.backend()->createPanadapter() && model.panadapter(retired)
+                      && model.panadapter(retired) != second && model.panadapter(retired)->centerMhz() == 7.15,
+                  "reused slot starts at the current scene center");
+            if (auto* replacement = model.panadapter(retired)) {
+                replacement->setDisplayRates(0, 1);
+            }
+            rows.clear();
+            model.backend()->spectrumFrameReady(1, bins);
+            check(rows.size() == 1 && model.panadapter(retired)
+                      && rows.first().at(0).toUInt() == model.panadapter(retired)->wfStreamId(),
+                  "replacement view has fresh waterfall timing");
+        }
+    } else {
+        check(false, "Demo accepts an extra view");
     }
 
     // ---- sim -> flex round trip ----

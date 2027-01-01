@@ -1,0 +1,84 @@
+---
+title: "AetherTX: AetherVoice"
+slug: "/aethertx-aethervoice"
+description: "Make your SSB voice easier to copy through noise, at the same peak power, with AetherVoice."
+---
+
+AetherVoice makes you easier to understand when your signal is weak. It doesn't raise your peak power.
+
+## What it is for
+
+The tone stages answer the question "how do I sound?". AetherVoice answers another one: "did they get my call?".
+
+Two things decide that in noise. The first is **which parts** of your voice stand above the noise. Vowels do so easily; the weak, short sounds that carry the meaning drown first. AetherVoice listens to each moment of speech and lifts what is about to be lost. The second is **average power**. AetherVoice brings the average of your voice closer to its peak, so that the same transmitter says more.
+
+It holds the peak at its own ceiling and limits your audio to the transmit range, so it needs neither more watts nor more bandwidth.
+
+It has a cost: turned up, it sounds hard, and on a strong signal that is unpleasant. That is why there is a slider, and why there are three modes.
+
+## Switch it on
+
+<picture><source srcset="/img/aethertx/aethervoice-on.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/aethervoice-on.webp" width="720" alt="The pointer opens AetherVoice and ticks it. The large dial lights at 75 percent, and a ribbon inside it moves with the voice, bulging outward at the pitches that are lifted. The line below says the transmit audio is limited to 215 to 2820 Hz and 56 ms of delay is added." /></picture>
+
+*Tick it, and it works.*
+
+1. On the **Tube** page, switch on [**RN2**](./aethertx-tube.md#rn2-noise-reduction). AetherVoice also lifts the noise of your room, and RN2 takes it out first.
+2. Turn off the **Compressor**, or keep it very gentle.
+3. Tick **AetherVoice**.
+4. If the page says that **PROC** is on, click **Turn PROC off**.
+
+The ribbon shows what happens to your voice right now, low pitches on the left: it swells where a range is lifted, and dips where one is held back.
+
+## Choose a mode
+
+<picture><source srcset="/img/aethertx/aethervoice-mode.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/aethervoice-mode.webp" width="720" alt="The pointer clicks DX, then Rag Chew, then Contest. The dial moves to 60, 20 and 75 percent, and the lowest pitch shown on the left changes to 100, 50 and 215 hertz." /></picture>
+
+*Each mode keeps its own slider position.*
+
+| Mode | Use it for | What it does |
+|---|---|---|
+| **Contest** | Pile-ups and weak signals | Leaves out the lowest pitches, and puts that power into your words |
+| **DX** | Longer contacts on a weak path | Keeps your voice from 100 Hz up |
+| **Rag Chew** | Friends and good signals | Keeps your voice from 50 Hz up, with a light touch |
+
+For **DX** and **Rag Chew**, set the low cut of the radio's transmit filter at or below 100 Hz or 50 Hz. Otherwise the filter takes the low end away again.
+
+## Set the amount
+
+<picture><source srcset="/img/aethertx/aethervoice-amount.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/aethervoice-amount.webp" width="720" alt="The pointer drags the bright handle along the dial from 75 back to 50 percent. The text below changes to Stays close to your natural voice." /></picture>
+
+*Drag along the arc, or turn the wheel over it.*
+
+- **Up to 50 %** stays close to your natural voice.
+- **50 to 75 %** gives most of the gain, and is still pleasant on a clear signal.
+- **75 to 100 %** is for when nothing else gets through.
+
+If the other station is loud and clear, turn it down. They will thank you.
+
+## Good to know
+
+- It is made for **SSB**. It also runs on AM and FM, but nobody has tuned it for them.
+- It adds a short delay, and AetherSDR keeps the radio keyed a moment longer so that your last word gets out. With a PTT wired to the radio, hold it a little longer yourself.
+- With a transmit filter wider than 6.5 kHz it stands by, and says so.
+- In digital modes and CW it stands by too.
+
+## Common mistakes
+
+- **Judging it on your own recording.** At home there is no noise, so you hear only the cost. Ask a station that hears you weakly, and switch with **BYPASS** between overs.
+- **Stacking.** AetherVoice, Compressor, Multiband and **PROC** all chase the same peaks. Run AetherVoice alone first, and add another only if you hear a need.
+
+## Troubleshooting
+
+### The row says "Not available"
+
+A data file that comes with AetherSDR is missing or damaged. The page says which. Reinstall AetherSDR.
+
+### The end of my last word is cut off
+
+Hold PTT a moment longer. The automatic hold works only with the computer's microphone and a PTT that AetherSDR handles. On a Hermes-Lite 2 see [Releasing PTT](./hermes-lite-2.md#releasing-ptt).
+
+## See also
+
+- [AetherTX Guide](./aethertx-guide.md)
+- [AetherVoice reference](./aetherial-audio.md#aethervoice-aethertx)
+- [Record and Listen](./aethertx-record.md)

@@ -510,8 +510,7 @@
         "prepareWsprTransmit",
         "releaseWsprTransmit",
         "requestProducerPttOff",
-        "requestProducerPttOn",
-        "setVoxEnable"
+        "requestProducerPttOn"
       ],
       "activities": [
         "Mox"
@@ -606,7 +605,9 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
-        "setProducerTransmit"
+        "requestTransmitStop",
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",
@@ -617,6 +618,14 @@
         "Rtty",
         "Tune"
       ]
+    },
+    {
+      "path": "src/models/RadioModel_AudioControls.cpp",
+      "creates": [],
+      "calls": [
+        "setVoxEnable"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/RadioModel_DaxTx.cpp",
@@ -727,6 +736,20 @@
         "Rtty",
         "Tune",
         "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/TxLinearityModel.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Tune"
       ]
     },
     {

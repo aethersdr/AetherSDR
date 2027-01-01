@@ -1111,6 +1111,18 @@ struct RadioCapabilities {
     QList<int> daxIqSampleRates;
     std::optional<AudioStreamControl> audioStreamControl;
     std::optional<GraphicEqControl> radioGraphicEqControl;
+    bool ownsGraphicEq(GraphicEqRequest::Path path) const
+    {
+        return radioGraphicEqControl && radioGraphicEqControl->paths.contains(path);
+    }
+
+    // Station controls that remain in the digital audio path during a WSPR
+    // frame. Merely providing a voice control does not imply it needs bypass.
+    struct WsprProcessingControl {
+        enum class Field { Processor, Expander, Vox, TxEq };
+        QSet<Field> bypass;
+    };
+    std::optional<WsprProcessingControl> wsprProcessingControl;
 
     // Audio DSP runs inside the radio via command-plane verbs (Flex: NR/NB/ANF/NRL/
     // ANFL/ANFT, APD, wideband NB, 8-band hardware EQ `eq RXsc`/`eq TXsc`). False for

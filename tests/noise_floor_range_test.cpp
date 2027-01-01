@@ -1,4 +1,4 @@
-#include "FlexSetupStatusTestSupport.h"
+#include "FlexStatusTestSupport.h"
 #include "FlexDisplayStatusTestSupport.h"
 // SmartSDR 4.3 Noise Floor Range (#6656): validation, Flex capability, encode,
 // pan status decode, RadioModel admission and the Display-menu control.

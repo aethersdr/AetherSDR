@@ -48,6 +48,8 @@ public:
     void setMonitorRecording(bool on);
     void setMonitorPlaying(bool on);
     void setMonitorHasRecording(bool has);
+    // REC waits for the operator to transmit (see AetherialAudioStrip).
+    void setMonitorWaiting(bool waiting);
 
     // Phase 0 RX chassis — status-tile inputs forwarded to the RX
     // chain widget.  See ClientRxChainWidget for semantics.
@@ -128,6 +130,7 @@ private:
     bool               m_monRecPulseDim{false};
     bool               m_monPlayPulseDim{false};
     bool               m_monRecording{false};
+    bool m_monWaiting{false};
     bool               m_monPlaying{false};
     bool               m_monHasRecording{false};
     bool               m_micReady{false};

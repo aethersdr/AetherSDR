@@ -44,6 +44,7 @@ ClientTube::ClientTube() = default;
 void ClientTube::prepare(double sampleRate)
 {
     m_sampleRate = sampleRate;
+    m_liveStride = std::max(1, static_cast<int>(std::lround(sampleRate / TubeLive::kPointRate)));
     reset();
     m_atomics.version.fetch_add(1, std::memory_order_release);
     recacheIfDirty();
@@ -143,6 +144,12 @@ void ClientTube::reset() noexcept
     m_envLin = 0.0f;
     m_toneStateL = 0.0f;
     m_toneStateR = 0.0f;
+    m_liveIn.fill(0.0f);
+    m_liveOut.fill(0.0f);
+    m_liveAt = 0;
+    m_liveSkip = 0;
+    m_liveNew = 0;
+    m_liveDrive = 0.0f;
 }
 
 float ClientTube::inputPeakDb() const noexcept
@@ -183,21 +190,25 @@ void ClientTube::recacheIfDirty() noexcept
 
 float ClientTube::shape(float x) const noexcept
 {
-    const float bias = m_cached.bias;
+    return shape(static_cast<Model>(m_cached.model), m_cached.bias, x);
+}
+
+float ClientTube::shape(Model model, float bias, float x) noexcept
+{
     // Asymmetric term — always non-negative, produces DC offset +
     // even harmonics.  tanh-bounded so it never blows up at high
     // drive; peak contribution capped at ±bias.
     const float asym = bias * std::tanh(x * x);
-    switch (m_cached.model) {
-        case static_cast<uint8_t>(Model::A):   // soft tanh
+    switch (model) {
+        case Model::A:   // soft tanh
             return std::tanh(x) + asym;
-        case static_cast<uint8_t>(Model::B): { // hard clip + tanh hybrid
+        case Model::B: { // hard clip + tanh hybrid
             // Hard clip at ±1 followed by tanh softening — gives a
             // stronger odd-harmonic character than pure tanh.
             const float h = std::clamp(x, -1.0f, 1.0f);
             return std::tanh(h * 1.3f) * 0.85f + asym;
         }
-        case static_cast<uint8_t>(Model::C): { // asymmetric-dominant
+        case Model::C: { // asymmetric-dominant
             // tanh-bounded asymmetric shaper — stronger even-harmonic
             // content than A/B without the unbounded growth of raw
             // x² terms.
@@ -207,6 +218,22 @@ float ClientTube::shape(float x) const noexcept
         }
     }
     return std::tanh(x);
+}
+
+void ClientTube::publishLive() noexcept
+{
+    TubeLive& l = m_liveScratch;
+    ++l.updates;
+    l.pointRate = static_cast<float>(sampleRate() / m_liveStride);
+    l.driveDb = linToDb(std::max(m_liveDrive, 1e-6f));
+    const auto from = m_liveAt;  // the oldest point is the next to be replaced
+    std::rotate_copy(m_liveIn.begin(), m_liveIn.begin() + from, m_liveIn.end(), l.input.begin());
+    std::rotate_copy(m_liveOut.begin(), m_liveOut.begin() + from, m_liveOut.end(),
+                     l.output.begin());
+    m_live.publish(l);
+    m_liveUpdates.store(l.updates, std::memory_order_relaxed);
+    m_liveNew = 0;
+    m_liveDrive = 0.0f;
 }
 
 void ClientTube::process(float* interleaved, int frames, int channels) noexcept
@@ -229,6 +256,9 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
     const float releaseCoeff = m_cached.releaseCoeff;
     const float toneCoef     = m_cached.toneCoeff;
     const float tone         = m_cached.tone;
+    // The envelope may push drive up to 20 dB. A Drive set above that is its
+    // own ceiling, so the whole knob works.
+    const float maxDrive     = std::max(kMaxDriveLin, baseDrive);
 
     for (int f = 0; f < frames; ++f) {
         const float dryL = interleaved[f * channels];
@@ -246,10 +276,10 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
         //   envAmount = 0        → static drive (no modulation)
         //   envAmount = +1       → at full-scale input, drive × 2
         //   envAmount = -1       → at full-scale input, drive × 0
-        // Clamped to [0.1, 10] so an aggressive negative envelope at
-        // a loud level doesn't zero the drive entirely.
+        // Clamped to [0.1, maxDrive] so an aggressive negative envelope
+        // at a loud level doesn't zero the drive entirely.
         const float envMod  = 1.0f + envAmount * m_envLin;
-        const float drive   = std::clamp(baseDrive * envMod, 0.1f, 10.0f);
+        const float drive   = std::clamp(baseDrive * envMod, kMinDriveLin, maxDrive);
         if (drive > maxDriveLin) maxDriveLin = drive;
 
         // Per-channel tone pre-filter (simple one-pole LP with HP
@@ -275,8 +305,16 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
         // skip tone filtering so the signal is bit-identical).
         float outL = dryL, outR = dryR;
         if (enabled) {
-            outL = (dryL * (1.0f - dryWet) + wetL * dryWet) * outputLin;
+            const float mixL = dryL * (1.0f - dryWet) + wetL * dryWet;
+            outL = mixL * outputLin;
             outR = (dryR * (1.0f - dryWet) + wetR * dryWet) * outputLin;
+            if (m_liveSkip == 0) {
+                m_liveIn[static_cast<std::size_t>(m_liveAt)] = dryL;
+                m_liveOut[static_cast<std::size_t>(m_liveAt)] = mixL;
+                m_liveAt = (m_liveAt + 1) % TubeLive::kPoints;
+                ++m_liveNew;
+            }
+            m_liveSkip = (m_liveSkip + 1) % m_liveStride;
         }
 
         interleaved[f * channels] = outL;
@@ -284,6 +322,14 @@ void ClientTube::process(float* interleaved, int frames, int channels) noexcept
 
         const float outAbs = std::max(std::fabs(outL), std::fabs(outR));
         if (outAbs > outPeakLin) outPeakLin = outAbs;
+    }
+
+    if (enabled) {
+        m_liveDrive = std::max(m_liveDrive, maxDriveLin);
+        // About 100 times a second, whatever the block size.
+        if (m_liveNew >= TubeLive::kPointRate / 100) {
+            publishLive();
+        }
     }
 
     m_meters.inputPeakDb.store(linToDb(std::max(inPeakLin, 1e-6f)),

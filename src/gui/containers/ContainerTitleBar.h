@@ -9,6 +9,9 @@
 #include <QTimer>
 #include <QWidget>
 
+class QEnterEvent;
+class QEvent;
+class QPaintEvent;
 class QPushButton;
 
 namespace AetherSDR {
@@ -52,13 +55,13 @@ private:
 
 // Header strip that sits at the top of every ContainerWidget.  Owns
 // the title text, float/dock toggle button, close (hide) button,
-// and acts as a drag handle for reorder-by-drag.  18 px tall, dark
-// gradient, 10 px bold title.
+// and acts as a drag handle for reorder-by-drag.  20 px tall, Canon Glass
+// Rail dark surface with subtle top caustic hairline and hover-reactive controls.
 class ContainerTitleBar : public QWidget {
     Q_OBJECT
 
 public:
-    static constexpr int kHeight = 18;
+    static constexpr int kHeight = 20;
 
     explicit ContainerTitleBar(const QString& title, QWidget* parent = nullptr);
 
@@ -114,11 +117,17 @@ signals:
     void canvasDragEnded(const QPoint& globalPos);
 
 protected:
+    void paintEvent(QPaintEvent* ev) override;
+    void enterEvent(QEnterEvent* ev) override;
+    void leaveEvent(QEvent* ev) override;
     void mousePressEvent(QMouseEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
     void mouseReleaseEvent(QMouseEvent* ev) override;
 
 private:
+    void refreshTheme();
+    void refreshActionIcons();
+
     QLabel*      m_titleLabel{nullptr};
     QPushButton* m_pinBtn{nullptr};
     QPushButton* m_floatBtn{nullptr};
@@ -127,6 +136,7 @@ private:
     QPushButton* m_closeBtn{nullptr};
     QPoint       m_pressPos;
     bool         m_pressed{false};
+    bool         m_hovered{false};
     bool         m_closeAllowed{true};   // false = explicitly disabled (sidebar)
     bool         m_isFloating{false};
     bool         m_onCanvas{false};

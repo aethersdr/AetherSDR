@@ -456,6 +456,14 @@ QString ClientCompKnob::formatValue() const
     return QString::number(m_physical, 'f', 2);
 }
 
+float ClientCompKnob::originNorm() const
+{
+    if (m_minPhys >= 0.0f || m_maxPhys <= 0.0f) {
+        return 0.0f;
+    }
+    return std::clamp(m_toNorm ? m_toNorm(0.0f) : -m_minPhys / (m_maxPhys - m_minPhys), 0.0f, 1.0f);
+}
+
 QRect ClientCompKnob::valueRect() const
 {
     const int w = width();
