@@ -100,6 +100,7 @@ Some panels now read their colors from a different scope, so colors a custom the
 |---|---|---|
 | CWX panel | `panel/cwx` | `applet/cwx` |
 | Band stack | `panel/bandStack` | `applet/bandStack` |
+| Voice keyer | `panel/dvk` | `applet/dvk` |
 | Station name in the status bar | `statusbar` | `applet/station` |
 | Buttons on messages over the panadapter | `spectrum` | `applet/message` |
 
