@@ -780,8 +780,10 @@ void DStarModemPage::refreshService()
         active ? tr("Stop D-STAR service") : tr("Start D-STAR service"));
     m_startStopButton->setEnabled(!stopping
         && (active || m_radio->canStartDigitalVoice()));
-    m_startStopButton->setToolTip(m_startStopButton->isEnabled() ? QString()
-        : tr("D-STAR requires an available local helper and a directly connected waveform radio."));
+    const QString startBlocked = m_startStopButton->isEnabled() ? QString()
+        : tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    m_startStopButton->setToolTip(startBlocked);
+    m_startStopButton->setAccessibleDescription(startBlocked);
 
     const bool lockServiceFields = active || stopping;
     // The picker can include one empty placeholder before the serial ports.

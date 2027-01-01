@@ -26,9 +26,12 @@ live control. A replacement slice with the same number has a new identity.
 The Flex backend formats two typed requests, the six header fields and the
 GUI client's TX selection. The latter can name a different slice or no slice.
 Edits wait until both local and radio TX indications clear. A key request
-refreshes selection before key-on. A refused or unwritten selection cancels
-that key request without blocking release. A successful queue submission
-does not confirm helper receipt or RF state.
+refreshes selection before key-on while a D-STAR slice is controlled, even when
+the TX slice uses another mode. If the selection cannot be queued, the key is
+refused. If it is refused or left unwritten after both commands were queued,
+AetherSDR ends the over as an operator Stop does. Both cases show a notice. An
+unknown outcome, such as a missing reply, leaves the over alone. A successful
+queue submission does not confirm helper receipt or RF state.
 
 The default helper executable name is `aether-dv-waveform` (or
 `aether-dv-waveform.exe` on Windows). AetherSDR builds this helper from the

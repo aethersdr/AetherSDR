@@ -2490,8 +2490,10 @@ void WaveformsDialog::updateDStarControls()
     m_dstarStartStopBtn->setEnabled(kLocalDigitalVoiceWaveformAvailable
                                     && !stopping
                                     && (active || m_radioModel->canStartDigitalVoice()));
-    m_dstarStartStopBtn->setToolTip(m_dstarStartStopBtn->isEnabled() ? QString()
-        : tr("D-STAR requires an available local helper and a directly connected waveform radio."));
+    const QString startBlocked = m_dstarStartStopBtn->isEnabled() ? QString()
+        : tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    m_dstarStartStopBtn->setToolTip(startBlocked);
+    m_dstarStartStopBtn->setAccessibleDescription(startBlocked);
     m_dstarExecutableEdit->setEnabled(true);
     m_dstarExecutableEdit->setReadOnly(active || stopping);
     m_dstarBrowseBtn->setEnabled(!active && !stopping);

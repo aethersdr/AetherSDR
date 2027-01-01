@@ -6098,10 +6098,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
                 if (receiver && commandEpoch == m_txCommandEpoch) {
                     m_txRequested = activeTxActivities() & kPttActivities;
                     if (!m_txRequested) { m_transmitModel.setTransmitting(false); }
-                    if (receiver) {
-                        emitInterlockNotification(tr("D-STAR slice selection failed. Release PTT and try again."),
-                                                  QStringLiteral("dstar-selection"));
-                    }
+                    if (receiver) { notifyDigitalVoiceSelectionFailed(); }
                 }
             }
             return false;

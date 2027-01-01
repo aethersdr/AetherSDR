@@ -9,6 +9,8 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QSignalSpy>
+#include <QTemporaryFile>
 #include <QTest>
 #include <memory>
 #include <utility>
@@ -374,6 +376,177 @@ private slots:
         f.radio.setTransmit(false);
         QVERIFY(f.writes.last().command == QStringLiteral("xmit 0"));
         QCOMPARE(f.writes.last().run([] { return Result::Written; }), Result::Written);
+    }
+
+    // Both commands are queued, then the selection ahead of the key fails.
+    void lateSelectionFailureEndsTheOver_data()
+    {
+        QTest::addColumn<int>("result");
+        QTest::addColumn<int>("code");
+        QTest::addColumn<bool>("ends");
+        QTest::newRow("accepted") << int(Result::Written) << 0 << false;
+        QTest::newRow("refused") << int(Result::Written) << 1 << true;
+        QTest::newRow("unwritten") << int(Result::NotWritten) << 0 << true;
+        QTest::newRow("unknown") << int(Result::Unknown) << 0 << false;
+    }
+    void lateSelectionFailureEndsTheOver()
+    {
+        QFETCH(int, result);
+        QFETCH(int, code);
+        QFETCH(bool, ends);
+        Fixture f;
+        f.ready();
+        f.add(0, "DSTR", true);
+        QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+        f.finish(f.writes[0]);
+        f.finish(f.writes[1]);
+        f.writes.clear();
+        QSignalSpy notices(&f.radio, &RadioModel::interlockNotificationRequested);
+        f.radio.setTransmit(true);
+        QCOMPARE(f.writes.size(), 2);
+        const Session::Write selection = f.writes[0];
+        const Session::Write key = f.writes[1];
+        const Result wrote = selection.run([&] { return Result(result); });
+        QCOMPARE(wrote, Result(result));
+        // The writer reaches the key before any completion is handled.
+        QCOMPARE(key.run([] { return Result::Written; }), wrote == Result::Written ? wrote : Result::NotWritten);
+        f.commands.writeFinished(selection.epoch, selection.sequence, wrote);
+        if (wrote == Result::Written) { f.commands.answer(selection.epoch, selection.sequence, code, {}); }
+        QCOMPARE(f.radio.transmitModel().isTransmitting(), !ends);
+        QCOMPARE(f.radio.m_txRequested, !ends);
+        QCOMPARE(notices.size(), ends ? 1 : 0);
+        QCOMPARE(f.writes.last().command == QStringLiteral("xmit 0"), ends);
+        // A completion from an over the operator already ended stays silent.
+        f.radio.setTransmit(false);
+        QVERIFY(!f.radio.transmitModel().isTransmitting());
+        QCOMPARE(notices.size(), ends ? 1 : 0);
+    }
+
+    void releasedOverIgnoresLateRefusal()
+    {
+        Fixture f;
+        f.ready();
+        f.add(0, "DSTR", true);
+        QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+        f.finish(f.writes[0]);
+        f.finish(f.writes[1]);
+        f.writes.clear();
+        f.radio.setTransmit(true);
+        const Session::Write selection = f.writes[0];
+        f.radio.setTransmit(false);
+        f.radio.setTransmit(true);
+        QSignalSpy notices(&f.radio, &RadioModel::interlockNotificationRequested);
+        f.finish(selection, 1);
+        QVERIFY(f.radio.transmitModel().isTransmitting());
+        QCOMPARE(notices.size(), 0);
+        f.radio.setTransmit(false);
+    }
+
+    void newerChoiceKeepsThePendingKey()
+    {
+        for (bool answered : {false, true}) {
+            Fixture f;
+            f.ready();
+            auto* slice = f.add(0, "DSTR", true);
+            f.add(1, "USB", false);
+            QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+            f.finish(f.writes[0]);
+            f.finish(f.writes[1]);
+            f.writes.clear();
+            f.radio.setTransmit(true);
+            QCOMPARE(f.writes.size(), 2);
+            const Session::Write selection = f.writes[0];
+            const Session::Write key = f.writes[1];
+            if (answered) { f.finish(selection); }
+            f.radio.m_voiceSelection = DigitalVoiceSelection{1, false};
+            QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+            QVERIFY(f.writes.last().command.contains("tx_select 0 1"));
+            if (!answered) { f.finish(selection); }
+            QCOMPARE(key.run([] { return Result::Written; }), Result::Written);
+            QVERIFY(f.radio.transmitModel().isTransmitting());
+            QCOMPARE(slice->mode(), QStringLiteral("DSTR"));
+            f.radio.setTransmit(false);
+        }
+    }
+
+    void lostSliceEndsTheQueuedKey()
+    {
+        Fixture f;
+        f.ready();
+        f.add(0, "DSTR", true);
+        QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+        f.finish(f.writes[0]);
+        f.finish(f.writes[1]);
+        f.writes.clear();
+        f.radio.setTransmit(true);
+        const Session::Write selection = f.writes[0];
+        const Session::Write key = f.writes[1];
+        f.radio.m_foreignSliceOwners.insert(0, 0xabc);
+        QVERIFY(f.radio.syncDigitalVoiceTxSelection());
+        QCOMPARE(key.run([] { return Result::Written; }), Result::NotWritten);
+        f.finish(selection);
+        QVERIFY(!f.radio.transmitModel().isTransmitting());
+        QVERIFY(!f.radio.m_txRequested);
+    }
+
+    void startAlwaysNamesAReason()
+    {
+        Fixture f;
+        QString reason;
+        QVERIFY(!f.radio.startDigitalVoice(&reason));
+        QVERIFY(!reason.isEmpty());
+    }
+
+    void listenerThatEndsTheSessionLeavesStarting()
+    {
+        Fixture f;
+        DigitalVoiceWaveformSettings::setExecutablePath(QCoreApplication::applicationFilePath());
+        // Any readable file passes the device check. Nothing opens it.
+        QTemporaryFile device;
+        QVERIFY(device.open());
+        DigitalVoiceWaveformSettings::setSerialPort(device.fileName());
+        auto& process = DigitalVoiceWaveformProcess::instance();
+        const auto hook = connect(&process, &DigitalVoiceWaveformProcess::stateChanged, this,
+            [&](DigitalVoiceWaveformProcess::State state) {
+                if (state == DigitalVoiceWaveformProcess::State::Starting) { f.radio.m_sessionCommands.retireSession(); }
+            });
+        QVERIFY(!process.startForRadio(&f.radio.dstarModel(), f.radio.m_sessionCommands,
+                                       QHostAddress::LocalHost, "N0CALL"));
+        disconnect(hook);
+        QCOMPARE(process.state(), DigitalVoiceWaveformProcess::State::Stopped);
+    }
+
+    // A slice kept across a reconnect can come back in the digital voice mode.
+    void keptSliceReturnsToTheOperatorsMode()
+    {
+        Fixture f;
+        auto* slice = f.add(0, "USB", true);
+        f.ready();
+        slice->setMode("DSTR");
+        f.radio.resetSessionControls();
+        slice->invalidateFrequencyObservation();
+        QSignalSpy corrections(slice, &SliceModel::modeChangeRequested);
+        SliceDelta report;
+        report.mode = QStringLiteral("DSTR");
+        slice->applyChanges(report);
+        QCOMPARE(corrections.size(), 1);
+        QCOMPARE(corrections.first().first().toString(), QStringLiteral("USB"));
+        QCOMPARE(slice->mode(), QStringLiteral("USB"));
+#ifdef AETHER_ENABLE_RADE_V2
+        auto& registry = DigitalVoiceModeRegistry::instance();
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
+        slice->setMode("LSB");
+        slice->setMode("RAD2");
+        registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+        slice->invalidateFrequencyObservation();
+        report.mode = QStringLiteral("RAD2");
+        slice->applyChanges(report);
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
+        slice->applyChanges(report);
+        QVERIFY(registry.activeClaim());
+        QCOMPARE(registry.activeClaim()->previousMode, QStringLiteral("LSB"));
+        registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+#endif
     }
 };
 } // namespace AetherSDR

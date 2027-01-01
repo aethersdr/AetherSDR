@@ -2155,6 +2155,9 @@ private:
     void scheduleDStarRuntimeConfiguration();
     void applyPendingDStarRuntimeConfiguration();
     bool syncDigitalVoiceTxSelection(TxCoordinator::Operation* key = nullptr);
+    bool digitalVoiceKeyPending() const;
+    void failDigitalVoiceKey();
+    void notifyDigitalVoiceSelectionFailed();
     SliceModel* controlledDStarSlice() const;
     void resetDigitalVoiceControls();
     void restoreDigitalVoiceSlice(int id, quint64 instance, const QString& previousMode);
@@ -3019,6 +3022,9 @@ private:
     SessionCommandGuard m_voiceSelectionGuard;
     SessionCommandGuard m_voiceConfigGuard;
     quint64 m_voiceSelectionRevision{0};
+    // The selection a key-on is waiting behind, and that key's command epoch.
+    quint64 m_voiceKeyRevision{0};
+    quint64 m_voiceKeyEpoch{0};
     quint64 m_voiceConfigRevision{0};
     bool m_dstarRuntimeConfigurationPending{false};
     QString     m_lastInterlockSource;   // last seen interlock source= (#2373)

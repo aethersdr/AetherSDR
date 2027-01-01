@@ -6,6 +6,9 @@
 #include <QPointer>
 #include <QThread>
 
+#include <atomic>
+#include <memory>
+
 namespace AetherSDR {
 
 bool RadioModel::canStartDigitalVoice() const
@@ -23,16 +26,17 @@ bool RadioModel::canStartDigitalVoice() const
 
 bool RadioModel::startDigitalVoice(QString* reason)
 {
-    if (QThread::currentThread() != thread() || !canStartDigitalVoice()) {
-        if (reason) { *reason = tr("D-STAR requires an available local helper and a directly connected waveform radio."); }
-        return false;
-    }
+    const QString unavailable =
+        tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    if (reason) { *reason = unavailable; }
+    if (QThread::currentThread() != thread() || !canStartDigitalVoice()) { return false; }
     const RadioControlFence current = sessionControlFence();
     m_dstarModel.cancelSerialProbe();
     if (!current()) { return false; }
     auto& helper = DigitalVoiceWaveformProcess::instance();
     const bool accepted = helper.startForRadio(&m_dstarModel, m_sessionCommands, radioAddress(), callsign());
-    if (!accepted && reason) { *reason = helper.lastError(); }
+    if (reason) { *reason = accepted ? QString() : helper.lastError(); }
+    if (!accepted && reason && reason->isEmpty()) { *reason = unavailable; }
     return accepted;
 }
 
@@ -129,6 +133,29 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
     }
 }
 
+bool RadioModel::digitalVoiceKeyPending() const
+{
+    return m_voiceKeyRevision != 0 && m_voiceKeyEpoch == m_txCommandEpoch && m_transmitModel.isTransmitting();
+}
+
+void RadioModel::notifyDigitalVoiceSelectionFailed()
+{
+    emitInterlockNotification(tr("D-STAR slice selection failed. Release PTT and try again."),
+                              QStringLiteral("dstar-selection"));
+}
+
+// The selection ahead of a key failed after both were queued. The key command may
+// already be at the radio, so end the over the way an operator Stop does.
+void RadioModel::failDigitalVoiceKey()
+{
+    const bool pending = digitalVoiceKeyPending();
+    m_voiceKeyRevision = 0;
+    if (!pending) { return; }
+    const QPointer<RadioModel> self(this);
+    cancelLocalTransmit();
+    if (self) { notifyDigitalVoiceSelectionFailed(); }
+}
+
 bool RadioModel::syncDigitalVoiceTxSelection(TxCoordinator::Operation* key)
 {
     SliceModel* controlled = controlledDStarSlice();
@@ -153,12 +180,17 @@ bool RadioModel::syncDigitalVoiceTxSelection(TxCoordinator::Operation* key)
     // The helper is a different client. Its own TX slice can disagree with
     // ours. Always refresh our choice immediately ahead of a key request.
     if (key || m_voiceSelection != selection) {
-        m_voiceSelectionGuard.cancel();
+        // A newer choice follows the one a key is waiting behind. Cancelling
+        // that one would also cancel the key.
+        if (key || !digitalVoiceKeyPending()) { m_voiceSelectionGuard.cancel(); }
         m_voiceSelectionGuard = m_sessionCommands.request();
         const SessionCommandGuard guard = m_voiceSelectionGuard;
         const quint64 revision = ++m_voiceSelectionRevision;
         const QPointer<RadioModel> self(this);
-        const auto finished = [self, revision, guard](const RadioControlReply& result) {
+        const auto accepted = std::make_shared<std::atomic_bool>(false);
+        const auto finished = [self, revision, guard, accepted](const RadioControlReply& result) {
+            const bool confirmed = result.kind == RadioControlReply::Kind::Accepted && guard.current();
+            accepted->store(confirmed, std::memory_order_release);
             if (result.kind != RadioControlReply::Kind::Accepted) {
                 guard.cancel();
                 // An unknown outcome may already have reached the helper.
@@ -167,6 +199,13 @@ bool RadioModel::syncDigitalVoiceTxSelection(TxCoordinator::Operation* key)
                     && result.kind != RadioControlReply::Kind::Failed) {
                     self->m_voiceSelection.reset();
                 }
+            }
+            if (!self || self->m_voiceKeyRevision != revision) { return; }
+            if (confirmed) {
+                self->m_voiceKeyRevision = 0;
+            } else if (result.kind != RadioControlReply::Kind::Failed) {
+                // An unknown outcome is not a refusal and leaves the over alone.
+                self->failDigitalVoiceKey();
             }
         };
         const DigitalVoiceRequest request{controlled->sliceId(), target.owner, selection};
@@ -178,14 +217,23 @@ bool RadioModel::syncDigitalVoiceTxSelection(TxCoordinator::Operation* key)
         }
         if (!self || !guard.current() || revision != m_voiceSelectionRevision) { return false; }
         if (key) {
-            *key = key->withKeyingPermit([guard] { return guard.current(); });
+            // Once accepted, a later choice cannot take the permit away again.
+            const SessionCommandGuard session = m_sessionCommands;
+            *key = key->withKeyingPermit([guard, accepted, session] {
+                return guard.current() || (accepted->load(std::memory_order_acquire) && session.current());
+            });
+            m_voiceKeyRevision = revision;
+            m_voiceKeyEpoch = m_txCommandEpoch;
         }
     }
     const QPointer<RadioModel> self(this);
     const quint64 revision = m_voiceSelectionRevision;
     applyPendingDStarRuntimeConfiguration();
-    return self && revision == m_voiceSelectionRevision
-        && (!key || m_voiceSelectionGuard.current());
+    if (!self) { return false; }
+    const bool current = revision == m_voiceSelectionRevision && (!key || m_voiceSelectionGuard.current());
+    // The caller undoes a key that was refused here.
+    if (key && !current) { m_voiceKeyRevision = 0; }
+    return current;
 }
 
 } // namespace AetherSDR

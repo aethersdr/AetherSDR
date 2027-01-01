@@ -6955,7 +6955,10 @@ QJsonObject AutomationServer::doWaveform(const QString& action,
     }
 
     if (normalizedAction == QLatin1String("stop")) {
-        if (!m_radioModel || (process.isActive() && !m_radioModel->dstarModel().serviceActive())) {
+        if (!m_radioModel) {
+            return err(QStringLiteral("no connected radio available"));
+        }
+        if (process.isActive() && !m_radioModel->dstarModel().serviceActive()) {
             return err(QStringLiteral("digital voice belongs to another radio session"));
         }
         m_radioModel->stopDigitalVoice();

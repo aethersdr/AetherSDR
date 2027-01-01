@@ -39,9 +39,10 @@ SliceModel::~SliceModel()
 
 void SliceModel::retireDigitalVoiceClaim()
 {
+    // m_modeBeforeDigitalVoice stays: a slice kept across a reconnect can come
+    // back in the digital voice mode and still has to return to the operator's.
     const quint64 retired = m_digitalVoiceInstance;
     m_digitalVoiceInstance = nextDigitalVoiceInstance();
-    m_modeBeforeDigitalVoice.clear();
     DigitalVoiceModeRegistry::instance().releaseSlice(m_id, retired);
 }
 

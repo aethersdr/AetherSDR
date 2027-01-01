@@ -10311,6 +10311,13 @@ set_tests_properties(flex_wan_session_test PROPERTIES TIMEOUT 30)
 
 # Socket-free production LAN lifecycle, cancellation and Demo integration.
 add_executable(flex_lan_session_test tests/flex_lan_session_test.cpp)
+target_include_directories(flex_lan_session_test PRIVATE src tests)
+target_link_libraries(flex_lan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(flex_lan_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_lan_session_test COMMAND flex_lan_session_test)
+set_tests_properties(flex_lan_session_test PROPERTIES TIMEOUT 45)
+
+# Typed D-STAR requests against an in-memory command writer.
 add_executable(digital_voice_control_test tests/digital_voice_control_test.cpp)
 target_include_directories(digital_voice_control_test PRIVATE src tests)
 target_link_libraries(digital_voice_control_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -10324,11 +10331,6 @@ target_link_libraries(flex_command_session_test PRIVATE aethercore Qt6::Core Qt6
 set_target_properties(flex_command_session_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_command_session_test COMMAND flex_command_session_test)
 set_tests_properties(flex_command_session_test PROPERTIES TIMEOUT 30)
-target_include_directories(flex_lan_session_test PRIVATE src tests)
-target_link_libraries(flex_lan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
-set_target_properties(flex_lan_session_test PROPERTIES AUTOMOC ON)
-add_test(NAME flex_lan_session_test COMMAND flex_lan_session_test)
-set_tests_properties(flex_lan_session_test PROPERTIES TIMEOUT 45)
 
 # Session boundary parser regression: in-memory QTcpSocket subclass only;
 # no descriptor, listener, network peer, or radio is opened.

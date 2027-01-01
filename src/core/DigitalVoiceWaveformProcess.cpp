@@ -306,7 +306,12 @@ bool DigitalVoiceWaveformProcess::startForRadio(QObject* owner, const SessionCom
     const DigitalVoiceModeDescriptor& descriptor =
         DigitalVoiceModeRegistry::descriptor(mode);
     setState(State::Starting, tr("Starting"));
-    if (m_state != State::Starting || !currentFor(owner)) { return false; }
+    if (m_state != State::Starting || !currentFor(owner)) {
+        // A listener ended this session. Nothing was launched, so nothing else
+        // would ever leave Starting.
+        if (m_state == State::Starting && m_process.state() == QProcess::NotRunning) { stop(m_owner); }
+        return false;
+    }
     m_process.setProgram(executable);
     m_process.setArguments(launchArguments(radioAddress, effectiveMyCall, descriptor));
     m_process.setWorkingDirectory(exeInfo.absolutePath());
