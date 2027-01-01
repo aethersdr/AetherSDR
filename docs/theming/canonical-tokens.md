@@ -378,6 +378,8 @@ the glass for AetherTX alone (`canon/aetherTx`) and keeps its canon colors.
 AetherSDR 2026 has none of them. They are never defined in the root scope, which
 the panadapter and applets use. A style sheet names them with a fallback,
 `{{color.canon.key|color.canon.nested}}`, so a theme without them is unchanged.
+Message boxes, text prompts and other plain `QDialog`s are dressed from the
+`dialog` scope as they open (`GlassPopups`), so they need no style of their own.
 
 | Token | Role |
 |---|---|
