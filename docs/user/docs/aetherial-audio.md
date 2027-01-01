@@ -191,10 +191,10 @@ during playback, to compare what AetherTX sent with what went out. They play
 equally loud. On-air audio passes through a plain receiver without automatic
 gain or noise reduction.
 
-It works in SSB, AM, FM and digital modes, not in CW. Receive audio may be
-muted from **REC** until the recording ends, as in the Linearity window. Nothing
-plays while you transmit. If a message says the sampler was too strong, reduce
-its level: the distortion you hear is the receiver's.
+It works in SSB, AM, FM and digital modes, not in CW. With a separate sampler
+input, receive audio is muted for about a second when you choose it, and while
+you transmit. Nothing plays while you transmit. If a message says the sampler
+was too strong, reduce its level: the distortion you hear is the receiver's.
 
 The on-air version is also written to `pudu_monitor_on_air.wav`.
 

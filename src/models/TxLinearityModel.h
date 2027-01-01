@@ -129,9 +129,11 @@ public:
     bool chooseTransmitOutput(const QString& antenna);
     [[nodiscard]] bool transmitting() const;
     // The operator's choice of a receive input. The transmit slice's own
-    // panadapter listens there, in full duplex and with receive audio muted when
-    // that is not the transmit antenna. It all goes back when another choice is
-    // made, the last view closes or the radio is left.
+    // panadapter listens there. When that is not the transmit antenna it does so
+    // in full duplex, with receive audio muted, for a moment at first and then
+    // only while this station transmits; in between it is on the operator's antenna.
+    // Full duplex goes back when another choice is made, the last view closes or
+    // the radio is left.
     bool chooseFeedbackInput(const QString& antenna);
     [[nodiscard]] QString feedbackInput() const
     { return m_target ? m_target->antenna : m_awaitedInput; }
@@ -141,8 +143,9 @@ public:
 
     [[nodiscard]] const Diagnostic& diagnostic() const { return m_diagnostic; }
     // Keys the transmitter. Call it from the operator's click only: the click is
-    // what confirms the dummy load, for that one test. Hiding
-    // `view`, the one that was clicked, ends the test: its Stop goes with it.
+    // what confirms the dummy load, for that one test. A receiver that listens
+    // elsewhere goes to the sampler input first, for two seconds at most, and the
+    // key follows; stopTwoToneTest() ends that wait too. Hiding `view`, the one that was clicked, ends the test: its Stop goes with it.
     bool startTwoToneTest(QObject* view = nullptr);
     void stopTwoToneTest();
     void clearTestResults();
@@ -245,6 +248,12 @@ private:
     [[nodiscard]] std::optional<TestContext> testContext() const;
     void watchTestContext();
     void checkTestContext();
+    [[nodiscard]] static bool sameContext(const std::optional<TestContext>& was,
+                                          const std::optional<TestContext>& now);
+    bool mayStartTest();
+    bool runTwoToneTest(QObject* view);
+    void startWaitingTest();
+    void cancelStart(const QString& why);
 
     // The radio keeps the tune generator setting, so what a test changes is
     // owed until the radio reports it back, also across a lost connection or a
@@ -271,6 +280,7 @@ private:
     [[nodiscard]] QString liveUnavailable() const;
     [[nodiscard]] std::optional<txlin::LivePassband> passband() const;
     [[nodiscard]] QString conditions() const;
+    [[nodiscard]] QString noiseInput() const;
     [[nodiscard]] CorrectionState correctionState() const;
     void updateDiagnostic();
     [[nodiscard]] QString testUnavailable() const;
@@ -311,9 +321,20 @@ private:
     void watchSlice(SliceModel* slice);
     void watchMute(SliceModel* slice);
     void keepMuted(int sliceId);
+    void addAudible(QList<int>& ids) const;
+    [[nodiscard]] bool onOwnAir() const;
+    void placeReceiver();
+    void sendReceiver();
+    void muteAudible();
+    void unmute();
+    [[nodiscard]] QString ownAntenna(const PanadapterModel& pan) const;
+    void restReceiver();
+    bool hearsInput();
     void returnReceiver(bool leaving = false);
     void loadOwedReceiver();
     void storeOwedReceiver();
+    void settleOwedReceiver();
+    void onAntennaOverdue();
     bool askAntenna(PanadapterModel* pan, const QString& antenna);
     void askFullDuplex(bool on);
     void onAntennaReported(const QString& antenna);
@@ -343,15 +364,32 @@ private:
         QString antenna;           // the operator's own
         bool fullDuplex{false};    // turned on here
         QList<int> muted;          // slices muted here
+        bool there{true};          // on the input, or on its way to it
+        bool own{false};           // the input is the transmit antenna
     };
     std::optional<Borrowed> m_borrowed;
+    bool m_keyRequested{false};
+    bool m_listening{false};
+    qint64 m_listenFromMs{0};
+    double m_noiseLeftSec{0.0};    // to take from a new input before going back
+    QTimer* m_noiseDeadline{nullptr};
+    QTimer* m_restTimer{nullptr};
+    bool m_restForNoise{false};
+    QString m_noiseFrom;           // noiseInput() it was taken at
+    // A test that was clicked and keys once the input delivers samples.
+    bool m_startWaiting{false};
+    int m_startNumber{0};
+    QObject* m_startView{nullptr};   // compared, never used
+    QTimer* m_startDeadline{nullptr};
     bool m_keepReceiver{false};
     std::optional<QString> m_owedReceiverSerial;   // the radio it was read for
 
     // Asked of the radio and not reported back yet.
     QString m_askedAntenna;
     QString m_askedPan;
+    int m_askedTries{0};
     std::optional<bool> m_askedFullDuplex;
+    int m_fullDuplexAsk{0};
     QMetaObject::Connection m_askedConn;
     QTimer* m_askedDeadline{nullptr};
     QStringList m_knownAntennas;

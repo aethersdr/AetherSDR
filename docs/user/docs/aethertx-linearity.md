@@ -113,7 +113,7 @@ The radio makes the tones itself. They don't pass through AetherTX, so this test
 
 The **Linearity** applet shows the same picture and the power meter in the main window, so that you can keep an eye on them while you operate. Everything else is in the Linearity window: click the gear in the applet's title bar to open it. The power meter follows the source you chose there under **Power**.
 
-With a separate sampler port, such as **RX_A**, your receiver is muted and listens to that port for as long as the window or the applet is open. Close both to hear the band again, and before you change bands.
+With a separate sampler port, such as **RX_A**, you still hear the band on your own antenna. Only while you transmit does your receiver switch to that port, muted.
 
 ## See also
 
