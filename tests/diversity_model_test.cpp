@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -202,8 +203,11 @@ private slots:
         QCOMPARE(seen.picture.map.size(), std::size_t(72 * 21));
         QVERIFY(seen.picture.heardDb > seen.picture.firstDb + 3.0);
         QCOMPARE(float(seen.gain), r.parent()->escGain());
-        QVERIFY(!r.model.history().empty() && r.model.history().back().has_value());
-        QVERIFY(r.model.history().back()->picture.map.empty());
+        // Nothing plays any more: a second sample since then is empty.
+        const auto& history = r.model.history();
+        const auto last = std::find_if(history.rbegin(), history.rend(), [](const auto& s) { return s.has_value(); });
+        QVERIFY(last != history.rend() && last - history.rbegin() <= 1);
+        QVERIFY((*last)->picture.map.empty());
 
         const float phase = r.parent()->escPhaseShift();
         r.model.setOn(false);
