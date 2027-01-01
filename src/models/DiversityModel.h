@@ -41,6 +41,7 @@ public:
     [[nodiscard]] bool canPair() const;  // whether DIV can be switched here
     [[nodiscard]] QString reasonAgainst() const;  // empty if it can be turned on
     [[nodiscard]] bool isOn() const { return m_on; }
+    [[nodiscard]] bool isSecondAlone() const { return m_secondAlone; }
     void setOn(bool on);
     // Why it went off by itself, until it is used again.
     [[nodiscard]] QString lastNote() const { return m_note; }
@@ -86,11 +87,22 @@ private:
     void secondReady(const QString& sourceId);
     void stop();
     void letGo(const QString& why);
+    // What is borrowed stands in the radio's settings meanwhile. If the program
+    // ends before giving it back, the radio brings it along at the next
+    // connection, as a panadapter on screen: then it is given back there.
+    void noteBorrowed();
+    void forgetBorrowed();
+    void giveBackLeftovers();
     void spotChanged();
     void beginSpot();
     void tick();
     void sample();
-    void apply(double phaseRad, double gain, bool test);
+    void apply(const EscAutopilot::Setting& setting, bool test);
+    // The second antenna alone: the radio plays the linked slice only with ESC
+    // off, so then the main one is muted and the linked one takes its place.
+    void playSecond(bool on);
+    void keepSound();
+    void correctOnce(SliceModel* main);
     void escSeen(double value, QList<Write>& writes);
 
     RadioModel& m_radio;
@@ -112,6 +124,10 @@ private:
     bool m_tooFar{false};
     bool m_testing{false};
     bool m_writing{false};
+    bool m_secondAlone{false};
+    int m_soundPan{50};       // of the main slice, before
+    bool m_soundMuted{false};
+    qint64 m_soundUntilMs{0}; // while the radio may still move it
     int m_rate{0};
     int m_run{0};
     double m_centerMhz{0.0};
@@ -126,6 +142,7 @@ private:
     qint64 m_sampledMs{0};
     QString m_note;
     QTimer m_tick;
+    QTimer m_leftovers;
     QElapsedTimer m_clock;
     qint64 m_heardMs[2]{0, 0};
     qint64 m_feedFromMs{0};

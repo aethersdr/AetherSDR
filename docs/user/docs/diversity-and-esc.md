@@ -101,17 +101,19 @@ Auto ESC finds the phase and gain for you and keeps them there. It is on AetherR
 1. Click **DIV**, on the page or on the VFO flag
 2. Click **Auto ESC**
 
-It listens to both antennas and picks the setting where your station stands out most from splatter and noise, not the loudest one. When the first antenna alone is better than both combined, it uses that one alone.
+It listens to both antennas and picks the setting where your station stands out most from splatter and noise, not the loudest one. When one antenna alone is better than both combined, it uses that one alone.
+
+With the second antenna alone, ESC goes off, the main slice is muted and the linked slice plays instead, as loud and in the same place. That is normal; the change can be silent for a moment. DAX audio stays with the main slice and its antenna.
 
 - **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
-- **When you change Phase, Gain, ESC or DIV yourself**, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
+- **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
 - **While you transmit** nothing changes
 
 Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what.
 
 What the page shows is calculated from the signals of both antennas:
 
-- **The round map** has every setting ESC can have: phase around, gain outward. Bright is better than the first antenna alone, gold is worse. The dot is the setting in use
+- **The round map** has every setting ESC can have: phase around, gain outward. Bright is better than the first antenna alone, gold is worse. The dot is the setting in use; with the second antenna alone it is gray
 - **The large number** is the estimated gain against the better of the two antennas alone. A minus means that antenna alone would be better
 - **The last minute** shows how far the signal stood above splatter and noise, as heard and on each antenna alone
 

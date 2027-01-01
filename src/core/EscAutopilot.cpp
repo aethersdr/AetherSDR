@@ -41,6 +41,7 @@ void EscAutopilot::begin(const Spot& spot, const Setting& current)
     m_side = 0;
     m_sourceAt.reset();
     m_leaning.reset();
+    m_retry = kRetrySeconds;
     const DiversitySteering::Band wanted{spot.lowHz, spot.highHz};
     const double near = kNeighborGapHz;
     const double far = kNeighborGapHz + kNeighborWidthHz;
@@ -75,7 +76,7 @@ void EscAutopilot::setHeld(bool held)
 void EscAutopilot::setComparable(bool comparable)
 {
     // Lined up at last: no need to sit out the wait.
-    if (comparable && !m_comparable && m_state == State::NoSignal) { m_since = m_now - kRetrySeconds; }
+    if (comparable && !m_comparable && m_state == State::NoSignal) { m_since = m_now - m_retry; }
     m_comparable = comparable;
 }
 
@@ -112,8 +113,15 @@ bool EscAutopilot::settled(const Setting& advice)
 
 void EscAutopilot::set(const Setting& setting)
 {
-    // Which antenna is heard doesn't change what the meter measures.
-    if (setting.phaseRad != m_current.phaseRad || setting.gain != m_current.gain) { m_setAt = m_now; }
+    if (setting.phaseRad != m_current.phaseRad || setting.gain != m_current.gain
+        || setting.second != m_current.second) {
+        m_setAt = m_now;
+    }
+    if (m_current.second && !setting.second) {
+        // ESC was off: whether its phase still holds has to show again.
+        m_readings.clear();
+        m_checkedFrom = m_now;
+    }
     m_current = setting;
     m_next = setting;
 }
@@ -126,7 +134,7 @@ std::optional<EscAutopilot::Setting> EscAutopilot::takeSetting()
 void EscAutopilot::level(double db)
 {
     // Between two settings a reading holds some of both.
-    if (m_held || m_engines.empty() || m_now - m_setAt < kHeardAfter) { return; }
+    if (m_held || m_engines.empty() || m_current.second || m_now - m_setAt < kHeardAfter) { return; }
     m_readings.push_back({m_now, m_current, db});
     std::erase_if(m_readings, [this](const Reading& r) { return m_now - r.at > kStages * kStageSeconds + kLastLag; });
 }
@@ -169,8 +177,7 @@ void EscAutopilot::measure(int stage)
     if (stage == 0) {
         m_testGain = std::clamp(m_meter->balance().value_or(1.0), kLeastTestGain, DiversitySteering::kMaxGain);
     }
-    // With the second antenna alone it isn't heard.
-    set({2.0 * std::numbers::pi * stage / kStages, m_testGain, m_before.second});
+    set({2.0 * std::numbers::pi * stage / kStages, m_testGain, false});
 }
 
 void EscAutopilot::step()
@@ -179,7 +186,7 @@ void EscAutopilot::step()
     switch (m_state) {
     case State::Settling:
     case State::NoSignal:
-        if (passed >= (m_state == State::Settling ? kStillSeconds : kRetrySeconds)) {
+        if (passed >= (m_state == State::Settling ? kStillSeconds : m_retry)) {
             if (!m_comparable) {
                 m_state = State::NoSignal;
                 m_since = m_now;
@@ -203,6 +210,7 @@ void EscAutopilot::step()
         m_checkedFrom = m_now;
         if (!m_fit) {
             m_state = State::NoSignal;
+            m_retry = std::min(2.0 * m_retry, kLongestRetrySeconds);
             set(m_before);
             return;
         }
@@ -227,7 +235,7 @@ DiversitySteering* EscAutopilot::engine()
 void EscAutopilot::steer()
 {
     m_steeredAt = m_now;
-    if (m_fit && m_now - m_checkedFrom >= kCheckSeconds) {
+    if (m_fit && !m_current.second && m_now - m_checkedFrom >= kCheckSeconds) {
         if (m_meter->escMoved(readings(m_now - kCheckSeconds), *m_fit)) {
             m_before = m_current;
             m_readings.clear();

@@ -27,7 +27,7 @@ public:
     struct Setting {
         double phaseRad{0.0};
         double gain{1.0};
-        bool second{false};  // hear the second antenna alone; ESC stays as it is
+        bool second{false};  // hear the second antenna alone; ESC is off then
     };
     struct Spot {
         double sampleRate{48000.0};
@@ -41,7 +41,9 @@ public:
     static constexpr double kMeterHz = 10000.0;
 
     static constexpr double kStillSeconds = 2.0;
+    // Each try is heard, so they get rarer.
     static constexpr double kRetrySeconds = 30.0;
+    static constexpr double kLongestRetrySeconds = 300.0;
     // Between one antenna, the other and both: heard, so not at every breath.
     static constexpr double kSourceSeconds = 4.0;   // at least this long on one
     static constexpr double kSourceSureSeconds = 1.0;  // the same advice all along
@@ -112,6 +114,7 @@ private:
     std::size_t m_untilStep{0};
     int m_stage{0};
     double m_testGain{1.0};
+    double m_retry{kRetrySeconds};
     bool m_held{false};
     bool m_comparable{true};
     bool m_secondAllowed{false};

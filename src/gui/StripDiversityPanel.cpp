@@ -189,6 +189,8 @@ void StripDiversityPanel::refresh()
     m_view->setAntennas(first, second);
     m_view->setSetting(slice ? slice->escPhaseShift() : 0.0, slice ? slice->escGain() : 0.0, esc);
 
+    const QString alone = on && m_model->isSecondAlone() ? second
+        : slice && slice->escGain() <= 0.0f ? first : QString();
     QString title;
     QString detail;
     switch (m_model ? m_model->activity() : Activity::Off) {
@@ -210,13 +212,12 @@ void StripDiversityPanel::refresh()
         detail = tr("About 3 seconds. You can hear it.");
         break;
     case Activity::Steering:
-        title = slice && slice->escGain() > 0.0f ? tr("Following") : tr("%1 alone").arg(first);
-        detail = slice && slice->escGain() > 0.0f ? tr("Both antennas combined.")
-                                                  : tr("Combining them would not be better.");
+        title = alone.isEmpty() ? tr("Following") : tr("%1 alone").arg(alone);
+        detail = alone.isEmpty() ? tr("Both antennas combined.") : tr("Combining them would not be better.");
         break;
     case Activity::NoSignal:
-        title = tr("%1 alone").arg(first);
-        detail = tr("The antennas hear too little in common. Tries again every 30 seconds.");
+        title = tr("%1 alone").arg(alone.isEmpty() ? first : alone);
+        detail = tr("The antennas hear too little in common. Tries again from time to time.");
         break;
     case Activity::Held:
         title = tr("Paused");

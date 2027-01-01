@@ -5,6 +5,7 @@
 #include "IqStatusFixture.h"
 #include "PanControlTestFixture.h"
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "models/DaxIqModel.h"
 #include "models/DiversityModel.h"
 #include "models/MeterModel.h"
@@ -36,6 +37,7 @@ struct Radio : PanControlFixture {
     double offset{2.0};
     double meter{0.0};
     bool apart{false};
+    bool firstPoor{false};  // the second antenna alone is far better
 
     explicit Radio(bool licensed = true)
     {
@@ -120,8 +122,8 @@ struct Radio : PanControlFixture {
                 }
                 if (std::fmod(at, 0.7) < 0.25) { wanted = 0.0; }
                 if (std::fmod(at, 0.9) < 0.2) { near = bad = 0.0; }
-                const Cplx x = wanted + near + bad + 1e-3 * Cplx(gauss(rng), gauss(rng));
-                const Cplx y = apart ? 0.05 * Cplx(gauss(rng), gauss(rng)) : 0.8 * wanted + Cplx(0.0, 0.7) * (near + bad) + 1e-3 * Cplx(gauss(rng), gauss(rng));
+                const Cplx x = (firstPoor ? 0.05 : 1.0) * wanted + near + bad + (firstPoor ? 2e-2 : 1e-3) * Cplx(gauss(rng), gauss(rng));
+                const Cplx y = firstPoor ? wanted + 1e-3 * Cplx(gauss(rng), gauss(rng)) : apart ? 0.05 * Cplx(gauss(rng), gauss(rng)) : 0.8 * wanted + Cplx(0.0, 0.7) * (near + bad) + 1e-3 * Cplx(gauss(rng), gauss(rng));
                 a[2 * i] = float(x.real()); a[2 * i + 1] = float(x.imag());
                 b[2 * i] = float(y.real()); b[2 * i + 1] = float(y.imag());
                 power += std::norm(x + w * y);  // the meter covers more than the passband
@@ -206,6 +208,70 @@ private slots:
         QVERIFY(r.gaveBack());
         QCOMPARE(r.parent()->escPhaseShift(), phase);  // what was found stays
         QVERIFY(r.model.lastNote().isEmpty());
+    }
+
+    void theSecondAntennaAlonePlaysTheLinkedSlice_data()
+    {
+        QTest::addColumn<bool>("muted");
+        QTest::newRow("heard") << false;
+        QTest::newRow("muted by the operator") << true;
+    }
+    void theSecondAntennaAlonePlaysTheLinkedSlice()
+    {
+        QFETCH(bool, muted);
+        Radio r;
+        r.status(QStringLiteral("slice 0"), {{"audio_level", "42"}, {"audio_pan", "30"}, {"audio_mute", muted ? "1" : "0"}});
+        r.status(QStringLiteral("slice 3"), {{"audio_level", "0"}, {"audio_pan", "50"}, {"audio_mute", "1"}});
+        r.firstPoor = true;
+        r.lend();
+        for (int i = 0; i < 60 && !r.model.isSecondAlone(); ++i) { r.play(0.2); }
+        QVERIFY(r.model.isSecondAlone());
+        SliceModel* linked = r.radio.slice(3);
+        QVERIFY(!r.parent()->escEnabled() && r.parent()->audioMute());
+        // What a FLEX-8600 says about it, a moment later.
+        r.status(QStringLiteral("slice 0"), {{"audio_level", "42"}, {"audio_pan", "0"}, {"audio_mute", "1"}, {"esc", "0"}});
+        r.status(QStringLiteral("slice 3"), {{"audio_level", "50"}, {"audio_pan", "100"}, {"audio_mute", "1"}});
+        QCOMPARE(linked->audioMute(), muted);
+        QCOMPARE(linked->audioPan(), 30);
+        QCOMPARE(linked->audioGain(), 42.0f);
+        QVERIFY(r.model.isOn());
+        r.parent()->setAudioGain(35.0f);  // the operator's volume works on what is heard
+        QCOMPARE(linked->audioGain(), 35.0f);
+        QTest::qWait(3100);  // settled: from here on a change is the operator's
+        QVERIFY(r.model.isSecondAlone());
+        linked->setAudioMute(!muted);
+        linked->setAudioGain(20.0f);
+        QTest::qWait(250);
+        QCOMPARE(linked->audioMute(), !muted);
+        QCOMPARE(linked->audioGain(), 20.0f);
+        linked->setAudioMute(muted);
+        QTest::qWait(250);
+        QVERIFY(r.model.isOn());
+        r.model.setOn(false);
+        QVERIFY(r.parent()->escEnabled());
+        QCOMPARE(r.parent()->audioMute(), muted);
+        QVERIFY(linked->audioMute());
+        r.status(QStringLiteral("slice 0"), {{"audio_pan", "50"}, {"audio_mute", "1"}, {"esc", "1"}});  // late
+        QCOMPARE(r.parent()->audioMute(), muted);
+        QCOMPARE(r.parent()->audioPan(), 30);
+        r.parent()->setAudioMute(!muted);  // and from then on the operator's
+        QCOMPARE(r.parent()->audioMute(), !muted);
+        QVERIFY(r.gaveBack());
+    }
+
+    void unmutingTheMainSliceEndsIt()
+    {
+        Radio r;
+        r.status(QStringLiteral("slice 0"), {{"audio_mute", "1"}});
+        r.firstPoor = true;
+        r.lend();
+        for (int i = 0; i < 60 && !r.model.isSecondAlone(); ++i) { r.play(0.2); }
+        QVERIFY(r.model.isSecondAlone());
+        QTest::qWait(3100);
+        r.parent()->setAudioMute(false);
+        QVERIFY(!r.model.isOn());
+        QVERIFY(!r.parent()->audioMute());
+        QVERIFY(r.parent()->escEnabled());
     }
 
     // Nothing in common at first, as with a deaf antenna, then a signal on both.
@@ -303,6 +369,55 @@ private slots:
         QVERIFY(!r.sent(QStringLiteral("esc=on")));  // never on again by itself
     }
 
+    // The program ended while Auto ESC ran, and the radio restored it all.
+    void whatACrashLeftIsGivenBack_data()
+    {
+        QTest::addColumn<QString>("difference");
+        QTest::addColumn<bool>("removed");
+        QTest::newRow("as it was left") << QString() << true;
+        QTest::newRow("another antenna") << "rxant=ANT1" << false;
+        QTest::newRow("moved") << "center=7.1" << false;
+        QTest::newRow("zoomed") << "bandwidth=0.1" << false;
+        QTest::newRow("another DAX IQ channel") << "daxiq_channel=1" << false;
+        QTest::newRow("a slice on it") << "slice" << false;
+    }
+    void whatACrashLeftIsGivenBack()
+    {
+        QFETCH(QString, difference);
+        QFETCH(bool, removed);
+        const auto note = [](Radio& r) {
+            return r.radio.settingsScope().featureExact(QStringLiteral("AutoEsc"));
+        };
+        {
+            Radio r;
+            TxOperationIntegrationTestAccess::serial(r.radio, QStringLiteral("CRASH-1"));
+            r.lend();
+            QCOMPARE(note(r)["antenna"].toString(), QStringLiteral("ANT2"));
+            TxOperationIntegrationTestAccess::disconnected(r.radio);  // nothing could be given back
+            r.backend->connected = false;
+        }
+        Radio r;
+        TxOperationIntegrationTestAccess::serial(r.radio, QStringLiteral("CRASH-1"));
+        QVERIFY(!note(r).isEmpty());
+        r.publish(kHidden, QStringLiteral("0x42000001"));
+        r.status(QStringLiteral("display waterfall 0x42000001"), {{"client_handle", "0x71"}, {"panadapter", kHidden}});
+        QMap<QString, QString> is{{"center", "7.2"}, {"bandwidth", "0.2"}, {"rxant", "ANT2"}, {"daxiq_channel", "3"}};
+        const QStringList parts = difference.split('=');
+        if (parts.size() == 2) { is[parts[0]] = parts[1]; }
+        r.status(QStringLiteral("display pan %1").arg(kHidden), is);
+        if (difference == QLatin1String("slice")) {
+            r.status(QStringLiteral("slice 1"), {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", kHidden},
+                                                 {"RF_frequency", "7.2"}, {"mode", "USB"}});
+        }
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{"daxiq_channel", "4"}});
+        r.clear();
+        emit r.radio.connectionStateChanged(true);
+        QTRY_VERIFY_WITH_TIMEOUT(note(r).isEmpty(), 6000);
+        QCOMPARE(r.sent(QStringLiteral("display pan remove %1").arg(kHidden)), removed);
+        QVERIFY(!r.sent(QStringLiteral("display pan remove %1").arg(kPan)));
+        QVERIFY(r.sent(QStringLiteral("display pan set %1 daxiq_channel=0").arg(kPan)));
+    }
+
     void nothingChangesWhileAProfileLoads()
     {
         Radio r;
@@ -322,6 +437,7 @@ int main(int argc, char** argv)
     TestSettingsProfile profile(QStringLiteral("diversity-model"));
     QCoreApplication app(argc, argv);
     if (!profile.isValid()) return 1;
+    AppSettings::instance().load();
     DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
     DiversityModelTest test;
     return QTest::qExec(&test, argc, argv);
