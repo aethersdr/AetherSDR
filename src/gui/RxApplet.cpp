@@ -856,21 +856,20 @@ void RxApplet::buildUI()
             auto* row = new QHBoxLayout;
             row->setSpacing(2);
 
+            // Part of each key's one sheet: a sheet read back from the button has
+            // its tokens already resolved, outside the applet's scope.
+            const QString kOffsetKeyOff = QStringLiteral(
+                "QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
+                "background: {{color.tile.clear|color.background.2}}; }");
             m_offsetDown = mkToggle(QString::fromUtf8("\xe2\x88\x92")); // −
-            ThemeManager::instance().applyStyleSheet(m_offsetDown, kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_offsetDown, m_offsetDown->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
-                                 "background: {{color.tile.clear|color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_offsetDown, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             connect(m_offsetDown, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("down");
             });
             row->addWidget(m_offsetDown);
 
             m_simplexBtn = mkToggle("Simplex");
-            ThemeManager::instance().applyStyleSheet(m_simplexBtn, kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_simplexBtn, m_simplexBtn->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
-                                 "background: {{color.tile.clear|color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_simplexBtn, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             m_simplexBtn->setChecked(true);
             connect(m_simplexBtn, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("simplex");
@@ -878,10 +877,7 @@ void RxApplet::buildUI()
             row->addWidget(m_simplexBtn);
 
             m_offsetUp = mkToggle("+");
-            ThemeManager::instance().applyStyleSheet(m_offsetUp, kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_offsetUp, m_offsetUp->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
-                                 "background: {{color.tile.clear|color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_offsetUp, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             connect(m_offsetUp, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("up");
             });
@@ -889,13 +885,10 @@ void RxApplet::buildUI()
 
             m_revBtn = mkToggle("REV");
             m_revBtn->setObjectName("rxFmReverseButton");
-            ThemeManager::instance().applyStyleSheet(m_revBtn, kButtonBase() + kAmberActive);
             // The same :disabled rule its three neighbours carry. Without it a
             // gated-off REV is indistinguishable from a live one, which is the
             // "dead control that looks live" failure the gate exists to remove.
-            ThemeManager::instance().applyStyleSheet(m_revBtn, m_revBtn->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
-                                 "background: {{color.tile.clear|color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_revBtn, kButtonBase() + kAmberActive + kOffsetKeyOff);
             connect(m_revBtn, &QPushButton::toggled, this, [this](bool on) {
                 if (m_revBtn->signalsBlocked()) return;
                 if (!m_slice || usesTransmitFrequencyCheck()) return;

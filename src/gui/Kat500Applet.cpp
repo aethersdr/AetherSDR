@@ -616,7 +616,7 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
             "{{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; } QPushButton#katBypass:checked:enabled { "
             "background: {{color.tile.warn|color.accessory.key.standby.background}}; color: "
             "{{color.tile.warnInk|color.accessory.key.standby.foreground}}; } QPushButton:disabled { color: "
-            "{{color.text.secondary}}; background: {{color.tile.clear|color.background.2}}; } "
+            "{{color.tile.off|color.text.secondary}}; background: {{color.tile.clear|color.background.2}}; } "
             "QPushButton:checked:disabled { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
             "color: {{color.text.secondary}}; border-color: {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; } "
             "QPushButton#katBypass:checked:disabled { background: {{color.tile.warn|color.accessory.key.standby.background}}; "

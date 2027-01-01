@@ -938,7 +938,8 @@ void AmpApplet::applyTelemetryStyles(qreal scale)
         "border-radius: 3px; padding: 1px 4px; color: {{color.text.primary}}; "
         "font-size: %1px; font-weight: bold; }"
         "QComboBox:hover { background: {{color.tile.keyHover|color.background.1}}; }"
-        "QComboBox:disabled { color: {{color.text.secondary}}; }"
+        "QComboBox:disabled { background: {{color.tile.clear|color.background.2}}; "
+        "color: {{color.tile.off|color.text.secondary}}; }"
         "QComboBox::drop-down { border: none; width: %2px; }"
         // The popup view is a separate top-level (Qt::Popup) window, so it
         // doesn't inherit the combo's font — it must be set explicitly here or

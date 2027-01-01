@@ -463,9 +463,9 @@ Kpa500Applet::Kpa500Applet(QWidget* parent) : CanonApplet(parent)
             "QPushButton:checked { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; border-color: {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; }"
             "QPushButton:checked:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }"
             "QPushButton#kpaStandby:checked, QPushButton#kpaStandby:checked:hover { background: {{color.tile.warn|color.accessory.key.standby.background}}; color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; border-color: {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; }"
-            "QPushButton:disabled, QPushButton:checked:disabled, QPushButton#kpaStandby:checked:disabled, QComboBox:disabled { background: {{color.tile.clear|color.background.2}}; color: {{color.text.secondary}}; border-color: {{color.tile.line|color.background.2}}; }"
+            "QPushButton:disabled, QPushButton:checked:disabled, QPushButton#kpaStandby:checked:disabled, QComboBox:disabled { background: {{color.tile.clear|color.background.2}}; color: {{color.tile.off|color.text.secondary}}; border-color: {{color.tile.line|color.background.2}}; }"
             "QCheckBox { color: {{color.canon.muted}}; font-size: 10px; spacing: 4px; }"
-            "QCheckBox:disabled { color: {{color.text.secondary}}; }"
+            "QCheckBox:disabled { color: {{color.tile.off|color.text.secondary}}; }"
             "QPlainTextEdit { background: {{color.canon.ground}}; color: {{color.canon.inkSoft}}; border: 1px solid {{color.canon.lineHi}}; font-family: monospace; font-size: 10px; }") + canonIndicatorRules() + accessoryCheckRules();
     });
     updatePresentation();

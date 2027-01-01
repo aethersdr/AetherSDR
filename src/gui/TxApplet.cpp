@@ -53,7 +53,7 @@ static const char* const kMoxIdleStyle =
 static QLabel* makeIndicator(const QString& text)
 {
     auto* lbl = new QLabel(text);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.meter.bar.fill}}; font-size: 9px; font-weight: bold; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.tile.muted|color.meter.bar.fill}}; font-size: 9px; font-weight: bold; }");
     lbl->setAlignment(Qt::AlignCenter);
     return lbl;
 }
@@ -85,7 +85,7 @@ static void setIndicatorState(QLabel* lbl, IndicatorState state,
     case IndicatorState::Inactive:
         AetherSDR::ThemeManager::instance().applyStyleSheet(
             lbl,
-            "QLabel { color: {{color.meter.bar.fill}}; font-size: 9px; font-weight: bold; }");
+            "QLabel { color: {{color.tile.muted|color.meter.bar.fill}}; font-size: 9px; font-weight: bold; }");
         break;
     case IndicatorState::Active:
         ThemeManager::instance().applyStyleSheet(lbl,
