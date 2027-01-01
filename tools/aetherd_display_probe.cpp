@@ -150,7 +150,7 @@ public:
             const size_t begin = x * f.samples.size() / kWidth;
             const size_t end = std::max(begin + 1, (x + 1) * f.samples.size() / kWidth);
             const float peak = *std::max_element(f.samples.begin() + begin, f.samples.begin() + end);
-            row[x] = char(240 * ((double(peak) - *lo) / range));
+            row[x] = char(quint8(240 * ((double(peak) - *lo) / range)));
         }
         if (plane == Plane::Spectrum) {
             m_trace = row;

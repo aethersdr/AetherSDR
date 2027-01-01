@@ -22,6 +22,10 @@ It is not:
 - a transmit API.  TX intents remain unavailable until the Stage 4 arbiter and
   every keying path have migrated behind the same authorization point.
 
+The optional [local display contract](aetherd-local-display-v1.md) defines
+the three local observation methods and native shared-memory layout.
+Spectrum bins and waterfall rows stay outside control messages.
+
 The authoritative inventory for migration is the generated
 [`architecture/aetherd-touchpoints.md`](architecture/aetherd-touchpoints.md).
 `architecture/aetherd-touchpoint-tags.json` decides whether each surface is a
