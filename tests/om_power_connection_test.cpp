@@ -167,6 +167,7 @@ int main(int argc, char** argv)
     check(!connection.rawPower() && allBlocked(connection), "Expired telemetry and radio state block commands");
     second->inject(QByteArray::fromHex("804f30"));
     check(until([&] { return connection.rawPower() == 0; }), "Fresh power restored");
+    check(!connection.commandAvailable(Cmd::Standby) && !connection.sendCommand(Cmd::Standby) && second->sentSize() == 0, "Expired radio alone blocks standby with fresh amplifier telemetry");
     connection.setRadioState(Radio::Receive);
     check(connection.sendCommand(Cmd::Standby), "Standby command accepted");
     check(until([&] { return second->sentSize() == 1; }) && second->takeSent() == "S", "Exactly one standby byte");
@@ -267,7 +268,7 @@ int main(int argc, char** argv)
 
     connection.disconnectNetwork();
     // Inject fresh telemetry while testing bounded retries.
-    for (int scenario = 0; scenario < 4; ++scenario) {
+    for (int scenario = 0; scenario < 5; ++scenario) {
         auto retryConnectionTransport = std::make_unique<InjectedTransport>();
         auto* retryConnectionInput = retryConnectionTransport.get();
         OmPowerConnection retryConnection(std::move(retryConnectionTransport));
@@ -275,7 +276,7 @@ int main(int argc, char** argv)
         retryConnection.connectNetwork(QStringLiteral("127.0.0.1"), kTestPort);
         if (!until([&] { return retryConnection.isConnected(); })) return 1;
         auto* retryPeer = retryConnectionInput;
-        const bool standby = scenario == 0;
+        const bool standby = scenario == 0 || scenario == 4;
         const auto initial = QByteArray::fromHex(standby ? "804f30" : "805330");
         const auto target = QByteArray::fromHex(standby ? "805330" : "804f30");
         const QByteArray expected = standby ? "S" : "O";
@@ -289,12 +290,12 @@ int main(int argc, char** argv)
         QByteArray retries;
         bool cancelled = false;
         bool confirmed = false;
-        while (elapsed.elapsed() < 7100) {
-            if (!cancelled && elapsed.elapsed() >= 1000 && scenario >= 2) {
+        while (elapsed.elapsed() < (scenario == 0 ? 10500 : 7100)) {
+            if (!cancelled && elapsed.elapsed() >= 1000 && (scenario == 2 || scenario == 3)) {
                 retryConnection.setRadioState(scenario == 2 ? Radio::Transmit : Radio::Tune);
                 cancelled = true;
             }
-            retryConnection.setRadioState(Radio::Receive);
+            if (scenario != 4) retryConnection.setRadioState(Radio::Receive);
             retryPeer->inject(confirmed ? target : initial);
             pump(80);
             retries += retryPeer->takeSent();
@@ -306,7 +307,7 @@ int main(int argc, char** argv)
         }
         if (scenario == 0) {
             check(retries == expected + expected, "Standby sends exactly two bounded retries");
-            check(retryConnection.commandPending(), "Retries do not complete unanswered request");
+            check(retryConnection.commandPending() && retryConnection.commandTimedOut(), "Retries do not complete unanswered request");
         } else if (scenario == 1) {
             check(retries == expected && !retryConnection.commandPending(), "Operate confirmation stops further retries");
         } else {
@@ -420,6 +421,13 @@ int main(int argc, char** argv)
     pump(100);
     startupConnection.setRadioState(Radio::Receive);
     check(startupConnection.commandAvailable(Cmd::Operate), "Completed startup releases pending command");
+    int cancellations = 0;
+    QObject::connect(&startupConnection, &OmPowerConnection::startupInvalidated, &startupConnection,
+                     [&] { ++cancellations; });
+    fourth->inject(QByteArray::fromHex("3c3e578030805330"));
+    check(cancellations >= 2 && !startupConnection.lastCompletedCommand(),
+          "OFF and unsolicited startup invalidate the earlier operator startup");
+    check(fourth->sentSize() == 0, "Replacement startup sent no transport byte");
     startupConnection.disconnectNetwork();
 
     {
@@ -443,6 +451,10 @@ int main(int argc, char** argv)
         pump(100);
         check(highest == 0 && observed.rawPower() == 0, "Captured startup burst does not pollute statistics");
         check(observed.commandPending(), "Single W does not resolve startup");
+        pump(10400);
+        observed.setRadioState(Radio::Receive);
+        p->inject(QByteArray::fromHex("803057"));
+        check(observed.commandPending(), "Expired first W cannot confirm a later startup");
         p->inject(QByteArray::fromHex("803057"));
         check(until([&] { return !observed.commandPending(); }), "Repeated W and fresh zero RF/fault resolve observed startup");
         check(!observed.lastPowerAcknowledgement(), "No synthetic acknowledgement");
@@ -566,6 +578,20 @@ int main(int argc, char** argv)
         auto* p = resetInput;
         p->inject(QByteArray::fromHex("5480")); // T once, then zero RF
         check(until([&] { return reset.faultLatched() && reset.rawPower() == 0; }), "Fatal fault and zero RF received");
+        reset.connectNetwork(host, kTestPort + 1);
+        if (!until([&] { return reset.isConnected(); })) return 1;
+        p->inject(QByteArray::fromHex("805330"));
+        reset.setRadioState(Radio::Receive);
+        check(!reset.faultLatched() && reset.commandAvailable(Cmd::Operate), "Endpoint B starts healthy");
+        p->inject(QByteArray::fromHex("5480"));
+        check(reset.sendCommand(Cmd::ResetFault), "B accepts reset for its own fault");
+        p->takeSent();
+        p->inject(QByteArray::fromHex("47805a30"));
+        check(!reset.faultLatched() && !reset.commandPending() && !reset.commandAvailable(Cmd::Operate),
+              "G, zero RF, Z and zero fault clear B while OPERATE remains inhibited");
+        reset.connectNetwork(host, kTestPort);
+        if (!until([&] { return reset.isConnected(); })) return 1;
+        check(reset.faultLatched(), "Reset on B preserves A's fault");
         pump(10100);
         p->inject(QByteArray::fromHex("80"));
         check(until([&] { return reset.rawPower() == 0; }), "Zero RF refreshed without repeated T");

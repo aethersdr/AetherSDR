@@ -5,6 +5,7 @@
 #include <QAbstractSocket>
 #include <QByteArray>
 #include <QTimer>
+#include <QSet>
 #include <QElapsedTimer>
 #include <optional>
 #include <QLockFile>
@@ -50,6 +51,7 @@ public:
     bool connectionRequested() const { return m_wanted; }
     quint64 sessionGeneration() const { return m_sessionGeneration; }
     QString description() const { return m_host + QLatin1Char(58) + QString::number(m_port); }
+    void setJournalPathForConnect(const QString& path) { m_deferredJournalPath = path; }
     void connectNetwork(const QString& host, quint16 port = OmPower::kDefaultPort);
     void disconnectNetwork();
     void setAutoReconnect(bool enabled);
@@ -59,7 +61,7 @@ public:
     std::optional<int> rawPower() const;
     std::optional<OmPower::EventKind> lastMode() const { return m_mode; }
     bool modeFresh() const;
-    bool faultLatched() const { return m_faultLatched; }
+    bool faultLatched() const { return m_faultEndpoints.contains(description()); }
     std::optional<OmPower::EventKind> lastPowerAcknowledgement() const { return isConnected() ? m_lastPowerAcknowledgement : std::nullopt; }
     PowerState powerState() const { return isConnected() && modeFresh() ? m_powerState : PowerState::Unknown; }
     std::optional<Command> lastCompletedCommand() const { return isConnected() ? m_lastCompletedCommand : std::nullopt; }
@@ -76,6 +78,7 @@ public:
     bool commandAvailable(Command command, bool powerOnConfirmed = false) const;
     bool sendCommand(Command command, bool powerOnConfirmed = false);
 signals:
+    void startupInvalidated();
     void connected();
     void disconnected();
     void connectionFailed(const QString& error);
@@ -109,9 +112,8 @@ private:
     std::optional<int> m_power;
     std::optional<OmPower::EventKind> m_mode;
     std::optional<int> m_fault;
-    bool m_faultLatched = false, m_resetAcknowledged = false;
-    QString m_faultHost;
-    quint16 m_faultPort = 0;
+    bool m_resetAcknowledged = false;
+    QSet<QString> m_faultEndpoints;
     bool m_resetModeSeen = false, m_resetZeroSeen = false;
     bool m_commandPending = false;
     std::optional<Command> m_pendingCommand, m_lastCompletedCommand;
@@ -120,6 +122,7 @@ private:
     int m_modeAttempts = 0;
     bool m_modeRetryCancelled = true;
     bool m_commandInterrupted = false;
+    QString m_deferredJournalPath;
     QString m_commandStatePath;
     QString m_interruptedHost;
     quint16 m_interruptedPort = 0;

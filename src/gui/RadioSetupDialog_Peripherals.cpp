@@ -1899,6 +1899,19 @@ void RadioSetupDialog::buildOmPowerDevice(PeripheralDeviceUi& ui, QWidget* stack
     });
 #endif
 
+    ui.afterRemoval = [u, autoOperate
+#ifdef HAVE_SERIALPORT
+                       , catPort
+#endif
+    ] {
+        u->disconnectNow();
+        autoOperate->setChecked(false);
+#ifdef HAVE_SERIALPORT
+        catPort->clear();
+#endif
+        PeripheralSettings::clearDeviceField("OmPower", "AutoOperate");
+        PeripheralSettings::clearDeviceField("OmPower", "CatPort");
+    };
     m_peripheralRowSavers.append([u]() {
         if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
             return;
@@ -3083,7 +3096,6 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->disconnectNow = [this]() { m_omPower->disconnectNetwork(); };
         ui->connectNetwork = [this](const QString& h, quint16 p) { m_omPower->connectNetwork(h, p); };
         ui->description = [this]() { return m_omPower->description(); };
-        ui->afterRemoval = [this]() { m_omPower->disconnectNetwork(); };
         buildOmPowerDevice(*ui, detailStack, refresh);
     }
     if (m_rfkit) {
@@ -3904,9 +3916,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             const bool connected = ui.isConnected();
             ui.state.source = sourceOf(ui);
             const bool connecting = effectivelyConnecting(ui);
-            const bool kpaConnecting = (ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100 || ui.kind == PeripheralDeviceUi::Kind::Trio) && connecting;
+            const bool cancellableAttempt = (ui.kind == PeripheralDeviceUi::Kind::OmPower && ui.isConnecting && ui.isConnecting()) || ((ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100 || ui.kind == PeripheralDeviceUi::Kind::Trio) && connecting);
             ui.connectButton->setText(connected ? tr("Disconnect")
-                : kpaConnecting ? tr("Cancel") : tr("Connect"));
+                : cancellableAttempt ? tr("Cancel") : tr("Connect"));
             applyStatusLabel(ui);
             if (ui.refreshExtra) {
                 ui.refreshExtra();
@@ -3921,7 +3933,7 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
                 }
             }
 
-            const bool locked = connected || kpaConnecting;
+            const bool locked = connected || cancellableAttempt;
             const QString reason = locked
                 ? tr("Disconnect or cancel to change connection settings.") : QString();
             updateFieldAvailability(ui, ui.addressEdit, locked, reason);

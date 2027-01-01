@@ -72,6 +72,7 @@ OmPowerConnection::OmPowerConnection(std::unique_ptr<OmPowerTransport> transport
     connect(&m_deadline, &QTimer::timeout, this, [this] {
         if (isConnected() || !m_wanted) return;
         m_transport->abort();
+        if (!m_autoReconnect) m_wanted = false;
         emit connectionFailed(QStringLiteral("Connection timeout"));
         scheduleRetry();
     });
@@ -84,6 +85,7 @@ OmPowerConnection::OmPowerConnection(std::unique_ptr<OmPowerTransport> transport
     connect(m_transport.get(), &OmPowerTransport::disconnected, this, [this] {
         m_deadline.stop();
         resetSession();
+        if (!m_autoReconnect) m_wanted = false;
         emit disconnected();
         scheduleRetry();
     });
@@ -97,6 +99,7 @@ OmPowerConnection::OmPowerConnection(std::unique_ptr<OmPowerTransport> transport
         m_deadline.stop();
         if (!m_wanted) return;
         resetSession();
+        if (!m_autoReconnect) m_wanted = false;
         emit connectionFailed(m_transport->errorString());
         scheduleRetry();
     });
@@ -217,6 +220,8 @@ void OmPowerConnection::connectNetwork(const QString& host, quint16 port)
         emit connectionFailed(QStringLiteral("Invalid endpoint"));
         return;
     }
+    if (!m_deferredJournalPath.isEmpty() && m_commandStatePath.isEmpty())
+        setCommandStatePath(m_deferredJournalPath);
     m_wanted = true;
     startAttempt();
 }
@@ -358,28 +363,27 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
             m_modeRetryCancelled = true;
         }
         if (m_pendingCommand == Command::PowerOn && event.kind == Kind::WarmingUp) {
+            if (m_mode != Kind::WarmingUp || !modeFresh()) m_startupWarmReports = 0;
             if (m_startupWarmReports < 2) ++m_startupWarmReports;
         }
         m_mode = event.kind;
         m_powerState = PowerState::On;
         m_modeAge.start();
-        if (m_pendingCommand == Command::PowerOn && m_lastPowerAcknowledgement == Kind::PowerOnAcknowledged && !m_faultLatched && (event.kind == Kind::WarmingUp || event.kind == Kind::StandbyUnavailable || event.kind == Kind::StandbyReady || event.kind == Kind::Operate)) {
+        if (m_pendingCommand == Command::PowerOn && m_lastPowerAcknowledgement == Kind::PowerOnAcknowledged && !faultLatched() && (event.kind == Kind::WarmingUp || event.kind == Kind::StandbyUnavailable || event.kind == Kind::StandbyReady || event.kind == Kind::Operate)) {
             completePendingCommand();
         }
         if (m_pendingCommand == Command::Standby && event.kind == Kind::StandbyReady) {
             completePendingCommand();
         }
-        if (m_pendingCommand == Command::Operate && event.kind == Kind::Operate && !m_faultLatched) {
+        if (m_pendingCommand == Command::Operate && event.kind == Kind::Operate && !faultLatched()) {
             completePendingCommand();
         }
         if (event.kind == Kind::FatalFault) {
-            m_faultLatched = true;
-            m_faultHost = m_host;
-            m_faultPort = m_port;
+            m_faultEndpoints.insert(description());
             m_resetAcknowledged = false;
         }
         if (m_resetAcknowledged) {
-            m_resetModeSeen = event.kind == Kind::StandbyReady || event.kind == Kind::Operate;
+            m_resetModeSeen = event.kind == Kind::StandbyUnavailable || event.kind == Kind::StandbyReady || event.kind == Kind::Operate;
         }
         break;
     case Kind::FaultCode:
@@ -387,9 +391,7 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
         m_faultAge.start();
         if (event.value != 0) {
             m_modeRetryCancelled = true;
-            m_faultLatched = true;
-            m_faultHost = m_host;
-            m_faultPort = m_port;
+            m_faultEndpoints.insert(description());
             m_resetAcknowledged = false;
         } else if (m_resetAcknowledged) {
             m_resetZeroSeen = true;
@@ -401,6 +403,12 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
         break;
     case Kind::PowerOnAcknowledged: case Kind::PowerOffAcknowledged:
         m_modeRetryCancelled = true;
+        if (event.kind == Kind::PowerOffAcknowledged || m_pendingCommand != Command::PowerOn
+            || m_lastPowerAcknowledgement == Kind::PowerOnAcknowledged) {
+            emit startupInvalidated();
+            m_lastCompletedCommand.reset();
+        }
+        m_startupWarmReports = 0;
         m_lastPowerAcknowledgement = event.kind;
         if (m_pendingCommand == Command::PowerOff && event.kind == Kind::PowerOffAcknowledged) {
             completePendingCommand();
@@ -418,7 +426,7 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
     if (m_commandPending && m_pendingCommand == Command::PowerOn
         && m_startupWarmReports >= 2 && m_mode == Kind::WarmingUp
         && modeFresh() && currentRadioState() == RadioState::Receive
-        && !m_faultLatched && fresh(m_faultAge, 1000) && m_fault == 0
+        && !faultLatched() && fresh(m_faultAge, 1000) && m_fault == 0
         && fresh(m_powerAge, 1000) && m_power == 0
         && !m_commandInterrupted && !m_commandStorageError) {
         completePendingCommand();
@@ -430,16 +438,14 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
         && m_commandPending && m_pendingCommand == Command::ResetFault
         && m_commandAge.isValid() && !m_commandTimedOut
         && m_commandAge.elapsed() < commandResponseTimeoutMs(m_pendingCommand)
-        && modeFresh() && (m_mode == Kind::StandbyReady || m_mode == Kind::Operate)
+        && modeFresh() && (m_mode == Kind::StandbyUnavailable || m_mode == Kind::StandbyReady || m_mode == Kind::Operate)
         && fresh(m_faultAge, 1000) && m_fault == 0
         && fresh(m_powerAge, 1000) && m_power == 0) {
         completePendingCommand();
         if (!m_commandPending) {
-            m_faultLatched = false;
+            m_faultEndpoints.remove(description());
             m_resetAcknowledged = false;
             m_resetModeSeen = m_resetZeroSeen = false;
-            m_faultHost.clear();
-            m_faultPort = 0;
         }
     }
 }
@@ -452,7 +458,7 @@ void OmPowerConnection::retryPendingMode()
         return;
     }
     if (!isConnected() || currentRadioState() != RadioState::Receive
-        || m_commandStorageError || m_commandInterrupted || m_faultLatched
+        || m_commandStorageError || m_commandInterrupted || faultLatched()
         || !m_commandStateLock || !m_commandStateLock->isLocked()) {
         m_modeRetryCancelled = true;
         return;
@@ -570,12 +576,12 @@ bool OmPowerConnection::commandAvailable(Command command, bool powerOnConfirmed)
     if (!isConnected() || m_radio != RadioState::Receive || !fresh(m_radioAge, 2000)
         || m_commandStorageError || !m_commandStateLock || !m_commandStateLock->isLocked() || m_commandInterrupted || m_commandPending || m_transport->bytesToWrite() != 0) return false;
     // Silence is not proof of power-off; power-on needs explicit confirmation.
-    if (command == Command::PowerOn) return powerOnConfirmed && !m_faultLatched && !m_mode.has_value() && !rawPower().has_value() && powerState() == PowerState::Unknown;
+    if (command == Command::PowerOn) return powerOnConfirmed && !faultLatched() && !m_mode.has_value() && !rawPower().has_value() && powerState() == PowerState::Unknown;
     // FatalFault may be a one-shot event. Permit only an explicit reset of a
     // fault observed at this endpoint, with fresh RX and fresh zero RF.
     // Missing/stale mode is not evidence of a safe normal operating mode.
     if (command == Command::ResetFault) {
-        return m_faultLatched && m_faultHost == m_host && m_faultPort == m_port
+        return faultLatched()
             && fresh(m_powerAge, 1000) && m_power == 0;
     }
     if (!modeFresh() || !fresh(m_powerAge, 1000) || m_power != 0) return false;
@@ -585,7 +591,7 @@ bool OmPowerConnection::commandAvailable(Command command, bool powerOnConfirmed)
     case Command::Standby:
         return m_mode == Kind::Operate;
     case Command::Operate:
-        return m_mode == Kind::StandbyReady && !m_faultLatched
+        return m_mode == Kind::StandbyReady && !faultLatched()
             && fresh(m_faultAge, 1000) && m_fault == 0;
     default:
         return false;
@@ -633,7 +639,7 @@ bool OmPowerConnection::sendCommand(Command command, bool powerOnConfirmed)
     m_commandAge.start();
     m_commandTimedOut = false;
     m_modeAttempts = 1;
-    m_modeRetryCancelled = m_faultLatched || (command != Command::Standby && command != Command::Operate);
+    m_modeRetryCancelled = faultLatched() || (command != Command::Standby && command != Command::Operate);
     qCDebug(lcOmPower) << "OM TCP TX command=" << int(command)
             << "hex=" << QByteArray(&byte, 1).toHex() << "queued_before=" << m_transport->bytesToWrite();
     const bool accepted = m_transport->write(&byte, 1) == 1;

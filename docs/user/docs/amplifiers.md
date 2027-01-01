@@ -582,6 +582,16 @@ while transmitting, tuning or when the radio state is unknown. Software
 checks do not replace an independent RF interlock or the manufacturer's
 operating instructions.
 
+Control and the optional CAT serial port require a FlexRadio. The CAT responder
+answers read-only Kenwood `FA;` frequency queries on HF (1.8–29.7 MHz) at
+9600 baud, 8N1. It holds the last confirmed RX frequency during transmit.
+
+**Auto operate** is off by default. When enabled, an explicit POWER ON can
+request OPERATE once after confirmed startup, ready standby, fresh RX and zero
+RF. The request expires after five minutes. OFF, another startup, TX, TUNE,
+unknown radio state, a fault, timeout, disconnection or another command click
+cancels it. Removing the device clears its Auto operate and CAT settings.
+
 Standby and Operate can make up to two bounded retries within the original
 ten-second response window when the required conditions remain valid. Power
 On, Power Off and Reset Fault are not automatically retried. Reconnection
