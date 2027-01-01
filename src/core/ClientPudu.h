@@ -95,6 +95,7 @@ public:
     // Audio owner: mirror a presented auxiliary source into UI-facing meters.
     // Copies atomic snapshots only; parameters and processing histories stay local.
     void copyMeteringFrom(const ClientPudu& source) noexcept;
+    void copyLiveFrom(const ClientPudu& source) noexcept;
 
     double sampleRate() const noexcept
     { return m_sampleRate.load(std::memory_order_relaxed); }

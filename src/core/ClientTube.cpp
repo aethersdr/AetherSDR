@@ -164,6 +164,10 @@ void ClientTube::copyMeteringFrom(const ClientTube& source) noexcept
     m_meters.inputPeakDb.store(source.inputPeakDb(), std::memory_order_relaxed);
     m_meters.outputPeakDb.store(source.outputPeakDb(), std::memory_order_relaxed);
     m_meters.driveAppliedDb.store(source.driveAppliedDb(), std::memory_order_relaxed);
+}
+
+void ClientTube::copyLiveFrom(const ClientTube& source) noexcept
+{
     TubeLive live;
     if (source.readLive(live)) {
         m_live.publish(live);

@@ -273,12 +273,6 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
         body->addWidget(m_viewStack, 1);
     }
 
-    // Bottom row: Attack, Hold, Release, Floor (small knobs).
-    auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
-
-    // Attack: 0.1..100 ms exponential.
-
     // Hold: 0..500 ms linear.
     m_hold = makeKnob("Hold");
     m_hold->setRange(0.0f, 500.0f);
@@ -290,7 +284,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
     });
     connect(m_hold, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyHold);
-    bottom->addWidget(m_hold, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
+    left->addWidget(m_hold, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Release: 5..2000 ms exponential.
     m_release = makeKnob("Release");
@@ -307,7 +301,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
     });
     connect(m_release, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyRelease);
-    bottom->addWidget(m_release, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
+    left->addWidget(m_release, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Floor: -80..0 dB linear.
     m_floor = makeKnob("Floor");
@@ -320,7 +314,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
     });
     connect(m_floor, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyFloor);
-    bottom->addWidget(m_floor, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
+    left->addWidget(m_floor, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     // Ratio tucked in alongside — not in the vanilla Ableton layout,
     // but necessary because Ableton's Gate is pure-gate and we need
@@ -339,14 +333,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
     });
     connect(m_ratio, &ClientCompKnob::valueChanged,
             this, &StripGatePanel::applyRatio);
-    bottom->addWidget(m_ratio, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
-
-    // Thresh and Return lead the row: they are the two the operator sets
-    // first, and they were the column this layout did away with.
-    for (int i = bottom->count(); i > 0; --i) {
-        left->addItem(bottom->takeAt(0));
-    }
-    delete bottom;
+    left->addWidget(m_ratio, light ? 1 : 0, light ? Qt::Alignment{} : Qt::AlignHCenter);
 
     root->addLayout(toolbar);
     root->addLayout(body, 1);

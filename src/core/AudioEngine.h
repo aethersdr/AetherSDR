@@ -399,6 +399,10 @@ public:
     // The received audio before and after the noise reduction, for a picture
     // of it. Kept only while watched.
     NrTap& nrTap() { return m_nrTap; }
+
+    // The docked meters stay live without the much larger AetherRX pictures.
+    void watchRxPictures() { m_rxPictureWatchers.fetch_add(1, std::memory_order_relaxed); }
+    void unwatchRxPictures() { m_rxPictureWatchers.fetch_sub(1, std::memory_order_relaxed); }
     QJsonObject opusTxPacingDiagnostics() const;
     // Tell the engine the main RX source is (or is not) the demo, so the main NR2
     // filter uses the original 256/2 geometry the demo's tiny frames need. Rebuilds
@@ -1659,6 +1663,7 @@ private:
     std::atomic<float> m_nrGain{1.0f};
     std::atomic<bool>  m_nrGainActive{false};
     NrTap              m_nrTap;
+    std::atomic<int>   m_rxPictureWatchers{0};
     // Last values actually emitted, so a block that reports the same reading
     // costs nothing. Audio thread only.
     float              m_lastPublishedNrGain{-1.0f};

@@ -342,7 +342,6 @@ void checkMeterCopies()
         presented.process(audio);
     }
     const std::uint32_t gateBlocks = main.gate.liveBlocks();
-    main.eq.copyLiveFrom(presented.eq);
     main.gate.copyMeteringFrom(presented.gate);
     main.comp.copyMeteringFrom(presented.comp);
     main.tube.copyMeteringFrom(presented.tube);
@@ -367,6 +366,13 @@ void checkMeterCopies()
     CompLive comp[2];
     TubeLive tube[2];
     ExciterLive exciter[2];
+    check(!main.eq.readLive(eq[1]) && !main.comp.readLive(comp[1])
+          && !main.tube.readLive(tube[1]) && !main.pudu.readLive(exciter[1]),
+          "meter updates alone leave the large picture snapshots untouched");
+    main.eq.copyLiveFrom(presented.eq);
+    main.comp.copyLiveFrom(presented.comp);
+    main.tube.copyLiveFrom(presented.tube);
+    main.pudu.copyLiveFrom(presented.pudu);
     check(main.gate.liveBlocks() != gateBlocks
           && presented.eq.readLive(eq[0]) && main.eq.readLive(eq[1])
           && eq[0].frames == eq[1].frames && eq[0].output == eq[1].output

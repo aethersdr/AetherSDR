@@ -58,15 +58,15 @@ void NrTap::feed(const void* source, NrMethod method, int rate, int delayFrames,
 int nrDelayFrames(NrMethod method, int rate) noexcept
 {
     // Measured at 48 kHz by correlating output with input. At 24 kHz the
-    // methods that work at 48 kHz add their two resamplers. BNR's needs an
-    // NVIDIA GPU and MNR's a Mac to measure: theirs are one block of each.
+    // methods that work at 48 kHz add their two resamplers. BNR uses an
+    // estimated one-block delay until measured on an NVIDIA GPU.
     constexpr double kResamplersMs = 141.2;
     double ms = 0.0;
     bool resampled = false;
     switch (method) {
     case NrMethod::Nr2:  ms = 42.7; break;
     case NrMethod::Nr4:  ms = 40.0; break;
-    case NrMethod::Mnr:  ms = 21.3; break;
+    case NrMethod::Mnr:  return rate == 48000 ? 1024 : 512;  // MacNRFilter prefills one FFT window.
     case NrMethod::Dfnr: ms = 30.0; resampled = true; break;
     case NrMethod::Rn2:  ms = 20.0; resampled = true; break;
     case NrMethod::Bnr:  ms = 10.0; resampled = true; break;

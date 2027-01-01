@@ -38,6 +38,7 @@ public:
     {
         engine.processMixedRxAudioData(audio, AudioEngine::RxDspSource::Main, nullptr);
     }
+    static void prepareRate(AudioEngine& engine, int rate) { engine.resetMainPcmState(rate); }
     static void openOutput(AudioEngine& engine) { engine.m_lineOutCaptureEnabled = true; }
     static void setOutput(AudioEngine& engine, QIODevice* device)
     {
@@ -71,6 +72,7 @@ bool switchOn(AudioEngine& audio, NrMethod method)
 {
     switch (method) {
     case NrMethod::None: return true;
+    case NrMethod::Mnr: audio.setMnrEnabled(true); return audio.mnrEnabled();
     case NrMethod::Nr2: audio.setNr2Enabled(true); return audio.nr2Enabled();
     case NrMethod::Nr4: audio.setNr4Enabled(true); return audio.nr4Enabled();
     case NrMethod::Rn2: audio.setRn2Enabled(true); return audio.rn2Enabled();
@@ -189,11 +191,20 @@ private slots:
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
 {
     QTest::addColumn<int>("method");
-    QTest::newRow("NR2") << static_cast<int>(NrMethod::Nr2);
-    QTest::newRow("NR4") << static_cast<int>(NrMethod::Nr4);
-    QTest::newRow("RN2") << static_cast<int>(NrMethod::Rn2);
-    QTest::newRow("DFNR") << static_cast<int>(NrMethod::Dfnr);
-    QTest::newRow("NNR") << static_cast<int>(NrMethod::Nnr);
+    QTest::addColumn<int>("rate");
+    for (int rate : {24000, 48000}) {
+        const auto add = [rate](const char* name, NrMethod method) {
+            QTest::addRow("%s-%d", name, rate) << static_cast<int>(method) << rate;
+        };
+        add("NR2", NrMethod::Nr2);
+        add("NR4", NrMethod::Nr4);
+        add("RN2", NrMethod::Rn2);
+        add("DFNR", NrMethod::Dfnr);
+        add("NNR", NrMethod::Nnr);
+#ifdef Q_OS_MACOS
+        add("MNR", NrMethod::Mnr);
+#endif
+    }
 }
 
 // The real filters: a voice in noise goes in, and its waveform must stand at
@@ -201,26 +212,29 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
 {
     QFETCH(int, method);
+    QFETCH(int, rate);
+    const int blockFrames = rate / 100;
     AudioEngine audio;
+    AudioEngineRatesTestAccess::prepareRate(audio, rate);
     AudioEngineRatesTestAccess::openOutput(audio);
     if (!switchOn(audio, static_cast<NrMethod>(method))) {
         QSKIP("this build cannot run it");
     }
     audio.nrTap().watch();
     QRandomGenerator random(7);
-    constexpr int kReach = 40 * kRate / 1000;  // 40 ms either way
+    constexpr int kReach = 960;  // 40 ms at 24 kHz, 20 ms at 48 kHz
     std::vector<double> alike(2 * kReach + 1);
     int pictures = 0;
     std::uint32_t seen = 0;
     auto live = std::make_unique<NrLive>();
     double phase = 0.0;
     for (int block = 0; block < 700; ++block) {
-        QByteArray bytes(kBlock * 2 * static_cast<int>(sizeof(float)), 0);
+        QByteArray bytes(blockFrames * 2 * static_cast<int>(sizeof(float)), 0);
         auto* out = reinterpret_cast<float*>(bytes.data());
-        for (int i = 0; i < kBlock; ++i) {
-            const double t = (block * kBlock + i) / static_cast<double>(kRate);
+        for (int i = 0; i < blockFrames; ++i) {
+            const double t = (block * blockFrames + i) / static_cast<double>(rate);
             const double syllable = std::pow(std::max(0.0, std::sin(2.0 * std::numbers::pi * 2.7 * t)), 0.6);
-            phase += 2.0 * std::numbers::pi * (125.0 + 20.0 * std::sin(4.4 * t)) / kRate;
+            phase += 2.0 * std::numbers::pi * (125.0 + 20.0 * std::sin(4.4 * t)) / rate;
             double voice = 0.0;
             for (int h = 2; h < 20; ++h) {
                 voice += std::exp(-std::pow((h * 125.0 - 600.0) / 400.0, 2.0)) * std::sin(h * phase + h * h);
@@ -232,7 +246,7 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
         if (block > 250 && audio.nrTap().read(*live) && live->blocks != seen) {
             seen = live->blocks;
             QCOMPARE(static_cast<int>(live->method), method);
-            QCOMPARE(static_cast<int>(live->rate), kRate);
+            QCOMPARE(static_cast<int>(live->rate), rate);
             ++pictures;
             for (int lag = -kReach; lag <= kReach; ++lag) {
                 for (int i = kReach; i < NrLive::kSamples - kReach; ++i) {
@@ -246,8 +260,11 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
     audio.nrTap().unwatch();
     QVERIFY(pictures > 50);
     const auto best = std::max_element(alike.begin(), alike.end()) - alike.begin() - kReach;
-    QVERIFY2(std::abs(best) * 1000 / kRate <= 15,
-             qPrintable(QStringLiteral("%1 ms apart").arg(best * 1000 / kRate)));
+    if (method == static_cast<int>(NrMethod::Mnr)) {
+        QCOMPARE(best, 0);
+    }
+    QVERIFY2(std::abs(best) * 1000 / rate <= 15,
+             qPrintable(QStringLiteral("%1 ms apart").arg(best * 1000 / rate)));
 }
 
 void RxShowcaseUiTest::watchingChangesNoSample_data()
@@ -284,8 +301,8 @@ void RxShowcaseUiTest::watchingChangesNoSample()
             all += AudioEngineRatesTestAccess::takeOutput(audio);
         }
         if (watched) {
-            NrLive live;
-            runs = runs && audio.nrTap().read(live) && static_cast<int>(live.method) == method;
+            auto live = std::make_unique<NrLive>();
+            runs = runs && audio.nrTap().read(*live) && live->blocks > 0 && static_cast<int>(live->method) == method;
             audio.nrTap().unwatch();
         }
         AudioEngineRatesTestAccess::setOutput(audio, nullptr);
@@ -295,6 +312,7 @@ void RxShowcaseUiTest::watchingChangesNoSample()
     const QByteArray watched = heard(true);
     QVERIFY(runs);
     QVERIFY(alone.size() > kRate * static_cast<int>(sizeof(float)));
+    QVERIFY(alone != QByteArray(alone.size(), 0));
     QVERIFY(alone == watched);
 }
 

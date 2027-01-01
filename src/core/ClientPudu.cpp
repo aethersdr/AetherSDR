@@ -190,6 +190,10 @@ void ClientPudu::copyMeteringFrom(const ClientPudu& source) noexcept
     m_meters.inputPeakDb.store(source.inputPeakDb(), std::memory_order_relaxed);
     m_meters.outputPeakDb.store(source.outputPeakDb(), std::memory_order_relaxed);
     m_meters.wetRmsDb.store(source.wetRmsDb(), std::memory_order_relaxed);
+}
+
+void ClientPudu::copyLiveFrom(const ClientPudu& source) noexcept
+{
     ExciterLive live;
     if (source.readLive(live)) {
         m_live.publish(live);
