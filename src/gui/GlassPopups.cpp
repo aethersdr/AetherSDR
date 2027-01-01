@@ -2,6 +2,7 @@
 
 #include "CanonWindow.h"
 #include "FramelessMessageBox.h"
+#include "FramelessResizer.h"
 #include "FramelessWindowTitleBar.h"
 #include "GlassGround.h"
 #include "core/AppSettings.h"
@@ -14,10 +15,15 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFontDialog>
+#include <QIcon>
 #include <QLayout>
+#include <QList>
+#include <QPointer>
+#include <QMargins>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QTimer>
 
 namespace AetherSDR {
 
@@ -41,8 +47,8 @@ QString popupRules(const QWidget* scope)
         "QPushButton#disconnectButton { background: {{color.canon.keyOnDark}};"
         " color: {{color.canon.danger}}; }"
         "QLineEdit, QAbstractSpinBox, QComboBox { min-height: 24px; padding-left: 6px; }"
-        "QAbstractItemView::item { padding: 6px 8px; }"
-        "QAbstractItemView::item:selected { background: {{color.canon.keyOnDark}};"
+        "QAbstractItemView::item { padding: 5px 7px; border: 1px solid transparent; }"
+        "QAbstractItemView::item:selected { background: {{color.canon.keyOnDark}}; border-color: {{color.canon.cyan}};"
         " color: {{color.canon.ink}}; }"
         "QPushButton#disconnectButton:disabled, QPushButton:disabled { background: transparent;"
         " color: {{color.control.unavailable}}; border-color: {{color.canon.line}}; }"
@@ -51,18 +57,27 @@ QString popupRules(const QWidget* scope)
         "QProgressBar::chunk { background: {{color.canon.cyan}}; border-radius: 3px; }")
         // One lit key: the dialog's named main action, or else its default button.
         .arg(scope->findChild<QPushButton*>(QStringLiteral("primaryButton"))
-                 ? QStringLiteral("QPushButton#primaryButton") : QStringLiteral("QPushButton:default"));
+                 ? QStringLiteral("QPushButton#primaryButton:enabled") : QStringLiteral("QPushButton:default:enabled"));
 }
 
 // Brings a dialog's own layout margins level with the title above them.
 constexpr int kSideMarginPx = 5;
 
+// QWidget::destroy() and create() are protected.
+struct NativeWindow : QWidget {
+    static void remake(QWidget* window)
+    {
+        (window->*(&NativeWindow::destroy))(true, true);
+        (window->*(&NativeWindow::create))(0, true, true);
+    }
+};
+
 // Keeps one dressed pop-up's header in place, and hands the dialog back its own
 // style sheet if the theme changes to one without glass while it is open.
 class PopupDress final : public QObject {
 public:
-    PopupDress(QDialog* dialog, FramelessWindowTitleBar* bar)
-        : QObject(dialog), m_dialog(dialog), m_bar(bar), m_ownSheet(dialog->styleSheet())
+    explicit PopupDress(QDialog* dialog)
+        : QObject(dialog), m_dialog(dialog)
     {
         apply();
         // After ThemeManager's own pass over the sheets it tracks.
@@ -76,8 +91,13 @@ protected:
     {
         if (watched == m_dialog) {
             if (event->type() == QEvent::Show) {
-                dropButtonIcons();
+                // QInputDialog and some callers add their buttons after Polish.
+                apply();
                 fitFixedHeight();
+            }
+            if (event->type() == QEvent::Hide && m_frame != m_glass) {
+                // A reusable dialog can change its native frame safely between shows.
+                QTimer::singleShot(0, this, &PopupDress::apply);
             }
             if (m_bar && event->type() == QEvent::WindowTitleChange) {
                 m_bar->setTitleText(m_dialog->windowTitle());
@@ -93,29 +113,141 @@ private:
     void apply()
     {
         auto& tm = ThemeManager::instance();
-        const bool glass = GlassGround::active(m_dialog);
-        // Set directly, not through applyStyleSheet: a dialog that registered
-        // a themed sheet there already has it back once the glass goes.
-        if (glass || tm.tokensForWidget(m_dialog).isEmpty()) {
-            m_dialog->setStyleSheet(glass ? tm.resolveFor(m_dialog, popupRules(m_dialog)) : m_ownSheet);
+        // An unscoped popup inherits its parent's colors on flat themes, even
+        // when the parent (e.g. AetherTX on Default Light) has its own glass.
+        const bool unscoped = theme::containerOf(m_dialog).isEmpty();
+        const bool glass = unscoped
+            ? !tm.valueAt(QStringLiteral("dialog"), QStringLiteral("color.canon.glass.top")).isEmpty()
+            : GlassGround::active(m_dialog);
+        if (!glass && !m_ground) {
+            return;
         }
-        if (m_bar) {
+        if (glass && unscoped) {
+            theme::setContainer(m_dialog, QStringLiteral("dialog"));
+            m_addedScope = true;
+            if (m_ground) {
+                // ThemeManager may have refreshed the hidden ground before the
+                // dialog regained its own scope.
+                m_ground->show();
+                if (auto* bar = m_ownBar ? m_ownBar : m_bar) {
+                    bar->setGlass(true);
+                }
+            }
+        }
+        if (!m_ground) {
+            prepare();
+        }
+        // Replacing an on-screen handle can break the modal owner/focus chain.
+        // Keep the current frame until the dialog closes. Colors change now.
+        if (!m_dialog->isVisible()) {
+            updateFrame(glass);
+        }
+        if (glass && !m_glass) {
+            m_ownSheet = m_dialog->styleSheet();
+        }
+        if (glass) {
+            m_dialog->setStyleSheet(tm.resolveFor(m_dialog, popupRules(m_dialog)));
+        } else if (m_glass && tm.tokensForWidget(m_dialog).isEmpty()) {
+            m_dialog->setStyleSheet(m_ownSheet);
+        }
+        m_glass = glass;
+        syncButtonIcons(glass);
+        if (m_bar && m_frame) {
             m_dialog->setContentsMargins(kSideMarginPx, m_bar->minimumHeight(), kSideMarginPx, kSideMarginPx);
-            // Wide enough for the whole title beside the close button.
             m_dialog->setMinimumWidth(qMax(m_dialog->minimumWidth(), m_bar->sizeHint().width()));
             place();
         } else if (auto* box = qobject_cast<FramelessMessageBox*>(m_dialog)) {
             box->refreshTitleBar();
         }
+        if (!glass && !m_frame) {
+            if (m_addedScope) {
+                theme::setContainer(m_dialog, QString());
+                m_addedScope = false;
+            }
+            if (!m_wasTranslucent) {
+                m_ground->hide();
+            }
+            if (m_ownBar) {
+                m_ownBar->setGlass(false);
+            }
+        }
     }
 
-    // A glass key carries its label alone, not the desktop's icon. Done as the
-    // dialog is shown: QInputDialog builds its buttons only then.
-    void dropButtonIcons()
+    void prepare()
     {
+        m_ownBar = m_dialog->findChild<FramelessWindowTitleBar*>(Qt::FindDirectChildrenOnly);
+        m_wasFrameless = m_dialog->windowFlags().testFlag(Qt::FramelessWindowHint);
+        m_wasTranslucent = m_dialog->testAttribute(Qt::WA_TranslucentBackground);
+        // QProgressDialog lays out its own children and has no room for a bar.
+        m_frameless = !qobject_cast<QProgressDialog*>(m_dialog)
+            && AppSettings::instance().value("FramelessWindow", "True").toString() == "True";
+        if (!m_ownBar && m_frameless) {
+            m_bar = new FramelessWindowTitleBar(m_dialog->windowTitle(), m_dialog);
+            m_bar->hide();
+            FramelessResizer::install(m_dialog);
+        }
+        m_ground = new GlassGround(m_dialog, nullptr, m_ownBar ? m_ownBar : m_bar);
+    }
+
+    void updateFrame(bool glass)
+    {
+        if (glass == m_frame) {
+            return;
+        }
+        m_frame = glass;
+        if (m_ownBar) {
+            m_ownBar->setCloseOnly(glass);
+        }
+        if (m_bar) {
+            if (glass) {
+                m_margins = m_dialog->contentsMargins();
+                m_minWidth = m_dialog->minimumWidth();
+                m_bar->setCloseOnly(true);
+            } else {
+                m_dialog->setContentsMargins(m_margins);
+                m_dialog->setMinimumWidth(m_minWidth);
+            }
+            m_dialog->setWindowFlag(Qt::FramelessWindowHint, glass || m_wasFrameless);
+            m_bar->setVisible(glass);
+        }
+        // An opaque native window keeps black corners. Qt can create the
+        // handle before Polish, so recreate it here only while off screen.
+        if (m_frameless || m_wasFrameless) {
+            m_dialog->setAttribute(Qt::WA_TranslucentBackground, glass || m_wasTranslucent);
+            if (m_dialog->testAttribute(Qt::WA_WState_Created)) {
+                NativeWindow::remake(m_dialog);
+            }
+        }
+        m_ground->setVisible(glass || m_wasTranslucent);
+        if (!glass && m_fixedHeight) {
+            m_dialog->setFixedHeight(m_fixedHeight);
+            m_fixedHeight = 0;
+        }
+    }
+
+    struct ButtonIcon {
+        QPointer<QAbstractButton> button;
+        QIcon icon;
+    };
+
+    void syncButtonIcons(bool glass)
+    {
+        if (!glass) {
+            // A caller may have replaced an icon while glass was active.
+            for (auto it = m_icons.crbegin(); it != m_icons.crend(); ++it) {
+                if (it->button && it->button->icon().isNull()) {
+                    it->button->setIcon(it->icon);
+                }
+            }
+            m_icons.clear();
+            return;
+        }
         for (auto* box : m_dialog->findChildren<QDialogButtonBox*>()) {
             for (QAbstractButton* button : box->buttons()) {
-                button->setIcon(QIcon());
+                if (!button->icon().isNull()) {
+                    m_icons.append(ButtonIcon{button, button->icon()});
+                    button->setIcon(QIcon());
+                }
             }
         }
     }
@@ -125,7 +257,7 @@ private:
     void fitFixedHeight()
     {
         QLayout* layout = m_dialog->layout();
-        if (!layout || m_dialog->minimumHeight() != m_dialog->maximumHeight()) {
+        if (!m_glass || !layout || m_dialog->minimumHeight() != m_dialog->maximumHeight()) {
             return;
         }
         for (QWidget* child : m_dialog->findChildren<QWidget*>()) {
@@ -136,13 +268,16 @@ private:
         const int need = qMax(layout->totalHeightForWidth(m_dialog->width()),
                               layout->totalSizeHint().height());
         if (need > m_dialog->height()) {
+            if (!m_fixedHeight) {
+                m_fixedHeight = m_dialog->height();
+            }
             m_dialog->setFixedHeight(need);
         }
     }
 
     void place()
     {
-        if (!m_bar) {
+        if (!m_bar || !m_frame) {
             return;
         }
         m_bar->setGeometry(0, 0, m_dialog->width(), m_bar->minimumHeight());
@@ -150,17 +285,20 @@ private:
     }
 
     QDialog*                 m_dialog;
-    FramelessWindowTitleBar* m_bar;   // null where the dialog brought its own
+    FramelessWindowTitleBar* m_bar{nullptr};
+    FramelessWindowTitleBar* m_ownBar{nullptr};
+    GlassGround*             m_ground{nullptr};
+    QMargins                 m_margins;
+    int                      m_minWidth{0};
+    int                      m_fixedHeight{0};
+    bool                     m_frameless{false};
+    bool                     m_wasFrameless{false};
+    bool                     m_wasTranslucent{false};
+    bool                     m_addedScope{false};
+    bool                     m_frame{false};
+    bool                     m_glass{false};
     QString                  m_ownSheet;
-};
-
-// QWidget::destroy() and create() are protected.
-struct NativeWindow : QWidget {
-    static void remake(QWidget* window)
-    {
-        (window->*(&NativeWindow::destroy))(true, true);
-        (window->*(&NativeWindow::create))(0, true, true);
-    }
+    QList<ButtonIcon>        m_icons;
 };
 
 }  // namespace
@@ -170,10 +308,10 @@ void GlassPopups::install(QApplication* app)
     app->installEventFilter(new GlassPopups(app));
 }
 
-// On the application, so it sees every event: a dialog built where it is used has
-// no other hook. All but the one Polish of each window leave at the first test.
 bool GlassPopups::eventFilter(QObject* watched, QEvent* event)
 {
+    // Most pop-ups are plain Qt dialogs created at the call site. Only their
+    // initial polish needs inspection, so reject other events before casting.
     if (event->type() == QEvent::Polish && watched->isWidgetType()
         && static_cast<QWidget*>(watched)->isWindow()) {
         if (auto* dialog = qobject_cast<QDialog*>(watched)) {
@@ -190,41 +328,7 @@ void GlassPopups::dress(QDialog* dialog)
         || dialog->findChild<GlassGround*>(Qt::FindDirectChildrenOnly)) {
         return;
     }
-    const bool unscoped = theme::containerOf(dialog).isEmpty();
-    if (unscoped) {
-        theme::setContainer(dialog, QStringLiteral("dialog"));
-    }
-    if (!GlassGround::active(dialog)) {
-        if (unscoped) {
-            theme::setContainer(dialog, QString());   // as it was: its parent's scope
-        }
-        return;
-    }
-
-    auto* ownBar = dialog->findChild<FramelessWindowTitleBar*>(Qt::FindDirectChildrenOnly);
-    FramelessWindowTitleBar* newBar = nullptr;
-    // QProgressDialog places its children itself and leaves no room for a header.
-    const bool frameless = !qobject_cast<QProgressDialog*>(dialog)
-        && AppSettings::instance().value("FramelessWindow", "True").toString() == "True";
-    if (!ownBar && frameless) {
-        dialog->setWindowFlag(Qt::FramelessWindowHint);
-        newBar = new FramelessWindowTitleBar(dialog->windowTitle(), dialog);
-    }
-    if (auto* bar = ownBar ? ownBar : newBar) {
-        bar->setCloseOnly();
-    }
-    new GlassGround(dialog, nullptr, ownBar ? ownBar : newBar);
-    // show() makes the native window before it polishes the dialog, and a window
-    // made opaque stays opaque: make it again, or its round corners are black.
-    // It isn't on screen yet, and setWindowFlags() replaces it the same way.
-    // (A dialog may be polished while it is being built, before it is frameless.)
-    if (frameless || dialog->windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        dialog->setAttribute(Qt::WA_TranslucentBackground);
-        if (dialog->testAttribute(Qt::WA_WState_Created)) {
-            NativeWindow::remake(dialog);
-        }
-    }
-    new PopupDress(dialog, newBar);
+    new PopupDress(dialog);
 }
 
 }  // namespace AetherSDR

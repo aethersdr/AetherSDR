@@ -23,7 +23,7 @@ public:
     void setGlass(bool on);
 
     // For a pop-up that is answered and gone: no Minimize or Maximize.
-    void setCloseOnly();
+    void setCloseOnly(bool on);
 
 protected:
     void enterEvent(QEnterEvent* event) override;
