@@ -161,6 +161,23 @@ static QLabel* makeValueLabel(const QString& text)
     return label;
 }
 
+// The Max Power field shows and parses a decimal point whatever the system's
+// region. QDoubleValidator follows the region, and where a point separates
+// thousands it rewrites 1.0 as 10 when the field loses focus. A typed comma is
+// the operator's decimal mark, so it becomes a point instead of being dropped.
+class DecimalPointValidator final : public QDoubleValidator {
+public:
+    explicit DecimalPointValidator(QObject* parent) : QDoubleValidator(parent)
+    {
+        setLocale(QLocale::c());
+    }
+    State validate(QString& input, int& pos) const override
+    {
+        input.replace(QLatin1Char(','), QLatin1Char('.'));
+        return QDoubleValidator::validate(input, pos);
+    }
+};
+
 static constexpr int kInfoLeftLabelWidth = 112;
 // Room for the right column's longest caption ("Licensed version:") and no
 // more, so its fields keep their width.
@@ -7147,7 +7164,7 @@ QWidget* RadioSetupDialog::buildXvtrTab()
         auto maxPowerRange = [this, ifEdit] {
             return XvtrPolicy::maxPowerRangeFor(ifEdit->text().toDouble(), m_model->model());
         };
-        auto* maxPwrValidator = new QDoubleValidator(maxPwrEdit);
+        auto* maxPwrValidator = new DecimalPointValidator(maxPwrEdit);
         maxPwrValidator->setDecimals(2);
         maxPwrValidator->setNotation(QDoubleValidator::StandardNotation);
         auto updateMaxPowerValidator = [maxPwrValidator, maxPowerRange] {
