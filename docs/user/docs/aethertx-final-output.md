@@ -21,7 +21,7 @@ The page is also the best place to **see your level**, because this is what the 
 *Turn Trim up until gold just shows on the loudest words. This clip goes one step too far.*
 
 1. Talk at your normal level.
-2. **Mint** is your voice in the last four seconds. The white line is the **Ceiling**.
+2. **Light blue** is your voice in the last four seconds. The white line is the **Ceiling**.
 3. Turn **Trim** until your loudest words come close to the line. A touch of **gold** now and then is fine. Gold on every word means it is too loud.
 4. If **OVR** lights, the level was over the top before the limiter caught it. Turn something down.
 
