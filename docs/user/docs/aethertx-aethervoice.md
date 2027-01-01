@@ -68,7 +68,7 @@ If the other station is loud and clear, turn it down. They will thank you.
 
 **For wide SSB (eSSB), leave AetherVoice off,** or use **Rag Chew** at 20 % or less. People run wide SSB for a full, natural sound on a strong signal. AetherVoice gives up some of that sound to get through noise, and there it has nothing to win. Use the [EQ](./aethertx-eq.md) and one gentle [compressor](./aethertx-compression.md) instead.
 
-With a transmit filter wider than 6.5 kHz it stands by, and says so.
+If the transmit filter's **high cut** is above 6.5 kHz, AetherVoice stands by and says so.
 
 ## Good to know
 

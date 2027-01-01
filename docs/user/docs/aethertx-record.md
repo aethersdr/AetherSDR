@@ -49,7 +49,7 @@ Never connect a transmitter or an amplifier directly to a receive port. Only a s
 
 No sampler? On some radios you can choose your transmit antenna, such as **ANT1**, and hear the radio's own output without a cable. Many radios deliver only silence that way while they transmit.
 
-While the Linearity page is open with **RX_A** chosen, your receiver listens to the sampler and is muted. Click another page to hear the band again.
+While the Linearity page is open with **RX_A** chosen, your receiver listens to the sampler and is muted. To hear the band again, leave the **Linearity** page and close the **LIN** applet if it is open.
 
 ### Record
 
