@@ -150,6 +150,13 @@ public:
         client.txProducer = radio.registerTxProducer(&socket);
         server.m_clients.append(std::move(client));
     }
+    // A client connected the way a real one is, its TciProtocol queries included.
+    static void connectTciClient(TciServer& server, TciClient& socket) { server.addClient(&socket); }
+    // What a client's audio_start:<receiver> declares.
+    static void declareTciReceiver(TciServer& server, TciClient& socket, int receiver)
+    {
+        server.clientStateFor(&socket)->audioReceiver = receiver;
+    }
     // A client whose text goes the production route: onTextMessage -> TciProtocol.
     static void addTciTextClient(TciServer& server, TciClient& socket, RadioModel& radio)
     {
@@ -6529,10 +6536,14 @@ void tciOtherReceiverAfterTheReleaseRefusesBoth()
 void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
 {
     using A = TxOperationIntegrationTestAccess;
-    for (const bool overOnAnotherReceiver : {false, true}) {
-        const QString label = overOnAnotherReceiver
-            ? QStringLiteral("keyed elsewhere, over on receiver 1: ")
-            : QStringLiteral("keyed elsewhere, over on receiver 0: ");
+    // The client's audio_start receiver (-1: none) decides what its key-up
+    // keys, not which number it is told is on the air: the over ends under the
+    // number it was announced with, so `true` for another would never clear.
+    const QList<std::pair<bool, int>> cases {{false, -1}, {true, -1}, {false, 1}, {true, 1}};
+    for (const auto& [overOnAnotherReceiver, declaredReceiver] : cases) {
+        const QString label = QStringLiteral("keyed elsewhere, over on receiver %1, audio_start %2: ")
+                                  .arg(overOnAnotherReceiver ? 1 : 0)
+                                  .arg(declaredReceiver);
         const QString answer = overOnAnotherReceiver ? QStringLiteral("trx:0,false;")
                                                      : QStringLiteral("trx:0,true;");
         Fixture f;
@@ -6560,7 +6571,8 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
             return message.size();
         };
         TciServer server(&f.radio);
-        A::addTciClient(server, socket, f.radio);
+        A::connectTciClient(server, socket);
+        A::declareTciReceiver(server, socket, declaredReceiver);
         const auto drain = [] {
             for (int i = 0; i != 6; ++i) {
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
@@ -6584,14 +6596,58 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
         check(!A::hasDeferredTciRequest(server),
               qPrintable(label + QStringLiteral("the key-up is not kept for later")));
 
+        // #8234: a read, and a release of PTT the client doesn't hold, answered
+        // whether the radio was transmitting, whichever receiver they named.
+        const QString otherAnswer = overOnAnotherReceiver ? QStringLiteral("trx:1,true;")
+                                                          : QStringLiteral("trx:1,false;");
+        for (const auto& [request, expected] :
+             {std::pair{QStringLiteral("trx:0;"), answer}, {QStringLiteral("trx:0,false;"), answer},
+              {QStringLiteral("trx:1;"), otherAnswer}, {QStringLiteral("trx:1,false;"), otherAnswer}}) {
+            replies.clear();
+            A::tciText(socket, request);
+            check(replies == QStringList{expected},
+                  qPrintable(label + request + QStringLiteral(" is answered with ") + expected));
+        }
+        check(f.commands.isEmpty(),
+              qPrintable(label + QStringLiteral("none of them sends anything to the radio")));
+
+        replies.clear();
         tx.setMox(false);
         drain();
         A::radioKeyedEdge(f.radio, false);
         drain();
+        check(replies.filter(QStringLiteral("trx:"))
+                  == QStringList{QStringLiteral("trx:%1,false;").arg(overOnAnotherReceiver ? 1 : 0)},
+              qPrintable(label + QStringLiteral("the end of the over names the receiver answered with true")));
         AetherTest::pumpFor(1500);
         drain();
         check(f.commands.count(QStringLiteral("mox:on")) == 0,
               qPrintable(label + QStringLiteral("the key-up is not replayed when the operator's over ends")));
+
+        if (!overOnAnotherReceiver || declaredReceiver != 1) {
+            continue;
+        }
+        // A client that declared receiver 1 keys it through trx:0 and leaves
+        // mid-over. Everyone was told trx:0 is on the air, so that must end.
+        QPointer<TciClient> leaving = new TciClient; // onClientDisconnected deleteLater()s it
+        A::connectTciClient(server, *leaving);
+        A::declareTciReceiver(server, *leaving, 1);
+        replies.clear();
+        A::tciRequest(server, *leaving, true);
+        AetherTest::pumpFor(100);
+        A::radioKeyedEdge(f.radio, true);
+        drain();
+        check(A::tciPttOwner(server) == leaving && replies.contains(QStringLiteral("trx:0,true;")),
+              qPrintable(label + QStringLiteral("fixture: the leaving client is keyed as trx 0")));
+        replies.clear();
+        emit leaving->disconnected();
+        drain();
+        A::tciText(socket, QStringLiteral("trx:0;"));
+        A::radioKeyedEdge(f.radio, false);
+        drain();
+        check(replies.filter(QStringLiteral("trx:"))
+                  == QStringList({QStringLiteral("trx:0,true;"), QStringLiteral("trx:0,false;")}),
+              qPrintable(label + QStringLiteral("trx 0 reads true until the over ends, and its end names trx 0")));
     }
 }
 
